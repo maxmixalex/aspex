@@ -1,0 +1,91 @@
+--- a/hw/arm/stmp3770_uartdbg.c
++++ b/hw/arm/stmp3770_uartdbg.c
+@@ -100,17 +100,28 @@
+     unsigned rx_threshold = uartdbg_fifo_threshold(rx_iflsel);
+     unsigned tx_threshold = uartdbg_fifo_threshold(tx_iflsel);
+ 
+-    s->ris &= ~(UARTDBG_INT_RX | UARTDBG_INT_TX);
+-    if ((s->cr & (UARTDBG_CR_UARTEN | UARTDBG_CR_RXE)) ==
+-            (UARTDBG_CR_UARTEN | UARTDBG_CR_RXE) &&
+-        s->rx_count >= rx_threshold) {
++    bool rx_level = s->rx_count >= rx_threshold;
++    bool tx_level = s->tx_count < tx_threshold;
++    bool rx_enabled = (s->cr & (UARTDBG_CR_UARTEN | UARTDBG_CR_RXE)) ==
++                       (UARTDBG_CR_UARTEN | UARTDBG_CR_RXE);
++    bool tx_enabled = (s->cr & (UARTDBG_CR_UARTEN | UARTDBG_CR_TXE)) ==
++                       (UARTDBG_CR_UARTEN | UARTDBG_CR_TXE);
++
++    /* STMP3770 section 23.3.8: FIFO interrupts latch on crossing the
++     * selected level. An ICR acknowledgement must stay cleared until a
++     * fresh crossing; recomputing an unchanged level must not reassert it. */
++    if (!rx_enabled || !rx_level) {
++        s->ris &= ~UARTDBG_INT_RX;
++    } else if (!s->rx_irq_level) {
+         s->ris |= UARTDBG_INT_RX;
+     }
+-    if ((s->cr & (UARTDBG_CR_UARTEN | UARTDBG_CR_TXE)) ==
+-            (UARTDBG_CR_UARTEN | UARTDBG_CR_TXE) &&
+-        s->tx_count < tx_threshold) {
++    if (!tx_enabled || !tx_level) {
++        s->ris &= ~UARTDBG_INT_TX;
++    } else if (!s->tx_irq_level) {
+         s->ris |= UARTDBG_INT_TX;
+     }
++    s->rx_irq_level = rx_level;
++    s->tx_irq_level = tx_level;
+ 
+     uartdbg_update_irq(s);
+ }
+@@ -286,6 +297,8 @@
+     s->ris = 0;
+     s->dmacr = 0;
+     s->tx_count = 0;
++    s->rx_irq_level = false;
++    s->tx_irq_level = true;
+     s->tx_baud_timer_active = false;
+     if (s->tx_baud_timer) {
+         timer_del(s->tx_baud_timer);
+@@ -364,6 +377,8 @@
+             if (s->tx_count == 0) {
+                 s->tx_count = 1;
+                 s->tx_byte = ch;
++                /* Observe enqueue before a zero-baud-delay drain can occur. */
++                uartdbg_update_ris(s);
+                 uartdbg_tx_process(s);
+             }
+         }
+@@ -454,8 +469,22 @@
+     }
+ }
+ 
++static int uartdbg_post_load(void *opaque, int version_id)
++{
++    STMP3770UARTDebugState *s = opaque;
++
++    /* Derived threshold history is reconstructed without latching a new
++     * event. The migrated RIS already contains the interrupt latch state. */
++    s->rx_irq_level = s->rx_count >=
++                     uartdbg_fifo_threshold((s->ifls >> 3) & 7);
++    s->tx_irq_level = s->tx_count < uartdbg_fifo_threshold(s->ifls & 7);
++    uartdbg_update_irq(s);
++    return 0;
++}
++
+ static const VMStateDescription vmstate_uartdbg = {
+     .name = "stmp3770-uartdbg",
++    .post_load = uartdbg_post_load,
+     .version_id = 2,
+     .minimum_version_id = 2,
+     .fields = (const VMStateField[]) {
+--- a/include/hw/arm/stmp3770_uartdbg.h
++++ b/include/hw/arm/stmp3770_uartdbg.h
+@@ -40,6 +40,9 @@
+     uint8_t rx_count;
+     uint8_t tx_count;
+     uint8_t tx_byte;
++    /* Derived occupancy conditions; reconstructed after migration. */
++    bool rx_irq_level;
++    bool tx_irq_level;
+     bool tx_baud_timer_active;
+     QEMUTimer *tx_baud_timer;
+ };

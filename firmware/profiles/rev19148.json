@@ -1,0 +1,61 @@
+{
+  "schema": "aspex.firmware.compatibility-profile.v1",
+  "name": "hp39gii-rev19148-arm",
+  "revision": 19148,
+  "original_sb_sha256": "1eed3bed373d8721d7ba79aa9d217a18fe40e475dff5395ccf532e0d15b26cc5",
+  "original_sb_bytes": 6376480,
+  "hvmi_virtual_base": 950272,
+  "fingerprints": [
+    {
+      "role": "stock_descriptor_table",
+      "section": "hvmi",
+      "virtual_address": 4063708,
+      "bytes": 12312,
+      "sha256": "58210b83db6eaa5a74e3499914bebea84a3b58309eca744c2d3596e8ad8fba07"
+    },
+    {
+      "role": "stock_file_open",
+      "section": "hvmi",
+      "virtual_address": 3868928,
+      "bytes": 128,
+      "sha256": "fc299abfa4c56c12a97796fe9e78544d2066e9c47e3954ef14b360efd498653a"
+    },
+    {
+      "role": "stock_parser",
+      "section": "hvmi",
+      "virtual_address": 1242368,
+      "bytes": 256,
+      "sha256": "74d1d41dea0921adf6bbe9eb87e4ecab4c02631b4ba2d06c2415b4351898e0f9"
+    },
+    {
+      "role": "stock_app_templates",
+      "section": "hvmi",
+      "virtual_address": 4043080,
+      "bytes": 60,
+      "sha256": "1d2d2703e3284bc974e9c8230e6471b3465778546c27723e9d70ca71c6222e19"
+    },
+    {
+      "role": "stock_revision_word",
+      "section": "hvmi",
+      "virtual_address": 4080444,
+      "bytes": 4,
+      "sha256": "a04110ca93c6b6be56f839529658ca235d556e0d5f20b71692618ee24addcfee"
+    },
+    {
+      "role": "stock_builtin_predicate_continuation",
+      "section": "hvmi",
+      "virtual_address": 1098460,
+      "bytes": 32,
+      "sha256": "631e5044d865cdb0f7c380f895745a2396c7764c664053065d0cdb8dde9aeeb7"
+    }
+  ],
+  "system_sector_bytes": 2048,
+  "system_tags": [
+    80,
+    96,
+    112
+  ],
+  "physical_rom_or_otp_acceptance_proven": false,
+  "accepted_execution_environment": "pinned EmuGII functional ROM/USB model",
+  "other_revisions": "not accepted without a separate verified ARM image profile"
+}

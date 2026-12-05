@@ -1,0 +1,502 @@
+{
+  "model_revision": "external-physical-inputs-v1",
+  "source_pins": {
+    "EmuGII": "c1d2400d5bf5b6b5868792f61bdf2fe25be5dc99",
+    "QEMU": "29e39cbdfe8432ac9d2b3bfb944a32c76afe33b8"
+  },
+  "repositories": {
+    "EmuGII": "https://github.com/ExistOS-Team/EmuGII",
+    "QEMU": "https://github.com/qemu/qemu"
+  },
+  "configure_flags": [
+    "--target-list=arm-softmmu",
+    "--without-default-features",
+    "--enable-tcg",
+    "--enable-system",
+    "--enable-pixman",
+    "--enable-fdt",
+    "--enable-vnc",
+    "--enable-plugins",
+    "--disable-docs",
+    "--disable-werror",
+    "--disable-tools",
+    "--disable-guest-agent",
+    "--audio-drv-list=",
+    "-Dbuildtype=release"
+  ],
+  "aspex_patch_order": [
+    {
+      "path": "patches/01-icoll-subword-alias.patch",
+      "sha256": "b80afc19680d74cf078969001bc1f3bf7224f0587a29960caa538f5d1101dfe6"
+    },
+    {
+      "path": "patches/02-hbus-completion.patch",
+      "sha256": "e09fe0888faa81c0a303c60bedee7335a1fc4abe11c4ed821c7463d48ecdf7c8"
+    },
+    {
+      "path": "patches/03-apbh-gpmi-irq-or.patch",
+      "sha256": "54a3085acc7c123c8f22b99065156f70b7c9fee6316c63b15c39270ecda21936"
+    },
+    {
+      "path": "patches/04-uartdbg-irq-transition.patch",
+      "sha256": "e3a484b2805b3876bbfe854e04301a02da4f03ad78a08a9dab18c366abf50fae"
+    },
+    {
+      "path": "patches/05-timcount-subword.patch",
+      "sha256": "8bf3546eced71d9a1a05899cf3a93032edad9a41d8679df4bbe20683bfd0aab6"
+    },
+    {
+      "path": "patches/06-lradc-battery-automatic.patch",
+      "sha256": "8b6b50ad4634998f06eea08f5e22587ec8450d390567b11725ed74c40e2762f4"
+    },
+    {
+      "path": "patches/07-external-usb-power-phy.patch",
+      "sha256": "f7c63190fe70688d6f03b935fc045de679d703fba2ad47257016cef7dcd99f4b"
+    },
+    {
+      "path": "patches/08-pll-lock-completion.patch",
+      "sha256": "eee2e2574445311aa1c520c8d4d5bfff1a9595c44a58294810b15d7c56d6b355"
+    },
+    {
+      "path": "patches/09-usb-dtd-stock-path.patch",
+      "sha256": "73bd08c6339d17b3300ce727a3ba323a7c57a615f0029f483cf3a8628ec57896"
+    },
+    {
+      "path": "patches/10-nand-u0d-profile.patch",
+      "sha256": "e7bc94170e7b8b97057c0c7e43aea967824d13ef35562b3f8177437397cc8535"
+    },
+    {
+      "path": "patches/11-lcd-packed-interface.patch",
+      "sha256": "397cc3b8870267f67a90ab481ebe4acf901d87c0ef8387f559483b12f88e76ac"
+    },
+    {
+      "path": "patches/12-lcd-transfer-count.patch",
+      "sha256": "a533acd3cdf7c2f38cc992c65b0dc993afe013b5aa3a3ef31cc45a68a5b07c71"
+    },
+    {
+      "path": "patches/13-board-reset-lifecycle.patch",
+      "sha256": "a3ddb30a0e3191f6650ca01d0f07acb5afb82dd274860d20e11fabe7aae9b095"
+    },
+    {
+      "path": "patches/14-functional-sb-reset.patch",
+      "sha256": "f3619c45793507bcfd172548d1f5d6adcf171cdb02e2d199c9e9b776b5f57cf5"
+    },
+    {
+      "path": "patches/15-uartdbg-tx-fifo.patch",
+      "sha256": "79338017ec115613ba90b6453778b82ed8236fbf6cb4aed47b602a1be10c857f"
+    },
+    {
+      "path": "patches/16-external-physical-inputs.patch",
+      "sha256": "dfa8df8a31b109e2db84055185cb8ad8cc57600d2e53d13a8e8fee609ee33928"
+    }
+  ],
+  "critical_model_files": [
+    {
+      "path": "hw/arm/stmp3770-board.c",
+      "sha256": "18e7cca09c158fed68f286b566c788956cb01b80712517493a3d54afcc6f33a5"
+    },
+    {
+      "path": "hw/arm/stmp3770.c",
+      "sha256": "306e247e3442ce2ae4ac6604b4accd98cc69bc0b2f670d065e265ce494dfc66d"
+    },
+    {
+      "path": "hw/arm/stmp3770_uartapp.c",
+      "sha256": "597e34f641fa916e84789b445c557e539c80147ed0f9d3b6493f566b0c4af4c2"
+    },
+    {
+      "path": "hw/arm/stmp3770_uartdbg.c",
+      "sha256": "32ebe7fb9aded780d7dbc13f6e8a072b6bdf19adb48e71489337d657b60321c0"
+    },
+    {
+      "path": "hw/audio/stmp3770_audio.c",
+      "sha256": "08be27e24eb7de0b9ab61e629e6ac63f7acdd20df747a8cb13b6265eefd1f236"
+    },
+    {
+      "path": "hw/audio/stmp3770_spdif.c",
+      "sha256": "d044967ea20872f143e9d2d67f424dad34b2a0579e3af698b0e89ab3753eb165"
+    },
+    {
+      "path": "hw/block/stmp3770_gpmi.c",
+      "sha256": "70b9ad3a0bf75d7c24a99db9334769e9c1a501f60ccbe53552f55e5765607696"
+    },
+    {
+      "path": "hw/display/hp39gii_frontpanel.c",
+      "sha256": "d7b1f5651fc03538360f98108c244b3291145ded2ed10ab93fccd9b8ef3eb3d0"
+    },
+    {
+      "path": "hw/display/stmp3770_lcdif.c",
+      "sha256": "9c9457a1c217f3c456229f8f2b43cf275f63f9f50659bfd99f08e485ae24103d"
+    },
+    {
+      "path": "hw/dma/stmp3770_dma.c",
+      "sha256": "51bc279b08035b728321e63602d478cda7c51e749a344118935b55d3bc0a685a"
+    },
+    {
+      "path": "hw/gpio/stmp3770_pinctrl.c",
+      "sha256": "7d91041ceaf6808e8a54a7c12f94c7323a519e1d7c004974ff8c6dfcc224a339"
+    },
+    {
+      "path": "hw/i2c/stmp3770_i2c.c",
+      "sha256": "12e470d76944cca9194a09e076d6c3dd7b77168656a547af5a15ba75276ddc86"
+    },
+    {
+      "path": "hw/intc/stmp3770_icoll.c",
+      "sha256": "72deae56dad47f3482e6212f307a508d85c81c6248ebee536cd5a98957301d9d"
+    },
+    {
+      "path": "hw/misc/stmp3770_clkctrl.c",
+      "sha256": "2ca721e029ee778d907ac489f9a6ea1e67872090349c8bd42bd7b4beca87bbd8"
+    },
+    {
+      "path": "hw/misc/stmp3770_dcp.c",
+      "sha256": "f93dff0cc884fc8b3f7ed78e8e52d4790f67b83e56cc3ec8a3b1db3ad27330cc"
+    },
+    {
+      "path": "hw/misc/stmp3770_digctl.c",
+      "sha256": "8626c9420e37407e2c67e2a668473b6624ed3833ef1595f9152fb20d565e049e"
+    },
+    {
+      "path": "hw/misc/stmp3770_dri.c",
+      "sha256": "4537dd186f33d1949a5ccb785b9ab8c7e1a167b44e2ea201d84836d8290593c0"
+    },
+    {
+      "path": "hw/misc/stmp3770_lradc.c",
+      "sha256": "fd37f80932c22080c9bfa6e3de7629d833b79e4265466aa03c099c7ecf59820e"
+    },
+    {
+      "path": "hw/misc/stmp3770_ocotp.c",
+      "sha256": "578587e46bb1291283eb42482c4df344124a06977e7a815b9c37c9394cb5522b"
+    },
+    {
+      "path": "hw/misc/stmp3770_power.c",
+      "sha256": "84da57f5b820306f431ef1713f2aa4a73c5f9e936cfe93ecdd5d8cdb71e9f03d"
+    },
+    {
+      "path": "hw/rtc/stmp3770_rtc.c",
+      "sha256": "96a08cb4402f89d5dbeec31fc08eea5b75832d7c00704a458adbc0d0c9738efc"
+    },
+    {
+      "path": "hw/ssi/stmp3770_ssp.c",
+      "sha256": "35a29125a2922dd9507c976eb6fbf773fc16136a1d0bb0dda442fa1e604e2914"
+    },
+    {
+      "path": "hw/timer/stmp3770_pwm.c",
+      "sha256": "f3dd172bfe12cf6042c8858c2cda59e011a870f3e06c02719b1d284444332644"
+    },
+    {
+      "path": "hw/timer/stmp3770_timer.c",
+      "sha256": "1020e54ff5eb2faf135439fb3836afcda9b61e4420a44159109b70fbbd6a4a47"
+    },
+    {
+      "path": "hw/usb/stmp3770_usb.c",
+      "sha256": "cecb84e2b2028bcbfce3ff9610101685c7cb83e5418dc3834bcddc4d59c27ffb"
+    },
+    {
+      "path": "hw/usb/stmp3770_usbphy.c",
+      "sha256": "b64af39a4fbc4a61e1b3e6ec04131d24662e993221922ad06f2ac808f9f11607"
+    },
+    {
+      "path": "include/hw/stmp3770_profile.h",
+      "sha256": "7d907391b0248dc22322d78f46fb330071e570bf8d44d32e8b7b9cb1f34e752b"
+    },
+    {
+      "path": "include/hw/arm/stmp3770.h",
+      "sha256": "ec5f35e5698eb383a13ec73cc220a4580690ab7c09c2ad4f424791e09b68a8b9"
+    },
+    {
+      "path": "include/hw/arm/stmp3770_uartapp.h",
+      "sha256": "f871c1b2e4b6656cf73884c8e84f72a4c70a93b5efb2df43c4c92f87eb12f1da"
+    },
+    {
+      "path": "include/hw/arm/stmp3770_uartdbg.h",
+      "sha256": "541907b98a5ede8bbd996c0f5838b2e8e9e9a3d84b9e5704a7aaa249097e2cae"
+    },
+    {
+      "path": "include/hw/audio/stmp3770_audio.h",
+      "sha256": "74fac3e9317ec4dfdd4b034287d2faec96a961ba4b3ecac59c46cfbdc8f1bee4"
+    },
+    {
+      "path": "include/hw/audio/stmp3770_spdif.h",
+      "sha256": "73af28e6de4ddd4fdecdcf4454b9a1d8fd9a4f576f54a2c478383e8fe311cc7c"
+    },
+    {
+      "path": "include/hw/block/stmp3770_gpmi.h",
+      "sha256": "d621ec0a51f2006c337671e31db1f8c8ccbec1fecb0021d9372f5355a2855cc5"
+    },
+    {
+      "path": "include/hw/display/hp39gii_frontpanel.h",
+      "sha256": "79a0ab61a8e6d18f40700d7bdc6a5408b6503e58b78129b183cd7b9fe58ef622"
+    },
+    {
+      "path": "include/hw/display/stmp3770_lcdif.h",
+      "sha256": "a48bc95a9f2f8744646ae0d8f8dc0a47cdab8ce410dc2625b4ad4ed099b6b453"
+    },
+    {
+      "path": "include/hw/dma/stmp3770_dma.h",
+      "sha256": "e0d453ede61c75ae7fb1f17f9fc563bce3b24a4b80fc1183cb473f0b0633ae9d"
+    },
+    {
+      "path": "include/hw/gpio/stmp3770_pinctrl.h",
+      "sha256": "3335718cc28c00f038c26d27d4fd551f3556a15f987ce9ab3e9fbe943b779bc3"
+    },
+    {
+      "path": "include/hw/i2c/stmp3770_i2c.h",
+      "sha256": "ca11a06e33a0ad8a18a3482099d55033f9d2a0e1f0b5a1df180ca1cac126bd7a"
+    },
+    {
+      "path": "include/hw/intc/stmp3770_icoll.h",
+      "sha256": "a239df0f9693d2b8171d39859660e5be842e7d045b5481f5c69717fd4a31f388"
+    },
+    {
+      "path": "include/hw/misc/stmp3770_clkctrl.h",
+      "sha256": "ca02567105214c95bbfb9e77745d1fb6d0e4df19327b112930589ae61af5fc57"
+    },
+    {
+      "path": "include/hw/misc/stmp3770_dcp.h",
+      "sha256": "27a4d2e7432507c0f12d1c338331fcd993b1fd00d959412ac1fac5bf08372b0f"
+    },
+    {
+      "path": "include/hw/misc/stmp3770_digctl.h",
+      "sha256": "9ea342be3aed289eb31cb6f88638983c555928c702ce1eebc08b3665d8c7c570"
+    },
+    {
+      "path": "include/hw/misc/stmp3770_dri.h",
+      "sha256": "83aaab707f3b9f656ef6eccab936b9be37ec2d0c634115845d6069f1b1f66966"
+    },
+    {
+      "path": "include/hw/misc/stmp3770_lradc.h",
+      "sha256": "825f37c890b273044ee29e87f45d8440f96911ccf5cdce3c9f1dcebb9c15ea6f"
+    },
+    {
+      "path": "include/hw/misc/stmp3770_ocotp.h",
+      "sha256": "fdc886196d7399e323c4000d7c22e790f27b390853bf03ccca9ab95a59fca2ab"
+    },
+    {
+      "path": "include/hw/misc/stmp3770_power.h",
+      "sha256": "4ae5a114af6ac348caad4775e601cda1c8e1d982584da5b7e820634d63b01d1d"
+    },
+    {
+      "path": "include/hw/rtc/stmp3770_rtc.h",
+      "sha256": "1498dbee2db231b3bc1991dbc0602c2711049b84803583b8e1a64102a8134653"
+    },
+    {
+      "path": "include/hw/ssi/stmp3770_ssp.h",
+      "sha256": "2c607a67f17cf1fbff388603a40b64636ff37876e89fe219a0aa193f7cd2cd9f"
+    },
+    {
+      "path": "include/hw/timer/stmp3770_pwm.h",
+      "sha256": "2ecb397e22e160d83922844839ab27f71f8e281db59df8845e839f28cc047f17"
+    },
+    {
+      "path": "include/hw/timer/stmp3770_timer.h",
+      "sha256": "f8c00ca5b75399546f0e59d74e8fc9a6b9e918e977b3e84dfe7dd9a0de18468c"
+    },
+    {
+      "path": "include/hw/usb/stmp3770_usb.h",
+      "sha256": "2bfc9a3ce92a016e34e95acbec4a46518131f114ac15dfe0a6cbf46376d2f007"
+    },
+    {
+      "path": "include/hw/usb/stmp3770_usbphy.h",
+      "sha256": "c4f0dcfbb98564f988f8a503db03e4e647637631fbef0f97f3ea9a9862d33459"
+    },
+    {
+      "path": "system/vl.c",
+      "sha256": "ac6e9a5ff863b9507427eb61769d28488fef0b784ce6dcbb2dd7227ac581fd8c"
+    },
+    {
+      "path": "target/arm/helper.c",
+      "sha256": "d305f6efce65aa26935adac640c5a95b0d7f53caecbea68f121cc5df90e7e0af"
+    }
+  ],
+  "schema": "aspex.emulator.sources.v1",
+  "upstream_patch_order": [
+    {
+      "path": "patches/0001-add-stmp3770-kconfig.patch",
+      "sha256": "6cec2b54fca5ff331160c5e24574b185742790e317d14be7e0fe32e33095e6b1"
+    },
+    {
+      "path": "patches/0002-add-stmp3770-meson.patch",
+      "sha256": "ce2fd2986adbedc79f58ac35213fb28c775681f8164e9f4ffff39295c6f117b8"
+    },
+    {
+      "path": "patches/0003-add-stmp3770-icoll-meson.patch",
+      "sha256": "e888804d02eaffad7fa39b4ac47032a1beb675ba6809d10fac2b887fde37480c"
+    },
+    {
+      "path": "patches/0004-add-stmp3770-misc-meson.patch",
+      "sha256": "692a1ec24a0a454e63e8ca7cb3917738e9d07b976fa23a77463f1fe5da1649e8"
+    },
+    {
+      "path": "patches/0005-add-stmp3770-gpio-meson.patch",
+      "sha256": "625f98bfa84775d67e2be2b5a21f735ca53c7384ea56a87bcb084554b14a8745"
+    },
+    {
+      "path": "patches/0006-add-stmp3770-timer-meson.patch",
+      "sha256": "ade48c6e43413afc279224ff34b745b16db57220889ce6b3b6d2a2d7c4d11320"
+    },
+    {
+      "path": "patches/0007-add-stmp3770-ocotp-meson.patch",
+      "sha256": "ae9176f495d753a64be088a9e94019153300ac442eef4522101d614736327ba2"
+    },
+    {
+      "path": "patches/0008-add-stmp3770-rtc-meson.patch",
+      "sha256": "4877654e90c3bd3abceae1f7d71d8bdfc904057dc1e0b76d6a95445cc8955f52"
+    },
+    {
+      "path": "patches/0009-add-stmp3770-dma-meson.patch",
+      "sha256": "ec9fee9a4679a4864ffe7841a4306e6ea20e66e449c5ffe9cbf5fc8dd1de4d8c"
+    },
+    {
+      "path": "patches/0011-add-stmp3770-gpmi-bch-kconfig.patch",
+      "sha256": "0d22c7188feafdcad5ea68c1b0e38a48de45e6d61c5d1114304edeebe4e0b977"
+    },
+    {
+      "path": "patches/0012-add-stmp3770-gpmi-meson.patch",
+      "sha256": "7fa8258246288458f1047e90c28d8353175bd6e668820cc41191b21cd7922dcf"
+    },
+    {
+      "path": "patches/0013-add-stmp3770-i2c-kconfig.patch",
+      "sha256": "198aa9bca9142d6ffccea50169a584f570fd38df01d1eb4e14d5dc0d8e863780"
+    },
+    {
+      "path": "patches/0014-add-stmp3770-i2c-meson.patch",
+      "sha256": "70dfb8fb57235ac040bb9fb95e10c5d338960d5aa84e5b540c2bd9a708ee68f3"
+    },
+    {
+      "path": "patches/0015-add-stmp3770-ssp-kconfig.patch",
+      "sha256": "743eaf331700f146019df74ebc0e9184efb9b5aa755f4f8fa8e4116e6cec96a0"
+    },
+    {
+      "path": "patches/0016-add-stmp3770-ssp-meson.patch",
+      "sha256": "ab6f640a4c0c932f2e50c999b2c69e90907a9b2f5879f52387ab9a74d699937e"
+    },
+    {
+      "path": "patches/0017-add-stmp3770-lcdif-kconfig.patch",
+      "sha256": "c58681e7ed46a87347519a36cf603c00f44bfe0a39f0da9e712ffae616b9960a"
+    },
+    {
+      "path": "patches/0018-add-stmp3770-lcdif-meson.patch",
+      "sha256": "180c9ea1dd59136ce840e3160076659bbec0481ee0fedbe69e833b29746bd072"
+    },
+    {
+      "path": "patches/0019-add-stmp3770-audio-kconfig.patch",
+      "sha256": "6bd53a6df6f03b9eb0a1bb717fccd6ee5891a82de7aaed72a48cf76779907690"
+    },
+    {
+      "path": "patches/0020-add-stmp3770-audio-meson.patch",
+      "sha256": "1a72a850187bf4ff3d64ab399e4606719aa4c61ddb790ebd303a32d17047f3a2"
+    },
+    {
+      "path": "patches/0021-add-stmp3770-pwm-kconfig.patch",
+      "sha256": "efcec0f5507abbcb5f8d18e2460ff4a22df508a062fe81f9c5ba78148e8c8207"
+    },
+    {
+      "path": "patches/0022-add-stmp3770-pwm-meson.patch",
+      "sha256": "6b54d0e737f7768b843fa956ab5a0a7563ac868dedffe91e8c72b9a02aa56144"
+    },
+    {
+      "path": "patches/0023-add-stmp3770-usb-kconfig.patch",
+      "sha256": "6aad00dec7d6c39f6d2d178eabb2c13121b6d2997c73af17f11626730d36508d"
+    },
+    {
+      "path": "patches/0024-add-stmp3770-usb-meson.patch",
+      "sha256": "3ce40a10a625f7d63aabd75befc990954eb942635f37134307701de29e217c1a"
+    },
+    {
+      "path": "patches/0025-default-stmp3770-stdio.patch",
+      "sha256": "0d38604bdb0dd9bb26508e9f8c91b14c17cfaa286e7428af8d3908d5ebb94e1c"
+    },
+    {
+      "path": "patches/0026-add-stmp3770-dcp-kconfig.patch",
+      "sha256": "a4dae95bee20c3fb0821dd9e38e2937cf0234bc6c0734836427911843a5fa0e3"
+    },
+    {
+      "path": "patches/0027-add-stmp3770-dcp-meson.patch",
+      "sha256": "ec856cf82b2aa4701d768609485cd3b4d8bb5e5a09f21963329c35236a8a0288"
+    },
+    {
+      "path": "patches/0028-add-stmp3770-spdif-kconfig.patch",
+      "sha256": "924e79eeabbb07dc60b1fd4c9c018714b10bbe63b8b63084460781db84ddf6c6"
+    },
+    {
+      "path": "patches/0029-add-stmp3770-spdif-meson.patch",
+      "sha256": "76d951618e5382b2aacd55b8275e1029a4fae74cf8d9af1553b859c7c7ad8b05"
+    },
+    {
+      "path": "patches/0030-add-stmp3770-dri-kconfig.patch",
+      "sha256": "85e5fb6cb2c04da1f8f70dd5e9df4f73a121bdaf316fd7bd1fd4db0b87c91093"
+    },
+    {
+      "path": "patches/0031-add-stmp3770-dri-meson.patch",
+      "sha256": "0645f8fda6a5e716f22286c0c48118b275cd6c34057b339ba8f948725d3150d4"
+    },
+    {
+      "path": "patches/0032-add-hp39gii-frontpanel-meson.patch",
+      "sha256": "1160d651c9c9eb78fdc0c8efd8b6e5b7409f104aa6d9b794136191b7934ffd46"
+    },
+    {
+      "path": "patches/0033-profile-arm-exceptions.patch",
+      "sha256": "6aca071e0a80d510449b17f74961e107f10313e2413be552165dcd2c708ea416"
+    },
+    {
+      "path": "patches/mmio_profile_plugin.patch",
+      "sha256": "64958566d61db92a24c532ffb4b3b5567aaf4b97a56da03ebf8d5fe57cd8e8de"
+    }
+  ],
+  "overlay_files": [
+    "contrib/plugins/mmio_profile.c",
+    "hw/arm/stmp3770-board.c",
+    "hw/arm/stmp3770.c",
+    "hw/arm/stmp3770_uartapp.c",
+    "hw/arm/stmp3770_uartdbg.c",
+    "hw/audio/stmp3770_audio.c",
+    "hw/audio/stmp3770_spdif.c",
+    "hw/block/stmp3770_gpmi.c",
+    "hw/display/hp39gii_frontpanel.c",
+    "hw/display/stmp3770_lcdif.c",
+    "hw/dma/stmp3770_dma.c",
+    "hw/gpio/stmp3770_pinctrl.c",
+    "hw/i2c/stmp3770_i2c.c",
+    "hw/intc/stmp3770_icoll.c",
+    "hw/misc/stmp3770_clkctrl.c",
+    "hw/misc/stmp3770_dcp.c",
+    "hw/misc/stmp3770_digctl.c",
+    "hw/misc/stmp3770_dri.c",
+    "hw/misc/stmp3770_lradc.c",
+    "hw/misc/stmp3770_ocotp.c",
+    "hw/misc/stmp3770_power.c",
+    "hw/rtc/stmp3770_rtc.c",
+    "hw/ssi/stmp3770_ssp.c",
+    "hw/timer/stmp3770_pwm.c",
+    "hw/timer/stmp3770_timer.c",
+    "hw/usb/stmp3770_usb.c",
+    "hw/usb/stmp3770_usbphy.c",
+    "include/hw/arm/stmp3770.h",
+    "include/hw/arm/stmp3770_uartapp.h",
+    "include/hw/arm/stmp3770_uartdbg.h",
+    "include/hw/audio/stmp3770_audio.h",
+    "include/hw/audio/stmp3770_spdif.h",
+    "include/hw/block/stmp3770_gpmi.h",
+    "include/hw/display/hp39gii_frontpanel.h",
+    "include/hw/display/stmp3770_lcdif.h",
+    "include/hw/dma/stmp3770_dma.h",
+    "include/hw/gpio/stmp3770_pinctrl.h",
+    "include/hw/i2c/stmp3770_i2c.h",
+    "include/hw/intc/stmp3770_icoll.h",
+    "include/hw/misc/stmp3770_clkctrl.h",
+    "include/hw/misc/stmp3770_dcp.h",
+    "include/hw/misc/stmp3770_digctl.h",
+    "include/hw/misc/stmp3770_dri.h",
+    "include/hw/misc/stmp3770_lradc.h",
+    "include/hw/misc/stmp3770_ocotp.h",
+    "include/hw/misc/stmp3770_power.h",
+    "include/hw/rtc/stmp3770_rtc.h",
+    "include/hw/ssi/stmp3770_ssp.h",
+    "include/hw/stmp3770_profile.h",
+    "include/hw/timer/stmp3770_pwm.h",
+    "include/hw/timer/stmp3770_timer.h",
+    "include/hw/usb/stmp3770_usb.h",
+    "include/hw/usb/stmp3770_usbphy.h"
+  ],
+  "reference_binary_sha256": "0a375a1bae7f00d076c39489b2dd314e18f38ec7e6922c54d15be0c24201a7f6"
+}

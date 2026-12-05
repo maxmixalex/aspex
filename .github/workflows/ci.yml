@@ -1,0 +1,33 @@
+name: Build and test
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install host prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends build-essential dpkg python3-venv libisl23 libmpc3 libmpfr6 libgmp10 zlib1g libzstd1
+          python3 -m venv .venv
+          .venv/bin/python -m pip install -r requirements-dev.txt
+      - name: Install the checked compiler packages
+        run: .venv/bin/python toolchain/install.py --download
+      - name: Formatting and Python checks
+        run: |
+          export PATH="$PWD/.venv/bin:$PATH"
+          make check-format lint test PYTHON=.venv/bin/python
+      - name: Build independent bootstrap, Runtime and applications
+        run: |
+          export PATH="$PWD/.venv/bin:$PWD/toolchain/sysroot/usr/bin:$PATH"
+          make build PYTHON=.venv/bin/python
+      # Original HP firmware and NAND state are deliberately absent from CI.
+      # This job establishes compilation and host contracts, not ARM OS execution.

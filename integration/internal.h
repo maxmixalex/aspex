@@ -1,0 +1,10 @@
+#ifndef ASPEX_INTEGRATION_INTERNAL_H
+#define ASPEX_INTEGRATION_INTERNAL_H
+#include "aspex.h"
+#include "ax_loader.h"
+#include "stock_services.h"
+#include "stock_memory.h"
+extern const struct axl_io ax_stock_io;
+void *aspex_dispatch(ax_u32 kind, void **argv, ax_u32 count);
+void *aspex_finish(ax_i32 status, const struct ax_result *result);
+#endif

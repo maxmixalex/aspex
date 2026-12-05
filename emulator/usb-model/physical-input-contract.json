@@ -1,0 +1,185 @@
+{
+  "guest_execution": false,
+  "commands": [
+    {
+      "command": "writel 0x80044008 0x40000000",
+      "reply": "OK"
+    },
+    {
+      "command": "writel 0x80044014 2",
+      "reply": "OK"
+    },
+    {
+      "command": "writel 0x80044004 8",
+      "reply": "OK"
+    },
+    {
+      "command": "readl 0x800440b0",
+      "reply": "OK 0x0000000080004001"
+    },
+    {
+      "command": "set_irq_in /machine/soc/power vbus-present 0 1",
+      "reply": "OK"
+    },
+    {
+      "command": "readl 0x800440b0",
+      "reply": "OK 0x000000008003801e"
+    },
+    {
+      "command": "readl 0x80044000",
+      "reply": "OK 0x000000000004003e"
+    },
+    {
+      "command": "readl 0x80000040",
+      "reply": "OK 0x0000000000000008"
+    },
+    {
+      "command": "writel 0x80044008 0x10",
+      "reply": "OK"
+    },
+    {
+      "command": "readl 0x80000040",
+      "reply": "OK 0x0000000000000000"
+    },
+    {
+      "command": "writel 0x80044008 0x20",
+      "reply": "OK"
+    },
+    {
+      "command": "set_irq_in /machine/soc/power vbus-present 0 0",
+      "reply": "OK"
+    },
+    {
+      "command": "readl 0x80044000",
+      "reply": "OK 0x000000000004001e"
+    },
+    {
+      "command": "readl 0x80000040",
+      "reply": "OK 0x0000000000000008"
+    },
+    {
+      "command": "writel 0x80044008 0x18",
+      "reply": "OK"
+    },
+    {
+      "command": "readl 0x80000040",
+      "reply": "OK 0x0000000000000000"
+    },
+    {
+      "command": "writel 0x80018008 0xc0000000",
+      "reply": "OK"
+    },
+    {
+      "command": "set_irq_in /machine/soc/pinctrl pin 60 1",
+      "reply": "OK"
+    },
+    {
+      "command": "readl 0x80018510",
+      "reply": "OK 0x000000001ec00000"
+    },
+    {
+      "command": "writel 0x80018614 0x10000000",
+      "reply": "OK"
+    },
+    {
+      "command": "readl 0x80018510",
+      "reply": "OK 0x000000000ec00000"
+    },
+    {
+      "command": "writel 0x80018618 0x10000000",
+      "reply": "OK"
+    },
+    {
+      "command": "readl 0x80018510",
+      "reply": "OK 0x000000001ec00000"
+    },
+    {
+      "command": "writel 0x80018714 0x10000000",
+      "reply": "OK"
+    },
+    {
+      "command": "writel 0x80018814 0x10000000",
+      "reply": "OK"
+    },
+    {
+      "command": "writel 0x80018a14 0x10000000",
+      "reply": "OK"
+    },
+    {
+      "command": "set_irq_in /machine/soc/pinctrl pin 60 0",
+      "reply": "OK"
+    },
+    {
+      "command": "set_irq_in /machine/soc/pinctrl pin 60 1",
+      "reply": "OK"
+    },
+    {
+      "command": "readl 0x80018b10",
+      "reply": "OK 0x0000000010000000"
+    }
+  ],
+  "checks": [
+    {
+      "name": "disconnected VBUS",
+      "actual": 0,
+      "expected": 0
+    },
+    {
+      "name": "valid external 5V status",
+      "actual": 229406,
+      "expected": 229406
+    },
+    {
+      "name": "insertion flag",
+      "actual": 16,
+      "expected": 16
+    },
+    {
+      "name": "insertion IRQ is ICOLL3",
+      "actual": 8,
+      "expected": 8
+    },
+    {
+      "name": "IRQ acknowledgement does not relatch same level",
+      "actual": 0,
+      "expected": 0
+    },
+    {
+      "name": "removal flag",
+      "actual": 16,
+      "expected": 16
+    },
+    {
+      "name": "removal IRQ is ICOLL3",
+      "actual": 8,
+      "expected": 8
+    },
+    {
+      "name": "disabled acknowledged VBUS IRQ",
+      "actual": 0,
+      "expected": 0
+    },
+    {
+      "name": "external GPIO60 high",
+      "actual": 268435456,
+      "expected": 268435456
+    },
+    {
+      "name": "guest output takes precedence",
+      "actual": 0,
+      "expected": 0
+    },
+    {
+      "name": "guest input restores physical pad",
+      "actual": 268435456,
+      "expected": 268435456
+    },
+    {
+      "name": "physical GPIO edge uses existing interrupt logic",
+      "actual": 268435456,
+      "expected": 268435456
+    }
+  ],
+  "binary_sha256": "0a375a1bae7f00d076c39489b2dd314e18f38ec7e6922c54d15be0c24201a7f6",
+  "passed": true
+}

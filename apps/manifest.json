@@ -1,0 +1,108 @@
+{
+  "abi": 65538,
+  "min_core": 65540,
+  "platform": 910383169,
+  "apps": [
+    {
+      "artifact": "aspexnum-1.0.0",
+      "source": "src/numeric.c",
+      "name": "ASPEXNUM",
+      "app_id": 1,
+      "app_version": 65536,
+      "capabilities": 1,
+      "stack_bytes": 2048,
+      "heap_bytes": 0,
+      "entry_kind": "legacy",
+      "display_name": "Numeric example"
+    },
+    {
+      "artifact": "aspexnum-1.1.0",
+      "source": "src/numeric_v2.c",
+      "name": "ASPEXNUM",
+      "app_id": 1,
+      "app_version": 65792,
+      "capabilities": 4,
+      "stack_bytes": 2048,
+      "heap_bytes": 0,
+      "entry_kind": "legacy",
+      "display_name": "Numeric example"
+    },
+    {
+      "artifact": "aspexgfx-1.0.0",
+      "source": "src/graphics.c",
+      "name": "ASPEXGFX",
+      "app_id": 2,
+      "app_version": 65536,
+      "capabilities": 35,
+      "stack_bytes": 8192,
+      "heap_bytes": 0,
+      "entry_kind": "legacy",
+      "display_name": "Graphics example"
+    },
+    {
+      "artifact": "aspexstore-1.0.0",
+      "source": "../services/examples/storage.c",
+      "name": "ASPEXSTORE",
+      "app_id": 3,
+      "app_version": 65536,
+      "capabilities": 769,
+      "stack_bytes": 8192,
+      "heap_bytes": 0,
+      "abi": 65539,
+      "min_core": 65540,
+      "entry_kind": "legacy",
+      "display_name": "Storage example"
+    },
+    {
+      "artifact": "aspexclean-1.0.0",
+      "source": "../services/examples/cleanup.c",
+      "name": "ASPEXCLEAN",
+      "app_id": 4,
+      "app_version": 65536,
+      "capabilities": 1825,
+      "stack_bytes": 8192,
+      "heap_bytes": 0,
+      "abi": 65539,
+      "min_core": 65540,
+      "entry_kind": "legacy",
+      "display_name": "Cleanup example"
+    },
+    {
+      "artifact": "graphpad-1.0.0",
+      "source": "src/graphpad.c",
+      "name": "GRAPHPAD",
+      "display_name": "GraphPad",
+      "description": "Persistent pixel sketch sheet. Move, draw, erase, undo, and save.",
+      "app_id": 5,
+      "app_version": 65536,
+      "capabilities": 3874,
+      "stack_bytes": 8192,
+      "heap_bytes": 0,
+      "abi": 65540,
+      "min_core": 65540,
+      "entry_kind": "gui",
+      "icon": {
+        "width": 16,
+        "height": 16,
+        "format": 1,
+        "data_hex": "ffff8001800187f187f187f187f187f187f187f187f187f1800180018001ffff"
+      }
+    },
+    {
+      "artifact": "standard-c-1.0.0",
+      "source": "src/standard_c.c",
+      "name": "STANDARD_C",
+      "display_name": "Standard C example",
+      "description": "newlib main, allocation, sorting, formatting, and persistent text I/O.",
+      "app_id": 6,
+      "app_version": 65536,
+      "capabilities": 6912,
+      "stack_bytes": 16384,
+      "heap_bytes": 0,
+      "abi": 65540,
+      "min_core": 65540,
+      "entry_kind": "gui",
+      "standard_c": true
+    }
+  ]
+}

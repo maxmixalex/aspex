@@ -1,0 +1,196 @@
+# Installation and application management
+
+These commands target **Rev 19148 in the maintained EmuGII model**. They do not
+open a physical calculator. The supported image checks, measured updater
+behavior and outstanding hardware conditions are listed in
+[Compatibility](compatibility.md) and [Acceptance](acceptance.md).
+
+Aspex installation has two stages. Install the permanent bootstrap once, then
+install the external Runtime and applications as files. A later Runtime or
+application update uses the second stage only. Preserve the most recent stopped
+NAND when starting the next model session; an old checkpoint also contains old
+user data.
+
+## 1. Build and install the bootstrap
+
+Follow [Building](building.md) to obtain the compiler, model and separately
+acquired original `firmware.sb` and `updater.sb`. Run the following commands from
+the repository root. The original-system NAND must have completed the normal
+language selection and first-run setup, followed by **Shift → ON/C** to save and
+turn off.
+
+```sh
+make build OUT=build/platform STOCK=inputs/firmware.sb
+python tools/model_checkpoint.py snapshot \
+  --input inputs/stock-nand.bin.gz --out checkpoints/before-aspex
+python tools/model_install.py \
+  --firmware build/platform/firmware/aspex-runtime-rev19148.sb \
+  --updater inputs/updater.sb \
+  --binary build/emulator/qemu-system-arm \
+  --binary-receipt build/emulator/build-receipt.json \
+  --seed checkpoints/before-aspex/nand.bin.gz --out runs/bootstrap
+python tools/audit_model_update.py runs/bootstrap --out runs/bootstrap/audit.json
+python tools/model_checkpoint.py snapshot \
+  --input runs/bootstrap/nand-working.bin --out checkpoints/bootstrap
+```
+
+Use a new output directory for each command that creates a session or build.
+The `--binary-receipt` argument is needed for a model built from the pinned
+source recipe; the exactly retained tested binary is also recognized by its
+hash. Add `--library-path /path/to/matching/libraries` when the model requires
+an explicitly paired dynamic loader and libraries.
+
+The installer runs the original ARM updater, checks all three complete system
+copies and leaves the user data drive alone. It does not silently format an
+uninitialized medium. A compatible system-sector delta is also available;
+[the deployment reference](../firmware/README.md#differential-system-deployment)
+describes its full-base preflight and readback requirements. A delta changes the
+bootstrap, whereas an AXRT installation changes only the external Runtime.
+
+## 2. Install Runtime and GraphPad through ordinary Programs
+
+The full build produces the independent Runtime, applications and a combined
+stream manifest. Each part is a small ordinary HP Program. The host repeatedly
+replaces one reserved carrier name, verifies the original USB receiver's source
+readback, selects that Program in the original Program Catalog and presses
+**RUN**. It verifies the actual native command returns before advancing.
+
+```sh
+python emulator/usb_import.py \
+  --seed checkpoints/bootstrap/nand.bin.gz \
+  --firmware build/platform/firmware/aspex-runtime-rev19148.sb \
+  --build-dir build/platform/bootstrap \
+  --runtime build/platform/runtime/aspex-runtime.axrt \
+  --runtime-build build/platform/runtime-build \
+  --binary build/emulator/qemu-system-arm \
+  --binary-receipt build/emulator/build-receipt.json \
+  --imports build/platform/installers/imports-graphpad.stream.json \
+  --execute-stream --out runs/graphpad-install
+```
+
+`AXCHUNK` is the default disposable Program name. Do not use the name of a user
+Program: the original transfer replaces that Program's source. The final carrier
+is replaced with a small completion receipt. It may subsequently be deleted
+through the original Program Catalog.
+
+The default 2,048 package bytes per carrier bounds temporary interpreter memory.
+It is not an application-size limit. The manifest binds every source and the
+complete AXRT/AXF checksum, and only the final part publishes a package. Do not
+upload all same-name parts without executing them in order. Omitting
+`--execute-stream` performs a source transfer only.
+
+The runner verifies the actual selected Program name and source, checks native
+returns, waits for the original RUN/evaluation frames to return, and requests
+normal OFF before producing `runs/graphpad-install/nand-checkpoint.bin.gz`.
+Inspect `run.json`: a checkpoint is also retained after failure for diagnosis,
+so its existence alone does not mean installation succeeded. A successful
+receipt has no `error`, has `stream.completed: true`, and lists the committed
+package hashes. Cold-start execution is checked separately.
+
+## 3. Launch from the original Apps Catalog
+
+```sh
+python emulator/ui.py \
+  --binary build/emulator/qemu-system-arm \
+  --candidate build/platform/firmware/aspex-runtime-rev19148.sb \
+  --seed runs/graphpad-install/nand-checkpoint.bin.gz \
+  --out runs/graphpad-use --port 8765
+```
+
+Open the local URL printed by the viewer. Press **Apps**, select **GraphPad**
+beside the original applications and choose **START**. Use the arrow keys to
+move, **F1** to draw, **F2** to erase, **F3** to undo/redo, **F4** to clear,
+**F5** to save and **F6** or **ON/C** to exit. Exit returns to the original
+Home view. Saving the sketch is explicit; exit does not silently save it.
+
+Use normal **Shift → ON/C** OFF before stopping the session. Continue from
+that session's `nand-working.bin` to retain its changes. The web viewer is only
+the model's front panel; the original OS owns the Apps Catalog and invokes the
+native class callback. No Aspex Manager or manually typed `ASPEX()` call is
+required to start a graphical app.
+
+## Install and update another application
+
+Build an independent AXF using [the SDK](../sdk/README.md). Keep the application's
+unique `app_id` stable and increase `app_version` for an update. Generate a
+stream from the new file:
+
+```sh
+python apps/tools/make_installer.py dist/apps/my-app.axf \
+  --stream --name AXCHUNK --out dist/installers
+```
+
+Run `emulator/usb_import.py` as above with the new manifest and the **latest**
+stopped NAND. Supply the AXRT and exact build receipt for the Runtime currently
+installed. The bootstrap firmware and Runtime need not be rebuilt for an app.
+The loader validates required ABI, capabilities, firmware profile, metadata,
+container integrity and relocations before publication or execution.
+
+A GUI package creates or updates its original App object automatically. The
+package version, icon and description are stored with its metadata. Updates
+preserve the original user-visible name, notes, associated Program and App
+settings. The original **Info** view displays the generated description when
+no user note exists; later updates preserve the user's note. Native function
+packages remain available to PPL through `ASPEX(id,a,b)` without adding an
+unusable graphical row.
+
+Original Apps **Delete** removes the native package and its Catalog entry.
+Original **Clear All** follows the original confirmation flow, removes GUI
+packages through the Runtime and then performs the original App operation.
+If Runtime is unavailable while native entries remain, the native management
+proxy reports that condition instead of deleting only the visible projection.
+Application-private files survive package removal so the same application ID
+can recover its data after reinstallation.
+
+PPL management remains available for scripts and development:
+
+| Command | Result |
+|---|---|
+| `ASPEXCTL(4,id)` | Inspect an installed package |
+| `ASPEXCTL(6,id)` | Disable execution and persist the Catalog state |
+| `ASPEXCTL(7,id)` | Enable the package again |
+| `ASPEXCTL(3,id)` | Remove the package and reconcile its Catalog entry |
+
+## Update, remove or recover Runtime
+
+Build a higher Runtime version and generate its AXRT stream:
+
+```sh
+python integration/build_runtime.py --version 0x00020002 \
+  --out build/runtime-update --dist dist/runtime-update
+python apps/tools/make_installer.py dist/runtime-update/aspex-runtime.axrt \
+  --stream --name AXCHUNK --out dist/runtime-installers
+```
+
+Use the same USB/Program workflow with the latest state and unchanged bootstrap.
+For mixed manifests observed across an update, `--additional-runtime AXRT
+BUILD_DIR` supplies another exact known module identity. A successful SEAL
+publishes the new bank only after validation and readback. Normal same-version
+or older-version updates are rejected; an explicit rollback changes the
+published version baseline.
+
+These commands belong to the permanent bootstrap and work while Runtime is
+absent or disabled:
+
+| Command | Action |
+|---|---|
+| `ASPEXRT(0,0,0)` | Query the active Runtime version |
+| `ASPEXRT(0,1,0)` | Query absent/active/disabled/invalid state |
+| `ASPEXRT(4,0,0)` | Disable Runtime, retaining recovery banks |
+| `ASPEXRT(5,0,0)` | Validate and republish the retained previous Runtime |
+| `ASPEXRT(6,0,0)` | Disable execution and remove the owned Runtime payload/stage |
+
+Runtime removal preserves installed AXF packages, private application data and
+ordinary user objects. Reinstalling Runtime restores their execution path.
+The permanent compatibility shim remains so persisted command and App types
+still have valid original-system entry points. Removing that shim and returning
+to an unmodified stock system requires a separate object-migration procedure;
+flashing an old NAND image restores old user data as well.
+
+If a transfer stops, retain its report and do not assume a final publication.
+Restart a complete package stream from BEGIN using the latest stopped state.
+The previously published Runtime or application remains the protected version
+until a new SEAL commits. For an app update that reports an error after commit,
+inspect its persisted package state before retrying with the same version.
+The transaction contracts are in [AXF format](../runtime/FORMAT.md) and
+[Bootstrap](../bootstrap/README.md).

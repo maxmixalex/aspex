@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Build the independently replaceable Runtime, without original firmware."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools.axrt import pack
+
+SOURCES = [
+    "integration/module.c",
+    "integration/command.c",
+    "integration/stock_value.c",
+    "integration/io.c",
+    "integration/stock_memory.c",
+    "integration/support.c",
+    "runtime/src/loader.c",
+    "runtime/src/manager.c",
+    "runtime/src/call.S",
+    "services/src/stock19148.c",
+    "services/src/resources.c",
+    "catalog/src/stock_catalog.c",
+    "catalog/src/runtime_catalog.c",
+]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, default=ROOT / "build/runtime")
+    parser.add_argument("--dist", type=Path, default=ROOT / "dist/runtime")
+    parser.add_argument("--version", type=lambda x: int(x, 0), default=0x20001)
+    parser.add_argument("--toolchain-prefix", default=os.getenv("CROSS_COMPILE", "arm-none-eabi-"))
+    args = parser.parse_args()
+    out, dist = args.out.resolve(), args.dist.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    dist.mkdir(parents=True, exist_ok=True)
+    cc = shutil.which(args.toolchain_prefix + "gcc")
+    if not cc:
+        parser.error("ARM compiler missing; set CROSS_COMPILE or --toolchain-prefix")
+    flags = [
+        "-mcpu=arm926ej-s",
+        "-marm",
+        "-mfloat-abi=soft",
+        "-Os",
+        "-g0",
+        "-ffreestanding",
+        "-fno-builtin",
+        "-fno-common",
+        "-fno-pic",
+        "-fno-pie",
+        "-fno-ident",
+        "-fno-stack-protector",
+        "-fno-jump-tables",
+        "-fno-unwind-tables",
+        "-fno-asynchronous-unwind-tables",
+        "-ffunction-sections",
+        "-fdata-sections",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-DASPEX_CATALOG=1",
+    ]
+    includes = [
+        "integration",
+        "runtime/include",
+        "runtime/src",
+        "services/include",
+        "catalog/include",
+        "bootstrap/include",
+    ]
+    tracked = set(
+        SOURCES
+        + [
+            "integration/module.ld",
+            "integration/build_runtime.py",
+            "tools/axrt.py",
+            "tools/arm_image.py",
+        ]
+    )
+    for directory in includes:
+        tracked.update(str(path.relative_to(ROOT)) for path in (ROOT / directory).glob("*.h"))
+    source_hashes = {}
+    for relative in sorted(tracked):
+        data = (ROOT / relative).read_bytes()
+        destination = out / "source-snapshot" / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(data)
+        source_hashes[relative] = hashlib.sha256(data).hexdigest()
+    commands = []
+    with (out / "build.log").open("w") as log:
+
+        def run(command):
+            command = list(map(str, command))
+            commands.append(command)
+            log.write("$ " + shlex.join(command) + "\n")
+            log.flush()
+            result = subprocess.run(
+                command,
+                cwd=ROOT,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                check=False,
+            )
+            log.write(result.stdout)
+            log.flush()
+            if result.returncode:
+                raise RuntimeError(result.stdout)
+            return result.stdout
+
+        objects = []
+        for index, src in enumerate(SOURCES):
+            obj = out / f"{index}-{Path(src).stem}.o"
+            run(
+                [
+                    cc,
+                    *flags,
+                    *(["-std=c11"] if src.endswith(".c") else []),
+                    *["-I" + path for path in includes],
+                    "-c",
+                    src,
+                    "-o",
+                    obj,
+                ]
+            )
+            objects.append(obj)
+        elf = out / "aspex-runtime.elf"
+        run(
+            [
+                cc,
+                *flags,
+                "-nostdlib",
+                "-Wl,--emit-relocs,--build-id=none,--no-undefined",
+                "-Wl,-T,integration/module.ld",
+                "-Wl,-Map," + str(out / "aspex-runtime.map"),
+                *objects,
+                "-o",
+                elf,
+            ]
+        )
+        (out / "symbols.txt").write_text(run([args.toolchain_prefix + "nm", "-n", elf]))
+        report = pack(elf, dist / "aspex-runtime.axrt", args.version)
+        if any(
+            hashlib.sha256((ROOT / path).read_bytes()).hexdigest() != expected
+            for path, expected in source_hashes.items()
+        ):
+            raise RuntimeError(
+                "Runtime source changed during compilation; rebuild from a stable checkout"
+            )
+        report.update(
+            schema="aspex.runtime.module-build.v1",
+            compiler=run([cc, "--version"]).splitlines()[0],
+            compiler_sha256=hashlib.sha256(Path(cc).read_bytes()).hexdigest(),
+            elf_sha256=hashlib.sha256(elf.read_bytes()).hexdigest(),
+            applications_linked=[],
+            commands=commands,
+            sources=source_hashes,
+            source_snapshot="source-snapshot",
+        )
+        (out / "build.json").write_text(json.dumps(report, indent=2) + "\n")
+        print(
+            json.dumps(
+                {
+                    key: report[key]
+                    for key in ("module_version", "file_bytes", "sha256", "applications_linked")
+                },
+                indent=2,
+            )
+        )
+
+
+if __name__ == "__main__":
+    main()

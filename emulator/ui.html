@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Aspex · HP 39gII</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#11171c;color:#e9eff2}
+*{box-sizing:border-box}body{margin:0}main{max-width:1050px;margin:28px auto;padding:0 24px;display:grid;grid-template-columns:minmax(260px,390px) 1fr;gap:42px;align-items:start}
+.panel{display:block;width:100%;height:auto;max-height:calc(100vh - 56px);object-fit:contain;cursor:pointer;touch-action:manipulation;user-select:none}
+.intro{padding-top:30px}.eyebrow{font-size:13px;letter-spacing:.14em;color:#6ec6b1}h1{font-size:34px;line-height:1.15;margin:10px 0 18px}p{color:#aab9c3;font-size:15px;line-height:1.75}.status{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:#9fe2c2}.status:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.keys{display:flex;flex-wrap:wrap;gap:8px;margin:26px 0}button{font:inherit;border:1px solid #3c4b55;border-radius:7px;background:#25313a;color:#eef4f6;padding:10px 14px;cursor:pointer}button:hover{background:#34444f}button:focus-visible,input:focus-visible{outline:2px solid #71d6bc;outline-offset:2px}
+.command{margin-top:26px;border-top:1px solid #303b44;padding-top:25px}label{display:block;font-size:14px;margin-bottom:10px}.row{display:flex;gap:8px}input{min-width:0;flex:1;font:15px ui-monospace,monospace;padding:12px;border-radius:7px;border:1px solid #465761;background:#182128;color:#f3f7f8}.run{background:#2b6f5e;border-color:#428875;white-space:nowrap}.hint{font-size:13px;margin-top:12px}#message{min-height:26px;color:#c6e3d9;font-size:14px}footer{margin-top:30px;border-top:1px solid #303b44;padding-top:20px}.stop{font-size:13px;background:transparent;color:#aab9c3}kbd{display:inline-block;padding:1px 5px;border:1px solid #43505a;border-radius:4px;color:#dae4ea;font-size:12px}
+@media(max-width:680px){main{grid-template-columns:1fr;gap:12px;margin:18px auto;padding:0 16px}.panel{max-height:70vh}.intro{padding-top:0}h1{font-size:27px}.keys{margin:16px 0}}
+</style>
+<main>
+  <img class="panel" id="panel" src="/screen.png" alt="HP 39gII 实时前面板，点击计算器按键即可操作" draggable="false">
+  <section class="intro">
+    <div class="eyebrow">ASPEX</div><h1>HP 39gII</h1>
+    <div class="status" id="status">已连接</div>
+    <p>直接点击左侧计算器，或使用电脑键盘输入数字与运算符。原厂应用与 Aspex 原生应用共享这个界面。</p>
+    <div class="keys">
+      <button data-button="home">Home</button><button data-button="apps">Apps</button>
+      <button data-key="a">ALPHA</button><button data-key="shift">SHIFT</button><button data-key="esc">ON / C</button>
+    </div>
+    <p class="hint"><kbd>Enter</kbd> 确认 · <kbd>Esc</kbd> ON/C · <kbd>Backspace</kbd> 删除<br><kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd> 移动 · <kbd>F1</kbd>–<kbd>F6</kbd> 软键</p>
+    <div class="command">
+      <label for="command">输入 Home 命令</label>
+      <form id="form" class="row"><input id="command" autocomplete="off" spellcheck="false" placeholder="ASPEX(1,2,3)"><button class="run">输入并运行</button></form>
+      <p class="hint">先进入 Home 并清空输入行。命令会依次按下计算器按键，较长命令需要几秒。</p>
+      <div id="message" aria-live="polite"></div>
+    </div>
+    <footer>
+      <div class="row"><button id="poweroff">关机保存</button><button id="stop" class="stop">停止模拟器</button></div>
+      <p class="hint">新建或 USB 导入 Program 后，先回到 Home，再点“关机保存”，依次发送 SHIFT、ON/C。等画面关闭、存储完成后，再停止模拟器。</p>
+      <p class="hint">“停止模拟器”或终端 Ctrl+C 直接退出，只保留已写入存储的数据；当前会话中的 USB 源码回读不代表已经保存。关闭网页后计算器仍会运行。</p>
+    </footer>
+  </section>
+</main>
+<script>
+const token="__ASPEX_TOKEN__", panel=document.querySelector('#panel'),message=document.querySelector('#message');
+let pending=Promise.resolve(),stopped=false;
+async function post(path,data){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Aspex-Token':token},body:JSON.stringify(data)});const x=await r.json();if(!r.ok)throw Error(x.error||'输入失败');return x}
+function input(data,finished=''){const actions=Array.isArray(data)?data:[data];pending=pending.catch(()=>{}).then(async()=>{message.textContent='正在输入…';try{for(const action of actions)await post('/api/input',action);message.textContent=finished;}catch(e){message.textContent=e.message;}});return pending}
+panel.addEventListener('click',e=>{const r=panel.getBoundingClientRect();const ratio=Math.min(r.width/panel.naturalWidth,r.height/panel.naturalHeight),w=panel.naturalWidth*ratio,h=panel.naturalHeight*ratio;const x=(e.clientX-r.left-(r.width-w)/2)/ratio,y=(e.clientY-r.top-(r.height-h)/2)/ratio;if(x>=0&&x<panel.naturalWidth&&y>=0&&y<panel.naturalHeight)input({kind:'click',x:Math.floor(x),y:Math.floor(y)});});
+document.querySelectorAll('[data-key]').forEach(b=>b.onclick=()=>input({kind:'key',key:b.dataset.key}));
+document.querySelectorAll('[data-button]').forEach(b=>b.onclick=()=>input({kind:'button',name:b.dataset.button}));
+document.querySelector('#form').onsubmit=e=>{e.preventDefault();const text=document.querySelector('#command').value;if(text.trim())input({kind:'text',text,enter:true});};
+const map={Enter:'ret',Escape:'esc',Backspace:'backspace',Delete:'delete',ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',Home:'home','.':'dot',',':'comma','+':'kp_add','-':'minus','*':'asterisk','/':'slash','(':'bracket_left',')':'bracket_right'};
+window.addEventListener('keydown',e=>{if(e.target.tagName==='INPUT'||e.ctrlKey||e.metaKey||e.altKey||e.repeat||stopped)return;let key=map[e.key]||(/^[0-9]$/.test(e.key)?e.key:/^F[1-6]$/.test(e.key)?e.key.toLowerCase():null);if(key){e.preventDefault();input({kind:'key',key});}});
+async function refresh(){if(stopped)return;try{const r=await fetch('/screen.png');if(!r.ok)throw Error();const url=URL.createObjectURL(await r.blob()),old=panel.src;await new Promise(resolve=>{panel.onload=resolve;panel.onerror=resolve;panel.src=url;});if(old.startsWith('blob:'))URL.revokeObjectURL(old);}catch{}setTimeout(refresh,180)}refresh();
+setInterval(async()=>{if(stopped)return;try{const r=await fetch('/api/status'),s=await r.json();document.querySelector('#status').textContent=s.running?'已连接':'模拟器已停止';}catch{document.querySelector('#status').textContent='连接已关闭';}},2000);
+document.querySelector('#poweroff').onclick=()=>input([{kind:'key',key:'shift'},{kind:'key',key:'esc'}],'已发送原厂 OFF 按键。请等待画面关闭、存储完成后，再停止模拟器。');
+document.querySelector('#stop').onclick=async()=>{await pending;try{await post('/api/stop',{});stopped=true;document.querySelector('#status').textContent='已停止';message.textContent='会话文件已保留。可以关闭网页。';}catch(e){message.textContent=e.message;}};
+</script>
+</html>

@@ -1,0 +1,55 @@
+--- a/hw/arm/stmp3770-board.c
++++ b/hw/arm/stmp3770-board.c
+@@ -66,6 +66,7 @@
+     MachineState parent_obj;
+     STMP3770State soc;
+     bool direct_sram_boot;
++    bool functional_sb_reset;
+ 
+     /* Boot strap pins (modeled as board-level properties). */
+     uint8_t boot_lcd_rs;
+@@ -912,10 +913,11 @@
+ 
+     qemu_devices_reset(type);
+     if (type != RESET_TYPE_SNAPSHOT_LOAD) {
+-        if (s->direct_sram_boot) {
++        if (s->direct_sram_boot || s->functional_sb_reset) {
+             /* These objects have no qbus and are outside qemu_devices_reset.
+-             * Keep this restart contract scoped to raw SRAM firmware/kernel;
+-             * SB/media boot reset requires separate loader-state validation. */
++             * The explicit functional-sb-reset mode only restores hardware
++             * reset state. Its external functional ROM dispatcher must replay
++             * the unchanged SB; this does not implement the original OCROM. */
+             device_cold_reset(DEVICE(&s->soc));
+             device_cold_reset(DEVICE(&s->soc.cpu));
+             s->soc.cpu.env.regs[15] = STMP3770_SRAM_ADDR;
+@@ -1588,6 +1590,16 @@
+     }
+ }
+ 
++static bool stmp3770_get_functional_sb_reset(Object *obj, Error **errp)
++{
++    return STMP3770_BOARD(obj)->functional_sb_reset;
++}
++
++static void stmp3770_set_functional_sb_reset(Object *obj, bool value, Error **errp)
++{
++    STMP3770_BOARD(obj)->functional_sb_reset = value;
++}
++
+ static void stmp3770_board_class_init(ObjectClass *oc, const void *data)
+ {
+     MachineClass *mc = MACHINE_CLASS(oc);
+@@ -1616,6 +1628,12 @@
+     object_class_property_set_description(oc, "boot-lcd-data",
+         "LCD_DATA[5:0] boot strap vector when boot-lcd-rs is 1");
+ 
++    object_class_property_add_bool(oc, "functional-sb-reset",
++                                  stmp3770_get_functional_sb_reset,
++                                  stmp3770_set_functional_sb_reset);
++    object_class_property_set_description(oc, "functional-sb-reset",
++        "Reset CPU/SoC for an external functional SB dispatcher; no original OCROM");
++
+     object_class_property_add_str(oc, "sb-image",
+                                   stmp3770_board_get_sb_image,
+                                   stmp3770_board_set_sb_image);

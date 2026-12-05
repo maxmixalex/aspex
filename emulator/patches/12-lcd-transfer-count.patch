@@ -1,0 +1,124 @@
+--- a/hw/display/stmp3770_lcdif.c
++++ b/hw/display/stmp3770_lcdif.c
+@@ -732,28 +732,6 @@
+     lcdif_update_irq(s);
+ }
+ 
+-static unsigned int lcdif_data_words(STMP3770LCDIFState *s,
+-                                     uint8_t valid_bytes)
+-{
+-    unsigned int words = 0;
+-
+-    if (s->ctrl0 & CTRL0_WORD_LENGTH) {
+-        while (valid_bytes) {
+-            words += valid_bytes & 1;
+-            valid_bytes >>= 1;
+-        }
+-        return words;
+-    }
+-
+-    if ((valid_bytes & 0x3) == 0x3) {
+-        words++;
+-    }
+-    if ((valid_bytes & 0xc) == 0xc) {
+-        words++;
+-    }
+-    return words;
+-}
+-
+ static void lcdif_data_swizzle(STMP3770LCDIFState *s, uint8_t data[4],
+                                 uint8_t *valid_bytes)
+ {
+@@ -823,36 +801,56 @@
+     }
+ }
+ 
++/* Functional system-mode transfer limit. There is no modeled preload FIFO;
++ * writes while stopped are not driven onto the panel bus. BYPASS retains the
++ * old unbounded functional path, not cycle-accurate streaming.
++ */
++static unsigned int lcdif_transfer_words_remaining(STMP3770LCDIFState *s)
++{
++    if (!(s->ctrl0 & CTRL0_RUN)) {
++        return 0;
++    }
++    if (s->ctrl0 & CTRL0_BYPASS_COUNT) {
++        return UINT_MAX;
++    }
++    return s->ctrl0 & CTRL0_COUNT_MASK;
++}
++
+ static unsigned int lcdif_panel_write_packed(STMP3770LCDIFState *s,
+                                              uint8_t data[4],
+                                              uint8_t valid_bytes,
+-                                             bool data_select)
++                                             bool data_select,
++                                             unsigned int max_words)
+ {
+     uint8_t packed[4];
+     uint8_t byte_packing = (s->ctrl1 >> 16) & 0xf;
+     unsigned int i;
+     unsigned int packed_len = 0;
++    unsigned int words = 0;
+ 
+     valid_bytes &= byte_packing;
+     lcdif_data_swizzle(s, data, &valid_bytes);
+     lcdif_data_shift(s, data);
+     if (s->ctrl0 & CTRL0_WORD_LENGTH) {
+         for (i = 0; i < 4; i++) {
+-            if (valid_bytes & (1U << i)) {
++            if ((valid_bytes & (1U << i)) && words < max_words) {
+                 packed[packed_len++] = data[i];
++                words++;
+             }
+         }
+     } else {
+         for (i = 0; i < 4; i += 2) {
+-            if ((valid_bytes & (3U << i)) == (3U << i)) {
++            if ((valid_bytes & (3U << i)) == (3U << i) &&
++                words < max_words) {
+                 packed[packed_len++] = data[i];
+                 packed[packed_len++] = data[i + 1];
++                words++;
+             }
+         }
+     }
+ 
+     lcdif_panel_write(s, packed, packed_len, data_select);
+-    return lcdif_data_words(s, valid_bytes);
++    return words;
+ }
+ 
+ static unsigned int lcdif_panel_write_buffer(STMP3770LCDIFState *s,
+@@ -860,14 +858,18 @@
+                                               bool data_select)
+ {
+     unsigned int words = 0;
+-
+-    while (len) {
++    unsigned int remaining = lcdif_transfer_words_remaining(s);
++
++    while (len && remaining) {
+         uint8_t data[4] = { 0 };
+         size_t chunk = MIN(len, sizeof(data));
+         uint8_t valid_bytes = (1U << chunk) - 1;
+ 
+         memcpy(data, buf, chunk);
+-        words += lcdif_panel_write_packed(s, data, valid_bytes, data_select);
++        unsigned int emitted = lcdif_panel_write_packed(s, data, valid_bytes,
++                                                       data_select, remaining);
++        words += emitted;
++        remaining -= emitted;
+         buf += chunk;
+         len -= chunk;
+     }
+@@ -1097,7 +1099,8 @@
+         lcdif_consume_data_words(s,
+                                  lcdif_panel_write_packed(s, data,
+                                                           (1U << size) - 1,
+-                                                          data_select));
++                                                          data_select,
++                                                          lcdif_transfer_words_remaining(s)));
+         break;
+     }
+     case REG_STAT:

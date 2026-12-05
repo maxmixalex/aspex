@@ -1,0 +1,34 @@
+{
+  "index_url": "https://deb.debian.org/debian/dists/trixie/main/binary-amd64/Packages.gz",
+  "index_sha256": "4967137e99422deb3b08e4eab8d6e756abfc826ef2c3744f50c1ab8ed053bf7e",
+  "packages": [
+    {
+      "package": "binutils-arm-none-eabi",
+      "version": "2.44-3+23+b1",
+      "url": "https://deb.debian.org/debian/pool/main/b/binutils-arm-none-eabi/binutils-arm-none-eabi_2.44-3+23+b1_amd64.deb",
+      "sha256": "c9c4944e54de852536b4f6a238a682c38a6243cdc2843dd1c4f587e046c0615b",
+      "bytes": 2924248
+    },
+    {
+      "package": "gcc-arm-none-eabi",
+      "version": "15:14.2.rel1-1",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-arm-none-eabi/gcc-arm-none-eabi_14.2.rel1-1_amd64.deb",
+      "sha256": "99252fdda02ad134e8c3c344d3c843f7aa5c0d006e92a5b3d53daf4bd935b5d3",
+      "bytes": 58042936
+    },
+    {
+      "package": "libnewlib-dev",
+      "version": "4.5.0.20241231-1",
+      "url": "https://deb.debian.org/debian/pool/main/n/newlib/libnewlib-dev_4.5.0.20241231-1_all.deb",
+      "sha256": "feb2ed49a464b0346e42c3506088a41025273bff5f8e6bc5777afeac3704b3c1",
+      "bytes": 263176
+    },
+    {
+      "package": "libnewlib-arm-none-eabi",
+      "version": "4.5.0.20241231-1",
+      "url": "https://deb.debian.org/debian/pool/main/n/newlib/libnewlib-arm-none-eabi_4.5.0.20241231-1_all.deb",
+      "sha256": "b444760d62896f03db89d6db94936929f300b72445763557fa94da32b7732f51",
+      "bytes": 48339684
+    }
+  ]
+}

@@ -1,0 +1,206 @@
+--- a/hw/arm/stmp3770_uartdbg.c
++++ b/hw/arm/stmp3770_uartdbg.c
+@@ -65,7 +65,12 @@
+ 
+     if (s->tx_count != 0) {
+         flags &= ~UARTDBG_FR_TXFE;
+-        flags |= UARTDBG_FR_TXFF | UARTDBG_FR_BUSY;
++    }
++    if (s->tx_count >= depth) {
++        flags |= UARTDBG_FR_TXFF;
++    }
++    if (s->tx_count != 0 || s->tx_shift_busy) {
++        flags |= UARTDBG_FR_BUSY;
+     }
+     if (s->rx_count == 0) {
+         flags |= UARTDBG_FR_RXFE;
+@@ -164,7 +169,10 @@
+ {
+     uint8_t ch = s->tx_byte;
+ 
+-    s->tx_count = 0;
++    s->tx_shift_busy = false;
++    if (!(s->lcr & UARTDBG_LCR_FEN)) {
++        s->tx_count = 0;
++    }
+ 
+     if (s->cr & UARTDBG_CR_LBE) {
+         uartdbg_put_rx(s, ch);
+@@ -177,7 +185,7 @@
+ {
+     uint64_t byte_time;
+ 
+-    if (s->tx_count == 0) {
++    if (s->tx_shift_busy || s->tx_count == 0) {
+         return;
+     }
+ 
+@@ -186,20 +194,30 @@
+         return;
+     }
+ 
+-    byte_time = uartdbg_byte_time_ns(s);
+-    if (byte_time == 0) {
++    /* STMP3770 v1.04 p705 describes 16-byte FIFOs and a separate shift
++     * register; p709 distinguishes FIFO empty from transmitter busy.
++     * The p714 8-entry threshold table conflicts with that capacity.
++     * Keep the existing IFLS mapping and RX behavior in this patch. */
++    while (s->tx_count != 0) {
++        if (s->lcr & UARTDBG_LCR_FEN) {
++            s->tx_byte = s->tx_fifo[s->tx_pos];
++            s->tx_pos = (s->tx_pos + 1) & (UARTDBG_FIFO_DEPTH - 1);
++            s->tx_count--;
++        }
++        s->tx_shift_busy = true;
++        /* Moving FIFO data into the shifter is a real occupancy change.
++         * An unchanged level after ICR must still not recreate an IRQ. */
++        uartdbg_update_ris(s);
++        byte_time = uartdbg_byte_time_ns(s);
++        if (byte_time != 0) {
++            s->tx_baud_timer_active = true;
++            timer_mod(s->tx_baud_timer,
++                      qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + byte_time);
++            return;
++        }
+         uartdbg_tx_send(s);
+         uartdbg_update_ris(s);
+-        return;
+-    }
+-
+-    if (s->tx_baud_timer_active) {
+-        return;
+-    }
+-
+-    s->tx_baud_timer_active = true;
+-    timer_mod(s->tx_baud_timer,
+-              qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + byte_time);
++    }
+ }
+ 
+ static void uartdbg_tx_baud_cb(void *opaque)
+@@ -207,8 +225,13 @@
+     STMP3770UARTDebugState *s = STMP3770_UARTDBG(opaque);
+ 
+     s->tx_baud_timer_active = false;
+-    uartdbg_tx_send(s);
++    if (s->tx_shift_busy) {
++        uartdbg_tx_send(s);
++    }
+     uartdbg_update_ris(s);
++    /* Finish the current character even if disabled mid-frame; only load
++     * the next queued byte when UARTEN and TXE are enabled. */
++    uartdbg_tx_process(s);
+ }
+ 
+ static void uartdbg_reset_fifo(STMP3770UARTDebugState *s)
+@@ -297,6 +320,10 @@
+     s->ris = 0;
+     s->dmacr = 0;
+     s->tx_count = 0;
++    s->tx_pos = 0;
++    s->tx_byte = 0;
++    s->tx_shift_busy = false;
++    memset(s->tx_fifo, 0, sizeof(s->tx_fifo));
+     s->rx_irq_level = false;
+     s->tx_irq_level = true;
+     s->tx_baud_timer_active = false;
+@@ -374,9 +401,16 @@
+         ch = value;
+         if ((s->cr & (UARTDBG_CR_UARTEN | UARTDBG_CR_TXE)) ==
+             (UARTDBG_CR_UARTEN | UARTDBG_CR_TXE)) {
+-            if (s->tx_count == 0) {
+-                s->tx_count = 1;
+-                s->tx_byte = ch;
++            if (s->tx_count < uartdbg_fifo_depth(s)) {
++                if (s->lcr & UARTDBG_LCR_FEN) {
++                    unsigned slot = (s->tx_pos + s->tx_count) &
++                                    (UARTDBG_FIFO_DEPTH - 1);
++                    s->tx_fifo[slot] = ch;
++                    s->tx_count++;
++                } else {
++                    s->tx_count = 1;
++                    s->tx_byte = ch;
++                }
+                 /* Observe enqueue before a zero-baud-delay drain can occur. */
+                 uartdbg_update_ris(s);
+                 uartdbg_tx_process(s);
+@@ -396,6 +430,10 @@
+     case UARTDBG_LCR_H:
+         if ((s->lcr ^ value) & UARTDBG_LCR_FEN) {
+             uartdbg_reset_fifo(s);
++            /* Flush queued bytes when changing FIFO mode, but keep the
++             * current character and its already scheduled completion. */
++            s->tx_pos = 0;
++            s->tx_count = s->tx_shift_busy && !(value & UARTDBG_LCR_FEN);
+         }
+         s->lcr = value & 0xff;
+         uartdbg_update_ris(s);
+@@ -403,6 +441,7 @@
+     case UARTDBG_CR:
+         s->cr = value & UARTDBG_CR_RW_MASK;
+         uartdbg_update_ris(s);
++        uartdbg_tx_process(s);
+         break;
+     case UARTDBG_IFLS:
+         s->ifls = value & UARTDBG_IFLS_RW_MASK;
+@@ -473,6 +512,26 @@
+ {
+     STMP3770UARTDebugState *s = opaque;
+ 
++    if (version_id < 3) {
++        /* Version 2 had one pending tx_byte and no queue. Preserve its
++         * timer and already latched RIS; do not manufacture a crossing. */
++        s->tx_pos = 0;
++        memset(s->tx_fifo, 0, sizeof(s->tx_fifo));
++        s->tx_shift_busy = s->tx_baud_timer_active;
++        if (s->lcr & UARTDBG_LCR_FEN) {
++            if (s->tx_shift_busy) {
++                s->tx_count = 0;
++            } else if (s->tx_count != 0) {
++                s->tx_fifo[0] = s->tx_byte;
++            }
++        }
++    }
++    if (s->rx_count > uartdbg_fifo_depth(s) ||
++        s->tx_count > uartdbg_fifo_depth(s) ||
++        s->tx_pos >= UARTDBG_FIFO_DEPTH ||
++        s->tx_shift_busy != s->tx_baud_timer_active) {
++        return -EINVAL;
++    }
+     /* Derived threshold history is reconstructed without latching a new
+      * event. The migrated RIS already contains the interrupt latch state. */
+     s->rx_irq_level = s->rx_count >=
+@@ -485,7 +544,7 @@
+ static const VMStateDescription vmstate_uartdbg = {
+     .name = "stmp3770-uartdbg",
+     .post_load = uartdbg_post_load,
+-    .version_id = 2,
++    .version_id = 3,
+     .minimum_version_id = 2,
+     .fields = (const VMStateField[]) {
+         VMSTATE_UINT32(rsr, STMP3770UARTDebugState),
+@@ -505,6 +564,10 @@
+         VMSTATE_UINT8(tx_byte, STMP3770UARTDebugState),
+         VMSTATE_BOOL(tx_baud_timer_active, STMP3770UARTDebugState),
+         VMSTATE_TIMER_PTR(tx_baud_timer, STMP3770UARTDebugState),
++        VMSTATE_UINT8_ARRAY_V(tx_fifo, STMP3770UARTDebugState,
++                             UARTDBG_FIFO_DEPTH, 3),
++        VMSTATE_UINT8_V(tx_pos, STMP3770UARTDebugState, 3),
++        VMSTATE_BOOL_V(tx_shift_busy, STMP3770UARTDebugState, 3),
+         VMSTATE_END_OF_LIST()
+     }
+ };
+--- a/include/hw/arm/stmp3770_uartdbg.h
++++ b/include/hw/arm/stmp3770_uartdbg.h
+@@ -40,6 +40,11 @@
+     uint8_t rx_count;
+     uint8_t tx_count;
+     uint8_t tx_byte;
++    /* FEN=1: queued bytes exclude the independently shifting tx_byte.
++     * FEN=0: retain the existing one-byte holding-register timing. */
++    uint8_t tx_fifo[16];
++    uint8_t tx_pos;
++    bool tx_shift_busy;
+     /* Derived occupancy conditions; reconstructed after migration. */
+     bool rx_irq_level;
+     bool tx_irq_level;

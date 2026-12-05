@@ -1,0 +1,25 @@
+{
+  "before_write": [
+    {
+      "cdb_hex": "c1200008000500000000000000000000",
+      "data_hex": "",
+      "provenance": "original uploader 429B00 -> 4298C0(info8),429790(info7) -> 431020/431070; SB version BCD=>5.0.0; drive byte is substituted from actual logical table"
+    },
+    {
+      "cdb_hex": "c1200007000500000000000000000000",
+      "data_hex": "",
+      "provenance": "original uploader 429B00 -> 4298C0(info8),429790(info7) -> 431020/431070; SB version BCD=>5.0.0; drive byte is substituted from actual logical table"
+    }
+  ],
+  "after_write": [],
+  "source": "Retained original-updater protocol evidence; raw research material is distributed separately from this source tree",
+  "source_sha256": "1b9218eb0e3ce99f0d99fa1be2e7968e3bf5274277188b82b7e8763bd800b183",
+  "version": [
+    5,
+    0,
+    0
+  ],
+  "guest_semantics": "original C120 handler1DBEA returns0 without media effects; success is not a persisted version claim",
+  "reserved_bytes": "CDB bytes10..15 initialized0 by host harness; not a claim that original Windows serializer wrote them",
+  "flush": "no independent flush CDB established; original C123 completes its internal write path; full readback and a new-process verification must establish persistence"
+}

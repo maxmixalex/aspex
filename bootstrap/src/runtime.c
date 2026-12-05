@@ -1,0 +1,544 @@
+#include "internal.h"
+#include "stock_memory.h"
+#include "stock_value.h"
+#include "ax_catalog.h"
+
+#define JOURNAL_MAGIC 0x4A525841u
+#define DISABLED_BANK 0xFFFFFFFFu
+#define MISSING_FILE 0xF030500Cu
+static const char *const names[] = {"AXRTSTG.bin", "AXRT0.bin", "AXRT1.bin", "AXRJ0.dat",
+                                    "AXRJ1.dat"};
+struct journal
+{
+    uint32_t magic, format, sequence, bank, version, crc, file_bytes, checksum;
+};
+struct journals
+{
+    struct journal record[2];
+    uint32_t valid;
+    int newest;
+};
+struct module
+{
+    void *allocation;
+    uint8_t *raw;
+    uint32_t allocation_bytes;
+    struct axrt_header header;
+};
+_Static_assert(sizeof(struct journal) == 32, "Runtime journal");
+
+static void copy(void *out, const void *in, uint32_t n)
+{
+    uint8_t *d = out;
+    const uint8_t *s = in;
+    while (n--)
+        *d++ = *s++;
+}
+static void zero(void *out, uint32_t n)
+{
+    volatile uint8_t *d = out;
+    while (n--)
+        *d++ = 0;
+}
+static uint32_t crc_bytes(const uint8_t *p, uint32_t n, uint32_t omitted)
+{
+    uint32_t crc = ~0u;
+    for (uint32_t i = 0; i < n; i++)
+    {
+        uint32_t v = (i >= omitted && i - omitted < 4u) ? 0u : p[i];
+        crc ^= v;
+        for (uint32_t bit = 0; bit < 8; bit++)
+            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+    }
+    return ~crc;
+}
+static int32_t open_file(uint32_t file, int write)
+{
+    uint16_t name[16];
+    uint32_t i = 0;
+    if (file >= 5)
+        return AX_BOOT_E_ARGUMENT;
+    do
+    {
+        name[i] = (uint8_t)names[file][i];
+    } while (name[i++] && i < 16);
+    return ((int32_t (*)(const uint16_t *, const char *))0x3B0945u)(name, write ? "w" : "r");
+}
+static int32_t read_file(int32_t h, void *p, uint32_t n)
+{
+    return ((int32_t (*)(int32_t, void *, uint32_t))0x29001u)(h, p, n);
+}
+static int32_t write_file(int32_t h, const void *p, uint32_t n)
+{
+    return ((int32_t (*)(int32_t, const void *, uint32_t))0x28F77u)(h, p, n);
+}
+static int32_t close_file(int32_t h)
+{
+    return ((int32_t (*)(int32_t))0x28F59u)(h);
+}
+static int32_t replace(uint32_t file, const void *p, uint32_t n)
+{
+    int32_t h = open_file(file, 1);
+    if (h < 0)
+        return AX_BOOT_E_IO;
+    int32_t wrote = n ? write_file(h, p, n) : 0, closed = close_file(h);
+    return wrote == (int32_t)n && !closed ? AX_BOOT_OK : AX_BOOT_E_IO;
+}
+static void unload(struct module *m)
+{
+    if (m->allocation)
+    {
+        zero(m->allocation, m->allocation_bytes);
+        ax_stock_release(m->allocation);
+    }
+    zero(m, sizeof(*m));
+}
+static int32_t header_check(const struct axrt_header *h, uint32_t *allocation)
+{
+    if (h->magic != AXRT_MAGIC || h->format != AXRT_FORMAT || h->header_bytes != 64 || h->flags ||
+        h->reserved[0] || h->reserved[1] || h->reserved[2] || h->reserved[3] ||
+        !h->module_version || h->image_bytes < 4 || (h->image_bytes & 3) || (h->bss_bytes & 3) ||
+        (h->entry_offset & ~1u) >= h->image_bytes ||
+        (!(h->entry_offset & 1) && (h->entry_offset & 3)))
+        return AX_BOOT_E_FORMAT;
+    if (h->firmware_revision != AX_BOOT_REVISION)
+        return AX_BOOT_E_FIRMWARE;
+    if (h->image_bytes > UINT32_MAX - 64 || h->bss_bytes > UINT32_MAX - 64 - h->image_bytes ||
+        h->reloc_count > h->image_bytes / 4 ||
+        h->reloc_count > (UINT32_MAX - 64 - h->image_bytes) / 4 ||
+        h->file_bytes != 64 + h->image_bytes + 4 * h->reloc_count || h->file_bytes > INT32_MAX)
+        return AX_BOOT_E_FORMAT;
+    uint32_t n = 64 + h->image_bytes + h->bss_bytes;
+    if (n < h->file_bytes)
+        n = h->file_bytes;
+    if (n > UINT32_MAX - 32)
+        return AX_BOOT_E_FORMAT;
+    *allocation = n + 7;
+    return AX_BOOT_OK;
+}
+static int32_t read_module(uint32_t file, struct module *m)
+{
+    zero(m, sizeof(*m));
+    int32_t fd = open_file(file, 0);
+    if (fd < 0)
+        return (uint32_t)fd == MISSING_FILE ? AX_BOOT_E_ABSENT : AX_BOOT_E_IO;
+    int32_t status = AX_BOOT_E_FORMAT;
+    if (read_file(fd, &m->header, 64) != 64)
+        goto closed;
+    status = header_check(&m->header, &m->allocation_bytes);
+    if (status)
+        goto closed;
+    m->allocation = ax_stock_allocate(m->allocation_bytes);
+    if (!m->allocation)
+    {
+        status = AX_BOOT_E_MEMORY;
+        goto closed;
+    }
+    m->raw = (uint8_t *)(((uintptr_t)m->allocation + 7u) & ~(uintptr_t)7u);
+    copy(m->raw, &m->header, 64);
+    if (read_file(fd, m->raw + 64, m->header.file_bytes - 64) !=
+        (int32_t)(m->header.file_bytes - 64))
+    {
+        status = AX_BOOT_E_IO;
+        goto closed;
+    }
+    uint8_t extra;
+    if (read_file(fd, &extra, 1) != 0)
+    {
+        status = AX_BOOT_E_FORMAT;
+        goto closed;
+    }
+    status =
+        crc_bytes(m->raw, m->header.file_bytes, 40) == m->header.crc32 ? AX_BOOT_OK : AX_BOOT_E_CRC;
+    if (!status)
+    {
+        const uint32_t *rel = (const uint32_t *)(m->raw + 64 + m->header.image_bytes);
+        uint32_t previous = 0, memory = m->header.image_bytes + m->header.bss_bytes;
+        for (uint32_t i = 0; i < m->header.reloc_count; i++)
+        {
+            uint32_t site = rel[i];
+            if ((site & 3) || site > m->header.image_bytes - 4 || (i && site <= previous) ||
+                (*(const uint32_t *)(m->raw + 64 + site) & ~1u) >= memory)
+            {
+                status = AX_BOOT_E_RELOC;
+                break;
+            }
+            previous = site;
+        }
+    }
+closed:
+    if (close_file(fd))
+        status = AX_BOOT_E_IO;
+    if (status)
+        unload(m);
+    return status;
+}
+static int journal_valid(const struct journal *j)
+{
+    return j->magic == JOURNAL_MAGIC && j->format == 1 && j->sequence &&
+           j->checksum == crc_bytes((const uint8_t *)j, 28, UINT32_MAX) &&
+           ((j->bank < 2 && j->version && j->file_bytes >= 64) ||
+            (j->bank == DISABLED_BANK && !j->version && !j->file_bytes && !j->crc));
+}
+static int32_t read_journals(struct journals *j)
+{
+    zero(j, sizeof(*j));
+    j->newest = -1;
+    for (uint32_t i = 0; i < 2; i++)
+    {
+        int32_t fd = open_file(3 + i, 0);
+        if (fd < 0)
+        {
+            if ((uint32_t)fd == MISSING_FILE)
+                continue;
+            return AX_BOOT_E_IO;
+        }
+        int32_t n = read_file(fd, &j->record[i], 32);
+        uint8_t extra = 0;
+        int32_t end = n == 32 ? read_file(fd, &extra, 1) : 0, closed = close_file(fd);
+        if (n < 0 || end < 0 || closed)
+            return AX_BOOT_E_IO;
+        if (n != 32 || end || !journal_valid(&j->record[i]))
+            continue;
+        j->valid |= 1u << i;
+        if (j->newest < 0 || j->record[i].sequence > j->record[j->newest].sequence)
+            j->newest = (int)i;
+    }
+    if (j->valid == 3 && j->record[0].sequence == j->record[1].sequence)
+        return AX_BOOT_E_STATE;
+    return AX_BOOT_OK;
+}
+static int32_t load_record(const struct journal *j, struct module *m)
+{
+    int32_t status = read_module(1 + j->bank, m);
+    if (status)
+        return status;
+    if (m->header.module_version != j->version || m->header.crc32 != j->crc ||
+        m->header.file_bytes != j->file_bytes)
+    {
+        unload(m);
+        return AX_BOOT_E_STATE;
+    }
+    return AX_BOOT_OK;
+}
+static int32_t select_module(const struct journals *j, struct module *m, int *selected)
+{
+    zero(m, sizeof(*m));
+    *selected = -1;
+    if (j->newest < 0)
+        return AX_BOOT_E_ABSENT;
+    if (j->record[j->newest].bank == DISABLED_BANK)
+        return AX_BOOT_E_DISABLED;
+    int32_t failure = AX_BOOT_E_ABSENT;
+    for (uint32_t pass = 0; pass < 2; pass++)
+    {
+        uint32_t i = (uint32_t)j->newest ^ pass;
+        if (!(j->valid & (1u << i)) || j->record[i].bank == DISABLED_BANK)
+            continue;
+        failure = load_record(&j->record[i], m);
+        if (!failure)
+        {
+            *selected = (int)i;
+            return AX_BOOT_OK;
+        }
+    }
+    return failure;
+}
+static uint32_t module_state(int32_t status)
+{
+    return !status                        ? AX_BOOT_ACTIVE
+           : status == AX_BOOT_E_DISABLED ? AX_BOOT_DISABLED
+           : status == AX_BOOT_E_ABSENT   ? AX_BOOT_ABSENT
+                                          : AX_BOOT_INVALID;
+}
+uint32_t ax_boot_catalog_state(void)
+{
+    struct journals j;
+    struct module m;
+    int selected;
+    int32_t status = read_journals(&j);
+    if (status)
+        return AX_BOOT_INVALID;
+    status = select_module(&j, &m, &selected);
+    uint32_t state = module_state(status);
+    unload(&m);
+    return state;
+}
+static int32_t commit_keep(struct journals *all, struct journal *next, int keep)
+{
+    uint32_t seq = all->newest < 0 ? 0 : all->record[all->newest].sequence;
+    if (seq == UINT32_MAX)
+        return AX_BOOT_E_STATE;
+    uint32_t slot = keep >= 0         ? ((uint32_t)keep ^ 1u)
+                    : all->newest < 0 ? 0
+                                      : ((uint32_t)all->newest ^ 1u);
+    next->magic = JOURNAL_MAGIC;
+    next->format = 1;
+    next->sequence = seq + 1;
+    next->checksum = crc_bytes((const uint8_t *)next, 28, UINT32_MAX);
+    int32_t s = replace(3 + slot, next, 32);
+    if (s)
+        return s;
+    struct journals verify;
+    s = read_journals(&verify);
+    if (s)
+        return s;
+    if (verify.newest != (int)slot || verify.record[slot].sequence != next->sequence ||
+        verify.record[slot].checksum != next->checksum)
+        return AX_BOOT_E_IO;
+    *all = verify;
+    return AX_BOOT_OK;
+}
+static int32_t commit(struct journals *all, struct journal *next)
+{
+    return commit_keep(all, next, -1);
+}
+static int32_t put(uint32_t offset, const ax_value *value, uint32_t *result)
+{
+    uint8_t block[AX_BOOT_CHUNK_BYTES];
+    int32_t n = ax_stock_hex(value, block, sizeof(block));
+    if (n < 0)
+    {
+        uint32_t word;
+        if (ax_boot_read_u31(value, &word) || word > 65535)
+            return AX_BOOT_E_ARGUMENT;
+        block[0] = (uint8_t)word;
+        block[1] = (uint8_t)(word >> 8);
+        n = 2;
+    }
+    if (!n || offset > INT32_MAX - (uint32_t)n)
+        return AX_BOOT_E_ARGUMENT;
+    uint32_t bytes = offset + (uint32_t)n;
+    uint8_t *copy_buffer = ax_stock_allocate(bytes);
+    if (!copy_buffer)
+        return AX_BOOT_E_MEMORY;
+    int32_t status = AX_BOOT_E_IO, fd = open_file(0, 0);
+    if (fd < 0)
+        goto finished;
+    int32_t got = offset ? read_file(fd, copy_buffer, offset) : 0;
+    uint8_t extra;
+    int32_t end = got == (int32_t)offset ? read_file(fd, &extra, 1) : -1;
+    int32_t closed = close_file(fd);
+    if (got != (int32_t)offset || end || closed)
+    {
+        status = AX_BOOT_E_STATE;
+        goto finished;
+    }
+    copy(copy_buffer + offset, block, (uint32_t)n);
+    status = replace(0, copy_buffer, bytes);
+    if (!status)
+        *result = bytes;
+finished:
+    zero(copy_buffer, bytes);
+    ax_stock_release(copy_buffer);
+    return status;
+}
+static int32_t seal(struct journals *j, uint32_t *result)
+{
+    struct module staged;
+    int32_t s = read_module(0, &staged);
+    if (s)
+        return s;
+    int latest = -1, protected = -1;
+    for (uint32_t i = 0; i < 2; i++)
+        if ((j->valid & (1u << i)) && j->record[i].bank < 2 &&
+            (latest < 0 || j->record[i].sequence > j->record[latest].sequence))
+            latest = (int)i;
+    if (latest >= 0 && staged.header.module_version <= j->record[latest].version)
+    {
+        int exact_reinstall = j->newest >= 0 && j->record[j->newest].bank == DISABLED_BANK &&
+                              staged.header.module_version == j->record[latest].version &&
+                              staged.header.crc32 == j->record[latest].crc &&
+                              staged.header.file_bytes == j->record[latest].file_bytes;
+        if (!exact_reinstall)
+        {
+            unload(&staged);
+            return AX_BOOT_E_VERSION;
+        }
+    }
+    /* Preserve the bank AND journal of the module that can actually load.
+       A newer checksum-valid journal may reference an absent/corrupt bank. */
+    if (latest >= 0)
+        for (uint32_t pass = 0; pass < 2; pass++)
+        {
+            uint32_t i = (uint32_t)latest ^ pass;
+            if (!(j->valid & (1u << i)) || j->record[i].bank == DISABLED_BANK)
+                continue;
+            struct module existing;
+            s = load_record(&j->record[i], &existing);
+            if (!s)
+            {
+                unload(&existing);
+                protected = (int)i;
+                break;
+            }
+            if (s == AX_BOOT_E_IO || s == AX_BOOT_E_MEMORY)
+            {
+                unload(&staged);
+                return s;
+            }
+        }
+    uint32_t bank = protected < 0 ? 0 : (j->record[protected].bank ^ 1u);
+    struct journal next = {
+        0, 0, 0, bank, staged.header.module_version, staged.header.crc32, staged.header.file_bytes,
+        0};
+    s = replace(1 + bank, staged.raw, staged.header.file_bytes);
+    unload(&staged);
+    if (s)
+        return s;
+    struct module verified;
+    s = load_record(&next, &verified);
+    if (s)
+        return s;
+    unload(&verified);
+    s = commit_keep(j, &next, protected);
+    if (!s)
+        *result = next.version;
+    return s;
+}
+static int32_t rollback(struct journals *j, uint32_t *result)
+{
+    if (j->newest < 0)
+        return AX_BOOT_E_ABSENT;
+    uint32_t other = (uint32_t)j->newest ^ 1u;
+    if (!(j->valid & (1u << other)) || j->record[other].bank == DISABLED_BANK)
+        return AX_BOOT_E_ABSENT;
+    struct module previous;
+    int32_t s = load_record(&j->record[other], &previous);
+    if (s)
+        return s;
+    unload(&previous);
+    int keep = (int)other;
+    if (j->record[j->newest].bank != DISABLED_BANK)
+    {
+        struct module current;
+        s = load_record(&j->record[j->newest], &current);
+        if (!s)
+        {
+            unload(&current);
+            keep = j->newest;
+        }
+        else if (s == AX_BOOT_E_IO || s == AX_BOOT_E_MEMORY)
+            return s;
+    }
+    /* If current code is invalid, never truncate the only valid fallback
+       journal. A valid current module remains the recovery choice otherwise. */
+    struct journal next = j->record[other];
+    s = commit_keep(j, &next, keep);
+    if (!s)
+        *result = next.version;
+    return s;
+}
+__attribute__((noinline)) int32_t ax_boot_manage(uint32_t op, uint32_t offset,
+                                                 const ax_value *value, uint32_t *result)
+{
+    *result = 0;
+    if (op == AX_RT_PUT)
+        return put(offset, value, result);
+    uint32_t unused;
+    if (ax_boot_read_u31(value, &unused) || unused)
+        return AX_BOOT_E_ARGUMENT;
+    if (op == AX_RT_BEGIN)
+    {
+        if (offset)
+            return AX_BOOT_E_ARGUMENT;
+        int32_t s = replace(0, 0, 0);
+        if (!s)
+            *result = 1;
+        return s;
+    }
+    struct journals j;
+    int32_t s = read_journals(&j);
+    if (s)
+        return s;
+    if (op == AX_RT_QUERY)
+    {
+        struct module m;
+        int selected;
+        s = select_module(&j, &m, &selected);
+        const struct journal *active = selected < 0 ? 0 : &j.record[selected];
+        switch (offset)
+        {
+        case 0:
+            *result = active ? active->version : 0;
+            break;
+        case 1:
+            *result = module_state(s);
+            break;
+        case 2:
+            *result = j.newest < 0 ? 0 : j.record[j.newest].sequence;
+            break;
+        case 3:
+            *result = active ? active->bank + 1 : 0;
+            break;
+        case 4:
+            *result = active ? active->file_bytes : 0;
+            break;
+        case 5:
+            *result = active ? active->crc : 0;
+            break;
+        case 6:
+            *result = AX_BOOT_ABI;
+            break;
+        case 7:
+            *result = (uint32_t)(-s);
+            break;
+        default:
+            unload(&m);
+            return AX_BOOT_E_ARGUMENT;
+        }
+        unload(&m);
+        return AX_BOOT_OK;
+    }
+    if (offset)
+        return AX_BOOT_E_ARGUMENT;
+    if (op == AX_RT_SEAL)
+        return seal(&j, result);
+    if (op == AX_RT_ROLLBACK)
+        return rollback(&j, result);
+    if (op == AX_RT_REMOVE || op == AX_RT_PURGE)
+    {
+        if (op == AX_RT_REMOVE && j.newest >= 0 && j.record[j.newest].bank == DISABLED_BANK)
+            return AX_BOOT_OK;
+        struct journal disabled = {0, 0, 0, DISABLED_BANK, 0, 0, 0, 0};
+        s = commit(&j, &disabled);
+        if (s)
+            return s;
+        if (op == AX_RT_REMOVE)
+            return AX_BOOT_OK;
+        /* Both committed journals become tombstones before code is removed. */
+        s = commit(&j, &disabled);
+        if (s)
+            return s;
+        for (uint32_t file = 0; file < 3; file++)
+        {
+            s = replace(file, 0, 0);
+            if (s)
+                return s;
+        }
+        return AX_BOOT_OK;
+    }
+    return AX_BOOT_E_ARGUMENT;
+}
+__attribute__((noinline)) uintptr_t ax_boot_dispatch(const struct ax_boot_request *request)
+{
+    struct journals j;
+    struct module m;
+    int selected;
+    int32_t status = read_journals(&j);
+    if (!status)
+        status = select_module(&j, &m, &selected);
+    if (status)
+        return request->op == AX_BOOT_COMMAND ? 0x3E0134u : (uintptr_t)status;
+    uint8_t *base = m.raw + 64;
+    const uint32_t *rel = (const uint32_t *)(base + m.header.image_bytes);
+    for (uint32_t i = 0; i < m.header.reloc_count; i++)
+        *(uint32_t *)(base + rel[i]) += (uint32_t)(uintptr_t)base;
+    zero(base + m.header.image_bytes, m.header.bss_bytes);
+    ax_stock_publish_code(base, m.header.image_bytes);
+    const struct ax_boot_api api = {AX_BOOT_MAGIC,    AX_BOOT_ABI,       sizeof(api),
+                                    AX_BOOT_REVISION, &ax_catalog_class, {0, 0, 0}};
+    uintptr_t result = ax_boot_call((uintptr_t)base + m.header.entry_offset, &api, request);
+    unload(&m);
+    return request->op == AX_BOOT_COMMAND && !result ? 0x3E0134u : result;
+}

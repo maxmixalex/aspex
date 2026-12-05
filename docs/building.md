@@ -1,0 +1,91 @@
+# Building from a fresh checkout
+
+## Host requirements
+
+The pinned compiler packages target Linux x86-64 and require glibc 2.38 or newer. Debian 13 and Ubuntu 24.04 are suitable host bases. Install a host compiler, `dpkg-deb`, Python with virtual environments, and the compiler's shared libraries:
+
+```sh
+sudo apt-get update
+sudo apt-get install --no-install-recommends \
+  build-essential dpkg python3-venv python3-pip \
+  libc6 libgcc-s1 libstdc++6 libgmp10 libisl23 libmpc3 libmpfr6 zlib1g libzstd1
+```
+
+`toolchain/packages.json` pins ARM binutils, GCC, newlib headers and the ARM newlib libraries by version, URL, byte count and SHA-256. Installation extracts them into a private sysroot. It does not replace system packages. Decompression uses one thread to avoid an unnecessary memory peak.
+
+```sh
+git clone https://github.com/maxmixalex/aspex.git
+cd aspex
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+python toolchain/install.py --download
+export PATH="$PWD/toolchain/sysroot/usr/bin:$PATH"
+make build
+make test
+```
+
+The exact package hashes are checked before extraction. A different compatible compiler can be supplied through `PATH` or individual build commands' `--toolchain-prefix`; byte-identical output is only claimed when the compiler inputs also match.
+
+## Build products
+
+`reproduce.py` creates a new output directory and records every command and artifact checksum. Choose a different `OUT` for another complete build. A failed directory is retained for diagnosis.
+
+| Directory under `OUT` | Contents |
+|---|---|
+| `bootstrap/` | Bootstrap ELF, binary, symbols and hook receipt |
+| `runtime-build/`, `runtime/` | Runtime ELF and independently packaged AXRT |
+| `app-build/`, `apps/` | Application ELFs, AXF files and package metadata |
+| `installers/` | Ordinary HP PPL installer sources and byte-round-trip receipts |
+| `loader-checks/` | Loader transaction checks; these do not execute ARM applications |
+| `logs/` | Build and host-test output |
+| `firmware/` | Optional local HP-based image, only when `--stock` is supplied |
+
+The orchestration verifies that application objects are absent from the Runtime link, and Runtime objects are absent from the application links. Resource and transaction tests use ASan/UBSan on the host. Original-OS execution is a separate acceptance workflow.
+
+Individual entry points:
+
+```sh
+python bootstrap/build.py --out build/bootstrap
+python integration/build_runtime.py --out build/runtime --dist dist/runtime
+python apps/build.py --out build/apps --dist dist/apps
+python runtime/build.py --out build/loader --apps dist/apps
+python tools/axrt.py inspect dist/runtime/aspex-runtime.axrt
+```
+
+## Original firmware inputs
+
+Obtain the HP 39gII Connectivity Kit separately. The maintained extraction contract is for the November 2013 Kit, build 19157. The preferred input is HP's [original Connectivity Kit installer](https://ftp.hp.com/pub/calculators/39gII/HP_Connectivity_Kit_2013_11_11.exe). `firmware/inputs.lock.json` records its URL, exact length and SHA-256, the decoded MSI and extracted firmware identities, and the historical ZIP mirror. The official installer was downloaded and the complete static extraction chain verified; the ZIP mirror currently returns HTTP 403 and is not required. A source URL or recorded checksum is not a redistribution grant or an authenticity signature.
+
+A previously installed Kit contains `firmware.sb` and `updater.sb`. Alternatively, acquire the installer above, install 7-Zip, and extract it statically:
+
+```sh
+python tools/extract_hp_kit.py /path/to/HP_Connectivity_Kit_2013_11_11.exe \
+  --sevenzip /path/to/7zz --out build/hp-inputs
+make build OUT=build/with-firmware STOCK=build/hp-inputs/firmware.sb
+```
+
+The extraction helper never executes HP's installer or its custom actions. The builder rejects an input whose full SHA-256 differs from the supported Rev 19148 image; a filename or displayed revision is insufficient.
+
+## EmuGII
+
+Do not copy a complete emulator tree into this repository. `emulator/sources.lock.json` pins the EmuGII and QEMU commits, upstream overlay, upstream patches, Aspex patches and 54 relevant final source hashes.
+
+```sh
+python emulator/prepare.py --out build/emulator-source
+python emulator/rebuild.py --source build/emulator-source/qemu \
+  --build-dir build/emulator --jobs 4
+```
+
+The host additionally needs Git, `patch`, Ninja, Meson and the QEMU prerequisites for GLib, pixman and device trees. QEMU's pinned Meson wrap files specify optional fallback subprojects. For an offline build, `prepare.py` accepts local upstream Git object repositories, but archives the pinned commit rather than copying a working tree.
+
+Use `--verify-only` with `rebuild.py` to verify a prepared source tree. A successful build emits `build-receipt.json`, which binds the binary to the source lock and configure flags. This local receipt is provenance, not a signature or proof of dynamic model correctness.
+
+## Formatting and CI
+
+```sh
+make format
+make check-format lint test
+```
+
+Python uses the pinned Ruff formatter; C uses the pinned clang-format configuration. Patch files and third-party license texts are excluded. The GitHub workflow uses read-only repository permissions and does not upload firmware, intermediate artifacts or Releases.

@@ -1,0 +1,130 @@
+--- a/hw/misc/stmp3770_lradc.c
++++ b/hw/misc/stmp3770_lradc.c
+@@ -19,6 +19,7 @@
+ #include "qemu/osdep.h"
+ #include "hw/sysbus.h"
+ #include "hw/irq.h"
++#include "hw/qdev-properties.h"
+ #include "qemu/timer.h"
+ #include "migration/vmstate.h"
+ #include "qemu/log.h"
+@@ -49,6 +50,9 @@
+     uint32_t conversion;
+     uint32_t version;
+     STMP3770PWMState *pwm;
++    STMP3770BatteryFn battery_callback;
++    void *battery_opaque;
++    uint32_t battery_adc_code;
+ 
+     /* IRQ lines: index 0 = touch, 1..8 = LRADC channels 0..7 */
+     qemu_irq irq[9];
+@@ -214,6 +218,8 @@
+             value = (s->ctrl2 & 0xFU) << 8;
+         } else if (physical == 1 && (s->ctrl2 & CTRL2_TEMP_SENSOR_IENABLE1)) {
+             value = ((s->ctrl2 >> 4) & 0xFU) << 8;
++        } else if (physical == 7) {
++            value = MIN(s->battery_adc_code, 0xFFFU);
+         } else {
+             value = 0xABC;
+         }
+@@ -256,6 +262,19 @@
+ 
+     s->channel[ch] = (s->channel[ch] & ~CH_VALUE_MASK) | current_value;
+     s->channel[ch] ^= CH_TOGGLE;
++
++    if (ch == 7 && (s->conversion & (1U << 20))) {
++        unsigned factor = (s->conversion >> 16) & 3;
++        unsigned divisor = factor == 0 ? 512 : factor == 1 ? 256 : 128;
++        uint32_t scaled = (value * 29 / divisor) & 0x3FF;
++
++        /* Table 1095: only a real channel-7 conversion with AUTOMATIC
++         * enabled updates the scaled result and POWER.BATT_VAL. */
++        s->conversion = (s->conversion & ~0x3FFU) | scaled;
++        if (s->battery_callback) {
++            s->battery_callback(s->battery_opaque, scaled);
++        }
++    }
+ }
+ 
+ static void lradc_complete_scheduled(STMP3770LRADCState *s)
+@@ -753,10 +772,16 @@
+     s->debug1 = 0;
+ }
+ 
++static const Property lradc_properties[] = {
++    DEFINE_PROP_UINT32("battery-adc-code", STMP3770LRADCState,
++                      battery_adc_code, 0xABC),
++};
++
+ static void lradc_class_init(ObjectClass *oc, const void *data)
+ {
+     DeviceClass *dc = DEVICE_CLASS(oc);
+ 
++    device_class_set_props(dc, lradc_properties);
+     dc->realize = lradc_realize;
+     device_class_set_legacy_reset(dc, lradc_reset);
+     dc->vmsd = &vmstate_lradc;
+@@ -766,6 +791,13 @@
+ {
+     s->pwm = pwm;
+     lradc_update_pwm2_analog_enable(s);
++}
++
++void stmp3770_lradc_set_battery_sink(STMP3770LRADCState *s,
++                                   STMP3770BatteryFn callback, void *opaque)
++{
++    s->battery_callback = callback;
++    s->battery_opaque = opaque;
+ }
+ 
+ static const TypeInfo lradc_type_info = {
+--- a/include/hw/misc/stmp3770_lradc.h
++++ b/include/hw/misc/stmp3770_lradc.h
+@@ -31,6 +31,9 @@
+ OBJECT_DECLARE_SIMPLE_TYPE(STMP3770LRADCState, STMP3770_LRADC)
+ 
+ typedef struct STMP3770PWMState STMP3770PWMState;
++typedef void (*STMP3770BatteryFn)(void *opaque, uint32_t scaled_value);
++void stmp3770_lradc_set_battery_sink(STMP3770LRADCState *s,
++                                   STMP3770BatteryFn callback, void *opaque);
+ 
+ void stmp3770_lradc_set_pwm(STMP3770LRADCState *s, STMP3770PWMState *pwm);
+ void stmp3770_lradc_set_touch_detect(STMP3770LRADCState *s, bool detect);
+--- a/hw/misc/stmp3770_power.c
++++ b/hw/misc/stmp3770_power.c
+@@ -101,6 +101,14 @@
+     return (int)(offset / REG_SPACING);
+ }
+ 
++void stmp3770_power_battery_update(void *opaque, uint32_t scaled_value)
++{
++    STMP3770PowerState *s = opaque;
++    uint32_t *monitor = &s->regs[slot_from_offset(REG_BATTMONITOR)];
++
++    *monitor = (*monitor & ~0x03FF0000U) | ((scaled_value & 0x3FF) << 16);
++}
++
+ static uint64_t stmp3770_power_read(void *opaque, hwaddr offset, unsigned size)
+ {
+     STMP3770PowerState *s = STMP3770_POWER(opaque);
+--- a/include/hw/misc/stmp3770_power.h
++++ b/include/hw/misc/stmp3770_power.h
+@@ -32,4 +32,7 @@
+ #define TYPE_STMP3770_POWER "stmp3770-power"
+ OBJECT_DECLARE_SIMPLE_TYPE(STMP3770PowerState, STMP3770_POWER)
+ 
++/* LRADC AUTOMATIC battery-conversion result, in 8 mV units. */
++void stmp3770_power_battery_update(void *opaque, uint32_t scaled_value);
++
+ #endif /* HW_MISC_STMP3770_POWER_H */
+--- a/hw/arm/stmp3770.c
++++ b/hw/arm/stmp3770.c
+@@ -650,6 +650,8 @@
+     }
+     sysbus_mmio_map(SYS_BUS_DEVICE(s->lradc), 0, STMP3770_LRADC_ADDR);
+     stmp3770_lradc_set_pwm(s->lradc, s->pwm);
++    stmp3770_lradc_set_battery_sink(s->lradc,
++                                  stmp3770_power_battery_update, s->power);
+ 
+     /* Connect LRADC interrupts to ICOLL */
+     sysbus_connect_irq(SYS_BUS_DEVICE(s->lradc), 0,
