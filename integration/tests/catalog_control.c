@@ -14,9 +14,25 @@ static struct
     int enumerating, live, allocations, allocation_failure;
     int enumeration_error, control_error, control_committed, remove_error, sync_one_error;
     int copy_result;
+    int barrier_error;
     uint32_t failing_id, controlled[3], removed[3];
-    unsigned controls, removes, syncs, target_syncs, copy_calls;
+    unsigned controls, removes, syncs, target_syncs, copy_calls, barriers, barrier_fail_at;
+    char order[64];
 } state;
+static void event(char value)
+{
+    size_t length = strlen(state.order);
+    assert(length + 1 < sizeof(state.order));
+    state.order[length] = value;
+}
+int32_t ax_stock_storage_sync(void)
+{
+    assert(!state.enumerating);
+    event('b');
+    ++state.barriers;
+    return !state.barrier_fail_at || state.barriers == state.barrier_fail_at ? state.barrier_error
+                                                                             : 0;
+}
 
 static ax_status negotiate(ax_u32 major, ax_u32 minor, ax_u32 revision, ax_u32 capabilities)
 {
@@ -66,6 +82,7 @@ int32_t axl_control(const struct axl_io *io, const struct ax_api *api, uint32_t 
     assert(io == &ax_stock_io && api == &ax_services && !state.enumerating);
     assert(operation == AXL_REMOVE || operation == AXL_DISABLE);
     assert(state.controls < 3 && id != 20);
+    event('c');
     state.controlled[state.controls++] = id;
     memset(receipt, 0, sizeof(*receipt));
     receipt->app_id = id;
@@ -75,6 +92,7 @@ int32_t axl_control(const struct axl_io *io, const struct ax_api *api, uint32_t 
 int32_t ax_catalog_remove(uint32_t id, struct ax_catalog_result *result)
 {
     assert(!state.enumerating && state.removes < 3);
+    event('r');
     state.removed[state.removes++] = id;
     memset(result, 0, sizeof(*result));
     return state.remove_error;
@@ -83,6 +101,7 @@ int32_t ax_catalog_remove_copy(struct ax_stock_app *app, uint32_t id,
                                struct ax_catalog_result *result)
 {
     assert(app && id == 10 && !state.controls && !state.enumerating);
+    event('p');
     ++state.copy_calls;
     memset(result, 0, sizeof(*result));
     return state.copy_result;
@@ -90,12 +109,14 @@ int32_t ax_catalog_remove_copy(struct ax_stock_app *app, uint32_t id,
 int32_t ax_catalog_sync_one(const struct axl_io *io, const struct ax_api *api, uint32_t id)
 {
     assert(io == &ax_stock_io && api == &ax_services && !state.syncs && id == 10);
+    event('t');
     ++state.target_syncs;
     return state.sync_one_error;
 }
 int32_t ax_catalog_sync(const struct axl_io *io, const struct ax_api *api)
 {
     assert(io == &ax_stock_io && api == &ax_services && !state.enumerating);
+    event('s');
     ++state.syncs;
     return 0;
 }
@@ -164,16 +185,19 @@ int main(void)
     assert(state.controls == 2 && state.controlled[0] == 10 && state.controlled[1] == 30);
     assert(state.removes == 2 && state.removed[0] == 10 && state.removed[1] == 30);
     assert(state.syncs == 1);
+    assert(state.barriers == 3 && !strcmp(state.order, "crbcrbsb"));
 
     reset();
     state.allocation_failure = 2;
     assert(manage(AX_BOOT_REMOVE_ALL_GUI, 0) == AXL_E_RESOURCE);
     assert(!state.controls && !state.removes && !state.syncs);
+    assert(!state.barriers);
 
     reset();
     state.enumeration_error = AXL_E_CRC;
     assert(manage(AX_BOOT_REMOVE_ALL_GUI, 0) == AXL_E_CRC);
     assert(!state.controls && !state.removes && !state.syncs);
+    assert(!state.barriers);
 
     reset();
     state.failing_id = 30;
@@ -181,21 +205,25 @@ int main(void)
     state.control_committed = 1;
     assert(manage(AX_BOOT_REMOVE_ALL_GUI, 0) == AXL_E_IO);
     assert(state.controls == 2 && state.removes == 2 && !state.syncs);
+    assert(state.barriers == 2 && !strcmp(state.order, "crbcrb"));
 
     reset();
     state.failing_id = 10;
     state.control_error = AXL_E_IO;
     assert(manage(AX_BOOT_REMOVE_ALL_GUI, 0) == AXL_E_IO);
     assert(state.controls == 1 && !state.removes && !state.syncs);
+    assert(!state.barriers);
 
     reset();
     state.remove_error = AX_CATALOG_IO;
     assert(manage(AX_BOOT_REMOVE_ALL_GUI, 0) == AXL_E_IO);
     assert(state.controls == 1 && state.removes == 1 && !state.syncs);
+    assert(state.barriers == 1 && !strcmp(state.order, "crb"));
 
     reset();
     assert(manage(AXL_DISABLE, 10) == AXL_OK);
     assert(state.target_syncs == 1 && state.syncs == 1);
+    assert(state.barriers == 1 && !strcmp(state.order, "ctsb"));
 
     reset();
     state.failing_id = 10;
@@ -203,30 +231,61 @@ int main(void)
     state.control_committed = 1;
     assert(manage(AXL_DISABLE, 10) == AXL_E_IO);
     assert(state.target_syncs == 1 && state.syncs == 1);
+    assert(state.barriers == 1 && !strcmp(state.order, "ctsb"));
 
     reset();
     state.sync_one_error = AX_CATALOG_IO;
     assert(manage(AXL_DISABLE, 10) == AXL_E_IO);
     assert(state.target_syncs == 1 && !state.syncs);
+    assert(state.barriers == 1 && !strcmp(state.order, "ctb"));
 
     struct ax_stock_app selected = {0};
     reset();
     assert(manage_selected(AXL_REMOVE, 10, &selected) == AXL_OK);
     assert(state.copy_calls == 1 && !state.controls && !state.syncs && !state.target_syncs);
+    assert(state.barriers == 1 && !strcmp(state.order, "pb"));
 
     reset();
     state.copy_result = AX_CATALOG_LAST_COPY;
     assert(manage_selected(AXL_REMOVE, 10, &selected) == AXL_OK);
     assert(state.copy_calls == 1 && state.controls == 1);
     assert(state.target_syncs == 1 && state.syncs == 1);
+    assert(state.barriers == 1 && !strcmp(state.order, "pctsb"));
 
     reset();
     state.copy_result = AX_CATALOG_IO;
     assert(manage_selected(AXL_REMOVE, 10, &selected) == AX_CATALOG_IO);
     assert(state.copy_calls == 1 && !state.controls && !state.syncs);
+    assert(state.barriers == 1 && !strcmp(state.order, "pb"));
 
     reset();
     assert(manage(AXL_REMOVE, 10) == AXL_OK);
     assert(!state.copy_calls && state.controls == 1 && state.target_syncs == 1 && state.syncs == 1);
+    assert(state.barriers == 1 && !strcmp(state.order, "ctsb"));
+
+    reset();
+    state.barrier_error = -777;
+    assert(manage(AXL_DISABLE, 10) == AXL_E_IO);
+    assert(state.barriers == 1 && !strcmp(state.order, "ctsb"));
+
+    reset();
+    state.barrier_error = -777;
+    state.barrier_fail_at = 1;
+    assert(manage(AX_BOOT_REMOVE_ALL_GUI, 0) == AXL_E_IO);
+    assert(state.controls == 1 && state.removes == 1 && state.barriers == 1);
+    assert(!strcmp(state.order, "crb"));
+
+    reset();
+    state.barrier_error = -777;
+    assert(manage_selected(AXL_REMOVE, 10, &selected) == AXL_E_IO);
+    assert(!state.controls && state.barriers == 1 && !strcmp(state.order, "pb"));
+
+    reset();
+    state.failing_id = 10;
+    state.control_error = AXL_E_CRC;
+    state.control_committed = 1;
+    state.barrier_error = -777;
+    assert(manage(AXL_DISABLE, 10) == AXL_E_CRC);
+    assert(state.barriers == 1 && !strcmp(state.order, "ctsb"));
     return 0;
 }

@@ -1,5 +1,6 @@
 #include "internal.h"
 #include "stock_memory.h"
+#include "stock_storage.h"
 #include "stock_value.h"
 #include "ax_catalog.h"
 
@@ -276,9 +277,15 @@ static int32_t commit_keep(struct journals *all, struct journal *next, int keep)
     next->format = 1;
     next->sequence = seq + 1;
     next->checksum = crc_bytes((const uint8_t *)next, 28, UINT32_MAX);
+    /* Make validated bank contents durable before publishing their journal.
+     * Filesystem cache flush alone does not commit the original NAND mapper. */
+    if (ax_stock_storage_sync())
+        return AX_BOOT_E_IO;
     int32_t s = replace(3 + slot, next, 32);
     if (s)
         return s;
+    if (ax_stock_storage_sync())
+        return AX_BOOT_E_IO;
     struct journals verify;
     s = read_journals(&verify);
     if (s)
@@ -438,6 +445,12 @@ __attribute__((noinline)) int32_t ax_boot_manage(uint32_t op, uint32_t offset,
     uint32_t unused;
     if (ax_boot_read_u31(value, &unused) || unused)
         return AX_BOOT_E_ARGUMENT;
+    if (op == AX_RT_SYNC)
+    {
+        if (offset)
+            return AX_BOOT_E_ARGUMENT;
+        return ax_stock_storage_sync() ? AX_BOOT_E_IO : AX_BOOT_OK;
+    }
     if (op == AX_RT_BEGIN)
     {
         if (offset)
@@ -499,7 +512,7 @@ __attribute__((noinline)) int32_t ax_boot_manage(uint32_t op, uint32_t offset,
     if (op == AX_RT_REMOVE || op == AX_RT_PURGE)
     {
         if (op == AX_RT_REMOVE && j.newest >= 0 && j.record[j.newest].bank == DISABLED_BANK)
-            return AX_BOOT_OK;
+            return ax_stock_storage_sync() ? AX_BOOT_E_IO : AX_BOOT_OK;
         struct journal disabled = {0, 0, 0, DISABLED_BANK, 0, 0, 0, 0};
         s = commit(&j, &disabled);
         if (s)
@@ -516,7 +529,7 @@ __attribute__((noinline)) int32_t ax_boot_manage(uint32_t op, uint32_t offset,
             if (s)
                 return s;
         }
-        return AX_BOOT_OK;
+        return ax_stock_storage_sync() ? AX_BOOT_E_IO : AX_BOOT_OK;
     }
     return AX_BOOT_E_ARGUMENT;
 }

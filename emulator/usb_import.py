@@ -33,9 +33,11 @@ from model_install import qemu_host_command
 from model_identity import check_model
 from observer_transport import ObservedRSP
 from sb_gate import inspect
+from compatibility import check as check_compatibility
 from usb_updater import Host
 from input_keys import BUTTONS
 from program_stream import validate_stream, StreamObserver, load_runtime
+import save_profile
 
 
 def digest(path):
@@ -86,6 +88,12 @@ def main():
         default=600,
         help="host deadline for each carrier's actual command returns",
     )
+    ap.add_argument(
+        "--save-timeout",
+        type=float,
+        default=180,
+        help="host deadline for observing the original OS save before shutdown",
+    )
     ap.add_argument("--enumerate-only", action="store_true")
     ap.add_argument("--observe-dispatch", action="store_true")
     ap.add_argument("--keep-working-nand", action="store_true")
@@ -96,9 +104,12 @@ def main():
     except (OSError, ValueError, KeyError, TypeError) as error:
         ap.error(str(error))
     binary_sha = identity["binary_sha256"]
+    if not 0 < args.save_timeout < float("inf"):
+        ap.error("--save-timeout must be finite and positive")
     if args.source and args.imports:
         ap.error("use either --source or --imports")
     imports, stream, bootstrap, runtimes = [], None, None, []
+    firmware_compatibility = None
     if args.execute_stream:
         if not args.imports or args.source or args.enumerate_only or not args.build_dir:
             ap.error(
@@ -115,6 +126,24 @@ def main():
                 or digest(args.build_dir / "addon.elf") != bootstrap["elf_sha256"]
             ):
                 raise ValueError("bootstrap build differs from its receipt")
+            if "ax_stock_storage_sync" not in bootstrap["symbols"]:
+                raise ValueError(
+                    "stream installation requires a bootstrap with explicit storage synchronization"
+                )
+            firmware_compatibility = check_compatibility(args.firmware.read_bytes())
+            storage_patch = next(
+                (
+                    item
+                    for item in firmware_compatibility["verified_integration_variants"]
+                    if item["role"] == "mapper_empty_zone_map_uses_reserved_data_start"
+                ),
+                None,
+            )
+            if storage_patch is None or storage_patch["variant"] != "aspex":
+                raise ValueError(
+                    "stream installation requires the current firmware integration image "
+                    "with the mapper reserved-region repair"
+                )
             if bool(args.runtime) != bool(args.runtime_build):
                 raise ValueError("--runtime and --runtime-build must be supplied together")
             if args.runtime:
@@ -207,11 +236,14 @@ def main():
             ROOT / "tools/model_protocol.py",
             ROOT / "tools/usb_updater.py",
             ROOT / "firmware/sb_gate.py",
+            ROOT / "firmware/compatibility.py",
+            ROOT / "firmware/profiles/rev19148.json",
             ROOT / "tools/model_identity.py",
             ROOT / "emulator/sources.lock.json",
         ]
     }
     if stream:
+        report["firmware_compatibility"] = firmware_compatibility
         report["stream"] = {
             key: stream[key] for key in ("path", "manifest_sha256", "name", "packages")
         }
@@ -224,8 +256,10 @@ def main():
             {key: rt[key] for key in ("path", "build_dir", "sha256", "build_receipt_sha256")}
             for rt in runtimes
         ]
+    if imports:
         for path in [
             ROOT / "emulator/program_stream.py",
+            ROOT / "emulator/save_profile.py",
             ROOT / "emulator/observe.py",
             ROOT / "emulator/input_keys.py",
             ROOT / "catalog/tools/observe_catalog.py",
@@ -366,8 +400,11 @@ def main():
             host.physical_staging_read = staging_read
             host.observe_dispatch = args.observe_dispatch
             host.compact = True
-            if stream:
-                observer = StreamObserver(rsp, out, bootstrap["symbols"], runtimes)
+            if imports:
+                report["save_profile"] = save_profile.verify(rsp, sections)
+                observer = StreamObserver(
+                    rsp, out, bootstrap["symbols"] if bootstrap else {}, runtimes
+                )
             observing, connected = False, False
 
             def wait_virtual(microseconds, running=False):
@@ -549,6 +586,82 @@ def main():
                     raise RuntimeError("Program source readback mismatch")
                 return record
 
+            def execute_uploaded(name, source, label, record, expected_calls, expected_result):
+                nonlocal observing
+                disconnect_usb()
+                wait_virtual(2000000)
+                observer.resume()
+                observing = True
+                first_id = observer.seq
+                # Select the current, newly imported Program through
+                # its original Catalog. This avoids typing an Alpha
+                # modifier for every character on every carrier.
+                navigation = []
+                deadline = time.monotonic() + 120
+                while True:
+                    selected = observer.program_selection(name, source)
+                    navigation.append(selected)
+                    if selected["is_program_catalog"]:
+                        break
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("normal keys did not open the original Program Catalog")
+                    normal_action("click:home")
+                    normal_action("key:shift")
+                    normal_action("key:1")
+                while selected["selected_row"] != selected["target_row"]:
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("normal keys did not select the uploaded Program")
+                    normal_action(
+                        "key:down"
+                        if selected["selected_row"] < selected["target_row"]
+                        else "key:up"
+                    )
+                    selected = observer.program_selection(name, source)
+                    navigation.append(selected)
+                    if not selected["is_program_catalog"]:
+                        raise RuntimeError("Program Catalog closed during carrier selection")
+                record["program_selection"] = selected
+                record["selection_navigation"] = navigation
+                record["before_run"] = screenshot(label + "-selected")
+                normal_action("key:f6")
+                deadline = time.monotonic() + args.stream_timeout
+                while True:
+                    actual = observer.completed(first_id, expected_calls)
+                    if len(actual) == len(expected_calls):
+                        break
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("carrier did not return all expected native commands")
+                    observer.until(0.1)
+                # The outer native gateway has returned through the
+                # interpreter. Allow ordinary RETURN/UI processing to
+                # proceed before replacing this Program's object.
+                observer.until_virtual(600000)
+                actual = observer.completed(first_id, expected_calls)
+                record["after_execution"] = screenshot(label + "-completed")
+                record["execution"] = {
+                    "expected_result": expected_result,
+                    "actual_commands": actual,
+                    "last_result": actual[-1]["result"],
+                    "all_expected_returns_observed": True,
+                }
+                # A returned Program can still have a result popup.
+                # Always acknowledge it through normal front-panel
+                # input, independently of the observed call lifetime.
+                normal_action("key:esc")
+                deadline = time.monotonic() + 30
+                while not observer.program_returned(first_id):
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError(
+                            "ordinary Program RUN did not finish after result acknowledgement"
+                        )
+                    observer.until(0.1)
+                record["original_program_returns"] = observer.program_returned(first_id)
+                record["after_result_acknowledgement"] = screenshot(label + "-acknowledged")
+                record["selection_after_acknowledgement"] = observer.program_selection(name, source)
+                observer.suspend()
+                observing = False
+                return actual
+
             report["before_usb"] = host.state(full=True)
             print(json.dumps({"before_usb": report["before_usb"]}), flush=True)
             connect_usb()
@@ -568,88 +681,14 @@ def main():
                     label = f"carrier-{index + 1:03}" if stream else name
                     record = transfer_program(name, source, path, label)
                     if stream:
-                        disconnect_usb()
-                        wait_virtual(2000000)
-                        observer.resume()
-                        observing = True
-                        first_id = observer.seq
-                        # Select the current, newly imported Program through
-                        # its original Catalog. This avoids typing an Alpha
-                        # modifier for every character on every carrier.
-                        navigation = []
-                        deadline = time.monotonic() + 120
-                        while True:
-                            selected = observer.program_selection(name, source)
-                            navigation.append(selected)
-                            if selected["is_program_catalog"]:
-                                break
-                            if time.monotonic() >= deadline:
-                                raise RuntimeError(
-                                    "normal keys did not open the original Program Catalog"
-                                )
-                            normal_action("click:home")
-                            normal_action("key:shift")
-                            normal_action("key:1")
-                        while selected["selected_row"] != selected["target_row"]:
-                            if time.monotonic() >= deadline:
-                                raise RuntimeError(
-                                    "normal keys did not select the uploaded Program"
-                                )
-                            normal_action(
-                                "key:down"
-                                if selected["selected_row"] < selected["target_row"]
-                                else "key:up"
-                            )
-                            selected = observer.program_selection(name, source)
-                            navigation.append(selected)
-                            if not selected["is_program_catalog"]:
-                                raise RuntimeError(
-                                    "Program Catalog closed during carrier selection"
-                                )
-                        record["program_selection"] = selected
-                        record["selection_navigation"] = navigation
-                        record["before_run"] = screenshot(label + "-selected")
-                        normal_action("key:f6")
-                        deadline = time.monotonic() + args.stream_timeout
-                        while True:
-                            actual = observer.completed(first_id, row["expected_calls"])
-                            if len(actual) == len(row["expected_calls"]):
-                                break
-                            if time.monotonic() >= deadline:
-                                raise RuntimeError(
-                                    "carrier did not return all expected native commands"
-                                )
-                            observer.until(0.1)
-                        # The outer native gateway has returned through the
-                        # interpreter. Allow ordinary RETURN/UI processing to
-                        # proceed before replacing this Program's object.
-                        observer.until_virtual(600000)
-                        actual = observer.completed(first_id, row["expected_calls"])
-                        record["after_execution"] = screenshot(label + "-completed")
-                        record["execution"] = {
-                            "expected_result": row["expected_result"],
-                            "actual_commands": actual,
-                            "last_result": actual[-1]["result"],
-                            "all_expected_returns_observed": True,
-                        }
-                        # A returned Program can still have a result popup.
-                        # Always acknowledge it through normal front-panel
-                        # input, independently of the observed call lifetime.
-                        normal_action("key:esc")
-                        deadline = time.monotonic() + 30
-                        while not observer.program_returned(first_id):
-                            if time.monotonic() >= deadline:
-                                raise RuntimeError(
-                                    "ordinary Program RUN did not finish after result acknowledgement"
-                                )
-                            observer.until(0.1)
-                        record["original_program_returns"] = observer.program_returned(first_id)
-                        record["after_result_acknowledgement"] = screenshot(label + "-acknowledged")
-                        record["selection_after_acknowledgement"] = observer.program_selection(
-                            name, source
+                        actual = execute_uploaded(
+                            name,
+                            source,
+                            label,
+                            record,
+                            row["expected_calls"],
+                            row["expected_result"],
                         )
-                        observer.suspend()
-                        observing = False
                         completed = {
                             "package_sha256": row["package_sha256"],
                             "index": row["index"],
@@ -675,18 +714,37 @@ def main():
                         )
                 report["normal_usb_source_import"] = bool(imports)
                 if stream:
-                    # F7's ordinary same-name replacement releases the previous
-                    # carrier. Retain only a small, harmless completion receipt.
+                    # F7 replaces the last carrier after SEAL. Run only this
+                    # host-generated sync receipt so its source and all package
+                    # files reach the original media mapping before success.
                     connect_usb()
-                    source = f"EXPORT\n{stream['name']}()\nBEGIN\nRETURN({imports[-1]['expected_result']});\nEND;\n"
+                    source = f"EXPORT\n{stream['name']}()\nBEGIN\nRETURN(ASPEXRT(7,0,0));\nEND;\n"
                     record = transfer_program(stream["name"], source, None, "stream-receipt")
                     report["stream"]["receipt_program"] = record
+                    execute_uploaded(
+                        stream["name"],
+                        source,
+                        "stream-receipt",
+                        record,
+                        [{"command": "ASPEXRT", "operation": 7, "offset": 0, "result": 0}],
+                        0,
+                    )
+                    report["stream"]["receipt_sync_completed"] = True
                     report["stream"]["completed"] = True
             disconnect_usb()
             # Complete a normal OFF/save. Readback and observed execution do
             # not, by themselves, assert persistence across a new cold boot.
             if imports and not args.enumerate_only:
                 report["after_unplug_wait"] = wait_virtual(2000000)
+                observer.begin_persistence(
+                    save_profile.FUNCTIONS,
+                    save_profile.CHECKPOINTS,
+                    entry_guard=save_profile.live_entry_guard,
+                )
+                observing = True
+                # Use the original Home view so a lingering Catalog/view
+                # context cannot consume the shutdown shortcut locally.
+                normal_action("click:home")
                 qmp.command("screendump", filename=str(out / "before-off.ppm"))
                 Image.open(out / "before-off.ppm").save(out / "before-off.png")
                 (out / "before-off.ppm").unlink()
@@ -694,6 +752,23 @@ def main():
                 normal_key("esc")
                 report["normal_off_requested"] = True
                 print(json.dumps({"normal_off_requested": True}), flush=True)
+                deadline = time.monotonic() + args.save_timeout
+                while True:
+                    report["original_save"] = observer.persistence_status()
+                    report["original_save_assessment"] = save_profile.assess(
+                        report["original_save"]
+                    )
+                    if report["original_save_assessment"]["completed"]:
+                        break
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError(
+                            "original OS save did not reach its observed completion boundary"
+                        )
+                    observer.until(0.1)
+                if not report["original_save_assessment"]["successful"]:
+                    raise RuntimeError("original OS save reported an unsuccessful flush")
+                observer.suspend()
+                observing = False
                 report["normal_off_wait"] = wait_virtual(10000000)
                 report["after_normal_off"] = host.state(full=True)
                 report["after_normal_off"]["thread"] = int.from_bytes(
@@ -711,6 +786,8 @@ def main():
         print(report["traceback"], flush=True)
     finally:
         if observer:
+            if getattr(observer, "persistence", None) is not None:
+                report["original_save"] = observer.persistence_status()
             observer.save(force=True)
         if host:
             host.save(force=True)

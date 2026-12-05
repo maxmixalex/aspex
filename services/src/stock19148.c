@@ -1,5 +1,6 @@
 #include "stock_services.h"
 #include "stock_memory.h"
+#include "stock_storage.h"
 #include "stock19148_profile.h"
 #define CAPS                                                                                       \
     (AX_CAP_INTEGER | AX_CAP_TIME_KEY | AX_CAP_NUMERIC_ADD | AX_CAP_DIRECT_GRAPHICS |              \
@@ -133,9 +134,14 @@ const struct ax_api ax_services = {AX_API_MAGIC,
                                    ax_app_managed_redraw,
                                    ax_app_file_open_named,
                                    ax_app_mem_realloc};
+static ax_i32 storage_sync(void)
+{
+    return (ax_i32)ax_stock_storage_sync();
+}
 static const struct ax_resource_backend stock_backend = {
-    ax_stock_allocate,   ax_stock_release,    ax_stock_file_open, ax_stock_file_read,
-    ax_stock_file_write, ax_stock_file_close, graphics_surface,   graphics_redraw};
+    ax_stock_allocate,  ax_stock_release,    ax_stock_file_open,
+    ax_stock_file_read, ax_stock_file_write, ax_stock_file_close,
+    graphics_surface,   graphics_redraw,     storage_sync};
 void ax_services_begin(struct ax_service_scope *scope, ax_u32 app_id, struct ax_api *api)
 {
     ax_resource_scope_begin(scope, app_id, &stock_backend);

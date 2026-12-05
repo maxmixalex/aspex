@@ -117,8 +117,11 @@ heap/storage availability, not a configured application count.
 
 Each slot has two application banks and two 40-byte `ACM6` journals. An install
 or update validates the staged package, streams it into the inactive bank,
-reopens and validates the actual stored bytes, then advances the inactive
-journal. Same or older versions are rejected with `AXL_E_VERSION` (-13).
+reopens and validates the actual stored bytes, invokes the backend storage
+barrier, then advances the inactive journal. The Rev 19148 backend commits both
+the original filesystem cache and NAND mapping state; a pre-publication barrier
+failure leaves the previous journal selected. Same or older versions are
+rejected with `AXL_E_VERSION` (-13).
 Updating a disabled app preserves its disabled state. Removal first commits a
 tombstone, then truncates both package banks using verified stock open/write/
 close services. User data stays in the app's separate private namespace.
@@ -142,7 +145,12 @@ can fall back to the other valid generation. A journal close/readback failure
 can leave commit status uncertain; query the manager again before retrying.
 `axl_receipt.committed` signals a confirmed logical app-state commit, including
 removal whose subsequent bank truncation fails. The dispatcher then synchronizes
-the original Apps Catalog with the manager's authoritative records.
+the original Apps Catalog with the manager's authoritative records and attempts
+a final storage barrier even when a later step reports an error. An error after
+publication does not imply that the logical commit was rolled back. Neither a
+logical receipt nor a zero original-media status substitutes for cold-restart
+file verification or a physical power-failure test; see
+[the storage architecture](../docs/architecture.md#transactions-and-persistence).
 
 `axl_enumerate` exposes active and disabled entries. Metadata slices are borrowed
 only during its callback. `axl_metadata_read`/`axl_metadata_free` provide explicit

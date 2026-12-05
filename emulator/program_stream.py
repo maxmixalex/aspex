@@ -237,8 +237,14 @@ class StreamObserver(CatalogObserver):
 
     def __init__(self, rsp, out, symbols, runtimes):
         super().__init__(rsp, out, symbols, runtimes)
+        self.persistence = None
         for address, name in list(self.names.items()):
-            if name not in ("aspex_command", "ax_boot_manage", "ax_boot_call"):
+            if name not in (
+                "aspex_command",
+                "ax_boot_manage",
+                "ax_boot_call",
+                "bootstrap_storage_sync",
+            ):
                 self.names.pop(address)
                 self.bp(address, False)
         self.names[0x198C02] = "original_program_run"
@@ -248,7 +254,11 @@ class StreamObserver(CatalogObserver):
     def module_entry(self, registers, call):
         super().module_entry(registers, call)
         for address in list(self.dynamic):
-            if self.names[address] not in ("ax_runtime_dispatch", "aspex_finish"):
+            if self.names[address] not in (
+                "ax_runtime_dispatch",
+                "aspex_finish",
+                "ax_stock_storage_sync",
+            ):
                 self.dynamic.remove(address)
                 self.names.pop(address)
                 self.bp(address, False)
@@ -256,6 +266,9 @@ class StreamObserver(CatalogObserver):
     def resume(self):
         for address in self.names:
             self.bp(address)
+        if self.persistence:
+            for address in self.persistence["checkpoints"]:
+                self.bp(address)
 
     def suspend(self):
         if self.pending:
@@ -263,6 +276,254 @@ class StreamObserver(CatalogObserver):
         for address in list(self.active):
             self.bp(address, False)
         self.save(force=True)
+
+    def begin_persistence(
+        self, functions, checkpoints=None, max_observations=4096, entry_guard=None
+    ):
+        """Observe named stock functions and points during ordinary UI saving.
+
+        Function returns use the existing LR/SP/thread match. Points have no
+        presumed return; this matters for a shutdown path that may never return
+        to its caller. The caller chooses addresses from its verified firmware
+        contract and owns the timeout and completion policy. This method never
+        invokes a function, changes registers, or declares cold persistence.
+        An optional read-only entry_guard(rsp, pc) verifies naturally paged-in
+        code before capture or stepping. It returns a JSON dict or raises.
+        Only an explicit unmapped_instruction deferral permits one real fetch
+        step, which must stop at the ARM prefetch-abort vector before retrying.
+        """
+        if self.persistence is not None:
+            raise RuntimeError("persistence observation already started")
+        if self.pending:
+            raise RuntimeError("cannot begin persistence observation with pending returns")
+        if type(max_observations) is not int or max_observations <= 0:
+            raise ValueError("persistence observation budget must be a positive integer")
+        if entry_guard is not None and not callable(entry_guard):
+            raise ValueError("persistence entry guard must be callable")
+        groups = {"functions": functions, "checkpoints": {} if checkpoints is None else checkpoints}
+        addresses, names = set(self.names), set(self.names.values())
+        validated = {}
+        for kind, group in groups.items():
+            if not isinstance(group, dict):
+                raise ValueError("persistence addresses must be an address/name mapping")
+            validated[kind] = {}
+            for address, name in group.items():
+                uint(address, "persistence address")
+                if not address or address & 1 or address in addresses:
+                    raise ValueError("persistence addresses must be unique even code addresses")
+                if (
+                    not isinstance(name, str)
+                    or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name)
+                    or name in names
+                ):
+                    raise ValueError("persistence names must be unique identifiers")
+                addresses.add(address)
+                names.add(name)
+                validated[kind][address] = name
+        if not any(validated.values()):
+            raise ValueError("persistence observation requires at least one address")
+        self.persistence = {
+            **validated,
+            "first_id": self.seq,
+            "start_wire_seq": self.r.seq,
+            "max_observations": max_observations,
+            "observations": 0,
+            "budget_exhausted": False,
+            "points": [],
+            "entry_verification": {
+                "enabled": entry_guard is not None,
+                "results": [],
+                "failures": [],
+                "deferrals": [],
+            },
+        }
+        self.persistence_entry_guard = entry_guard
+        self.names.update(validated["functions"])
+        self.events.append(
+            {
+                "kind": "stock_persistence_start",
+                "wire_seq": self.r.seq,
+                "first_id": self.seq,
+                "functions": validated["functions"],
+                "checkpoints": validated["checkpoints"],
+                "max_observations": max_observations,
+                "entry_guard_enabled": entry_guard is not None,
+            }
+        )
+        self.resume()
+        self.save(force=True)
+        return self.persistence_status()
+
+    def _defer_persistence_entry(self, event):
+        """Let one real instruction fetch fault; never skip an unknown entry."""
+        watched, r = self.persistence, self.r
+        pc = event["address"]
+        event.update(
+            before_registers=r.regs(),
+            prefetch_abort_observed=False,
+            breakpoint_rearmed=False,
+        )
+        watched["observations"] += 1
+        watched["entry_verification"]["deferrals"].append(event)
+        self.bp(pc, False)
+        try:
+            event["step_reply"] = r.command("s")
+            event["after_registers"] = after = r.regs()
+            event["step_wire_seq"] = r.seq
+            event["prefetch_abort_observed"] = (
+                event["step_reply"].startswith(("T05", "S05"))
+                and after["r15"] in (0xC, 0xFFFF000C)
+                and after["cpsr"] & 0x3F == 0x17
+                and after["r14"] == (pc + 4) & 0xFFFFFFFF
+            )
+            if not event["prefetch_abort_observed"]:
+                raise RuntimeError(
+                    "unmapped instruction step did not enter the original ARM prefetch abort"
+                )
+        finally:
+            self.bp(pc)
+            event.update(breakpoint_rearmed=True, wire_seq=r.seq)
+            self.events.append({"kind": "stock_persistence_entry_deferred", **event})
+            self.save(force=True)
+
+    def process(self):
+        watched = self.persistence
+        if watched is None:
+            return super().process()
+        pc = self.r.reg(15)
+        point = None
+        is_function = pc in watched["functions"]
+        if pc in watched["checkpoints"] or is_function:
+            if self.persistence_entry_guard is not None:
+                verification = watched["entry_verification"]
+                event = {
+                    "address": pc,
+                    "name": (
+                        watched["functions"][pc] if is_function else watched["checkpoints"][pc]
+                    ),
+                    "wire_seq_before": self.r.seq,
+                }
+                try:
+                    if (
+                        len(verification["results"]) + len(verification["deferrals"])
+                        >= watched["max_observations"]
+                        or watched["observations"] >= watched["max_observations"]
+                    ):
+                        watched["budget_exhausted"] = True
+                        raise RuntimeError("stock persistence entry verification budget exhausted")
+                    result = self.persistence_entry_guard(self.r, pc)
+                    if not isinstance(result, dict):
+                        raise ValueError("persistence entry guard must return a JSON dict")
+                    event["result"] = json.loads(json.dumps(result, allow_nan=False))
+                    if "deferred" in result:
+                        if (
+                            result["deferred"] is not True
+                            or result.get("reason") != "unmapped_instruction"
+                        ):
+                            raise ValueError("unsupported persistence entry deferral")
+                        self._defer_persistence_entry(event)
+                        return
+                except Exception as error:
+                    event.update(wire_seq=self.r.seq, error=repr(error))
+                    verification["failures"].append(event)
+                    self.events.append({"kind": "stock_persistence_entry_failure", **event})
+                    self.save(force=True)
+                    raise
+                event["wire_seq"] = self.r.seq
+                verification["results"].append(event)
+                self.events.append({"kind": "stock_persistence_entry_verified", **event})
+            snapshot = self.snap()
+            if is_function:
+                is_function = not any(
+                    call["name"] == watched["functions"][pc]
+                    and call["entry"]["thread"] == snapshot["thread"]
+                    and call["entry"]["registers"] == snapshot["registers"]
+                    for call in self.pending
+                )
+            if pc in watched["checkpoints"]:
+                point = {
+                    "kind": "stock_persistence_point",
+                    "name": watched["checkpoints"][pc],
+                    "address": pc,
+                    **snapshot,
+                }
+            if is_function or point:
+                if watched["observations"] >= watched["max_observations"]:
+                    watched["budget_exhausted"] = True
+                    self.events.append(
+                        {
+                            "kind": "stock_persistence_budget_exhausted",
+                            "address": pc,
+                            "wire_seq": self.r.seq,
+                            "max_observations": watched["max_observations"],
+                        }
+                    )
+                    self.save(force=True)
+                    raise RuntimeError("stock persistence observation budget exhausted")
+                watched["observations"] += 1
+        # A checkpoint may share the PC of a genuine function return. Let the
+        # existing observer match that return before recording the pre-step
+        # checkpoint, retaining its original registers and wire sequence.
+        super().process()
+        if point:
+            watched["points"].append(point)
+            self.events.append(point)
+            self.bp(pc)
+            self.save(force=True)
+
+    def persistence_status(self):
+        """Return observations and pending frames without guessing success."""
+        watched = self.persistence
+        if watched is None:
+            raise RuntimeError("persistence observation has not started")
+        functions = {}
+        for address, name in watched["functions"].items():
+            completed = []
+            for call in self.calls:
+                if call["id"] <= watched["first_id"] or call["name"] != name:
+                    continue
+                completed.append(
+                    {
+                        "id": call["id"],
+                        "name": name,
+                        "address": address,
+                        "entry": call["entry"],
+                        "return": call["return"],
+                        "return_address": call["return_address"],
+                        "return_u32": call["return"]["registers"]["r0"],
+                        "return_signed": call["return_signed"],
+                        "preserved": call["preserved"],
+                    }
+                )
+            functions[name] = {
+                "address": address,
+                "completed": completed,
+                "pending": [
+                    call
+                    for call in self.pending
+                    if call["id"] > watched["first_id"] and call["name"] == name
+                ],
+            }
+        return {
+            "schema": "aspex.stock-persistence-observation.v1",
+            "first_id": watched["first_id"],
+            "start_wire_seq": watched["start_wire_seq"],
+            "current_wire_seq": self.r.seq,
+            "max_observations": watched["max_observations"],
+            "observations": watched["observations"],
+            "budget_exhausted": watched["budget_exhausted"],
+            "entry_verification": watched["entry_verification"],
+            "functions": functions,
+            "checkpoints": {
+                name: {
+                    "address": address,
+                    "observations": [point for point in watched["points"] if point["name"] == name],
+                }
+                for address, name in watched["checkpoints"].items()
+            },
+            "pending": list(self.pending),
+            "cold_persistence_verified": False,
+        }
 
     def program_selection(self, wanted, source):
         """Read the original Program Catalog; never call its private helpers.
@@ -398,16 +659,35 @@ class StreamObserver(CatalogObserver):
                 registers = event["entry"]["registers"]
                 if registers["r0"] != wanted["operation"] or registers["r1"] != wanted["offset"]:
                     raise RuntimeError("Runtime management operation or offset mismatch")
-                status, result = (
-                    event["return_signed"],
-                    int.from_bytes(bytes.fromhex(event["management_result_hex"]), "little"),
-                )
+                status = event["return_signed"]
             else:
-                kind, result = struct.unpack("<II", bytes.fromhex(event["result_hex"]))
                 status = event["status"]
+            # A failed command returns the stock error object, which may not be
+            # mapped at this debug stop. Preserve the actual native failure
+            # instead of decoding that unavailable object as an integer.
+            if status:
+                raise RuntimeError(
+                    f"{wanted['command']} failed with native status {status} "
+                    f"(gateway {call['id']}, management {event['id']})"
+                )
+            capture = event[
+                "management_result_hex" if inner_name == "ax_boot_manage" else "result_hex"
+            ]
+            if not isinstance(capture, str):
+                raise RuntimeError(f"native management result is unavailable: {capture!r}")
+            result_bytes = bytes.fromhex(capture)
+            if len(result_bytes) != (4 if inner_name == "ax_boot_manage" else 8):
+                raise RuntimeError("native management result has an unexpected length")
+            if inner_name == "ax_boot_manage":
+                result = int.from_bytes(result_bytes, "little")
+            else:
+                kind, result = struct.unpack("<II", result_bytes)
                 if kind:
                     raise RuntimeError("installer returned a non-integer native result")
-            raw = bytes.fromhex(call["result_object_hex"])
+            capture = call["result_object_hex"]
+            if not isinstance(capture, str):
+                raise RuntimeError(f"original command result object is unavailable: {capture!r}")
+            raw = bytes.fromhex(capture)
             # Stock 0x1360BA packs its unsigned value from byte 3 onward.
             object_value = (
                 int.from_bytes(raw[3:8], "little") if len(raw) >= 8 and raw[0] == 1 else None

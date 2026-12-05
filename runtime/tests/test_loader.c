@@ -20,7 +20,7 @@ struct fixture
     struct file files[TEST_FILES];
     struct fd fds[16];
     unsigned allocs, opens, closes, publishes, fail_file, fail_after, partial, fail_alloc,
-        fail_close, fail_publish;
+        fail_close, fail_publish, syncs, fail_sync;
     unsigned truncate_opens, allocation_limit;
     unsigned long long fail_open_mask, fail_read_mask, fail_close_mask;
 };
@@ -142,6 +142,15 @@ static int32_t published(void *p, void *v, uint32_t n)
     CHECK(v && n);
     f->publishes++;
     return f->fail_publish ? AXL_E_RESOURCE : 0;
+}
+static int32_t storage_synced(void *p)
+{
+    struct fixture *f = p;
+    /* A barrier must not precede the write/validation handles' closes. */
+    for (unsigned h = 1; h < 16; ++h)
+        CHECK(!f->fds[h].used);
+    ++f->syncs;
+    return f->fail_sync ? -77 : 0;
 }
 static int32_t negotiate(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 {
@@ -314,7 +323,8 @@ static int32_t visit(void *context, const struct axl_catalog_entry *entry)
 int main(int argc, char **argv)
 {
     static struct fixture f;
-    struct axl_io io = {&f, opened, reading, writing, closed, allocated, released, published};
+    struct axl_io io = {&f,        opened,   reading,   writing,       closed,
+                        allocated, released, published, storage_synced};
     struct file app = fixture_app(), bad, a, b, g;
     struct axl_image im = {0};
     struct axl_receipt r;
@@ -479,6 +489,28 @@ int main(int argc, char **argv)
     CHECK(axl_find(&io, 1, &rec, &file) == 0 && rec.version == 0x10000 && rec.bank == active_bank &&
           rec.sequence == active_sequence);
     stage(&f, &io, &b);
+    /* A rejected pre-journal barrier may leave an unused complete bank, but
+     * must not publish it or modify either journal of the installed app. */
+    unsigned char journals_before[2][40];
+    unsigned journal_sizes[2], journal_present[2], syncs_before = f.syncs;
+    for (unsigned j = 0; j < 2; ++j)
+    {
+        memcpy(journals_before[j], f.files[4 + j].data, 40);
+        journal_sizes[j] = f.files[4 + j].n;
+        journal_present[j] = f.files[4 + j].present;
+    }
+    f.fail_sync = 1;
+    CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == AXL_E_IO && !r.committed);
+    CHECK(f.syncs == syncs_before + 1);
+    for (unsigned j = 0; j < 2; ++j)
+        CHECK(f.files[4 + j].n == journal_sizes[j] &&
+              f.files[4 + j].present == journal_present[j] &&
+              !memcmp(f.files[4 + j].data, journals_before[j], 40));
+    CHECK(f.files[2 + 1 - active_bank].n == b.n &&
+          !memcmp(f.files[2 + 1 - active_bank].data, b.data, b.n));
+    f.fail_sync = 0;
+    CHECK(axl_find(&io, 1, &rec, &file) == 0 && rec.version == 0x10000 && rec.bank == active_bank &&
+          rec.sequence == active_sequence);
     f.fail_file = 2 + 1 - active_bank;
     f.fail_after = 12;
     CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == AXL_E_IO);
@@ -528,7 +560,8 @@ int main(int argc, char **argv)
     printf("{\"host_contract_only\":true,\"arm_execution\":false,\"assertions\":%u,\"balanced_"
            "opens\":%u,\"published_valid_images\":%u,\"installed_app_count\":10,\"large_package_"
            "bytes\":65664,\"large_memory_bytes\":114688,\"v1_v2_compatible\":true,\"stream_stage_"
-           "failure_preserves_commit\":true,\"result\":\"pass\"}\n",
+           "failure_preserves_commit\":true,\"pre_journal_sync_failure_preserves_commit\":true,"
+           "\"result\":\"pass\"}\n",
            assertions, f.opens, f.publishes);
     return 0;
 }

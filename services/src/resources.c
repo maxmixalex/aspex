@@ -215,8 +215,12 @@ ax_status ax_app_file_close(void *context, ax_i32 token)
     struct ax_scope_file *f = *link;
     *link = f->next;
     ax_i32 result = s->backend->close(f->raw);
+    /* Opening with "w" truncates even without a write call. A failed close
+     * can also have changed persistent state, so still attempt the barrier
+     * and retain the close error. Read-only closes never request a flush. */
+    ax_i32 sync_result = f->mode == AX_FILE_WRITE && s->backend->sync ? s->backend->sync() : 0;
     s->backend->release(f);
-    return result == 0 ? AX_OK : AX_E_IO;
+    return result == 0 && sync_result == 0 ? AX_OK : AX_E_IO;
 }
 void *ax_app_mem_alloc(void *context, ax_u32 bytes)
 {

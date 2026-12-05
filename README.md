@@ -4,7 +4,7 @@
 
 [简体中文](README.zh-CN.md) · [Build](docs/building.md) · [Install](docs/installation.md) · [SDK](sdk/README.md) · [Compatibility](docs/compatibility.md)
 
-Aspex builds on the existing C03 native-command entry, AXF loader, original-system service adapter and ASPEXGFX work. It separates a small permanent bootstrap from an independently replaceable Runtime module and independently built ARM applications. The target user interface is the calculator's original Apps Catalog.
+Aspex builds on the existing C03 native-command entry, AXF loader, original-system service adapter and ASPEXGFX work. It separates a small permanent bootstrap from an independently replaceable Runtime module and independently built ARM applications. Graphical applications install into and launch from the calculator's original Apps Catalog.
 
 This is a research-stage platform. The supported development target is **Rev 19148 in the maintained EmuGII model**. Physical-device deployment and Rev 17818 require further verification; the model does not establish silicon boot-ROM acceptance. See the precise results in [acceptance](docs/acceptance.md).
 
@@ -19,6 +19,8 @@ This is a research-stage platform. The supported development target is **Rev 191
 | Host tools | Reproducible builds, ordinary Program packaging, original USB/updater model workflows | Python commands |
 
 Runtime installation and application installation are different operations. The bootstrap remains available when the Runtime is disabled or missing, so saved Programs can still resolve Aspex command names and Runtime recovery remains possible. Applications are loaded from original-system files and are never linked into firmware.
+
+Runtime 2.0.3 commits package transactions and completed application file writes through the original filesystem cache and NAND mapping services. Installation also executes a final storage-sync receipt through the ordinary Program Catalog. The storage contract and version-bound cold-start results are documented in [acceptance](docs/acceptance.md).
 
 ## Build
 
@@ -46,9 +48,11 @@ HP firmware, integrated images, NAND state and toolchain archives are intentiona
 
 ## Applications
 
-GraphPad is a persistent native sketch sheet with cursor movement, drawing, erasing, undo and two independently verified save files. It uses the public graphics, keyboard, file and memory APIs. It is installed as an ordinary AXF package and is designed to launch directly from the original Apps Catalog.
+GraphPad is a persistent native sketch sheet with cursor movement, drawing, erasing, undo and two alternating save files. It uses the public graphics, keyboard, file and memory APIs. Its original Apps Catalog launch, drawing, file save, cold reopen and return to the original Home view have been exercised in the supported model.
 
 The examples also cover original numeric-object handoff, managed resource cleanup, application-private storage and standard C `main`, allocation and stdio. See [GraphPad](docs/graphpad.md) and [SDK usage](sdk/README.md).
+
+Original Apps SAVE creates named workspaces for a native GUI package. Package updates preserve each workspace's notes and associated Program while synchronizing its version, icon and state. The version-bound original-OS results, including a cold launch on the rebuilt model, are recorded in [acceptance](docs/acceptance.md).
 
 `ASPEX(id,a,b)` remains available to HP PPL programs as a native-function interface. It is not the intended launcher for graphical applications.
 

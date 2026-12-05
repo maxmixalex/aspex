@@ -127,6 +127,13 @@ update preserves this namespace; package removal preserves its data. Stock open
 errors that do not have a verified public classification are reported as `EIO`,
 not guessed to be `ENOENT` or another POSIX condition.
 
+With Runtime 2.0.3, closing a writable file requests the original storage
+barrier after the underlying file close. `fclose` reports a failed close/barrier
+as an I/O error; ordinary exit also closes remaining descriptors. `fflush`
+drains newlib's stream buffer through the write service, but it does not by
+itself close the file or promise a media commit. A read-only close does not
+invoke the storage barrier. The public service-table ABI remains 1.4.
+
 C allocation functions include their own alignment metadata. Pair C allocations
 with `free`/`realloc`; pair raw API allocations with `mem_free`/`mem_realloc`.
 Do not exchange pointers between those allocator families. Every underlying

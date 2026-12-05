@@ -34,6 +34,12 @@ from input_keys import BUTTONS
 
 FILE_CAPTURE_LIMIT = 4096
 SCOPE_MAGIC = 0x34534341
+STORAGE_FUNCTIONS = {
+    0x108408: "storage_cache_flush",
+    0x3B5A80: "storage_media_flush",
+    0x107780: "storage_mapper_flush",
+}
+STORAGE_HELPERS = ("bootstrap_storage_sync", "ax_stock_storage_sync")
 
 
 def load_runtime(binary, build_dir):
@@ -63,7 +69,7 @@ def load_runtime(binary, build_dir):
 
 
 class CatalogObserver(Observer):
-    def __init__(self, r, out, symbols, runtimes):
+    def __init__(self, r, out, symbols, runtimes, *, observe_storage=False):
         self.r, self.out, self.sy = r, out, symbols
         self.active = set()
         self.pending = []
@@ -75,14 +81,23 @@ class CatalogObserver(Observer):
         self.dynamic = set()
         self.images = {}
         self.current_module = None
+        self.observe_storage = observe_storage
+        self.storage_watch_addresses = set()
         self.line_budget = 140
         self.names = {
-            symbols["aspex_command_entry"]: "aspex_command",
-            symbols["ax_boot_call"]: "ax_boot_call",
-            symbols["ax_boot_manage"]: "ax_boot_manage",
-            symbols["ax_catalog_class_activate"]: "ax_catalog_class_activate",
-            symbols["ax_catalog_class_read"]: "ax_catalog_class_read",
-            symbols["ax_catalog_class_write"]: "ax_catalog_class_write",
+            **{
+                symbols[symbol]: name
+                for symbol, name in (
+                    ("aspex_command_entry", "aspex_command"),
+                    ("ax_boot_call", "ax_boot_call"),
+                    ("ax_boot_manage", "ax_boot_manage"),
+                    ("ax_stock_storage_sync", "bootstrap_storage_sync"),
+                    ("ax_catalog_class_activate", "ax_catalog_class_activate"),
+                    ("ax_catalog_class_read", "ax_catalog_class_read"),
+                    ("ax_catalog_class_write", "ax_catalog_class_write"),
+                )
+                if symbol in symbols
+            },
             0x140FDA: "original_catalog_start",
             0x10B75A: "original_app_switch",
             0x10A3DE: "original_app_register",
@@ -98,6 +113,31 @@ class CatalogObserver(Observer):
                 self.names[symbols[name] & ~1] = name
         for address in self.names:
             self.bp(address)
+
+    def storage_barrier_entry(self, call):
+        """Watch original flush calls only inside a naturally called helper."""
+        call["storage_barrier"] = dict(
+            origin="bootstrap" if call["name"] == "bootstrap_storage_sync" else "runtime",
+            functions=STORAGE_FUNCTIONS,
+            module=self.current_module,
+            cold_persistence_verified=False,
+        )
+        for address, name in STORAGE_FUNCTIONS.items():
+            if address not in self.names:
+                self.names[address] = name
+                self.storage_watch_addresses.add(address)
+            self.bp(address)
+
+    def storage_barrier_returned(self):
+        # Tail calls can give the helper and a stock function the same real
+        # return PC. Call this only after every matching frame was recorded.
+        if any(call["name"] in STORAGE_HELPERS for call in self.pending):
+            return
+        for address in self.storage_watch_addresses:
+            self.names.pop(address)
+            if not any(call["return_address"] == address for call in self.pending):
+                self.bp(address, False)
+        self.storage_watch_addresses.clear()
 
     def capture_bytes(self, address, count):
         if not (0 <= address <= 0xFFFFFFFF and 0 <= count <= 0xFFFFFFFF):
@@ -139,6 +179,98 @@ class CatalogObserver(Observer):
         return dict(
             text=data.decode("ascii", "backslashreplace"), terminated=False, bytes=len(data)
         )
+
+    def storage_word(self, address):
+        result = self.capture_bytes(address, 4)
+        if result.get("captured_bytes") == 4:
+            result["value"] = int.from_bytes(bytes.fromhex(result["hex"]), "little")
+        return result
+
+    def storage_handles(self, handle=None):
+        """Snapshot the Rev 19148 handle table, without interpreting its filesystem state."""
+        pointer = self.storage_word(0x1F87C)
+        count = self.storage_word(0x24068)
+        result = dict(
+            table_pointer=pointer,
+            table_count=count,
+            typed_directory_flag=self.capture_bytes(0x480C, 1),
+            record_bytes=0x2C,
+        )
+        table, entries = pointer.get("value"), count.get("value")
+        if table is None or entries is None:
+            return result
+        if not table or table & 3 or table > 0xFFFFFFFF - 0x2B:
+            result["unavailable"] = "invalid original handle table pointer"
+            return result
+        # Handle zero is the original current-directory record. Do not walk
+        # the table or follow any path/volume pointers inside these records.
+        result["current_directory"] = self.capture_bytes(table, 0x2C)
+        if handle is not None:
+            result["handle"] = handle
+            if 0 <= handle < entries and table + handle * 0x2C <= 0xFFFFFFFF - 0x2B:
+                result["opened_handle"] = self.capture_bytes(table + handle * 0x2C, 0x2C)
+            else:
+                result["handle_unavailable"] = "returned handle is outside the observed table"
+        return result
+
+    def storage_entry(self, call, registers):
+        """Capture arguments only at a real observed function entry."""
+        name, g = call["name"], registers
+        if name == "axl_file_read":
+            call["storage"] = dict(
+                file_id=g["r1"],
+                buffer=g["r2"],
+                capacity=g["r3"],
+                bytes_pointer=self.storage_word(g["r13"]),
+            )
+        elif name == "axl_file_replace":
+            call["storage"] = dict(file_id=g["r1"], write_data=self.capture_bytes(g["r2"], g["r3"]))
+        elif name == "axl_control":
+            call["storage"] = dict(
+                operation=g["r2"], argument=g["r3"], receipt_pointer=self.storage_word(g["r13"])
+            )
+        elif name == "catalog_read":
+            call["storage"] = dict(catalog_address=g["r1"])
+        elif name == "original_file_open":
+            call["storage"] = dict(
+                path=self.utf16_snapshot(g["r0"]),
+                mode=self.ascii_text(g["r1"], limit=8),
+                handles_before=self.storage_handles(),
+            )
+
+    def storage_return(self, call, registers, value):
+        """Read bounded output while the real caller still owns its buffers."""
+        name, g = call["name"], registers
+        state = call.get("storage")
+        if state is None:
+            return
+        if name == "axl_file_read":
+            pointer = state["bytes_pointer"].get("value")
+            if pointer is not None:
+                state["byte_count"] = self.storage_word(pointer)
+                count = state["byte_count"].get("value")
+                if count is not None:
+                    state["count_within_capacity"] = count <= g["r3"]
+                    state["read_data"] = self.capture_bytes(g["r2"], min(count, g["r3"]))
+        elif name == "axl_control":
+            pointer = state["receipt_pointer"].get("value")
+            if pointer is not None:
+                state["receipt"] = self.capture_bytes(pointer, 32)
+        elif name == "catalog_read":
+            state["catalog"] = self.capture_bytes(g["r1"], 28)
+            if value == 0 and state["catalog"].get("captured_bytes") == 28:
+                words = struct.unpack("<7I", bytes.fromhex(state["catalog"]["hex"]))
+                state.update(
+                    records_address=words[0],
+                    slot_count=words[1],
+                    extent=dict(zip(("valid", "sequence", "value", "extra", "journal"), words[2:])),
+                )
+                if words[1] > 0xFFFFFFFF // 36:
+                    state["records_unavailable"] = "record byte count overflows u32"
+                else:
+                    state["records"] = self.capture_bytes(words[0], words[1] * 36)
+        elif name == "original_file_open":
+            state["handles_after"] = self.storage_handles(value if signed(value) >= 0 else None)
 
     def scope_state(self, address, after=False):
         # This profile keeps invocation scopes in ordinary low guest RAM.
@@ -397,7 +529,15 @@ class CatalogObserver(Observer):
             "ax_app_mem_free",
             "ax_stock_allocate",
             "ax_stock_release",
+            "ax_stock_storage_sync",
         )
+        if self.observe_storage:
+            keys += ("axl_file_read", "axl_file_replace", "catalog_read", "axl_control")
+            # This stock address is watched only inside a verified Runtime
+            # invocation, and is removed with the module's other watches.
+            self.names[0x3B0944] = "original_file_open"
+            self.dynamic.add(0x3B0944)
+            self.bp(0x3B0944)
         for key in keys:
             if key in selected["symbols"]:
                 address = (base + selected["symbols"][key]) & ~1
@@ -411,6 +551,7 @@ class CatalogObserver(Observer):
         sp = r.reg(13)
         thread = r.word(0x1BB90)
         module_finished = False
+        storage_barrier_finished = False
         for c in list(self.pending):
             g = c["entry"]["registers"]
             if c["return_address"] == pc and g["r13"] == sp and c["entry"]["thread"] == thread:
@@ -422,6 +563,8 @@ class CatalogObserver(Observer):
                     for i in [*range(4, 12), 13]
                 }
                 name = c["name"]
+                if getattr(self, "observe_storage", False):
+                    self.storage_return(c, g, value)
                 if name == "aspex_command":
                     c["result_object_hex"] = self.read(value, 16)
                 if name == "ax_app_file_read" and 0 < signed(value) <= g["r3"]:
@@ -475,9 +618,13 @@ class CatalogObserver(Observer):
                     c["catalog_after"] = self.catalog()
                 if name == "ax_boot_call":
                     module_finished = True
+                if name in STORAGE_HELPERS:
+                    storage_barrier_finished = True
                 self.calls.append(c)
                 self.pending.remove(c)
                 self.events.append(dict(kind="return", id=c["id"], wire_seq=r.seq))
+        if storage_barrier_finished:
+            self.storage_barrier_returned()
         if module_finished:
             for address in list(self.dynamic):
                 self.names.pop(address, None)
@@ -510,6 +657,8 @@ class CatalogObserver(Observer):
                 g = c["entry"]["registers"]
                 name = c["name"]
                 c["return_address"] = g["r14"] & ~1
+                if getattr(self, "observe_storage", False):
+                    self.storage_entry(c, g)
                 if name == "aspex_command":
                     c["descriptor_hex"] = self.read(g["r0"], 40)
                     c["command_name"] = self.utf16(r.word(g["r0"]))
@@ -518,6 +667,8 @@ class CatalogObserver(Observer):
                         c["argument_objects"] = [self.read(p, 16) for p in pointers]
                 if name == "ax_boot_call":
                     self.module_entry(g, c)
+                if name in STORAGE_HELPERS:
+                    self.storage_barrier_entry(c)
                 if name == "ax_runtime_dispatch":
                     c["request_hex"] = self.read(g["r1"], 32)
                 if name == "ax_catalog_class_read":
@@ -596,6 +747,11 @@ def main():
     p.add_argument("--boot-seconds", type=float, default=6)
     p.add_argument("--keep-working-nand", action="store_true")
     p.add_argument(
+        "--observe-storage",
+        action="store_true",
+        help="record bounded manager file data and original open/CWD state during verified Runtime calls",
+    )
+    p.add_argument(
         "--additional-runtime",
         type=Path,
         nargs=2,
@@ -640,6 +796,7 @@ def main():
             for rt in runtimes
         ],
         input_model="ordinary front-panel down/up with measured DIGCTL time",
+        storage_observation=a.observe_storage,
         boot_events=[],
         screens=[],
         commands=[],
@@ -740,7 +897,9 @@ def main():
                         break
                 elif op != 0:
                     raise RuntimeError("unexpected original host opcode")
-            ob = CatalogObserver(r, out, build["symbols"], runtimes)
+            ob = CatalogObserver(
+                r, out, build["symbols"], runtimes, observe_storage=a.observe_storage
+            )
             ob.until(a.boot_seconds)
 
             def screen(label):

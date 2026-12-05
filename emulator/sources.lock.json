@@ -1,5 +1,5 @@
 {
-  "model_revision": "external-physical-inputs-v1",
+  "model_revision": "external-physical-inputs-rtc-v2",
   "source_pins": {
     "EmuGII": "c1d2400d5bf5b6b5868792f61bdf2fe25be5dc99",
     "QEMU": "29e39cbdfe8432ac9d2b3bfb944a32c76afe33b8"
@@ -88,6 +88,10 @@
     {
       "path": "patches/16-external-physical-inputs.patch",
       "sha256": "dfa8df8a31b109e2db84055185cb8ad8cc57600d2e53d13a8e8fee609ee33928"
+    },
+    {
+      "path": "patches/17-rtc-persistent1-general.patch",
+      "sha256": "b650e7a3b6bda4f6fa3c65c5524a78325c3f5ccf9ee6b59f99a630393db2cec0"
     }
   ],
   "critical_model_files": [
@@ -173,7 +177,7 @@
     },
     {
       "path": "hw/rtc/stmp3770_rtc.c",
-      "sha256": "96a08cb4402f89d5dbeec31fc08eea5b75832d7c00704a458adbc0d0c9738efc"
+      "sha256": "15859d50a852daa0bfc240d90dbd5d3b33402e0eace32cb0fde07bf1be6f0848"
     },
     {
       "path": "hw/ssi/stmp3770_ssp.c",

@@ -63,6 +63,8 @@ typedef uintptr_t (*ax_runtime_dispatch_fn)(const struct ax_boot_api *,
  * legacy u16 number. OFFSET must equal the current staging length.
  * REMOVE disables execution and retains recovery banks. PURGE also truncates
  * the Aspex-owned Runtime/staging files; user Programs/Functions are untouched.
+ * SYNC requires offset=data=0 and commits original filesystem caches and NAND
+ * mapping state without loading Runtime or shutting down the filesystem.
  * QUERY(offset) exposes 0:active version, 1:state, 2:journal sequence,
  * 3:active bank+1, 4:file bytes, 5:CRC32, 6:bootstrap ABI, 7:load error. */
 enum ax_boot_rt_op
@@ -73,7 +75,8 @@ enum ax_boot_rt_op
     AX_RT_SEAL = 3,
     AX_RT_REMOVE = 4,
     AX_RT_ROLLBACK = 5,
-    AX_RT_PURGE = 6
+    AX_RT_PURGE = 6,
+    AX_RT_SYNC = 7
 };
 enum ax_boot_state
 {

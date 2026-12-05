@@ -29,6 +29,8 @@ A further public-source check on 6 December 2026 (Asia/Shanghai) followed HP's h
 
 The observed historical download URL, `http://www.educalc.net:8000/educalc.net/hp39gii-ckit.zip`, returned HTTP 503, and the exact-URL archive index returned no saved download. HP's historical directory and a date-derived September 2012 candidate URL returned HTTP 404. A separately inspected TI-Planet old-Kit entry explicitly identifies a February 2012 build, so it was not relabeled as the September release. These results do not prove that no historical copy exists. No new Rev 17818 ARM sample was acquired, and no revision was inferred from a filename or a Windows Kit build number.
 
+A further [12 March 2013 reply by Tim Wessman on HP Support](https://h30434.www3.hp.com/t5/Tablets-and-Mobile-Devices-Archive-Read-Only/HP-39gII-first-impressions/m-p/5071796/highlight/true) directs the September-update discussion to the same EduCalc page, without supplying a second binary location. It describes the then-current Connectivity Kit workflow as a format-and-update operation. That historical instruction does not establish the non-formatting physical-device behavior required by Aspex; the audited system-only update results here remain model results.
+
 The remaining input needed for a Rev 17818 port is an original ARM image or complete device backup with a verifiable origin and device revision. A port then needs separate entry-point/service profiles, persistent-object and catalog-class checks, pager/allocator validation, and the same cold-start application/update/remove acceptance used for Rev 19148. The current Rev 19148 tool deliberately refuses to patch the unknown older layout.
 
 ## What the chip documentation establishes
@@ -36,6 +38,37 @@ The remaining input needed for a Rev 17818 port is an original ARM image or comp
 SigmaTel's original **STMP3770 Product Data Sheet**, revision 1.04, documents encrypted SB boot images, configurable OTP key material and boot/recovery policy. Its boot chapter describes ROM loading, NAND control/layout blocks and fallback to recovery; the DCP chapter describes the OTP-key path. These are chip capabilities, not measurements of this calculator's fuses or installed ROM. See chapters 8, 15 and 31 of the [original manufacturer document, mirrored PDF](https://device.report/m/b72f6feb8d5f8546425c450bf3a42531e29dc4fcbd60f8a759c7644066128b1b.pdf).
 
 The available SB files pass dictionary-MAC, header and whole-image SHA-1, command-checksum and LOAD-CRC checks under the model's single all-zero reset-key configuration. The builder preserves that container policy and recomputes its integrity fields. This is a reproducible model condition. It does **not** measure physical OTP contents, prove the real ROM will accept the rebuilt image, or verify an asymmetric HP publisher signature. The [SB gate](../firmware/sb_gate.py) makes those checks and that scope explicit.
+
+## Storage layout and RTC state
+
+The observed initialized model stores three system regions before its data and
+hidden regions. Read-only execution traces show the original empty zone-map
+constructor scanning from the first region and selecting system padding block
+63. Later, the original data/hidden-region lookup rejects that block with status
+`0xf0220076`. The current integration changes one Thumb load at `0x003b5f62`
+from `ldr r4, [r3, #0x18]` to `ldr r4, [r5, #4]`, selecting the mapper reserve
+already computed from an eligible region. It retains the original range scan,
+bad-block handling, metadata checks, erase/write operations and error returns.
+The profile records both exact instruction variants and hashes the surrounding
+original code; the builder accepts only the complete pinned stock input and
+always applies the repair. This is an observed original-code/model-layout
+interaction, not a claim that every physical calculator has the same failure.
+
+The original mapper also uses RTC PERSISTENT1 bit 16 as a clean-state flag.
+Table 850 and section 19.8.8 of SigmaTel's
+[STMP3770 v1.04 data sheet](https://device.report/m/d19868297f397fed514c029980b118e69f2a86df738eaa81af2a5468d62bd04c.pdf)
+define all 32 PERSISTENT1 GENERAL bits as read/write. The maintained EmuGII
+patch series corrects its earlier four-bit write mask. Focused device tests
+cover high-bit writes, SET/CLR/TOG aliases and analog-to-chip-reset restoration;
+they do not execute the original OS or prove application persistence.
+
+A fresh model process restores NAND and starts with default RTC state. The
+checkpoint is not a complete battery-backed RTC snapshot. Such cold-process
+acceptance therefore exercises the original map-reconstruction path, including
+the reserved-region repair. A same-process reset can preserve the modeled
+analog RTC copy, but the functional boot dispatcher and external host replay
+must still be identified explicitly; neither path establishes physical ROM
+boot or recovery behavior.
 
 ## Conditions for a real Rev 19148 acceptance claim
 

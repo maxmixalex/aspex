@@ -23,5 +23,15 @@
       "bytes": 176992,
       "sha256": "471915a767d1cbe4f9c1f0f919fef84984862eeb3568094c3173d09280c062b2"
     }
+  },
+  "initialized_model_state": {
+    "filename": "stock-nand.bin.gz",
+    "gzip_bytes": 11461982,
+    "gzip_sha256": "43881fbc4e03cae6f6cd5e54a7855c6f0b32183a8e05a5ceedd9d3d71ce713f4",
+    "raw_bytes": 138412032,
+    "raw_sha256": "ca9125f575c75d76c5ec96f22d07b545228eb5fe41ecd46396ab4196e4835890",
+    "provenance": "Original-system model medium after normal language setup, Home calculation, Function editing and OFF; not a physical-device dump",
+    "distribution": "Separately supplied private reproduction input containing HP material; not included in this repository",
+    "blank_media_initialization_supported_by_model_install": false
   }
 }

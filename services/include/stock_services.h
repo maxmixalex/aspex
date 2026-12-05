@@ -22,6 +22,9 @@ struct ax_resource_backend
     ax_i32 (*close)(ax_i32);
     void *(*surface)(void);
     void (*redraw)(void *);
+    /* Optional internal durability barrier, called after writable closes.
+     * It is not part of the public application ABI. Nonzero means I/O error. */
+    ax_i32 (*sync)(void);
 };
 struct ax_scope_file
 {

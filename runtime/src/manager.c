@@ -578,6 +578,11 @@ static int32_t seal(const struct axl_io *io, const struct ax_api *api, struct ca
     axl_unload(io, &verified);
     if (s)
         return s;
+    /* Publish the new bank's storage state before its authoritative journal.
+     * On failure the prior journal stays selected and reply is uncommitted.
+     * The caller must still persist the journal and Catalog after commit. */
+    if (io->sync && io->sync(io->user))
+        return AXL_E_IO;
     s = commit(io, slot, old, &r);
     if (s)
         return s;

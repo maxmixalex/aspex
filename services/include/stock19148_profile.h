@@ -23,6 +23,10 @@
 #define AX19148_FILE_READ 0x00029001u
 #define AX19148_FILE_WRITE 0x00028F77u
 #define AX19148_FILE_CLOSE 0x00028F59u
+/* DriveFlush's NAND data handler only checks initialization. The media helper
+ * below actually flushes NSSMs and the mapper without shutting down drives. */
+#define AX19148_STORAGE_CACHE_FLUSH 0x00108409u
+#define AX19148_STORAGE_MEDIA_FLUSH 0x003B5A81u
 #define AX19148_G0_POINTER 0x000091A8u
 #define AX19148_G0_VTABLE 0x0054BD34u
 #define AX19148_G0_WIDTH 256u

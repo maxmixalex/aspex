@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class CatalogManagement(unittest.TestCase):
-    def test_committed_projection_and_read_only_preflight(self):
+    def check_sources(self, sources, defines=()):
         with tempfile.TemporaryDirectory(prefix="aspex-management-") as temporary:
             binary = Path(temporary) / "catalog-control"
             command = [
@@ -24,6 +24,7 @@ class CatalogManagement(unittest.TestCase):
                 "-fsanitize=address,undefined",
                 "-fno-omit-frame-pointer",
                 "-no-pie",
+                *["-D" + value for value in defines],
             ]
             for directory in (
                 "integration",
@@ -33,12 +34,7 @@ class CatalogManagement(unittest.TestCase):
                 "bootstrap/include",
             ):
                 command += ["-I", str(ROOT / directory)]
-            command += [
-                str(ROOT / "integration/module.c"),
-                str(ROOT / "integration/tests/catalog_control.c"),
-                "-o",
-                str(binary),
-            ]
+            command += [*[str(ROOT / source) for source in sources], "-o", str(binary)]
             compiled = subprocess.run(command, capture_output=True, text=True)
             self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
             # The harness counts every live allocation. LeakSanitizer's process
@@ -46,6 +42,15 @@ class CatalogManagement(unittest.TestCase):
             environment = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
             checked = subprocess.run([str(binary)], capture_output=True, text=True, env=environment)
             self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+
+    def test_committed_projection_and_read_only_preflight(self):
+        self.check_sources(["integration/module.c", "integration/tests/catalog_control.c"])
+
+    def test_command_commit_projection_and_barrier_order(self):
+        self.check_sources(
+            ["integration/command.c", "integration/tests/command_storage.c"],
+            defines=["ASPEX_CATALOG"],
+        )
 
 
 if __name__ == "__main__":

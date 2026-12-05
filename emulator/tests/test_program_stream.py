@@ -3,11 +3,408 @@
 from pathlib import Path
 import struct
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "emulator"), str(ROOT / "tools")]
 from program_stream import source_calls, StreamObserver
+
+
+class PersistenceRSP:
+    """Read-only stop fixtures; no guest memory/register write interface."""
+
+    def __init__(self):
+        self.seq = 0
+        self.thread = 7
+        self.g = {f"r{i}": i for i in range(16)}
+        self.g["r13"] = 0x7000
+        self.g["cpsr"] = 0x33
+        self.breakpoints = set()
+        self.step_stop = None
+
+    def at(self, pc, *, result=0, sp=0x7000, lr=0x13B0AF, thread=7, cpsr=0x33):
+        self.g.update(r0=result, r13=sp, r14=lr, r15=pc, cpsr=cpsr)
+        self.thread = thread
+
+    def reg(self, index):
+        self.seq += 1
+        return self.g[f"r{index}"]
+
+    def regs(self):
+        self.seq += 1
+        return dict(self.g)
+
+    def word(self, address):
+        self.seq += 1
+        return self.thread if address == 0x1BB90 else 0
+
+    def read(self, address, count):
+        self.seq += 1
+        return bytes(count)
+
+    def bp(self, address, on=True):
+        self.seq += 1
+        if on:
+            self.breakpoints.add(address)
+        else:
+            self.breakpoints.discard(address)
+
+    def command(self, command):
+        if command != "s":
+            raise AssertionError("fixture permits only an actual single-step request")
+        self.seq += 1
+        if self.step_stop is not None:
+            self.g.update(self.step_stop)
+            self.step_stop = None
+        else:
+            self.g["r15"] += 2
+        return "T05"
+
+
+class PersistenceTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.observer = StreamObserver.__new__(StreamObserver)
+        self.observer.r = PersistenceRSP()
+        self.observer.out = Path(self.directory.name)
+        self.observer.active = set()
+        self.observer.pending = []
+        self.observer.calls = []
+        self.observer.events = []
+        self.observer.seq = 0
+        self.observer.last_save = 0
+        self.observer.names = {}
+        self.observer.persistence = None
+
+    def test_source_only_import_requires_no_bootstrap_symbols(self):
+        memory = PersistenceRSP()
+        observer = StreamObserver(memory, Path(self.directory.name), {}, [])
+        self.assertFalse(observer.active)
+        self.assertEqual(
+            observer.names,
+            {0x198C02: "original_program_run", 0x198AAE: "original_program_evaluate"},
+        )
+        observer.begin_persistence({0x108408: "cache_flush"}, {0x13B0AE: "pre_power_reset"})
+        memory.at(0x108408)
+        observer.process()
+        memory.at(0x13B0AE)
+        observer.process()
+        status = observer.persistence_status()
+        self.assertEqual(len(status["functions"]["cache_flush"]["completed"]), 1)
+        self.assertEqual(len(status["checkpoints"]["pre_power_reset"]["observations"]), 1)
+        self.assertFalse(status["pending"])
+
+    def test_storage_helper_scopes_stock_watches_and_matches_tail_returns(self):
+        memory = PersistenceRSP()
+        helper = 0x6B9274
+        observer = StreamObserver(
+            memory, Path(self.directory.name), {"ax_stock_storage_sync": helper}, []
+        )
+        self.assertEqual(observer.names[helper], "bootstrap_storage_sync")
+        self.assertNotIn(0x3B5A80, observer.names)
+        observer.resume()
+        memory.at(helper, lr=0x6001)
+        observer.process()
+        self.assertEqual(observer.names[0x3B5A80], "storage_media_flush")
+        memory.at(0x108408, lr=helper + 13)
+        observer.process()
+        memory.at(helper + 12)
+        observer.process()
+        # Model the helper's possible tail call: helper/media have the same
+        # real caller return and must both be retained before watch removal.
+        memory.at(0x3B5A80, lr=0x6001)
+        observer.process()
+        memory.at(0x107780, lr=0x3B5A91, sp=0x6FC0)
+        observer.process()
+        memory.at(0x3B5A90, sp=0x6FC0)
+        observer.process()
+        memory.at(0x6000)
+        observer.process()
+        self.assertFalse(observer.pending)
+        self.assertFalse(observer.storage_watch_addresses)
+        self.assertTrue(
+            all(address not in observer.names for address in (0x108408, 0x3B5A80, 0x107780))
+        )
+        self.assertEqual(
+            {call["name"] for call in observer.calls},
+            {
+                "bootstrap_storage_sync",
+                "storage_cache_flush",
+                "storage_media_flush",
+                "storage_mapper_flush",
+            },
+        )
+        self.assertTrue(all(call["return_signed"] == 0 for call in observer.calls))
+        self.assertTrue(all(all(call["preserved"].values()) for call in observer.calls))
+        barrier = next(call for call in observer.calls if call["name"] == "bootstrap_storage_sync")
+        self.assertFalse(barrier["storage_barrier"]["cold_persistence_verified"])
+
+    def test_storage_cache_failure_keeps_error_and_existing_watch(self):
+        memory = PersistenceRSP()
+        helper = 0x6B9274
+        observer = StreamObserver(
+            memory, Path(self.directory.name), {"ax_stock_storage_sync": helper}, []
+        )
+        observer.names[0x108408] = "existing_cache_watch"
+        observer.resume()
+        memory.at(helper, lr=0x6001)
+        observer.process()
+        memory.at(0x108408, lr=helper + 13)
+        observer.process()
+        memory.at(helper + 12, result=0xFFFFFFF1)
+        observer.process()
+        memory.at(0x6000, result=0xFFFFFFF1)
+        observer.process()
+        self.assertFalse(observer.pending)
+        self.assertEqual(observer.names[0x108408], "existing_cache_watch")
+        self.assertIn(0x108408, observer.active)
+        self.assertNotIn(0x3B5A80, observer.names)
+        self.assertEqual({call["return_signed"] for call in observer.calls}, {-15})
+        self.assertEqual(
+            {call["name"] for call in observer.calls},
+            {"bootstrap_storage_sync", "existing_cache_watch"},
+        )
+
+    def test_verified_runtime_retains_relocated_storage_helper(self):
+        memory = PersistenceRSP()
+        base = 0x10000
+        header = (0x54525841, 1, 64, 19148, 0x20003, 16, 4, 0, 0, 80, 0, 0, 0, 0, 0, 0)
+        data = struct.pack("<16I", *header) + bytes(16)
+        runtime = dict(
+            header=header,
+            data=data,
+            sha256="a" * 64,
+            symbols={
+                "ax_runtime_dispatch": 0,
+                "aspex_finish": 4,
+                "ax_stock_storage_sync": 8,
+                "axl_load": 12,
+            },
+        )
+
+        def read(address, count):
+            memory.seq += 1
+            return data[:64] if (address, count) == (base - 64, 64) else bytes(count)
+
+        memory.read = read
+        observer = StreamObserver(memory, Path(self.directory.name), {}, [runtime])
+        call = {}
+        observer.module_entry({"r0": base, "r1": 0x9000, "r2": 0x9100}, call)
+        self.assertTrue(call["module"]["relocation_matches"])
+        self.assertEqual(observer.names[base + 8], "ax_stock_storage_sync")
+        self.assertIn(base + 8, observer.dynamic)
+        self.assertNotIn(base + 12, observer.names)
+        self.assertNotIn(0x3B5A80, observer.names)
+
+    def test_entry_guard_precedes_function_and_shared_checkpoint_capture(self):
+        observer = self.observer
+        seen = []
+
+        def guard(rsp, pc):
+            seen.append(pc)
+            rsp.read(pc, 12)
+            return {"address": pc, "bytes": 12, "verified": True}
+
+        observer.begin_persistence(
+            {0x3B1328: "close_and_flush"},
+            {0x13B0AE: "pre_power_reset"},
+            entry_guard=guard,
+        )
+        self.assertFalse(seen)
+        observer.r.at(0x3B1328)
+        observer.process()
+        observer.r.at(0x13B0AE)
+        observer.process()
+        status = observer.persistence_status()
+        verification = status["entry_verification"]
+        self.assertTrue(verification["enabled"])
+        self.assertEqual(seen, [0x3B1328, 0x13B0AE])
+        self.assertFalse(verification["failures"])
+        returned = status["functions"]["close_and_flush"]["completed"][0]
+        point = status["checkpoints"]["pre_power_reset"]["observations"][0]
+        self.assertLess(verification["results"][0]["wire_seq"], returned["entry"]["wire_seq"])
+        self.assertLess(verification["results"][1]["wire_seq"], point["wire_seq"])
+        self.assertTrue(verification["results"][1]["result"]["verified"])
+        self.assertFalse(status["pending"])
+
+    def test_guard_failure_stops_before_new_frame_or_real_step(self):
+        observer = self.observer
+
+        def mismatch(rsp, pc):
+            rsp.read(pc, 12)
+            raise RuntimeError("original code fingerprint mismatch")
+
+        observer.begin_persistence({0x108408: "cache_flush"}, entry_guard=mismatch)
+        observer.r.at(0x108408)
+        with self.assertRaisesRegex(RuntimeError, "fingerprint mismatch"):
+            observer.process()
+        status = observer.persistence_status()
+        failure = status["entry_verification"]["failures"][0]
+        self.assertEqual(failure["address"], 0x108408)
+        self.assertEqual(failure["name"], "cache_flush")
+        self.assertIn("fingerprint mismatch", failure["error"])
+        self.assertEqual(observer.r.g["r15"], 0x108408)
+        self.assertFalse(status["entry_verification"]["results"])
+        self.assertFalse(status["pending"])
+        self.assertFalse(observer.calls)
+        self.assertFalse(status["cold_persistence_verified"])
+
+    def test_unmapped_entry_waits_for_real_prefetch_abort_then_verified_retry(self):
+        observer = self.observer
+        attempts = []
+
+        def guard(rsp, pc):
+            attempts.append(pc)
+            rsp.read(pc, 12)
+            if len(attempts) == 1:
+                return {"deferred": True, "reason": "unmapped_instruction", "read_error": "E14"}
+            return {"address": pc, "bytes": 12, "verified": True}
+
+        observer.begin_persistence({}, {0x10B3EA: "full_save"}, entry_guard=guard)
+        observer.r.at(0x10B3EA, lr=0x109F13)
+        observer.r.step_stop = {"r15": 0xFFFF000C, "r14": 0x10B3EE, "cpsr": 0x197}
+        observer.process()
+        status = observer.persistence_status()
+        deferred = status["entry_verification"]["deferrals"][0]
+        self.assertTrue(deferred["prefetch_abort_observed"])
+        self.assertTrue(deferred["breakpoint_rearmed"])
+        self.assertEqual(deferred["after_registers"]["r15"], 0xFFFF000C)
+        self.assertFalse(status["entry_verification"]["results"])
+        self.assertFalse(status["checkpoints"]["full_save"]["observations"])
+        self.assertFalse(observer.calls)
+        self.assertFalse(observer.pending)
+        self.assertIn(0x10B3EA, observer.active)
+        # A later natural retry restores the caller state. The observer never
+        # writes that state; this is a separate captured-stop fixture.
+        observer.r.at(0x10B3EA, lr=0x109F13)
+        observer.process()
+        status = observer.persistence_status()
+        verified = status["entry_verification"]["results"][0]
+        self.assertGreater(verified["wire_seq_before"], deferred["wire_seq"])
+        self.assertEqual(len(status["checkpoints"]["full_save"]["observations"]), 1)
+        self.assertEqual(status["observations"], 2)
+
+    def test_unmapped_entry_rejects_a_skipped_prologue(self):
+        observer = self.observer
+        observer.begin_persistence(
+            {0x108408: "cache_flush"},
+            entry_guard=lambda rsp, pc: {
+                "deferred": True,
+                "reason": "unmapped_instruction",
+            },
+        )
+        observer.r.at(0x108408)
+        # The fixture's ordinary step advances PC by two. It did not take a
+        # prefetch abort, so accepting this would silently skip an entry.
+        with self.assertRaisesRegex(RuntimeError, "prefetch abort"):
+            observer.process()
+        status = observer.persistence_status()
+        self.assertEqual(observer.r.g["r15"], 0x10840A)
+        self.assertFalse(status["entry_verification"]["deferrals"][0]["prefetch_abort_observed"])
+        self.assertEqual(len(status["entry_verification"]["failures"]), 1)
+        self.assertFalse(observer.pending)
+        self.assertFalse(observer.calls)
+        self.assertIn(0x108408, observer.active)
+
+    def test_unmapped_deferrals_share_the_observation_budget(self):
+        observer = self.observer
+        observer.begin_persistence(
+            {},
+            {0x10B3EA: "full_save"},
+            max_observations=1,
+            entry_guard=lambda rsp, pc: {
+                "deferred": True,
+                "reason": "unmapped_instruction",
+            },
+        )
+        observer.r.at(0x10B3EA)
+        observer.r.step_stop = {"r15": 0xC, "r14": 0x10B3EE, "cpsr": 0x197}
+        observer.process()
+        observer.r.at(0x10B3EA)
+        with self.assertRaisesRegex(RuntimeError, "budget exhausted"):
+            observer.process()
+        status = observer.persistence_status()
+        self.assertTrue(status["budget_exhausted"])
+        self.assertEqual(len(status["entry_verification"]["deferrals"]), 1)
+        self.assertEqual(observer.r.g["r15"], 0x10B3EA)
+        self.assertFalse(status["checkpoints"]["full_save"]["observations"])
+
+    def test_completion_point_preserves_real_return_before_step(self):
+        observer = self.observer
+        observer.begin_persistence(
+            {0x3B1328: "close_and_flush"},
+            {0x10B3EA: "full_save", 0x13B0AE: "pre_power_reset"},
+        )
+        observer.r.at(0x10B3EA, lr=0x109F13)
+        observer.process()
+        self.assertFalse(observer.pending)
+        observer.r.at(0x3B1328)
+        observer.process()
+        self.assertEqual(len(observer.pending), 1)
+        observer.r.at(0x13B0AE, result=0)
+        observer.process()
+        status = observer.persistence_status()
+        returned = status["functions"]["close_and_flush"]["completed"][0]
+        point = status["checkpoints"]["pre_power_reset"]["observations"][0]
+        self.assertEqual(returned["return_u32"], 0)
+        self.assertEqual(returned["return"]["registers"]["r15"], 0x13B0AE)
+        self.assertEqual(point["address"], 0x13B0AE)
+        self.assertEqual(point["registers"]["r15"], 0x13B0AE)
+        self.assertEqual(point["registers"]["r0"], 0)
+        self.assertLess(point["wire_seq"], returned["return"]["wire_seq"])
+        self.assertEqual(observer.r.g["r15"], 0x13B0B0)
+        self.assertFalse(status["pending"])
+        self.assertFalse(status["cold_persistence_verified"])
+        self.assertIn(0x13B0AE, observer.active)
+
+    def test_return_requires_original_thread_and_stack(self):
+        observer = self.observer
+        observer.begin_persistence({0x2ED7C: "drive_flush"})
+        observer.r.at(0x2ED7C, lr=0x3B461D)
+        observer.process()
+        for thread, sp in [(8, 0x7000), (7, 0x6FF0)]:
+            observer.r.at(0x3B461C, result=0, thread=thread, sp=sp)
+            observer.process()
+            status = observer.persistence_status()
+            self.assertFalse(status["functions"]["drive_flush"]["completed"])
+            self.assertEqual(len(status["pending"]), 1)
+        observer.r.at(0x3B461C, result=0xF0208001)
+        observer.process()
+        status = observer.persistence_status()
+        returned = status["functions"]["drive_flush"]["completed"][0]
+        self.assertEqual(returned["return_u32"], 0xF0208001)
+        self.assertLess(returned["return_signed"], 0)
+        self.assertFalse(status["pending"])
+        self.assertFalse(status["cold_persistence_verified"])
+
+    def test_explicit_observation_budget_fails_without_claiming_success(self):
+        observer = self.observer
+        observer.begin_persistence(
+            {0x108408: "cache_flush"}, {0x10B3EA: "full_save"}, max_observations=1
+        )
+        observer.r.at(0x10B3EA)
+        observer.process()
+        observer.r.at(0x108408)
+        with self.assertRaisesRegex(RuntimeError, "budget exhausted"):
+            observer.process()
+        status = observer.persistence_status()
+        self.assertTrue(status["budget_exhausted"])
+        self.assertEqual(status["observations"], 1)
+        self.assertEqual(observer.r.g["r15"], 0x108408)
+        self.assertFalse(status["functions"]["cache_flush"]["completed"])
+
+    def test_invalid_profile_does_not_install_breakpoints(self):
+        observer = self.observer
+        with self.assertRaisesRegex(ValueError, "unique even"):
+            observer.begin_persistence({0x108408: "flush"}, {0x108408: "point"})
+        self.assertIsNone(observer.persistence)
+        self.assertFalse(observer.active)
+        with self.assertRaisesRegex(ValueError, "mapping"):
+            observer.begin_persistence({0x108408: "flush"}, [])
+        self.assertIsNone(observer.persistence)
+        self.assertFalse(observer.active)
 
 
 class CarrierTests(unittest.TestCase):
@@ -99,7 +496,21 @@ class CarrierTests(unittest.TestCase):
         management["return_signed"] = -15
         with self.assertRaisesRegex(RuntimeError, "failed"):
             observer.completed(0, expected)
+        # The actual SEAL failure returned a paged-out stock error object.
+        # No read retry or guessed integer may turn that failure into success.
+        object_hex = gateway["result_object_hex"]
+        gateway["result_object_hex"] = {"unmapped": "0x3e0134: E14"}
+        management["return_signed"] = -5
+        management["management_result_hex"] = {"unmapped": "E14"}
+        with self.assertRaisesRegex(RuntimeError, "native status -5"):
+            observer.completed(0, expected)
         management["return_signed"] = 0
+        with self.assertRaisesRegex(RuntimeError, "management result is unavailable"):
+            observer.completed(0, expected)
+        management["management_result_hex"] = struct.pack("<I", result).hex()
+        with self.assertRaisesRegex(RuntimeError, "original command result object is unavailable"):
+            observer.completed(0, expected)
+        gateway["result_object_hex"] = object_hex
         expected[0]["result"] = 512
         with self.assertRaisesRegex(RuntimeError, "unexpected"):
             observer.completed(0, expected)

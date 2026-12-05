@@ -39,6 +39,28 @@ def check(data: bytes):
         if len(chunk) != item["bytes"] or hashlib.sha256(chunk).hexdigest() != item["sha256"]:
             raise ValueError("Unsupported original service layout: " + item["role"])
         verified.append(item["role"])
+    integration_variants = []
+    for item in profile.get("integration_patches", []):
+        before = bytes.fromhex(item["before_hex"])
+        after = bytes.fromhex(item["after_hex"])
+        if not before or len(before) != len(after):
+            raise ValueError("Invalid integration patch profile: " + item["role"])
+        offset = item["virtual_address"] - base
+        chunk = sections[item["section"]][offset : offset + len(before)]
+        if chunk == before:
+            variant = "original"
+        elif chunk == after:
+            variant = "aspex"
+        else:
+            raise ValueError("Unsupported integration instruction: " + item["role"])
+        integration_variants.append(
+            dict(
+                role=item["role"],
+                virtual_address=item["virtual_address"],
+                bytes=len(before),
+                variant=variant,
+            )
+        )
     digest = hashlib.sha256(data).hexdigest()
     return {
         "profile": profile["name"],
@@ -48,6 +70,7 @@ def check(data: bytes):
         "image_bytes": len(data),
         "exact_original_image": digest == profile["original_sb_sha256"],
         "verified_immutable_fingerprints": verified,
+        "verified_integration_variants": integration_variants,
         "sb_integrity_checks_valid": gate["all_implemented_integrity_checks_valid"],
         "physical_device_acceptance_proven": False,
         "security_scope": "layout compatibility and reset-key model integrity only",

@@ -82,6 +82,10 @@ struct axl_io
     void *(*allocate)(void *, uint32_t);
     void (*release)(void *, void *);
     int32_t (*publish)(void *, void *, uint32_t);
+    /* Optional private storage barrier: seal calls this after closing and
+     * validating the inactive bank, before publishing its journal record.
+     * The integration layer also persists the final journal/Catalog change. */
+    int32_t (*sync)(void *);
 };
 struct axl_header
 {

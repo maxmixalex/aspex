@@ -1,0 +1,480 @@
+"""Read-only Rev19148 original-OS save observation and assessment.
+
+The hashes identify unchanged original instructions in the supported research
+image. No proprietary instruction bytes are distributed here. Reaching the
+pre-power-reset point proves a control-flow boundary, not cold persistence.
+"""
+
+import hashlib
+import struct
+
+
+PROFILE = "hp39gii-rev19148-original-save-v2"
+SOURCE_STOCK_SB_SHA256 = "1eed3bed373d8721d7ba79aa9d217a18fe40e475dff5395ccf532e0d15b26cc5"
+SOURCE_HVMI_SHA256 = "7ffc5ddfa8990b8e282c660f5dd42f14eb00a956493e29a99a7d8493e0d0d602"
+
+FUNCTIONS = {
+    0x108408: "global_cache_flush",
+    0x3B45C2: "cache_flush_request",
+    0x2ED7C: "drive_flush",
+    0x3B1328: "close_and_flush_all",
+}
+CHECKPOINTS = {
+    0x10B3EA: "full_state_save",
+    0x13B098: "shutdown_tail",
+    0x13B0AE: "pre_power_reset_save_completion",
+}
+
+# Address, complete-instruction span length, SHA256, purpose. The tail span
+# includes both flush calls, their return boundary and the first reset write.
+SPANS = (
+    (
+        0x3E433C,
+        4,
+        "a04110ca93c6b6be56f839529658ca235d556e0d5f20b71692618ee24addcfee",
+        "firmware_revision",
+    ),
+    (
+        0x109F06,
+        12,
+        "8c07b53b85198cb2db8a2e8a1fb14460c326d8717ef7f3bd8d2f7082466a1d76",
+        "normalized_off_key",
+    ),
+    (
+        0x10B3EA,
+        12,
+        "75d001dc9f0ef3e9d08847625aba4f94a20849fa029d667d81a645aaefd07a51",
+        "full_state_save",
+    ),
+    (
+        0x108408,
+        28,
+        "ce8d6690bcb51ead50f8fad42d6cfe552f510ffafd83012f1bc6151c5003c4b9",
+        "global_cache_flush",
+    ),
+    (
+        0x3B45C2,
+        204,
+        "5b6618e6351e101485dbc177fa7381b900f0bfc0c0512600e8d30dbac8c86971",
+        "cache_flush_request",
+    ),
+    (
+        0x2ED7C,
+        118,
+        "9345645ea8a9ddb64812ae0d7987431c914f471bd5e5de00732acd0a837034f6",
+        "drive_flush",
+    ),
+    (
+        0x13B098,
+        36,
+        "b7e123561f83bd0811fc00ee0cf1e544f659c599b3dff45fc020894e3ed43811",
+        "shutdown_tail",
+    ),
+    (
+        0x3B1328,
+        68,
+        "36f19ff30709303338e5e530d14e4a02bf7188020d8714033a1f934fcd87b507",
+        "close_and_flush_all",
+    ),
+    (
+        0x13B0AE,
+        12,
+        "63e604a2bf2ebb463132c8668de9294307e36fe3c3c6fff87b2ddad403428a3c",
+        "pre_power_reset_save_completion",
+    ),
+)
+
+
+def _fingerprint(data, span, origin):
+    address, size, expected, name = span
+    actual = hashlib.sha256(data).hexdigest()
+    if len(data) != size or actual != expected:
+        raise RuntimeError(
+            f"{PROFILE}: {origin} {name} fingerprint mismatch at {address:#x} "
+            f"({len(data)}/{size} bytes, SHA256 {actual})"
+        )
+    return {"address": address, "bytes": size, "sha256": actual, "name": name}
+
+
+def _mapped_span(sections, address, size):
+    """Map a span from sb_gate.inspect's already validated, decoded sections.
+
+    HVMI is linked at 0xe8000. The original first CALL initializes memory;
+    subsequent host LOAD/FILL commands supply the resident low-address code.
+    Only the requested small span is materialized, including later overlays.
+    """
+    hvmi, host = sections["hvmi"], sections["host"]
+    result, covered = bytearray(size), bytearray(size)
+
+    def overlay(start, length, payload=None, fill=None):
+        lo, hi = max(address, start), min(address + size, start + length)
+        if lo >= hi:
+            return
+        for target in range(lo, hi):
+            source = target - start
+            result[target - address] = payload[source] if payload is not None else fill[source % 4]
+            covered[target - address] = 1
+
+    overlay(0xE8000, len(hvmi), payload=hvmi)
+    pos, after_call = 0, False
+    while pos < len(host):
+        if pos + 16 > len(host):
+            raise ValueError("truncated validated host command")
+        op = host[pos + 1]
+        start, length, argument = struct.unpack_from("<III", host, pos + 4)
+        pos += 16
+        if op == 2:
+            padded = (length + 15) & ~15
+            if pos + padded > len(host) or start + length > 2**32:
+                raise ValueError("validated host LOAD bounds")
+            if after_call:
+                overlay(start, length, payload=host[pos : pos + length])
+            pos += padded
+        elif op == 3:
+            if start + length > 2**32:
+                raise ValueError("validated host FILL bounds")
+            if after_call:
+                overlay(start, length, fill=struct.pack("<I", argument))
+        elif op == 5:
+            after_call = True
+        elif op == 4:
+            break
+        elif op not in (0, 6):
+            raise ValueError("unknown validated host command")
+    if not all(covered):
+        raise ValueError(f"candidate does not map save span at {address:#x}")
+    return bytes(result)
+
+
+def verify(rsp, sections):
+    """Verify candidate bytes before USB transfer, then preflight mapped pages.
+
+    Original demand-paged code can return E14 to a debugger read. Record that
+    precise outcome without causing a guest page-in; live_entry_guard must
+    verify watched code when normal execution naturally reaches each entry.
+    Static provenance hashes below describe the original reference, while
+    candidate section hashes bind the actual supplied image.
+    """
+    static = [
+        _fingerprint(_mapped_span(sections, a, n), span, "candidate")
+        for span in SPANS
+        for a, n in [span[:2]]
+    ]
+    spans, deferred = [], []
+    for span in SPANS:
+        address, size, _, _ = span
+        try:
+            data = rsp.read(address, size)
+        except RuntimeError as error:
+            if error.args != (("memory read", hex(address), size, "E14"),):
+                raise
+            deferred.append({**static[len(spans) + len(deferred)], "read_error": "E14"})
+            continue
+        spans.append(_fingerprint(data, span, "live preflight"))
+    return {
+        "schema": "aspex.stock-save-profile.v2",
+        "profile": PROFILE,
+        "firmware_revision": 19148,
+        "source_stock_sb_sha256": SOURCE_STOCK_SB_SHA256,
+        "source_hvmi_sha256": SOURCE_HVMI_SHA256,
+        "candidate_section_sha256": {
+            name: hashlib.sha256(sections[name]).hexdigest() for name in ("hvmi", "host")
+        },
+        "static_verified_spans": static,
+        "verified_spans": spans,
+        "deferred_live_spans": deferred,
+        "live_entry_verification_required": True,
+        "read_only": True,
+    }
+
+
+def live_entry_guard(rsp, address):
+    """Verify code at a natural stop, or explicitly defer a prefetch-unmapped page.
+
+    A deferred result is not a verified entry. The observer may let the CPU
+    take its own prefetch abort, then must verify the re-entered address before
+    recording a call/checkpoint or stepping the original instruction.
+    """
+    if address not in FUNCTIONS and address not in CHECKPOINTS:
+        raise ValueError("address is not a watched save-code entry")
+    span = next(span for span in SPANS if span[0] == address)
+    try:
+        data = rsp.read(address, span[1])
+    except RuntimeError as error:
+        if error.args != (("memory read", hex(address), span[1], "E14"),):
+            raise
+        return {
+            "profile": PROFILE,
+            "address": address,
+            "bytes": span[1],
+            "expected_sha256": span[2],
+            "name": span[3],
+            "deferred": True,
+            "reason": "unmapped_instruction",
+            "read_error": "E14",
+        }
+    return {"profile": PROFILE, **_fingerprint(data, span, "natural entry")}
+
+
+def assess(status):
+    """Assess recorded save control flow; never assert cold-data durability.
+
+    The cache layer ignores individual drive errors, so retain and reject observed
+    nonzero drive returns rather than treating a zero outer return as sufficient.
+    No unsupported-drive exception has been established for this profile.
+    """
+    checks, issues, drive_results = {}, [], []
+    result = {
+        "schema": "aspex.stock-save-assessment.v1",
+        "profile": PROFILE,
+        "completed": False,
+        "successful": False,
+        "cold_persistence_verified": False,
+        "checks": checks,
+        "issues": issues,
+        "drive_results": drive_results,
+        "scope": "Observed original save path and flush returns; requires a separate cold-data check.",
+    }
+
+    def check(name, value):
+        checks[name] = bool(value)
+        if not value:
+            issues.append(name)
+
+    try:
+        check("observation_schema", status["schema"] == "aspex.stock-persistence-observation.v1")
+        functions, checkpoints = status["functions"], status["checkpoints"]
+        check(
+            "profile_addresses",
+            all(functions[n]["address"] == a for a, n in FUNCTIONS.items())
+            and all(checkpoints[n]["address"] == a for a, n in CHECKPOINTS.items()),
+        )
+        points = checkpoints["pre_power_reset_save_completion"]["observations"]
+        complete = next(
+            (
+                p
+                for p in reversed(points)
+                if p["address"] == 0x13B0AE and p["registers"]["r15"] == 0x13B0AE
+            ),
+            None,
+        )
+        result["completed"] = complete is not None
+        if complete is None:
+            check("completion_observed", False)
+            return result
+
+        end, thread = complete["wire_seq"], complete["thread"]
+        full = next(
+            (
+                p
+                for p in reversed(checkpoints["full_state_save"]["observations"])
+                if p["wire_seq"] < end and p["thread"] == thread
+            ),
+            None,
+        )
+        tail = next(
+            (
+                p
+                for p in reversed(checkpoints["shutdown_tail"]["observations"])
+                if p["wire_seq"] < end and p["thread"] == thread
+            ),
+            None,
+        )
+        check(
+            "full_save_tail_completion_order",
+            full is not None and tail is not None and full["wire_seq"] < tail["wire_seq"] < end,
+        )
+        if full is None or tail is None:
+            return result
+        verification = status["entry_verification"]
+        check("live_entry_guard_enabled", verification["enabled"] is True)
+        check("no_live_entry_guard_failures", not verification["failures"])
+        expected = {
+            a: {"profile": PROFILE, "address": a, "bytes": n, "sha256": digest, "name": name}
+            for a, n, digest, name in SPANS
+            if a in FUNCTIONS or a in CHECKPOINTS
+        }
+        guards = verification["results"]
+        check(
+            "live_entry_fingerprints",
+            bool(guards)
+            and all(
+                g["address"] in expected
+                and g["result"] == expected[g["address"]]
+                and g["name"] == expected[g["address"]]["name"]
+                and g["wire_seq_before"] < g["wire_seq"]
+                for g in guards
+            ),
+        )
+        entries = [
+            (a, c["entry"])
+            for a, name in FUNCTIONS.items()
+            for c in functions[name]["completed"] + functions[name]["pending"]
+        ]
+        entries.extend(
+            (a, p) for a, name in CHECKPOINTS.items() for p in checkpoints[name]["observations"]
+        )
+        previous, guarded = -1, True
+        for address, entry in sorted(entries, key=lambda item: item[1]["wire_seq"]):
+            guarded = guarded and any(
+                g["address"] == address and previous < g["wire_seq"] < entry["wire_seq"]
+                for g in guards
+            )
+            previous = entry["wire_seq"]
+        check("every_entry_live_verified", guarded)
+        deferrals = verification["deferrals"]
+        valid_deferrals, resolved_deferrals = True, True
+        for deferred in deferrals:
+            address = deferred["address"]
+            wanted = expected.get(address, {})
+            expected_deferred = {k: v for k, v in wanted.items() if k != "sha256"}
+            expected_deferred.update(
+                expected_sha256=wanted.get("sha256"),
+                deferred=True,
+                reason="unmapped_instruction",
+                read_error="E14",
+            )
+            before, after = deferred["before_registers"], deferred["after_registers"]
+            valid_deferrals = valid_deferrals and (
+                address in expected
+                and deferred["result"] == expected_deferred
+                and before["r15"] == address
+                and before["cpsr"] & 0x20
+                and after["r15"] in (0xC, 0xFFFF000C)
+                and after["cpsr"] & 0x3F == 0x17
+                and after["r14"] == (address + 4) & 0xFFFFFFFF
+                and deferred["prefetch_abort_observed"] is True
+                and deferred["breakpoint_rearmed"] is True
+                and deferred["wire_seq_before"] < deferred["step_wire_seq"] < deferred["wire_seq"]
+                and not any(
+                    deferred["wire_seq_before"] < entry["wire_seq"] <= deferred["wire_seq"]
+                    for _, entry in entries
+                )
+            )
+            resolved_deferrals = resolved_deferrals and any(
+                g["address"] == address and g["wire_seq_before"] > deferred["wire_seq"]
+                for g in guards
+            )
+        check("only_architectural_prefetch_deferrals", valid_deferrals)
+        check("all_prefetch_deferrals_reverified", resolved_deferrals)
+        result["prefetch_deferrals"] = len(deferrals)
+        check(
+            "ordinary_off_caller",
+            full["registers"]["r1"] == 0 and full["registers"]["r14"] == 0x109F13,
+        )
+
+        def records(name):
+            return [
+                c
+                for c in functions[name]["completed"]
+                if tail["wire_seq"] < c["entry"]["wire_seq"] < end
+                and c["entry"]["thread"] == thread
+            ]
+
+        closes = [c for c in records("close_and_flush_all") if c["return_address"] == 0x13B0AE]
+        check("close_and_flush_return", len(closes) == 1)
+        if len(closes) != 1:
+            return result
+        close = closes[0]
+        # The observer takes the point snapshot before matching this return.
+        # Both snapshots describe the same stopped CPU; their read sequences
+        # differ. Do not require the return's wire sequence to precede the point.
+        stop_end = max(end, close["return"]["wire_seq"])
+        check(
+            "completion_return_matches",
+            close["return"]["registers"]["r15"] == 0x13B0AE
+            and close["return"]["thread"] == thread
+            and close["return_u32"] == complete["registers"]["r0"],
+        )
+        globals_ = records("global_cache_flush")
+        direct = [
+            c
+            for c in globals_
+            if c["return_address"] == 0x13B0AA
+            and c["return"]["wire_seq"] < close["entry"]["wire_seq"]
+        ]
+        nested = [
+            c
+            for c in globals_
+            if c["return_address"] == 0x3B134C
+            and close["entry"]["wire_seq"] < c["entry"]["wire_seq"]
+            and c["return"]["wire_seq"] < close["return"]["wire_seq"]
+        ]
+        check("both_shutdown_global_flushes", len(direct) == 1 and len(nested) == 1)
+        caches = records("cache_flush_request")
+        for index, outer in enumerate(direct + nested):
+            children = [
+                c
+                for c in caches
+                if c["return_address"] == 0x108420
+                and outer["entry"]["wire_seq"] < c["entry"]["wire_seq"]
+                and c["return"]["wire_seq"] < outer["return"]["wire_seq"]
+            ]
+            check(f"global_flush_{index}_cache_return", len(children) == 1)
+
+        # Preserve the tail's exact nesting checks, but also reject an earlier
+        # flush error during object serialization in this same full-save call.
+        observed = [
+            c
+            for name in FUNCTIONS.values()
+            for c in functions[name]["completed"]
+            if full["wire_seq"] < c["entry"]["wire_seq"] < end and c["entry"]["thread"] == thread
+        ]
+        check(
+            "matched_returns",
+            all(
+                c["return"]["thread"] == thread
+                and c["return"]["registers"]["r15"] == c["return_address"]
+                and c["entry"]["wire_seq"] < c["return"]["wire_seq"] <= stop_end
+                for c in observed
+            ),
+        )
+        check(
+            "preserved_registers",
+            all(
+                all(c["preserved"].get(f"r{i}") is True for i in (*range(4, 12), 13))
+                for c in observed
+            ),
+        )
+        check("zero_flush_returns", all(c["return_u32"] == 0 for c in observed))
+        full_caches = [c for c in observed if c["name"] == "cache_flush_request"]
+        for c in [c for c in observed if c["name"] == "drive_flush"]:
+            drive_results.append(
+                {
+                    "call_id": c["id"],
+                    "drive_id": c["entry"]["registers"]["r0"],
+                    "return_u32": c["return_u32"],
+                    "return_signed": c["return_signed"],
+                }
+            )
+            # Other original routines legitimately invoke drive_flush directly.
+            # Only the known tail-cache call sites imply this nested contract.
+            if c["entry"]["wire_seq"] > tail["wire_seq"] and c["return_address"] in (
+                0x3B461C,
+                0x3B4676,
+            ):
+                check(
+                    f"drive_{c['id']}_nested_in_cache",
+                    any(
+                        p["entry"]["wire_seq"] < c["entry"]["wire_seq"]
+                        and c["return"]["wire_seq"] < p["return"]["wire_seq"]
+                        for p in full_caches
+                    ),
+                )
+        check("drive_flush_observed", bool(drive_results))
+        check(
+            "no_pending_returns",
+            not status["pending"] and all(not f["pending"] for f in functions.values()),
+        )
+        check("within_observation_budget", not status["budget_exhausted"])
+        result["boundaries"] = {
+            "full_save_wire_seq": full["wire_seq"],
+            "tail_wire_seq": tail["wire_seq"],
+            "completion_wire_seq": end,
+            "thread": thread,
+            "close_return_u32": close["return_u32"],
+        }
+        result["successful"] = all(checks.values())
+    except (KeyError, TypeError, ValueError, IndexError) as error:
+        issues.append(f"invalid_observation: {error}")
+    return result

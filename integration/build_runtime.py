@@ -21,6 +21,7 @@ SOURCES = [
     "integration/stock_value.c",
     "integration/io.c",
     "integration/stock_memory.c",
+    "integration/stock_storage.c",
     "integration/support.c",
     "runtime/src/loader.c",
     "runtime/src/manager.c",
@@ -36,7 +37,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "build/runtime")
     parser.add_argument("--dist", type=Path, default=ROOT / "dist/runtime")
-    parser.add_argument("--version", type=lambda x: int(x, 0), default=0x20002)
+    parser.add_argument("--version", type=lambda x: int(x, 0), default=0x20003)
     parser.add_argument("--toolchain-prefix", default=os.getenv("CROSS_COMPILE", "arm-none-eabi-"))
     args = parser.parse_args()
     out, dist = args.out.resolve(), args.dist.resolve()

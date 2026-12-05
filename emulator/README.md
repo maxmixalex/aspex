@@ -10,7 +10,9 @@ python emulator/rebuild.py --source build/emulator-source/qemu \
   --build-dir build/emulator --jobs 4
 ```
 
-`prepare.py` fetches the pinned EmuGII and QEMU commits, applies the upstream build patches, copies the upstream model overlay, then applies the 16 Aspex patches in lock-file order. It verifies 54 final source-file hashes. It never uses a mutable upstream working tree as a source authority.
+`prepare.py` fetches the pinned EmuGII and QEMU commits, applies the upstream build patches, copies the upstream model overlay, then applies the 17 Aspex patches in lock-file order. It verifies 54 final source-file hashes. It never uses a mutable upstream working tree as a source authority.
+
+Patch 17 follows the STMP3770 v1.04 PERSISTENT1 register contract: all 32 GENERAL bits are writable. It preserves the existing RTC reset defaults, analog copy and serialization behavior. The [focused RTC checks](rtc-model/README.md) reuse the pinned upstream device harness and include the high bit used by the original NAND mapper. This model correction does not itself establish application persistence.
 
 The [build guide](../docs/building.md) lists dependencies and offline object-cache options. The patches retain the upstream GPL licenses. A redistributed binary needs the corresponding source and notices.
 

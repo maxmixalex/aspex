@@ -47,6 +47,76 @@
       "virtual_address": 1098460,
       "bytes": 32,
       "sha256": "631e5044d865cdb0f7c380f895745a2396c7764c664053065d0cdb8dde9aeeb7"
+    },
+    {
+      "role": "stock_storage_filesystem_cache_flush",
+      "section": "hvmi",
+      "virtual_address": 1082376,
+      "bytes": 28,
+      "sha256": "ce8d6690bcb51ead50f8fad42d6cfe552f510ffafd83012f1bc6151c5003c4b9"
+    },
+    {
+      "role": "stock_storage_nand_media_flush",
+      "section": "hvmi",
+      "virtual_address": 3889792,
+      "bytes": 50,
+      "sha256": "f020df2b1036e7ddfaa7f303061fad8fc5cde16e196accb70e7f8248fb9df5a4"
+    },
+    {
+      "role": "stock_storage_nand_data_drive_flush_noop",
+      "section": "hvmi",
+      "virtual_address": 3889842,
+      "bytes": 12,
+      "sha256": "1187e64b83abca6ea22bb59e0ab9a4ad33eb43e1fb38f12ca0bbe023e1034c81"
+    },
+    {
+      "role": "stock_storage_nand_nssm_flush_all",
+      "section": "hvmi",
+      "virtual_address": 1057948,
+      "bytes": 42,
+      "sha256": "2a6743afdaf8580ca5a81bf9a5ac11a3dd55c2a6bc5fbb504939a4c996c0ea89"
+    },
+    {
+      "role": "stock_storage_nand_mapper_flush",
+      "section": "hvmi",
+      "virtual_address": 1079168,
+      "bytes": 186,
+      "sha256": "b3b1f2706502783c74a8b1ed2510e7fe95d1569a06b4d40dcdfba372b8def7ab"
+    },
+    {
+      "role": "stock_storage_mapper_mark_dirty",
+      "section": "hvmi",
+      "virtual_address": 1078344,
+      "bytes": 34,
+      "sha256": "ae6532315236c9283d4caef7ea201dfe9c8d74f58548c513f01a44d91d52a67a"
+    },
+    {
+      "role": "stock_storage_mapper_mark_clean",
+      "section": "hvmi",
+      "virtual_address": 1078378,
+      "bytes": 34,
+      "sha256": "6cc9df3e7f8e93fe47244333a834caad0df340e9be4f3170f0bfb711c122eb5a"
+    },
+    {
+      "role": "stock_storage_empty_map_selector_prefix",
+      "section": "hvmi",
+      "virtual_address": 3891022,
+      "bytes": 20,
+      "sha256": "13334d491f9636e7a23e34da96c0bc7c9b973c3697b4dce57832554228548a89"
+    },
+    {
+      "role": "stock_storage_empty_map_constructor_continuation",
+      "section": "hvmi",
+      "virtual_address": 3891044,
+      "bytes": 252,
+      "sha256": "0c9b9aeb0464a51aad3d3010855252f99cf9bbd7030e1c60f2dfecb7baaf9b63"
+    },
+    {
+      "role": "stock_storage_mapper_reserved_range",
+      "section": "hvmi",
+      "virtual_address": 1077520,
+      "bytes": 312,
+      "sha256": "e82c04e2cf4965361fb5a461d1ae9ce23ba392cf024f6308ffe74780b47b310e"
     }
   ],
   "system_sector_bytes": 2048,
@@ -57,5 +127,17 @@
   ],
   "physical_rom_or_otp_acceptance_proven": false,
   "accepted_execution_environment": "pinned EmuGII functional ROM/USB model",
-  "other_revisions": "not accepted without a separate verified ARM image profile"
+  "other_revisions": "not accepted without a separate verified ARM image profile",
+  "integration_patches": [
+    {
+      "role": "mapper_empty_zone_map_uses_reserved_data_start",
+      "section": "hvmi",
+      "virtual_address": 3891042,
+      "before_hex": "9c69",
+      "after_hex": "6c68",
+      "before_instruction": "ldr r4, [r3, #0x18]",
+      "after_instruction": "ldr r4, [r5, #4]",
+      "contract": "The original initializer has already computed mapper.reserved_start from a data/hidden region. Use that field for the empty zone-map scan instead of the first region, which can be a system firmware region. All original scan bounds, metadata handling, erase/write calls and error returns remain in place."
+    }
+  ]
 }

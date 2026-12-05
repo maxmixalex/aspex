@@ -17,6 +17,7 @@ from elftools.elf.elffile import ELFFile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sb_gate import inspect, aes, crc_mpeg
+from compatibility import PROFILE, check as check_compatibility
 
 ORIGINAL_SHA = "1eed3bed373d8721d7ba79aa9d217a18fe40e475dff5395ccf532e0d15b26cc5"
 BASE, ADDON_VA, OLD_PAGE_END, MAX_PAGE_END = 0xE8000, 0x6B85B0, 0x6B9000, 0x700000
@@ -74,6 +75,12 @@ def build(original, build_dir, out, source_root=ROOT, layout="auto"):
         assert sha(data) == ORIGINAL_SHA, "Only pinned Rev19148 original is supported"
         old_gate = {}
         old = inspect(data, old_gate)
+        original_compatibility = check_compatibility(data)
+        profile = json.loads(PROFILE.read_text())
+        assert all(
+            item["variant"] == "original"
+            for item in original_compatibility["verified_integration_variants"]
+        ), "The builder requires original integration instructions"
         headers = old_gate["sections"]
         assert [s["name"] for s in headers] == ["host", "hvmi", "rsrc"]
         h_host, h_hv, h_rsrc = headers
@@ -254,6 +261,20 @@ def build(original, build_dir, out, source_root=ROOT, layout="auto"):
                     section="hvmi",
                     virtual_address=va,
                 )
+        integration_patches = profile.get("integration_patches", [])
+        for patch in integration_patches:
+            assert patch["section"] == "hvmi"
+            va = patch["virtual_address"]
+            checked_patch(
+                hvmi,
+                va - BASE,
+                bytes.fromhex(patch["before_hex"]),
+                bytes.fromhex(patch["after_hex"]),
+                patch["role"],
+                changes,
+                section="hvmi",
+                virtual_address=va,
+            )
         hvmi.extend(addon)
         hvmi.extend(bytes(new_hv_len - len(hvmi)))
         result = bytearray(new_image_size)
@@ -298,6 +319,11 @@ def build(original, build_dir, out, source_root=ROOT, layout="auto"):
             for p in catalog_patches
             for i in range(len(bytes.fromhex(p["after_hex"])))
         )
+        allowed_hv.update(
+            p["virtual_address"] - BASE + i
+            for p in integration_patches
+            for i in range(len(bytes.fromhex(p["after_hex"])))
+        )
         hv_diffs = [i for i, (a, b) in enumerate(zip(old["hvmi"], new["hvmi"])) if a != b]
         assert set(hv_diffs) <= allowed_hv
         host_diffs = [i for i, (a, b) in enumerate(zip(old["host"], new["host"])) if a != b]
@@ -323,6 +349,11 @@ def build(original, build_dir, out, source_root=ROOT, layout="auto"):
             assert section["file_offset"] + struct.unpack_from("<I", tag, 8)[0] * 16 == end
         image = out / "aspex-runtime-rev19148.sb"
         image.write_bytes(result)
+        candidate_compatibility = check_compatibility(bytes(result))
+        assert all(
+            item["variant"] == "aspex"
+            for item in candidate_compatibility["verified_integration_variants"]
+        )
         report.update(
             status="built-and-verified",
             original_sha256=sha(data),
@@ -341,6 +372,10 @@ def build(original, build_dir, out, source_root=ROOT, layout="auto"):
             resource_offset_preserved=new_rsrc_offset == h_rsrc["file_offset"],
             whole_image_size_preserved=len(result) == len(data),
             stock_patches=catalog_patches,
+            firmware_integration_patches=integration_patches,
+            compatibility_profile_sha256=original_compatibility["profile_sha256"],
+            original_compatibility=original_compatibility,
+            candidate_compatibility=candidate_compatibility,
             appended_va=ADDON_VA,
             addon_end=ADDON_VA + len(addon),
             page_end=page_end,

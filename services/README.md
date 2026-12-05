@@ -63,9 +63,18 @@ address space, not a security sandbox.
 append, seek, directory enumeration and raw OS handles are not public services.
 Reads/writes can return partial counts. Positive tokens are never reused within
 one scope. Closing removes ownership even when the original close reports an
-error; finalization still attempts every remaining resource. File data persists
-after normal close and original-OS persistence, independently of an application's
-package installation/update. Removing an app package preserves its private data.
+error; finalization still attempts every remaining resource. In Runtime 2.0.3,
+a writable close also invokes the original filesystem/cache and media-mapper
+storage barrier, including when scope cleanup closes a forgotten handle. An
+empty writable open still requires this barrier because opening it truncates
+the file. Read-only closes do not flush storage. Either a close or barrier error
+returns `AX_E_IO`; it does not assert that earlier writes were undone.
+
+The barrier is an internal backend callback and does not extend the public ABI.
+Its ordering and error propagation have host contracts; actual cold persistence
+requires separate original-OS evidence. The original media routine masks some
+internal NSSM errors, so its zero return is not a complete physical flash health
+guarantee. Removing an app package preserves its private data namespace.
 
 ## Graphics and keys
 

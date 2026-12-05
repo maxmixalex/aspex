@@ -1,4 +1,5 @@
 #include "internal.h"
+#include "stock_storage.h"
 #include "stock_value.h"
 #ifdef ASPEX_CATALOG
 #include "ax_catalog_runtime.h"
@@ -66,19 +67,23 @@ void *aspex_dispatch(ax_u32 kind, void **argv, ax_u32 n)
         {
             struct axl_receipt receipt;
             status = axl_control(&ax_stock_io, &ax_services, first, second, &receipt);
-#ifdef ASPEX_CATALOG
             /* A committed removal can report later bank-cleanup I/O failure.
-             * Reconcile the visible catalog with the committed journal. */
+             * Reconcile and persist that commit even when a later step fails.
+             * A barrier failure reports I/O; it does not undo the receipt. */
             if (receipt.committed)
             {
+#ifdef ASPEX_CATALOG
                 int32_t catalog_status =
                     ax_catalog_sync_one(&ax_stock_io, &ax_services, receipt.app_id);
                 if (!catalog_status)
                     catalog_status = ax_catalog_sync(&ax_stock_io, &ax_services);
                 if (catalog_status && status == AXL_OK)
                     status = AXL_E_IO;
-            }
 #endif
+                int32_t sync_status = ax_stock_storage_sync();
+                if (sync_status && status == AXL_OK)
+                    status = AXL_E_IO;
+            }
             if (status == AXL_OK)
                 result.value.number = first == AXL_INSPECT      ? receipt.version
                                       : first == AXL_STAGE_SIZE ? receipt.staged_bytes

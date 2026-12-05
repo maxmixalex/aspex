@@ -1,4 +1,5 @@
 #include "internal.h"
+#include "stock_storage.h"
 static const char names[][16] = {"",          "AX6STG.axf", "AX6A0.axf", "AX6A1.axf", "AX6C0.dat",
                                  "AX6C1.dat", "AX6B0.axf",  "AX6B1.axf", "AX6D0.dat", "AX6D1.dat",
                                  "AX6E0.axf", "AX6E1.axf",  "AX6F0.dat", "AX6F1.dat", "AX6G0.axf",
@@ -68,5 +69,10 @@ static int32_t publish(void *user, void *p, uint32_t n)
     ax_stock_publish_code(p, n);
     return AXL_OK;
 }
-const struct axl_io ax_stock_io = {0,          file_open, file_read, file_write,
-                                   file_close, allocate,  release,   publish};
+static int32_t storage_sync(void *user)
+{
+    (void)user;
+    return ax_stock_storage_sync();
+}
+const struct axl_io ax_stock_io = {0,        file_open, file_read, file_write,  file_close,
+                                   allocate, release,   publish,   storage_sync};

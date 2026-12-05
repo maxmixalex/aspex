@@ -73,6 +73,13 @@ make build OUT=build/with-firmware STOCK=build/hp-inputs/firmware.sb
 
 The extraction helper never executes HP's installer or its custom actions. The builder rejects an input whose full SHA-256 differs from the supported Rev 19148 image; a filename or displayed revision is insufficient.
 
+Running the original OS in the model additionally requires an initialized
+original-system NAND input. The separate acceptance bundle includes the retained
+stock model checkpoint identified in `firmware/inputs.lock.json`; it is not in
+Git and is not required to compile or run host tests. The public model installer
+does not reconstruct blank data volumes from SB files alone. See the explicit
+input boundary in [Installation](installation.md#1-build-and-install-the-bootstrap).
+
 ## EmuGII
 
 Do not copy a complete emulator tree into this repository. `emulator/sources.lock.json` pins the EmuGII and QEMU commits, upstream overlay, upstream patches, Aspex patches and 54 relevant final source hashes.

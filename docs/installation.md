@@ -19,6 +19,16 @@ the repository root. The original-system NAND must have completed the normal
 language selection and first-run setup, followed by **Shift → ON/C** to save and
 turn off.
 
+`inputs/stock-nand.bin.gz` is an explicit proprietary reproduction input,
+separate from the two SB files. The retained acceptance bundle supplies this
+initialized model state; its compressed and raw identities are recorded in
+[`firmware/inputs.lock.json`](../firmware/inputs.lock.json). It is a model
+checkpoint, not a physical-device dump. The repository's system installer
+preserves an existing medium and does not generate or format blank NAND.
+Supplying only the two SB files is therefore insufficient for a new blank-media
+model session. A different valid initialized state can be supplied, but its
+identity and original first-run completion must be recorded independently.
+
 ```sh
 make build OUT=build/platform STOCK=inputs/firmware.sb
 python tools/model_checkpoint.py snapshot \
@@ -70,8 +80,15 @@ python emulator/usb_import.py \
 
 `AXCHUNK` is the default disposable Program name. Do not use the name of a user
 Program: the original transfer replaces that Program's source. The final carrier
-is replaced with a small completion receipt. It may subsequently be deleted
-through the original Program Catalog.
+is replaced with a small completion receipt that calls `ASPEXRT(7,0,0)`. The
+runner executes this receipt through the original Program Catalog and requires
+a successful storage-sync result. The carrier may subsequently be deleted
+through the original Program Catalog. This workflow requires the current
+bootstrap with explicit storage synchronization, the current firmware image's
+mapper reserved-region repair, and Runtime 2.0.3. The stream runner checks the
+firmware profile before creating a working NAND or starting the model, and
+rejects an older integration image without this repair. Updating only AXRT does
+not update the permanent bootstrap or original-system instruction.
 
 The default 2,048 package bytes per carrier bounds temporary interpreter memory.
 It is not an application-size limit. The manifest binds every source and the
@@ -80,12 +97,38 @@ upload all same-name parts without executing them in order. Omitting
 `--execute-stream` performs a source transfer only.
 
 The runner verifies the actual selected Program name and source, checks native
-returns, waits for the original RUN/evaluation frames to return, and requests
-normal OFF before producing `runs/graphpad-install/nand-checkpoint.bin.gz`.
+returns, waits for the original RUN/evaluation frames to return, and returns to
+Home before requesting normal OFF. A read-only, fingerprint-checked Rev 19148
+observer records the original full-state save, cache and drive flush returns,
+and the completion boundary before power reset. A fixed delay or an idle CPU
+address is insufficient. `--save-timeout` bounds host waiting; it does not
+change the device's save operation or assert power-loss safety.
+
+The explicit sync is necessary because the original data-drive flush returns
+success without flushing NAND mapping state. Bootstrap and Runtime therefore
+commit completed package writes through both the filesystem/cache and the
+original NSSM/mapper path; the final receipt also covers the later Program
+source transfer. A successful original OFF alone does not establish that
+boundary. The observer retains the actual storage helper calls and returns
+separately from its fingerprint-checked OFF-save trace.
+
+Use the current source-built model and its matching `--binary-receipt` for
+persistence acceptance. Its RTC PERSISTENT1 implementation preserves all 32
+documented GENERAL bits, including the original mapper's clean-state flag.
+The retained earlier model remains useful for reproducing historical runs;
+those receipts are not evidence for the corrected RTC behavior. See
+[model maintenance](../emulator/README.md) and
+[compatibility](compatibility.md#storage-layout-and-rtc-state).
+
 Inspect `run.json`: a checkpoint is also retained after failure for diagnosis,
 so its existence alone does not mean installation succeeded. A successful
-receipt has no `error`, has `stream.completed: true`, and lists the committed
-package hashes. Cold-start execution is checked separately.
+receipt has no `error`, has `stream.completed: true` and
+`stream.receipt_sync_completed: true`, lists the committed package hashes, and
+has `original_save_assessment.completed` and `successful`
+set to true. `original_save` retains the actual returns and pending frames.
+The source-only import path uses the same save observation. Cold-start package
+and data recovery are checked separately; even a completed original save is
+not a substitute for that check.
 
 ## 3. Launch from the original Apps Catalog
 
@@ -103,7 +146,7 @@ move, **F1** to draw, **F2** to erase, **F3** to undo/redo, **F4** to clear,
 **F5** to save and **F6** or **ON/C** to exit. Exit returns to the original
 Home view. Saving the sketch is explicit; exit does not silently save it.
 
-Use normal **Shift → ON/C** OFF before stopping the session. Continue from
+Return to Home and use normal **Shift → ON/C** OFF before stopping the session. Continue from
 that session's `nand-working.bin` to retain its changes. The web viewer is only
 the model's front panel; the original OS owns the Apps Catalog and invokes the
 native class callback. No Aspex Manager or manually typed `ASPEX()` call is
@@ -162,7 +205,7 @@ PPL management remains available for scripts and development:
 Build a higher Runtime version and generate its AXRT stream:
 
 ```sh
-python integration/build_runtime.py --version 0x00020003 \
+python integration/build_runtime.py --version 0x00020004 \
   --out build/runtime-update --dist dist/runtime-update
 python apps/tools/make_installer.py dist/runtime-update/aspex-runtime.axrt \
   --stream --name AXCHUNK --out dist/runtime-installers
@@ -185,6 +228,7 @@ absent or disabled:
 | `ASPEXRT(4,0,0)` | Disable Runtime, retaining recovery banks |
 | `ASPEXRT(5,0,0)` | Validate and republish the retained previous Runtime |
 | `ASPEXRT(6,0,0)` | Disable execution and remove the owned Runtime payload/stage |
+| `ASPEXRT(7,0,0)` | Commit closed-file cache and NAND mapping changes; return zero on success |
 
 Runtime removal preserves installed AXF packages, private application data and
 ordinary user objects. Reinstalling Runtime restores their execution path.

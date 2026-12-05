@@ -1,4 +1,5 @@
 #include "internal.h"
+#include "stock_storage.h"
 #include "aspex_boot.h"
 #include "ax_catalog_runtime.h"
 
@@ -41,6 +42,9 @@ static int32_t remove_gui_package(uint32_t id)
         int32_t catalog_status = ax_catalog_remove(id, &result);
         if (!status && catalog_status)
             status = AXL_E_IO;
+        int32_t sync_status = ax_stock_storage_sync();
+        if (!status && sync_status)
+            status = AXL_E_IO;
     }
     return status;
 }
@@ -71,8 +75,13 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api *boot, const struct ax_bo
                     status = remove_gui_package(node->id);
                 ax_stock_io.release(ax_stock_io.user, node);
             }
-            if (!status && ax_catalog_sync(&ax_stock_io, &ax_services))
-                status = AXL_E_IO;
+            if (!status)
+            {
+                int32_t catalog_status = ax_catalog_sync(&ax_stock_io, &ax_services);
+                int32_t sync_status = ax_stock_storage_sync();
+                if (catalog_status || sync_status)
+                    status = AXL_E_IO;
+            }
             return (uintptr_t)status;
         }
         if (!request->appid)
@@ -85,7 +94,14 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api *boot, const struct ax_bo
             struct ax_catalog_result result;
             int32_t status = ax_catalog_remove_copy(request->app, request->appid, &result);
             if (status != AX_CATALOG_LAST_COPY)
+            {
+                /* A copy can already have been deleted before its verification
+                 * reports failure. Preserve that status and flush any change. */
+                int32_t sync_status = ax_stock_storage_sync();
+                if (!status && sync_status)
+                    status = AXL_E_IO;
                 return (uintptr_t)status;
+            }
         }
         struct axl_receipt receipt;
         ax_i32 status =
@@ -97,6 +113,9 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api *boot, const struct ax_bo
             if (!catalog_status)
                 catalog_status = ax_catalog_sync(&ax_stock_io, &ax_services);
             if (catalog_status && status == AXL_OK)
+                status = AXL_E_IO;
+            int32_t sync_status = ax_stock_storage_sync();
+            if (sync_status && status == AXL_OK)
                 status = AXL_E_IO;
         }
         return (uintptr_t)status;

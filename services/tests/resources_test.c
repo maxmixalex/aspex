@@ -6,9 +6,10 @@
 #include "stock_services.h"
 
 /* Host ownership tests. Original firmware execution is covered separately. */
-static unsigned allocations, releases, opens, closes, redraws;
+static unsigned allocations, releases, opens, closes, redraws, syncs;
+static unsigned order, last_close_order, last_sync_order;
 static size_t live_bytes, budget = 1024 * 1024;
-static int fail_close, fail_alloc, fail_open, bad_count;
+static int fail_close, fail_alloc, fail_open, bad_count, fail_sync;
 static ax_u16 opened_name[512];
 static unsigned char data[32];
 static unsigned pos, length;
@@ -78,7 +79,15 @@ static ax_i32 close_file(ax_i32 h)
 {
     (void)h;
     ++closes;
+    last_close_order = ++order;
     return fail_close ? -1 : 0;
+}
+static ax_i32 sync_storage(void)
+{
+    assert(last_close_order > last_sync_order);
+    last_sync_order = ++order;
+    ++syncs;
+    return fail_sync ? -1 : 0;
 }
 static void *surface(void)
 {
@@ -89,8 +98,41 @@ static void redraw(void *p)
     assert(p == data);
     ++redraws;
 }
-static const struct ax_resource_backend backend = {allocate,   release,    open_file, read_file,
-                                                   write_file, close_file, surface,   redraw};
+static const struct ax_resource_backend backend = {
+    allocate, release, open_file, read_file, write_file, close_file, surface, redraw, sync_storage};
+
+static void check_storage_failures(void)
+{
+    struct ax_service_scope s;
+    ax_resource_scope_begin(&s, 7, &backend);
+    unsigned before = syncs;
+    fail_sync = 1;
+    ax_i32 read_only = ax_app_file_open(&s, 0, AX_FILE_READ);
+    assert(read_only > 0 && ax_app_file_close(&s, read_only) == AX_OK);
+    assert(syncs == before);
+    /* An empty writable open still truncates its file. */
+    ax_i32 writable = ax_app_file_open(&s, 0, AX_FILE_WRITE);
+    assert(writable > 0 && ax_app_file_close(&s, writable) == AX_E_IO);
+    assert(syncs == before + 1 && !s.files);
+    assert(ax_app_file_close(&s, writable) == AX_E_HANDLE);
+    assert(ax_app_file_open(&s, 1, AX_FILE_WRITE) > 0);
+    assert(ax_app_file_open(&s, 2, AX_FILE_READ) > 0);
+    assert(ax_app_mem_alloc(&s, 32));
+    assert(ax_services_end(&s) == AX_E_IO);
+    assert(syncs == before + 2 && !s.files && !s.blocks && !s.bytes);
+    assert(ax_services_end(&s) == AX_OK && syncs == before + 2);
+    assert(allocations == releases && opens == closes && !live_bytes);
+    fail_sync = 0;
+
+    /* Private host backends may omit durability support without extending
+     * the public app ABI. A null callback must never be invoked. */
+    struct ax_resource_backend without_sync = backend;
+    without_sync.sync = 0;
+    ax_resource_scope_begin(&s, 7, &without_sync);
+    writable = ax_app_file_open(&s, 0, AX_FILE_WRITE);
+    assert(writable > 0 && ax_app_file_close(&s, writable) == AX_OK);
+    assert(ax_services_end(&s) == AX_OK && syncs == before + 2);
+}
 
 int main(void)
 {
@@ -133,6 +175,7 @@ int main(void)
     assert(ax_app_file_read(&s, h, data, 1) == AX_E_HANDLE);
     assert(ax_app_file_write(&s, h, "abcd", 4) == 4);
     assert(ax_app_file_close(&s, h) == 0);
+    assert(syncs == 1);
     assert(ax_app_file_close(&s, h) == AX_E_HANDLE);
     ax_i32 h2 = ax_app_file_open(&s, 10, AX_FILE_READ);
     assert(h2 > h);
@@ -166,6 +209,7 @@ int main(void)
     assert(ax_app_managed_surface(&s) == data);
     fail_close = 1;
     assert(ax_services_end(&s) == AX_E_IO);
+    assert(syncs == 2); /* The failed writable close still attempted sync. */
     assert(allocations == releases && opens == closes && redraws == 1 && !s.bytes && !live_bytes);
     assert(ax_services_end(&s) == 0);
     assert(redraws == 1);
@@ -176,7 +220,8 @@ int main(void)
     assert(ax_app_managed_surface(&s) == data);
     assert(ax_app_managed_redraw(&s) == 0 && redraws == 2);
     assert(ax_services_end(&s) == 0 && redraws == 2);
+    check_storage_failures();
     puts("PASS: dynamic allocation/handles, OS exhaustion, realloc, UTF-8 namespaces, stale "
-         "tokens, failure cleanup");
+         "tokens, failure cleanup, writable-close durability errors");
     return 0;
 }
