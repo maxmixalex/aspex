@@ -1,4 +1,4 @@
 -r requirements.txt
 ruff==0.17.6
-clang-format==19.1.7
+clang-format==23.1.5
 unicorn==2.1.4
