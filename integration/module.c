@@ -77,6 +77,16 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api *boot, const struct ax_bo
         }
         if (!request->appid)
             return (uintptr_t)AX_E_ARGUMENT;
+        if (request->kind == AXL_REMOVE && request->app)
+        {
+            /* Original SAVE creates separate named App workspaces. Deleting
+             * one Catalog row must preserve other copies and their notes.
+             * Only the last row removes the underlying AXF package. */
+            struct ax_catalog_result result;
+            int32_t status = ax_catalog_remove_copy(request->app, request->appid, &result);
+            if (status != AX_CATALOG_LAST_COPY)
+                return (uintptr_t)status;
+        }
         struct axl_receipt receipt;
         ax_i32 status =
             axl_control(&ax_stock_io, &ax_services, request->kind, request->appid, &receipt);

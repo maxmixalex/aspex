@@ -134,7 +134,13 @@ no user note exists; later updates preserve the user's note. Native function
 packages remain available to PPL through `ASPEX(id,a,b)` without adding an
 unusable graphical row.
 
-Original Apps **Delete** removes the native package and its Catalog entry.
+Original Apps **SAVE** creates another named App workspace for the same package.
+Each copy keeps its own name, note, associated Program and numeric settings;
+package updates and enable/disable operations synchronize every copy. Files
+accessed through the native SDK are shared by the stable package ID.
+
+Original Apps **Delete** removes the selected workspace. Other SAVE copies
+remain usable; deleting the final copy also uninstalls the native package.
 Original **Clear All** follows the original confirmation flow, removes GUI
 packages through the Runtime and then performs the original App operation.
 If Runtime is unavailable while native entries remain, the native management
@@ -149,14 +155,14 @@ PPL management remains available for scripts and development:
 | `ASPEXCTL(4,id)` | Inspect an installed package |
 | `ASPEXCTL(6,id)` | Disable execution and persist the Catalog state |
 | `ASPEXCTL(7,id)` | Enable the package again |
-| `ASPEXCTL(3,id)` | Remove the package and reconcile its Catalog entry |
+| `ASPEXCTL(3,id)` | Uninstall the package and all of its Catalog copies |
 
 ## Update, remove or recover Runtime
 
 Build a higher Runtime version and generate its AXRT stream:
 
 ```sh
-python integration/build_runtime.py --version 0x00020002 \
+python integration/build_runtime.py --version 0x00020003 \
   --out build/runtime-update --dist dist/runtime-update
 python apps/tools/make_installer.py dist/runtime-update/aspex-runtime.axrt \
   --stream --name AXCHUNK --out dist/runtime-installers

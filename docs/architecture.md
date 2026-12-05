@@ -75,6 +75,14 @@ application data is associated with the stable application identifier, allowing
 reinstallation to recover its own files. Applications must not reuse another
 publisher's identifiers.
 
+Original SAVE copies are separate named App objects with the same package ID.
+Each owns its metadata body and its original note, Program and settings. Runtime
+reconciliation updates all copies without renaming them or replacing user
+content. Catalog Delete removes only the selected copy while another exists;
+the last copy triggers package removal. Explicit PPL package removal and
+original Clear All remove all relevant copies. Native SDK files remain scoped
+to the package ID, rather than to an App display name.
+
 The storage wrappers use original file services. Readback and redundant records
 do not establish physical flash durability under arbitrary power loss. The
 implementation and model acceptance state are documented separately from that

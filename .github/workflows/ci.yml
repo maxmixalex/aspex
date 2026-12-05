@@ -29,5 +29,9 @@ jobs:
         run: |
           export PATH="$PWD/.venv/bin:$PWD/toolchain/sysroot/usr/bin:$PATH"
           make build PYTHON=.venv/bin/python
+      - name: Check native Catalog copy synchronization
+        run: |
+          export PATH="$PWD/.venv/bin:$PWD/toolchain/sysroot/usr/bin:$PATH"
+          make test-catalog PYTHON=.venv/bin/python
       # Original HP firmware and NAND state are deliberately absent from CI.
       # This job establishes compilation and host contracts, not ARM OS execution.

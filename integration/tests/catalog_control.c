@@ -13,8 +13,9 @@ static struct
 {
     int enumerating, live, allocations, allocation_failure;
     int enumeration_error, control_error, control_committed, remove_error, sync_one_error;
+    int copy_result;
     uint32_t failing_id, controlled[3], removed[3];
-    unsigned controls, removes, syncs, target_syncs;
+    unsigned controls, removes, syncs, target_syncs, copy_calls;
 } state;
 
 static ax_status negotiate(ax_u32 major, ax_u32 minor, ax_u32 revision, ax_u32 capabilities)
@@ -78,6 +79,14 @@ int32_t ax_catalog_remove(uint32_t id, struct ax_catalog_result *result)
     memset(result, 0, sizeof(*result));
     return state.remove_error;
 }
+int32_t ax_catalog_remove_copy(struct ax_stock_app *app, uint32_t id,
+                               struct ax_catalog_result *result)
+{
+    assert(app && id == 10 && !state.controls && !state.enumerating);
+    ++state.copy_calls;
+    memset(result, 0, sizeof(*result));
+    return state.copy_result;
+}
 int32_t ax_catalog_sync_one(const struct axl_io *io, const struct ax_api *api, uint32_t id)
 {
     assert(io == &ax_stock_io && api == &ax_services && !state.syncs && id == 10);
@@ -127,17 +136,21 @@ void ax_catalog_return_home(void)
     abort();
 }
 
-static int32_t manage(uint32_t operation, uint32_t id)
+static int32_t manage_selected(uint32_t operation, uint32_t id, struct ax_stock_app *app)
 {
     const struct ax_boot_api boot = {.magic = AX_BOOT_MAGIC,
                                      .abi_version = AX_BOOT_ABI,
                                      .bytes = sizeof(boot),
                                      .firmware_revision = AX_REV19148};
     const struct ax_boot_request request = {
-        .op = AX_BOOT_APP_MANAGE, .kind = operation, .appid = id};
+        .op = AX_BOOT_APP_MANAGE, .kind = operation, .appid = id, .app = app};
     int32_t result = (int32_t)ax_runtime_dispatch(&boot, &request);
     assert(!state.live && !state.enumerating);
     return result;
+}
+static int32_t manage(uint32_t operation, uint32_t id)
+{
+    return manage_selected(operation, id, NULL);
 }
 static void reset(void)
 {
@@ -195,5 +208,25 @@ int main(void)
     state.sync_one_error = AX_CATALOG_IO;
     assert(manage(AXL_DISABLE, 10) == AXL_E_IO);
     assert(state.target_syncs == 1 && !state.syncs);
+
+    struct ax_stock_app selected = {0};
+    reset();
+    assert(manage_selected(AXL_REMOVE, 10, &selected) == AXL_OK);
+    assert(state.copy_calls == 1 && !state.controls && !state.syncs && !state.target_syncs);
+
+    reset();
+    state.copy_result = AX_CATALOG_LAST_COPY;
+    assert(manage_selected(AXL_REMOVE, 10, &selected) == AXL_OK);
+    assert(state.copy_calls == 1 && state.controls == 1);
+    assert(state.target_syncs == 1 && state.syncs == 1);
+
+    reset();
+    state.copy_result = AX_CATALOG_IO;
+    assert(manage_selected(AXL_REMOVE, 10, &selected) == AX_CATALOG_IO);
+    assert(state.copy_calls == 1 && !state.controls && !state.syncs);
+
+    reset();
+    assert(manage(AXL_REMOVE, 10) == AXL_OK);
+    assert(!state.copy_calls && state.controls == 1 && state.target_syncs == 1 && state.syncs == 1);
     return 0;
 }

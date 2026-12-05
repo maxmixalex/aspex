@@ -60,17 +60,6 @@ static int bytes_equal(const void *a, const void *b, uint32_t n)
             return 0;
     return 1;
 }
-static int names_equal(const uint16_t *a, const uint16_t *b)
-{
-    for (uint32_t i = 0; i < 32; ++i)
-    {
-        if (a[i] != b[i])
-            return 0;
-        if (!a[i])
-            return 1;
-    }
-    return 0;
-}
 static struct ax_stock_app *lookup_name(const uint16_t *name)
 {
     return ((struct ax_stock_app * (*)(void *, const uint16_t *))0x10B64Fu)(manager(), name);
@@ -421,27 +410,16 @@ static int32_t initial_note(const struct ax_catalog_info *info, struct ax_stock_
     return status;
 }
 
-int32_t ax_catalog_upsert(const struct ax_catalog_info *info, struct ax_catalog_result *out)
+static int32_t upsert_one(const struct ax_catalog_info *info, struct ax_stock_app *old,
+                          struct ax_catalog_result *out)
 {
-    if (out)
-        *out = (struct ax_catalog_result){0};
-    if (!info || !info->app_id || info->entry_kind > AX_CATALOG_GUI || !manager() ||
-        info->metadata_bytes > UINT32_MAX - sizeof(struct ax_catalog_body) ||
-        (info->metadata_bytes && !info->metadata))
-        return finish(out, AX_CATALOG_ARGUMENT);
-    if (out)
-    {
-        out->app_id = info->app_id;
-        out->version = info->version;
-    }
-    struct ax_stock_app *old = ax_catalog_find(info->app_id);
     uint16_t name[32];
     uint32_t units = 0;
     if (old)
     {
         /* The stock directory name is a user preference after installation.
-         * Keep it, and its associated note/Program files, across package
-         * title changes and original-UI Rename operations. */
+         * Stock SAVE creates another named App with the same package ID.
+         * Each copy keeps its own name, note, Program and numeric settings. */
         bytes_copy(name, old->name, sizeof(name));
     }
     else
@@ -475,12 +453,20 @@ int32_t ax_catalog_upsert(const struct ax_catalog_info *info, struct ax_catalog_
                                      info->app_id,     info->version,       info->state,
                                      info->entry_kind, info->metadata_bytes};
     bytes_copy(body + 1, info->metadata, info->metadata_bytes);
-    int same_name = old && names_equal(old->name, name);
-    if (same_name && !old->meta.body)
+    if (old && !old->meta.body)
+    {
+        /* The stock lazy body loader also rereads the six-word file header.
+         * Preserve the live object's settings, including pending user edits. */
+        uint32_t angle = old->meta.angle, format = old->meta.format;
+        uint32_t digits = old->meta.digits, complex_mode = old->meta.complex_mode;
         ((void (*)(struct ax_stock_app *))0x10C49Du)(old);
+        old->meta.angle = angle;
+        old->meta.format = format;
+        old->meta.digits = digits;
+        old->meta.complex_mode = complex_mode;
+    }
     const struct ax_stock_app_meta *settings = old ? &old->meta : 0;
-    if (same_name && old->meta.body &&
-        ax_catalog_body_valid(old->meta.body, old->meta.body->bytes) &&
+    if (old && old->meta.body && ax_catalog_body_valid(old->meta.body, old->meta.body->bytes) &&
         old->meta.body->bytes == total && bytes_equal(old->meta.body, body, total) &&
         verify_body(name, body, settings))
     {
@@ -493,8 +479,7 @@ int32_t ax_catalog_upsert(const struct ax_catalog_info *info, struct ax_catalog_
     {
         /* Restore the previous descriptor on a failed same-name update.
          * The separately journalled AXF remains authoritative for repair. */
-        if (same_name && old->meta.body &&
-            ax_catalog_body_valid(old->meta.body, old->meta.body->bytes))
+        if (old && old->meta.body && ax_catalog_body_valid(old->meta.body, old->meta.body->bytes))
             write_body(name, old->meta.body, settings);
         else
             ((void (*)(uint32_t, const uint16_t *))0x16576Bu)(2, name);
@@ -520,10 +505,88 @@ int32_t ax_catalog_upsert(const struct ax_catalog_info *info, struct ax_catalog_
     app->cached_size = -1;
     if (out)
     {
-        out->created = !old;
-        out->updated = !!old;
+        out->created += !old;
+        out->updated += !!old;
     }
     return finish(out, initial_note(info, app));
+}
+
+int32_t ax_catalog_upsert(const struct ax_catalog_info *info, struct ax_catalog_result *out)
+{
+    if (out)
+        *out = (struct ax_catalog_result){0};
+    if (!info || !info->app_id || info->entry_kind > AX_CATALOG_GUI || !manager() ||
+        info->metadata_bytes > UINT32_MAX - sizeof(struct ax_catalog_body) ||
+        (info->metadata_bytes && !info->metadata))
+        return finish(out, AX_CATALOG_ARGUMENT);
+    if (out)
+    {
+        out->app_id = info->app_id;
+        out->version = info->version;
+    }
+    struct ax_stock_app **apps = app_array();
+    uint32_t found = 0;
+    int32_t status = AX_CATALOG_OK;
+    for (uint32_t i = 0, n = app_count(); apps && i < n; ++i)
+    {
+        if (app_id(apps[i]) != info->app_id)
+            continue;
+        ++found;
+        /* Updating an existing object never changes the directory array.
+         * Allocate a separate owned body for each SAVE copy. A failed file
+         * must not prevent other aliases from reflecting a committed AXF
+         * transaction; retain the first error so a later sync can repair it. */
+        int32_t current = upsert_one(info, apps[i], out);
+        if (!status && current)
+            status = current;
+    }
+    return found ? finish(out, status) : upsert_one(info, 0, out);
+}
+
+static int32_t remove_one(struct ax_stock_app *app, struct ax_catalog_result *out)
+{
+    uint16_t name[32];
+    bytes_copy(name, app->name, sizeof(name));
+    delete_app(app);
+    int32_t h = -1;
+    if (typed_open(name, &h, 0))
+    {
+        file_close(h);
+        return AX_CATALOG_IO;
+    }
+    if ((uint32_t)h != 0xF030500Cu)
+        return AX_CATALOG_IO;
+    if (out)
+        ++out->removed;
+    return AX_CATALOG_OK;
+}
+
+int32_t ax_catalog_remove_copy(struct ax_stock_app *selected, uint32_t id,
+                               struct ax_catalog_result *out)
+{
+    if (out)
+    {
+        *out = (struct ax_catalog_result){0};
+        out->app_id = id;
+    }
+    if (!selected || !id || !manager())
+        return finish(out, AX_CATALOG_ARGUMENT);
+    struct ax_stock_app **apps = app_array();
+    uint32_t found = 0, other = 0;
+    for (uint32_t i = 0, n = app_count(); apps && i < n; ++i)
+    {
+        if (apps[i] == selected)
+            found = app_id(apps[i]) == id;
+        else if (app_id(apps[i]) == id)
+            other = 1;
+    }
+    /* Validate membership before following selected. No pointer in this
+     * request is trusted merely because it came from an earlier UI frame. */
+    if (!found)
+        return finish(out, AX_CATALOG_STATE);
+    if (!other)
+        return finish(out, AX_CATALOG_LAST_COPY);
+    return finish(out, remove_one(selected, out));
 }
 
 int32_t ax_catalog_remove(uint32_t id, struct ax_catalog_result *out)
@@ -538,19 +601,9 @@ int32_t ax_catalog_remove(uint32_t id, struct ax_catalog_result *out)
     struct ax_stock_app *app;
     while ((app = ax_catalog_find(id)) != 0)
     {
-        uint16_t name[32];
-        bytes_copy(name, app->name, sizeof(name));
-        delete_app(app);
-        int32_t h = -1;
-        if (typed_open(name, &h, 0))
-        {
-            file_close(h);
-            return finish(out, AX_CATALOG_IO);
-        }
-        if ((uint32_t)h != 0xF030500Cu)
-            return finish(out, AX_CATALOG_IO);
-        if (out)
-            ++out->removed;
+        int32_t status = remove_one(app, out);
+        if (status)
+            return finish(out, status);
     }
     return finish(out, AX_CATALOG_OK);
 }

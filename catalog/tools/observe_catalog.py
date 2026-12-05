@@ -170,6 +170,90 @@ class CatalogObserver(Observer):
             surface=words[7],
         )
 
+    def utf16_snapshot(self, address):
+        """Read only a loaded original string, stopping before any heap suffix."""
+        if not 0x1000 <= address <= 0x08000000 - FILE_CAPTURE_LIMIT or address & 1:
+            return dict(unavailable="invalid original UTF-16 pointer", address=address)
+        raw = bytearray()
+        terminated = False
+        try:
+            for offset in range(0, FILE_CAPTURE_LIMIT, 2):
+                unit = self.r.read(address + offset, 2)
+                if unit == b"\0\0":
+                    terminated = True
+                    break
+                raw.extend(unit)
+        except RuntimeError as error:
+            return dict(unavailable=str(error), address=address, prefix_hex=raw.hex())
+        return dict(
+            address=address,
+            bytes=len(raw),
+            limit_bytes=FILE_CAPTURE_LIMIT,
+            terminated=terminated,
+            truncated=not terminated,
+            hex=raw.hex(),
+            sha256=hashlib.sha256(raw).hexdigest(),
+            text=raw.decode("utf-16le", "replace"),
+        )
+
+    def native_app_details(self):
+        """Snapshot loaded App-owned user content without calling a lazy loader."""
+        result = []
+        for app in self.catalog()["apps"]:
+            if app["type"] != 15:
+                continue
+            raw = bytes.fromhex(app["object_prefix_hex"])
+            meta = struct.unpack_from("<6I", raw, 0x48)
+            item = dict(
+                address=app["address"],
+                name=app["name"],
+                flags=app["flags"],
+                body_header=app.get("body_header"),
+                settings=dict(
+                    angle=meta[2], number_format=meta[3], digits=meta[4], complex_mode=meta[5]
+                ),
+            )
+            note = struct.unpack_from("<I", raw, 0x64)[0]
+            item["note"] = dict(address=note, loaded=bool(note))
+            if note:
+                if not 0x1000 <= note <= 0x07FFFFF4 or note & 3:
+                    item["note"]["unavailable"] = "invalid original note pointer"
+                else:
+                    header = self.r.read(note, 12)
+                    count, text = struct.unpack_from("<II", header)
+                    item["note"].update(
+                        header_hex=header.hex(),
+                        changed=header[8],
+                        byte_length=count,
+                        text_address=text,
+                    )
+                    take = min(count, FILE_CAPTURE_LIMIT)
+                    if count & 1 or (
+                        count and (text & 1 or not 0x1000 <= text <= 0x08000000 - take)
+                    ):
+                        item["note"]["unavailable"] = "invalid original note text span"
+                    else:
+                        capture = self.capture_bytes(text, count)
+                        if "hex" in capture:
+                            capture["text"] = bytes.fromhex(capture["hex"]).decode(
+                                "utf-16le", "replace"
+                            )
+                        item["note"]["text"] = capture
+            program_address = app["address"] + 0x6C
+            header = self.r.read(program_address, 96)
+            compiled, source = struct.unpack_from("<II", header, 16)
+            item["associated_program"] = dict(
+                address=program_address,
+                header_hex=header.hex(),
+                source_address=source,
+                compiled_address=compiled,
+                loaded=bool(source),
+            )
+            if source:
+                item["associated_program"]["source"] = self.utf16_snapshot(source)
+            result.append(item)
+        return dict(wire_seq=self.r.seq, apps=result)
+
     def catalog(self, include_ui=False):
         m = self.r.word(0x91A4)
         count = self.r.word(m + 0x370)
@@ -782,6 +866,8 @@ def main():
                     ob.until_virtual(command["after_wait_virtual_us"])
                 if command.get("catalog"):
                     command["catalog_snapshot"] = ob.catalog(include_ui=True)
+                if command.get("app_details"):
+                    command["native_app_details"] = ob.native_app_details()
                 if command.get("snapshot"):
                     command["snapshot"] = ob.snap()
                 print(

@@ -47,11 +47,15 @@ object. An unchanged body avoids rewriting only after the file also verifies;
 matching cached RAM alone does not establish persistence.
 
 New objects use the package display name, converted to the original 31-unit
-UTF-16 name representation. An existing same-ID object's directory name is a
-user preference: package updates preserve original-UI renames, associated
-Programs and notes. The original angle, format, digits and complex settings
-are preserved when writing an updated body. Name collisions with an unrelated
-App use an ID suffix; existing user or built-in Apps are never overwritten.
+UTF-16 name representation. The original Apps **SAVE** action creates a named
+copy and keeps the previous App; it is not a rename. Copies retain the same
+package ID. Synchronization updates every copy's package metadata and enabled
+state, while preserving its own directory name, associated Program, note and
+angle/format/digits/complex settings. Each copy owns its own metadata body.
+The AXF code and application data remain shared by package ID. Name collisions
+with an unrelated App use an ID suffix; existing user or built-in Apps are
+never overwritten. A failed copy update does not block the other copies;
+synchronization returns the first error and can repair the failed file later.
 
 ## Icon, version and Info
 
@@ -84,8 +88,11 @@ activation produce a normal original message widget. Its text is copied into
 the widget; it does not borrow stack or Runtime text after the callback.
 
 The narrow original Delete-confirmation callback forwards cancellation and
-stock Apps unchanged. A confirmed native Delete requests a Runtime REMOVE and
-refreshes the original list after journal synchronization. It never invokes a
+stock Apps unchanged. A confirmed native Delete removes the selected named
+copy and its original note/Program. Other copies keep their data and remain
+installed. Deleting the last copy uninstalls the package through the Runtime
+journal. An explicit package REMOVE still uninstalls all its copies. The
+callback refreshes the original list and never invokes a
 second stock deletion on an object that synchronization may already free.
 If the Runtime is unavailable, the callback keeps the object and shows an
 error; deleting only the `.hpapp` would leave an installed AXF able to recreate
@@ -126,3 +133,29 @@ or an observer smoke check alone does not establish original-OS acceptance;
 use the actual run records and visible Apps START results.
 For an independently rebuilt emulator, supply its `--binary-receipt` alongside
 `--binary`; the same model-identity validation used by the USB runner applies.
+
+An explicit `app_details: true` command captures native Apps' current settings,
+loaded note text and loaded associated-Program source. It never calls the
+original lazy loaders: open Info or the original Program editor normally first.
+Text captures stop at their declared length or UTF-16 NUL and are bounded at
+4096 bytes, with truncation recorded. These snapshots allow update checks to
+compare user content without writing original files through the observer.
+
+`tools/audit_graphpad.py` independently relocates the supplied AXF image and
+compares it with the recorded loader result, then checks the Apps callback
+chain, private stack, returns, resource release, actual file bytes and the
+post-boot RSP write prohibition. `--require-save` checks a real SAVE/readback
+sequence. `--expected-page-sha256` accepts only a complete, valid page read
+before that invocation's first write, with read mode, EOF and close verified;
+it cannot mistake a fresh SAVE's readback for a previously stored page.
+Screenshots are linked to a separately hash-bound visual review.
+
+`tests/check_alias_sync.py` compiles the actual ARM adapter and exercises it
+with Unicorn stubs at the original file/allocation/directory boundaries. It
+checks independent SAVE-copy bodies, preserved user content/settings,
+disable/enable, partial I/O or allocation failure and repair, selected-copy
+deletion and explicit removal of all copies. This bounded logic regression
+supplements the original-OS SAVE, update and Delete acceptance; it does not
+replace it. Run it with an installed
+`arm-none-eabi-gcc` and Python `unicorn`, keeping `--out` under the ignored
+`build/` directory or outside this repository.

@@ -17,13 +17,22 @@ ASan/UBSan. Formatting and Python checks pass.
 | Current build product | Bytes | SHA-256 |
 |---|---:|---|
 | Permanent bootstrap | 6,172 | `e6f52a18cf9b079e06fbc97d863b41d709b4a365b81d8e9b0626e0267ac0ab82` |
-| Runtime 2.0.1 AXRT | 23,188 | `949de57f7cb9a00e646ae5cb4806a78bf6dfcf64e9c8fbc0f33d81e9df9aa512` |
+| Runtime 2.0.2 AXRT | 23,716 | `2b3a233b90390b30f0b9693c7e7a4533488161e8e2cf563de72779ba1ed0284e` |
 | GraphPad 1.0.0 AXF | 3,344 | `de77fcbbd44ba8357f75e6a64066ce3bc253b11322ea840ca48598c7134fb929` |
 | Standard C 1.0.0 AXF | 46,636 | `b5b4f38bb2d23f3e0087b0b78b3e49f930e53eb89343c9925aaf75ea0c237805` |
 
 The SDK's standard-C example has a declared loaded extent of 62,320 bytes and
 links real pinned newlib/libgcc archive members. Its host contracts and ARM link
 are distinct from executing that application on the original OS.
+
+A fresh remote checkout of commit `5401e18a478fa2d89ef2b20c4b5dc60c12ce8d1d`
+installed its own Python environment and checked compiler packages, with the
+previous workspace environment unset. Formatting, host tests and the complete
+build passed; all nine primary products matched that commit's reviewed build.
+The optional integrated image also matched when built from newly extracted HP
+inputs. The corresponding [GitHub CI run](https://github.com/maxmixalex/aspex/actions/runs/47558541655)
+passed. The subsequent 2.0.2 changes retain identical bootstrap and application
+bytes and change only the independently loaded Runtime.
 
 The [official Kit extraction](building.md#original-firmware-inputs) was exercised
 from the downloaded, hash-verified HP installer through MSI and CAB to both
@@ -70,15 +79,33 @@ original App objects, including GraphPad as native class 15. Ordinary Apps
 selection and START then reached the permanent class callback, independently
 loaded Runtime, and GraphPad's ARM entry with zero PPL arguments and its private
 application stack. The original display showed GraphPad's canvas and softkeys.
-This is actual original-OS Catalog activation, not a standalone ARM harness or
-a manually typed `ASPEX()` launch.
+This is actual original-OS Catalog activation. The user path does not type an
+`ASPEX()` expression.
 
-The consolidated final-bootstrap/Runtime-2.0.1 lifecycle acceptance is still
-being completed. Drawing/save/exit, update/disable/remove/reinstall, final
-metadata UI, Standard C execution and cold persistence must be tied to their
-actual final run receipts before being marked passed here. Source presence,
-successful compilation or a source-transfer acknowledgement does not establish
-those outcomes.
+In the normally closed baseline run, ordinary draw/direction keys produced a
+seven-pixel stroke. SAVE wrote and reopened a 752-byte `page1.dat`, with SHA-256
+`752a5f306741b341257caa790616e3706a17dfd62ae7c188b79f79cbef030896`, valid CRC,
+EOF and successful closes. F6 returned to original Home. A new `2+3` evaluation
+returned 5, `42` was stored to A, and original Function retained `F1(X)=X*X`
+and displayed its parabola. The run then used ordinary OFF input and exited
+normally. The observer recorded no post-boot guest writes; an independent
+audit reconstructed all 17 AXF relocations and matched the actual application
+image, private stack, preserved registers and empty resource scope after exit.
+
+The final-bootstrap differential deployment used that normally stopped,
+data-bearing state. All three target system copies passed readback; the input
+checkpoint remained unchanged, and no user-data drive writes were issued.
+
+The consolidated final-bootstrap/Runtime-2.0.2 lifecycle acceptance is still
+being completed. Runtime 2.0.1 has already been independently published through
+the original Program receiver and RUN path; the Standard C and additional AXF
+installation stream is in progress. Runtime 2.0.2 adds synchronization of all
+original SAVE copies, preserves live numeric settings across lazy body loading,
+and deletes only the selected copy until the last copy uninstalls its package.
+Its seven bounded ARM adapter checks use stubbed stock APIs and do not establish
+original-UI acceptance. Final copy/update/disable/delete/Clear All behavior,
+Runtime rollback/purge/reinstall, Standard C execution and cold file persistence
+must be tied to their actual run receipts before being marked passed here.
 
 ## How to assess a run
 

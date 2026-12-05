@@ -2,7 +2,7 @@ PYTHON ?= python3
 OUT ?= build/reproduced
 STOCK ?=
 
-.PHONY: all build test format check-format lint
+.PHONY: all build test test-catalog format check-format lint
 all: build
 
 build:
@@ -11,6 +11,9 @@ build:
 test:
 	$(PYTHON) -m unittest discover -s tests -v
 	$(PYTHON) -m unittest discover -s emulator/tests -v
+
+test-catalog:
+	$(PYTHON) catalog/tests/check_alias_sync.py --out build/catalog-checks
 
 format:
 	$(PYTHON) tools/format_sources.py --write

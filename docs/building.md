@@ -23,6 +23,7 @@ python toolchain/install.py --download
 export PATH="$PWD/toolchain/sysroot/usr/bin:$PATH"
 make build
 make test
+make test-catalog
 ```
 
 The exact package hashes are checked before extraction. A different compatible compiler can be supplied through `PATH` or individual build commands' `--toolchain-prefix`; byte-identical output is only claimed when the compiler inputs also match.
@@ -42,6 +43,11 @@ The exact package hashes are checked before extraction. A different compatible c
 | `firmware/` | Optional local HP-based image, only when `--stock` is supplied |
 
 The orchestration verifies that application objects are absent from the Runtime link, and Runtime objects are absent from the application links. Resource and transaction tests use ASan/UBSan on the host. Original-OS execution is a separate acceptance workflow.
+
+`make test-catalog` compiles the production Catalog adapter as ARM code and runs
+bounded copy/update/delete and I/O-failure checks with Unicorn and stubbed stock
+service boundaries. It checks adapter logic and ownership; it is not original-OS
+execution. CI runs this check separately from the host tests and platform build.
 
 Individual entry points:
 

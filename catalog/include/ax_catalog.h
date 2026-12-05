@@ -95,6 +95,7 @@ struct ax_catalog_result
 enum ax_catalog_error
 {
     AX_CATALOG_OK = 0,
+    AX_CATALOG_LAST_COPY = 1, /* no deletion: caller must uninstall the package */
     AX_CATALOG_ARGUMENT = -1,
     AX_CATALOG_MEMORY = -2,
     AX_CATALOG_IO = -3,
@@ -103,6 +104,7 @@ enum ax_catalog_error
 };
 int32_t ax_catalog_upsert(const struct ax_catalog_info *, struct ax_catalog_result *);
 int32_t ax_catalog_remove(uint32_t app_id, struct ax_catalog_result *);
+int32_t ax_catalog_remove_copy(struct ax_stock_app *, uint32_t app_id, struct ax_catalog_result *);
 struct ax_stock_app *ax_catalog_find(uint32_t app_id);
 uint32_t ax_catalog_native_count(void);
 uint32_t ax_catalog_stock_count(void);
