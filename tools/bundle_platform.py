@@ -25,7 +25,14 @@ from aspex_manager.app_transfer import NativeWorkspace
 from runtime.tools.axf import parse as parse_application
 from tools.axrt import RuntimeMetadata
 from tools.axrt import parse as parse_runtime
-from tools.json_data import int_value, list_value, load_object, object_value, str_value
+from tools.json_data import (
+    decode_object,
+    int_value,
+    list_value,
+    load_object,
+    object_value,
+    str_value,
+)
 from tools.versions import project_versions
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -119,6 +126,31 @@ def check_sources(record: dict[str, object], key: str) -> None:
         if not source.resolve().is_relative_to(ROOT):
             raise ValueError("A release source must belong to this checkout")
         verified(source, digest)
+
+
+def target_newlib_contracts(
+    build_dir: Path, reproduction: dict[str, object]
+) -> tuple[dict[str, object], bytes]:
+    contract = object_value(reproduction["target_newlib_contracts"], "target newlib contracts")
+    if (
+        contract.get("result") != "pass"
+        or contract.get("original_os_execution") is not False
+        or contract.get("report") != "sdk-checks/newlib-modes.json"
+    ):
+        raise ValueError("The build has no passing target-newlib contract receipt")
+    data = file_bytes(build_dir / "sdk-checks/newlib-modes.json")
+    report = decode_object(data, "target newlib report")
+    if (
+        report.get("status") != "PASS"
+        or report.get("arm_newlib_execution") is not True
+        or report.get("original_os_execution") is not False
+    ):
+        raise ValueError("The target-newlib report differs from its contract receipt")
+    return {
+        **contract,
+        "report": "receipts/target-newlib.json",
+        "sha256": sha256(data),
+    }, data
 
 
 def portable(value: object, build_dir: Path) -> object:
@@ -415,6 +447,9 @@ def collect(build_dir: Path, expected_runtime: str | None) -> tuple[str, dict[st
     entries["LICENSE"] = file_bytes(ROOT / "LICENSE")
     entries["THIRD-PARTY.md"] = file_bytes(ROOT / "THIRD-PARTY.md")
     entries["README.md"] = platform_readme(version, runtime_version)
+    newlib_contracts, entries["receipts/target-newlib.json"] = target_newlib_contracts(
+        build_dir, reproduction
+    )
     entries["build.json"] = json_bytes(
         {
             "schema": "aspex.platform-distribution.v1",
@@ -427,6 +462,7 @@ def collect(build_dir: Path, expected_runtime: str | None) -> tuple[str, dict[st
             "independent_build_check": reproduction["independent_build_check"],
             "host_loader_contracts": reproduction["host_loader_contracts"],
             "host_sdk_contracts": {"result": "pass"},
+            "target_newlib_contracts": newlib_contracts,
             "packaging_executes_original_os": False,
             "includes_firmware": False,
             "includes_arm_toolchain": False,

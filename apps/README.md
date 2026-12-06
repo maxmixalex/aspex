@@ -54,10 +54,10 @@ does not create another identity. Versions must increase for an update.
 | `aspexstore-1.0.1` | 3 | Legacy | Persistent private-slot read/write; explicit ABI 1.3 prefix |
 | `aspexclean-1.0.1` | 4 | Legacy | Cleanup after normal/error return; explicit ABI 1.3 prefix |
 | `graphpad-1.0.0` | 5 | GUI | Persistent pixel sketch sheet, drawing/erasing, undo and saves |
-| `standard-c-1.1.0` | 6 | GUI | Standard C, random access, three file namespaces, persistence and allocation failure recovery; ABI 1.6 |
+| `standard-c-1.1.1` | 6 | GUI | Standard C, random access, three file namespaces, persistence and allocation failure recovery; ABI 1.6 |
 | `hello-world-1.0.1` | 7 | GUI | Small graphical standard-C application; ABI 1.4 |
 | `tally-1.0.2` | 8 | GUI | Shared application and independent workspace counters; ABI 1.5 |
-| `aspex-files-1.0.1` | 9 | GUI | Calculator file browser, USB exchange and package installation; ABI 1.6 |
+| `aspex-files-1.0.2` | 9 | GUI | Calculator file browser, USB exchange and package installation; ABI 1.6 |
 
 The command above writes each `.axf` to `dist/apps/` and its independently linked
 `.elf` to `build/apps/`, and a `.axapp` beside each GUI AXF. The default manifest
@@ -68,14 +68,20 @@ is a separate packaging step, so it does not appear in the default build list.
 GraphPad uses the original arrow keys and its displayed function-key actions.
 Its application data is independent of its package version.
 
-Standard C 1.1.0 retains the allocation/sorting/formatting example, then checks
+Standard C 1.1.1 retains the allocation/sorting/formatting example, then checks
 `w+`, `r+`, `a+`, seeks, zero-filled gaps and append behavior in the shared and `workspace:`
 namespaces. Separate append-only run counters show persistence across launches
 and cold boots. It exercises a representable allocation failure and a failed
 `realloc`, verifies the previous allocation, and continues with normal file I/O.
 The original 1.0.0 binary remains useful for ABI 1.4 regression; its successful
-application result was 21. Version 1.1.0 displays each result and returns a
+application result was 21. The current version displays each result and returns a
 failure bit mask, zero when every row passes.
+
+Standard C 1.1.1 and Files 1.0.2 use the corrected newlib adapter for binary
+stdio modes such as `rb` and `w+b`. The adapter accepts newlib's `O_BINARY`
+flag before dispatching to the file services and still rejects unsupported
+flags. Standard C also recognizes ASCII case variants of `sdk.txt` returned
+by FAT directory enumeration; its resource content and length checks remain exact.
 
 For the external-resource row, copy `sdk.txt` into the exchange volume's `Inbox`
 using USB file transfer. Its exact UTF-8/ASCII content is the following line

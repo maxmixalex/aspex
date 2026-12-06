@@ -53,7 +53,7 @@ supplies `axf_app_entry`, initializes newlib's C init arrays, calls main, execut
 normal C exit processing, flushes streams and closes any remaining descriptors
 before returning to Aspex. The complete example is
 [`apps/src/standard_c.c`](../apps/src/standard_c.c). It sorts an allocated array,
-formats text and checks private text I/O. Version 1.1.0 also exercises update,
+formats text and checks private text I/O. Version 1.1.1 also exercises update,
 append, random access and zero-filled gaps in shared and workspace files, keeps
 separate run counters, and verifies allocation-failure recovery. Its display
 reports each result; **F1** repeats the checks and **F6** exits through C `exit`.
@@ -61,6 +61,12 @@ For its exchange-resource row, copy [`apps/resources/sdk.txt`](../apps/resources
 unchanged to `Inbox` through USB. The example discovers and reads that file
 through public directory and stdio APIs. See the
 [example instructions](../apps/README.md#examples) for exact contents and results.
+
+The newlib adapter accepts binary stdio modes such as `rb` and `w+b` in shared,
+workspace and exchange files. It removes newlib's `O_BINARY` flag before
+validating and mapping the remaining open flags; unsupported flags still fail.
+Standard C 1.1.1 accepts FAT-preserved ASCII case variants of `sdk.txt` while
+checking the resource's exact contents and length.
 
 Example manifest:
 

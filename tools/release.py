@@ -212,6 +212,38 @@ def assemble(
     return manifest
 
 
+def verify_download(downloaded: Path, expected: Path) -> dict[str, object]:
+    """Bind freshly downloaded assets to the same job's assembled release."""
+    if downloaded.resolve() == expected.resolve():
+        raise ValueError("Download verification requires a separate directory of received assets")
+    manifest = decode_object((expected / "release.json").read_bytes(), "assembled release")
+    if manifest.get("schema") != "aspex.release.v1":
+        raise ValueError("The download comparison requires an assembled release manifest")
+    version = str_value(manifest["version"], "release version")
+    names = {*expected_packages(version), "release.json", "SHA256SUMS"}
+    for directory in (expected, downloaded):
+        members = list(directory.iterdir())
+        if {path.name for path in members} != names or any(
+            path.is_symlink() or not path.is_file() for path in members
+        ):
+            raise ValueError("Release verification requires exactly the five final regular files")
+    assets: list[dict[str, object]] = []
+    for name in sorted(names):
+        original, received = expected / name, downloaded / name
+        checksum = digest(received)
+        if checksum != digest(original):
+            raise ValueError(f"Downloaded release asset differs from the assembled bytes: {name}")
+        assets.append({"name": name, "bytes": received.stat().st_size, "sha256": checksum})
+    return {
+        "schema": "aspex.release-download-verification.v1",
+        "tag": manifest["tag"],
+        "version": version,
+        "commit": manifest["commit"],
+        "assets": assets,
+        "matches_assembled_release": True,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -226,7 +258,15 @@ def main() -> None:
     collect.add_argument("--incoming", type=Path, required=True)
     collect.add_argument("--out", type=Path, required=True)
     collect.add_argument("--allow-new-tag", action="store_true")
+    download = commands.add_parser(
+        "verify-download", help="compare fresh downloads with the assembled release assets"
+    )
+    download.add_argument("--downloaded", type=Path, required=True)
+    download.add_argument("--expected", type=Path, required=True)
     args = parser.parse_args()
+    if args.command == "verify-download":
+        print(json.dumps(verify_download(args.downloaded, args.expected), indent=2))
+        return
     release = check_tag(args.tag, allow_new_tag=args.allow_new_tag)
     if args.command == "check":
         result: object = asdict(release)

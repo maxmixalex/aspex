@@ -215,3 +215,15 @@ jobs:
             "dist/release/aspex-manager-$RELEASE_VERSION-linux-x86_64.zip" \
             "dist/release/aspex-manager-$RELEASE_VERSION-windows-x86_64.zip" \
             dist/release/SHA256SUMS dist/release/release.json "${args[@]}"
+      - name: Verify fresh downloads against the assembled release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.identity.outputs.tag }}
+          RELEASE_COMMIT: ${{ needs.identity.outputs.commit }}
+        run: |
+          published_commit="$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)"
+          test "$published_commit" = "$RELEASE_COMMIT"
+          gh release download "$RELEASE_TAG" --dir dist/downloaded
+          python tools/release.py verify-download \
+            --expected dist/release --downloaded dist/downloaded

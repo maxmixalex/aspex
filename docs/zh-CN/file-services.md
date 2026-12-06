@@ -204,11 +204,17 @@ Bootstrap 的恢复安装路径恢复兼容 AXRT，再用 Files 完成日常更�
 
 ## 可运行的标准 C 示例
 
-`apps/src/standard_c.c` 的 1.1.0 版本复用现有排序、分配和文本读写示例，增加
+`apps/src/standard_c.c` 的 1.1.1 版本复用现有排序、分配和文本读写示例，提供
 `w+`、`r+`、`a+`、随机定位、越过文件末尾写入的零填充，以及共享文件和
 `workspace:` 文件各自的持久化运行计数。按 **F1** 重做检查，按 **F6** 退出。
 它还检查可表示的大额 `malloc` 和 `realloc` 申请失败后，旧缓冲区仍有效，
 后续普通内存申请和文件操作可以继续执行。
+
+Standard C 1.1.1 和 Files 1.0.2 使用修正后的 newlib 适配器，支持共享文件、
+工作区文件和交换卷中的 `rb`、`w+b` 等二进制模式。适配器先移除 newlib 的
+`O_BINARY` 标记，再校验并转换其他打开标记；未支持的标记仍会返回错误。
+Standard C 还接受 FAT 目录返回的 `sdk.txt` ASCII 大小写变体，但文件内容和长度
+仍必须完全匹配。
 
 通过 USB 将平台包中的 `examples/sdk.txt`（源码中的 `apps/resources/sdk.txt`）
 复制到交换卷的 `Inbox`，保持其 35 字节内容与 LF 换行不变。示例会用公开目录

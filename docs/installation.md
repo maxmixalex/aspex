@@ -119,7 +119,7 @@ poetry run python emulator/usb_import.py \
   --runtime-build build/platform/runtime-build \
   --binary build/emulator/qemu-system-arm \
   --binary-receipt build/emulator/build-receipt.json \
-  --imports build/platform/installers/aspex-files-1.0.1.stream.json \
+  --imports build/platform/installers/aspex-files-1.0.2.stream.json \
   --execute-stream --out runs/files-install
 ```
 

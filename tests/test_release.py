@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,8 +16,8 @@ from tests.test_axrt import package
 from tests.test_distribution import executable
 from tests.test_native_licenses import native_fixture
 from tools.axrt import parse as parse_runtime
-from tools.json_data import decode_object
-from tools.release import Release, assemble, check_tag, expected_packages
+from tools.json_data import decode_object, list_value
+from tools.release import Release, assemble, check_tag, expected_packages, verify_download
 
 
 class ReleasePackages(unittest.TestCase):
@@ -112,6 +113,59 @@ class ReleasePackages(unittest.TestCase):
         self.assertEqual(len(list(self.output.iterdir())), 5)
         with self.assertRaises(FileExistsError):
             assemble(self.incoming, self.output, self.release, self.root)
+
+    def test_downloaded_assets_match_the_assembled_source_and_all_five_files(self) -> None:
+        assemble(self.incoming, self.output, self.release, self.root)
+        downloaded = self.root / "downloaded"
+        shutil.copytree(self.output, downloaded)
+        result = verify_download(downloaded, self.output)
+        self.assertEqual(result["commit"], self.release.commit)
+        self.assertEqual(result["tag"], self.release.tag)
+        self.assertIs(result["matches_assembled_release"], True)
+        self.assertEqual(len(list_value(result["assets"])), 5)
+        with self.assertRaisesRegex(ValueError, "separate directory"):
+            verify_download(self.output, self.output)
+
+    def test_download_cannot_replace_both_asset_and_its_checksum_records(self) -> None:
+        assemble(self.incoming, self.output, self.release, self.root)
+        downloaded = self.root / "downloaded"
+        shutil.copytree(self.output, downloaded)
+        changed = downloaded / "aspex-platform-2.1.1.zip"
+        changed.write_bytes(changed.read_bytes() + b"changed after publication")
+        manifest = json.loads((downloaded / "release.json").read_text())
+        for record in manifest["packages"]:
+            if record["name"] == changed.name:
+                record["bytes"] = changed.stat().st_size
+                record["sha256"] = hashlib.sha256(changed.read_bytes()).hexdigest()
+        (downloaded / "release.json").write_text(json.dumps(manifest) + "\n")
+        (downloaded / "SHA256SUMS").write_text(
+            "".join(
+                f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
+                for path in sorted(downloaded.iterdir())
+                if path.name != "SHA256SUMS"
+            )
+        )
+        with self.assertRaisesRegex(ValueError, "differs from the assembled bytes"):
+            verify_download(downloaded, self.output)
+
+    def test_download_requires_the_complete_exact_asset_inventory(self) -> None:
+        assemble(self.incoming, self.output, self.release, self.root)
+        downloaded = self.root / "downloaded"
+        shutil.copytree(self.output, downloaded)
+        for name in ("release.json", "SHA256SUMS", "aspex-platform-2.1.1.zip"):
+            path = downloaded / name
+            original = path.read_bytes()
+            path.unlink()
+            with self.subTest(missing=name), self.assertRaisesRegex(ValueError, "five final"):
+                verify_download(downloaded, self.output)
+            path.mkdir()
+            with self.subTest(directory=name), self.assertRaisesRegex(ValueError, "regular files"):
+                verify_download(downloaded, self.output)
+            path.rmdir()
+            path.write_bytes(original)
+        (downloaded / "unrequested.txt").write_text("extra asset")
+        with self.assertRaisesRegex(ValueError, "five final"):
+            verify_download(downloaded, self.output)
 
     def test_release_assembly_runs_without_installed_build_dependencies(self) -> None:
         script = """

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import tempfile
 import unittest
 import zipfile
@@ -25,6 +26,7 @@ from tools.bundle_platform import (
     release_version,
     sdk_entries,
     sha256,
+    target_newlib_contracts,
     verify_archive,
 )
 
@@ -53,6 +55,63 @@ def archive_at(path: Path, entries: dict[str, bytes], checksum: bytes | None = N
 
 
 class PlatformDistribution(unittest.TestCase):
+    def test_target_newlib_report_retains_execution_scope_and_exact_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "sdk-checks").mkdir()
+            data = (
+                b'{"status":"PASS","arm_newlib_execution":true,'
+                b'"original_os_execution":false,"stdio_modes_per_namespace":13}\n'
+            )
+            (root / "sdk-checks/newlib-modes.json").write_bytes(data)
+            reproduction: dict[str, object] = {
+                "target_newlib_contracts": {
+                    "result": "pass",
+                    "report": "sdk-checks/newlib-modes.json",
+                    "original_os_execution": False,
+                }
+            }
+            receipt, preserved = target_newlib_contracts(root, reproduction)
+            self.assertEqual(preserved, data)
+            self.assertEqual(receipt["report"], "receipts/target-newlib.json")
+            self.assertEqual(receipt["sha256"], sha256(data))
+            self.assertIs(receipt["original_os_execution"], False)
+
+    def test_target_newlib_evidence_cannot_claim_failure_or_original_os_execution(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "sdk-checks").mkdir()
+            report: dict[str, object] = {
+                "status": "PASS",
+                "arm_newlib_execution": True,
+                "original_os_execution": False,
+            }
+            contract: dict[str, object] = {
+                "result": "pass",
+                "report": "sdk-checks/newlib-modes.json",
+                "original_os_execution": False,
+            }
+            for key, value in (
+                ("status", "FAIL"),
+                ("arm_newlib_execution", False),
+                ("original_os_execution", True),
+            ):
+                (root / "sdk-checks/newlib-modes.json").write_text(
+                    json.dumps({**report, key: value})
+                )
+                with self.subTest(report_field=key), self.assertRaises(ValueError):
+                    target_newlib_contracts(root, {"target_newlib_contracts": contract})
+            (root / "sdk-checks/newlib-modes.json").write_text(json.dumps(report))
+            for key, value in (
+                ("result", "fail"),
+                ("report", "../unrelated.json"),
+                ("original_os_execution", True),
+            ):
+                with self.subTest(receipt_field=key), self.assertRaises(ValueError):
+                    target_newlib_contracts(
+                        root, {"target_newlib_contracts": {**contract, key: value}}
+                    )
+
     def test_receipts_normalize_the_known_external_toolchain_only(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "checkout"
