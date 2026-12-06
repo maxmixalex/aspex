@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import subprocess
 import tempfile
@@ -31,6 +32,7 @@ def archive_compile_command(binary: Path) -> list[str]:
     for directory in ("runtime/src", "storage/include", "storage", "external/fatfs"):
         command[1:1] = ["-I", str(ROOT / directory)]
     command.append("-Wl,--wrap=ax_exchange_rename")
+    command.append("-Wl,--wrap=ax_exchange_file_write")
     return command
 
 
@@ -59,6 +61,16 @@ class NativeArchiveSink(unittest.TestCase):
             )
             self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
             begin = decode_begin(stream.read_bytes()[:256])
+            # Captured before coalescing writes: the independently parsed wire
+            # and final completion record must stay byte-for-byte compatible.
+            self.assertEqual(
+                hashlib.sha256(stream.read_bytes()).hexdigest(),
+                "2992df350916b46aef8618d8ed2a71f91792c7df5424379d93b4988858e88981",
+            )
+            self.assertEqual(
+                hashlib.sha256(complete.read_bytes()).hexdigest(),
+                "eece2b59ddc829486c8cb08e36ed163826297b751ae15b323fab7a7a0fcdbd03",
+            )
             self.assertEqual(begin.sectors, 8192)
             end = decode_complete(complete.read_bytes())
             with stream.open("rb") as source:

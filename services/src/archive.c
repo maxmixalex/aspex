@@ -23,6 +23,9 @@ struct archive_writer {
 };
 _Static_assert(offsetof(struct ax_uninstall_chunk, data) == AX_MSC_ARCHIVE_FRAME_BYTES,
                "archive frame header");
+_Static_assert(sizeof(struct ax_uninstall_chunk) ==
+                   AX_MSC_ARCHIVE_FRAME_BYTES + AX_MSC_ARCHIVE_PAYLOAD_BYTES,
+               "archive frame is one bounded contiguous record");
 
 static int equal(const void* first, const void* second, ax_u32 bytes) {
   const ax_u8 *a = first, *b = second;
@@ -53,18 +56,16 @@ static ax_status make_parent(struct ax_exchange* volume, const char* path) {
   return status;
 }
 static ax_status write_all(struct ax_exchange_file* file, const void* data, ax_u32 bytes) {
-  const ax_u8* input = data;
-  while (bytes) {
-    ax_u32 count = bytes > 512 ? 512 : bytes, written = 0;
-    ax_status status = ax_exchange_file_write(file, input, count, &written);
-    if (status)
-      return status;
-    if (written != count)
-      return written < count ? AX_E_NO_SPACE : AX_E_IO;
-    input += count;
-    bytes -= count;
-  }
-  return AX_OK;
+  if (bytes > AX_MSC_ARCHIVE_FRAME_BYTES + AX_MSC_ARCHIVE_PAYLOAD_BYTES)
+    return AX_E_RANGE;
+  /* The exchange layer commits every write. Keep a validated frame together,
+   * without another buffer, instead of syncing each 512-byte fragment. A short
+   * committed prefix still fails the capture; it is never retried or published. */
+  ax_u32 written = 0;
+  ax_status status = ax_exchange_file_write(file, data, bytes, &written);
+  if (status)
+    return status;
+  return written == bytes ? AX_OK : (written < bytes ? AX_E_NO_SPACE : AX_E_IO);
 }
 static ax_status write_stream(struct archive_writer* writer, const void* data, ax_u32 bytes) {
   if (bytes > 0x7fffffffu - writer->stream_bytes)
@@ -213,9 +214,7 @@ static ax_status emit_frame(void* context, const struct ax_uninstall_chunk* fram
     return writer->error;
   if (writer->phase != 1 || !writer->file || !accept_frame(writer, frame))
     return failed(writer, AX_E_TYPE);
-  ax_status status = write_stream(writer, frame, AX_MSC_ARCHIVE_FRAME_BYTES);
-  if (!status)
-    status = write_stream(writer, frame->data, frame->bytes);
+  ax_status status = write_stream(writer, frame, AX_MSC_ARCHIVE_FRAME_BYTES + frame->bytes);
   if (!status)
     writer->frames++;
   return status;

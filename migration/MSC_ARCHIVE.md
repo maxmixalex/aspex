@@ -28,7 +28,11 @@ file/update services are absent from that invocation. Runtime owns the writer,
 its scoped allocation and every FAT handle; the helper owns its original-file
 read handles and closes them before completion or USB transfer. This is an
 ownership contract within the shared address space, not process isolation.
-The writer uses at most 512 bytes per FAT write and independently reopens and
+The writer submits one validated frame per FAT write, bounded to 4,656 bytes
+(560-byte header plus at most 4,096 payload bytes), without allocating a second
+frame buffer. This keeps the exchange layer's synchronous commit at the frame
+boundary; it does not remove its dirty marker or flush barrier. Short or failed
+writes are fatal, including a durably committed prefix. The writer independently reopens and
 hashes its output before publishing completion.
 
 F1 opens the normal Mass Storage interface only after a successful completed

@@ -16,6 +16,8 @@
 static ax_u8* media;
 static const ax_u32 media_bytes = AX_EXCHANGE_HEADER_BYTES + 8192u * 512u;
 static unsigned live, opened, transfers, syncs;
+static unsigned write_calls, largest_write;
+static int record_write_fault;
 static int fail_allocate, fail_read, fail_write, fail_sync, corrupt_read;
 static int fail_identity_busy, after_rename_fault;
 static int quiet_owned, quiet_begin_busy, quiet_end_busy;
@@ -130,6 +132,26 @@ ax_status ax_exchange_stock_identity(struct ax_exchange* volume,
   return AX_OK;
 }
 ax_status __real_ax_exchange_rename(struct ax_exchange*, const char*, const char*);
+ax_status __real_ax_exchange_file_write(struct ax_exchange_file*, const void*, ax_u32, ax_u32*);
+ax_status __wrap_ax_exchange_file_write(struct ax_exchange_file* file, const void* data,
+                                        ax_u32 bytes, ax_u32* written) {
+  assert(bytes <= AX_MSC_ARCHIVE_FRAME_BYTES + AX_MSC_ARCHIVE_PAYLOAD_BYTES);
+  write_calls++;
+  if (bytes > largest_write)
+    largest_write = bytes;
+  ax_u32 requested = bytes;
+  if (record_write_fault) {
+    assert(bytes == AX_MSC_ARCHIVE_FRAME_BYTES + AX_MSC_ARCHIVE_PAYLOAD_BYTES);
+    if (record_write_fault == 1)
+      requested = 0;
+    if (record_write_fault == 2)
+      requested = AX_MSC_ARCHIVE_FRAME_BYTES + 17;
+  }
+  ax_status status = __real_ax_exchange_file_write(file, data, requested, written);
+  if (!status && record_write_fault == 3)
+    *written = bytes + 1;
+  return status;
+}
 ax_status __wrap_ax_exchange_rename(struct ax_exchange* volume, const char* source,
                                     const char* destination) {
   ax_status status = __real_ax_exchange_rename(volume, source, destination);
@@ -157,6 +179,8 @@ static void setup(void) {
   quiet_begin_busy = quiet_end_busy = 0;
   quiet_begins = quiet_ends = 0;
   opened = transfers = syncs = 0;
+  write_calls = largest_write = 0;
+  record_write_fault = 0;
   media = calloc(1, media_bytes);
   assert(media && ax_exchange_format(&backend, 8192) == AX_OK);
   ax_resource_scope_begin(&scope, AX_BOOT_MAINTENANCE_APP_ID, &resources);
@@ -225,7 +249,11 @@ static void ordinary(void) {
   frame.bytes = 4096;
   for (ax_u32 i = 0; i < frame.bytes; ++i)
     frame.data[i] = (ax_u8)i;
+  unsigned before = write_calls;
   assert(diagnostic.emit(diagnostic.context, &frame) == AX_OK);
+  /* Bound synchronous commits for the large-record path; a 512-byte loop
+   * previously committed ten times for this one 4 KiB original-file chunk. */
+  assert(write_calls - before <= 2 && largest_write > AX_MSC_ARCHIVE_PAYLOAD_BYTES);
   frame.sequence++;
   frame.offset = 4096;
   frame.bytes = 1;
@@ -405,6 +433,30 @@ int main(int argc, char** argv) {
   fail_write = 0;
   assert(ax_exchange_stat(mounted, complete_path, &info) == AX_E_NOT_FOUND);
   cleanup(AX_E_IO);
+  for (int fault = 1; fault <= 3; ++fault) {
+    setup();
+    start();
+    exclusion();
+    assert(ax_exchange_stat(mounted, stream_path, &info) == AX_OK);
+    ax_u32 prefix = info.size;
+    name_file("partial.dat", AX_MSC_ARCHIVE_PAYLOAD_BYTES);
+    frame.bytes = AX_MSC_ARCHIVE_PAYLOAD_BYTES;
+    record_write_fault = fault;
+    ax_status expected = fault < 3 ? AX_E_NO_SPACE : AX_E_IO;
+    assert(diagnostic.emit(diagnostic.context, &frame) == expected);
+    record_write_fault = 0;
+    unsigned calls = write_calls;
+    assert(diagnostic.emit(diagnostic.context, &frame) == expected && write_calls == calls);
+    assert(diagnostic.finish(diagnostic.context, AX_OK) == expected);
+    assert(diagnostic.transfer(diagnostic.context) == expected && !transfers);
+    assert(ax_exchange_stat(mounted, complete_path, &info) == AX_E_NOT_FOUND);
+    assert(ax_exchange_stat(mounted, stream_path, &info) == AX_OK);
+    ax_u32 committed =
+        fault == 1 ? 0
+                   : AX_MSC_ARCHIVE_FRAME_BYTES + (fault == 2 ? 17 : AX_MSC_ARCHIVE_PAYLOAD_BYTES);
+    assert(info.size == prefix + committed);
+    cleanup(expected);
+  }
   setup();
   assert(ax_exchange_scope_volume(&scope, &mounted) == AX_OK);
   struct ax_exchange_file* filler = 0;
