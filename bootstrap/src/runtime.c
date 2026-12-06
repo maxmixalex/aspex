@@ -688,7 +688,8 @@ int32_t ax_boot_rollback(uint32_t* version) {
   ax_catalog_invalidate_view();
   return status ? status : synced ? AX_BOOT_E_IO : AX_BOOT_OK;
 }
-__attribute__((noinline)) uintptr_t ax_boot_dispatch(const struct ax_boot_request* request) {
+static int32_t dispatch(const struct ax_boot_request* request, uint32_t extra_capabilities,
+                        uintptr_t* result) {
   struct journals j;
   struct module m;
   int selected;
@@ -696,7 +697,7 @@ __attribute__((noinline)) uintptr_t ax_boot_dispatch(const struct ax_boot_reques
   if (!status)
     status = select_module(&j, &m, &selected);
   if (status)
-    return request->op == AX_BOOT_COMMAND ? 0x3E0134u : (uintptr_t)status;
+    return status;
   uint8_t* base = m.raw + 64;
   const uint32_t* rel = (const uint32_t*)(base + m.header.image_bytes);
   for (uint32_t i = 0; i < m.header.reloc_count; i++)
@@ -708,10 +709,46 @@ __attribute__((noinline)) uintptr_t ax_boot_dispatch(const struct ax_boot_reques
                                   sizeof(api),
                                   AX_BOOT_REVISION,
                                   &ax_catalog_class,
-                                  AX_BOOT_CAP_ENVIRONMENT | AX_BOOT_CAP_RUNTIME_UPDATE,
+                                  AX_BOOT_CAP_ENVIRONMENT | AX_BOOT_CAP_RUNTIME_UPDATE |
+                                      extra_capabilities,
                                   selected == 0 ? runtime_seal0 : runtime_seal1,
-                                  0};
-  uintptr_t result = ax_boot_call((uintptr_t)base + m.header.entry_offset, &api, request);
+                                  0,
+                                  ax_boot_maintenance_arm,
+                                  ax_boot_maintenance_cancel};
+  *result = ax_boot_call((uintptr_t)base + m.header.entry_offset, &api, request);
   unload(&m);
+  return AX_BOOT_OK;
+}
+__attribute__((noinline)) uintptr_t ax_boot_dispatch(const struct ax_boot_request* request) {
+  /* Public/ordinary dispatch cannot grant startup provenance even if a
+   * caller constructs request 7. Only the private primary-thread gate can. */
+  if (!request || request->op == AX_BOOT_MAINTENANCE)
+    return (uintptr_t)AX_BOOT_E_ARGUMENT;
+  uintptr_t result = 0;
+  int32_t status = dispatch(request, 0, &result);
+  if (status)
+    return request->op == AX_BOOT_COMMAND ? 0x3E0134u : (uintptr_t)status;
   return request->op == AX_BOOT_COMMAND && !result ? 0x3E0134u : result;
+}
+int32_t ax_boot_dispatch_maintenance(const struct ax_boot_cold_context* context, int32_t* out) {
+  if (!context || !out || context->magic != AX_BOOT_COLD_CONTEXT_MAGIC ||
+      context->bytes != sizeof(*context) || context->format != 1 ||
+      context->origin != AX_BOOT_ORIGIN_PRIMARY_RESTORE ||
+      context->mode != AX_BOOT_MAINTENANCE_ARCHIVE_ONLY ||
+      context->intent_phase != AX_BOOT_MAINTENANCE_ENTERED || context->reserved)
+    return AX_BOOT_E_ARGUMENT;
+  const struct ax_boot_request request = {AX_BOOT_MAINTENANCE,
+                                          AX_BOOT_MAINTENANCE_ARCHIVE_ONLY,
+                                          0,
+                                          AX_BOOT_MAINTENANCE_APP_ID,
+                                          0,
+                                          0,
+                                          context,
+                                          0};
+  uintptr_t result = 0;
+  int32_t status = dispatch(&request, AX_BOOT_CAP_COLD_MAINTENANCE, &result);
+  *out = (int32_t)result;
+  /* Keep Bootstrap failures distinct from same-valued Runtime statuses,
+   * particularly version -8 versus the helper's pre-mutation cancellation. */
+  return status;
 }

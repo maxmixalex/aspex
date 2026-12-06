@@ -1,4 +1,4 @@
-"""Build a standalone AXF for verified legacy upgrade or full removal."""
+"""Build archive diagnostics or controlled original-filesystem migration AXFs."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ SOURCES = [ROOT / "migration/src/stock19148.c", ROOT / "migration/src/values.c"]
 
 def compile_command(output: Path, mode: str, compiler: str) -> list[str]:
     """Return the exact standalone helper command, also used by static checks."""
-    if mode not in ("legacy", "uninstall"):
+    if mode not in ("legacy", "uninstall", "archive"):
         raise ValueError("Unknown migration mode")
     return [
         compiler,
@@ -43,10 +43,12 @@ def compile_command(output: Path, mode: str, compiler: str) -> list[str]:
         "-Wextra",
         "-Werror",
         "-Imigration/include",
+        "-Ibootstrap/include",
         "-Iservices/include",
         "-Isdk/include",
         "-DAX_UNINSTALL_LEGACY_ONLY=" + str(int(mode == "legacy")),
-        *map(str, SOURCES),
+        "-DAX_UNINSTALL_ARCHIVE_ONLY=" + str(int(mode == "archive")),
+        *map(str, SOURCES[:1] if mode == "archive" else SOURCES),
         "-nostdlib",
         "-Wl,--emit-relocs,--build-id=none,--no-undefined,--fatal-warnings,-z,max-page-size=4",
         "-Wl,-T," + str(ROOT / "apps/app.ld"),
@@ -56,13 +58,17 @@ def compile_command(output: Path, mode: str, compiler: str) -> list[str]:
 
 
 def build_helper(output: Path, mode: str, compiler: str | None = None) -> dict[str, object]:
-    if mode not in ("legacy", "uninstall"):
+    if mode not in ("legacy", "uninstall", "archive"):
         raise ValueError("Unknown migration mode")
     cc = compiler or shutil.which("arm-none-eabi-gcc")
     if not cc:
         raise FileNotFoundError("Install or explicitly select the ARM GCC toolchain")
     output.mkdir(parents=True, exist_ok=False)
-    name = "aspex-upgrade-preparation" if mode == "legacy" else "aspex-uninstall"
+    name = {
+        "legacy": "aspex-upgrade-preparation",
+        "uninstall": "aspex-uninstall",
+        "archive": "aspex-original-archive",
+    }[mode]
     elf, axf = output / (name + ".elf"), output / (name + ".axf")
     command = compile_command(elf, mode, cc)
     result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True, check=False)
@@ -75,13 +81,17 @@ def build_helper(output: Path, mode: str, compiler: str | None = None) -> dict[s
         {
             "abi": 0x10004,
             "min_core": 0x10004,
-            "app_id": 0x4158554E,
+            "app_id": 0x41584447 if mode == "archive" else 0x4158554E,
             "app_version": 0x30000,
-            "name": "AXPREP" if mode == "legacy" else "AXREMOVE",
-            "display_name": "Prepare Aspex 3 upgrade"
-            if mode == "legacy"
-            else "Aspex removal preparation",
-            "description": "Verified external backup required; stop without SAVE after migration.",
+            "name": {"legacy": "AXPREP", "uninstall": "AXREMOVE", "archive": "AXARCHIVE"}[mode],
+            "display_name": {
+                "legacy": "Prepare Aspex 3 upgrade",
+                "uninstall": "Aspex removal preparation",
+                "archive": "Archive original data",
+            }[mode],
+            "description": "Read-only original-filesystem export; no conversion or deletion."
+            if mode == "archive"
+            else "Verified external backup required; stop without SAVE after migration.",
             "capabilities": 1058,
             "stack_bytes": 16384,
             "heap_bytes": 0,
@@ -100,7 +110,10 @@ def build_helper(output: Path, mode: str, compiler: str | None = None) -> dict[s
     report = {
         "schema": "aspex.native-migration-helper.v1",
         "mode": mode,
-        "features": ["canonical-platform-removal-v1"] if mode == "uninstall" else [],
+        "features": ["archive-only-v1", "startup-diagnostic-v1"]
+        if mode == "archive"
+        else ["aspex3-forces-archive-v1"]
+        + (["canonical-platform-removal-v1"] if mode == "uninstall" else []),
         "physical_device_acceptance": False,
         "original_os_execution_in_this_build": False,
         "artifact": axf.name,
@@ -108,7 +121,8 @@ def build_helper(output: Path, mode: str, compiler: str | None = None) -> dict[s
         "elf_sha256": hashlib.sha256(elf.read_bytes()).hexdigest(),
         "offsets": offsets,
         "source_sha256": {
-            str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in SOURCES
+            str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in (SOURCES[:1] if mode == "archive" else SOURCES)
         },
         "package": package,
     }

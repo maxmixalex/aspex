@@ -241,13 +241,17 @@ class Stock:
             api = struct.unpack("<8I", uc.mem_read(b, 32))
             assert api[:6] == (
                 0x31544241,
-                0x10003,
-                32,
+                0x10004,
+                40,
                 19148,
                 self.symbols["ax_catalog_class"],
                 12,
             )
             assert api[7] == 0
+            assert struct.unpack("<2I", uc.mem_read(b + 32, 8)) == (
+                self.symbols["ax_boot_maintenance_arm"] | 1,
+                self.symbols["ax_boot_maintenance_cancel"] | 1,
+            )
             callbacks = [self.symbols[name] | 1 for name in ("runtime_seal0", "runtime_seal1")]
             assert api[6] in callbacks
             slot = callbacks.index(api[6])
@@ -390,11 +394,11 @@ class RuntimeGate(unittest.TestCase):
         self.assertEqual(stock.manage(3), (0, SUPPORTED))
         self.assertEqual(stock.writes, ["AXRT0.bin", "AXRJ0.dat"])
         self.assertEqual(stock.syncs, 2)
-        self.assertEqual(stock.manage(0, 6), (0, 0x10003))
+        self.assertEqual(stock.manage(0, 6), (0, 0x10004))
         self.assertEqual(stock.manage(0, 0), (0, SUPPORTED))
         self.assertEqual(stock.dispatch(), 42)
         self.assertEqual(
-            stock.dispatched, [{"version": SUPPORTED, "abi": 0x10003, "capabilities": 12}]
+            stock.dispatched, [{"version": SUPPORTED, "abi": 0x10004, "capabilities": 12}]
         )
 
     def test_rollback_to_supported_previous_bank_still_works(self) -> None:

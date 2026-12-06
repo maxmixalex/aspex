@@ -18,5 +18,7 @@ extern const struct ax_boot_descriptor* original_rebind_prologue(const uint16_t*
 int32_t ax_boot_read_u31(const void*, uint32_t*);
 int32_t ax_boot_manage(uint32_t, uint32_t, const ax_value*, uint32_t*);
 uintptr_t ax_boot_dispatch(const struct ax_boot_request*);
+int32_t ax_boot_dispatch_maintenance(const struct ax_boot_cold_context*, int32_t*);
+void ax_boot_startup_gate(void*, int (*)(void*), uint32_t, void*);
 uintptr_t ax_boot_call(uintptr_t, const struct ax_boot_api*, const struct ax_boot_request*);
 #endif

@@ -5,7 +5,12 @@ import unittest
 import zlib
 from typing import cast
 
-from migration.model_helper import Capture, ReadOnlyRSP
+from migration.model_helper import (
+    Capture,
+    ReadOnlyRSP,
+    startup_diagnostic,
+    verify_startup_helper,
+)
 from migration.plan import make_plan
 from migration.receipt import verify_transformed_inventory
 from migration.snapshot import FileRecord
@@ -98,6 +103,66 @@ class CaptureProtocolTests(unittest.TestCase):
         for sequence in sequences:
             with self.subTest(sequence=sequence), self.assertRaises(ValueError):
                 self.capture(sequence).files()
+
+    def test_archive_mode_and_primary_restore_context_never_grant_conversion(self) -> None:
+        context = struct.pack("<10I", 0x314D4341, 96, 1, 1, 1, 7, 2, 1, 3512, 0x30000)
+        context += bytes(range(16)) + bytes(range(32)) + struct.pack("<2I", 3, 0)
+        records = [
+            frame(6, 0, bytes(400), attributes=2),
+            frame(7, 0, context, attributes=1),
+            frame(1, 0, b"keep", b"U\0"),
+            frame(2, 1),
+        ]
+        for mode in ("archive", "uninstall", "legacy"):
+            capture = self.capture(records, mode)
+            files, _ = capture.files()
+            self.assertEqual(files, (FileRecord("U", b"keep", 0),))
+            self.assertTrue(capture.archive_only)
+            diagnostic = capture.startup_diagnostic
+            self.assertIsNotNone(diagnostic)
+            assert diagnostic is not None
+            self.assertFalse(diagnostic["hardware_cold_reset_proven"])
+            self.assertFalse(diagnostic["live_state_preservation_verified"])
+            self.assertEqual(diagnostic["raw_context_hex"], context.hex())
+        build: dict[str, object] = {
+            "mode": "archive",
+            "artifact_sha256": bytes(range(32)).hex(),
+            "package": {"app_id": 0x41584447, "file_bytes": 3512, "app_version": 0x30000},
+        }
+        verify_startup_helper(build, startup_diagnostic(context))
+        for field, value in (("mode", "uninstall"), ("artifact_sha256", "00" * 32)):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                verify_startup_helper({**build, field: value}, startup_diagnostic(context))
+        for offset in (0, 4, 8, 12, 16, 28, 88, 92):
+            bad = bytearray(context)
+            bad[offset] ^= 2
+            with self.subTest(offset=offset), self.assertRaises(ValueError):
+                startup_diagnostic(bytes(bad))
+        for offset, word in (
+            (24, 0),
+            (32, 127),
+            (32, 0x80000000),
+            (36, 0x2FFFF),
+            (36, 0x80000000),
+        ):
+            bad = bytearray(context)
+            struct.pack_into("<I", bad, offset, word)
+            with self.subTest(offset=offset, word=word), self.assertRaises(ValueError):
+                startup_diagnostic(bytes(bad))
+        for start, end in ((40, 56), (56, 88)):
+            bad = bytearray(context)
+            bad[start:end] = bytes(end - start)
+            with self.subTest(start=start), self.assertRaises(ValueError):
+                startup_diagnostic(bytes(bad))
+        last_sequence = bytearray(context)
+        struct.pack_into("<I", last_sequence, 24, 0xFFFFFFFF)
+        self.assertEqual(startup_diagnostic(bytes(last_sequence))["sequence"], 0xFFFFFFFF)
+        with self.assertRaises(ValueError):
+            self.capture([frame(6, 0, bytes(400)), *records[1:]], "archive").files()
+        with self.assertRaises(ValueError):
+            self.capture([records[0], records[1], records[1], *records[2:]], "archive").files()
+        with self.assertRaises(ValueError):
+            self.capture([frame(6, 0, bytes(400)), *records[1:]], "uninstall").files()
 
     def test_cleanup_retains_every_unselected_byte_and_cannot_remove_typed_files(self) -> None:
         files = (

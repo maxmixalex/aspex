@@ -20,6 +20,8 @@ def platform_compile_command(binary: Path) -> list[str]:
             "runtime/src/loader.c",
             "runtime/src/manager.c",
             "services/src/platform.c",
+            "services/src/maintenance.c",
+            "bootstrap/src/sha256.c",
             "services/tests/platform_test.c",
         ],
         (),

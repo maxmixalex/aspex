@@ -169,7 +169,7 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(reader_compile_command(output / "analysis-reader.so"))
     result.append(reader_target_compile_command(output / "analysis-reader-driver"))
     compiler = next(command[0] for command in result if "-mcpu=arm926ej-s" in command)
-    for mode in ("legacy", "uninstall"):
+    for mode in ("legacy", "uninstall", "archive"):
         result.append(helper_compile_command(output / ("analysis-helper-" + mode), mode, compiler))
     return result
 
@@ -302,6 +302,17 @@ def main() -> None:
                 str(output / "bootstrap"),
                 "--out",
                 str(output / "bootstrap/runtime-gate.json"),
+            ],
+            env,
+        )
+        run(
+            [
+                sys.executable,
+                "bootstrap/tests/check_startup_gate.py",
+                "--build-dir",
+                str(output / "bootstrap"),
+                "--out",
+                str(output / "bootstrap/startup-gate.json"),
             ],
             env,
         )

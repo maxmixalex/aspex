@@ -9,16 +9,15 @@
  * App allocations and services are children; no callback escapes to stock. */
 struct environment {
   struct ax_service_scope* shell;
+  const struct ax_boot_api* boot;
   uint32_t running;
-  struct axl_image maintenance;
+  uint32_t diagnostic_armed;
 };
-#define MAINTENANCE_CAPS                                                                           \
-  (AX_CAP_INTEGER | AX_CAP_TIME_KEY | AX_CAP_DIRECT_GRAPHICS | AX_CAP_MEMORY |                     \
-   AX_CAP_MANAGED_GRAPHICS | AX_CAP_REALLOC)
+#define MAINTENANCE_CAPS AX_PLATFORM_MAINTENANCE_CAPS
+_Static_assert(AX_DIAGNOSTIC_APP_ID == AX_BOOT_MAINTENANCE_APP_ID, "diagnostic identity");
 static ax_status migrate(void* context) {
   struct environment* environment = context;
-  if (!environment || !environment->shell || environment->running ||
-      environment->maintenance.allocation)
+  if (!environment || !environment->shell || environment->running || environment->diagnostic_armed)
     return AX_E_BUSY;
   return ax_stock_environment_prepare(environment->shell);
 }
@@ -42,7 +41,7 @@ static ax_status launch(void* context, const char* path, ax_i32* app_result) {
   struct environment* environment = context;
   if (!environment || !environment->shell || !path || !app_result)
     return AX_E_ARGUMENT;
-  if (environment->running || environment->maintenance.allocation)
+  if (environment->running || environment->diagnostic_armed)
     return AX_E_BUSY;
   environment->running = 1;
   *app_result = 0;
@@ -54,7 +53,8 @@ static ax_status launch(void* context, const char* path, ax_i32* app_result) {
   const struct ax_call call = {0, 0, 0};
   ax_status status =
       loader_status(ax_platform_load(environment->shell, path, &ax_services, &image));
-  if (!status && image.h.app_id == AX_MAINTENANCE_APP_ID)
+  if (!status &&
+      (image.h.app_id == AX_MAINTENANCE_APP_ID || image.h.app_id == AX_DIAGNOSTIC_APP_ID))
     status = AX_E_CAPABILITY;
   if (!status) {
     ax_services_begin(&child, image.h.app_id, &api);
@@ -84,19 +84,17 @@ static ax_status launch(void* context, const char* path, ax_i32* app_result) {
   environment->running = 0;
   return status;
 }
-static ax_status prepare_maintenance(void* context, const char* path) {
+static ax_status arm_diagnostic(void* context, const char* path) {
   struct environment* environment = context;
   if (!environment || !environment->shell || !path)
     return AX_E_ARGUMENT;
-  if (environment->running || environment->maintenance.allocation)
+  if (environment->running || environment->diagnostic_armed)
     return AX_E_BUSY;
-  struct axl_image* image = &environment->maintenance;
-  ax_status status = loader_status(ax_platform_load(environment->shell, path, &ax_services, image));
-  if (!status && (image->h.app_id != AX_MAINTENANCE_APP_ID || image->h.version < 0x30000u ||
-                  image->h.entry_kind != AXL_ENTRY_GUI || (image->h.caps & ~MAINTENANCE_CAPS)))
-    status = AX_E_CAPABILITY;
-  if (status)
-    axl_unload(&ax_stock_io, image);
+  environment->running = 1;
+  ax_status status = ax_platform_arm_diagnostic(environment->shell, path, environment->boot);
+  environment->running = 0;
+  if (!status)
+    environment->diagnostic_armed = 1;
   return status;
 }
 static ax_status maintenance_negotiate(ax_u32 major, ax_u32 minor, ax_u32 revision,
@@ -105,13 +103,14 @@ static ax_status maintenance_negotiate(ax_u32 major, ax_u32 minor, ax_u32 revisi
     return AX_E_CAPABILITY;
   return ax_services.negotiate(major, minor, revision, capabilities);
 }
-static ax_status maintenance_execute(struct axl_image* image) {
+static ax_status maintenance_execute(struct axl_image* image,
+                                     const struct ax_boot_cold_context* cold) {
   struct ax_service_scope scope;
   struct ax_api api;
   ax_services_begin(&scope, image->h.app_id, &api);
-  /* The original backing file may be removed here. No shared FAT mount,
-   * lazy application file service or Runtime update callback can outlive
-   * the completed Shell. The tool owns only its memory and display scope. */
+  /* Startup diagnostics do not create a Shell or mount FAT. The archive-only
+   * tool borrows original-file readers directly and owns only its memory and
+   * display scope; no ordinary application file or update service is exposed. */
   scope.paths = 0;
   api.capabilities &= MAINTENANCE_CAPS;
   api.negotiate = maintenance_negotiate;
@@ -125,12 +124,12 @@ static ax_status maintenance_execute(struct axl_image* image) {
   api.file_close = 0;
   api.file_seek = 0;
   api.file_size = 0;
-  const struct ax_call call = {0, 0, 0};
+  const struct ax_call call = {0, 0, cold};
   struct ax_result result = {AX_RESULT_U32, {.number = 0}};
   struct axl_trace trace = {0};
   ax_status status = loader_status(axl_invoke(image, &api, &call, &result, &trace));
-  /* Cancellation is permitted only before mutation. The maintenance tool
-   * deliberately never returns once it starts rewriting original files. */
+  /* This entry accepts archive-only tools. Cancellation and normal completion
+   * both return to the original startup path after all resources are closed. */
   if (trace.app_status == AX_E_CANCELLED)
     status = AX_OK;
   if (result.kind == AX_RESULT_OBJECT) {
@@ -143,38 +142,66 @@ static ax_status maintenance_execute(struct axl_image* image) {
     status = AX_E_IO;
   return status;
 }
+static uintptr_t startup_diagnostic(const struct ax_boot_api* boot,
+                                    const struct ax_boot_request* request) {
+  if (boot->abi_version < 0x10004u || boot->bytes < sizeof(*boot) ||
+      !(boot->capabilities & AX_BOOT_CAP_COLD_MAINTENANCE))
+    return (uintptr_t)AX_E_ABI;
+  const struct ax_boot_cold_context* cold = request->self;
+  if (request->kind != AX_BOOT_MAINTENANCE_ARCHIVE_ONLY ||
+      request->appid != AX_BOOT_MAINTENANCE_APP_ID || request->app || request->reserved || !cold ||
+      cold->magic != AX_BOOT_COLD_CONTEXT_MAGIC || cold->bytes != sizeof(*cold) ||
+      cold->format != 1 || cold->origin != AX_BOOT_ORIGIN_PRIMARY_RESTORE ||
+      cold->mode != AX_BOOT_MAINTENANCE_ARCHIVE_ONLY || !cold->sequence || cold->helper_bank > 1 ||
+      cold->helper_version < 0x30000u || cold->reserved ||
+      cold->intent_phase != AX_BOOT_MAINTENANCE_ENTERED)
+    return (uintptr_t)AX_E_ARGUMENT;
+  struct axl_image image = {0};
+  ax_status status = loader_status(ax_platform_load_diagnostic(cold, &ax_services, &image));
+  if (!status)
+    status = maintenance_execute(&image, cold);
+  int32_t unloaded = axl_unload(&ax_stock_io, &image);
+  if (!status && unloaded)
+    status = loader_status(unloaded);
+  return (uintptr_t)status;
+}
 uintptr_t ax_runtime_dispatch(const struct ax_boot_api* boot,
                               const struct ax_boot_request* request) {
   if (!boot || !request || boot->magic != AX_BOOT_MAGIC || (boot->abi_version >> 16) != 1 ||
-      boot->abi_version < 0x00010003u || boot->bytes < sizeof(*boot) ||
+      boot->abi_version < 0x00010003u ||
+      boot->bytes < offsetof(struct ax_boot_api, maintenance_arm) ||
       boot->firmware_revision != AX_REV19148 ||
       (boot->capabilities & (AX_BOOT_CAP_RUNTIME_UPDATE | AX_BOOT_CAP_ENVIRONMENT)) !=
           (AX_BOOT_CAP_RUNTIME_UPDATE | AX_BOOT_CAP_ENVIRONMENT) ||
       ax_services.negotiate(AX_ABI_MAJOR, AX_ABI_MINOR, AX_REV19148, 0) != AX_OK)
     return (uintptr_t)AX_E_ABI;
-  if (request->op != AX_BOOT_SHELL || request->argc || request->argv)
+  if (request->argc || request->argv)
+    return (uintptr_t)AX_E_ARGUMENT;
+  if (request->op == AX_BOOT_MAINTENANCE)
+    return startup_diagnostic(boot, request);
+  if (request->op != AX_BOOT_SHELL)
     return (uintptr_t)AX_E_ARGUMENT;
   struct ax_service_scope scope;
   struct ax_api api;
   ax_services_begin(&scope, AX_PLATFORM_APP_ID, &api);
   scope.runtime_seal = boot->runtime_seal;
-  struct environment environment = {.shell = &scope};
+  struct environment environment = {.shell = &scope, .boot = boot};
   const struct ax_shell_ops operations = {.size = sizeof(operations),
                                           .context = &environment,
                                           .launch = launch,
                                           .migrate = migrate,
-                                          .prepare_maintenance = prepare_maintenance};
+                                          .arm_diagnostic = arm_diagnostic};
   ax_status status = ax_shell_run(&api, &operations);
   ax_status cleaned = ax_services_end(&scope);
   environment.shell = 0;
   int32_t synced = ax_stock_storage_sync();
-  if ((status == AX_OK || status == AX_SHELL_MAINTENANCE) && (cleaned || synced))
+  if ((status == AX_OK || status == AX_SHELL_RESTART) && (cleaned || synced))
     status = AX_E_IO;
-  if (status == AX_SHELL_MAINTENANCE)
-    status = environment.maintenance.allocation ? maintenance_execute(&environment.maintenance)
-                                                : AX_E_ARGUMENT;
-  int32_t unloaded = axl_unload(&ax_stock_io, &environment.maintenance);
-  if (!status && unloaded)
-    status = loader_status(unloaded);
+  if (status == AX_SHELL_RESTART)
+    status = environment.diagnostic_armed ? AX_OK : AX_E_ARGUMENT;
+  else if (environment.diagnostic_armed) {
+    if (!boot->maintenance_cancel || boot->maintenance_cancel())
+      status = AX_E_IO;
+  }
   return (uintptr_t)status;
 }

@@ -364,7 +364,7 @@ static ax_status mock_migrate(void* context) {
   }
   return AX_OK;
 }
-static ax_status mock_prepare_maintenance(void* context, const char* path) {
+static ax_status mock_arm_diagnostic(void* context, const char* path) {
   (void)context;
   assert(!live_handles && live_allocations && live_bytes);
   fixture_copy(prepared, sizeof(prepared), path);
@@ -669,16 +669,16 @@ static void directory_failure_test(const char* directory) {
 static void maintenance_test(const char* directory) {
   setup(directory, "maintenance");
   file_data("/Apps/MAINTENANCE.AXF", "a", 1);
-  inspected_app_id = AX_MAINTENANCE_APP_ID;
+  inspected_app_id = AX_DIAGNOSTIC_APP_ID;
   struct ax_shell_ops maintenance = {.size = sizeof(maintenance),
                                      .launch = mock_launch,
                                      .migrate = mock_migrate,
-                                     .prepare_maintenance = mock_prepare_maintenance};
+                                     .arm_diagnostic = mock_arm_diagnostic};
   migration_failures = 1;
   /* Close the startup failure dialog, RUN, then confirm. Maintenance remains
    * accessible when ordinary app launches are blocked by failed migration. */
-  KEYS(AX_KEY_F6, AX_KEY_F1, AX_KEY_F1);
-  assert(ax_shell_run(&api, &maintenance) == AX_SHELL_MAINTENANCE);
+  KEYS(AX_KEY_F6, AX_KEY_F1, AX_KEY_F1, AX_KEY_F6);
+  assert(ax_shell_run(&api, &maintenance) == AX_SHELL_RESTART);
   END_KEYS;
   assert(migration_count == 1 && prepare_count == 1 && !launch_count);
   assert(!strcmp(prepared, "/Apps/MAINTENANCE.AXF"));
@@ -698,12 +698,12 @@ static void maintenance_test(const char* directory) {
   prepare_status = AX_OK;
 
   prepare_count = 0;
-  maintenance.prepare_maintenance = 0;
+  maintenance.arm_diagnostic = 0;
   KEYS(AX_KEY_F1, AX_KEY_F6, AX_KEY_ON_C);
   assert(ax_shell_run(&api, &maintenance) == AX_OK);
   END_KEYS;
   assert(!prepare_count && !launch_count && !live_allocations && !live_handles);
-  maintenance.prepare_maintenance = mock_prepare_maintenance;
+  maintenance.arm_diagnostic = mock_arm_diagnostic;
 
   inspect_status = AX_E_IO;
   KEYS(AX_KEY_F1, AX_KEY_F6, AX_KEY_ON_C);
@@ -721,10 +721,18 @@ static void maintenance_test(const char* directory) {
 
   /* Details / RUN must return directly through the same handoff. Mark and
    * copy first so scope exit also proves ownership of clipboard allocations. */
-  KEYS(AX_KEY_F2, AX_KEY_F3, AX_KEY_F6, AX_KEY_F6, AX_KEY_F2, AX_KEY_F1, AX_KEY_F1);
-  assert(ax_shell_run(&api, &maintenance) == AX_SHELL_MAINTENANCE);
+  KEYS(AX_KEY_F2, AX_KEY_F3, AX_KEY_F6, AX_KEY_F6, AX_KEY_F2, AX_KEY_F1, AX_KEY_F1, AX_KEY_F6);
+  assert(ax_shell_run(&api, &maintenance) == AX_SHELL_RESTART);
   END_KEYS;
   assert(prepare_count == 1 && !launch_count && !live_allocations && !live_handles && !live_bytes);
+  /* A historical AXUN binary has no archive-only guarantee. It must not be
+   * launched or handed to the old maintenance path, even after migration. */
+  prepare_count = 0;
+  inspected_app_id = AX_MAINTENANCE_APP_ID;
+  KEYS(AX_KEY_F1, AX_KEY_F6, AX_KEY_ON_C);
+  assert(ax_shell_run(&api, &maintenance) == AX_OK);
+  END_KEYS;
+  assert(!prepare_count && !launch_count && !live_allocations && !live_handles);
 }
 int main(int argc, char** argv) {
   assert(argc == 2);

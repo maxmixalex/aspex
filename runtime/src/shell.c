@@ -1267,20 +1267,26 @@ static void run_application(struct shell* s, const char* path) {
     message(s, "APPLICATION CHECK FAILED", path, AX_E_TYPE);
     return;
   }
-  if (info.app_id == AX_MAINTENANCE_APP_ID) {
-    if (!s->ops || !s->ops->prepare_maintenance) {
-      message(s, "PLATFORM MAINTENANCE", "MAINTENANCE LOADER UNAVAILABLE", AX_E_UNAVAILABLE);
+  if (info.app_id == AX_DIAGNOSTIC_APP_ID) {
+    if (!s->ops || !s->ops->arm_diagnostic) {
+      message(s, "STARTUP DIAGNOSTICS", "BOOTSTRAP UPDATE REQUIRED", AX_E_UNAVAILABLE);
       return;
     }
-    if (!confirm(s, "ENTER PLATFORM MAINTENANCE?", "THE FILE MANAGER WILL CLOSE",
-                 "EXTERNAL BACKUP REQUIRED TO APPLY"))
+    if (!confirm(s, "STAGE STARTUP DIAGNOSTICS?", "THE FILE MANAGER WILL CLOSE",
+                 "ARCHIVE ONLY; NO CONVERSION"))
       return;
-    busy(s, "LOADING MAINTENANCE TOOL", path);
-    checked = s->ops->prepare_maintenance(s->ops->context, path);
+    busy(s, "STAGING DIAGNOSTICS", path);
+    checked = s->ops->arm_diagnostic(s->ops->context, path);
     if (checked)
-      message(s, "MAINTENANCE COULD NOT START", path, checked);
-    else
-      s->maintenance = 1;
+      message(s, "DIAGNOSTICS NOT READY", path, checked);
+    else {
+      message(s, "STAGED FOR NEXT START", "RETURN TO HP; NORMAL OFF, THEN ON", AX_OK);
+      s->maintenance = AX_SHELL_RESTART;
+    }
+    return;
+  }
+  if (info.app_id == AX_MAINTENANCE_APP_ID) {
+    message(s, "LEGACY TOOL CANNOT RUN", "USE THE CURRENT DIAGNOSTICS KIT", AX_E_CAPABILITY);
     return;
   }
 
@@ -1739,7 +1745,7 @@ ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops)
     }
   }
   if (s->maintenance)
-    status = AX_SHELL_MAINTENANCE;
+    status = s->maintenance;
   free_names(s, &s->marks);
   free_names(s, &s->clipboard);
   release(s, s->path);

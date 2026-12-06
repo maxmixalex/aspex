@@ -1,0 +1,480 @@
+#!/usr/bin/env python3
+"""Run the production startup/intent code and exact Thumb veneer on ARM926.
+
+Original file, surface and final Runtime-call services are bounded fixtures.
+This does not certify an independent cold boot, stock SAVE or physical media.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import struct
+import sys
+import unittest
+import zlib
+from pathlib import Path
+from typing import ClassVar
+
+from unicorn.arm_const import (
+    UC_ARM_REG_CPSR,
+    UC_ARM_REG_LR,
+    UC_ARM_REG_PC,
+    UC_ARM_REG_R0,
+    UC_ARM_REG_SP,
+)
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from bootstrap.tests.check_runtime_gate import HEAP, RETURN, SCRATCH, STACK, SUPPORTED, Stock, words
+from catalog.tests.check_alias_sync import REGS, SAVED, ArmMachine
+from catalog.tools.build_hooks import catalog_build_hooks
+
+SOURCE = RETURN + 32
+QUEUE = HEAP + 0x300000
+MANAGER = QUEUE + 256
+SURFACE = MANAGER + 4096
+APP_ID = 0x41584447
+VERSION = 0x30000
+
+
+def helper(*, app_id: int = APP_ID, tail: int = 1024) -> bytes:
+    """Identity fixture; real AXF execution validation is the Runtime's gate."""
+    data = bytearray(128 + tail)
+    data[:8] = b"AXF5APP\0"
+    for offset, value in {
+        8: 0x800002,
+        12: 0x50926,
+        16: 0x10007,
+        20: 0x36435841,
+        24: 0x10007,
+        28: app_id,
+        32: VERSION,
+        40: tail,
+        124: 1,
+    }.items():
+        struct.pack_into("<I", data, offset, value)
+    data[128:] = bytes(index & 255 for index in range(tail))
+    return bytes(data)
+
+
+def record(*, sequence: int = 1, phase: int = 1, bank: int = 0, blob: bytes | None = None) -> bytes:
+    image = helper() if blob is None else blob
+    prefix = words(
+        0x31494D41, 1, 160, sequence, phase, 1, 19148, len(image), VERSION, bank, SUPPORTED, 0
+    )
+    prefix += bytes(range(1, 17)) + hashlib.sha256(image).digest() + bytes(32 + 28)
+    assert len(prefix) == 156
+    return prefix + words(zlib.crc32(prefix))
+
+
+class StartupStock(Stock):
+    def __init__(self, image: bytes, symbols: dict[str, int]) -> None:
+        super().__init__(image, symbols)
+        self.uc.mem_map(0x13A000, 0x2000)
+        self.uc.mem_map(0x1A7000, 0x1000)
+        self.uc.mem_write(0x91A4, words(MANAGER, SURFACE, QUEUE, SURFACE + 256))
+        self.source = helper()
+        self.source_limit: int | None = None
+        self.source_requests: list[tuple[int, int]] = []
+        self.messages: list[tuple[str, int]] = []
+        self.queue_calls: list[tuple[int, int]] = []
+        self.contexts: list[bytes] = []
+        self.helper_result = 0
+        self.continued = False
+        self.stop_in_runtime = False
+        self.cancel_in_source = False
+        self.gate_stack_alignments: list[int] = []
+        self.persistent_sync_failure = False
+        self.corrupt_on_sync: tuple[int, str, int] | None = None
+        self.boundaries = {
+            symbols[name]
+            for name in (
+                "ax_catalog_message",
+                "ax_boot_call",
+                "ax_boot_read_u31",
+                "ax_stock_allocate",
+                "ax_stock_release",
+                "ax_stock_storage_sync",
+                "ax_stock_publish_code",
+            )
+        }
+
+    def hook(self, uc: ArmMachine, address: int, size: int, user: object) -> None:
+        if 0x13B20E <= address < 0x13B218:
+            return
+        if address == self.symbols["ax_boot_startup_gate"]:
+            self.gate_stack_alignments.append(uc.reg_read(UC_ARM_REG_SP) & 7)
+            return
+        if 0x600000 <= address < 0x700000 and address not in self.boundaries:
+            return
+        a, b, c, d = [uc.reg_read(reg) for reg in REGS]
+        if address == SOURCE:
+            assert a == 0x12345678 and d <= 512
+            self.source_requests.append((b, d))
+            count = d if self.source_limit is None else min(d, self.source_limit)
+            data = self.source[b : b + count]
+            uc.mem_write(c, data)
+            result = len(data)
+            if self.cancel_in_source and b:
+                # A later durable cancellation cannot be overwritten by an
+                # older synchronous source transaction's final publication.
+                self.files["AXMI1.dat"] = bytearray(record(sequence=50, phase=2))
+        elif address == self.symbols["ax_catalog_message"]:
+            message = bytearray()
+            for index in range(128):
+                unit = bytes(uc.mem_read(a + index, 1))
+                if unit == b"\0":
+                    break
+                message.extend(unit)
+            self.messages.append((message.decode("ascii"), b))
+            result = 0
+        elif address == self.symbols["ax_stock_storage_sync"]:
+            self.syncs += 1
+            if self.corrupt_on_sync is not None and self.syncs == self.corrupt_on_sync[0]:
+                _, name, offset = self.corrupt_on_sync
+                self.files[name][offset] ^= 1
+            result = -1 if self.persistent_sync_failure or self.syncs == self.fail_sync_on else 0
+        elif address == 0x1A79AE:
+            assert not self.handles and not self.live
+            self.queue_calls.append((a, b))
+            result = 1
+        elif address == 0x13B218:
+            self.continued = True
+            uc.emu_stop()
+            return
+        elif address == self.symbols["ax_boot_call"] and self.word(c) == 7:
+            api = struct.unpack("<10I", uc.mem_read(b, 40))
+            assert api[:4] == (0x31544241, 0x10004, 40, 19148)
+            assert api[5] == 28 and api[7] == 0
+            request = struct.unpack("<8I", uc.mem_read(c, 32))
+            assert request[:6] == (7, 1, 0, APP_ID, 0, 0) and request[7] == 0
+            context = bytes(uc.mem_read(request[6], 96))
+            values = struct.unpack("<24I", context)
+            assert values[:5] == (0x314D4341, 96, 1, 1, 1)
+            assert values[22:] == (3, 0)
+            assert not self.handles, "all intent/helper files must close before invocation"
+            newest = self.newest()
+            assert newest[3] == values[6] and newest[4] == 3
+            self.contexts.append(context)
+            if self.stop_in_runtime:
+                self.stopped = True
+                uc.emu_stop()
+                return
+            result = self.helper_result
+        else:
+            super().hook(uc, address, size, user)
+            return
+        uc.reg_write(UC_ARM_REG_R0, result & 0xFFFFFFFF)
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    def arm(self, blob: bytes | None = None) -> int:
+        self.source = helper() if blob is None else blob
+        source = words(len(self.source), VERSION) + bytes(range(1, 17))
+        source += hashlib.sha256(self.source).digest() + words(0x12345678, SOURCE | 1)
+        self.uc.mem_write(SCRATCH + 256, source)
+        return self.invoke("ax_boot_maintenance_arm", SCRATCH + 256)
+
+    def newest(self) -> tuple[int, ...]:
+        records = []
+        for name in ("AXMI0.dat", "AXMI1.dat"):
+            item = self.files.get(name, bytearray())
+            if (
+                len(item) == 160
+                and zlib.crc32(item[:156]) == struct.unpack_from("<I", item, 156)[0]
+            ):
+                records.append(struct.unpack("<40I", item))
+        return max(records, key=lambda row: row[3])
+
+    def enter(self, reason: int = 1) -> None:
+        self.invoke("ax_boot_startup_gate", QUEUE, 0x109F19, reason, MANAGER)
+
+
+class StartupGate(unittest.TestCase):
+    image: ClassVar[bytes]
+    symbols: ClassVar[dict[str, int]]
+
+    def setUp(self) -> None:
+        self.stock = StartupStock(self.image, self.symbols)
+
+    def test_no_intent_is_read_only_and_dispatches_stock_once(self) -> None:
+        self.stock.enter()
+        self.assertEqual(self.stock.queue_calls, [(QUEUE, 0x109F19)])
+        self.assertFalse(self.stock.writes or self.stock.contexts or self.stock.messages)
+
+    def test_sha256_streaming_padding_and_length_boundaries(self) -> None:
+        stock = self.stock
+        for length in (0, 3, 55, 56, 63, 64, 65, 127, 128, 1024):
+            with self.subTest(length=length):
+                data = bytes(index & 255 for index in range(length))
+                state, source, output = SCRATCH + 512, SCRATCH + 1024, SCRATCH + 256
+                stock.invoke("ax_sha256_begin", state)
+                for at in range(0, length, 13):
+                    chunk = data[at : at + 13]
+                    stock.uc.mem_write(source, chunk)
+                    stock.invoke("ax_sha256_update", state, source, len(chunk))
+                stock.invoke("ax_sha256_end", state, output)
+                self.assertEqual(
+                    bytes(stock.uc.mem_read(output, 32)), hashlib.sha256(data).digest()
+                )
+
+    def test_arm_is_bounded_preserves_prior_bank_and_does_not_launch(self) -> None:
+        stock = self.stock
+        self.assertEqual(stock.arm(), 0)
+        self.assertEqual(stock.newest()[3:5], (2, 1))
+        first = bytes(stock.files["AXMH0.axf"])
+        self.assertFalse(stock.contexts or stock.queue_calls)
+        self.assertTrue(all(count <= 512 for _, count in stock.source_requests))
+        self.assertEqual(stock.arm(helper(tail=2048)), 0)
+        self.assertEqual(stock.newest()[3:5], (4, 1))
+        self.assertEqual(stock.newest()[9], 1)
+        self.assertEqual(stock.files["AXMH0.axf"], first)
+
+    def test_foreign_or_legacy_helper_does_not_publish(self) -> None:
+        self.assertEqual(self.stock.arm(helper(app_id=0x4158554E)), -2)
+        self.assertFalse(self.stock.writes)
+        self.stock.files["AXMH0.axf"] = bytearray(b"unrelated original file")
+        before = self.stock.snapshot()
+        self.assertEqual(self.stock.arm(), -11)
+        self.assertEqual(self.stock.snapshot(), before)
+
+    def test_partial_helper_copy_never_arms_and_preparing_can_retry(self) -> None:
+        stock = self.stock
+        stock.write_limits["AXMH0.axf"] = 17
+        self.assertEqual(stock.arm(), -5)
+        self.assertEqual(stock.newest()[4], 6)
+        stock.enter()
+        self.assertFalse(stock.contexts)
+        stock.write_limits.clear()
+        self.assertEqual(stock.arm(), 0)
+        self.assertEqual(stock.newest()[4], 1)
+
+    def test_helper_and_journal_close_sync_readback_failures_refuse_launch(self) -> None:
+        for fault in ("source", "helper_close", "record_short", "record_close", "sync", "hash"):
+            with self.subTest(fault=fault):
+                stock = StartupStock(self.image, self.symbols)
+                if fault == "source":
+                    stock.source_limit = 1
+                elif fault == "helper_close":
+                    stock.close_failures.add("AXMH0.axf")
+                elif fault == "record_short":
+                    stock.write_limits["AXMI0.dat"] = 17
+                elif fault == "record_close":
+                    stock.close_failures.add("AXMI0.dat")
+                elif fault == "sync":
+                    stock.fail_sync_on = 2
+                else:
+                    stock.read_limits_after_write[("AXMH0.axf", 512)] = 1
+                self.assertNotEqual(stock.arm(), 0)
+                stock.close_failures.clear()
+                stock.enter()
+                self.assertFalse(stock.contexts)
+
+    def test_newer_cancel_from_source_cannot_be_rearmed_by_stale_copy(self) -> None:
+        self.stock.cancel_in_source = True
+        self.assertEqual(self.stock.arm(), -11)
+        self.assertEqual(self.stock.newest()[3:5], (50, 2))
+
+    def test_valid_intent_consumes_before_runtime_and_runs_once(self) -> None:
+        stock = self.stock
+        stock.install(SUPPORTED, bank=0, slot=0, sequence=1)
+        self.assertEqual(stock.arm(), 0)
+        stock.enter(reason=4)
+        self.assertEqual(len(stock.contexts), 1)
+        context = struct.unpack("<24I", stock.contexts[0])
+        self.assertEqual(context[5:10], (4, 3, 0, len(helper()), VERSION))
+        self.assertEqual(stock.contexts[0][56:88], hashlib.sha256(helper()).digest())
+        self.assertEqual(stock.newest()[4], 4)
+        stock.enter()
+        self.assertEqual(len(stock.contexts), 1)
+        self.assertEqual(len(stock.queue_calls), 2)
+
+    def test_missing_corrupt_helper_and_damaged_intent_never_execute(self) -> None:
+        for fault in ("missing", "hash", "record", "same_sequence", "foreign_mode"):
+            with self.subTest(fault=fault):
+                stock = StartupStock(self.image, self.symbols)
+                stock.install(SUPPORTED, bank=0, slot=0, sequence=1)
+                self.assertEqual(stock.arm(), 0)
+                if fault == "missing":
+                    del stock.files["AXMH0.axf"]
+                elif fault == "hash":
+                    stock.files["AXMH0.axf"][-1] ^= 1
+                elif fault == "record":
+                    stock.files["AXMI0.dat"][-1] ^= 1
+                elif fault == "same_sequence":
+                    stock.files["AXMI0.dat"] = bytearray(record(sequence=2, phase=2))
+                else:
+                    item = stock.files["AXMI1.dat"]
+                    struct.pack_into("<I", item, 20, 2)
+                    struct.pack_into("<I", item, 156, zlib.crc32(item[:156]))
+                stock.enter()
+                self.assertFalse(stock.contexts)
+                self.assertTrue(stock.messages)
+                self.assertEqual(len(stock.queue_calls), 1)
+
+    def test_entered_after_interruption_does_not_retry_automatically(self) -> None:
+        self.stock.files["AXMI0.dat"] = bytearray(record(phase=3))
+        self.stock.files["AXMH0.axf"] = bytearray(helper())
+        self.stock.enter()
+        self.assertFalse(self.stock.contexts or self.stock.writes)
+        self.assertTrue(self.stock.messages)
+
+    def test_cancel_and_runtime_failure_are_distinct_from_bootstrap_version_error(self) -> None:
+        for version, result, phase in ((SUPPORTED, -8, 2), (SUPPORTED, -99, 5), (0x20205, 0, 5)):
+            with self.subTest(version=version, result=result):
+                stock = StartupStock(self.image, self.symbols)
+                stock.install(version, bank=0, slot=0, sequence=1)
+                stock.helper_result = result
+                self.assertEqual(stock.arm(), 0)
+                stock.enter()
+                self.assertEqual(stock.newest()[4], phase)
+        self.assertEqual(self.stock.arm(), 0)
+        self.assertEqual(self.stock.invoke("ax_boot_maintenance_cancel"), 0)
+        self.stock.enter()
+        self.assertFalse(self.stock.contexts)
+
+    def test_ordinary_dispatch_cannot_obtain_startup_capability(self) -> None:
+        stock = self.stock
+        stock.uc.mem_write(SCRATCH + 32, words(7, 1, 0, APP_ID, 0, 0, 0, 0))
+        self.assertEqual(stock.invoke("ax_boot_dispatch", SCRATCH + 32), -1)
+        self.assertFalse(stock.allocations or stock.contexts or stock.writes)
+
+    def test_sequence_exhaustion_and_invalid_nonce_do_not_change_files(self) -> None:
+        stock = self.stock
+        stock.files["AXMI0.dat"] = bytearray(record(sequence=0xFFFFFFFF))
+        stock.files["AXMH0.axf"] = bytearray(helper())
+        before = stock.snapshot()
+        self.assertEqual(stock.arm(), -11)
+        self.assertEqual(stock.invoke("ax_boot_maintenance_cancel"), -11)
+        stock.enter()
+        self.assertFalse(stock.contexts or stock.writes)
+        self.assertEqual(stock.snapshot(), before)
+        stock.uc.mem_write(SCRATCH + 256 + 8, bytes(16))
+        self.assertEqual(stock.invoke("ax_boot_maintenance_arm", SCRATCH + 256), -1)
+        self.assertEqual(stock.snapshot(), before)
+
+    def test_readable_cache_with_failed_barrier_never_grants_copy_cancel_or_execution(self) -> None:
+        for phase in (1, 2, 3, 6):
+            with self.subTest(cached_phase=phase):
+                stock = StartupStock(self.image, self.symbols)
+                stock.files["AXMI0.dat"] = bytearray(record(phase=phase))
+                stock.files["AXMH0.axf"] = bytearray(helper())
+                stock.persistent_sync_failure = True
+                before = stock.snapshot()
+                self.assertEqual(stock.arm(), -5)
+                self.assertEqual(stock.invoke("ax_boot_maintenance_cancel"), -5)
+                stock.enter()
+                self.assertFalse(stock.contexts or stock.writes)
+                self.assertEqual(stock.snapshot(), before)
+
+    def test_reopened_read_after_barrier_checks_records_and_helper_bytes(self) -> None:
+        for at, name, offset in ((1, "AXMI0.dat", 156), (2, "AXMH0.axf", 200)):
+            with self.subTest(name=name):
+                stock = StartupStock(self.image, self.symbols)
+                stock.corrupt_on_sync = (at, name, offset)
+                self.assertNotEqual(stock.arm(), 0)
+                self.assertFalse(stock.contexts)
+                if name == "AXMI0.dat":
+                    self.assertNotIn("AXMH0.axf", stock.writes)
+
+    def test_failed_final_arm_sync_cannot_be_accepted_from_cache_on_retry(self) -> None:
+        stock = self.stock
+        stock.fail_sync_on = 4
+        self.assertEqual(stock.arm(), -5)
+        self.assertEqual(stock.newest()[4], 1)  # Readable, but the write barrier failed.
+        before = stock.snapshot()
+        stock.persistent_sync_failure = True
+        self.assertEqual(stock.arm(), -5)
+        self.assertEqual(stock.invoke("ax_boot_maintenance_cancel"), -5)
+        stock.enter()
+        self.assertFalse(stock.contexts)
+        self.assertEqual(stock.snapshot(), before)
+
+    def test_foreign_startup_frame_cannot_trigger_maintenance(self) -> None:
+        stock = self.stock
+        self.assertEqual(stock.arm(), 0)
+        before = stock.snapshot()
+        stock.invoke("ax_boot_startup_gate", QUEUE, 0x109F19, 1, MANAGER + 4)
+        self.assertFalse(stock.contexts or stock.messages)
+        self.assertEqual(stock.snapshot(), before)
+        self.assertEqual(stock.queue_calls, [(QUEUE, 0x109F19)])
+
+    def test_fixed_bank_reader_checks_bounds_and_closes_every_handle(self) -> None:
+        stock = self.stock
+        stock.install(SUPPORTED, bank=0, slot=0, sequence=1)
+        self.assertEqual(stock.arm(), 0)
+        stock.enter()
+        stock.uc.mem_write(SCRATCH + 512, stock.contexts[0])
+        self.assertEqual(
+            stock.invoke("ax_boot_maintenance_read", SCRATCH + 512, 100, SCRATCH, 12), 12
+        )
+        self.assertEqual(bytes(stock.uc.mem_read(SCRATCH, 12)), helper()[100:112])
+        self.assertEqual(
+            stock.invoke("ax_boot_maintenance_read", SCRATCH + 512, len(helper()), SCRATCH, 1), -1
+        )
+
+    def test_exact_thumb_veneer_preserves_stack_saved_registers_and_scheduler_continuation(
+        self,
+    ) -> None:
+        patch = next(
+            row for row in catalog_build_hooks(self.symbols) if row["virtual_address"] == 0x13B20E
+        )
+        for stack in (STACK, STACK - 4):
+            with self.subTest(incoming_alignment=stack & 7):
+                stock = StartupStock(self.image, self.symbols)
+                stock.uc.mem_write(0x13B20E, bytes.fromhex(str(patch["after_hex"])))
+                stock.uc.reg_write(UC_ARM_REG_CPSR, 0x13)
+                expected = [0x12340000 + index for index in range(len(SAVED))]
+                expected[1] = MANAGER  # Saved starts at r4; original startup holds manager in r5.
+                for register, value in zip(SAVED, expected, strict=True):
+                    stock.uc.reg_write(register, value)
+                stock.uc.reg_write(REGS[1], 0x109F19)
+                stock.uc.reg_write(UC_ARM_REG_SP, stack)
+                stock.uc.reg_write(UC_ARM_REG_LR, RETURN)
+                stock.uc.mem_write(stack + 12, words(1))
+                stock.uc.emu_start(0x13B20F, 0, count=1000000)
+                self.assertTrue(stock.continued)
+                self.assertEqual(stock.uc.reg_read(UC_ARM_REG_SP), stack)
+                self.assertEqual([stock.uc.reg_read(register) for register in SAVED], expected)
+                self.assertEqual(stock.uc.reg_read(REGS[2]), 0x91B0)
+                self.assertEqual(stock.queue_calls, [(QUEUE, 0x109F19)])
+                self.assertEqual(stock.gate_stack_alignments, [0])
+                self.assertFalse(stock.handles or stock.live)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build-dir", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    image = (args.build_dir / "addon.bin").read_bytes()
+    symbols = {}
+    for line in (args.build_dir / "symbols.txt").read_text().splitlines():
+        fields = line.split()
+        if len(fields) == 3:
+            symbols[fields[2]] = int(fields[0], 16)
+    StartupGate.image, StartupGate.symbols = image, symbols
+    result = unittest.TextTestRunner(verbosity=2).run(
+        unittest.defaultTestLoader.loadTestsFromTestCase(StartupGate)
+    )
+    report = {
+        "schema": "aspex.bootstrap.startup-gate.v1",
+        "binary_sha256": hashlib.sha256(image).hexdigest(),
+        "tests": result.testsRun,
+        "failures": len(result.failures),
+        "errors": len(result.errors),
+        "success": result.wasSuccessful(),
+        "original_os_acceptance": False,
+        "device_acceptance": False,
+        "save_durability_verified": False,
+        "hardware_cold_boot_verified": False,
+    }
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(report, indent=2) + "\n")
+    if not result.wasSuccessful():
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

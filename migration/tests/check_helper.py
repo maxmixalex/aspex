@@ -33,6 +33,8 @@ from tools.arm_image import read_arm_image
 from tools.json_data import int_value
 
 CODE, OUTPUT, STACK, RETURN = 0x1000000, 0x2000000, 0x300FFF0, 0x4000000
+API, CALL, RESULT, CONTEXT = OUTPUT + 0x8000, OUTPUT + 0x8100, OUTPUT + 0x8200, OUTPUT + 0x8300
+SURFACE, LINE, REDRAW, KEY = 0x500100, 0x500104, 0x500108, 0x50010C
 
 
 def words(*values: int) -> bytes:
@@ -64,6 +66,7 @@ class OriginalFiles:
         self.write_fail_at: int | None = None
         self.unlink_status = 0
         self.reopen_error = 0xF030500C
+        self.keys: list[int] = []
         self.stopped = False
         self.uc.hook_add(UC_HOOK_CODE, self.hook)
         table = []
@@ -105,7 +108,16 @@ class OriginalFiles:
             return
         a, b, c, _ = [self.uc.reg_read(register) for register in REGS]
         result = 0
-        if address == 0x3B0D58:
+        if address == SURFACE:
+            result = OUTPUT + 0x9000
+        elif address in (LINE, REDRAW):
+            pass
+        elif address == KEY:
+            if not self.keys:
+                raise AssertionError("The helper did not return after the supplied ordinary keys")
+            result = self.keys.pop(0)
+            self.events.append(("key", result))
+        elif address == 0x3B0D58:
             self.directory_index = 0
             self.directory_entry(a)
             result = 90
@@ -197,6 +209,16 @@ class OriginalFiles:
     def quiet_export(self) -> int:
         self.uc.mem_write(self.symbols["quiet"], words(1))
         return self.invoke("export_files")
+
+    def api(self, minor: int, context: bytes | None = None) -> None:
+        api = bytearray(132)
+        api[:20] = words(0x31505841, 1 | minor << 16, len(api), 19148, 1058)
+        for offset, address in ((36, KEY), (60, LINE), (96, SURFACE), (100, REDRAW)):
+            struct.pack_into("<I", api, offset, address)
+        self.uc.mem_write(API, bytes(api))
+        self.uc.mem_write(CALL, words(0, 0, CONTEXT if context is not None else 0))
+        if context is not None:
+            self.uc.mem_write(CONTEXT, context)
 
 
 class HelperContract(unittest.TestCase):
@@ -368,28 +390,112 @@ class HelperContract(unittest.TestCase):
                 self.assertFalse(any(event == "unlink" for event, _ in machine.events))
                 self.assertFalse(machine.handles)
 
+    def test_aspex3_entry_never_accepts_mutation_keys(self) -> None:
+        for minor in (7, 8):
+            machine = self.platform_fixture()
+            before = dict(machine.files)
+            machine.api(minor)
+            machine.keys = [1, 0, 2, 47, 42, 0, 5]  # Export, apply/select/digits, then return.
+            self.assertEqual(machine.invoke("axf_app_entry", API, CALL, RESULT), -8)
+            self.assertEqual(machine.files, before)
+            self.assertFalse(
+                any(event in ("truncate", "write", "unlink") for event, _ in machine.events)
+            )
+            self.assertFalse(machine.handles)
+            self.assertEqual(struct.unpack_from("<I", machine.frames[0], 24)[0], 2)
+        machine = self.fixture()
+        machine.api(6)
+        self.assertEqual(machine.invoke("ax_uninstall_archive_only", API), 0)
+
+
+class ArchiveContract(unittest.TestCase):
+    payload: ClassVar[bytes]
+    symbols: ClassVar[dict[str, int]]
+
+    def fixture(self) -> OriginalFiles:
+        return OriginalFiles(self.payload, self.symbols)
+
+    def test_archive_artifact_excludes_original_mutation_paths(self) -> None:
+        for symbol in ("migrate_files", "ax_uninstall_purge_files", "replace_entry", "purge"):
+            self.assertNotIn(symbol, self.symbols)
+        for original in (0x3B0829, 0x28F77, 0x1658CD):
+            self.assertNotIn(words(original), self.payload)
+
+    def test_archive_entry_exports_then_ignores_apply_on_every_supported_api(self) -> None:
+        for minor in (4, 6, 7):
+            machine = self.fixture()
+            machine.files = {"calc.settings": settings(), "Aspex.hpapp": platform_app()}
+            before = dict(machine.files)
+            machine.api(minor)
+            machine.keys = [1, 0, 2, 47, 0, 5]
+            self.assertEqual(machine.invoke("axf_app_entry", API, CALL, RESULT), -8)
+            self.assertEqual(machine.files, before)
+            self.assertFalse(
+                any(event in ("truncate", "write", "unlink") for event, _ in machine.events)
+            )
+            self.assertFalse(machine.handles)
+            self.assertEqual(struct.unpack_from("<I", machine.frames[0], 24)[0], 2)
+
+    def test_startup_context_is_copied_only_as_read_only_provenance(self) -> None:
+        diagnostic = words(0x314D4341, 96, 1, 1, 1, 7, 2, 1, 4000, 0x30000)
+        diagnostic += bytes(range(16)) + bytes(range(32)) + words(3, 0)
+        machine = self.fixture()
+        machine.files = {"USER.BIN": b"preserved"}
+        machine.api(7, diagnostic)
+        machine.keys = [1, 0, 5]
+        self.assertEqual(machine.invoke("axf_app_entry", API, CALL, RESULT), -8)
+        frames = [frame for frame in machine.frames if struct.unpack_from("<I", frame, 4)[0] == 7]
+        self.assertEqual(len(frames), 1)
+        self.assertEqual(frames[0][560:], diagnostic)
+        self.assertEqual(bytes(machine.uc.mem_read(CONTEXT, 96)), diagnostic)
+        self.assertEqual(machine.files, {"USER.BIN": b"preserved"})
+        for offset in (0, 4, 8, 12, 16, 88, 92):
+            malformed = bytearray(diagnostic)
+            malformed[offset] ^= 1
+            machine = self.fixture()
+            machine.api(7, bytes(malformed))
+            self.assertEqual(machine.invoke("axf_app_entry", API, CALL, RESULT), -1)
+            self.assertFalse(machine.events)
+        for start, end, value in (
+            (24, 28, words(0)),
+            (28, 32, words(2)),
+            (32, 36, words(127)),
+            (32, 36, words(0x80000000)),
+            (36, 40, words(0x2FFFF)),
+            (36, 40, words(0x80000000)),
+            (40, 56, bytes(16)),
+            (56, 88, bytes(32)),
+        ):
+            malformed = bytearray(diagnostic)
+            malformed[start:end] = value
+            machine = self.fixture()
+            machine.api(7, bytes(malformed))
+            self.assertEqual(machine.invoke("axf_app_entry", API, CALL, RESULT), -1)
+            self.assertFalse(machine.events)
+
 
 def check(output: Path, compiler: str) -> None:
     output.mkdir(parents=True, exist_ok=True)
-    elf = output / "helper.elf"
-    subprocess.run(compile_command(elf, "uninstall", compiler), cwd=ROOT, check=True)
-    arm = read_arm_image(elf)
-    payload = bytearray(arm["payload"])
-    for relocation in arm["relocations"]:
-        value = struct.unpack_from("<I", payload, relocation)[0]
-        struct.pack_into("<I", payload, relocation, value + CODE)
-    listing = subprocess.check_output(
-        [compiler.removesuffix("gcc") + "nm", "-n", str(elf)], text=True
-    )
-    HelperContract.symbols = {
-        fields[2]: int(fields[0], 16) + CODE
-        for line in listing.splitlines()
-        if len(fields := line.split()) == 3
-    }
-    HelperContract.payload = bytes(payload)
-    result = unittest.TextTestRunner(verbosity=2).run(
-        unittest.defaultTestLoader.loadTestsFromTestCase(HelperContract)
-    )
+    suite = unittest.TestSuite()
+    for mode, contract in (("uninstall", HelperContract), ("archive", ArchiveContract)):
+        elf = output / (mode + "-helper.elf")
+        subprocess.run(compile_command(elf, mode, compiler), cwd=ROOT, check=True)
+        arm = read_arm_image(elf)
+        payload = bytearray(arm["payload"])
+        for relocation in arm["relocations"]:
+            value = struct.unpack_from("<I", payload, relocation)[0]
+            struct.pack_into("<I", payload, relocation, value + CODE)
+        listing = subprocess.check_output(
+            [compiler.removesuffix("gcc") + "nm", "-n", str(elf)], text=True
+        )
+        contract.symbols = {
+            fields[2]: int(fields[0], 16) + CODE
+            for line in listing.splitlines()
+            if len(fields := line.split()) == 3
+        }
+        contract.payload = bytes(payload)
+        suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(contract))
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
     if not result.wasSuccessful():
         raise RuntimeError("Standalone migration helper ARM boundaries failed")
 

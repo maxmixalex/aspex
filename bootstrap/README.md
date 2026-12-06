@@ -1,6 +1,6 @@
 # Permanent bootstrap contract
 
-The bootstrap contains the original command-name compatibility layer, persistent native App class and external Runtime loader. It is compiled separately by [bootstrap/build.py](build.py); Runtime and application object files are absent from that link. The firmware builder places its read-only sections in the original paged system image. All mutable state uses the caller's stack, original owned heap or the five named Runtime storage files.
+The bootstrap contains the original command-name compatibility layer, the single stock Aspex entry, the independent Runtime loader and the startup diagnostic gate. It is compiled separately by [bootstrap/build.py](build.py); executable Runtime and application object files are absent from that link. The exact Runtime can also be embedded as an immutable recovery container. The firmware builder places these read-only sections in the original paged system image. All mutable state uses the caller's stack, original owned heap or named Aspex storage files.
 
 ## AXRT v1 container
 
@@ -12,7 +12,7 @@ The 64-byte header is sixteen little-endian `uint32_t` values. The implementatio
 | 4 | `format` | 1 |
 | 8 | `header_bytes` | 64 |
 | 12 | `firmware_revision` | 19148 for this profile |
-| 16 | `module_version` | At least `0x00020200` (Runtime 2.2.0) for Bootstrap ABI 1.2 |
+| 16 | `module_version` | At least `0x00030000` (Runtime 3.0) |
 | 20 | `image_bytes` | Word-aligned file-backed image length |
 | 24 | `bss_bytes` | Word-aligned zero-initialized extent |
 | 28 | `entry_offset` | Image-relative entry, including ARM/Thumb state bit |
@@ -26,12 +26,11 @@ Image bytes follow the header; relocation offsets follow the image. Every reloca
 
 There is no policy limit of 64 KiB. Header arithmetic is checked for unsigned overflow; file reads must fit the original signed read-count contract; allocation also depends on available original OS heap memory. CRC32 detects accidental corruption and incomplete transfer. It is not a publisher signature or an isolation mechanism.
 
-Bootstrap ABI 1.2 advertises workspace, complete-App distribution and Runtime
-update support, and requires Runtime 2.2.0 or newer. SEAL, stored-bank loading,
+Bootstrap ABI 1.4 advertises the native environment and Runtime update support,
+and requires Runtime 3.0 or newer. SEAL, stored-bank loading,
 journal selection, fallback and rollback all apply the same minimum-version gate.
-An older bank cannot become executable through a recovery path. Earlier ABI 1.1
-builds had a Runtime 2.1.0 floor; that historical floor is not sufficient for the
-current complete-App receive contract.
+An older bank cannot become executable through a recovery path. Earlier 2.x
+contracts remain readable by migration tooling and are not the normal environment.
 The container inspection tools can still parse older AXRT files without
 granting permission to execute them. The [ARM gate regressions](tests/check_runtime_gate.py)
 exercise these paths with the production Bootstrap code.
@@ -45,9 +44,27 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api *api,
                               const struct ax_boot_request *request);
 ```
 
-Both structures are 32 bytes in the ARM ABI. `ax_boot_api` supplies its magic, version, length, firmware revision and the permanent catalog class pointer. `ax_boot_request` carries an operation, command kind, argument count, application identity, original argument pointers and optional App/descriptor pointers. The current definitions are the contract; clients must check version and length before use.
+The request remains 32 bytes in the ARM ABI. The API is 40 bytes in ABI 1.4,
+preserving the complete 32-byte ABI 1.3 prefix. Its explicit tail contains
+synchronous diagnostic arming and cancellation callbacks; older clients ignore
+the tail. `ax_boot_api` supplies its magic, version, length, firmware revision and
+the permanent catalog class pointer. `ax_boot_request` carries an operation,
+kind, argument count, application identity and borrowed pointers. Clients must
+check version and length before reading an optional field.
 
-Command dispatch returns an original OS object pointer. App activation is synchronous with zero arguments and uses a status return. App management is a separate synchronous status-return operation used by permanent original-Catalog callbacks. Runtime code must not leave pointers into its module image in any original object or callback: the bootstrap clears and frees the image immediately after the call. The permanent class proxies are the only callbacks retained by original App objects. The activation proxy establishes Home before calling a module, so a missing or disabled Runtime does not strand the original Apps view. Management callbacks preserve the active Catalog view while its rows are refreshed.
+Ordinary stock Aspex activation and ALPHA+APPS enter request 6, the built-in
+Shell. Request 7 is issued only by the private primary-startup gate, with a
+separate startup capability and a borrowed diagnostic context. Ordinary dispatch
+rejects request 7 and cannot manufacture this capability. Request 7 enters the
+fixed-bank archive helper directly, without running the Shell or ordinary data
+migration. See the [startup contract](STARTUP_MAINTENANCE.md).
+
+Runtime code must not leave pointers into its module image in any original
+object or callback: the bootstrap clears and frees the image after the
+synchronous call. Permanent class proxies are the callbacks retained by original
+App objects. Normal activation establishes Home so a missing Runtime does not
+strand the Apps view. Historical command dispatch returns an original OS object
+pointer and remains a recovery compatibility path.
 
 The call veneer maintains the ARM/Thumb interworking and stack-alignment contract. Code publication uses the original system cache-maintenance routine. Runtime and applications share the OS address space and execute cooperatively; there is no process isolation or preemptive recovery from arbitrary application corruption.
 

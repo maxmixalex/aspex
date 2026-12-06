@@ -7,15 +7,18 @@
 #define AXRT_FORMAT 1u
 #define AXRT_HEADER_BYTES 64u
 #define AX_BOOT_MAGIC 0x31544241u
-#define AX_BOOT_ABI 0x00010003u
+#define AX_BOOT_ABI 0x00010004u
 #define AX_BOOT_CAP_WORKSPACE 1u
 #define AX_BOOT_CAP_DISTRIBUTION 2u
 #define AX_BOOT_CAP_RUNTIME_UPDATE 4u
 #define AX_BOOT_CAP_ENVIRONMENT 8u
+#define AX_BOOT_CAP_COLD_MAINTENANCE 16u
 #define AX_PLATFORM_APP_ID 0x41535058u
 #define AX_BOOT_MIN_RUNTIME 0x00030000u
 #define AX_BOOT_REVISION 19148u
 #define AX_BOOT_CHUNK_BYTES 256u
+#define AX_BOOT_API_V1_3_BYTES 32u
+#define AX_BOOT_API_V1_4_BYTES 40u
 
 /* All AXRT fields and relocation words are little-endian u32. CRC32 is the
  * IEEE polynomial over the complete file with crc32 (offset 40) treated as
@@ -34,7 +37,8 @@ enum ax_boot_request_op {
   AX_BOOT_APP_MANAGE = 3,
   AX_BOOT_APP_EXPORT = 4,
   AX_BOOT_APP_RECEIVE = 5,
-  AX_BOOT_SHELL = 6
+  AX_BOOT_SHELL = 6,
+  AX_BOOT_MAINTENANCE = 7
 };
 enum ax_boot_command_kind { AX_BOOT_RUN = 1, AX_BOOT_CONTROL = 2, AX_BOOT_PUT = 3 };
 enum ax_boot_manage_kind {
@@ -49,6 +53,7 @@ struct ax_boot_request {
   const void* self;
   uint32_t reserved;
 };
+struct ax_boot_maintenance_source;
 struct ax_boot_api {
   uint32_t magic, abi_version, bytes, firmware_revision;
   const void* catalog_class;
@@ -62,7 +67,55 @@ struct ax_boot_api {
    * write staging, but must not modify banks/journals or retain the callback. */
   int32_t (*runtime_seal)(uint32_t* version);
   uint32_t reserved;
+  /* ABI 1.4 tail. Check bytes before reading these fields. Publication is
+   * synchronous and never calls SAVE or starts the staged tool. */
+  int32_t (*maintenance_arm)(const struct ax_boot_maintenance_source*);
+  int32_t (*maintenance_cancel)(void);
 };
+
+#define AX_BOOT_COLD_CONTEXT_MAGIC 0x314D4341u /* ACM1 */
+#define AX_BOOT_MAINTENANCE_ARCHIVE_ONLY 1u
+#define AX_BOOT_ORIGIN_PRIMARY_RESTORE 1u
+#define AX_BOOT_MAINTENANCE_APP_ID 0x41584447u /* AXDG; archive/diagnostic helper */
+#define AX_BOOT_MAINTENANCE_CONTEXT_BYTES 96u
+enum ax_boot_maintenance_phase {
+  AX_BOOT_MAINTENANCE_ARMED = 1,
+  AX_BOOT_MAINTENANCE_CANCELLED = 2,
+  AX_BOOT_MAINTENANCE_ENTERED = 3,
+  AX_BOOT_MAINTENANCE_COMPLETE = 4,
+  AX_BOOT_MAINTENANCE_FAILED = 5,
+  AX_BOOT_MAINTENANCE_PREPARING = 6
+};
+
+/* A borrowed context constructed only at the original primary-thread boundary
+ * after settings/view restoration and before its first event-queue dispatch.
+ * This provenance is not proof of a hardware cold reset or successful SAVE.
+ * restore_reason is the unmodified stock retry value, not a cold-boot flag.
+ * Only ARCHIVE_ONLY is supported. No field authorizes native-file conversion.
+ * The Runtime passes this same context through ax_call.context while invoking
+ * the fixed-bank helper, with argc=0. It must not retain this stack pointer. */
+struct ax_boot_cold_context {
+  uint32_t magic, bytes, format, origin;
+  uint32_t mode, restore_reason, sequence, helper_bank;
+  uint32_t helper_bytes, helper_version;
+  uint8_t nonce[16], helper_sha256[32];
+  uint32_t intent_phase, reserved;
+};
+
+/* Permanent-shim storage APIs use only AXMI0/1.dat and AXMH0/1.axf. The source
+ * callback borrows its context for this synchronous bounded copy; the shim
+ * never retains application memory. A successful arm stages an inactive
+ * helper, checks its complete SHA-256 and AXF identity, then publishes a
+ * checked, synced intent. It does not launch a helper or invoke stock SAVE. */
+struct ax_boot_maintenance_source {
+  uint32_t bytes, version;
+  uint8_t nonce[16], sha256[32];
+  void* context;
+  int32_t (*read)(void*, uint32_t, void*, uint32_t);
+};
+int32_t ax_boot_maintenance_arm(const struct ax_boot_maintenance_source*);
+int32_t ax_boot_maintenance_cancel(void);
+int32_t ax_boot_maintenance_read(const struct ax_boot_cold_context*, uint32_t, void*, uint32_t);
 typedef uintptr_t (*ax_runtime_dispatch_fn)(const struct ax_boot_api*,
                                             const struct ax_boot_request*);
 
@@ -128,6 +181,10 @@ int32_t ax_boot_rollback(uint32_t*);
 #if UINTPTR_MAX == UINT32_MAX
 _Static_assert(sizeof(struct axrt_header) == 64, "AXRT header");
 _Static_assert(sizeof(struct ax_boot_request) == 32, "bootstrap request");
-_Static_assert(sizeof(struct ax_boot_api) == 32, "bootstrap API");
+_Static_assert(offsetof(struct ax_boot_api, maintenance_arm) == AX_BOOT_API_V1_3_BYTES,
+               "Bootstrap 1.3 prefix");
+_Static_assert(sizeof(struct ax_boot_api) == AX_BOOT_API_V1_4_BYTES, "bootstrap API");
+_Static_assert(sizeof(struct ax_boot_cold_context) == AX_BOOT_MAINTENANCE_CONTEXT_BYTES,
+               "startup maintenance context");
 #endif
 #endif

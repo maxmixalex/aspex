@@ -4,21 +4,24 @@ This is a standalone AXF for the pinned Rev19148 OS. It is separate from the
 normal Aspex3 Shell and application launcher. Its production source, builder,
 host capture driver, typed converters and ARM boundary tests are tracked here.
 Those tests are not original-OS execution or physical-device acceptance. The
-current read-only RSP/QMP host driver is **model-only**. Aspex3 has a reserved
-maintenance handoff that loads the tool, closes all Shell/app FAT handles and
-unmounts the volume before invoking it from RAM. A verified preparation/cold-entry
-boundary and real-device export transport are still required before this can be
-presented as a complete physical uninstall flow.
+current read-only RSP/QMP host driver is **model-only**. Current Aspex3 accepts
+only the dedicated archive/diagnostic artifact (`AXDG`, App ID `0x41584447`).
+It stages that helper for the controlled startup entry. This build contains no
+conversion or deletion path. Historical `AXUN` helpers (`0x4158554E`) are rejected
+by the normal Aspex3 launcher. A verified live-state preservation gate and a
+real-device export transport are still required for complete physical removal.
 
 这是针对固定 Rev19148 系统的一次性独立 AXF，不属于普通 Shell 或应用启动流程。
 源码、构建器、捕获工具、类型转换及 ARM 边界测试均在仓库中；边界测试不等同于实际
-原系统或真机验收。目前 RSP/QMP 主机工具仅适用于模型。Aspex3 已有专用维护交接：
-先加载工具，再关闭全部 Shell/App 文件并卸载 FAT，最后从 RAM 执行。保存准备与
-独立冷启动门禁、真机外部备份传输仍须验证，不能描述成已验收的完整真机卸载流程。
+原系统或真机验收。目前 RSP/QMP 主机工具仅适用于模型。当前 Aspex3 只接受专用 AXDG
+归档/诊断构建，将其暂存以供受控启动入口使用；该构建不包含转换或删除路径，普通
+启动器拒绝历史 AXUN 工具。当前 RAM 状态保存保证及真机外部备份传输仍须验证。
 
 ## Build and select the operation / 构建与选择操作
 
 ```sh
+python -m migration build-helper --mode archive --output /new/archive-helper \
+  --cc /path/to/arm-none-eabi-gcc
 python -m migration build-helper --mode legacy --output /new/upgrade-helper \
   --cc /path/to/arm-none-eabi-gcc
 python -m migration build-helper --mode uninstall --output /new/removal-helper \
@@ -26,9 +29,23 @@ python -m migration build-helper --mode uninstall --output /new/removal-helper \
 ```
 
 Each new output directory contains an AXF, its ELF, compile log and `build.json`
-with source/artifact hashes and observer symbol offsets. Both artifacts use
-ABI1.4 so the upgrade preparation helper can run before replacing a2.2 Runtime.
+with source/artifact hashes and observer symbol offsets. All three artifacts use
+ABI1.4; the upgrade preparation helper can run before replacing a 2.2 Runtime.
 No original firmware or extracted Function template is distributed.
+
+`archive` is the only Aspex3 maintenance mode accepted by the current source. After export it only
+accepts return/cancel; F1, F3 and numeric keys cannot reach conversion, original
+file writes, or unlink. The host automatically treats it as `--capture-only` and
+refuses cleanup selections. Its ELF has no migration, replacement or purge
+functions. The other two builders remain for controlled earlier-API upgrade and
+model research. Newly built legacy/uninstall tools also force archive-only when
+invoked with API1.7 or newer; this cannot retrofit old binaries, so Aspex3 rejects
+the historical App ID rather than trusting it.
+
+`archive` 是当前 Aspex3 的维护操作：导出后只可返回/取消，F1、F3 及数字键不能进入
+转换、原文件写入或删除。主机自动只捕获，拒绝清理选择；ELF 不包含迁移、替换或
+purge 函数。其余两个构建保留给受控的旧 API 升级与模型研究。新编译的旧模式在
+API1.7及以后也会强制只读，但这不能修改历史二进制，因此3.0直接拒绝旧 App ID。
 
 `legacy` removes only saved compiled bindings to `ASPEX`, `ASPEXCTL` and
 `ASPEXPUT`. It retains `ASPEXRT`, complete class15 App/workspace bodies, Notes,
@@ -60,8 +77,8 @@ FAT。`uninstall` 还解除 `ASPEXRT` 并把旧原生 App 变为保留数值设�
 
 ## Capture and apply in a disposable model / 在可丢弃模型副本中捕获与执行
 
-Open the chosen AXF through the file browser; Aspex3 recognizes its reserved
-maintenance identity and performs the ownership handoff. Leave it at
+Use the controlled startup workflow for the current archive artifact. Earlier
+legacy experiments use their explicitly supported older launcher. Leave it at
 `CONNECT HOST BACKUP TOOL`. The model must already expose its normal GDB/QMP
 ports. Use a fresh writable NAND clone; retain original inputs unchanged.
 
@@ -69,8 +86,8 @@ ports. Use a fresh writable NAND clone; retain original inputs unchanged.
 python -m migration model-helper \
   --model-pid MODEL_PID --gdb-port GDB_PORT --qmp-port QMP_PORT \
   --binary /path/to/qemu-system-arm --binary-receipt /path/to/build-receipt.json \
-  --helper-elf /new/upgrade-helper/aspex-upgrade-preparation.elf \
-  --helper-build /new/upgrade-helper/build.json \
+  --helper-elf /new/archive-helper/aspex-original-archive.elf \
+  --helper-build /new/archive-helper/build.json \
   --stock-image /path/to/original19148.sb --output /new/migration-run
 ```
 
@@ -84,6 +101,19 @@ The driver captures all resulting files, verifies the exact plan, observes both
 original cache/media flush results, and closes the model without an ordinary
 SAVE. `before.bin`, `after.bin`, `observations.json`, the archive and wire log
 remain available for the existing removal receipt and original-updater gate.
+
+For archive-only invocations there is no backup code or apply stage: the driver
+stops after the external archive has been fsynced, reopened and verified. It
+records `archive_only: true` and `live_state_preservation_verified: false`.
+If a startup context is present, frame7 copies the96-byte ACM1 context. The host
+checks its ENTERED phase, origin, read-only mode, sequence, nonce and exact helper
+SHA-256/length/version. This is startup provenance, never proof of a hardware
+cold reset, successful SAVE, or permission to convert files.
+
+只读调用不输入备份确认码、不执行 apply：外部归档 fsync、重新打开并核验后即停止。
+若有启动上下文，frame7复制96字节 ACM1，并核对 ENTERED 阶段、来源、只读模式、序号、
+nonce与工具精确哈希/长度/版本。这只能记录启动来源，不能证明硬件冷复位、SAVE成功，
+也不能授权转换。归档明确记录尚未验证 live-state 保存。
 
 主机检查模型身份、进程与端口以及加载后重定位的 helper 字节；只发送普通按键，拒绝
 RSP 内存或寄存器写入。完整原文件清单被外部备份、fsync、重新打开并分类校验后才
@@ -108,7 +138,15 @@ sectors or an empty/ambiguous truncated prefix block rather than guess.
 
 ## Explicit cleanup / 显式清理清单
 
-Full removal can additionally take `--purge-selection selection.json`:
+The following conversion/cleanup protocol is retained for controlled older-API
+research and its ARM/host contract tests. It is not enabled by the current
+Aspex3 archive-only startup path. That path may prepare a reviewable selection,
+but refuses to apply it until an independent live-state preservation gate exists.
+
+以下转换与清理协议保留用于受控旧 API 研究及 ARM/主机契约测试；当前 Aspex3 启动
+归档路径不启用它。可以从归档制作审核清单，但不能通过归档工具执行该清单。
+
+An explicitly supported mutable invocation can take `--purge-selection selection.json`:
 
 ```json
 {
@@ -142,7 +180,7 @@ actually present in the inventory:
 python -m migration select-cleanup /new/capture/recovery.axm \
   --name Aspex.hpapp --name AX3RET0.DAT --name AX3RET1.DAT \
   --output /new/selection.json
-# On a new diagnostic run, add --purge-selection /new/selection.json.
+# Review only: the current Aspex3 archive-only invocation refuses to apply this.
 ```
 
 The canonical exception requires the exact UTF-16 filename `Aspex.hpapp` and its

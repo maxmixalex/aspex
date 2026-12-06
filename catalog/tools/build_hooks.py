@@ -35,6 +35,13 @@ KEY_CALLBACK_HOOK_PROFILE = (
 )
 ENTRY_HOOK_PROFILE = (
     (
+        0x13B20E,
+        "6b4a10686cf0ccfb684a",
+        "ax_boot_startup_entry",
+        0x13B218,
+        "primary restore before its first event dispatch; archive diagnostics only",
+    ),
+    (
         0x10C2D2,
         "10b5041ca36e58680302",
         "ax_catalog_is_builtin",

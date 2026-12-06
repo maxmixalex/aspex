@@ -6,6 +6,7 @@
 #include "ax_platform.h"
 #include "ax_exchange.h"
 #include "ax_transfer.h"
+#include "ax_sha256.h"
 #include "private.h"
 #include <assert.h>
 #include <stdio.h>
@@ -29,6 +30,9 @@ static struct {
   unsigned maximum_live, prepare_calls;
   uint32_t allocation_limit, maximum_allocation;
   int projection_failure, read_failure, container_mode, import_failure, prepare_failure;
+  unsigned arms, cancels, original_opens, original_closes;
+  ax_u32 original_at;
+  int original_opened, close_failure, arm_failure;
   uint16_t imported_name[8];
 } state;
 static struct ax_stock_app imported_app;
@@ -183,7 +187,7 @@ ax_status ax_exchange_file_close(struct ax_exchange_file* f) {
   assert(f == &input && f->opened);
   f->opened = 0;
   ++state.source_closes;
-  return AX_OK;
+  return state.close_failure ? AX_E_IO : AX_OK;
 }
 int32_t ax_catalog_sync_one(const struct axl_io* io, const struct ax_api* api, uint32_t id) {
   assert(io == &ax_stock_io && api == &ax_services && id == 9);
@@ -212,9 +216,33 @@ ax_status ax_storage_transfer(void* context) {
   return AX_E_UNAVAILABLE;
 }
 ax_i32 ax_stock_file_open(const ax_u16* name, const char* mode) {
-  (void)name;
-  (void)mode;
-  abort();
+  static const ax_u16 expected[] = {'A', 'X', 'M', 'H', '0', '.', 'a', 'x', 'f', 0};
+  assert(!input.opened && !state.original_opened && mode[0] == 'r' && !mode[1]);
+  for (unsigned i = 0; i < sizeof(expected) / sizeof(expected[0]); ++i)
+    assert(name[i] == expected[i] || (i == 4 && name[i] == '1'));
+  state.original_at = 0;
+  state.original_opened = 1;
+  ++state.original_opens;
+  return 27;
+}
+ax_i32 ax_stock_file_size(ax_i32 fd) {
+  assert(fd == 27 && state.original_opened);
+  return (ax_i32)input.bytes;
+}
+ax_i32 ax_stock_file_seek(ax_i32 fd, ax_i32 offset, ax_u32 origin) {
+  assert(fd == 27 && state.original_opened && origin == AX_SEEK_SET && offset >= 0);
+  if ((ax_u32)offset > input.bytes)
+    return AX_E_RANGE;
+  state.original_at = (ax_u32)offset;
+  return 0; /* Original seek reports status; it does not return the offset. */
+}
+ax_i32 ax_stock_file_read(ax_i32 fd, void* data, ax_u32 bytes) {
+  assert(fd == 27 && state.original_opened && bytes <= input.bytes - state.original_at);
+  if (state.read_failure)
+    return AX_E_IO;
+  axl_copy(data, input.data + state.original_at, bytes);
+  state.original_at += bytes;
+  return (ax_i32)bytes;
 }
 ax_i32 ax_stock_file_write(ax_i32 fd, const void* data, ax_u32 bytes) {
   (void)fd;
@@ -223,8 +251,10 @@ ax_i32 ax_stock_file_write(ax_i32 fd, const void* data, ax_u32 bytes) {
   abort();
 }
 ax_i32 ax_stock_file_close(ax_i32 fd) {
-  (void)fd;
-  abort();
+  assert(fd == 27 && state.original_opened);
+  state.original_opened = 0;
+  ++state.original_closes;
+  return state.close_failure ? AX_E_IO : AX_OK;
 }
 int32_t ax_catalog_inspect_distribution(const struct axl_io* io, const struct ax_api* api,
                                         const void* data, uint32_t bytes,
@@ -323,6 +353,98 @@ static void load(const char* path) {
   assert(input.data && fseek(file, 0, SEEK_SET) == 0 &&
          fread(input.data, 1, input.bytes, file) == input.bytes && fclose(file) == 0);
 }
+static void rechecksum(void) {
+  axl_w32(input.data + 84, 0);
+  axl_w32(input.data + 84, ~axl_crc(~0u, input.data, input.bytes));
+}
+static int32_t arm(const struct ax_boot_maintenance_source* source) {
+  assert(input.opened && source->bytes == input.bytes && source->version == 0x30000u);
+  assert(state.maximum_allocation <= 1024 && state.live <= 1);
+  uint8_t buffer[17];
+  assert(source->read(source->context, source->bytes, buffer, 1) == AXL_E_IO);
+  for (uint32_t offset = 0; offset < source->bytes;) {
+    uint32_t count = source->bytes - offset;
+    if (count > sizeof(buffer))
+      count = sizeof(buffer);
+    assert(source->read(source->context, offset, buffer, count) == (int32_t)count);
+    for (uint32_t i = 0; i < count; ++i)
+      assert(buffer[i] == input.data[offset + i]);
+    offset += count;
+  }
+  ++state.arms;
+  return state.arm_failure;
+}
+static int32_t cancel(void) {
+  assert(!input.opened);
+  ++state.cancels;
+  return 0;
+}
+static void diagnostic_tests(const char* first, const char* large) {
+  struct ax_boot_api boot = {.magic = AX_BOOT_MAGIC,
+                             .abi_version = AX_BOOT_ABI,
+                             .bytes = sizeof(boot),
+                             .maintenance_arm = arm,
+                             .maintenance_cancel = cancel};
+  load(large);
+  axl_w32(input.data + 28, AX_BOOT_MAINTENANCE_APP_ID);
+  axl_w32(input.data + 32, 0x30000u);
+  rechecksum();
+  state.maximum_allocation = 0;
+  state.allocation_limit = 1024;
+  assert(ax_platform_arm_diagnostic(&state.scope, "/Diagnostics.axf", &boot) == AX_OK);
+  assert(state.arms == 1 && !state.live && !input.opened && !state.writes);
+  boot.bytes = offsetof(struct ax_boot_api, maintenance_arm);
+  assert(ax_platform_arm_diagnostic(&state.scope, "/Diagnostics.axf", &boot) == AX_E_UNAVAILABLE);
+  assert(state.arms == 1 && !input.opened);
+  boot.bytes = sizeof(boot);
+  state.arm_failure = AX_BOOT_E_IO;
+  assert(ax_platform_arm_diagnostic(&state.scope, "/Diagnostics.axf", &boot) == AX_E_IO);
+  assert(state.arms == 2 && !state.cancels && !state.live && !input.opened);
+  state.arm_failure = 0;
+  state.close_failure = 1;
+  assert(ax_platform_arm_diagnostic(&state.scope, "/Diagnostics.axf", &boot) == AX_E_IO);
+  assert(state.arms == 3 && state.cancels == 1 && !state.live && !input.opened);
+  state.close_failure = 0;
+  axl_w32(input.data + 36, AX_CAP_PATH_FILES);
+  rechecksum();
+  assert(ax_platform_arm_diagnostic(&state.scope, "/Diagnostics.axf", &boot) == AX_E_CAPABILITY);
+  assert(state.arms == 3 && !state.live && !input.opened);
+  load(first);
+  assert(ax_platform_arm_diagnostic(&state.scope, "/Hello.axf", &boot) == AX_E_CAPABILITY);
+  axl_w32(input.data + 28, AX_BOOT_MAINTENANCE_APP_ID);
+  axl_w32(input.data + 32, 0x30000u);
+  rechecksum();
+  struct ax_boot_cold_context cold = {
+      .helper_bank = 1, .helper_bytes = input.bytes, .helper_version = 0x30000u};
+  struct ax_sha256 hash;
+  ax_sha256_begin(&hash);
+  ax_sha256_update(&hash, input.data, input.bytes);
+  ax_sha256_end(&hash, cold.helper_sha256);
+  struct axl_image image = {0};
+  state.allocation_limit = 0;
+  assert(ax_platform_load_diagnostic(&cold, &ax_services, &image) == AXL_OK);
+  assert(state.live == 1 && !state.original_opened && !input.opened);
+  assert(axl_unload(&ax_stock_io, &image) == AXL_OK && !state.live);
+  cold.helper_bytes++;
+  assert(ax_platform_load_diagnostic(&cold, &ax_services, &image) == AXL_E_FORMAT);
+  cold.helper_bytes--;
+  cold.helper_sha256[0] ^= 1;
+  assert(ax_platform_load_diagnostic(&cold, &ax_services, &image) == AXL_E_CRC);
+  cold.helper_sha256[0] ^= 1;
+  cold.helper_version++;
+  assert(ax_platform_load_diagnostic(&cold, &ax_services, &image) == AXL_E_CAP);
+  cold.helper_version--;
+  state.read_failure = 1;
+  assert(ax_platform_load_diagnostic(&cold, &ax_services, &image) == AXL_E_IO);
+  state.read_failure = 0;
+  state.close_failure = 1;
+  assert(ax_platform_load_diagnostic(&cold, &ax_services, &image) == AXL_E_IO);
+  state.close_failure = 0;
+  cold.helper_bank = 2;
+  assert(ax_platform_load_diagnostic(&cold, &ax_services, &image) == AXL_E_ARGUMENT);
+  assert(!state.live && !state.original_opened && !input.opened && !image.allocation);
+  assert(state.original_opens == state.original_closes && !state.writes);
+}
 int main(int argc, char** argv) {
   assert(argc == 3);
   load(argv[2]);
@@ -379,6 +501,7 @@ int main(int argc, char** argv) {
   assert(ax_storage_services.install_progress(&state.scope, "/Apps/corrupt.axf", &info, progress,
                                               &state) == AX_E_TYPE);
   assert(!(state.phases & (1u << AX_INSTALL_COMPLETE)) && !state.writes);
+  diagnostic_tests(argv[1], argv[2]);
   free(input.data);
   puts("PASS: direct FAT loader, bounded metadata, old ABI bounds, OOM, CRC and read cleanup");
   return 0;

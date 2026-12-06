@@ -2,11 +2,15 @@
  * This standalone AXF uses original storage, not a replacement NAND mapper. */
 #include "aspex.h"
 #include "aspex_text.h"
+#include "aspex_boot.h"
 #include <stdint.h>
 #include "ax_migration.h"
 #include "ax_uninstall.h"
 #ifndef AX_UNINSTALL_LEGACY_ONLY
 #define AX_UNINSTALL_LEGACY_ONLY 0
+#endif
+#ifndef AX_UNINSTALL_ARCHIVE_ONLY
+#define AX_UNINSTALL_ARCHIVE_ONLY 0
 #endif
 
 struct entry {
@@ -18,6 +22,9 @@ struct entry {
 static struct ax_uninstall_chunk frame;
 static uint32_t stream_crc;
 static uint32_t crc_table[256];
+static int archive_only, diagnostic_present;
+static struct ax_boot_cold_context diagnostic;
+#if !AX_UNINSTALL_ARCHIVE_ONLY
 struct purge_target {
   uint32_t index, size, attributes, crc;
   uint16_t name[260];
@@ -28,6 +35,7 @@ static uint32_t platform_purge, platform_ready;
 static int purge_permitted(const uint16_t* name);
 static int platform_name(const uint16_t* name);
 static int quiet;
+#endif
 static volatile uint32_t delivered;
 __attribute__((noinline)) void ax_uninstall_chunk(const struct ax_uninstall_chunk* p) {
   __asm__ volatile("" : : "r"(p) : "memory");
@@ -69,7 +77,9 @@ static int emit(uint32_t type, int status) {
     crc_bytes(frame.name, frame.name_bytes);
     crc_bytes(frame.data, frame.bytes);
   }
+#if !AX_UNINSTALL_ARCHIVE_ONLY
   if (!quiet)
+#endif
     ax_uninstall_chunk(&frame);
   return status;
 }
@@ -84,9 +94,11 @@ static int open_entry(const struct entry* entry, const char* mode) {
   alias[length] = 0;
   if (!length || length == 15)
     return -120;
+#if !AX_UNINSTALL_ARCHIVE_ONLY
   if (mode[0] == 'w')
     return ((int (*)(const uint16_t*, const char*))0x3b0945u)(last_short_alias ? alias : frame.name,
                                                               mode);
+#endif
   last_short_alias = 0;
   int result = ((int (*)(const uint16_t*, const char*))0x3b0945u)(frame.name, mode);
   if (result >= 0 || (uint32_t)result != 0xf030500cu)
@@ -111,10 +123,12 @@ static int open_entry(const struct entry* entry, const char* mode) {
 }
 static int export_files(void) {
   stream_crc = 0xffffffffu;
+#if !AX_UNINSTALL_ARCHIVE_ONLY
   if (quiet) {
     purge_found = 0;
     platform_purge = platform_ready = 0;
   }
+#endif
   struct entry entry;
   clear(&entry, sizeof(entry));
   int d = ax_uninstall_findfirst(&entry, "*.*");
@@ -125,13 +139,20 @@ static int export_files(void) {
   frame.size = 400;
   frame.offset = 0;
   frame.bytes = 400;
-  frame.attributes = AX_UNINSTALL_LEGACY_ONLY;
+  frame.attributes = AX_UNINSTALL_ARCHIVE_ONLY || archive_only ? 2u : AX_UNINSTALL_LEGACY_ONLY;
   frame.name_bytes = 0;
   for (uint32_t i = 0; i < 400; i++)
     // Rev19148 identity is checked before the helper runs; this is its Function template.
     // NOLINTNEXTLINE(clang-analyzer-core.FixedAddressDereference)
     frame.data[i] = ((const uint8_t*)0x45a348u)[i];
   emit(6, 0);
+  if (diagnostic_present) {
+    frame.size = frame.bytes = sizeof(diagnostic);
+    frame.attributes = 1;
+    for (uint32_t i = 0; i < sizeof(diagnostic); ++i)
+      frame.data[i] = ((const uint8_t*)&diagnostic)[i];
+    emit(7, 0);
+  }
   frame.index = 0;
   do {
     if (!entry.next) {
@@ -161,6 +182,7 @@ static int export_files(void) {
       status = file;
       break;
     }
+#if !AX_UNINSTALL_ARCHIVE_ONLY
     struct purge_target* selected = 0;
     if (quiet && purge_found < purge_count && purge[purge_found].index == frame.index) {
       if (AX_UNINSTALL_LEGACY_ONLY ||
@@ -184,6 +206,7 @@ static int export_files(void) {
           selected->name[i] = frame.name[i];
       }
     }
+#endif
     do {
       uint32_t count = entry.size - frame.offset;
       if (count > sizeof(frame.data))
@@ -200,6 +223,7 @@ static int export_files(void) {
       if (status)
         break;
       frame.bytes = count;
+#if !AX_UNINSTALL_ARCHIVE_ONLY
       if (selected) {
         if (platform_name(selected->name)) {
           if (platform_purge || frame.offset || count != 60 ||
@@ -211,6 +235,7 @@ static int export_files(void) {
         }
         selected->crc = crc_update(selected->crc, frame.data, count);
       }
+#endif
       emit(1, 0);
       frame.offset += count;
     } while (frame.offset < entry.size);
@@ -231,8 +256,10 @@ static int export_files(void) {
   int closed = ((int (*)(int))0x28f59u)(d);
   if (!status && closed)
     status = closed;
+#if !AX_UNINSTALL_ARCHIVE_ONLY
   if (!status && quiet && purge_found != purge_count)
     status = -118;
+#endif
   frame.bytes = 0;
   frame.name_bytes = 0;
   return emit(2, status);
@@ -245,6 +272,7 @@ static void hex(char* out, const char* label, uint32_t v) {
   *out = 0;
 }
 
+#if !AX_UNINSTALL_ARCHIVE_ONLY
 #define INPUT_LIMIT AX_UNINSTALL_INPUT_LIMIT
 #define POOL_BYTES AX_UNINSTALL_POOL_BYTES
 static uint8_t input[INPUT_LIMIT];
@@ -622,10 +650,61 @@ static int digit(unsigned key) {
       return i;
   return -1;
 }
+#endif
+int ax_uninstall_archive_only(const struct ax_api* api) {
+  /* Aspex3 has no proved live-state preservation grant yet. Its maintenance
+   * entry is read-only even for an older mutable helper build. */
+  return AX_UNINSTALL_ARCHIVE_ONLY || (api && api->major == 1 && api->minor >= 7);
+}
+static int diagnostic_context(const struct ax_api* api, const struct ax_call* call) {
+  diagnostic_present = 0;
+  if (api->minor < 7 || !call->context)
+    return 0; /* Earlier APIs carry an unrelated borrowed stock invocation object. */
+  const struct ax_boot_cold_context* context = call->context;
+  if (context->magic != AX_BOOT_COLD_CONTEXT_MAGIC || context->bytes != sizeof(*context) ||
+      context->format != 1 || context->origin != AX_BOOT_ORIGIN_PRIMARY_RESTORE ||
+      context->mode != AX_BOOT_MAINTENANCE_ARCHIVE_ONLY ||
+      context->intent_phase != AX_BOOT_MAINTENANCE_ENTERED || context->reserved ||
+      !context->sequence || context->helper_bank > 1 || context->helper_bytes < 128 ||
+      context->helper_bytes > INT32_MAX || context->helper_version < 0x30000u ||
+      context->helper_version > INT32_MAX)
+    return AX_E_ARGUMENT;
+  uint8_t nonce = 0, hash = 0;
+  for (uint32_t i = 0; i < sizeof(context->nonce); ++i)
+    nonce |= context->nonce[i];
+  for (uint32_t i = 0; i < sizeof(context->helper_sha256); ++i)
+    hash |= context->helper_sha256[i];
+  if (!nonce || !hash)
+    return AX_E_ARGUMENT;
+  for (uint32_t i = 0; i < sizeof(diagnostic); ++i)
+    ((uint8_t*)&diagnostic)[i] = ((const uint8_t*)context)[i];
+  diagnostic_present = 1;
+  return 0;
+}
+static ax_status archive_finish(const struct ax_api* api, void* surface, int status) {
+  char text[40];
+  hex(text, "READ STATUS ", (uint32_t)status);
+  aspex_draw_text(api, surface, 4, 72, text, 7);
+  aspex_draw_text(api, surface, 4, 90, "HOST MUST VERIFY ARCHIVE", 7);
+  aspex_draw_text(api, surface, 4, 108, "READ ONLY   F6 RETURN", 7);
+  for (;;) {
+    unsigned key = api->key_wait(100);
+    if (key == AX_KEY_F6 || key == AX_KEY_ON_C) {
+      api->managed_redraw(api->context);
+      return status ? status : AX_E_CANCELLED;
+    }
+  }
+}
 ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
                         struct ax_result* out) {
-  if (!api || !call || !out || call->argc || api->firmware_revision != 19148)
+  if (!api || !call || !out || call->argc || api->magic != AX_API_MAGIC || api->major != 1 ||
+      api->firmware_revision != 19148 || !api->managed_surface || !api->managed_redraw ||
+      !api->line || !api->key_wait)
     return AX_E_ARGUMENT;
+  archive_only = ax_uninstall_archive_only(api);
+  int status = diagnostic_context(api, call);
+  if (status)
+    return status;
   for (uint32_t i = 0; i < 256; i++)
     crc_table[i] = crc_byte(0, (uint8_t)i);
   void* surface = api->managed_surface(api->context);
@@ -634,7 +713,9 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
   for (int y = 0; y < 127; ++y)
     api->line(surface, 0, y, 255, y, 0);
   aspex_draw_text(api, surface, 4, 8,
-                  AX_UNINSTALL_LEGACY_ONLY ? "PREPARE ASPEX 3 UPGRADE" : "ASPEX COMPLETE REMOVAL",
+                  archive_only               ? "ASPEX READ ONLY ARCHIVE"
+                  : AX_UNINSTALL_LEGACY_ONLY ? "PREPARE ASPEX 3 UPGRADE"
+                                             : "ASPEX REMOVAL PREPARATION",
                   7);
   aspex_draw_text(api, surface, 4, 30, "CONNECT HOST BACKUP TOOL", 7);
   aspex_draw_text(api, surface, 4, 52, "F2 EXPORT  F6 CANCEL", 7);
@@ -646,7 +727,12 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
     api->managed_redraw(api->context);
     return AX_E_CANCELLED;
   }
-  int status = export_files();
+  status = export_files();
+#if AX_UNINSTALL_ARCHIVE_ONLY
+  return archive_finish(api, surface, status);
+#else
+  if (archive_only)
+    return archive_finish(api, surface, status);
   uint32_t original_crc = stream_crc;
   char text[40];
   hex(text, "EXPORT ", (uint32_t)status);
@@ -729,6 +815,7 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
    * The verified host workflow stops this session before system restoration. */
   for (;;)
     api->key_wait(100);
+#endif
 }
 
 /* Freestanding ARM EABI unsigned division used by the bounded parser. */

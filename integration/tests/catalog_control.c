@@ -17,18 +17,17 @@ enum scenario {
   TOOL_SUCCESS,
   TOOL_CANCEL,
   TOOL_LOAD_FAILURE,
-  TOOL_WRONG_ID,
-  TOOL_OLD_VERSION,
-  TOOL_WRONG_ENTRY,
-  TOOL_FILE_CAPABILITY,
-  SHELL_CLOSE_FAILURE,
-  SHELL_SYNC_FAILURE,
   TOOL_INVOKE_FAILURE,
   TOOL_CLOSE_FAILURE,
   TOOL_SYNC_FAILURE,
-  SHELL_CANCEL_PREPARED,
-  SHELL_ORPHAN_HANDOFF,
-  TOOL_UNLOAD_FAILURE
+  TOOL_UNLOAD_FAILURE,
+  DIAGNOSTIC_ARM,
+  DIAGNOSTIC_ARM_FAILURE,
+  DIAGNOSTIC_SCOPE_FAILURE,
+  DIAGNOSTIC_SYNC_FAILURE,
+  DIAGNOSTIC_CANCEL,
+  DIAGNOSTIC_CANCEL_FAILURE,
+  DIAGNOSTIC_ORPHAN
 };
 static struct session_fixture {
   struct ax_service_scope *parent, *child;
@@ -37,6 +36,8 @@ static struct session_fixture {
   unsigned begins, ends, loaded, unloaded, invoked, shares, syncs, runs, negotiations;
   int load_error, share_error, invoke_error, end_error;
   unsigned live;
+  unsigned arms, cancels;
+  const struct ax_boot_cold_context* cold;
 } fixture;
 static const struct ax_path_api dummy_paths = {0};
 static const struct ax_path_backend dummy_backend = {0};
@@ -120,9 +121,8 @@ void ax_services_begin(struct ax_service_scope* scope, ax_u32 id, struct ax_api*
     fixture.parent = scope;
   } else {
     assert(!fixture.child && fixture.live == 1);
-    if (id == AX_MAINTENANCE_APP_ID)
-      /* The prepared image survives; the Shell scope and its FAT owner do not. */
-      assert(!fixture.parent && fixture.ends == 1 && fixture.syncs == 1 && !fixture.shares);
+    if (id == AX_DIAGNOSTIC_APP_ID)
+      assert(fixture.cold && !fixture.parent && !fixture.begins && !fixture.ends && !fixture.syncs);
     else
       assert(id == 7 && fixture.parent);
     fixture.child = scope;
@@ -141,12 +141,12 @@ ax_status ax_services_end(struct ax_service_scope* scope) {
   if (scope == fixture.parent) {
     assert(!fixture.child);
     fixture.parent = NULL;
-    return fixture.scenario == SHELL_CLOSE_FAILURE ? AX_E_IO : AX_OK;
+    return fixture.scenario == DIAGNOSTIC_SCOPE_FAILURE ? AX_E_IO : AX_OK;
   }
   assert(scope == fixture.child && fixture.live == 1);
   fixture.child = NULL;
-  if (scope->app_id == AX_MAINTENANCE_APP_ID) {
-    assert(!fixture.parent && fixture.syncs == 1);
+  if (scope->app_id == AX_DIAGNOSTIC_APP_ID) {
+    assert(fixture.cold && !fixture.parent && !fixture.syncs);
     return fixture.scenario == TOOL_CLOSE_FAILURE ? AX_E_IO : AX_OK;
   }
   assert(scope->app_id == 7);
@@ -155,35 +155,58 @@ ax_status ax_services_end(struct ax_service_scope* scope) {
 int32_t ax_stock_storage_sync(void) {
   assert(!fixture.parent && !fixture.child);
   ++fixture.syncs;
-  return (fixture.scenario == SHELL_SYNC_FAILURE && fixture.syncs == 1) ||
-                 (fixture.scenario == TOOL_SYNC_FAILURE && fixture.syncs == 2)
-             ? -1
-             : 0;
+  return fixture.scenario == DIAGNOSTIC_SYNC_FAILURE || fixture.scenario == TOOL_SYNC_FAILURE ? -1
+                                                                                              : 0;
 }
 int32_t ax_platform_load(void* context, const char* path, const struct ax_api* api,
                          struct axl_image* image) {
   assert(context == fixture.parent && fixture.parent && api == &ax_services);
   assert(!image->allocation && !fixture.live);
   int ordinary = !strcmp(path, "/Apps/Hello.axf");
-  assert(ordinary || !strcmp(path, "/Apps/Maintenance.axf"));
+  int diagnostic = !strcmp(path, "/Apps/Diagnostics.axf");
+  assert(ordinary || diagnostic || !strcmp(path, "/Apps/Maintenance.axf"));
   if (fixture.load_error)
     return fixture.load_error;
   image->allocation = malloc(64);
   assert(image->allocation);
-  image->h.app_id = ordinary || fixture.scenario == TOOL_WRONG_ID ? 7 : AX_MAINTENANCE_APP_ID;
-  image->h.version = fixture.scenario == TOOL_OLD_VERSION ? 0x200ffu : 0x30000u;
-  image->h.entry_kind = fixture.scenario == TOOL_WRONG_ENTRY ? AXL_ENTRY_LEGACY : AXL_ENTRY_GUI;
-  image->h.caps = fixture.scenario == TOOL_FILE_CAPABILITY ? AX_CAP_PATH_FILES : AX_CAP_MEMORY;
+  image->h.app_id = ordinary ? 7 : diagnostic ? AX_DIAGNOSTIC_APP_ID : AX_MAINTENANCE_APP_ID;
+  image->h.version = 0x30000u;
+  image->h.entry_kind = AXL_ENTRY_GUI;
+  image->h.caps = AX_CAP_MEMORY;
   ++fixture.live;
   ++fixture.loaded;
   /* A loader may own a partial image when a subsequent read fails. */
+  return fixture.scenario == TOOL_LOAD_FAILURE ? AXL_E_IO : AXL_OK;
+}
+ax_status ax_platform_arm_diagnostic(void* context, const char* path,
+                                     const struct ax_boot_api* boot) {
+  assert(context == fixture.parent && !fixture.child && !fixture.live && boot);
+  assert(!strcmp(path, "/Apps/Diagnostics.axf"));
+  ++fixture.arms;
+  return fixture.scenario == DIAGNOSTIC_ARM_FAILURE ? AX_E_IO : AX_OK;
+}
+static int32_t cancelled(void) {
+  assert(!fixture.parent && !fixture.child && fixture.syncs == 1 && fixture.arms == 1);
+  ++fixture.cancels;
+  return fixture.scenario == DIAGNOSTIC_CANCEL_FAILURE ? AX_BOOT_E_IO : AX_BOOT_OK;
+}
+int32_t ax_platform_load_diagnostic(const struct ax_boot_cold_context* cold,
+                                    const struct ax_api* api, struct axl_image* image) {
+  assert(cold == fixture.cold && api == &ax_services && !fixture.parent && !fixture.child &&
+         !fixture.runs && !fixture.live && !image->allocation);
+  image->allocation = malloc(64);
+  assert(image->allocation);
+  image->h.app_id = AX_DIAGNOSTIC_APP_ID;
+  image->h.version = cold->helper_version;
+  ++fixture.live;
+  ++fixture.loaded;
   return fixture.scenario == TOOL_LOAD_FAILURE ? AXL_E_IO : AXL_OK;
 }
 static void assert_busy(void) {
   const struct ax_shell_ops* ops = fixture.operations;
   ax_i32 result = 0;
   assert(ops->launch(ops->context, "/Apps/Hello.axf", &result) == AX_E_BUSY);
-  assert(ops->prepare_maintenance(ops->context, "/Apps/Maintenance.axf") == AX_E_BUSY);
+  assert(ops->arm_diagnostic(ops->context, "/Apps/Diagnostics.axf") == AX_E_BUSY);
   assert(ops->migrate(ops->context) == AX_E_BUSY);
 }
 int32_t axl_invoke(struct axl_image* image, const struct ax_api* api, const struct ax_call* call,
@@ -193,8 +216,9 @@ int32_t axl_invoke(struct axl_image* image, const struct ax_api* api, const stru
          !(api->capabilities & AX_CAP_STORAGE_MANAGEMENT));
   ++fixture.invoked;
   *result = (struct ax_result){AX_RESULT_U32, {.number = 42}};
-  if (image->h.app_id == AX_MAINTENANCE_APP_ID) {
-    assert(!fixture.parent && fixture.ends == 1 && fixture.syncs == 1);
+  if (image->h.app_id == AX_DIAGNOSTIC_APP_ID) {
+    assert(fixture.cold && !fixture.parent && !fixture.ends && !fixture.syncs);
+    assert(call->context == fixture.cold);
     assert(!fixture.child->paths && !api->paths && api->capabilities == TOOL_CAPS);
     assert(!api->file_open && !api->file_open_named && !api->file_open_workspace &&
            !api->file_read && !api->file_write && !api->file_close && !api->file_seek &&
@@ -253,30 +277,33 @@ static ax_status ordinary_calls(const struct ax_api* api, const struct ax_shell_
   unsigned invoked = fixture.invoked, begins = fixture.begins;
   /* A maintenance image cannot bypass the dedicated handoff through launch. */
   assert(ops->launch(ops->context, "/Apps/Maintenance.axf", &result) == AX_E_CAPABILITY);
+  assert(ops->launch(ops->context, "/Apps/Diagnostics.axf", &result) == AX_E_CAPABILITY);
   assert(fixture.invoked == invoked && fixture.begins == begins && !fixture.live);
   return AX_OK;
 }
 ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops) {
   assert(api->context == fixture.parent && ops->size == sizeof(*ops));
-  assert(ops->migrate && ops->prepare_maintenance && ops->migrate(ops->context) == AX_OK);
+  assert(ops->migrate && ops->arm_diagnostic && ops->migrate(ops->context) == AX_OK);
   fixture.operations = ops;
   ++fixture.runs;
-  if (fixture.scenario == ORDINARY)
-    return ordinary_calls(api, ops);
-  if (fixture.scenario == SHELL_ORPHAN_HANDOFF)
-    return AX_SHELL_MAINTENANCE;
-  assert(ops->prepare_maintenance(NULL, "/Apps/Maintenance.axf") == AX_E_ARGUMENT);
-  assert(ops->prepare_maintenance(ops->context, NULL) == AX_E_ARGUMENT);
-  ax_status status = ops->prepare_maintenance(ops->context, "/Apps/Maintenance.axf");
-  if (fixture.scenario >= TOOL_LOAD_FAILURE && fixture.scenario <= TOOL_FILE_CAPABILITY) {
-    assert(status == (fixture.scenario == TOOL_LOAD_FAILURE ? AX_E_IO : AX_E_CAPABILITY));
-    assert(!fixture.live && fixture.loaded == fixture.unloaded);
-    assert(ops->migrate(ops->context) == AX_OK);
-    return AX_OK;
+  if (fixture.scenario >= DIAGNOSTIC_ARM) {
+    if (fixture.scenario == DIAGNOSTIC_ORPHAN)
+      return AX_SHELL_RESTART;
+    assert(ops->arm_diagnostic(NULL, "/Apps/Diagnostics.axf") == AX_E_ARGUMENT);
+    assert(ops->arm_diagnostic(ops->context, NULL) == AX_E_ARGUMENT);
+    ax_status status = ops->arm_diagnostic(ops->context, "/Apps/Diagnostics.axf");
+    if (fixture.scenario == DIAGNOSTIC_ARM_FAILURE) {
+      assert(status == AX_E_IO && !fixture.live && !fixture.invoked);
+      return AX_OK;
+    }
+    assert(status == AX_OK && !fixture.live && !fixture.invoked);
+    assert_busy();
+    return fixture.scenario == DIAGNOSTIC_CANCEL || fixture.scenario == DIAGNOSTIC_CANCEL_FAILURE
+               ? AX_OK
+               : AX_SHELL_RESTART;
   }
-  assert(status == AX_OK && fixture.live == 1 && fixture.begins == 1 && !fixture.invoked);
-  assert_busy();
-  return fixture.scenario == SHELL_CANCEL_PREPARED ? AX_OK : AX_SHELL_MAINTENANCE;
+  assert(fixture.scenario == ORDINARY);
+  return ordinary_calls(api, ops);
 }
 int main(void) {
   struct ax_boot_api boot = {.magic = AX_BOOT_MAGIC,
@@ -297,26 +324,70 @@ int main(void) {
   boot.capabilities = 0;
   assert((int32_t)ax_runtime_dispatch(&boot, &request) == AX_E_ABI);
   boot.capabilities = capabilities;
+  /* The old 32-byte ARM prefix remains sufficient for an ordinary Shell.
+   * Host pointer width changes offsetof but not this bounded-read contract. */
+  fixture = (struct session_fixture){0};
+  boot.bytes = offsetof(struct ax_boot_api, maintenance_arm);
+  boot.abi_version = 0x10003u;
+  assert(ax_runtime_dispatch(&boot, &request) == 0 && fixture.runs == 1);
+  boot.bytes = sizeof(boot);
+  boot.abi_version = AX_BOOT_ABI;
+  boot.maintenance_cancel = cancelled;
   static const struct {
     enum scenario scenario;
     ax_status status;
-    unsigned invoked;
-  } cases[] = {{TOOL_SUCCESS, AX_OK, 1},          {TOOL_CANCEL, AX_OK, 1},
-               {TOOL_LOAD_FAILURE, AX_OK, 0},     {TOOL_WRONG_ID, AX_OK, 0},
-               {TOOL_OLD_VERSION, AX_OK, 0},      {TOOL_WRONG_ENTRY, AX_OK, 0},
-               {TOOL_FILE_CAPABILITY, AX_OK, 0},  {SHELL_CLOSE_FAILURE, AX_E_IO, 0},
-               {SHELL_SYNC_FAILURE, AX_E_IO, 0},  {TOOL_INVOKE_FAILURE, AX_E_TYPE, 1},
-               {TOOL_CLOSE_FAILURE, AX_E_IO, 1},  {TOOL_SYNC_FAILURE, AX_E_IO, 1},
-               {SHELL_CANCEL_PREPARED, AX_OK, 0}, {SHELL_ORPHAN_HANDOFF, AX_E_ARGUMENT, 0},
-               {TOOL_UNLOAD_FAILURE, AX_E_IO, 1}};
-  for (unsigned index = 0; index < sizeof(cases) / sizeof(cases[0]); ++index) {
-    fixture = (struct session_fixture){.scenario = cases[index].scenario};
-    assert((int32_t)ax_runtime_dispatch(&boot, &request) == cases[index].status);
-    assert(fixture.runs == 1 && fixture.invoked == cases[index].invoked);
-    assert(fixture.begins == fixture.ends && fixture.begins == 1 + fixture.invoked);
-    assert(fixture.syncs == 1 + fixture.invoked && !fixture.shares);
-    assert(fixture.loaded == fixture.unloaded && !fixture.live && !fixture.parent &&
-           !fixture.child);
+    unsigned cancelled;
+  } stages[] = {{DIAGNOSTIC_ARM, AX_OK, 0},
+                {DIAGNOSTIC_ARM_FAILURE, AX_OK, 0},
+                {DIAGNOSTIC_SCOPE_FAILURE, AX_E_IO, 1},
+                {DIAGNOSTIC_SYNC_FAILURE, AX_E_IO, 1},
+                {DIAGNOSTIC_CANCEL, AX_OK, 1},
+                {DIAGNOSTIC_CANCEL_FAILURE, AX_E_IO, 1},
+                {DIAGNOSTIC_ORPHAN, AX_E_ARGUMENT, 0}};
+  for (unsigned index = 0; index < sizeof(stages) / sizeof(stages[0]); ++index) {
+    fixture = (struct session_fixture){.scenario = stages[index].scenario};
+    assert((int32_t)ax_runtime_dispatch(&boot, &request) == stages[index].status);
+    assert(fixture.runs == 1 && !fixture.loaded && !fixture.invoked && !fixture.live);
+    assert(fixture.begins == 1 && fixture.ends == 1 && fixture.syncs == 1);
+    assert(fixture.cancels == stages[index].cancelled);
+  }
+  struct ax_boot_cold_context cold = {.magic = AX_BOOT_COLD_CONTEXT_MAGIC,
+                                      .bytes = sizeof(cold),
+                                      .format = 1,
+                                      .origin = AX_BOOT_ORIGIN_PRIMARY_RESTORE,
+                                      .mode = AX_BOOT_MAINTENANCE_ARCHIVE_ONLY,
+                                      .sequence = 9,
+                                      .helper_bytes = 512,
+                                      .helper_version = 0x30000u,
+                                      .intent_phase = AX_BOOT_MAINTENANCE_ENTERED};
+  request = (struct ax_boot_request){.op = AX_BOOT_MAINTENANCE,
+                                     .kind = AX_BOOT_MAINTENANCE_ARCHIVE_ONLY,
+                                     .appid = AX_BOOT_MAINTENANCE_APP_ID,
+                                     .self = &cold};
+  fixture = (struct session_fixture){.cold = &cold};
+  assert((int32_t)ax_runtime_dispatch(&boot, &request) == AX_E_ABI);
+  boot.capabilities |= AX_BOOT_CAP_COLD_MAINTENANCE;
+  cold.intent_phase = AX_BOOT_MAINTENANCE_ARMED;
+  assert((int32_t)ax_runtime_dispatch(&boot, &request) == AX_E_ARGUMENT);
+  cold.intent_phase = AX_BOOT_MAINTENANCE_ENTERED;
+  cold.mode = 2;
+  assert((int32_t)ax_runtime_dispatch(&boot, &request) == AX_E_ARGUMENT);
+  cold.mode = AX_BOOT_MAINTENANCE_ARCHIVE_ONLY;
+  assert(!fixture.loaded && !fixture.runs && !fixture.begins);
+  static const struct {
+    enum scenario scenario;
+    ax_status status;
+  } cold_cases[] = {{TOOL_SUCCESS, AX_OK},         {TOOL_CANCEL, AX_OK},
+                    {TOOL_LOAD_FAILURE, AX_E_IO},  {TOOL_INVOKE_FAILURE, AX_E_TYPE},
+                    {TOOL_CLOSE_FAILURE, AX_E_IO}, {TOOL_SYNC_FAILURE, AX_E_IO},
+                    {TOOL_UNLOAD_FAILURE, AX_E_IO}};
+  for (unsigned index = 0; index < sizeof(cold_cases) / sizeof(cold_cases[0]); ++index) {
+    fixture = (struct session_fixture){.scenario = cold_cases[index].scenario, .cold = &cold};
+    assert((int32_t)ax_runtime_dispatch(&boot, &request) == cold_cases[index].status);
+    unsigned invoked = cold_cases[index].scenario != TOOL_LOAD_FAILURE;
+    assert(!fixture.runs && !fixture.shares && !fixture.arms && !fixture.cancels);
+    assert(fixture.begins == invoked && fixture.ends == invoked && fixture.syncs == invoked);
+    assert(fixture.invoked == invoked && !fixture.live && fixture.loaded == fixture.unloaded);
   }
   return 0;
 }

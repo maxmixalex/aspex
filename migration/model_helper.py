@@ -37,6 +37,54 @@ from tools.model_protocol import QMP
 
 DIRECTORY = 0x3B0D58
 APPROVAL_XOR = 0x4158554E
+ARCHIVE_APP_ID = 0x41584447
+
+
+def startup_diagnostic(data: bytes) -> dict[str, object]:
+    """Decode borrowed provenance without treating it as a save/cold-boot grant."""
+    if len(data) != 96:
+        raise ValueError("Invalid startup diagnostic size")
+    fields = struct.unpack_from("<10I", data)
+    phase, reserved = struct.unpack_from("<2I", data, 88)
+    if (
+        fields[:5] != (0x314D4341, 96, 1, 1, 1)
+        or not fields[6]
+        or fields[7] > 1
+        or not 128 <= fields[8] <= 0x7FFFFFFF
+        or not 0x30000 <= fields[9] <= 0x7FFFFFFF
+        or not any(data[40:56])
+        or not any(data[56:88])
+        or phase != 3
+        or reserved
+    ):
+        raise ValueError("Invalid read-only startup diagnostic identity")
+    return {
+        "origin": "original-primary-restore",
+        "mode": "archive-only",
+        "restore_reason": fields[5],
+        "sequence": fields[6],
+        "helper_bank": fields[7],
+        "helper_bytes": fields[8],
+        "helper_version": fields[9],
+        "nonce_hex": data[40:56].hex(),
+        "helper_sha256": data[56:88].hex(),
+        "intent_phase": phase,
+        "raw_context_hex": data.hex(),
+        "hardware_cold_reset_proven": False,
+        "live_state_preservation_verified": False,
+    }
+
+
+def verify_startup_helper(build: dict[str, object], diagnostic: dict[str, object]) -> None:
+    package = object_value(build["package"])
+    if (
+        build.get("mode") != "archive"
+        or package["app_id"] != ARCHIVE_APP_ID
+        or diagnostic["helper_sha256"] != build["artifact_sha256"]
+        or diagnostic["helper_bytes"] != package["file_bytes"]
+        or diagnostic["helper_version"] != package["app_version"]
+    ):
+        raise ValueError("Startup intent does not identify this exact archive helper")
 
 
 def write_snapshot(path: Path, files: tuple[FileRecord, ...]) -> tuple[int, str]:
@@ -154,6 +202,8 @@ class Capture:
         self.callback = 0
         self.sequence = 0
         self.flush: dict[str, object] | None = None
+        self.archive_only = mode == "archive"
+        self.startup_diagnostic: dict[str, object] | None = None
         self.pending_releases: list[str] = []
 
     def hold(self, breakpoint: int) -> bool:
@@ -217,6 +267,7 @@ class Capture:
         used: set[str] = set()
         digest = 0
         template_seen = False
+        diagnostic_seen = False
         deadline = time.monotonic() + 3600
         while True:
             if time.monotonic() > deadline:
@@ -247,12 +298,34 @@ class Capture:
                     or offset
                     or index
                     or data != self.profile.function_template
-                    or attr != int(self.mode == "legacy")
+                    or attr
+                    not in ({2} if self.mode == "archive" else {int(self.mode == "legacy"), 2})
                 ):
                     raise ValueError(
                         "Helper mode or original Function template differs from the verified profile"
                     )
                 template_seen = True
+                if attr == 2:
+                    self.archive_only = True
+            elif kind == 7:
+                if (
+                    not template_seen
+                    or not self.archive_only
+                    or diagnostic_seen
+                    or files
+                    or partial
+                    or name_bytes
+                    or offset
+                    or index
+                    or total != 96
+                    or attr != 1
+                ):
+                    raise ValueError("Startup diagnostics must precede a read-only file export")
+                diagnostic = startup_diagnostic(data)
+                if self.startup_diagnostic is not None and self.startup_diagnostic != diagnostic:
+                    raise ValueError("Startup diagnostic changed during the same invocation")
+                self.startup_diagnostic = diagnostic
+                diagnostic_seen = True
             elif kind == 4:
                 if count > 30 or count % 2:
                     raise ValueError("Invalid original short-alias observation")
@@ -413,8 +486,10 @@ def run_model_helper(
     if hashlib.sha256(helper_elf.read_bytes()).hexdigest() != build["elf_sha256"]:
         raise ValueError("Helper ELF differs from its build receipt")
     mode = str_value(build["mode"])
-    if mode not in ("legacy", "uninstall"):
+    if mode not in ("legacy", "uninstall", "archive"):
         raise ValueError("Unknown native migration helper mode")
+    if mode == "archive" and "archive-only-v1" not in list_value(build.get("features", [])):
+        raise ValueError("Expected a build with compiled archive-only enforcement")
     profile = StockProfile.from_image(stock_image.read_bytes())
     offsets = object_value(build["offsets"])
     output.mkdir(parents=True, exist_ok=False)
@@ -460,9 +535,19 @@ def run_model_helper(
         rsp.command(f"z1,{DIRECTORY:x},2")
         rsp.command(f"Z1,{capture.callback:x},2")
         before, checksum = capture.files()
+        if capture.archive_only:
+            if purge_selection:
+                raise ValueError("An archive-only invocation cannot accept cleanup selections")
+            capture_only = True
+            report["archive_only"] = True
+            report["conversion_authorized"] = False
+        if capture.startup_diagnostic is not None:
+            verify_startup_helper(build, capture.startup_diagnostic)
+            report["startup_diagnostic"] = capture.startup_diagnostic
         snapshot_bytes, snapshot_sha = write_snapshot(output / "before.bin", before)
         selection = load_object(purge_selection) if purge_selection else None
-        plan, selected = review_cleanup_selection(before, profile, mode, build, selection)
+        plan_mode = "uninstall" if capture.archive_only else mode
+        plan, selected = review_cleanup_selection(before, profile, plan_mode, build, selection)
         indices = [index for index, row in enumerate(before) if row.name_utf16 in selected]
         receipt = {
             "files": len(before),
@@ -474,6 +559,11 @@ def run_model_helper(
         }
         if selected:
             receipt["purge_names_utf16_hex"] = [before[index].name_utf16.hex() for index in indices]
+        if capture.archive_only:
+            receipt["archive_only"] = True
+            receipt["live_state_preservation_verified"] = False
+        if capture.startup_diagnostic is not None:
+            receipt["startup_diagnostic"] = capture.startup_diagnostic
         write_archive(output / "recovery.axm", plan, receipt)
         recovered, _ = read_archive(output / "recovery.axm")
         if tuple(row.original for row in recovered.files) != before:

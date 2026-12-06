@@ -254,13 +254,12 @@ struct ax_api {
    * original filesystem/allocator decides available resources. */
   ax_i32 (*file_open_named)(void*, const char*, ax_u32 mode);
   void* (*mem_realloc)(void*, void*, ax_u32 bytes);
-  /* ABI 1.5. Named blobs owned by the currently activated original App.
-   * SAVE copies them; subsequent changes belong to that one workspace.
-   * SEND carries them with the App, and DELETE removes that copy's blobs.
-   * READ opens an invocation-owned snapshot; WRITE commits on successful
-   * close. The existing read/write/close functions operate on these handles.
-   * Application-id named files above retain their shared ABI 1.4 namespace.
-   * The capability is absent for ASPEX() calls without an App workspace. */
+  /* ABI 1.5 prefix retained for existing binaries. In Aspex 3 / ABI 1.7 this
+   * is an alias of file_open_named: /Data/<eight-hex-digit-app-ID>/<leaf>.
+   * The namespace follows the stable app ID when its AXF is moved or renamed;
+   * it does not create an original App object or require an App workspace.
+   * Older Runtime 2.x implementations used original-App workspace blobs.
+   * Private means an app-ID namespace, not access control or a process sandbox. */
   ax_i32 (*file_open_workspace)(void*, const char*, ax_u32 mode);
   /* ABI 1.6. Seek returns the new position, size the file length. Negative
    * returns are errors. Positions/counts use the stock signed 31-bit range.

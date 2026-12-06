@@ -39,6 +39,8 @@ SOURCES = [
     "services/src/resources.c",
     "services/src/exchange.c",
     "services/src/platform.c",
+    "services/src/maintenance.c",
+    "bootstrap/src/sha256.c",
     "services/src/usb_transfer.c",
     "storage/src/exchange.c",
     "storage/src/stock19148.c",

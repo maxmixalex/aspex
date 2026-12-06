@@ -17,13 +17,15 @@ The standalone native helper, build/capture commands, selective2.2-to3 upgrade
 mode, exact cleanup protocol and current limits are documented in
 [migration/HELPER.md](../../migration/HELPER.md). Its maintained ARM tests are
 boundary tests, not original-OS or physical acceptance. The RSP/QMP capture
-driver is model-only. The reserved Aspex3 maintenance handoff is implemented;
-verified pre-capture persistence/cold entry and physical backup transport remain
-requirements before complete user-facing removal is accepted.
+driver is model-only. Current Aspex3 stages only the dedicated AXDG read-only
+archive tool for controlled startup and rejects historical mutable AXUN tools.
+Verified preservation of the current live state and physical backup transport
+remain requirements before complete user-facing removal is accepted.
 
 独立 helper、构建与捕获命令、2.2到3选择性升级、清理协议和现有限制详见上述文档。
-ARM 测试不等同于原系统或真机验收；RSP/QMP 工具仅供模型使用，专用维护交接已实现，
-备份前保存保证、独立冷启门禁及真机备份传输仍须验证。
+ARM 测试不等同于原系统或真机验收；RSP/QMP 工具仅供模型使用。当前3.0只暂存专用
+AXDG只读归档工具供受控启动使用，并拒绝历史可写 AXUN 工具；当前 live-state 保存
+保证及真机备份传输仍须验证。
 
 The commands below prepare and verify evidence. They do not directly flash a
 physical calculator. The existing original-updater model workflow accepts the

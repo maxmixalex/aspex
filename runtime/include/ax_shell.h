@@ -3,8 +3,9 @@
 #include "aspex.h"
 
 #define AX_MAINTENANCE_APP_ID 0x4158554eu
+#define AX_DIAGNOSTIC_APP_ID 0x41584447u
 /* Positive internal handoff; never a public application service status. */
-#define AX_SHELL_MAINTENANCE 1
+#define AX_SHELL_RESTART 2
 
 /* The Shell is part of the resident Runtime, not an AXF application. The
  * caller keeps api/context and all Shell allocations alive for this call.
@@ -18,9 +19,10 @@ struct ax_shell_ops {
   /* Optional idempotent preparation/migration. Failure keeps file/disk tools
    * available, but blocks AXF execution until a successful retry. */
   ax_status (*migrate)(void*);
-  /* Loads an independent maintenance image; execution starts only after
-   * the Shell scope and its FAT mount have been fully closed. */
-  ax_status (*prepare_maintenance)(void*, const char* absolute_path);
+  /* Stage an archive-only startup tool through Bootstrap. No tool code runs
+   * in this session. On success Shell closes and returns to the original OS
+   * so its normal OFF path can save state before the next startup. */
+  ax_status (*arm_diagnostic)(void*, const char* absolute_path);
 };
 
 ax_status ax_shell_run(const struct ax_api*, const struct ax_shell_ops*);
