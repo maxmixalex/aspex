@@ -144,9 +144,14 @@ def manager_sources() -> set[str]:
             if (
                 path.is_file()
                 and path.suffix in {".py", ".json", ".html"}
-                and not {"tests", "patches", "rtc-model", "usb-model", "__pycache__"}.intersection(
-                    path.parts
-                )
+                and not {
+                    "tests",
+                    "patches",
+                    "rtc-model",
+                    "usb-model",
+                    "__pycache__",
+                    "licenses",
+                }.intersection(path.parts)
             ):
                 expected.add(path.relative_to(ROOT).as_posix())
     return expected

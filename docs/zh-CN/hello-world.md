@@ -19,8 +19,8 @@ export PATH="$PWD/toolchain/sysroot/usr/bin:$PATH"
 mkdir -p build/hello-project
 ```
 
-如果下载的是 `aspex-platform-2.1.0.zip`，请完整解压后进入
-`Aspex-2.1.0/SDK/`。把上面的 `poetry sync` 换成 `poetry sync --only main`；
+如果下载的是 `aspex-platform-2.1.1.zip`，请完整解压后进入
+`Aspex-2.1.1/SDK/`。把上面的 `poetry sync` 换成 `poetry sync --only main`；
 步骤 1–4 的其他构建命令相同。这个独立 SDK 包含应用构建器、头文件和示例，
 不包含 Manager、模拟器工具或完整仓库测试。SDK 内的 README 链接到本在线
 教程，不需要本地 `docs/` 目录。

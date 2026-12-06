@@ -43,9 +43,10 @@ The raw capture and owner screenshots are retained as separate private evidence;
 they are not bundled into the source repository. The exact protocol boundary is
 recorded in [the USB contract](usb-contract.md).
 
-The owner also ran Aspex Manager's native Windows read-only probe with the
-existing Microsoft driver. It returned the same FA identity and listed 58
-objects through F9, including `ASPEX5`. This is a tested host backend for
+The owner also ran the Python source version of Aspex's native Windows read-only
+probe with an existing Python installation and Microsoft driver. It returned
+the same FA identity and listed 58 objects through F9, including `ASPEX5`.
+This is a tested host backend for
 discovery, identity and ordinary object enumeration. It does not grant firmware
 or Runtime installation support. The observed Connectivity Kit File menu offers
 update checking, language and exit; no complete backup action has been verified.
@@ -53,6 +54,9 @@ update checking, language and exit; no complete backup action has been verified.
 A subsequent native Windows backup read all 58 listed objects into an 11,225-byte
 AXB archive, including one Program and no custom App workspaces. Its scope is
 ordinary exported objects, not firmware, NAND or a complete calculator state.
+This backup also used the supplied Python script. These source-backend results
+do not establish physical acceptance of the separately packaged Windows
+executable or of Program restoration.
 The guarded existing-Program experiment verified the `ASPEX5` source before
 sending the original F6 UI event. The device acknowledged completion and the
 owner reported that the ordinary Program ran. The transport report does not

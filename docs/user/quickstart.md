@@ -40,18 +40,22 @@ Use the assets and checksums attached to the selected
 
 | File or package | Purpose |
 | --- | --- |
-| `aspex-manager-2.1.0-windows-x86_64.zip` | Windows Manager: inspect and prepare packages, inspect a USB device, and back up transferable stock objects; no ARM compiler is needed |
-| `aspex-manager-2.1.0-linux-x86_64.zip` | Linux Manager for a configured emulator session, including Ubuntu 24.04 under WSL2 |
-| `aspex-platform-2.1.0.zip` | Runtime, independent AXF applications and the standalone SDK; see the folders below |
+| `aspex-manager-2.1.1-windows-x86_64.zip` | Windows Manager: inspect and prepare packages, inspect a USB device, and back up transferable stock objects; no ARM compiler is needed |
+| `aspex-manager-2.1.1-linux-x86_64.zip` | Linux Manager for a configured emulator session, including Ubuntu 24.04 under WSL2 |
+| `aspex-platform-2.1.1.zip` | Runtime, independent AXF applications and the standalone SDK; see the folders below |
 | Source archive / Git checkout | SDK, build tools, maintained emulator patches and developer documentation |
 | A prepared emulator environment | Model executable plus separately obtained original-system inputs; see the emulator guide |
 
-Extract the platform ZIP to obtain `Aspex-2.1.0/runtime/aspex-runtime.axrt`,
-applications such as `Aspex-2.1.0/apps/graphpad-1.0.0.axf`, and
-`Aspex-2.1.0/SDK/`. AXRT and AXF files are inside that ZIP, not separate release
+Extract the platform ZIP to obtain `Aspex-2.1.1/runtime/aspex-runtime.axrt`,
+applications such as `Aspex-2.1.1/apps/graphpad-1.0.0.axf`, and
+`Aspex-2.1.1/SDK/`. AXRT and AXF files are inside that ZIP, not separate release
 downloads. Runtime requires an already compatible Bootstrap; applications
 require a compatible Runtime. The SDK README provides the developer setup and
 online tutorial links.
+
+The 2.1.1 distribution contains Runtime 2.1.0 and the same accepted native
+Bootstrap and applications. This maintenance release updates the PC packages;
+an environment already using Runtime 2.1.0 does not need a native update.
 
 The GitHub source archive is not a calculator firmware installer. HP firmware,
 integrated images and NAND state are not included in public source or release

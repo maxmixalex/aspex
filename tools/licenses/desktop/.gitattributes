@@ -1,0 +1,5 @@
+# Upstream notices retain the exact bytes recorded in manifest.json.
+* -text -whitespace
+.gitattributes text eol=lf !whitespace
+README.md text eol=lf !whitespace
+manifest.json text eol=lf !whitespace

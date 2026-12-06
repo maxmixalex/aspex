@@ -28,12 +28,34 @@ cryptography, cffi, pycparser and pyelftools, and the ISx notice for the include
 extraction helper. These materials retain their own licenses; the root MIT
 license does not replace them.
 
-The Linux bundler additionally copies the host notices for collected libgcc,
-libstdc++ and zlib libraries, together with the GCC Runtime Library Exception
-and GPL text. The `licenses/` directory travels with the executable and its
-`_internal/` dependencies. `build.json` identifies dependency versions and the
-Poetry lock checksum. It records executable startup, local UI and format-parser
-smoke checks separately from native-app or USB execution.
+The reviewed native inputs and exact original notice sources are maintained in
+[`tools/licenses/desktop/manifest.json`](tools/licenses/desktop/manifest.json).
+They include CPython's incorporated-code notices, the Windows Python dependency
+notices, cryptography's resolved Rust crate notices and Rust standard-library
+notices, its embedded OpenSSL release, and the distinct libffi sources used by
+the Linux and Windows cffi wheels. The original Pillow wheel license accompanies
+the retained image libraries. Selected supplementary texts preserve the exact
+terms of the reviewed versions. Unused terminal, AVIF, WebP, color-management and
+Tk adapters are excluded from the Manager freeze.
+
+On Ubuntu, each collected host library must belong to an approved installed
+package. The bundler records its exact binary and source package versions and
+copies the package copyright, referenced complete license texts and available
+notices. This covers the actual collected libgcc, libstdc++, zlib, bzip2,
+OpenSSL, libffi and liblzma inputs, rather than assuming that Python's license
+covers them. The GCC Runtime Library Exception and GPL text also accompany the
+compiler runtime libraries. Windows CRT files must be traceable to the reviewed
+Python distribution or a redistributable SDK location, with the corresponding
+Microsoft conditions.
+
+The `licenses/` directory travels with the executable and its `_internal/`
+dependencies. `licenses/native-components.json` binds every collected ELF/PE
+file to its actual source path, checksums and original notices. Missing coverage
+or changed reviewed inputs stop packaging and release assembly. `build.json`
+identifies the source commit, dependency versions, Poetry lock checksum and
+license-inventory checksum. Executable startup, local UI, actual PPM/PNG image
+conversion and format-parser smoke checks remain separate from native-app or
+USB execution.
 
 The PC Manager archive contains no EmuGII/QEMU binary, model test framework,
 ARM toolchain, HP firmware or NAND state. Those components have separate

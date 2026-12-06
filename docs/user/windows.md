@@ -5,10 +5,13 @@ AXF/AXRT files, prepares ordinary installer Programs, communicates with the
 original USB interface and backs up transferable stock objects. It does not need
 Linux, Make or an ARM compiler for those tasks.
 
-**Windows USB probing and object backup have passed on a physical Rev 17818 calculator.**
-The native HID implementation read its identity, listed its directory and backed
-up 58 original objects using the existing Microsoft driver. Ordinary PPL was
-also checked separately; it does not establish native application support.
+**The Windows Python source tools have passed USB probing and object backup on
+a physical Rev 17818 calculator.**
+The owner ran the supplied scripts with an existing Python installation. The
+native HID implementation read its identity, listed its directory and backed
+up 58 original objects using the existing Microsoft driver. The separately
+packaged `AspexManager.exe` has not yet been tested against a physical calculator.
+Ordinary PPL was also checked separately; it does not establish native application support.
 Native Bootstrap installation, firmware recovery and native persistent storage
 remain unaccepted on hardware. The [compatibility table](compatibility.md)
 distinguishes those results.
@@ -16,15 +19,16 @@ distinguishes those results.
 ## Get the right files
 
 Download the Windows Manager asset and checksum file from the chosen
-[Aspex release](https://github.com/maxmixalex/aspex/releases). For version 2.1.0,
-the Windows asset is `aspex-manager-2.1.0-windows-x86_64.zip`. Extract the whole
+[Aspex release](https://github.com/maxmixalex/aspex/releases). For version 2.1.1,
+the Windows asset is `aspex-manager-2.1.1-windows-x86_64.zip`. Extract the whole
 archive to a writable folder, keep its dependency files and notices together,
 and start `AspexManager.exe`. The package includes its Python runtime; no separate
 Python or ARM toolchain installation is needed. The source ZIP is for developers.
 
-Download `aspex-platform-2.1.0.zip` for the supplied applications and Runtime.
-Inside its `Aspex-2.1.0` folder, `apps/` contains AXF applications and
-`runtime/aspex-runtime.axrt` is the independent Runtime. A third-party developer
+Download `aspex-platform-2.1.1.zip` for the supplied applications and Runtime.
+Inside its `Aspex-2.1.1` folder, `apps/` contains AXF applications and
+`runtime/aspex-runtime.axrt` is the independent Runtime **2.1.0** retained by this
+host maintenance release. A third-party developer
 may also supply an AXF separately. These packages are not firmware images and
 are not inputs for HP's Firmware Updater.
 The Runtime requires a compatible Bootstrap; a GUI AXF requires that Runtime.
@@ -115,6 +119,10 @@ that mode's UI and CLI commands. The native Windows USB backend does not perform
 those native management writes.
 
 ## Restore a selected Program
+
+Physical Program restoration has not yet passed acceptance. The following
+commands describe the implemented restore operation; successful object backup
+does not establish that restoration has been verified on the device.
 
 Program restoration is narrower than backup: the Manager can replay selected
 ordinary Program sources and verify their exact readback. It does not blindly

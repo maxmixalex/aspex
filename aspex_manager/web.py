@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from aspex_manager import VERSION
 from aspex_manager.__main__ import connect, probe
 from aspex_manager.backup import backup_device
 from aspex_manager.model import Model, ModelConfig
@@ -40,7 +41,7 @@ class Desktop:
         running = bool(panel and panel.alive())
         return {
             "mode": "emulator" if self.model else "physical",
-            "version": "2.1.0",
+            "version": VERSION,
             "running": running,
             "job": job,
             "output": str(self.output),
@@ -190,6 +191,7 @@ def make_server(desktop: Desktop, port: int = 0) -> ThreadingHTTPServer:
         Path(__file__)
         .with_suffix(".html")
         .read_text(encoding="utf-8")
+        .replace("__ASPEX_VERSION__", VERSION)
         .replace("__ASPEX_TOKEN__", token)
         .encode()
     )

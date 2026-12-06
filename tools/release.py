@@ -11,7 +11,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import tomllib
 import zipfile
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
@@ -19,6 +18,8 @@ from pathlib import Path, PurePosixPath
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools.json_data import decode_object, object_value, str_value
+from tools.native_licenses import verify_archive_licenses
+from tools.versions import module_version, project_versions
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,6 +31,7 @@ class Release:
     commit: str
     notes: str
     tag_preexisting: bool = True
+    runtime_version: str | None = None
 
 
 def digest(path: Path) -> str:
@@ -48,14 +50,10 @@ def source_identity(root: Path = ROOT) -> dict[str, object]:
 def check_tag(tag: str, root: Path = ROOT, *, allow_new_tag: bool = False) -> Release:
     if re.fullmatch(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", tag) is None:
         raise ValueError("Use a vMAJOR.MINOR.PATCH release tag")
-    project = object_value(
-        tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    )
-    version = str_value(project["version"])
+    versions = project_versions(root)
+    version = versions.distribution
     if tag != "v" + version:
         raise ValueError("The release tag must match the checked-out project version")
-    if any(int(part) > 255 for part in version.split(".")):
-        raise ValueError("The version exceeds the native module-version representation")
     notes = Path("docs/releases") / (version + ".md")
     if not (root / notes).is_file() or not (root / notes).read_text(encoding="utf-8").strip():
         raise ValueError("Add maintained release notes before publishing this version")
@@ -81,7 +79,7 @@ def check_tag(tag: str, root: Path = ROOT, *, allow_new_tag: bool = False) -> Re
             raise ValueError("Check out the exact commit identified by the existing release tag")
     elif not allow_new_tag:
         raise ValueError("This operation requires an existing release tag")
-    return Release(tag, version, head, notes.as_posix(), exists)
+    return Release(tag, version, head, notes.as_posix(), exists, versions.runtime)
 
 
 def expected_packages(version: str) -> dict[str, str]:
@@ -136,14 +134,29 @@ def inspect_bundle(path: Path, kind: str, release: Release, lock_digest: str) ->
         if kind == "platform":
             if record.get("includes_emulator") is not False:
                 raise ValueError("The platform release must not bundle an emulator")
+            runtime_version = str_value(record["runtime_version"], "native Runtime version")
+            if release.runtime_version is not None and runtime_version != release.runtime_version:
+                raise ValueError("The package differs from the declared native Runtime version")
+            expected_module = module_version(runtime_version)
+            runtime = object_value(record["runtime"], "Runtime receipt")
+            raw = archive.read(prefix + "/runtime/aspex-runtime.axrt")
+            if (
+                len(raw) < 64
+                or raw[:4] != b"AXRT"
+                or int.from_bytes(raw[16:20], "little") != expected_module
+                or runtime.get("module_version") != expected_module
+                or runtime.get("sha256") != hashlib.sha256(raw).hexdigest()
+            ):
+                raise ValueError("Native Runtime version, binary and receipt do not agree")
             required = ("LICENSE", "licenses/newlib.txt", "licenses/gcc-runtime-exception.txt")
         else:
             if record.get("platform") != kind or record.get("poetry_lock_sha256") != lock_digest:
                 raise ValueError("The desktop package used a different platform or dependency lock")
             smoke = object_value(record["smoke"], "desktop smoke result")
-            for name in ("http_ui", "clean_shutdown", "synthetic_axf_inspection"):
+            for name in ("http_ui", "clean_shutdown", "synthetic_axf_inspection", "lcd_ppm_png"):
                 if smoke.get(name) is not True:
                     raise ValueError("The desktop package did not pass its executable smoke check")
+            verify_archive_licenses(archive)
             executable = "AspexManager.exe" if kind == "windows" else "AspexManager"
             required = (
                 executable,

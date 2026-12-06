@@ -8,6 +8,7 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
+from aspex_manager import VERSION
 from aspex_manager.protocol import StockClient
 from aspex_manager.windows import WindowsHid, enumerate_devices
 
@@ -62,7 +63,7 @@ def print_json(value: object, output: Path | None = None) -> None:
 
 def parser() -> argparse.ArgumentParser:
     argument_parser = argparse.ArgumentParser(description="Aspex Manager for HP 39gII")
-    argument_parser.add_argument("--version", action="version", version="Aspex Manager 2.1.0")
+    argument_parser.add_argument("--version", action="version", version=f"Aspex Manager {VERSION}")
     argument_parser.add_argument("--model", type=Path, help="local emulator session configuration")
     argument_parser.add_argument(
         "--no-browser", action="store_true", help="print the local UI address"

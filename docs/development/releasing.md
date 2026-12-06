@@ -8,8 +8,13 @@ neither workflow downloads proprietary firmware or a prepared NAND state.
 ## Prepare the version
 
 Finish and commit the maintained source, tests, documentation and selected
-demonstrations. Update the project version, Runtime module version and Manager
-version together. Add `docs/releases/MAJOR.MINOR.PATCH.md` with actual changes,
+demonstrations. Update the project distribution version and the shared Manager
+`VERSION` together. Set `[tool.aspex].runtime-version` in `pyproject.toml` to the
+native AXRT version actually being shipped. Host-only maintenance releases may
+retain an already accepted Runtime and Bootstrap; do not relabel their native
+headers or rebuild them just to match a PC package version. The platform builder
+and release verifier check the declared Runtime version against the AXRT bytes
+and receipt. Add `docs/releases/MAJOR.MINOR.PATCH.md` with actual changes,
 upgrade requirements, support boundaries and links to acceptance evidence.
 Run the documented clean-checkout checks before choosing the release commit.
 
@@ -37,13 +42,14 @@ locked there.
 
 | Job | Required checks and output |
 | --- | --- |
-| Linux, Python 3.12 | Python lint, format, strict typing and unittest; checksum-verified ARM toolchain; one normal independent ARM build; C formatting, Clang, Catalog and Bootstrap gates; platform ZIP and Linux Manager ZIP |
+| Linux, Python 3.12.16 | Python lint, format, strict typing and unittest; checksum-verified ARM toolchain; one normal independent ARM build; C formatting, Clang, Catalog and Bootstrap gates; platform ZIP and Linux Manager ZIP |
 | Linux, Python 3.14 | The complete Python quality and unittest tasks with the same lock file |
-| Windows x64, Python 3.12 | Windows static typing, Manager protocol and HID ownership tests; Windows Manager ZIP |
+| Windows x64, Python 3.12.10 | Windows static typing, Manager protocol and HID ownership tests; Windows Manager ZIP |
 | Publish | Exact three-package set, ZIP integrity, source/version/lock identity, required notices, public-content exclusions and combined checksums |
 
 Each Manager bundler starts its actual frozen executable, loads its local HTTP
-interface, inspects a synthetic AXF container and closes the server. It repeats
+interface, checks the LCD PPM-to-PNG conversion and preserved pixels, inspects a
+synthetic AXF container and closes the server. It repeats
 those checks after extracting the distributed ZIP into a separate directory.
 The synthetic parser fixture is not an ARM execution test. The platform bundler
 checks native build receipts and includes the standalone application SDK.
@@ -53,18 +59,64 @@ The build jobs have read-only repository access. Only the publishing job has
 `contents: write`. Actions transfers contain the final ZIPs, expire after one
 day and serve only the current release run. They are not the download archive.
 
+## Desktop native dependencies and original notices
+
+Desktop packaging supports the reviewed x86-64 CPython builds pinned in the
+workflows: 3.12.16 on Ubuntu 24.04 and 3.12.10 on Windows 2022. These are packaging
+profiles; the source project still supports Python 3.12 and later, and normal
+Python tests include 3.14. An interpreter assembled with unrecorded static
+dependencies is not a supported redistribution input.
+
+`tools/native_licenses.py` reads the actual PyInstaller collection receipt.
+Every collected ELF or PE file, including a dereferenced native-library alias,
+must have an identified source, source checksum and original license notices.
+The archive records those inputs in `licenses/native-components.json`, including
+exact collection paths. Windows SDK redistributables must come from a Redist
+location. Ubuntu shared libraries must be owned by the expected installed
+package; its exact binary and source package versions, copyright file, referenced
+complete license texts and available notices are copied. Python and wheel-native
+bytes must match the reviewed profiles in
+[`tools/licenses/desktop/manifest.json`](../../tools/licenses/desktop/manifest.json).
+The selected original notices accompany that manifest inside the archive.
+
+The Manager only needs PPM input and PNG output for the calculator display.
+Its freeze excludes unused terminal modules and Pillow's AVIF, WebP, color
+management and Tk adapters. The actual frozen image conversion is tested before
+and after ZIP extraction. This does not change the SDK's Pillow dependency.
+
+To upgrade a desktop interpreter or a locked native wheel, inspect the actual
+retained native inputs on both supported platforms. Obtain original notices from
+the exact corresponding source releases, verify source checksums, then update
+the reviewed profiles and workflow pins together. Do not substitute a general
+Python or wheel license for a dependency's own copyright and terms. Unknown
+native inputs or changed reviewed bytes stop packaging. Normal CI builds both
+desktop packages and retains only their final ZIP, checksums and verification
+receipt for one day, so this gate runs before a release is requested.
+
+The release assembler checks inventory, native files and original-notice hashes
+again using only the archive. A downloaded ZIP does not need access to the
+builder's filesystem or the recipient's package database. This establishes
+recorded input and notice coverage, not byte-for-byte reproducibility across
+different host Python builds.
+
 ## Public assets
 
-For version 2.1.0, the release contains:
+For version 2.1.1, the release contains:
 
-- `aspex-platform-2.1.0.zip`: independent AXRT and AXF files, Aspex Bootstrap
+- `aspex-platform-2.1.1.zip`: independent AXRT and AXF files, Aspex Bootstrap
   objects, symbols, SDK, source receipts and required license notices.
-- `aspex-manager-2.1.0-windows-x86_64.zip`: Windows desktop application, Python
+- `aspex-manager-2.1.1-windows-x86_64.zip`: Windows desktop application, Python
   runtime, dependencies and notices.
-- `aspex-manager-2.1.0-linux-x86_64.zip`: Linux desktop application and its host
+- `aspex-manager-2.1.1-linux-x86_64.zip`: Linux desktop application and its host
   dependencies, suitable for use beside the separately prepared emulator.
 - `release.json`: source/tag/version, dependency-lock hash and package identities.
 - `SHA256SUMS`: SHA-256 values for the three ZIPs and `release.json`.
+
+Distribution 2.1.1 retains Runtime 2.1.0 (`module_version = 0x00020100`),
+Bootstrap ABI 1.1 and all eleven accepted native product byte sequences.
+The platform receipt and combined release manifest name the Runtime version
+separately from the distribution tag. Future Runtime changes require their own
+native build and original-OS acceptance, even when the host package changes too.
 
 The public packages contain no HP firmware, integrated firmware image, NAND,
 ARM compiler, emulator binary, model source checkout or development cache.
@@ -87,7 +139,7 @@ From a clean checkout of the chosen tag on Linux:
 
 ```sh
 poetry sync --with bundle
-poetry run python tools/release.py check --tag v2.1.0
+poetry run python tools/release.py check --tag v2.1.1
 poetry run poe python-check
 poetry run python toolchain/install.py --download
 poetry run python tools/project.py cpp-check --out build/release
@@ -103,7 +155,7 @@ To assemble assets without publishing, put only the three final ZIPs under a
 new, ignored directory such as `dist/incoming`, then run:
 
 ```sh
-poetry run python tools/release.py assemble --tag v2.1.0 \
+poetry run python tools/release.py assemble --tag v2.1.1 \
   --incoming dist/incoming --out dist/release
 ```
 

@@ -70,7 +70,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          python-version: '3.12'
+          python-version: '3.12.16'
       - name: Install host prerequisites and locked dependencies
         run: |
           sudo apt-get update
@@ -135,7 +135,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          python-version: '3.12'
+          python-version: '3.12.10'
           architecture: x64
       - name: Install locked bundling dependencies
         run: |
@@ -148,6 +148,7 @@ jobs:
           poetry run mypy --platform win32 aspex_manager tools/bundle_manager.py
           poetry run python -m unittest discover -s tests -p test_manager.py -v
           poetry run python -m unittest discover -s tests -p test_windows_hid.py -v
+          poetry run python -m unittest discover -s tests -p test_native_licenses.py -v
       - name: Build and test the distributed Windows executable
         run: poetry run python tools/bundle_manager.py --out dist/windows-manager
       - name: Transfer only the final Windows ZIP

@@ -68,17 +68,27 @@ jobs:
       # No proprietary firmware or NAND is downloaded or supplied to CI.
       # These checks establish build and adapter contracts, not original-OS execution.
 
-  windows-manager:
-    name: Windows user package
-    runs-on: windows-2022
+  desktop-package:
+    name: ${{ matrix.platform }} user package
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux
+            python-version: '3.12.16'
+          - os: windows-2022
+            platform: windows
+            python-version: '3.12.10'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python-version }}
           architecture: x64
       - name: Install Poetry and locked bundling dependencies
         run: |
@@ -91,16 +101,18 @@ jobs:
           poetry run mypy --platform win32 aspex_manager tools/bundle_manager.py
           poetry run python -m unittest discover -s tests -p test_manager.py -v
           poetry run python -m unittest discover -s tests -p test_windows_hid.py -v
-      - name: Build and smoke-test the standalone Windows Manager
-        run: poetry run python tools/bundle_manager.py --out dist/windows-manager
+          poetry run python -m unittest discover -s tests -p test_native_licenses.py -v
+      - name: Build, check native license closure and smoke-test the standalone Manager
+        run: poetry run python tools/bundle_manager.py --out dist/${{ matrix.platform }}-manager
       - name: Retain the final user package briefly
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: aspex-manager-windows-x86_64
+          name: aspex-manager-${{ matrix.platform }}-x86_64
           path: |
-            dist/windows-manager/aspex-manager-*-windows-x86_64.zip
-            dist/windows-manager/SHA256SUMS
+            dist/${{ matrix.platform }}-manager/aspex-manager-*-${{ matrix.platform }}-x86_64.zip
+            dist/${{ matrix.platform }}-manager/SHA256SUMS
+            dist/${{ matrix.platform }}-manager/verification.json
           if-no-files-found: error
           compression-level: 0
           retention-days: 1

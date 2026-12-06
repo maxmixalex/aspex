@@ -29,12 +29,50 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from aspex_manager import VERSION
 from runtime.tools.axf import ARCH, FIELDS, HEADER, MAGIC, PLATFORM, checksum, encode_metadata
-from tools.json_data import decode_object
+from tools.json_data import decode_object, object_value
+from tools.native_licenses import collect as collect_native_licenses
+from tools.native_licenses import verify_archive_licenses
 from tools.release import source_identity
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "2.1.0"
+EXCLUDED_MODULES = (
+    "pytest",
+    "unicorn",
+    "readline",
+    "_curses",
+    "_curses_panel",
+    "curses",
+    "PIL.AvifImagePlugin",
+    "PIL._avif",
+    "PIL.WebPImagePlugin",
+    "PIL._webp",
+    "PIL.ImageCms",
+    "PIL._imagingcms",
+    "PIL.ImageTk",
+    "PIL._imagingtk",
+)
+
+ENTRY_SOURCE = """import io
+import json
+import sys
+
+if sys.argv[1:] == ["--aspex-bundle-image-check"]:
+    from PIL import Image
+    with Image.open(io.BytesIO(b"P6\\n2 1\\n255\\n\\xff\\x00\\x00\\x00\\x00\\xff")) as source:
+        resized = source.resize((512, 256), Image.Resampling.NEAREST)
+        output = io.BytesIO()
+        resized.save(output, format="PNG")
+    with Image.open(io.BytesIO(output.getvalue())) as restored:
+        assert restored.size == (512, 256)
+        assert restored.getpixel((0, 0)) == (255, 0, 0)
+        assert restored.getpixel((511, 255)) == (0, 0, 255)
+    print(json.dumps({"ppm_to_png": True, "nearest_pixels_preserved": True}))
+else:
+    from aspex_manager.__main__ import main
+    raise SystemExit(main())
+"""
 
 
 def digest(path: Path) -> str:
@@ -48,6 +86,14 @@ def smoke(executable: Path) -> dict[str, object]:
     ).strip()
     if version != f"Aspex Manager {VERSION}":
         raise RuntimeError("Packaged Manager version mismatch")
+    image_check = decode_object(
+        subprocess.check_output(
+            [str(executable), "--aspex-bundle-image-check"], cwd=executable.parent, timeout=30
+        ),
+        "frozen LCD image check",
+    )
+    if image_check != {"ppm_to_png": True, "nearest_pixels_preserved": True}:
+        raise RuntimeError("The frozen LCD PPM/PNG path failed")
     process = subprocess.Popen(
         [str(executable), "--no-browser"],
         stdin=subprocess.DEVNULL,
@@ -117,6 +163,7 @@ def smoke(executable: Path) -> dict[str, object]:
         "http_ui": True,
         "clean_shutdown": True,
         "synthetic_axf_inspection": True,
+        "lcd_ppm_png": True,
         "usb_executed": False,
         "native_application_executed": False,
     }
@@ -209,30 +256,7 @@ def copy_licenses(destination: Path) -> dict[str, str]:
     shutil.copy2(ROOT / "LICENSE", destination / "Aspex-MIT.txt")
     shutil.copy2(ROOT / "THIRD-PARTY.md", destination / "Aspex-THIRD-PARTY.md")
     shutil.copy2(ROOT / "tools/licenses/ISx-MIT.txt", destination / "ISx-MIT.txt")
-    if platform.system() == "Linux":
-        copy_linux_notices(destination)
     return versions
-
-
-def copy_linux_notices(destination: Path) -> None:
-    """Retain the installed notices for non-Python libraries collected on Linux."""
-    internal = destination.parent / "_internal"
-    notices = {
-        "libgcc_s.so.1": Path("/usr/share/doc/libgcc-s1/copyright"),
-        "libstdc++.so.6": Path("/usr/share/doc/libstdc++6/copyright"),
-        "libz.so.1": Path("/usr/share/doc/zlib1g/copyright"),
-    }
-    for library, notice in notices.items():
-        if not (internal / library).is_file():
-            continue
-        if not notice.is_file():
-            raise FileNotFoundError(
-                f"Install the host license notice for bundled {library}: {notice}"
-            )
-        shutil.copy2(notice, destination / f"{library}-copyright.txt")
-    if any((internal / library).is_file() for library in ("libgcc_s.so.1", "libstdc++.so.6")):
-        for name in ("GPL-3.txt", "gcc-runtime-exception.txt"):
-            shutil.copy2(ROOT / "sdk/licenses" / name, destination / name)
 
 
 def verify_archive(archive: Path, target_os: str) -> dict[str, object]:
@@ -244,6 +268,7 @@ def verify_archive(archive: Path, target_os: str) -> dict[str, object]:
         names = bundle.namelist()
         if len(names) != len(set(names)):
             raise ValueError("Duplicate desktop archive member")
+        native_licenses = verify_archive_licenses(bundle)
         # App restore records these exact sources before starting the model.
         # Frozen Python modules alone do not satisfy that on-disk contract.
         for relative in (
@@ -283,6 +308,7 @@ def verify_archive(archive: Path, target_os: str) -> dict[str, object]:
         "license_files": len([name for name in names if "/licenses/" in name]),
         "omits_emulator_tests": True,
         "app_restore_sources_verified": True,
+        "native_license_closure": native_licenses,
     }
 
 
@@ -298,8 +324,11 @@ def build(output: Path) -> Path:
     work = ROOT / "build" / f"manager-{target_os}"
     work.mkdir(parents=True, exist_ok=True)
     entry = work / "entry.py"
-    entry.write_text(
-        "from aspex_manager.__main__ import main\nraise SystemExit(main())\n", encoding="utf-8"
+    entry.write_text(ENTRY_SOURCE, encoding="utf-8")
+    hooks = work / "hooks"
+    hooks.mkdir(exist_ok=True)
+    (hooks / "hook-PIL.Image.py").write_text(
+        'hiddenimports = ["PIL.PpmImagePlugin", "PIL.PngImagePlugin"]\n', encoding="utf-8"
     )
     arguments = [
         sys.executable,
@@ -307,6 +336,7 @@ def build(output: Path) -> Path:
         "PyInstaller",
         "--noconfirm",
         "--clean",
+        "--noupx",
         "--onedir",
         "--name",
         "AspexManager",
@@ -318,11 +348,11 @@ def build(output: Path) -> Path:
         str(work / "pyinstaller"),
         "--specpath",
         str(work),
-        "--exclude-module",
-        "pytest",
-        "--exclude-module",
-        "unicorn",
+        "--additional-hooks-dir",
+        str(hooks),
     ]
+    for module in EXCLUDED_MODULES:
+        arguments.extend(["--exclude-module", module])
     # Model receipts hash maintained source files at runtime. Include those
     # small MIT sources as data, in addition to PyInstaller's executable code.
     for directory in ("aspex_manager", "emulator", "firmware", "tools", "catalog/tools"):
@@ -330,9 +360,14 @@ def build(output: Path) -> Path:
             if (
                 source.is_file()
                 and source.suffix in (".py", ".json", ".html")
-                and not {"tests", "patches", "rtc-model", "usb-model", "__pycache__"}.intersection(
-                    source.parts
-                )
+                and not {
+                    "tests",
+                    "patches",
+                    "rtc-model",
+                    "usb-model",
+                    "__pycache__",
+                    "licenses",
+                }.intersection(source.parts)
             ):
                 arguments.extend(["--add-data", f"{source}:{source.parent.relative_to(ROOT)}"])
     # The restore observer hashes the AXF metadata validator as raw source.
@@ -343,6 +378,9 @@ def build(output: Path) -> Path:
     executable = folder / ("AspexManager.exe" if target_os == "windows" else "AspexManager")
     result = smoke(executable)
     versions = copy_licenses(folder / "licenses")
+    native_licenses = collect_native_licenses(
+        folder, work / "pyinstaller/AspexManager/COLLECT-00.toc"
+    )
     readme = (
         f"Aspex Manager {VERSION}\n\n"
         "Extract the entire folder, then open AspexManager.exe (Windows) or AspexManager (Linux).\n"
@@ -365,6 +403,8 @@ def build(output: Path) -> Path:
         "dependencies": versions,
         "poetry_lock_sha256": digest(ROOT / "poetry.lock"),
         "smoke": result,
+        "native_license_inventory_sha256": digest(folder / "licenses/native-components.json"),
+        "native_license_components": len(object_value(native_licenses["components"])),
         "includes_firmware": False,
         "includes_arm_toolchain": False,
     }

@@ -1,0 +1,2797 @@
+{
+  "schema": "aspex.desktop-license-assets.v1",
+  "review_date": "2026-12-06",
+  "scope": "Exact original notice texts and audited native inputs for the supported Aspex Manager desktop builds. These profiles do not authorize unknown dependency versions or rebuilds.",
+  "groups": {
+    "python-3.12.10": {
+      "source": "https://github.com/python/cpython/tree/v3.12.10",
+      "version": "3.12.10",
+      "files": [
+        {
+          "file": "cpython/3.12-history-and-license.rst",
+          "source": "https://github.com/python/cpython/blob/v3.12.10/Doc/license.rst",
+          "git_blob": "320c47ec706e64f623bdf48c5a02760bb83f7db8",
+          "sha256": "341832873fd316a37927e79385093fbbfd40a467428480835fe435a80cadf4e5",
+          "bytes": 54130
+        },
+        {
+          "file": "cpython/expat-2.7.1-COPYING.txt",
+          "source": "https://github.com/python/cpython/blob/v3.12.10/Modules/expat/COPYING",
+          "git_blob": "ce9e5939291e45f9633f540efc6ae58a26c041ef",
+          "sha256": "122f2c27000472a201d337b9b31f7eb2b52d091b02857061a8880371612d9534",
+          "bytes": 1144
+        },
+        {
+          "file": "cpython/HACL-NOTICE.txt",
+          "source": "https://github.com/python/cpython/blob/v3.12.10/Modules/_hacl/Hacl_Hash_SHA2.c",
+          "source_git_blob": "4b6af5fc78c68016514dd82aaec363a4012eb679",
+          "sha256": "998ce04fb8ad9dedb0bc1b44938f8c3dcf1089780fa105ce1c8c30fb5554d78c",
+          "bytes": 1207,
+          "extraction": "First original MIT license comment, unmodified."
+        },
+        {
+          "file": "cpython/libmpdec-2.5.1-NOTICE.txt",
+          "source": "https://github.com/python/cpython/blob/v3.12.10/Modules/_decimal/libmpdec/mpdecimal.h",
+          "source_git_blob": "24c280b00ebcd008e3fb9c4288e53561f542fd69",
+          "extraction": "First complete original C comment, byte-for-byte, followed by LF.",
+          "sha256": "b07528d8b1dbf1e2d2741052996f0876e23342ce2d30d0effa39c5457716c25a",
+          "bytes": 1359
+        }
+      ],
+      "components": [
+        {
+          "name": "CPython",
+          "version": "3.12.10",
+          "license": "PSF-2.0",
+          "notice": "cpython/3.12-history-and-license.rst",
+          "included_notices": "Full upstream history/license document, including dtoa, SipHash, cfuhash and the interpreter dependencies described there."
+        },
+        {
+          "name": "Expat",
+          "version": "2.7.1",
+          "license": "MIT",
+          "notice": "cpython/expat-2.7.1-COPYING.txt",
+          "source": "https://github.com/python/cpython/tree/v3.12.10/Modules/expat",
+          "version_evidence": "Bundled pyexpat native version string and matching CPython source tag."
+        },
+        {
+          "name": "HACL*",
+          "license": "MIT",
+          "notice": "cpython/HACL-NOTICE.txt",
+          "source": "https://github.com/python/cpython/blob/v3.12.10/Modules/_hacl/Hacl_Hash_SHA2.c",
+          "source_git_blob": "4b6af5fc78c68016514dd82aaec363a4012eb679",
+          "version_evidence": "Vendored source at the exact CPython tag; original complete MIT comment preserved."
+        },
+        {
+          "name": "libmpdec",
+          "version": "2.5.1",
+          "license": "BSD-2-Clause",
+          "notice": "cpython/libmpdec-2.5.1-NOTICE.txt",
+          "source": "https://github.com/python/cpython/tree/v3.12.10/Modules/_decimal/libmpdec",
+          "version_evidence": "Exact CPython vendored source and native _decimal version marker."
+        }
+      ]
+    },
+    "python-3.12.16": {
+      "source": "https://github.com/python/cpython/tree/v3.12.16",
+      "version": "3.12.16",
+      "files": [
+        {
+          "file": "cpython/3.12-history-and-license.rst",
+          "source": "https://github.com/python/cpython/blob/v3.12.16/Doc/license.rst",
+          "git_blob": "320c47ec706e64f623bdf48c5a02760bb83f7db8",
+          "sha256": "341832873fd316a37927e79385093fbbfd40a467428480835fe435a80cadf4e5",
+          "bytes": 54130
+        },
+        {
+          "file": "cpython/expat-2.9.0-COPYING.txt",
+          "source": "https://github.com/python/cpython/blob/v3.12.16/Modules/expat/COPYING",
+          "git_blob": "c6d184a8aae845ce7bf4d195b214d8244d457f8f",
+          "sha256": "31b15de82aa19a845156169a17a5488bf597e561b2c318d159ed583139b25e87",
+          "bytes": 1144
+        },
+        {
+          "file": "cpython/HACL-NOTICE.txt",
+          "source": "https://github.com/python/cpython/blob/v3.12.16/Modules/_hacl/Hacl_Hash_SHA2.c",
+          "source_git_blob": "4b6af5fc78c68016514dd82aaec363a4012eb679",
+          "sha256": "998ce04fb8ad9dedb0bc1b44938f8c3dcf1089780fa105ce1c8c30fb5554d78c",
+          "bytes": 1207,
+          "extraction": "First original MIT license comment, unmodified."
+        },
+        {
+          "file": "cpython/libmpdec-2.5.1-NOTICE.txt",
+          "source": "https://github.com/python/cpython/blob/v3.12.10/Modules/_decimal/libmpdec/mpdecimal.h",
+          "source_git_blob": "24c280b00ebcd008e3fb9c4288e53561f542fd69",
+          "extraction": "First complete original C comment, byte-for-byte, followed by LF.",
+          "sha256": "b07528d8b1dbf1e2d2741052996f0876e23342ce2d30d0effa39c5457716c25a",
+          "bytes": 1359
+        }
+      ],
+      "components": [
+        {
+          "name": "CPython",
+          "version": "3.12.16",
+          "license": "PSF-2.0",
+          "notice": "cpython/3.12-history-and-license.rst",
+          "included_notices": "Full upstream history/license document, including dtoa, SipHash, cfuhash and the interpreter dependencies described there."
+        },
+        {
+          "name": "Expat",
+          "version": "2.9.0",
+          "license": "MIT",
+          "notice": "cpython/expat-2.9.0-COPYING.txt",
+          "source": "https://github.com/python/cpython/tree/v3.12.16/Modules/expat",
+          "version_evidence": "Bundled pyexpat native version string and matching CPython source tag."
+        },
+        {
+          "name": "HACL*",
+          "license": "MIT",
+          "notice": "cpython/HACL-NOTICE.txt",
+          "source": "https://github.com/python/cpython/blob/v3.12.16/Modules/_hacl/Hacl_Hash_SHA2.c",
+          "source_git_blob": "4b6af5fc78c68016514dd82aaec363a4012eb679",
+          "version_evidence": "Vendored source at the exact CPython tag; original complete MIT comment preserved."
+        },
+        {
+          "name": "libmpdec",
+          "version": "2.5.1",
+          "license": "BSD-2-Clause",
+          "notice": "cpython/libmpdec-2.5.1-NOTICE.txt",
+          "source": "https://github.com/python/cpython/tree/v3.12.16/Modules/_decimal/libmpdec",
+          "version_evidence": "Exact CPython vendored source and native _decimal version marker."
+        }
+      ]
+    },
+    "python-windows-3.12.10": {
+      "version": "3.12.10",
+      "source": "https://github.com/python/cpython/blob/v3.12.10/PCbuild/get_externals.bat",
+      "build_profile": "https://github.com/python/cpython/blob/v3.12.10/PCbuild/python.props",
+      "license_assembly": "https://github.com/python/cpython/blob/v3.12.10/PCbuild/regen.targets",
+      "files": [
+        {
+          "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+          "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+          "member": "LICENSE.txt",
+          "sha256": "e502c6b880ff58d614901495a9009c136539cd0b1e2a2abb8fc00b934c203419",
+          "file": "cpython/windows-3.12.10-LICENSE.txt",
+          "bytes": 36874
+        },
+        {
+          "file": "cpython/windows-crtlicense.txt",
+          "source": "https://github.com/python/cpython/blob/v3.12.10/PC/crtlicense.txt",
+          "git_blob": "f86841f263efe824f4336d162a6662881a7aad10",
+          "sha256": "3c71b3ae243121f6f227374cd1ef7c59ed07b1969b330d0e947f91a3a1b3fd73",
+          "bytes": 1738
+        },
+        {
+          "file": "openssl/LICENSE.txt",
+          "source": "https://github.com/openssl/openssl/blob/openssl-3.0.16/LICENSE.txt",
+          "git_blob": "49cc83d2ee29d13453188217f0e4edd70c7f842f",
+          "sha256": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a",
+          "bytes": 10175
+        },
+        {
+          "file": "cpython/xz-5.2.5-COPYING.txt",
+          "source": "https://github.com/python/cpython-source-deps/blob/xz-5.2.5/COPYING",
+          "git_blob": "20e60d5b2427334e1fec6701e7c5ad0da0bc8a5d",
+          "sha256": "bcb02973ef6e87ea73d331b3a80df7748407f17efdb784b61b47e0e610d3bb5c",
+          "bytes": 2775
+        },
+        {
+          "file": "cpython/zlib-1.3.1-LICENSE.txt",
+          "source": "https://github.com/python/cpython-source-deps/blob/zlib-1.3.1/LICENSE",
+          "git_blob": "ab8ee6f71428c3e4646b12b64ad387cde33462e5",
+          "sha256": "845efc77857d485d91fb3e0b884aaa929368c717ae8186b66fe1ed2495753243",
+          "bytes": 1002
+        }
+      ],
+      "components": [
+        {
+          "name": "OpenSSL",
+          "version": "3.0.16",
+          "license": "Apache-2.0",
+          "notice": "openssl/LICENSE.txt",
+          "members": [
+            "libcrypto-3.dll",
+            "libssl-3.dll"
+          ],
+          "version_evidence": "PE file version and byte match to the official CPython embeddable distribution.",
+          "notice_file": "The official openssl-3.0.16 tag has LICENSE.txt and no separate root NOTICE file."
+        },
+        {
+          "name": "libffi",
+          "version": "3.4.4",
+          "license": "MIT",
+          "notice": "cpython/windows-3.12.10-LICENSE.txt",
+          "members": [
+            "libffi-8.dll"
+          ],
+          "version_evidence": "CPython v3.12.10 external dependency configuration.",
+          "notice_location": "Original libffi terms in the CPython-assembled license."
+        },
+        {
+          "name": "bzip2",
+          "version": "1.0.8",
+          "license": "bzip2-1.0.6",
+          "notice": "cpython/windows-3.12.10-LICENSE.txt",
+          "members": [
+            "_bz2.pyd"
+          ],
+          "version_evidence": "CPython external dependency configuration and native marker.",
+          "notice_location": "Original libbzip2 terms in the CPython-assembled license."
+        },
+        {
+          "name": "XZ liblzma",
+          "version": "5.2.5",
+          "license": "LicenseRef-Public-Domain",
+          "notice": "cpython/xz-5.2.5-COPYING.txt",
+          "members": [
+            "_lzma.pyd"
+          ],
+          "version_evidence": "CPython v3.12.10 external dependency and liblzma build configurations.",
+          "scope": "The compiled library; the GPL/LGPL command-line utilities are not included."
+        },
+        {
+          "name": "zlib",
+          "version": "1.3.1",
+          "license": "Zlib",
+          "notice": "cpython/zlib-1.3.1-LICENSE.txt",
+          "members": [
+            "python312.dll"
+          ],
+          "version_evidence": "CPython build configuration and native marker."
+        },
+        {
+          "name": "Microsoft Visual C++ runtime",
+          "version": "14.42.34438.0",
+          "license": "LicenseRef-Microsoft-Distributable-Code",
+          "notice": "cpython/windows-crtlicense.txt",
+          "members": [
+            "VCRUNTIME140.dll",
+            "VCRUNTIME140_1.dll"
+          ],
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files",
+          "scope": "Separate Microsoft redistribution conditions; unmodified redistributable source must be recorded."
+        },
+        {
+          "name": "Microsoft Universal C Runtime and API sets",
+          "version": "10.0.26100.1742",
+          "license": "LicenseRef-Microsoft-Distributable-Code",
+          "notice": "cpython/windows-crtlicense.txt",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "scope": "Exact reviewed DLL bytes from an SDK Redist directory; not a grant for arbitrary system DLLs."
+        },
+        {
+          "name": "Expat",
+          "version": "2.7.1",
+          "license": "MIT",
+          "notice": "cpython/expat-2.7.1-COPYING.txt",
+          "source": "https://github.com/python/cpython/tree/v3.12.10/Modules/expat",
+          "version_evidence": "Bundled pyexpat native version string and matching CPython source tag.",
+          "notice_group": "python-3.12.10"
+        },
+        {
+          "name": "HACL*",
+          "license": "MIT",
+          "notice": "cpython/HACL-NOTICE.txt",
+          "source": "https://github.com/python/cpython/blob/v3.12.10/Modules/_hacl/Hacl_Hash_SHA2.c",
+          "source_git_blob": "4b6af5fc78c68016514dd82aaec363a4012eb679",
+          "version_evidence": "Vendored source at the exact CPython tag; original complete MIT comment preserved.",
+          "notice_group": "python-3.12.10"
+        },
+        {
+          "name": "libmpdec",
+          "version": "2.5.1",
+          "license": "BSD-2-Clause",
+          "notice": "cpython/libmpdec-2.5.1-NOTICE.txt",
+          "source": "https://github.com/python/cpython/tree/v3.12.10/Modules/_decimal/libmpdec",
+          "version_evidence": "Exact CPython vendored source and native _decimal version marker.",
+          "notice_group": "python-3.12.10"
+        }
+      ]
+    },
+    "cryptography-50.0.0": {
+      "version": "50.0.0",
+      "source": "https://github.com/pyca/cryptography/tree/50.0.0",
+      "files": [
+        {
+          "file": "openssl/LICENSE.txt",
+          "source": "https://github.com/openssl/openssl/blob/openssl-4.0.1/LICENSE.txt",
+          "git_blob": "49cc83d2ee29d13453188217f0e4edd70c7f842f",
+          "sha256": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a",
+          "bytes": 10175
+        },
+        {
+          "source": "https://static.rust-lang.org/dist/2026-07-16/rust-std-1.97.1-x86_64-pc-windows-msvc.tar.xz",
+          "archive_sha256": "05f356609926e663a81e9697077214236514b2f9ff7a36e63b0070f43f073f66",
+          "member": "rust-std-1.97.1-x86_64-pc-windows-msvc/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+          "manifest_source": "https://static.rust-lang.org/dist/channel-rust-1.97.1.toml",
+          "manifest_sha256": "03569b1886ceb5c05276b50c8431ab111de944cd6140fe1fa7d821dd8e0f29cf",
+          "file": "rust-1.97.1/LICENSE-APACHE",
+          "bytes": 9723
+        },
+        {
+          "source": "https://static.rust-lang.org/dist/2026-07-16/rust-std-1.97.1-x86_64-pc-windows-msvc.tar.xz",
+          "archive_sha256": "05f356609926e663a81e9697077214236514b2f9ff7a36e63b0070f43f073f66",
+          "member": "rust-std-1.97.1-x86_64-pc-windows-msvc/COPYRIGHT",
+          "sha256": "172020dbfd5b53a226dfde77616190a48dcff519b0bc0e6deb91a8450782c4af",
+          "manifest_source": "https://static.rust-lang.org/dist/channel-rust-1.97.1.toml",
+          "manifest_sha256": "03569b1886ceb5c05276b50c8431ab111de944cd6140fe1fa7d821dd8e0f29cf",
+          "file": "rust-1.97.1/COPYRIGHT",
+          "bytes": 1571
+        },
+        {
+          "source": "https://static.rust-lang.org/dist/2026-07-16/rust-std-1.97.1-x86_64-pc-windows-msvc.tar.xz",
+          "archive_sha256": "05f356609926e663a81e9697077214236514b2f9ff7a36e63b0070f43f073f66",
+          "member": "rust-std-1.97.1-x86_64-pc-windows-msvc/LICENSE-MIT",
+          "sha256": "b71bd43a069ca0641a9ecfe585ca7b3c53b5cc1608f8b68321168698e28b5ea1",
+          "manifest_source": "https://static.rust-lang.org/dist/channel-rust-1.97.1.toml",
+          "manifest_sha256": "03569b1886ceb5c05276b50c8431ab111de944cd6140fe1fa7d821dd8e0f29cf",
+          "file": "rust-1.97.1/LICENSE-MIT",
+          "bytes": 1068
+        },
+        {
+          "source": "https://static.rust-lang.org/dist/2026-07-16/rustc-1.97.1-x86_64-pc-windows-msvc.tar.xz",
+          "archive_sha256": "0119e2788f3391a891b2e0fe611e82b433670eeae76c45995b081d0ac7715c6d",
+          "member": "rustc-1.97.1-x86_64-pc-windows-msvc/rustc/share/doc/rust/COPYRIGHT-library.html",
+          "sha256": "0a65bb747c49c7bb816cbc7188319bd6e4e8d08091c1190b8a3c0971c47968ed",
+          "manifest_source": "https://static.rust-lang.org/dist/channel-rust-1.97.1.toml",
+          "manifest_sha256": "03569b1886ceb5c05276b50c8431ab111de944cd6140fe1fa7d821dd8e0f29cf",
+          "file": "rust-1.97.1/COPYRIGHT-library.html",
+          "bytes": 279302
+        },
+        {
+          "source": "https://static.crates.io/crates/asn1/asn1-0.24.1.crate",
+          "archive_sha256": "c9795210620c0cb3f9a7ce4f882808c38e1ef7b347c90591dceae0886e031fb1",
+          "member": "asn1-0.24.1/LICENSE",
+          "sha256": "c6deb2d156619439e147f8b62e1b3928598c8e3652ec8b56cc039490696b3985",
+          "file": "crates/asn1-0.24.1/LICENSE",
+          "bytes": 1540
+        },
+        {
+          "source": "https://static.crates.io/crates/asn1_derive/asn1_derive-0.24.1.crate",
+          "archive_sha256": "909e307f1cc32bb8bccbd98f446e6d1bf03fa30f7b53a4337da7181ad30fa11a",
+          "member": "asn1_derive-0.24.1/LICENSE",
+          "sha256": "c6deb2d156619439e147f8b62e1b3928598c8e3652ec8b56cc039490696b3985",
+          "file": "crates/asn1_derive-0.24.1/LICENSE",
+          "bytes": 1540
+        },
+        {
+          "source": "https://static.crates.io/crates/base64/base64-0.23.0.crate",
+          "archive_sha256": "b25655df2c3cdd83c5e5b293b88acd880332b2ddadd7c30ac43144fdc0033da9",
+          "member": "base64-0.23.0/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "file": "crates/base64-0.23.0/LICENSE-APACHE",
+          "bytes": 10847
+        },
+        {
+          "source": "https://static.crates.io/crates/base64/base64-0.23.0.crate",
+          "archive_sha256": "b25655df2c3cdd83c5e5b293b88acd880332b2ddadd7c30ac43144fdc0033da9",
+          "member": "base64-0.23.0/LICENSE-MIT",
+          "sha256": "ab499c75a0f0da8e0fe83bf9ba3a27e5c39705310f07107c6c66b69958d2401c",
+          "file": "crates/base64-0.23.0/LICENSE-MIT",
+          "bytes": 1093
+        },
+        {
+          "source": "https://static.crates.io/crates/bitflags/bitflags-2.13.1.crate",
+          "archive_sha256": "b588b76d00fde79687d7646a9b5bdf3cc0f655e0bbd080335a95d7e96f3587da",
+          "member": "bitflags-2.13.1/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "file": "crates/bitflags-2.13.1/LICENSE-APACHE",
+          "bytes": 10847
+        },
+        {
+          "source": "https://static.crates.io/crates/bitflags/bitflags-2.13.1.crate",
+          "archive_sha256": "b588b76d00fde79687d7646a9b5bdf3cc0f655e0bbd080335a95d7e96f3587da",
+          "member": "bitflags-2.13.1/LICENSE-MIT",
+          "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb",
+          "file": "crates/bitflags-2.13.1/LICENSE-MIT",
+          "bytes": 1071
+        },
+        {
+          "source": "https://static.crates.io/crates/cc/cc-1.4.0.crate",
+          "archive_sha256": "5add81bb678e6cb321aff7fa0dc7689ad82b112dbc032cea19f91d6b8e3582b9",
+          "member": "cc-1.4.0/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "file": "crates/cc-1.4.0/LICENSE-APACHE",
+          "bytes": 10847
+        },
+        {
+          "source": "https://static.crates.io/crates/cc/cc-1.4.0.crate",
+          "archive_sha256": "5add81bb678e6cb321aff7fa0dc7689ad82b112dbc032cea19f91d6b8e3582b9",
+          "member": "cc-1.4.0/LICENSE-MIT",
+          "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397",
+          "file": "crates/cc-1.4.0/LICENSE-MIT",
+          "bytes": 1057
+        },
+        {
+          "source": "https://static.crates.io/crates/cfg-if/cfg-if-1.0.4.crate",
+          "archive_sha256": "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801",
+          "member": "cfg-if-1.0.4/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "file": "crates/cfg-if-1.0.4/LICENSE-APACHE",
+          "bytes": 10847
+        },
+        {
+          "source": "https://static.crates.io/crates/cfg-if/cfg-if-1.0.4.crate",
+          "archive_sha256": "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801",
+          "member": "cfg-if-1.0.4/LICENSE-MIT",
+          "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397",
+          "file": "crates/cfg-if-1.0.4/LICENSE-MIT",
+          "bytes": 1057
+        },
+        {
+          "source": "https://static.crates.io/crates/find-msvc-tools/find-msvc-tools-0.1.9.crate",
+          "archive_sha256": "5baebc0774151f905a1a2cc41989300b1e6fbb29aff0ceffa1064fdd3088d582",
+          "member": "find-msvc-tools-0.1.9/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "file": "crates/find-msvc-tools-0.1.9/LICENSE-APACHE",
+          "bytes": 10847
+        },
+        {
+          "source": "https://static.crates.io/crates/find-msvc-tools/find-msvc-tools-0.1.9.crate",
+          "archive_sha256": "5baebc0774151f905a1a2cc41989300b1e6fbb29aff0ceffa1064fdd3088d582",
+          "member": "find-msvc-tools-0.1.9/LICENSE-MIT",
+          "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397",
+          "file": "crates/find-msvc-tools-0.1.9/LICENSE-MIT",
+          "bytes": 1057
+        },
+        {
+          "source": "https://static.crates.io/crates/foreign-types/foreign-types-0.3.2.crate",
+          "archive_sha256": "f6f339eb8adc052cd2ca78910fda869aefa38d22d5cb648e6485e4d3fc06f3b1",
+          "member": "foreign-types-0.3.2/LICENSE-APACHE",
+          "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08",
+          "file": "crates/foreign-types-0.3.2/LICENSE-APACHE",
+          "bytes": 11358
+        },
+        {
+          "source": "https://static.crates.io/crates/foreign-types/foreign-types-0.3.2.crate",
+          "archive_sha256": "f6f339eb8adc052cd2ca78910fda869aefa38d22d5cb648e6485e4d3fc06f3b1",
+          "member": "foreign-types-0.3.2/LICENSE-MIT",
+          "sha256": "333ea3aaa3cadb819f4acd9f9153f9feee060a995ca8710f32bc5bd9a4b91734",
+          "file": "crates/foreign-types-0.3.2/LICENSE-MIT",
+          "bytes": 1072
+        },
+        {
+          "source": "https://static.crates.io/crates/foreign-types-shared/foreign-types-shared-0.1.1.crate",
+          "archive_sha256": "00b0228411908ca8685dba7fc2cdd70ec9990a6e753e89b6ac91a84c40fbaf4b",
+          "member": "foreign-types-shared-0.1.1/LICENSE-APACHE",
+          "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08",
+          "file": "crates/foreign-types-shared-0.1.1/LICENSE-APACHE",
+          "bytes": 11358
+        },
+        {
+          "source": "https://static.crates.io/crates/foreign-types-shared/foreign-types-shared-0.1.1.crate",
+          "archive_sha256": "00b0228411908ca8685dba7fc2cdd70ec9990a6e753e89b6ac91a84c40fbaf4b",
+          "member": "foreign-types-shared-0.1.1/LICENSE-MIT",
+          "sha256": "333ea3aaa3cadb819f4acd9f9153f9feee060a995ca8710f32bc5bd9a4b91734",
+          "file": "crates/foreign-types-shared-0.1.1/LICENSE-MIT",
+          "bytes": 1072
+        },
+        {
+          "source": "https://static.crates.io/crates/heck/heck-0.5.0.crate",
+          "archive_sha256": "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea",
+          "member": "heck-0.5.0/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "file": "crates/heck-0.5.0/LICENSE-APACHE",
+          "bytes": 10847
+        },
+        {
+          "source": "https://static.crates.io/crates/heck/heck-0.5.0.crate",
+          "archive_sha256": "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea",
+          "member": "heck-0.5.0/LICENSE-MIT",
+          "sha256": "7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0",
+          "file": "crates/heck-0.5.0/LICENSE-MIT",
+          "bytes": 1071
+        },
+        {
+          "source": "https://static.crates.io/crates/itoa/itoa-1.0.18.crate",
+          "archive_sha256": "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682",
+          "member": "itoa-1.0.18/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+          "file": "crates/itoa-1.0.18/LICENSE-APACHE",
+          "bytes": 9723
+        },
+        {
+          "source": "https://static.crates.io/crates/itoa/itoa-1.0.18.crate",
+          "archive_sha256": "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682",
+          "member": "itoa-1.0.18/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "file": "crates/itoa-1.0.18/LICENSE-MIT",
+          "bytes": 1023
+        },
+        {
+          "source": "https://static.crates.io/crates/libc/libc-0.2.189.crate",
+          "archive_sha256": "3eaf3ede3fee6db1a4c2ee091bf8a8b4dccdc6d17f656fb07896ee72867612f2",
+          "member": "libc-0.2.189/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+          "file": "crates/libc-0.2.189/LICENSE-APACHE",
+          "bytes": 9723
+        },
+        {
+          "source": "https://static.crates.io/crates/libc/libc-0.2.189.crate",
+          "archive_sha256": "3eaf3ede3fee6db1a4c2ee091bf8a8b4dccdc6d17f656fb07896ee72867612f2",
+          "member": "libc-0.2.189/LICENSE-MIT",
+          "sha256": "123a331b5dbf04c30097fa43b8f858bc85df671fe776de498d01f3d6b7c1f69e",
+          "file": "crates/libc-0.2.189/LICENSE-MIT",
+          "bytes": 1066
+        },
+        {
+          "source": "https://static.crates.io/crates/once_cell/once_cell-1.21.4.crate",
+          "archive_sha256": "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50",
+          "member": "once_cell-1.21.4/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "file": "crates/once_cell-1.21.4/LICENSE-APACHE",
+          "bytes": 10847
+        },
+        {
+          "source": "https://static.crates.io/crates/once_cell/once_cell-1.21.4.crate",
+          "archive_sha256": "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50",
+          "member": "once_cell-1.21.4/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "file": "crates/once_cell-1.21.4/LICENSE-MIT",
+          "bytes": 1023
+        },
+        {
+          "source": "https://static.crates.io/crates/openssl/openssl-0.10.81.crate",
+          "archive_sha256": "77823a27f0babb03091cb9ed9ef80af3b39dbc82f97e8fa530374b7dafd87a45",
+          "member": "openssl-0.10.81/LICENSE",
+          "sha256": "f3d4287b4a21c5176fea2f9bd4ae800696004e2fb8e05cbc818be513f188a941",
+          "file": "crates/openssl-0.10.81/LICENSE",
+          "bytes": 618
+        },
+        {
+          "source": "https://static.crates.io/crates/openssl/openssl-0.10.81.crate",
+          "archive_sha256": "77823a27f0babb03091cb9ed9ef80af3b39dbc82f97e8fa530374b7dafd87a45",
+          "member": "openssl-0.10.81/LICENSE-APACHE",
+          "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08",
+          "file": "crates/openssl-0.10.81/LICENSE-APACHE",
+          "bytes": 11358
+        },
+        {
+          "source": "https://static.crates.io/crates/openssl-macros/openssl-macros-0.1.1.crate",
+          "archive_sha256": "a948666b637a0f465e8564c73e89d4dde00d72d4d473cc972f390fc3dcee7d9c",
+          "member": "openssl-macros-0.1.1/LICENSE-APACHE",
+          "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08",
+          "file": "crates/openssl-macros-0.1.1/LICENSE-APACHE",
+          "bytes": 11358
+        },
+        {
+          "source": "https://static.crates.io/crates/openssl-macros/openssl-macros-0.1.1.crate",
+          "archive_sha256": "a948666b637a0f465e8564c73e89d4dde00d72d4d473cc972f390fc3dcee7d9c",
+          "member": "openssl-macros-0.1.1/LICENSE-MIT",
+          "sha256": "ea5ab440900ab271811d5c2dc02a9de6e03a6956ac5727e85c11d76df5883d30",
+          "file": "crates/openssl-macros-0.1.1/LICENSE-MIT",
+          "bytes": 1058
+        },
+        {
+          "source": "https://static.crates.io/crates/openssl-sys/openssl-sys-0.9.117.crate",
+          "archive_sha256": "b47e7e6bb2c38cd930d25a23b40fa52e068c10e85f3e03a7f5ba5aaca5713695",
+          "member": "openssl-sys-0.9.117/LICENSE-MIT",
+          "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397",
+          "file": "crates/openssl-sys-0.9.117/LICENSE-MIT",
+          "bytes": 1057
+        },
+        {
+          "source": "https://static.crates.io/crates/pem/pem-4.0.0.crate",
+          "archive_sha256": "d354a98a3d1251555de99e8fdd8afda05573c31b82f59063a7b0a29b5527f120",
+          "member": "pem-4.0.0/LICENSE.md",
+          "sha256": "b7c76ff4466a3aeb6a7d903e81b651335e97d64ecb857e2ee9812a36c6fd1acf",
+          "file": "crates/pem-4.0.0/LICENSE.md",
+          "bytes": 1085
+        },
+        {
+          "source": "https://static.crates.io/crates/pkg-config/pkg-config-0.3.33.crate",
+          "archive_sha256": "19f132c84eca552bf34cab8ec81f1c1dcc229b811638f9d283dceabe58c5569e",
+          "member": "pkg-config-0.3.33/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "file": "crates/pkg-config-0.3.33/LICENSE-APACHE",
+          "bytes": 10847
+        },
+        {
+          "source": "https://static.crates.io/crates/pkg-config/pkg-config-0.3.33.crate",
+          "archive_sha256": "19f132c84eca552bf34cab8ec81f1c1dcc229b811638f9d283dceabe58c5569e",
+          "member": "pkg-config-0.3.33/LICENSE-MIT",
+          "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397",
+          "file": "crates/pkg-config-0.3.33/LICENSE-MIT",
+          "bytes": 1057
+        },
+        {
+          "source": "https://static.crates.io/crates/portable-atomic/portable-atomic-1.14.0.crate",
+          "archive_sha256": "3d20d5497ef88037a52ff98267d066e7f11fcc5e99bbfbd58a42336193aacec3",
+          "member": "portable-atomic-1.14.0/LICENSE-APACHE",
+          "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+          "file": "crates/portable-atomic-1.14.0/LICENSE-APACHE",
+          "bytes": 10174
+        },
+        {
+          "source": "https://static.crates.io/crates/portable-atomic/portable-atomic-1.14.0.crate",
+          "archive_sha256": "3d20d5497ef88037a52ff98267d066e7f11fcc5e99bbfbd58a42336193aacec3",
+          "member": "portable-atomic-1.14.0/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "file": "crates/portable-atomic-1.14.0/LICENSE-MIT",
+          "bytes": 1023
+        },
+        {
+          "source": "https://static.crates.io/crates/proc-macro2/proc-macro2-1.0.107.crate",
+          "archive_sha256": "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9",
+          "member": "proc-macro2-1.0.107/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+          "file": "crates/proc-macro2-1.0.107/LICENSE-APACHE",
+          "bytes": 9723
+        },
+        {
+          "source": "https://static.crates.io/crates/proc-macro2/proc-macro2-1.0.107.crate",
+          "archive_sha256": "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9",
+          "member": "proc-macro2-1.0.107/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "file": "crates/proc-macro2-1.0.107/LICENSE-MIT",
+          "bytes": 1023
+        },
+        {
+          "source": "https://static.crates.io/crates/pyo3/pyo3-0.29.0.crate",
+          "archive_sha256": "cd274650b21d4bfc26a0a47587962c1edb425f69287324355cd040c3ea66071c",
+          "member": "pyo3-0.29.0/LICENSE-APACHE",
+          "sha256": "32c76dbe0e73d79100d5ece77c158399f2e2541bc5c78548a4ba45c1cb53c5c9",
+          "file": "crates/pyo3-0.29.0/LICENSE-APACHE",
+          "bytes": 9807
+        },
+        {
+          "source": "https://static.crates.io/crates/pyo3/pyo3-0.29.0.crate",
+          "archive_sha256": "cd274650b21d4bfc26a0a47587962c1edb425f69287324355cd040c3ea66071c",
+          "member": "pyo3-0.29.0/LICENSE-MIT",
+          "sha256": "afcbe3b2e6b37172b5a9ca869ee4c0b8cdc09316e5d4384864154482c33e5af6",
+          "file": "crates/pyo3-0.29.0/LICENSE-MIT",
+          "bytes": 1107
+        },
+        {
+          "source": "https://static.crates.io/crates/pyo3-build-config/pyo3-build-config-0.29.0.crate",
+          "archive_sha256": "c5e2a7d2f0d013342f295c048ad19237add5154a55b1c5a254c0ec93d4109078",
+          "member": "pyo3-build-config-0.29.0/LICENSE-APACHE",
+          "sha256": "32c76dbe0e73d79100d5ece77c158399f2e2541bc5c78548a4ba45c1cb53c5c9",
+          "file": "crates/pyo3-build-config-0.29.0/LICENSE-APACHE",
+          "bytes": 9807
+        },
+        {
+          "source": "https://static.crates.io/crates/pyo3-build-config/pyo3-build-config-0.29.0.crate",
+          "archive_sha256": "c5e2a7d2f0d013342f295c048ad19237add5154a55b1c5a254c0ec93d4109078",
+          "member": "pyo3-build-config-0.29.0/LICENSE-MIT",
+          "sha256": "afcbe3b2e6b37172b5a9ca869ee4c0b8cdc09316e5d4384864154482c33e5af6",
+          "file": "crates/pyo3-build-config-0.29.0/LICENSE-MIT",
+          "bytes": 1107
+        },
+        {
+          "source": "https://static.crates.io/crates/pyo3-ffi/pyo3-ffi-0.29.0.crate",
+          "archive_sha256": "ca85c467da1bbc8d866eea5deff9cf29ea5f7785054a17da36e65bda9c05845b",
+          "member": "pyo3-ffi-0.29.0/LICENSE-APACHE",
+          "sha256": "32c76dbe0e73d79100d5ece77c158399f2e2541bc5c78548a4ba45c1cb53c5c9",
+          "file": "crates/pyo3-ffi-0.29.0/LICENSE-APACHE",
+          "bytes": 9807
+        },
+        {
+          "source": "https://static.crates.io/crates/pyo3-ffi/pyo3-ffi-0.29.0.crate",
+          "archive_sha256": "ca85c467da1bbc8d866eea5deff9cf29ea5f7785054a17da36e65bda9c05845b",
+          "member": "pyo3-ffi-0.29.0/LICENSE-MIT",
+          "sha256": "afcbe3b2e6b37172b5a9ca869ee4c0b8cdc09316e5d4384864154482c33e5af6",
+          "file": "crates/pyo3-ffi-0.29.0/LICENSE-MIT",
+          "bytes": 1107
+        },
+        {
+          "source": "https://static.crates.io/crates/pyo3-macros/pyo3-macros-0.29.0.crate",
+          "archive_sha256": "9ac53762fd065daa3194dd09337a38bd793a188100fd1a9304c4ab312d901771",
+          "member": "pyo3-macros-0.29.0/LICENSE-APACHE",
+          "sha256": "32c76dbe0e73d79100d5ece77c158399f2e2541bc5c78548a4ba45c1cb53c5c9",
+          "file": "crates/pyo3-macros-0.29.0/LICENSE-APACHE",
+          "bytes": 9807
+        },
+        {
+          "source": "https://static.crates.io/crates/pyo3-macros/pyo3-macros-0.29.0.crate",
+          "archive_sha256": "9ac53762fd065daa3194dd09337a38bd793a188100fd1a9304c4ab312d901771",
+          "member": "pyo3-macros-0.29.0/LICENSE-MIT",
+          "sha256": "afcbe3b2e6b37172b5a9ca869ee4c0b8cdc09316e5d4384864154482c33e5af6",
+          "file": "crates/pyo3-macros-0.29.0/LICENSE-MIT",
+          "bytes": 1107
+        },
+        {
+          "source": "https://static.crates.io/crates/pyo3-macros-backend/pyo3-macros-backend-0.29.0.crate",
+          "archive_sha256": "4ca3a1557399783172dc5bf39cfca835157732532cba56b71d2292161e53b362",
+          "member": "pyo3-macros-backend-0.29.0/LICENSE-APACHE",
+          "sha256": "32c76dbe0e73d79100d5ece77c158399f2e2541bc5c78548a4ba45c1cb53c5c9",
+          "file": "crates/pyo3-macros-backend-0.29.0/LICENSE-APACHE",
+          "bytes": 9807
+        },
+        {
+          "source": "https://static.crates.io/crates/pyo3-macros-backend/pyo3-macros-backend-0.29.0.crate",
+          "archive_sha256": "4ca3a1557399783172dc5bf39cfca835157732532cba56b71d2292161e53b362",
+          "member": "pyo3-macros-backend-0.29.0/LICENSE-MIT",
+          "sha256": "afcbe3b2e6b37172b5a9ca869ee4c0b8cdc09316e5d4384864154482c33e5af6",
+          "file": "crates/pyo3-macros-backend-0.29.0/LICENSE-MIT",
+          "bytes": 1107
+        },
+        {
+          "source": "https://static.crates.io/crates/quote/quote-1.0.47.crate",
+          "archive_sha256": "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001",
+          "member": "quote-1.0.47/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+          "file": "crates/quote-1.0.47/LICENSE-APACHE",
+          "bytes": 9723
+        },
+        {
+          "source": "https://static.crates.io/crates/quote/quote-1.0.47.crate",
+          "archive_sha256": "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001",
+          "member": "quote-1.0.47/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "file": "crates/quote-1.0.47/LICENSE-MIT",
+          "bytes": 1023
+        },
+        {
+          "source": "https://static.crates.io/crates/self_cell/self_cell-1.3.0.crate",
+          "archive_sha256": "2ab42ca02749e120097e328d91d415325bdf43b1c72c4c8badf37375fe40a813",
+          "member": "self_cell-1.3.0/LICENSE-APACHE",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "file": "crates/self_cell-1.3.0/LICENSE-APACHE",
+          "bytes": 11357
+        },
+        {
+          "source": "https://static.crates.io/crates/shlex/shlex-2.0.1.crate",
+          "archive_sha256": "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba",
+          "member": "shlex-2.0.1/LICENSE-APACHE",
+          "sha256": "553fffcd9b1cb158bc3e9edc35da85ca5c3b3d7d2e61c883ebcfa8a65814b583",
+          "file": "crates/shlex-2.0.1/LICENSE-APACHE",
+          "bytes": 566
+        },
+        {
+          "source": "https://static.crates.io/crates/shlex/shlex-2.0.1.crate",
+          "archive_sha256": "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba",
+          "member": "shlex-2.0.1/LICENSE-MIT",
+          "sha256": "4455bf75a91154108304cb283e0fea9948c14f13e20d60887cf2552449dea3b1",
+          "file": "crates/shlex-2.0.1/LICENSE-MIT",
+          "bytes": 1092
+        },
+        {
+          "source": "https://static.crates.io/crates/syn/syn-2.0.119.crate",
+          "archive_sha256": "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297",
+          "member": "syn-2.0.119/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+          "file": "crates/syn-2.0.119/LICENSE-APACHE",
+          "bytes": 9723
+        },
+        {
+          "source": "https://static.crates.io/crates/syn/syn-2.0.119.crate",
+          "archive_sha256": "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297",
+          "member": "syn-2.0.119/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "file": "crates/syn-2.0.119/LICENSE-MIT",
+          "bytes": 1023
+        },
+        {
+          "source": "https://static.crates.io/crates/target-lexicon/target-lexicon-0.13.5.crate",
+          "archive_sha256": "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca",
+          "member": "target-lexicon-0.13.5/LICENSE",
+          "sha256": "268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5",
+          "file": "crates/target-lexicon-0.13.5/LICENSE",
+          "bytes": 12243
+        },
+        {
+          "source": "https://static.crates.io/crates/unicode-ident/unicode-ident-1.0.24.crate",
+          "archive_sha256": "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75",
+          "member": "unicode-ident-1.0.24/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+          "file": "crates/unicode-ident-1.0.24/LICENSE-APACHE",
+          "bytes": 9723
+        },
+        {
+          "source": "https://static.crates.io/crates/unicode-ident/unicode-ident-1.0.24.crate",
+          "archive_sha256": "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75",
+          "member": "unicode-ident-1.0.24/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "file": "crates/unicode-ident-1.0.24/LICENSE-MIT",
+          "bytes": 1023
+        },
+        {
+          "source": "https://static.crates.io/crates/unicode-ident/unicode-ident-1.0.24.crate",
+          "archive_sha256": "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75",
+          "member": "unicode-ident-1.0.24/LICENSE-UNICODE",
+          "sha256": "f7db81051789b729fea528a63ec4c938fdcb93d9d61d97dc8cc2e9df6d47f2a1",
+          "file": "crates/unicode-ident-1.0.24/LICENSE-UNICODE",
+          "bytes": 1995
+        },
+        {
+          "source": "https://static.crates.io/crates/vcpkg/vcpkg-0.2.15.crate",
+          "archive_sha256": "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426",
+          "member": "vcpkg-0.2.15/LICENSE-APACHE",
+          "sha256": "60c93a31f490375aadf64098b75f10715010379541021e00261045d7800611d3",
+          "file": "crates/vcpkg-0.2.15/LICENSE-APACHE",
+          "bytes": 11050
+        },
+        {
+          "source": "https://static.crates.io/crates/vcpkg/vcpkg-0.2.15.crate",
+          "archive_sha256": "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426",
+          "member": "vcpkg-0.2.15/LICENSE-MIT",
+          "sha256": "016d20f335060a70e79d9fcf8dfaa6201114d65d592211f4bdfb8ae9ca2bc1dc",
+          "file": "crates/vcpkg-0.2.15/LICENSE-MIT",
+          "bytes": 1082
+        }
+      ],
+      "source_lock": {
+        "source": "https://github.com/pyca/cryptography/blob/50.0.0/Cargo.lock",
+        "sha256": "3c8089b775e418aab3c05bf9a0bd613baa35b8cc031c0dc567d8e5e94d41862c"
+      },
+      "components": [
+        {
+          "name": "OpenSSL",
+          "version": "4.0.1",
+          "license": "Apache-2.0",
+          "notice": "openssl/LICENSE.txt",
+          "source": "https://github.com/openssl/openssl/blob/openssl-4.0.1/LICENSE.txt",
+          "linkage": "static",
+          "version_evidence": "Both reviewed Linux and Windows _rust binaries contain OpenSSL 4.0.1 9 Jun 2026.",
+          "notice_file": "The official openssl-4.0.1 tag has LICENSE.txt and no separate root NOTICE file."
+        },
+        {
+          "name": "Rust standard library",
+          "version": "1.97.1",
+          "compiler_commit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+          "declared_license": "MIT OR Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://github.com/rust-lang/rust/tree/8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+          "version_evidence": "Both reviewed Linux and Windows _rust binaries contain the exact compiler commit.",
+          "notices": [
+            "rust-1.97.1/LICENSE-APACHE",
+            "rust-1.97.1/COPYRIGHT",
+            "rust-1.97.1/LICENSE-MIT",
+            "rust-1.97.1/COPYRIGHT-library.html"
+          ],
+          "scope": "Original standard-library copyright document includes its additional third-party notices."
+        }
+      ],
+      "crate_scope": "All 32 crates resolved by the exact source Cargo.lock, including build dependencies. Only entries marked observed_in_binary_strings are directly identified in the inspected native payload; the complete set documents source provenance, not a claim that every build tool ships.",
+      "crate_license_choice": "Apache-2.0 selected wherever offered; LLVM exception and Unicode terms retained. Optional original MIT texts are preserved for attribution. self_cell uses Apache-2.0, not its alternate GPL-2.0-only grant.",
+      "crates": [
+        {
+          "name": "asn1",
+          "version": "0.24.1",
+          "declared_license": "BSD-3-Clause",
+          "selected_license": "BSD-3-Clause",
+          "source": "https://static.crates.io/crates/asn1/asn1-0.24.1.crate",
+          "archive_sha256": "c9795210620c0cb3f9a7ce4f882808c38e1ef7b347c90591dceae0886e031fb1",
+          "repository": "https://github.com/alex/rust-asn1",
+          "notices": [
+            "crates/asn1-0.24.1/LICENSE"
+          ],
+          "observed_in_binary_strings": true
+        },
+        {
+          "name": "asn1_derive",
+          "version": "0.24.1",
+          "declared_license": "BSD-3-Clause",
+          "selected_license": "BSD-3-Clause",
+          "source": "https://static.crates.io/crates/asn1_derive/asn1_derive-0.24.1.crate",
+          "archive_sha256": "909e307f1cc32bb8bccbd98f446e6d1bf03fa30f7b53a4337da7181ad30fa11a",
+          "repository": "https://github.com/alex/rust-asn1",
+          "notices": [
+            "crates/asn1_derive-0.24.1/LICENSE"
+          ],
+          "observed_in_binary_strings": false
+        },
+        {
+          "name": "base64",
+          "version": "0.23.0",
+          "declared_license": "MIT OR Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/base64/base64-0.23.0.crate",
+          "archive_sha256": "b25655df2c3cdd83c5e5b293b88acd880332b2ddadd7c30ac43144fdc0033da9",
+          "repository": "https://github.com/marshallpierce/rust-base64",
+          "notices": [
+            "crates/base64-0.23.0/LICENSE-APACHE",
+            "crates/base64-0.23.0/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": true
+        },
+        {
+          "name": "bitflags",
+          "version": "2.13.1",
+          "declared_license": "MIT OR Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/bitflags/bitflags-2.13.1.crate",
+          "archive_sha256": "b588b76d00fde79687d7646a9b5bdf3cc0f655e0bbd080335a95d7e96f3587da",
+          "repository": "https://github.com/bitflags/bitflags",
+          "notices": [
+            "crates/bitflags-2.13.1/LICENSE-APACHE",
+            "crates/bitflags-2.13.1/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": false
+        },
+        {
+          "name": "cc",
+          "version": "1.4.0",
+          "declared_license": "MIT OR Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/cc/cc-1.4.0.crate",
+          "archive_sha256": "5add81bb678e6cb321aff7fa0dc7689ad82b112dbc032cea19f91d6b8e3582b9",
+          "repository": "https://github.com/rust-lang/cc-rs",
+          "notices": [
+            "crates/cc-1.4.0/LICENSE-APACHE",
+            "crates/cc-1.4.0/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": false
+        },
+        {
+          "name": "cfg-if",
+          "version": "1.0.4",
+          "declared_license": "MIT OR Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/cfg-if/cfg-if-1.0.4.crate",
+          "archive_sha256": "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801",
+          "repository": "https://github.com/rust-lang/cfg-if",
+          "notices": [
+            "crates/cfg-if-1.0.4/LICENSE-APACHE",
+            "crates/cfg-if-1.0.4/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": false
+        },
+        {
+          "name": "find-msvc-tools",
+          "version": "0.1.9",
+          "declared_license": "MIT OR Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/find-msvc-tools/find-msvc-tools-0.1.9.crate",
+          "archive_sha256": "5baebc0774151f905a1a2cc41989300b1e6fbb29aff0ceffa1064fdd3088d582",
+          "repository": "https://github.com/rust-lang/cc-rs",
+          "notices": [
+            "crates/find-msvc-tools-0.1.9/LICENSE-APACHE",
+            "crates/find-msvc-tools-0.1.9/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": false
+        },
+        {
+          "name": "foreign-types",
+          "version": "0.3.2",
+          "declared_license": "MIT/Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/foreign-types/foreign-types-0.3.2.crate",
+          "archive_sha256": "f6f339eb8adc052cd2ca78910fda869aefa38d22d5cb648e6485e4d3fc06f3b1",
+          "repository": "https://github.com/sfackler/foreign-types",
+          "notices": [
+            "crates/foreign-types-0.3.2/LICENSE-APACHE",
+            "crates/foreign-types-0.3.2/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": false
+        },
+        {
+          "name": "foreign-types-shared",
+          "version": "0.1.1",
+          "declared_license": "MIT/Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/foreign-types-shared/foreign-types-shared-0.1.1.crate",
+          "archive_sha256": "00b0228411908ca8685dba7fc2cdd70ec9990a6e753e89b6ac91a84c40fbaf4b",
+          "repository": "https://github.com/sfackler/foreign-types",
+          "notices": [
+            "crates/foreign-types-shared-0.1.1/LICENSE-APACHE",
+            "crates/foreign-types-shared-0.1.1/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": false
+        },
+        {
+          "name": "heck",
+          "version": "0.5.0",
+          "declared_license": "MIT OR Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/heck/heck-0.5.0.crate",
+          "archive_sha256": "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea",
+          "repository": "https://github.com/withoutboats/heck",
+          "notices": [
+            "crates/heck-0.5.0/LICENSE-APACHE",
+            "crates/heck-0.5.0/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": false
+        },
+        {
+          "name": "itoa",
+          "version": "1.0.18",
+          "declared_license": "MIT OR Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/itoa/itoa-1.0.18.crate",
+          "archive_sha256": "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682",
+          "repository": "https://github.com/dtolnay/itoa",
+          "notices": [
+            "crates/itoa-1.0.18/LICENSE-APACHE",
+            "crates/itoa-1.0.18/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": true
+        },
+        {
+          "name": "libc",
+          "version": "0.2.189",
+          "declared_license": "MIT OR Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/libc/libc-0.2.189.crate",
+          "archive_sha256": "3eaf3ede3fee6db1a4c2ee091bf8a8b4dccdc6d17f656fb07896ee72867612f2",
+          "repository": "https://github.com/rust-lang/libc",
+          "notices": [
+            "crates/libc-0.2.189/LICENSE-APACHE",
+            "crates/libc-0.2.189/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": false
+        },
+        {
+          "name": "once_cell",
+          "version": "1.21.4",
+          "declared_license": "MIT OR Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/once_cell/once_cell-1.21.4.crate",
+          "archive_sha256": "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50",
+          "repository": "https://github.com/matklad/once_cell",
+          "notices": [
+            "crates/once_cell-1.21.4/LICENSE-APACHE",
+            "crates/once_cell-1.21.4/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": true
+        },
+        {
+          "name": "openssl",
+          "version": "0.10.81",
+          "declared_license": "Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/openssl/openssl-0.10.81.crate",
+          "archive_sha256": "77823a27f0babb03091cb9ed9ef80af3b39dbc82f97e8fa530374b7dafd87a45",
+          "repository": "https://github.com/rust-openssl/rust-openssl",
+          "notices": [
+            "crates/openssl-0.10.81/LICENSE",
+            "crates/openssl-0.10.81/LICENSE-APACHE"
+          ],
+          "observed_in_binary_strings": true
+        },
+        {
+          "name": "openssl-macros",
+          "version": "0.1.1",
+          "declared_license": "MIT/Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/openssl-macros/openssl-macros-0.1.1.crate",
+          "archive_sha256": "a948666b637a0f465e8564c73e89d4dde00d72d4d473cc972f390fc3dcee7d9c",
+          "repository": null,
+          "notices": [
+            "crates/openssl-macros-0.1.1/LICENSE-APACHE",
+            "crates/openssl-macros-0.1.1/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": false
+        },
+        {
+          "name": "openssl-sys",
+          "version": "0.9.117",
+          "declared_license": "MIT",
+          "selected_license": "MIT",
+          "source": "https://static.crates.io/crates/openssl-sys/openssl-sys-0.9.117.crate",
+          "archive_sha256": "b47e7e6bb2c38cd930d25a23b40fa52e068c10e85f3e03a7f5ba5aaca5713695",
+          "repository": "https://github.com/rust-openssl/rust-openssl",
+          "notices": [
+            "crates/openssl-sys-0.9.117/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": true
+        },
+        {
+          "name": "pem",
+          "version": "4.0.0",
+          "declared_license": "MIT",
+          "selected_license": "MIT",
+          "source": "https://static.crates.io/crates/pem/pem-4.0.0.crate",
+          "archive_sha256": "d354a98a3d1251555de99e8fdd8afda05573c31b82f59063a7b0a29b5527f120",
+          "repository": "https://github.com/jcreekmore/pem-rs.git",
+          "notices": [
+            "crates/pem-4.0.0/LICENSE.md"
+          ],
+          "observed_in_binary_strings": true
+        },
+        {
+          "name": "pkg-config",
+          "version": "0.3.33",
+          "declared_license": "MIT OR Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/pkg-config/pkg-config-0.3.33.crate",
+          "archive_sha256": "19f132c84eca552bf34cab8ec81f1c1dcc229b811638f9d283dceabe58c5569e",
+          "repository": "https://github.com/rust-lang/pkg-config-rs",
+          "notices": [
+            "crates/pkg-config-0.3.33/LICENSE-APACHE",
+            "crates/pkg-config-0.3.33/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": false
+        },
+        {
+          "name": "portable-atomic",
+          "version": "1.14.0",
+          "declared_license": "Apache-2.0 OR MIT",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/portable-atomic/portable-atomic-1.14.0.crate",
+          "archive_sha256": "3d20d5497ef88037a52ff98267d066e7f11fcc5e99bbfbd58a42336193aacec3",
+          "repository": "https://github.com/taiki-e/portable-atomic",
+          "notices": [
+            "crates/portable-atomic-1.14.0/LICENSE-APACHE",
+            "crates/portable-atomic-1.14.0/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": false
+        },
+        {
+          "name": "proc-macro2",
+          "version": "1.0.107",
+          "declared_license": "MIT OR Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/proc-macro2/proc-macro2-1.0.107.crate",
+          "archive_sha256": "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9",
+          "repository": "https://github.com/dtolnay/proc-macro2",
+          "notices": [
+            "crates/proc-macro2-1.0.107/LICENSE-APACHE",
+            "crates/proc-macro2-1.0.107/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": false
+        },
+        {
+          "name": "pyo3",
+          "version": "0.29.0",
+          "declared_license": "MIT OR Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/pyo3/pyo3-0.29.0.crate",
+          "archive_sha256": "cd274650b21d4bfc26a0a47587962c1edb425f69287324355cd040c3ea66071c",
+          "repository": "https://github.com/pyo3/pyo3",
+          "notices": [
+            "crates/pyo3-0.29.0/LICENSE-APACHE",
+            "crates/pyo3-0.29.0/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": true
+        },
+        {
+          "name": "pyo3-build-config",
+          "version": "0.29.0",
+          "declared_license": "MIT OR Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/pyo3-build-config/pyo3-build-config-0.29.0.crate",
+          "archive_sha256": "c5e2a7d2f0d013342f295c048ad19237add5154a55b1c5a254c0ec93d4109078",
+          "repository": "https://github.com/pyo3/pyo3",
+          "notices": [
+            "crates/pyo3-build-config-0.29.0/LICENSE-APACHE",
+            "crates/pyo3-build-config-0.29.0/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": false
+        },
+        {
+          "name": "pyo3-ffi",
+          "version": "0.29.0",
+          "declared_license": "MIT OR Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/pyo3-ffi/pyo3-ffi-0.29.0.crate",
+          "archive_sha256": "ca85c467da1bbc8d866eea5deff9cf29ea5f7785054a17da36e65bda9c05845b",
+          "repository": "https://github.com/pyo3/pyo3",
+          "notices": [
+            "crates/pyo3-ffi-0.29.0/LICENSE-APACHE",
+            "crates/pyo3-ffi-0.29.0/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": true
+        },
+        {
+          "name": "pyo3-macros",
+          "version": "0.29.0",
+          "declared_license": "MIT OR Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/pyo3-macros/pyo3-macros-0.29.0.crate",
+          "archive_sha256": "9ac53762fd065daa3194dd09337a38bd793a188100fd1a9304c4ab312d901771",
+          "repository": "https://github.com/pyo3/pyo3",
+          "notices": [
+            "crates/pyo3-macros-0.29.0/LICENSE-APACHE",
+            "crates/pyo3-macros-0.29.0/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": false
+        },
+        {
+          "name": "pyo3-macros-backend",
+          "version": "0.29.0",
+          "declared_license": "MIT OR Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/pyo3-macros-backend/pyo3-macros-backend-0.29.0.crate",
+          "archive_sha256": "4ca3a1557399783172dc5bf39cfca835157732532cba56b71d2292161e53b362",
+          "repository": "https://github.com/pyo3/pyo3",
+          "notices": [
+            "crates/pyo3-macros-backend-0.29.0/LICENSE-APACHE",
+            "crates/pyo3-macros-backend-0.29.0/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": false
+        },
+        {
+          "name": "quote",
+          "version": "1.0.47",
+          "declared_license": "MIT OR Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/quote/quote-1.0.47.crate",
+          "archive_sha256": "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001",
+          "repository": "https://github.com/dtolnay/quote",
+          "notices": [
+            "crates/quote-1.0.47/LICENSE-APACHE",
+            "crates/quote-1.0.47/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": false
+        },
+        {
+          "name": "self_cell",
+          "version": "1.3.0",
+          "declared_license": "Apache-2.0 OR GPL-2.0-only",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/self_cell/self_cell-1.3.0.crate",
+          "archive_sha256": "2ab42ca02749e120097e328d91d415325bdf43b1c72c4c8badf37375fe40a813",
+          "repository": "https://github.com/Voultapher/self_cell",
+          "notices": [
+            "crates/self_cell-1.3.0/LICENSE-APACHE"
+          ],
+          "observed_in_binary_strings": false
+        },
+        {
+          "name": "shlex",
+          "version": "2.0.1",
+          "declared_license": "MIT OR Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/shlex/shlex-2.0.1.crate",
+          "archive_sha256": "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba",
+          "repository": "https://github.com/comex/rust-shlex",
+          "notices": [
+            "crates/shlex-2.0.1/LICENSE-APACHE",
+            "crates/shlex-2.0.1/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": false
+        },
+        {
+          "name": "syn",
+          "version": "2.0.119",
+          "declared_license": "MIT OR Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/syn/syn-2.0.119.crate",
+          "archive_sha256": "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297",
+          "repository": "https://github.com/dtolnay/syn",
+          "notices": [
+            "crates/syn-2.0.119/LICENSE-APACHE",
+            "crates/syn-2.0.119/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": false
+        },
+        {
+          "name": "target-lexicon",
+          "version": "0.13.5",
+          "declared_license": "Apache-2.0 WITH LLVM-exception",
+          "selected_license": "Apache-2.0 WITH LLVM-exception",
+          "source": "https://static.crates.io/crates/target-lexicon/target-lexicon-0.13.5.crate",
+          "archive_sha256": "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca",
+          "repository": "https://github.com/bytecodealliance/target-lexicon",
+          "notices": [
+            "crates/target-lexicon-0.13.5/LICENSE"
+          ],
+          "observed_in_binary_strings": false
+        },
+        {
+          "name": "unicode-ident",
+          "version": "1.0.24",
+          "declared_license": "(MIT OR Apache-2.0) AND Unicode-3.0",
+          "selected_license": "Apache-2.0 AND Unicode-3.0",
+          "source": "https://static.crates.io/crates/unicode-ident/unicode-ident-1.0.24.crate",
+          "archive_sha256": "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75",
+          "repository": "https://github.com/dtolnay/unicode-ident",
+          "notices": [
+            "crates/unicode-ident-1.0.24/LICENSE-APACHE",
+            "crates/unicode-ident-1.0.24/LICENSE-MIT",
+            "crates/unicode-ident-1.0.24/LICENSE-UNICODE"
+          ],
+          "observed_in_binary_strings": false
+        },
+        {
+          "name": "vcpkg",
+          "version": "0.2.15",
+          "declared_license": "MIT/Apache-2.0",
+          "selected_license": "Apache-2.0",
+          "source": "https://static.crates.io/crates/vcpkg/vcpkg-0.2.15.crate",
+          "archive_sha256": "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426",
+          "repository": "https://github.com/mcgoo/vcpkg-rs",
+          "notices": [
+            "crates/vcpkg-0.2.15/LICENSE-APACHE",
+            "crates/vcpkg-0.2.15/LICENSE-MIT"
+          ],
+          "observed_in_binary_strings": false
+        }
+      ],
+      "wheel_license_files": [
+        {
+          "platform": "Linux",
+          "source": "https://files.pythonhosted.org/packages/da/3a/f05e32c99d440c9bb891ea0e36c9091891e36be5a9a87ab2ee6ea20729f6/cryptography-50.0.0-cp311-abi3-manylinux_2_34_x86_64.whl",
+          "archive_sha256": "82148ec5bddac30b51a5b3c1945075f896fa022cb93f8e4a01e9f6ee95292c5f",
+          "member": "cryptography-50.0.0.dist-info/licenses/LICENSE",
+          "sha256": "3e0c7c091a948b82533ba98fd7cbb40432d6f1a9acbf85f5922d2f99a93ae6bb",
+          "bytes": 197,
+          "collection": "The complete original notice is copied from the installed wheel by the packager."
+        },
+        {
+          "platform": "Linux",
+          "source": "https://files.pythonhosted.org/packages/da/3a/f05e32c99d440c9bb891ea0e36c9091891e36be5a9a87ab2ee6ea20729f6/cryptography-50.0.0-cp311-abi3-manylinux_2_34_x86_64.whl",
+          "archive_sha256": "82148ec5bddac30b51a5b3c1945075f896fa022cb93f8e4a01e9f6ee95292c5f",
+          "member": "cryptography-50.0.0.dist-info/licenses/LICENSE.APACHE",
+          "sha256": "aac73b3148f6d1d7111dbca32099f68d26c644c6813ae1e4f05f6579aa2663fe",
+          "bytes": 11360,
+          "collection": "The complete original notice is copied from the installed wheel by the packager."
+        },
+        {
+          "platform": "Linux",
+          "source": "https://files.pythonhosted.org/packages/da/3a/f05e32c99d440c9bb891ea0e36c9091891e36be5a9a87ab2ee6ea20729f6/cryptography-50.0.0-cp311-abi3-manylinux_2_34_x86_64.whl",
+          "archive_sha256": "82148ec5bddac30b51a5b3c1945075f896fa022cb93f8e4a01e9f6ee95292c5f",
+          "member": "cryptography-50.0.0.dist-info/licenses/LICENSE.BSD",
+          "sha256": "602c4c7482de6479dd2e9793cda275e5e63d773dacd1eca689232ab7008fb4fb",
+          "bytes": 1532,
+          "collection": "The complete original notice is copied from the installed wheel by the packager."
+        },
+        {
+          "platform": "Windows",
+          "source": "https://files.pythonhosted.org/packages/32/2e/c9db68a0c4bfa28e310707527c0ee3a2bd254104d2e02e68f368e197aa4c/cryptography-50.0.0-cp311-abi3-win_amd64.whl",
+          "archive_sha256": "bd1c592e4d5974f0d08d4888e432157adba757c66da0246918e43677fafa2d30",
+          "member": "cryptography-50.0.0.dist-info/licenses/LICENSE",
+          "sha256": "3e0c7c091a948b82533ba98fd7cbb40432d6f1a9acbf85f5922d2f99a93ae6bb",
+          "bytes": 197,
+          "collection": "The complete original notice is copied from the installed wheel by the packager."
+        },
+        {
+          "platform": "Windows",
+          "source": "https://files.pythonhosted.org/packages/32/2e/c9db68a0c4bfa28e310707527c0ee3a2bd254104d2e02e68f368e197aa4c/cryptography-50.0.0-cp311-abi3-win_amd64.whl",
+          "archive_sha256": "bd1c592e4d5974f0d08d4888e432157adba757c66da0246918e43677fafa2d30",
+          "member": "cryptography-50.0.0.dist-info/licenses/LICENSE.APACHE",
+          "sha256": "aac73b3148f6d1d7111dbca32099f68d26c644c6813ae1e4f05f6579aa2663fe",
+          "bytes": 11360,
+          "collection": "The complete original notice is copied from the installed wheel by the packager."
+        },
+        {
+          "platform": "Windows",
+          "source": "https://files.pythonhosted.org/packages/32/2e/c9db68a0c4bfa28e310707527c0ee3a2bd254104d2e02e68f368e197aa4c/cryptography-50.0.0-cp311-abi3-win_amd64.whl",
+          "archive_sha256": "bd1c592e4d5974f0d08d4888e432157adba757c66da0246918e43677fafa2d30",
+          "member": "cryptography-50.0.0.dist-info/licenses/LICENSE.BSD",
+          "sha256": "602c4c7482de6479dd2e9793cda275e5e63d773dacd1eca689232ab7008fb4fb",
+          "bytes": 1532,
+          "collection": "The complete original notice is copied from the installed wheel by the packager."
+        }
+      ]
+    },
+    "cffi-2.1.1": {
+      "version": "2.1.1",
+      "source": "https://github.com/python-cffi/cffi/tree/v2.1.1",
+      "source_archive": "https://files.pythonhosted.org/packages/9e/ef/008a1939e372c06329a3fce4279c02f328488f3526744906eeec3da7ad5f/cffi-2.1.1.tar.gz",
+      "source_archive_sha256": "dd31f52ea1086513bb9df30f8fcee9b8918323ae067a3d5b78bc826a000712be",
+      "files": [
+        {
+          "file": "cffi-2.1.1/windows-libffi-LICENSE.txt",
+          "source": "https://github.com/python-cffi/cffi/blob/v2.1.1/src/c/libffi_x86_x64/LICENSE",
+          "source_git_blob": "f591795152d66fc43cad5e55b4adbf66c73b37a2",
+          "sha256": "40a537c7d74baeed3831304e92d1664ababd7ad8a3cf29f11a257c9e47145248",
+          "bytes": 1060
+        },
+        {
+          "source": "https://files.pythonhosted.org/packages/9e/ef/008a1939e372c06329a3fce4279c02f328488f3526744906eeec3da7ad5f/cffi-2.1.1.tar.gz",
+          "archive_sha256": "dd31f52ea1086513bb9df30f8fcee9b8918323ae067a3d5b78bc826a000712be",
+          "sha256": "223f19da9e1d2a60b5eefda195cc42b71ef009026f7e302bf6b6d1c8d07ec5b2",
+          "extraction": "Complete original copyright/license comments from each listed compiled source/header; source labels added between unmodified comment blocks.",
+          "source_blocks": [
+            {
+              "source_member": "cffi-2.1.1/src/c/libffi_x86_x64/ffi.c",
+              "source_sha256": "1abda6df884d78f33be1ee8abf99c6dc1c8b60b6f72ac41ac27b42a98329334a",
+              "verbatim_comment_sha256": "108731d17591067d0392bcd1fad6554b0f77fb2c60e265b6775e20de4f901bea"
+            },
+            {
+              "source_member": "cffi-2.1.1/src/c/libffi_x86_x64/ffi.h",
+              "source_sha256": "96cc1f0392c280471c86164b31a5d5fbbce3141376c352ddc187d531cc740d0f",
+              "verbatim_comment_sha256": "9a09f772e1b95b2eb12af72ea6ba091bc856f5b94af6cb0d25eb087ccb1cd8e6"
+            },
+            {
+              "source_member": "cffi-2.1.1/src/c/libffi_x86_x64/ffi_common.h",
+              "source_sha256": "70fc6e9f815ba8c6320c0b8a00d6c06ed763a58847708eb694123c687ddd5a65",
+              "verbatim_comment_sha256": "6d4f3926199e26dc8e8d53db6885c1ccfbe2eb929c0017f73a57e94c99563a73"
+            },
+            {
+              "source_member": "cffi-2.1.1/src/c/libffi_x86_x64/ffitarget.h",
+              "source_sha256": "f4fb7eaffbe13a11035174284eba68934f3cf41eb16d044f157d8bdd966b14da",
+              "verbatim_comment_sha256": "f6e1b2b3945d8ef608d7428baaed8664f976d69e9d2b115ff1aa640eb3deda18"
+            },
+            {
+              "source_member": "cffi-2.1.1/src/c/libffi_x86_x64/prep_cif.c",
+              "source_sha256": "e04a2106e3f14333d5f79515d65fbb7b177de59b520b6860e95d5869202bf6af",
+              "verbatim_comment_sha256": "f45f79a1d249632c1d7318810a93d439f50e7c8676272af749393b5699867aa3"
+            },
+            {
+              "source_member": "cffi-2.1.1/src/c/libffi_x86_x64/types.c",
+              "source_sha256": "f398aad1c87cb8168d29f9ad1222e6e250b83847272b3caad21db3319a5ec2a5",
+              "verbatim_comment_sha256": "6a96bc0004cfb2d1f379b843cf16f53e8ec1b539b9beb56d5a8486ecfc7c2856"
+            }
+          ],
+          "file": "cffi-2.1.1/windows-libffi-NOTICES.txt",
+          "bytes": 7471
+        },
+        {
+          "file": "cffi-2.1.1/linux-libffi-3.4.6-LICENSE.txt",
+          "source": "https://github.com/libffi/libffi/blob/v3.4.6/LICENSE",
+          "source_git_blob": "7282e798c20b91abedfabd749fbb653ef6cc4f4f",
+          "sha256": "67894089811f93fca47a76f85e017da6f8582d4ba0905963c6e0f1ad6df7a195",
+          "bytes": 1132
+        }
+      ],
+      "components": [
+        {
+          "name": "CFFI vendored Windows x86/x64 libffi",
+          "license": "MIT",
+          "platform": "Windows",
+          "source": "https://github.com/python-cffi/cffi/tree/v2.1.1/src/c/libffi_x86_x64",
+          "source_origin": "CPython 2.7 commit e04e1f253ed8, as recorded in the original vendored README.",
+          "linkage": "static",
+          "notices": [
+            "cffi-2.1.1/windows-libffi-LICENSE.txt",
+            "cffi-2.1.1/windows-libffi-NOTICES.txt"
+          ],
+          "scope": "The vendored development fork is separate from the CPython ctypes libffi 3.4.4 DLL."
+        },
+        {
+          "name": "libffi",
+          "version": "3.4.6",
+          "license": "MIT",
+          "platform": "Linux",
+          "notice": "cffi-2.1.1/linux-libffi-3.4.6-LICENSE.txt",
+          "source": "https://github.com/libffi/libffi/tree/v3.4.6",
+          "build_profile": "https://github.com/python-cffi/cffi/blob/v2.1.1/.github/workflows/ci.yaml",
+          "linkage": "static",
+          "version_evidence": "The exact CFFI wheel build configuration fetches v3.4.6 and uses --enable-shared=no; the reviewed ELF has no libffi DT_NEEDED entry."
+        }
+      ],
+      "wheel_license_files": [
+        {
+          "platform": "Linux",
+          "source": "https://files.pythonhosted.org/packages/b1/db/dceb9dd5b231e1da801793f8acc9f3c52a7e1afe40bb1aae37e02b0faad5/cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+          "archive_sha256": "c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf",
+          "member": "cffi-2.1.1.dist-info/licenses/LICENSE",
+          "sha256": "5ba24ddc57067f9249add644c3afc41a5d6dc37e23433ef759d95df370b0af63",
+          "bytes": 1123,
+          "collection": "The complete original notice is copied from the installed wheel by the packager."
+        },
+        {
+          "platform": "Windows",
+          "source": "https://files.pythonhosted.org/packages/d9/79/615cc094e2fb508cade7de88d3b4f6c4ec2bab695c97bce9153dc65aadf5/cffi-2.1.1-cp312-cp312-win_amd64.whl",
+          "archive_sha256": "f53e442b08449d42821fa4a4fba000095af9f62742a500f978a9f557ec44339a",
+          "member": "cffi-2.1.1.dist-info/licenses/LICENSE",
+          "sha256": "5ba24ddc57067f9249add644c3afc41a5d6dc37e23433ef759d95df370b0af63",
+          "bytes": 1123,
+          "collection": "The complete original notice is copied from the installed wheel by the packager."
+        }
+      ]
+    },
+    "Pillow-13.0.0": {
+      "version": "13.0.0",
+      "source": "https://github.com/python-pillow/Pillow/tree/13.0.0",
+      "files": [
+        {
+          "file": "pillow-13.0.0/libjpeg-turbo-3.2.0-LICENSE.md",
+          "source": "https://github.com/libjpeg-turbo/libjpeg-turbo/blob/3.2.0/LICENSE.md",
+          "git_blob": "37a489b245eeb16c9ad8fae217b54f07ca00a65c",
+          "sha256": "ba6bceebcba0fdd35488477c2cca8c4632ce82c74dbfbc87d886ce6fc4433579",
+          "bytes": 6077
+        },
+        {
+          "file": "pillow-13.0.0/libjpeg-turbo-3.2.0-README.ijg",
+          "source": "https://github.com/libjpeg-turbo/libjpeg-turbo/blob/3.2.0/README.ijg",
+          "git_blob": "dbf8070cac812bcfd7eb4d407062919f69c777c8",
+          "sha256": "75815e3bf6484201a3c3d17a1bbf10f2e8e3237f84df10a2357ea896db2a81d6",
+          "bytes": 12799
+        },
+        {
+          "file": "pillow-13.0.0/xz-5.8.4-COPYING.0BSD.txt",
+          "source": "https://github.com/tukaani-project/xz/blob/v5.8.4/COPYING.0BSD",
+          "git_blob": "4322122aecf1aecff317bd50334ba206dcb9ac41",
+          "sha256": "0b01625d853911cd0e2e088dcfb743261034a091bb379246cb25a14cc4c74bf1",
+          "bytes": 607
+        }
+      ],
+      "wheel_license_files": [
+        {
+          "platform": "Linux",
+          "source": "https://files.pythonhosted.org/packages/e6/99/fdf65cc539e266ab93546c261bdf98411fe165c6e4e13f9dbf597097192b/pillow-13.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+          "archive_sha256": "42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca",
+          "member": "pillow-13.0.0.dist-info/licenses/LICENSE",
+          "sha256": "dda12a98c1979cf3d94df1cff45d27a4cb3f04a60c76f76902ac54cac03ec0ce",
+          "bytes": 70307,
+          "collection": "The complete original notice is copied from the installed wheel by the packager."
+        },
+        {
+          "platform": "Windows",
+          "source": "https://files.pythonhosted.org/packages/ff/cd/73a79ecdc822076002eb24b5e1e4a530b0bb5310fcb6d239abbec877110b/pillow-13.0.0-cp312-cp312-win_amd64.whl",
+          "archive_sha256": "ff3fe9eb621fbb9db4c4be33ab946f6bac5f98ab50ca8d3260503653656c961b",
+          "member": "pillow-13.0.0.dist-info/licenses/LICENSE",
+          "sha256": "988ffe8ab3480b0f4e9a0ab2702bffd73d9fb6b47198043fb3ba101a62fac236",
+          "bytes": 78481,
+          "collection": "The complete original notice is copied from the installed wheel by the packager."
+        }
+      ],
+      "scope": "Only the core _imaging extension and its actual native library dependencies. AVIF, WebP, LittleCMS, FreeType and Tk extension binaries are excluded.",
+      "components": [
+        {
+          "name": "Pillow core and its retained linked dependencies",
+          "notices": "The original combined wheel license contains Pillow, libtiff, OpenJPEG, zstd, libxcb and libXau terms; platform-specific originals are recorded above."
+        },
+        {
+          "name": "libjpeg-turbo",
+          "version": "3.2.0",
+          "selected_license": "IJG",
+          "notices": [
+            "pillow-13.0.0/libjpeg-turbo-3.2.0-LICENSE.md",
+            "pillow-13.0.0/libjpeg-turbo-3.2.0-README.ijg"
+          ],
+          "scope": "The libjpeg API/SIMD library; TurboJPEG and cjpeg/djpeg are not included."
+        },
+        {
+          "name": "XZ liblzma",
+          "version": "5.8.4",
+          "license": "0BSD",
+          "platform": "Linux",
+          "notice": "pillow-13.0.0/xz-5.8.4-COPYING.0BSD.txt"
+        }
+      ]
+    }
+  },
+  "native_profiles": {
+    "Linux": {
+      "_cffi_backend.cpython-312-x86_64-linux-gnu.so": {
+        "sha256": "9bc1d08072255a5ec2db10fc75df1dd9e73097a75cd9150cfe875ebd6712f17c",
+        "package": "cffi",
+        "version": "2.1.1",
+        "member": "_cffi_backend.cpython-312-x86_64-linux-gnu.so",
+        "source": "https://files.pythonhosted.org/packages/b1/db/dceb9dd5b231e1da801793f8acc9f3c52a7e1afe40bb1aae37e02b0faad5/cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+        "archive_sha256": "c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf",
+        "record_verified": true
+      },
+      "_imaging.cpython-312-x86_64-linux-gnu.so": {
+        "sha256": "d898ef14b7c4455374dd640484f463ecc7f4e88b8fb41503cd8d19edcd200bf6",
+        "package": "Pillow",
+        "version": "13.0.0",
+        "member": "PIL/_imaging.cpython-312-x86_64-linux-gnu.so",
+        "source": "https://files.pythonhosted.org/packages/e6/99/fdf65cc539e266ab93546c261bdf98411fe165c6e4e13f9dbf597097192b/pillow-13.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+        "archive_sha256": "42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca",
+        "record_verified": true
+      },
+      "_rust.abi3.so": {
+        "sha256": "613ec570594be2691ce18fe8aa51aa4716584c0e586ec97dd790c4b9757b5a83",
+        "package": "cryptography",
+        "version": "50.0.0",
+        "member": "cryptography/hazmat/bindings/_rust.abi3.so",
+        "source": "https://files.pythonhosted.org/packages/da/3a/f05e32c99d440c9bb891ea0e36c9091891e36be5a9a87ab2ee6ea20729f6/cryptography-50.0.0-cp311-abi3-manylinux_2_34_x86_64.whl",
+        "archive_sha256": "82148ec5bddac30b51a5b3c1945075f896fa022cb93f8e4a01e9f6ee95292c5f",
+        "record_verified": true
+      },
+      "libXau-154567c4.so.6.0.0": {
+        "sha256": "8b5a93469805d3550471766696d4755f05bc6ca0587f22c03037ca7d12545c8b",
+        "package": "Pillow",
+        "version": "13.0.0",
+        "member": "pillow.libs/libXau-154567c4.so.6.0.0",
+        "source": "https://files.pythonhosted.org/packages/e6/99/fdf65cc539e266ab93546c261bdf98411fe165c6e4e13f9dbf597097192b/pillow-13.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+        "archive_sha256": "42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca",
+        "record_verified": true
+      },
+      "libjpeg-6dc8d115.so.62.4.0": {
+        "sha256": "cc04bc42fd6296e81d24d13955fb95bd829624f6c74105eaf4a7fcf2ce42e048",
+        "package": "Pillow",
+        "version": "13.0.0",
+        "member": "pillow.libs/libjpeg-6dc8d115.so.62.4.0",
+        "source": "https://files.pythonhosted.org/packages/e6/99/fdf65cc539e266ab93546c261bdf98411fe165c6e4e13f9dbf597097192b/pillow-13.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+        "archive_sha256": "42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca",
+        "record_verified": true
+      },
+      "liblzma-de26b416.so.5.8.4": {
+        "sha256": "ab4d2f260d6777088cc4bd96ce4997a5199d20b94e146a764b02c37d42477ce9",
+        "package": "Pillow",
+        "version": "13.0.0",
+        "member": "pillow.libs/liblzma-de26b416.so.5.8.4",
+        "source": "https://files.pythonhosted.org/packages/e6/99/fdf65cc539e266ab93546c261bdf98411fe165c6e4e13f9dbf597097192b/pillow-13.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+        "archive_sha256": "42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca",
+        "record_verified": true
+      },
+      "libopenjp2-e530e1bf.so.2.5.4": {
+        "sha256": "eea7a2058e0f2084d41ba88c561bddc866bd38e74f76b5ca4fccb965e2fb1c24",
+        "package": "Pillow",
+        "version": "13.0.0",
+        "member": "pillow.libs/libopenjp2-e530e1bf.so.2.5.4",
+        "source": "https://files.pythonhosted.org/packages/e6/99/fdf65cc539e266ab93546c261bdf98411fe165c6e4e13f9dbf597097192b/pillow-13.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+        "archive_sha256": "42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca",
+        "record_verified": true
+      },
+      "libtiff-20b7e810.so.6.3.0": {
+        "sha256": "729883f61144533eb3215d405e4daad528a68f89e9a1fccf51e9862819f30020",
+        "package": "Pillow",
+        "version": "13.0.0",
+        "member": "pillow.libs/libtiff-20b7e810.so.6.3.0",
+        "source": "https://files.pythonhosted.org/packages/e6/99/fdf65cc539e266ab93546c261bdf98411fe165c6e4e13f9dbf597097192b/pillow-13.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+        "archive_sha256": "42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca",
+        "record_verified": true
+      },
+      "libxcb-9065bb12.so.1.1.0": {
+        "sha256": "f3707868b0b2e78dbdac0994d2977b0ec4303c9c6250f03576b1bd93c42cad63",
+        "package": "Pillow",
+        "version": "13.0.0",
+        "member": "pillow.libs/libxcb-9065bb12.so.1.1.0",
+        "source": "https://files.pythonhosted.org/packages/e6/99/fdf65cc539e266ab93546c261bdf98411fe165c6e4e13f9dbf597097192b/pillow-13.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+        "archive_sha256": "42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca",
+        "record_verified": true
+      },
+      "libzstd-40ad5e7e.so.1.5.7": {
+        "sha256": "95a5af7845018639470635243c36b428f90af32b728804af6d951e7fcb08bbea",
+        "package": "Pillow",
+        "version": "13.0.0",
+        "member": "pillow.libs/libzstd-40ad5e7e.so.1.5.7",
+        "source": "https://files.pythonhosted.org/packages/e6/99/fdf65cc539e266ab93546c261bdf98411fe165c6e4e13f9dbf597097192b/pillow-13.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+        "archive_sha256": "42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca",
+        "record_verified": true
+      }
+    },
+    "Windows": {
+      "_cffi_backend.cp312-win_amd64.pyd": {
+        "sha256": "9af5e4f68a41f26b726f2e9424f9d58a4f5666189f6a48be95f406b257102aec",
+        "package": "cffi",
+        "version": "2.1.1",
+        "member": "_cffi_backend.cp312-win_amd64.pyd",
+        "source": "https://files.pythonhosted.org/packages/d9/79/615cc094e2fb508cade7de88d3b4f6c4ec2bab695c97bce9153dc65aadf5/cffi-2.1.1-cp312-cp312-win_amd64.whl",
+        "archive_sha256": "f53e442b08449d42821fa4a4fba000095af9f62742a500f978a9f557ec44339a",
+        "record_verified": true
+      },
+      "_imaging.cp312-win_amd64.pyd": {
+        "sha256": "7140f56d38dd6cd51512f8122386bcb914c5df2a82eb5f719c973527d9213cee",
+        "package": "Pillow",
+        "version": "13.0.0",
+        "member": "PIL/_imaging.cp312-win_amd64.pyd",
+        "source": "https://files.pythonhosted.org/packages/ff/cd/73a79ecdc822076002eb24b5e1e4a530b0bb5310fcb6d239abbec877110b/pillow-13.0.0-cp312-cp312-win_amd64.whl",
+        "archive_sha256": "ff3fe9eb621fbb9db4c4be33ab946f6bac5f98ab50ca8d3260503653656c961b",
+        "record_verified": true
+      },
+      "_rust.pyd": {
+        "sha256": "05fefb14b1cb1c90bcccce87e82d205f5f2396977bf911243972790ba2376849",
+        "package": "cryptography",
+        "version": "50.0.0",
+        "member": "cryptography/hazmat/bindings/_rust.pyd",
+        "source": "https://files.pythonhosted.org/packages/32/2e/c9db68a0c4bfa28e310707527c0ee3a2bd254104d2e02e68f368e197aa4c/cryptography-50.0.0-cp311-abi3-win_amd64.whl",
+        "archive_sha256": "bd1c592e4d5974f0d08d4888e432157adba757c66da0246918e43677fafa2d30",
+        "record_verified": true
+      }
+    }
+  },
+  "python_profiles": {
+    "Linux": {
+      "version": "3.12.16",
+      "architecture": "x86_64",
+      "binaries": {
+        "_asyncio.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "afcd8046dd37fde1c47a3fddb5fdd53651031fa5a4ead97bd0828248397260a2",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_asyncio.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_bisect.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "3e4d3290b34e125adbd55658da76244b04c54e16cc296bd854c8849d852e398f",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_bisect.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_blake2.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "7ee87f6f7d6f69d48097c5dbda00bc65318f79cd6e8cccea706fb49cbbda4b1e",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_blake2.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_bz2.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "b40f6842eac90be452b30a4d613f2bb80245cf407cbf41cc0369d9335e51503d",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_bz2.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_codecs_cn.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "ef20c48b1fe62a2b01cc1dc7c87ae7e0d711d9e30aa25ede37eff04591edeb92",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_codecs_cn.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_codecs_hk.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "d3908a84d09a5bd519d6baa1f6ea07307712507c878ce2b8c68cab055c8ac8ff",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_codecs_hk.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_codecs_iso2022.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "33a0fa93e80568f3f84a2c667c563e7ad93ae71a68c830ec6550a94b5043cc99",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_codecs_iso2022.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_codecs_jp.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "b84af1cc2c976de83ce050e3c105f299ac5bb7a36bf468c5a046b2eeae8137e4",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_codecs_jp.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_codecs_kr.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "b1bfcb7824fb98b7f3bc66ee39ce3e6dd7ececa1ce83371b52b16c6ac15d72db",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_codecs_kr.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_codecs_tw.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "6740ad61a2c2155f7956a9591640adaa0e571e4f0f6b495a44a10278fa572d82",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_codecs_tw.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_contextvars.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "ada59b1b318031bbad415bf675551b643b4617ef7e7690d7ec349709bc553d44",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_contextvars.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_csv.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "e9fec16e326af6e01b9b38b0d942f7861bd92bbf1b5015441a623db634095dc2",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_csv.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_ctypes.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "fa19362d8176a8eaaf5dc99fc730d5bd11f6aa11b94c2ce2e449c6ebfa583dd5",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_ctypes.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_datetime.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "e46b5af05f25d056bde15fe1a7fc4932b2452caab1d08f64c92b4fa5ddd48645",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_datetime.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_decimal.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "6b25b4ebc0be34821ccaf729987b33a55e8c6ce39663b08b7b47bc8c3de8da7e",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_decimal.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_elementtree.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "cc8a3dddfab0e5b5f1ac6eb603b2387ba1ed19630e9fce455c44202c47de2e2d",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_elementtree.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_hashlib.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "c47729a0e6eaffbca2b1f47bf7b1e9d709607bd0206309af1bbc977fb34d54be",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_hashlib.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_heapq.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "a44eefd70bdc86f3f2f25cfd11f4796aecf19bcb43041da7d59caf05cc796c37",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_heapq.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_json.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "c244d72b969480e6a9b5a23d4d604497f4da8d9a8aca42e72354f7c0e18d63b1",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_json.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_lzma.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "d894bb6ba0cc28945e64a4dd67c476b1f13e98bdff4eef02196ae915542e2957",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_lzma.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_md5.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "00f16c7dc71eb2c601323f05a1db5b480097b0b6735b97599a67e704803e1c68",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_md5.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_multibytecodec.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "9f9fb3aa8585eed37fcf9fe6fbbfe34cb8b4017d8ea0a4e8b39d371f909c0c52",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_multibytecodec.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_multiprocessing.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "bf65e56dd93f0112c7e094eff92d9c54d38b056ed0fed56e11e114bf7a741f3a",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_multiprocessing.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_opcode.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "2761508fced3453075224f1453c174d6d4975c59f5b95d6c46220022401b27d5",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_opcode.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_pickle.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "75b04a6345e841b3e4788aabe7d9876d5a46ffb66a98af923c2d39045b2be99a",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_pickle.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_posixshmem.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "9b941d58714f45e5525299d25e3b4de29e005a6b38904714dc6523c4130250f2",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_posixshmem.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_posixsubprocess.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "f0bda59aefe1e49d3956cbb65cda33d292f3a6d2b651202cab019ef7b90ae963",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_posixsubprocess.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_queue.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "64e7d517c3dde569133ce3c1ddbf6cfc3fb8ef8a2795389d8ac7b1cf0c6b25a6",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_queue.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_random.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "a238ad45beb000cb2a4df439c3431f06cc2f45fd57769b4b7df9161507ebcbf3",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_random.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_sha1.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "d91c9da23a5926dbee1421201e394dba74b1561337d4a3f7b1dc58326128e1d3",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_sha1.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_sha2.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "4f0eca20ba046e369a2a090232e9e6212e9b35cfb2197000dae72ea40aa10609",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_sha2.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_sha3.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "5ddff57a581bebe43a5221290094826f7506bc0e2f4dc9779a5be216814e5926",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_sha3.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_socket.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "ddfdcedadf7bd1d16d5e425b6e7073fbc726aa30af8d94227b489b0d105536f2",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_socket.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_ssl.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "6250e1687a457ac80bf3adcc32c54e966ca92333cc1d757094636b8b4446f06e",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_ssl.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_statistics.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "9df5e62bd39a3bd642dc1cb5c19e152d96e5676cf8c1f0802d3f7edfcbf55d5b",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_statistics.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "_struct.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "c3823dbbe4938bb5ad62463b4b56c7a2adc8577cf2a96f70746e664892c96251",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/_struct.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "array.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "4108210244f51b171ddb55aa51f1487a936ed0f0206ca0d40161213d4a8afb6e",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/array.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "binascii.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "29b47c372ef0b0db7c3f910389e16e18bef9845f367363ec598ebec78e3a2728",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/binascii.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "fcntl.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "15e317779581e3f842b4f953e46549712569a4c9a189d38ec7f9fc092ff12c40",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/fcntl.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "grp.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "6866fd36f5b48e046c9a52875b8124e1ca5f4059f835dd4699c693e8068e9162",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/grp.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "libpython3.12.so.1.0": {
+          "sha256": "b3e907bf0aab560bf49d5f15d24f7e262e74c048143fd5e1d4d95ef80619ac1c",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "libpython3.12.so.1.0",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "math.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "42e90a3b6311807a11a0b490d901b030776d4dea9eb39747109d62ff15200dc3",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/math.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "mmap.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "a2572513aacaa13a172b9cce815f56c6b2f540e94fb9f87a9b61bfc6c92a9102",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/mmap.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "pyexpat.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "9c8bbae7cbb0958703e212d5eb9b97a74d2af74f3a1f57e594e9fce33fc6bf9d",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/pyexpat.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "resource.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "ffbee700e629f7c4f0916a34af0c0d6fc168dfcab53cb72c678280093c61e6c3",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/resource.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "select.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "1c79edcf2e939d76bd2b2414fbc409507087527465be2fc03cbe04c89edb6d77",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/select.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "termios.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "3b8dcb675e5f5518a052839442d1783232e0973f1ff3faf2784b77809214e0f4",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/termios.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "unicodedata.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "cbe00f4e93b7bf26c21ba2150d0712921500c3b84fefe0aab1db894abc543a10",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/unicodedata.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        },
+        "zlib.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "dee9b6a129dac940cca5398f7d841fd94220111853736d2a60525696582c88c7",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "python3.12/lib-dynload/zlib.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
+        }
+      },
+      "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64",
+      "source": "https://github.com/actions/python-versions",
+      "version_evidence": "Exact original native hashes and libpython hosted-toolcache/version markers.",
+      "scope": "CPython library and reviewed dynamic modules only. Linux system dependencies are independently bound to exact installed package sources and original package copyright by the collector."
+    },
+    "Windows": {
+      "version": "3.12.10",
+      "architecture": "x86_64",
+      "binaries": {
+        "VCRUNTIME140.dll": {
+          "sha256": "052ad6a20d375957e82aa6a3c441ea548d89be0981516ca7eb306e063d5027f4",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "14.42.34438.0",
+          "member": "VCRUNTIME140.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "14.42.34438.0"
+        },
+        "VCRUNTIME140_1.dll": {
+          "sha256": "6a99bc0128e0c7d6cbbf615fcc26909565e17d4ca3451b97f8987f9c6acbc6c8",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "14.42.34438.0",
+          "member": "VCRUNTIME140_1.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "14.42.34438.0"
+        },
+        "_asyncio.pyd": {
+          "sha256": "c77de90cad749087a0c5dc5e19d78d24f6ef44e7e5ac19b8420cfc0cea62395d",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.10",
+          "member": "_asyncio.pyd",
+          "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+          "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+          "official_archive_bytes_verified": true,
+          "pe_file_version": "3.12.10150.1013"
+        },
+        "_bz2.pyd": {
+          "sha256": "65f610646d10d5babea080e060d244b546ec52c54012e5e937dc72dcc2e2e7bc",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.10",
+          "member": "_bz2.pyd",
+          "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+          "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+          "official_archive_bytes_verified": true,
+          "pe_file_version": "3.12.10150.1013"
+        },
+        "_ctypes.pyd": {
+          "sha256": "0e56107a891100535f2da79d85a5ae65ff1227b4765bd108f8593ac1a1110d81",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.10",
+          "member": "_ctypes.pyd",
+          "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+          "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+          "official_archive_bytes_verified": true,
+          "pe_file_version": "3.12.10150.1013"
+        },
+        "_decimal.pyd": {
+          "sha256": "aeacfead2befcc0768063a037bb64bd32109ae09cb144e5f571b04dd7965db9d",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.10",
+          "member": "_decimal.pyd",
+          "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+          "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+          "official_archive_bytes_verified": true,
+          "pe_file_version": "3.12.10150.1013"
+        },
+        "_elementtree.pyd": {
+          "sha256": "5009a9a53c03ef8387443b5cf6ce08e5c3a79727466a0b931c5bbca915bf89ca",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.10",
+          "member": "_elementtree.pyd",
+          "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+          "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+          "official_archive_bytes_verified": true,
+          "pe_file_version": "3.12.10150.1013"
+        },
+        "_hashlib.pyd": {
+          "sha256": "03d233dbace599168eaffec823de6ed7beec8c2a4ebfe9b8a3d8e042a59af3ba",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.10",
+          "member": "_hashlib.pyd",
+          "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+          "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+          "official_archive_bytes_verified": true,
+          "pe_file_version": "3.12.10150.1013"
+        },
+        "_lzma.pyd": {
+          "sha256": "e3deecc1f59a3b811c608861decd84de1e8df8bafd5e2b39188861318c5a38cf",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.10",
+          "member": "_lzma.pyd",
+          "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+          "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+          "official_archive_bytes_verified": true,
+          "pe_file_version": "3.12.10150.1013"
+        },
+        "_multiprocessing.pyd": {
+          "sha256": "2c636df7059cb0dd7e978dd735c7c5c8ddb09cf94754cf9e232296b96c5c545a",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.10",
+          "member": "_multiprocessing.pyd",
+          "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+          "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+          "official_archive_bytes_verified": true,
+          "pe_file_version": "3.12.10150.1013"
+        },
+        "_overlapped.pyd": {
+          "sha256": "662126ff80c3a1b4cedf74074029c12ae4743e6d3b37376e39ac70aacb7d4d3c",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.10",
+          "member": "_overlapped.pyd",
+          "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+          "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+          "official_archive_bytes_verified": true,
+          "pe_file_version": "3.12.10150.1013"
+        },
+        "_queue.pyd": {
+          "sha256": "48e76e0ad63f6932b4a77b5819f41c1e7595636ca8d9e824f0943a14b8bb5035",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.10",
+          "member": "_queue.pyd",
+          "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+          "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+          "official_archive_bytes_verified": true,
+          "pe_file_version": "3.12.10150.1013"
+        },
+        "_socket.pyd": {
+          "sha256": "3efa4636cf9e350856f6927d67a4c2564bf9bd2758a00bbf17d3aece5b60016d",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.10",
+          "member": "_socket.pyd",
+          "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+          "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+          "official_archive_bytes_verified": true,
+          "pe_file_version": "3.12.10150.1013"
+        },
+        "_ssl.pyd": {
+          "sha256": "0bc527d2dbc50009f43b2ed5d5982c4f63f4b647647ffa9eda612dcda80f6040",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.10",
+          "member": "_ssl.pyd",
+          "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+          "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+          "official_archive_bytes_verified": true,
+          "pe_file_version": "3.12.10150.1013"
+        },
+        "_wmi.pyd": {
+          "sha256": "a980f1e7a29842bd946863fc2693fbeb555a9dc0f9e1630dfed9a2fcdef3ece2",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.10",
+          "member": "_wmi.pyd",
+          "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+          "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+          "official_archive_bytes_verified": true,
+          "pe_file_version": "3.12.10150.1013"
+        },
+        "api-ms-win-core-console-l1-1-0.dll": {
+          "sha256": "88ace577a9c51061cb7d1a36babbbefa48212fadc838ffde98fdfff60de18386",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-console-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-datetime-l1-1-0.dll": {
+          "sha256": "1bd81dfd19204b44662510d9054852fb77c9f25c1088d647881c9b976cc16818",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-datetime-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-debug-l1-1-0.dll": {
+          "sha256": "591358eb4d1531e9563ee0813e4301c552ce364c912ce684d16576eabf195dc3",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-debug-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-errorhandling-l1-1-0.dll": {
+          "sha256": "d56ce7b1cd76108ad6c137326ec694a14c99d48c3d7b0ace8c3ff4d9bcee3ce8",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-errorhandling-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-fibers-l1-1-0.dll": {
+          "sha256": "91d249d7bc0e38ef6bcb17158b1fdc6dd8888dc086615c9b8b750b87e52a5fb3",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-fibers-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-fibers-l1-1-1.dll": {
+          "sha256": "fc9d86cec621383eab636ebc87ddd3f5c19a3cb2a33d97be112c051d0b275429",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-fibers-l1-1-1.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-file-l1-1-0.dll": {
+          "sha256": "1ca895aba4e7435563a6b43e85eba67a0f8c74aa6a6a94d0fc48fa35535e2585",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-file-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-file-l1-2-0.dll": {
+          "sha256": "4cadbc0c39da7c6722206fdcebd670abe5b8d261e7b041dd94f9397a89d1990d",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-file-l1-2-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-file-l2-1-0.dll": {
+          "sha256": "93c624b366ba16c643fc8933070a26f03b073ad0cf7f80173266d67536c61989",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-file-l2-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-handle-l1-1-0.dll": {
+          "sha256": "39095f59c41d76ec81bb2723d646fde4c148e7cc3402f4980d2ade95cb9c84f9",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-handle-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-heap-l1-1-0.dll": {
+          "sha256": "8f105771b236dbcb859de271f0a6822ce1cb79c36988dd42c9e3f6f55c5f7eb9",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-heap-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-interlocked-l1-1-0.dll": {
+          "sha256": "53b25e753ca785bf8b695d89dde5818a318890211dc992a89146f16658f0b606",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-interlocked-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-kernel32-legacy-l1-1-1.dll": {
+          "sha256": "a9b13a1cd1b8c19b0c6b4afcd5bb0dd29c0e2288231ac9e6db8510094ce68ba6",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-kernel32-legacy-l1-1-1.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-libraryloader-l1-1-0.dll": {
+          "sha256": "7f39ba298b41e4963047341288cab36b6a241835ee11ba4ad70f44dacd40906c",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-libraryloader-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-localization-l1-2-0.dll": {
+          "sha256": "6ee44dd0d8510dc024c9f7c79b1b9fa88c987b26b6beb6653ddd11751c34e5dc",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-localization-l1-2-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-memory-l1-1-0.dll": {
+          "sha256": "0512a35316ec9180437f86696a84c5c06a7e4e82e050055a656e5bf9fca206f9",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-memory-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-namedpipe-l1-1-0.dll": {
+          "sha256": "c05f1fffe3b5a2738ea54ce9485cca026fb9635f982626fba1e1dcc531897273",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-namedpipe-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-processenvironment-l1-1-0.dll": {
+          "sha256": "c4eca98c3c67b6395d5b005b00ac1eb0318b86b23aa71035a44c2b1602befba9",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-processenvironment-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-processthreads-l1-1-0.dll": {
+          "sha256": "5ccb89e93d67bc3288d4e84649c5346e66e15e3d7cd65d989daf3f4cb584be9a",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-processthreads-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-processthreads-l1-1-1.dll": {
+          "sha256": "4ad565a8ba3ef0ea8ab87221ad11f83ee0bc844ce236607958406663b407333e",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-processthreads-l1-1-1.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-profile-l1-1-0.dll": {
+          "sha256": "7809160932f44e59b021699f5bc68799eb7293ee1fa926d6fcca3c3445302e61",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-profile-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-rtlsupport-l1-1-0.dll": {
+          "sha256": "9dc1e91e71c7c054854bd1487cb4e6946d82c9f463430f1c4e8d1471005172b1",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-rtlsupport-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-string-l1-1-0.dll": {
+          "sha256": "60fc31d2a0c634412f529dba76af3b9bf991352877c6dae528186d3935704cfd",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-string-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-synch-l1-1-0.dll": {
+          "sha256": "3a72b4f29f39a265d32ad12f0ce15dbf60129c840e10d84d427829ede45e78ad",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-synch-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-synch-l1-2-0.dll": {
+          "sha256": "efc1e4460984a73cf47a3def033af1c8f3b1dbc1a56cd27781d3aacf3e3330cb",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-synch-l1-2-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-sysinfo-l1-1-0.dll": {
+          "sha256": "b203d862ddef1dd62bf623fc866c7f7a9c317c1c2ae30d1f52cb41f955b5698e",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-sysinfo-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-sysinfo-l1-2-0.dll": {
+          "sha256": "2703635d835396afd0f138d7c73751afe7e33a24f4225d08c1690b0a371932c0",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-sysinfo-l1-2-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-timezone-l1-1-0.dll": {
+          "sha256": "33f4fddc181066fce06b2227bded813f95e94ed1f3d785e982c6b6b56c510c57",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-timezone-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-core-util-l1-1-0.dll": {
+          "sha256": "6eda016742a6171205a387a14b3c0b331841567740376f56768f8c151724207d",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-core-util-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-crt-conio-l1-1-0.dll": {
+          "sha256": "b762061b688aae679afe788904d2c9970f74a7dac98f3b42463d08f25e483d3f",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-crt-conio-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-crt-convert-l1-1-0.dll": {
+          "sha256": "ebb2ae5535a64f65daeab8235585114fc9dd2cf1a49f5852d446250b998b6ae4",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-crt-convert-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-crt-environment-l1-1-0.dll": {
+          "sha256": "17d63275d00bdd8670422b95bd264c532998e0a1b041079e54fce4b6b7a55819",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-crt-environment-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-crt-filesystem-l1-1-0.dll": {
+          "sha256": "9a9e2a65a281644e368d0f272b95ba5f6b445d1c35910d06056c5ebeb77402db",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-crt-filesystem-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-crt-heap-l1-1-0.dll": {
+          "sha256": "bab9ac3ec83e380ae51e4295ef3bf2c738627812d3a49d1e713661abbc8dc57a",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-crt-heap-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-crt-locale-l1-1-0.dll": {
+          "sha256": "bd14c67ea28e21d6257ad780a37122c9b5773f69e693f5db6bffaee4d839526e",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-crt-locale-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-crt-math-l1-1-0.dll": {
+          "sha256": "606d66d82db562ea7979179d06486a0f94d079941d26b80a1e2c49d29959df6f",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-crt-math-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-crt-process-l1-1-0.dll": {
+          "sha256": "f6156b1020380ec4f0e48577ebedaaef5fb1ab1f337d8b4e72e6a33a7567a9cc",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-crt-process-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-crt-runtime-l1-1-0.dll": {
+          "sha256": "c5902934d026d7e15fbe9917d474f3322846a41a25e66f4b2b1f758801879f4b",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-crt-runtime-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-crt-stdio-l1-1-0.dll": {
+          "sha256": "a9c5a153d8c0286f9b41a2b1c65854ad9e6471b8755b7de87bae4470e60bcab6",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-crt-stdio-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-crt-string-l1-1-0.dll": {
+          "sha256": "25b8f83a7767211b11132775a0e27a45aa4ec8ab4e6572599f9c172ae3606b40",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-crt-string-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-crt-time-l1-1-0.dll": {
+          "sha256": "7c7f6393f06de11750adb09cc5698ae55cd9fb27b2e51e207286feb1b5b2b156",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-crt-time-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "api-ms-win-crt-utility-l1-1-0.dll": {
+          "sha256": "d8ba5f17b9ffcbf3aeaf3fa1da226832d2fa90f81acce0cd669464e76ce434ac",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "api-ms-win-crt-utility-l1-1-0.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "libcrypto-3.dll": {
+          "sha256": "ccfffddcd3defb8d899026298af9af43bc186130f8483d77e97c93233d5f27d7",
+          "role": "python",
+          "component": "OpenSSL",
+          "version": "3.0.16",
+          "member": "libcrypto-3.dll",
+          "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+          "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+          "official_archive_bytes_verified": true,
+          "pe_file_version": "3.0.16.0"
+        },
+        "libffi-8.dll": {
+          "sha256": "eff52743773eb550fcc6ce3efc37c85724502233b6b002a35496d828bd7b280a",
+          "role": "python",
+          "component": "libffi",
+          "version": "3.4.4",
+          "member": "libffi-8.dll",
+          "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+          "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+          "official_archive_bytes_verified": true
+        },
+        "libssl-3.dll": {
+          "sha256": "007142039f04d04e0ed607bda53de095e5bc6a8a10d26ecedde94ea7d2d7eefe",
+          "role": "python",
+          "component": "OpenSSL",
+          "version": "3.0.16",
+          "member": "libssl-3.dll",
+          "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+          "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+          "official_archive_bytes_verified": true,
+          "pe_file_version": "3.0.16.0"
+        },
+        "pyexpat.pyd": {
+          "sha256": "d615e193d1affcdbfe504e90d3621cbdcff94bf72b79d899126534507fd6d27a",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.10",
+          "member": "pyexpat.pyd",
+          "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+          "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+          "official_archive_bytes_verified": true,
+          "pe_file_version": "3.12.10150.1013"
+        },
+        "python3.dll": {
+          "sha256": "fb975a606e7fbf74f64260e3f60c3490b4f74a183c0926fd6ed1ac4c52ac7b1c",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.10",
+          "member": "python3.dll",
+          "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+          "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+          "official_archive_bytes_verified": true,
+          "pe_file_version": "3.12.10150.1013"
+        },
+        "python312.dll": {
+          "sha256": "9a0e3435aaa680d868150f87ab3e388ad2eebc22f87e036155c7b4eda8cd2120",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.10",
+          "member": "python312.dll",
+          "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+          "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+          "official_archive_bytes_verified": true,
+          "pe_file_version": "3.12.10150.1013"
+        },
+        "select.pyd": {
+          "sha256": "d4d7181b11db0bd22a6cd5cda6f8583d1f5c77615fd0a6ca33350619d6e0438a",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.10",
+          "member": "select.pyd",
+          "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+          "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+          "official_archive_bytes_verified": true,
+          "pe_file_version": "3.12.10150.1013"
+        },
+        "ucrtbase.dll": {
+          "sha256": "2e5fb14b7bf8540278f3614a12f0226e56a7cc9e64b81cbd976c6fcf2f71cbfb",
+          "role": "microsoft",
+          "component": "Microsoft redistributable runtime",
+          "version": "10.0.26100.1742",
+          "member": "ucrtbase.dll",
+          "source": "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment",
+          "origin_requirement": "Exact unmodified reviewed bytes. The collection receipt must identify a CPython distribution or an SDK/Visual C++ Redist input path; system-directory guesses are rejected.",
+          "pe_file_version": "10.0.26100.1742"
+        },
+        "unicodedata.pyd": {
+          "sha256": "208ee1cd3cbad0828433ca7246b05be2b1ff5569983d27d296c0b38888585488",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.10",
+          "member": "unicodedata.pyd",
+          "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+          "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+          "official_archive_bytes_verified": true,
+          "pe_file_version": "3.12.10150.1013"
+        }
+      },
+      "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+      "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+      "scope": "Official CPython distribution native files and separately identified Microsoft redistributables. CRT collection provenance is checked in addition to exact binary hashes."
+    }
+  }
+}

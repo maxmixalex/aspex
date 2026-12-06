@@ -4,10 +4,14 @@
 | --- | --- | --- |
 | Maintained EmuGII, Rev 19148 ARM OS | Native platform development target | Install Runtime and AXF apps, launch through Apps, save and reopen data using the accepted model workflow |
 | Physical HP 39gII, Rev 19148 | Hardware deployment not yet accepted | Back up stock objects and collect device information; do not infer modified-image acceptance from the emulator |
-| Physical HP 39gII, Rev 17818, 4 September 2012 | Windows native-HID identity/directory probing and a 58-object backup verified; native port incomplete | Use the existing Microsoft HID driver, preserve the firmware and respect the documented object-backup scope |
+| Physical HP 39gII, Rev 17818, 4 September 2012 | Windows Python source HID backend: identity/directory probing and a 58-object backup verified; native port incomplete | Use the existing Microsoft HID driver, preserve the firmware and respect the documented object-backup scope |
 | Other HP 39gII revisions | No verified native address profile | Record the complete revision/date and wait for a matching profile |
 | HP's Windows Virtual Calculator | Different x86 implementation | Use its original PC features; it is not an ARM native-application target |
 | HP Prime, HP 39gs or other calculator models | Unsupported | Aspex packages are not compatible |
+
+The physical USB results used the owner's existing Python installation.
+The separately packaged Windows executable and physical Program restoration
+have not yet passed device acceptance.
 
 ## Match Bootstrap, Runtime and applications
 
@@ -17,6 +21,9 @@
 | Runtime | Version 2.1.0 or later; older banks are refused on load, install and rollback |
 | Existing AXF applications | ABI 1.0–1.4 remains compatible |
 | Workspace-file applications, including Tally | ABI 1.5, launched from an original App workspace |
+
+The current 2.1.1 PC distribution ships the accepted Runtime 2.1.0. Its host
+packaging correction does not change this table or require a native update.
 
 Upgrading a 2.0.3 emulator environment requires the matching Bootstrap update
 before the new Runtime can run. Save a stopped checkpoint and follow the

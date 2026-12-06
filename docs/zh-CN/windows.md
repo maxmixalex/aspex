@@ -4,21 +4,24 @@ PC Manager 是 Aspex 的电脑端配套工具，用于检查 AXF/AXRT、准备�
 使用原厂 USB 接口，并备份可传输的原厂对象。这些操作不需要 Linux、Make 或
 ARM 编译器。
 
-**已在 Rev 17818 实体机上验证 Windows USB 探测及对象备份。** 原生 HID 实现通过
-现有 Microsoft 驱动读取设备身份、列出目录并备份了 58 个原厂对象。
+**Windows Python 源码工具已在 Rev 17818 实体机上完成 USB 探测及对象备份。**
+用户使用已有 Python 环境运行了提供的脚本；原生 HID 实现通过现有 Microsoft
+驱动读取设备身份、列出目录并备份了 58 个原厂对象。独立打包的
+`AspexManager.exe` 尚未完成与实体计算器连接的验证。
 普通 PPL 另有验证，但这不代表原生应用已经获得实机支持。原生 Bootstrap
 安装、固件恢复和原生存储持久性仍未完成硬件验收，具体范围见[兼容性表](compatibility.md)。
 
 ## 下载与启动
 
 从选定的 [Aspex 发布页面](https://github.com/maxmixalex/aspex/releases)下载 Windows
-Manager 产物及校验文件。2.1.0 的 Windows 包名为
-`aspex-manager-2.1.0-windows-x86_64.zip`。完整解压到可写文件夹，保留其中的依赖
+Manager 产物及校验文件。2.1.1 的 Windows 包名为
+`aspex-manager-2.1.1-windows-x86_64.zip`。完整解压到可写文件夹，保留其中的依赖
 文件和许可证，运行 `AspexManager.exe`。其中包含 Python 运行环境，无需另外
 安装 Python 或 ARM 工具链。
 
-下载 `aspex-platform-2.1.0.zip` 获取随附应用和 Runtime。在其中的 `Aspex-2.1.0`
-目录内，`apps/` 保存 AXF 应用，`runtime/aspex-runtime.axrt` 是独立 Runtime。
+下载 `aspex-platform-2.1.1.zip` 获取随附应用和 Runtime。在其中的 `Aspex-2.1.1`
+目录内，`apps/` 保存 AXF 应用，`runtime/aspex-runtime.axrt` 是本次电脑端维护版
+保留的独立 **Runtime 2.1.0**。
 第三方开发者也可以单独提供 AXF。这些都不是固件镜像，不能交给 HP Firmware
 Updater。Runtime 要求目标已有兼容 Bootstrap；GUI 应用还需要 Runtime。
 
@@ -91,6 +94,9 @@ python -m aspex_manager manage app-disable --app-id 5 --out .\disable-graphpad -
 界面与命令示例；Windows 原生 USB 后端不执行这些原生管理写入。
 
 ## 恢复选定 Program
+
+Program 恢复尚未完成实机验收。以下命令说明工具已经实现的恢复操作；
+对象备份成功不代表已经验证了在这台设备上的恢复过程。
 
 恢复范围比备份更窄：Manager 可以恢复选定的普通 Program 源码并准确读回校验，
 不会直接重放尚未验证的 App 对象，也不代表恢复计算器全部状态。明确指定需要

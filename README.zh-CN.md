@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/maxmixalex/aspex/actions/workflows/ci.yml/badge.svg)](https://github.com/maxmixalex/aspex/actions/workflows/ci.yml)
 [![许可证：MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![预览版 2.1.0](https://img.shields.io/badge/preview-2.1.0-blue.svg)](https://github.com/maxmixalex/aspex/releases)
+[![预览版 2.1.1](https://img.shields.io/badge/preview-2.1.1-blue.svg)](https://github.com/maxmixalex/aspex/releases)
 
 [English](README.md) · [快速入门](docs/zh-CN/quickstart.md) ·
 [用户手册](docs/zh-CN/manual.md) · [Windows](docs/zh-CN/windows.md) ·
@@ -15,9 +15,13 @@ AXF 后，从 Apps 选择并启动，退出后返回计算器。GraphPad 提供�
 撤销和页面保存；SDK 还支持标准 C `main`、内存分配及原厂系统文件服务。
 
 **当前状态：** 原生平台已在维护后的 **EmuGII + Rev 19148 ARM 固件**中运行。
-实体机 Bootstrap 安装、恢复及存储持久性仍在验证。已通过 Windows 原生 HID
-在 Rev 17818 实体机上读取身份、列出目录并备份原厂对象，原生适配尚未完成。操作实体计算器前
+实体机 Bootstrap 安装、恢复及存储持久性仍在验证。已用持有者既有的 Python
+探测/备份后端，在 Rev 17818 实体机上读取身份、列出目录并备份原厂对象。
+新打包的 Windows Manager 尚未经实机 USB 验收，Rev 17818 原生适配也尚未完成。操作实体计算器前
 请先查看[支持范围](docs/zh-CN/compatibility.md)。
+
+**2.1.1 分发版**更新电脑端打包，保留已验收的 **Runtime 2.1.0**、Bootstrap 和应用。
+详见[维护版说明](docs/releases/2.1.1.md)。
 
 ## 实际运行
 

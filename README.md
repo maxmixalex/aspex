@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/maxmixalex/aspex/actions/workflows/ci.yml/badge.svg)](https://github.com/maxmixalex/aspex/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Preview 2.1.0](https://img.shields.io/badge/preview-2.1.0-blue.svg)](https://github.com/maxmixalex/aspex/releases)
+[![Preview 2.1.1](https://img.shields.io/badge/preview-2.1.1-blue.svg)](https://github.com/maxmixalex/aspex/releases)
 
 [简体中文](README.zh-CN.md) · [Quick start](docs/user/quickstart.md) ·
 [User manual](docs/user/manual.md) · [Windows](docs/user/windows.md) ·
@@ -18,10 +18,15 @@ file I/O through the original system's services.
 
 **Current status:** the native platform runs in the maintained **EmuGII model
 with Rev 19148 ARM firmware**. Physical-device Bootstrap installation, recovery
-and persistent storage are still being verified. Windows native-HID identity,
-directory probing and object backup passed on a physical Rev 17818 unit; its native port is still
-incomplete. [See the support table](docs/user/compatibility.md)
+and persistent storage are still being verified. The owner's existing Python
+probe/backup backend read the identity, directory and stock objects from a
+physical Rev 17818 unit. The newly packaged Windows Manager has not yet passed
+physical USB acceptance, and the Rev 17818 native port is still incomplete.
+[See the support table](docs/user/compatibility.md)
 before using a real calculator.
+
+**Distribution 2.1.1** updates PC packaging and retains the accepted **Runtime
+2.1.0**, Bootstrap and applications. See the [maintenance release notes](docs/releases/2.1.1.md).
 
 ## See it running
 

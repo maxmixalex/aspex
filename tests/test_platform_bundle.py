@@ -17,6 +17,8 @@ from tools.bundle_platform import (
     build,
     check_sources,
     public_member,
+    release_runtime,
+    release_version,
     sdk_entries,
     sha256,
     verify_archive,
@@ -46,6 +48,20 @@ def archive_at(path: Path, entries: dict[str, bytes], checksum: bytes | None = N
 
 
 class PlatformDistribution(unittest.TestCase):
+    def test_host_maintenance_version_keeps_the_explicit_native_runtime(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "pyproject.toml").write_text(
+                '[project]\nversion = "2.1.1"\n[tool.aspex]\nruntime-version = "2.1.0"\n'
+            )
+            with patch("tools.bundle_platform.ROOT", root):
+                version, native = release_version()
+            self.assertEqual(version, "2.1.1")
+            self.assertEqual(native, 0x20100)
+            self.assertEqual(release_runtime(bytes(package()), native)["module_version"], native)
+            with self.assertRaisesRegex(ValueError, "configured native version"):
+                release_runtime(bytes(package(module_version=0x20101)), native)
+
     def test_public_package_refuses_private_and_unsafe_paths(self) -> None:
         for name in (
             "inputs/firmware.sb",

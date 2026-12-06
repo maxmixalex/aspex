@@ -21,8 +21,8 @@ export PATH="$PWD/toolchain/sysroot/usr/bin:$PATH"
 mkdir -p build/hello-project
 ```
 
-If you downloaded `aspex-platform-2.1.0.zip`, extract the whole package and work
-from `Aspex-2.1.0/SDK/` instead. Use `poetry sync --only main` in place of
+If you downloaded `aspex-platform-2.1.1.zip`, extract the whole package and work
+from `Aspex-2.1.1/SDK/` instead. Use `poetry sync --only main` in place of
 `poetry sync`; the remaining build commands in steps 1–4 are the same. This
 focused SDK contains the application builder, headers and examples. It does
 not contain the Manager, emulator tools or the full repository's test suite.

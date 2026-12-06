@@ -8,6 +8,10 @@ import unittest
 import zipfile
 from pathlib import Path
 
+from tests.test_axrt import package
+from tests.test_native_licenses import native_fixture
+from tools.axrt import parse as parse_runtime
+from tools.json_data import decode_object
 from tools.release import Release, assemble, check_tag, expected_packages
 
 
@@ -19,7 +23,9 @@ class ReleasePackages(unittest.TestCase):
         self.incoming = self.root / "incoming"
         self.incoming.mkdir()
         self.output = self.root / "published"
-        self.release = Release("v2.1.0", "2.1.0", "a" * 40, "docs/releases/2.1.0.md")
+        self.release = Release(
+            "v2.1.1", "2.1.1", "a" * 40, "docs/releases/2.1.1.md", runtime_version="2.1.0"
+        )
         (self.root / "poetry.lock").write_text("locked dependencies\n")
         self.lock = hashlib.sha256((self.root / "poetry.lock").read_bytes()).hexdigest()
         for name, kind in expected_packages(self.release.version).items():
@@ -44,7 +50,11 @@ class ReleasePackages(unittest.TestCase):
         if kind == "platform":
             prefix = "Aspex-" + self.release.version
             record["includes_emulator"] = False
+            runtime = bytes(package())
+            record["runtime_version"] = "2.1.0"
+            record["runtime"] = parse_runtime(runtime)
             members = {
+                "runtime/aspex-runtime.axrt": runtime,
                 "LICENSE": b"Aspex license",
                 "licenses/newlib.txt": b"newlib license",
                 "licenses/gcc-runtime-exception.txt": b"GCC runtime exception",
@@ -54,15 +64,22 @@ class ReleasePackages(unittest.TestCase):
             record.update(
                 platform=kind,
                 poetry_lock_sha256=self.lock,
-                smoke={"http_ui": True, "clean_shutdown": True, "synthetic_axf_inspection": True},
+                smoke={
+                    "http_ui": True,
+                    "clean_shutdown": True,
+                    "synthetic_axf_inspection": True,
+                    "lcd_ppm_png": True,
+                },
             )
-            executable = "AspexManager.exe" if kind == "windows" else "AspexManager"
-            members = {
-                executable: b"test fixture, not an executable",
-                "licenses/Aspex-MIT.txt": b"Aspex license",
-                "licenses/Python-LICENSE.txt": b"Python license",
-                "licenses/ISx-MIT.txt": b"ISx license",
-            }
+            members = native_fixture(kind)
+            record.update(decode_object(members.pop("build.json")))
+            members.update(
+                {
+                    "licenses/Aspex-MIT.txt": b"Aspex license",
+                    "licenses/Python-LICENSE.txt": b"Python license",
+                    "licenses/ISx-MIT.txt": b"ISx license",
+                }
+            )
         record.update(overrides or {})
         members["build.json"] = json.dumps(record).encode()
         members.update(extra or {})
@@ -73,6 +90,7 @@ class ReleasePackages(unittest.TestCase):
     def test_exact_packages_produce_checksums_and_source_provenance(self) -> None:
         manifest = assemble(self.incoming, self.output, self.release, self.root)
         self.assertEqual(manifest["commit"], self.release.commit)
+        self.assertEqual(manifest["runtime_version"], "2.1.0")
         self.assertFalse(manifest["includes_firmware"])
         self.assertFalse(manifest["packaging_establishes_hardware_support"])
         for line in (self.output / "SHA256SUMS").read_text().splitlines():
@@ -83,7 +101,7 @@ class ReleasePackages(unittest.TestCase):
             assemble(self.incoming, self.output, self.release, self.root)
 
     def test_missing_extra_and_duplicate_inputs_cannot_be_published(self) -> None:
-        name = "aspex-manager-2.1.0-linux-x86_64.zip"
+        name = "aspex-manager-2.1.1-linux-x86_64.zip"
         (self.incoming / name).unlink()
         with self.assertRaisesRegex(ValueError, "exactly"):
             assemble(self.incoming, self.output, self.release, self.root)
@@ -99,7 +117,7 @@ class ReleasePackages(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
     def test_private_and_unsafe_archive_members_are_rejected(self) -> None:
-        name = "aspex-manager-2.1.0-windows-x86_64.zip"
+        name = "aspex-manager-2.1.1-windows-x86_64.zip"
         for relative in ("firmware.sb", "state.BIN", "../escape", "data\\outside", "seed.bin.gz"):
             with self.subTest(relative=relative):
                 self.bundle(name, "windows", extra={relative: b"unwanted input"})
@@ -108,7 +126,7 @@ class ReleasePackages(unittest.TestCase):
                 self.assertFalse(self.output.exists())
 
     def test_version_source_lock_and_failed_smoke_cannot_be_mixed(self) -> None:
-        name = "aspex-manager-2.1.0-linux-x86_64.zip"
+        name = "aspex-manager-2.1.1-linux-x86_64.zip"
         cases: tuple[dict[str, object], ...] = (
             {"version": "2.0.3"},
             {"source": {"revision": "b" * 40, "worktree_clean": True}},
@@ -124,7 +142,7 @@ class ReleasePackages(unittest.TestCase):
                 self.assertFalse(self.output.exists())
 
     def test_missing_license_and_wrong_platform_receipt_fail(self) -> None:
-        name = "aspex-platform-2.1.0.zip"
+        name = "aspex-platform-2.1.1.zip"
         self.bundle(name, "platform", extra={"licenses/newlib.txt": b""})
         with self.assertRaisesRegex(ValueError, "empty"):
             assemble(self.incoming, self.output, self.release, self.root)
@@ -132,14 +150,39 @@ class ReleasePackages(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "emulator"):
             assemble(self.incoming, self.output, self.release, self.root)
 
+    def test_host_patch_cannot_relabel_or_replace_the_declared_runtime(self) -> None:
+        name = "aspex-platform-2.1.1.zip"
+        self.bundle(name, "platform", {"runtime_version": "2.1.1"})
+        with self.assertRaisesRegex(ValueError, "declared native Runtime"):
+            assemble(self.incoming, self.output, self.release, self.root)
+        self.bundle(
+            name,
+            "platform",
+            extra={"runtime/aspex-runtime.axrt": bytes(package(module_version=0x20101))},
+        )
+        with self.assertRaisesRegex(ValueError, "binary and receipt"):
+            assemble(self.incoming, self.output, self.release, self.root)
+
+    def test_an_unlicensed_native_library_stops_publication(self) -> None:
+        self.bundle(
+            "aspex-manager-2.1.1-linux-x86_64.zip",
+            "linux",
+            extra={"_internal/unreviewed.so": b"\x7fELFnew library"},
+        )
+        with self.assertRaisesRegex(ValueError, "uncovered"):
+            assemble(self.incoming, self.output, self.release, self.root)
+        self.assertFalse(self.output.exists())
+
 
 class ReleaseTag(unittest.TestCase):
     def test_existing_and_proposed_tags_require_the_exact_clean_source(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / "pyproject.toml").write_text('[project]\nversion = "2.1.0"\n')
+            (root / "pyproject.toml").write_text(
+                '[project]\nversion = "2.1.1"\n[tool.aspex]\nruntime-version = "2.1.0"\n'
+            )
             (root / "docs/releases").mkdir(parents=True)
-            (root / "docs/releases/2.1.0.md").write_text("Release notes\n")
+            (root / "docs/releases/2.1.1.md").write_text("Release notes\n")
 
             def git(*arguments: str) -> str:
                 return subprocess.check_output(
@@ -164,27 +207,27 @@ class ReleaseTag(unittest.TestCase):
             git("add", ".")
             git("commit", "-qm", "Release fixture")
             with self.assertRaisesRegex(ValueError, "existing"):
-                check_tag("v2.1.0", root)
-            proposed = check_tag("v2.1.0", root, allow_new_tag=True)
+                check_tag("v2.1.1", root)
+            proposed = check_tag("v2.1.1", root, allow_new_tag=True)
             self.assertFalse(proposed.tag_preexisting)
             self.assertEqual(proposed.commit, git("rev-parse", "HEAD"))
             self.assertEqual(git("tag", "--list"), "")
-            git("tag", "v2.1.0")
-            release = check_tag("v2.1.0", root)
+            git("tag", "v2.1.1")
+            release = check_tag("v2.1.1", root)
             self.assertTrue(release.tag_preexisting)
             self.assertEqual(release.commit, git("rev-parse", "HEAD"))
-            for tag in ("main", "v2.0.3", "v02.1.0", "v2.1.0\nname=bad"):
+            for tag in ("main", "v2.0.3", "v02.1.1", "v2.1.1\nname=bad"):
                 with self.subTest(tag=tag), self.assertRaises(ValueError):
                     check_tag(tag, root)
             (root / "untracked.txt").write_text("local change")
             with self.assertRaisesRegex(ValueError, "clean"):
-                check_tag("v2.1.0", root)
+                check_tag("v2.1.1", root)
             git("add", ".")
             git("commit", "-qm", "Different commit")
             with self.assertRaisesRegex(ValueError, "exact commit"):
-                check_tag("v2.1.0", root)
+                check_tag("v2.1.1", root)
             with self.assertRaisesRegex(ValueError, "exact commit"):
-                check_tag("v2.1.0", root, allow_new_tag=True)
+                check_tag("v2.1.1", root, allow_new_tag=True)
 
 
 if __name__ == "__main__":

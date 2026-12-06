@@ -16,15 +16,16 @@ import re
 import subprocess
 import sys
 import tempfile
-import tomllib
 import zipfile
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from runtime.tools.axf import parse as parse_application
+from tools.axrt import RuntimeMetadata
 from tools.axrt import parse as parse_runtime
 from tools.json_data import int_value, list_value, load_object, object_value, str_value
+from tools.versions import project_versions
 
 ROOT = Path(__file__).resolve().parents[1]
 SDK_FILES = (
@@ -134,15 +135,15 @@ def source_identity() -> dict[str, object]:
 
 
 def release_version() -> tuple[str, int]:
-    metadata = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    project = object_value(metadata["project"])
-    version = str_value(project["version"])
-    if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) is None:
-        raise ValueError("The platform release requires a numeric major.minor.patch version")
-    parts = [int(part) for part in version.split(".")]
-    if any(part > 255 for part in parts):
-        raise ValueError("Platform version components exceed the module-version representation")
-    return version, (parts[0] << 16) | (parts[1] << 8) | parts[2]
+    versions = project_versions(ROOT)
+    return versions.distribution, versions.runtime_module
+
+
+def release_runtime(data: bytes, expected_module: int) -> RuntimeMetadata:
+    parsed = parse_runtime(data)
+    if parsed["module_version"] != expected_module:
+        raise ValueError("Runtime version differs from the explicitly configured native version")
+    return parsed
 
 
 def sdk_readme(version: str) -> bytes:
@@ -197,12 +198,12 @@ No compiler, third-party library archive or HP firmware is included here.
 """.encode()
 
 
-def platform_readme(version: str) -> bytes:
+def platform_readme(version: str, runtime_version: str) -> bytes:
     return f"""# Aspex {version} platform package
 
 Independent native applications for the original HP 39gII operating system.
 
-- `runtime/aspex-runtime.axrt`: independently installable Runtime {version}.
+- `runtime/aspex-runtime.axrt`: independently installable Runtime {runtime_version}.
 - `apps/`: independent AXF applications. GraphPad, Hello World, Tally and the
   Standard C example use the original Apps Catalog. Numeric/graphics/storage
   function examples are SDK examples; the two Numeric versions demonstrate an
@@ -214,6 +215,10 @@ Independent native applications for the original HP 39gII operating system.
 - `SDK/`: standalone application source/build kit with locked dependencies.
 - `licenses/`: notices required by the linked newlib/GCC runtime code.
 - `SHA256SUMS`: hashes of every other file in this package.
+
+The distribution and native Runtime have separate version numbers. Use the
+Runtime version above when deciding whether the calculator needs a native
+update. Updating Manager or the SDK on your computer does not update Runtime.
 
 ## Use the applications
 
@@ -267,6 +272,9 @@ def sdk_entries(version: str) -> dict[str, bytes]:
 
 def collect(build_dir: Path, expected_runtime: str | None) -> tuple[str, dict[str, bytes]]:
     version, module_version = release_version()
+    runtime_version = (
+        f"{module_version >> 16}.{(module_version >> 8) & 0xFF}.{module_version & 0xFF}"
+    )
     reproduction = load_object(build_dir / "reproduce.json")
     if (
         reproduction.get("schema") != "aspex.reproducible-build.v1"
@@ -306,9 +314,7 @@ def collect(build_dir: Path, expected_runtime: str | None) -> tuple[str, dict[st
     artifact("bootstrap/addon.bin", "bootstrap/addon.bin", bootstrap["binary_sha256"])
     artifact("bootstrap/addon.elf", "bootstrap/addon.elf", bootstrap["elf_sha256"])
     module = artifact("runtime/aspex-runtime.axrt", "runtime/aspex-runtime.axrt", runtime["sha256"])
-    parsed_runtime = parse_runtime(module)
-    if parsed_runtime["module_version"] != module_version:
-        raise ValueError("Runtime version differs from the platform release version")
+    parsed_runtime = release_runtime(module, module_version)
     if expected_runtime is not None and sha256(module) != expected_runtime:
         raise ValueError("Runtime differs from the explicitly selected release binary")
     artifact(
@@ -350,11 +356,12 @@ def collect(build_dir: Path, expected_runtime: str | None) -> tuple[str, dict[st
         entries["licenses/" + Path(relative).name] = file_bytes(ROOT / relative)
     entries["LICENSE"] = file_bytes(ROOT / "LICENSE")
     entries["THIRD-PARTY.md"] = file_bytes(ROOT / "THIRD-PARTY.md")
-    entries["README.md"] = platform_readme(version)
+    entries["README.md"] = platform_readme(version, runtime_version)
     entries["build.json"] = json_bytes(
         {
             "schema": "aspex.platform-distribution.v1",
             "version": version,
+            "runtime_version": runtime_version,
             "source": source_identity(),
             "runtime": parsed_runtime,
             "bootstrap_abi": abi,
