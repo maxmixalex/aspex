@@ -3,12 +3,16 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
+from dataclasses import asdict
 from pathlib import Path
 
+from catalog.tools.hpapp import package as app_distribution
 from tests.test_axrt import package
+from tests.test_distribution import executable
 from tests.test_native_licenses import native_fixture
 from tools.axrt import parse as parse_runtime
 from tools.json_data import decode_object
@@ -53,8 +57,11 @@ class ReleasePackages(unittest.TestCase):
             runtime = bytes(package())
             record["runtime_version"] = "2.1.0"
             record["runtime"] = parse_runtime(runtime)
+            application = executable()
             members = {
                 "runtime/aspex-runtime.axrt": runtime,
+                "apps/example.axf": application,
+                "apps/example.axapp": app_distribution(application).item.message,
                 "LICENSE": b"Aspex license",
                 "licenses/newlib.txt": b"newlib license",
                 "licenses/gcc-runtime-exception.txt": b"GCC runtime exception",
@@ -84,6 +91,11 @@ class ReleasePackages(unittest.TestCase):
         record.update(overrides or {})
         members["build.json"] = json.dumps(record).encode()
         members.update(extra or {})
+        if kind == "platform":
+            members["SHA256SUMS"] = "".join(
+                f"{hashlib.sha256(contents).hexdigest()}  {relative}\n"
+                for relative, contents in sorted(members.items())
+            ).encode("ascii")
         with zipfile.ZipFile(self.incoming / name, "w") as archive:
             for relative, contents in members.items():
                 archive.writestr(prefix + "/" + relative, contents)
@@ -100,6 +112,35 @@ class ReleasePackages(unittest.TestCase):
         self.assertEqual(len(list(self.output.iterdir())), 5)
         with self.assertRaises(FileExistsError):
             assemble(self.incoming, self.output, self.release, self.root)
+
+    def test_release_assembly_runs_without_installed_build_dependencies(self) -> None:
+        script = """
+import json
+import sys
+from pathlib import Path
+from tools.release import Release, assemble
+
+assemble(Path(sys.argv[1]), Path(sys.argv[2]), Release(**json.loads(sys.argv[4])), Path(sys.argv[3]))
+"""
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-S",
+                "-c",
+                script,
+                str(self.incoming),
+                str(self.output),
+                str(self.root),
+                json.dumps(asdict(self.release)),
+            ],
+            cwd=Path(__file__).resolve().parents[1],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = json.loads((self.output / "release.json").read_text())
+        self.assertEqual(manifest["commit"], self.release.commit)
 
     def test_missing_extra_and_duplicate_inputs_cannot_be_published(self) -> None:
         name = "aspex-manager-2.1.1-linux-x86_64.zip"
@@ -173,6 +214,34 @@ class ReleasePackages(unittest.TestCase):
             extra={"_internal/unreviewed.so": b"\x7fELFnew library"},
         )
         with self.assertRaisesRegex(ValueError, "uncovered"):
+            assemble(self.incoming, self.output, self.release, self.root)
+        self.assertFalse(self.output.exists())
+
+    def test_platform_changes_after_packaging_cannot_be_published(self) -> None:
+        name = "aspex-platform-2.1.1.zip"
+        source = "SDK/apps/src/example.c"
+        for index, relative in enumerate((source, "SDK/unlisted.txt")):
+            with self.subTest(member=relative):
+                output = self.root / f"published-{index}"
+                self.bundle(name, "platform", extra={source: b"reviewed source\n"})
+                path = self.incoming / name
+                with zipfile.ZipFile(path) as archive:
+                    members = {member: archive.read(member) for member in archive.namelist()}
+                members[f"Aspex-{self.release.version}/{relative}"] = b"changed after packaging\n"
+                with zipfile.ZipFile(path, "w") as archive:
+                    for member, contents in members.items():
+                        archive.writestr(member, contents)
+                with self.assertRaisesRegex(ValueError, "checksum differs|members differ"):
+                    assemble(self.incoming, output, self.release, self.root)
+                self.assertFalse(output.exists())
+
+    def test_mismatched_app_and_executable_fail_even_with_valid_checksums(self) -> None:
+        self.bundle(
+            "aspex-platform-2.1.1.zip",
+            "platform",
+            extra={"apps/example.axf": executable(0x10001)},
+        )
+        with self.assertRaisesRegex(ValueError, "differs from its independent AXF"):
             assemble(self.incoming, self.output, self.release, self.root)
         self.assertFalse(self.output.exists())
 

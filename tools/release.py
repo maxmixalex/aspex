@@ -17,6 +17,7 @@ from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from tools.bundle_platform import verify_archive as verify_platform_archive
 from tools.json_data import decode_object, object_value, str_value
 from tools.native_licenses import verify_archive_licenses
 from tools.versions import module_version, project_versions
@@ -148,6 +149,7 @@ def inspect_bundle(path: Path, kind: str, release: Release, lock_digest: str) ->
                 or runtime.get("sha256") != hashlib.sha256(raw).hexdigest()
             ):
                 raise ValueError("Native Runtime version, binary and receipt do not agree")
+            verify_platform_archive(path)
             required = (
                 "LICENSE",
                 "licenses/newlib.txt",

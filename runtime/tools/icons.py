@@ -6,8 +6,6 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TypedDict
 
-from PIL import Image, ImageOps
-
 from tools.json_data import bool_value, int_value, object_value, str_value
 
 
@@ -41,6 +39,9 @@ def icon_source(value: object, base_dir: Path | None) -> Path | None:
 
 def image_icon(source: Path, options: Mapping[str, object]) -> Icon:
     """Fit the image without distortion and composite transparency on white."""
+    # Image conversion is build-only; archive parsing requires only the stdlib.
+    from PIL import Image, ImageOps
+
     width = int_value(options.get("width", 16), "icon.width")
     height = int_value(options.get("height", 16), "icon.height")
     threshold = int_value(options.get("threshold", 128), "icon.threshold")
