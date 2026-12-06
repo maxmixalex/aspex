@@ -181,6 +181,16 @@ class Panel:
         self.qmp = QMP(qp, self.process)
         self.qmp.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.rsp = BootRSP(gp, self.out)
+        if self.args.qtest_port:
+            # Hold the USB device-mode ID pad before the original OTG timer
+            # can classify a floating-low pad as a peer cable. Setting these
+            # external inputs after SB boot is too late to establish a cold
+            # disconnected device. The CPU remains stopped by QEMU -S here.
+            from emulator.linux_usb import PhysicalUSB
+
+            physical = PhysicalUSB(self.rsp, self.args.qtest_port)
+            self.report["pre_boot_physical_usb_inputs"] = physical.inputs
+            physical.cable(False)
         dispatch_updater(self.rsp, sections, gate, self.report)
         self.rsp.sealed = True
         self.report["post_boot_guest_write_guard"] = True
