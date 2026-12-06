@@ -181,6 +181,8 @@ static int32_t read_index(const struct axl_io* io, uint32_t file, uint32_t magic
 }
 static int32_t select_index(const struct axl_io* io, uint32_t first, uint32_t magic,
                             struct index_record* out) {
+  /* Keep the output defined on every failure path, including failed reads. */
+  axl_zero(out, sizeof(*out));
   struct index_record a, b;
   int32_t sa = read_index(io, first, magic, 0, &a), sb = read_index(io, first + 1, magic, 1, &b);
   if (sa && !bad_structural(sa))
@@ -192,7 +194,6 @@ static int32_t select_index(const struct axl_io* io, uint32_t first, uint32_t ma
   if (sb)
     b.valid = 0;
   if (!a.valid && !b.valid) {
-    axl_zero(out, sizeof(*out));
     return sa ? sa : sb;
   }
   if (a.valid && b.valid && a.sequence == b.sequence)

@@ -59,6 +59,8 @@ static ax_i32 read_file(ax_i32 fd, void* p, ax_u32 n) {
   (void)fd;
   if (n > length - position)
     n = (ax_u32)(length - position);
+  /* Clamped to the live stored prefix and caller's requested capacity. */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(p, stored + position, n);
   position += n;
   return (ax_i32)n;
@@ -67,6 +69,8 @@ static ax_i32 write_file(ax_i32 fd, const void* p, ax_u32 n) {
   (void)fd;
   if (n > sizeof(stored) - position)
     n = (ax_u32)(sizeof(stored) - position);
+  /* The fixture bounds the destination before copying; Annex K is absent. */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(stored + position, p, n);
   position += n;
   if (position > length)
@@ -105,6 +109,25 @@ int axc_main(void) {
   p[5] = 44;
   p = axc_realloc(p, 200);
   assert(p && !((uintptr_t)p & 63) && p[5] == 44);
+  axc_free(p);
+  /* Exercise alignment changes after realloc moves, preserves or shrinks the
+   * raw allocation. Payload bytes and zero-filled growth must both survive. */
+  const size_t alignments[] = {8, 16, 32, 64, 256, 4096};
+  for (size_t i = 0; i < sizeof(alignments) / sizeof(alignments[0]); ++i) {
+    size_t alignment = alignments[i];
+    p = axc_aligned_alloc(alignment, alignment * 2);
+    assert(p && !((uintptr_t)p & (alignment - 1)));
+    p[0] = 0x31;
+    p[15] = 0x72;
+    p = axc_realloc(p, alignment * 3);
+    assert(p && !((uintptr_t)p & (alignment - 1)) && p[0] == 0x31 && p[15] == 0x72);
+    assert(p[alignment * 2] == 0 && p[alignment * 3 - 1] == 0);
+    p = axc_realloc(p, 16);
+    assert(p && !((uintptr_t)p & (alignment - 1)) && p[0] == 0x31 && p[15] == 0x72);
+    axc_free(p);
+  }
+  p = axc_calloc(0, 32);
+  assert(p && p[0] == 0);
   axc_free(p);
   assert(!axc_aligned_alloc(24, 48) && errno == EINVAL);
   void* aligned = (void*)1;

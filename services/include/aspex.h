@@ -9,7 +9,8 @@ typedef unsigned char ax_u8;
 typedef struct ax_value ax_value;
 typedef ax_i32 ax_status;
 #define AX_ABI_MAJOR 1u
-#define AX_ABI_MINOR 4u
+#define AX_ABI_MINOR 5u
+#define AX_API_V1_4_BYTES 112u
 #define AX_API_MAGIC 0x31505841u
 #define AX_REV19148 19148u
 #define AX_OK 0
@@ -36,6 +37,7 @@ typedef ax_i32 ax_status;
 #define AX_CAP_MANAGED_GRAPHICS 1024u
 #define AX_CAP_NAMED_FILES 2048u
 #define AX_CAP_REALLOC 4096u
+#define AX_CAP_WORKSPACE_FILES 8192u
 #define AX_FILE_READ 1u
 #define AX_FILE_WRITE 2u
 #define AX_FILE_SLOT_MAX 0xFFFFFFFFu
@@ -126,6 +128,14 @@ struct ax_api {
    * original filesystem/allocator decides available resources. */
   ax_i32 (*file_open_named)(void*, const char*, ax_u32 mode);
   void* (*mem_realloc)(void*, void*, ax_u32 bytes);
+  /* ABI 1.5. Named blobs owned by the currently activated original App.
+   * SAVE copies them; subsequent changes belong to that one workspace.
+   * SEND carries them with the App, and DELETE removes that copy's blobs.
+   * READ opens an invocation-owned snapshot; WRITE commits on successful
+   * close. The existing read/write/close functions operate on these handles.
+   * Application-id named files above retain their shared ABI 1.4 namespace.
+   * The capability is absent for ASPEX() calls without an App workspace. */
+  ax_i32 (*file_open_workspace)(void*, const char*, ax_u32 mode);
 };
 typedef ax_status (*ax_app_entry)(const struct ax_api*, const struct ax_call*, struct ax_result*);
 #ifdef __arm__
@@ -139,7 +149,9 @@ AX_STATIC_ASSERT(__builtin_offsetof(struct ax_api, fixed_file_sample) == 48, "AB
 AX_STATIC_ASSERT(__builtin_offsetof(struct ax_api, surface) == 52, "ABI 1.1 prefix");
 AX_STATIC_ASSERT(__builtin_offsetof(struct ax_api, context) == 68, "ABI 1.2 prefix");
 AX_STATIC_ASSERT(__builtin_offsetof(struct ax_api, file_open_named) == 104, "ABI 1.3 prefix");
-AX_STATIC_ASSERT(sizeof(struct ax_api) == 112, "ABI 1.4 service table");
+AX_STATIC_ASSERT(__builtin_offsetof(struct ax_api, file_open_workspace) == AX_API_V1_4_BYTES,
+                 "ABI 1.4 service table prefix");
+AX_STATIC_ASSERT(sizeof(struct ax_api) == 116, "ABI 1.5 service table");
 AX_STATIC_ASSERT(sizeof(struct ax_call) == 12 && sizeof(struct ax_result) == 8,
                  "stock call/result");
 #undef AX_STATIC_ASSERT

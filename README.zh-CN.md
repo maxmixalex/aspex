@@ -1,45 +1,105 @@
 # Aspex
 
-**面向 HP 39gII 原厂操作系统的 ARM 原生应用平台。**
+**在 HP 39gII 原厂操作系统中运行独立的 ARM 原生应用。**
 
-[English](README.md) · [构建](docs/building.md) · [安装](docs/installation.md) · [SDK](sdk/README.md) · [兼容性](docs/compatibility.md)
+[![CI](https://github.com/maxmixalex/aspex/actions/workflows/ci.yml/badge.svg)](https://github.com/maxmixalex/aspex/actions/workflows/ci.yml)
+[![许可证：MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![预览版 2.1.0](https://img.shields.io/badge/preview-2.1.0-blue.svg)](https://github.com/maxmixalex/aspex/releases)
 
-Aspex 接续已有 C03、AXF、原厂系统服务适配和 ASPEXGFX 的工程成果，将平台分为三个独立构建的部分：固件中的小型兼容引导层、可独立更新的 AXRT Runtime，以及独立分发的 AXF 应用。图形应用通过原厂 Apps Catalog 启动；`ASPEX(id,a,b)` 保留为 HP PPL 的原生函数调用接口。
+[English](README.md) · [快速入门](docs/zh-CN/quickstart.md) ·
+[用户手册](docs/zh-CN/manual.md) · [Windows](docs/zh-CN/windows.md) ·
+[SDK 教程](docs/zh-CN/hello-world.md) · [兼容性](docs/zh-CN/compatibility.md)
 
-当前开发目标为 **Rev 19148 原厂 ARM 固件与维护后的 EmuGII 模型**。项目处于研究阶段。真实硬件的 ROM/OTP 接受条件、物理更新与恢复，以及 Rev 17818 的二进制兼容性，必须分别验证，不能从模拟器结果推定。具体已通过项目与未通过项目见[验收记录](docs/acceptance.md)。
+Aspex 应用会出现在原厂 **Apps Catalog** 中，与 HP 内置应用并列。安装独立的
+AXF 后，从 Apps 选择并启动，退出后返回计算器。GraphPad 提供原生绘图、擦除、
+撤销和页面保存；SDK 还支持标准 C `main`、内存分配及原厂系统文件服务。
 
-## 构建
+**当前状态：** 原生平台已在维护后的 **EmuGII + Rev 19148 ARM 固件**中运行。
+实体机 Bootstrap 安装、恢复及存储持久性仍在验证。已通过 Windows 原生 HID
+在 Rev 17818 实体机上读取身份、列出目录并备份原厂对象，原生适配尚未完成。操作实体计算器前
+请先查看[支持范围](docs/zh-CN/compatibility.md)。
 
-需要 Linux x86-64、Python 3.12 或更新版本、主机 C 编译器及 ARM GCC。固定版本的交叉编译器通过带版本和 SHA-256 的 Debian 包获取并解压到项目私有目录。
+## 实际运行
+
+| 原厂 Apps Catalog | GraphPad 保存后的画布 |
+| --- | --- |
+| ![EmuGII 原厂目录中与系统应用并列的 GraphPad、Hello World 和 Tally](docs/media/apps-catalog.png) | ![EmuGII 中 GraphPad 已保存的房屋草图和绘图界面](docs/media/graphpad.png) |
+
+画面来自运行原厂 Rev 19148 操作系统的 EmuGII。录像完整展示从 Apps 打开
+GraphPad、画出房屋、保存并返回 Home。
+
+![EmuGII 实际录屏：打开 GraphPad、绘图、保存及退出](docs/media/quick-tour.webp)
+
+[观看 MP4 录像](docs/media/quick-tour.mp4) ·
+[2.1.0 验收结果](docs/acceptance/2.1.0.md)
+
+## 开始使用
+
+- **体验原厂系统中的应用：** 阅读[模拟器指南](docs/zh-CN/emulator.md)和
+  [GraphPad 操作说明](docs/graphpad.md)。
+- **使用 Windows PC Manager：** 从[发布页面](https://github.com/maxmixalex/aspex/releases)
+  下载 Windows 产物，按 [Windows 指南](docs/zh-CN/windows.md)操作。包内包含 Python，
+  不需要 ARM 编译器。包检查、USB 对象备份及安装准备，与实体原生部署验收有明确区别。
+- **开发一个应用：** [Hello World 教程](docs/zh-CN/hello-world.md)完整介绍独立 C
+  源码、AXF 构建、安装及原厂 Apps 启动流程。
+
+公开下载包含 Aspex 自有组件及允许分发的依赖。HP 固件、集成固件和 NAND 状态需
+另行取得，不在源码仓库和公开发布包内。
+
+## 项目提供什么
+
+| 组件 | 用途 |
+| --- | --- |
+| Bootstrap | 稳定的原厂入口、原生 App 对象和 Runtime 恢复 |
+| 独立 AXRT Runtime | 包验证、加载、生命周期、系统服务和 Catalog 管理 |
+| 独立 AXF 应用 | GUI 元数据、ARM 代码、能力声明及应用资源 |
+| C SDK | 图形、键盘、计时、内存、文件及基于 newlib 的标准 C 入口 |
+| PC Manager | 包检查、安装准备及原厂 USB 对象操作 |
+| EmuGII 维护补丁 | 可重建模型源码和原厂系统验收工具 |
+
+应用可以独立更新，不必为每个应用重新构建固件。禁用或移除 Runtime 时，保留
+应用、个人文件及 Bootstrap。彻底恢复纯原厂系统还需要迁移持久化原生对象，
+目前不属于自动、保留数据的卸载操作。
+
+2.1 预览版要求 Bootstrap ABI 1.1 与 Runtime 2.1。原有 2.0.3 环境还需更新
+对应 Bootstrap；已有 ABI 1.0–1.4 AXF 应用仍然兼容。
+
+原厂 Apps 的 **SAVE** 创建具名工作区；**DELETE** 与包管理共同维护目录状态。
+应用级共享文件和工作区文件分别管理，Tally 演示两种范围。`ASPEX(id,a,b)` 继续供 HP PPL 调用。
+[用户手册](docs/zh-CN/manual.md)说明这些操作，以及对象备份和 SEND 的范围。
+
+## 开发
+
+当前构建环境使用受支持的 Linux 主机、Python 3.12 或更新版本、Poetry 2.x，以及
+固定版本的 ARM GCC/newlib。默认构建不需要 HP 固件。
 
 ```sh
 git clone https://github.com/maxmixalex/aspex.git
 cd aspex
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install -r requirements-dev.txt
-python toolchain/install.py --download
-export PATH="$PWD/toolchain/sysroot/usr/bin:$PATH"
-make build
-make test
+poetry sync
+poetry run python toolchain/install.py --download
+poetry run poe check
 ```
 
-默认构建不需要 HP 固件，输出引导层、独立 Runtime、示例应用及安装源文件。主机依赖、单独构建应用、可选原厂固件集成和 EmuGII 源码重建步骤见[构建文档](docs/building.md)。
+[全新检出构建指南](docs/building.md)列出系统依赖。统一检查入口运行 Ruff、格式
+检查、严格 mypy、unittest、Clang 分析、独立 ARM 构建、主机资源/事务检查及
+Catalog 回归。底层构建继续使用 Makefile。
 
-## 应用与开发
+维护源码位于 `bootstrap/`、`integration/`、`catalog/`、`runtime/`、`services/`、
+`sdk/`、`apps/` 和 `aspex_manager/`；`firmware/`、`emulator/`、`tools/` 保存已验证
+配置、依赖获取方式和可复现工具。[贡献指南](CONTRIBUTING.md)与
+[开发文档](docs/development/README.md)介绍工程契约；
+[2.1.0 验收记录](docs/acceptance/2.1.0.md)说明当前结果，
+[此前验收](docs/acceptance.md)保留已经建立的运行基础。
 
-GraphPad 提供原生画布、光标绘图、擦除、撤销和持久化保存，使用公开的图形、键盘、文件及内存服务。其他示例覆盖数值对象返回、资源清理、应用私有文件和基于 newlib 的标准 C `main`、分配及 stdio。
+## 许可证与致谢
 
-原厂 Apps 中的启动、保存、冷启动读回和正常退出已有实际运行证据。原厂 SAVE 可创建同一应用包的具名工作区；更新同步每个副本的版本、图标和状态，并保留各自的笔记与关联 Program。验收记录明确绑定实际运行的 Runtime、AXF 和模拟器版本。
+Aspex 自有源码保留原有 [MIT 许可证](LICENSE)。EmuGII/QEMU 修改保留上游 GPL
+条款；newlib、libgcc 和 InstallShield 解包辅助代码各有许可说明，见
+[THIRD-PARTY.md](THIRD-PARTY.md)。
 
-Runtime 和应用使用独立的暂存、双版本文件和校验日志。移除外部 Runtime 时保留兼容引导层、普通用户数据、应用包及应用私有数据；恢复 Runtime 不需要回滚完整 NAND。彻底恢复纯原厂固件则涉及持久化扩展对象的迁移，不能与保留数据的 Runtime 卸载混为一谈。
-
-Runtime 2.0.3 将包事务和应用写文件关闭接入原厂文件缓存与 NAND 映射提交。安装结束后，还通过原厂 Program Catalog 执行最终存储同步回执。验收记录分别说明原厂调用返回、冷启动文件恢复及尚未验证的真实 flash 条件。
-
-## 仓库边界
-
-本仓库保存维护所需的源码、构建工具、测试、文档、依赖版本和许可证。它不包含 HP 原厂固件、集成固件、NAND 状态、完整第三方工程、工具链压缩包、构建缓存或原始运行轨迹。EmuGII 以固定上游提交和补丁系列维护。
-
-Aspex 自有源码保留已有 [MIT 许可证](LICENSE)。EmuGII/QEMU 补丁、新版 C SDK 使用的 newlib/libgcc 以及解包辅助代码分别遵循其原有许可要求，详见 [THIRD-PARTY.md](THIRD-PARTY.md)。
-
-项目参考 Ndless、arTIfiCE 和 HP-GCC / ARM Toolbox 的架构与开发体验，基于 EmuGII/QEMU 进行原厂系统研究。Aspex 是独立项目，与 HP 无隶属关系。
+项目参考 [Ndless](https://github.com/ndless-nspire/Ndless)、
+[arTIfiCE](https://github.com/YvanTT/arTIfiCE) 和
+[HP-GCC / ARM Toolbox](https://sourceforge.net/projects/hpgcc/) 的架构与开发体验，
+基于 [EmuGII](https://github.com/ExistOS-Team/EmuGII) 和 [QEMU](https://www.qemu.org/)
+进行模拟。Aspex 是独立项目，与 HP 无隶属关系。

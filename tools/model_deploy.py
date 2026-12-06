@@ -8,26 +8,50 @@ USB device and refuses removal of the stable shim to a stock image.
 """
 
 from __future__ import annotations
+
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import struct
 import sys
 import time
+from pathlib import Path
+from typing import NotRequired, TypedDict
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from firmware.delta_image import SECTOR_BYTES, DeltaPlan, SectorRange, plan, ranges
+from tools.model_checkpoint import digest
+from tools.model_install import main as install
+from tools.model_protocol import RSPProtocol
+from tools.usb_updater import Host
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "firmware"))
-from delta_image import plan, ranges, SECTOR_BYTES
-from model_install import main as install, digest
-from usb_updater import Host
 
 
-def sha(data):
+class DeltaTransfer(TypedDict):
+    tag: str
+    drive: int
+    capacity_bytes: int
+    sector_size: int
+    preflight_reads: int
+    base_matches_input: bool
+    base_original_sha256: str
+    base_actual_span_sha256: str
+    base_actual_tail_sha256: str
+    changed_sectors: int
+    changed_runs: list[SectorRange]
+    writes: int
+    reads: int
+    original_bytes_sha256: NotRequired[str]
+    padded_sha256: NotRequired[str]
+    matches_input: NotRequired[bool]
+
+
+def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def read_sectors(host, drive, count):
+def read_sectors(host: Host, drive: int, count: int) -> bytes:
     data = bytearray()
     for start in range(0, count, 4):
         take = min(4, count - start)
@@ -39,14 +63,15 @@ def read_sectors(host, drive, count):
     return bytes(data)
 
 
-def transfer(host, base, target, proposed):
+def transfer(host: Host, base: bytes, target: bytes, proposed: DeltaPlan) -> None:
     started = time.monotonic()
     host.compact = True
     host.delay = 0.001
     host.log["write_input"] = {"sha256": sha(target), "bytes": len(target)}
     host.log["delta_plan"] = proposed
     host.log["preflight_complete_before_writes"] = False
-    host.log["firmware_transfers"] = []
+    transfers: list[DeltaTransfer] = []
+    host.log["firmware_transfers"] = transfers
     host.scsi(bytes.fromhex("c00500").ljust(16, b"\0"), 2)
     count = int.from_bytes(host.last_response, "big")
     if not 0 < count <= 8:
@@ -59,7 +84,7 @@ def transfer(host, base, target, proposed):
     entries = [struct.unpack_from(">BBBQ", table, 2 + 11 * i) for i in range(count)]
     sectors = proposed["span_sectors"]
     desired = target.ljust(sectors * SECTOR_BYTES, b"\xff")
-    media = {}
+    media: dict[int, tuple[int, list[int], DeltaTransfer]] = {}
     for tag in (0x50, 0x60, 0x70):
         matches = [item for item in entries if item[1] == 1 and item[2] == tag]
         if len(matches) != 1:
@@ -77,7 +102,7 @@ def transfer(host, base, target, proposed):
             if observed[i * SECTOR_BYTES : (i + 1) * SECTOR_BYTES]
             != desired[i * SECTOR_BYTES : (i + 1) * SECTOR_BYTES]
         ]
-        record = {
+        record: DeltaTransfer = {
             "tag": hex(tag),
             "drive": drive,
             "capacity_bytes": capacity,
@@ -93,7 +118,7 @@ def transfer(host, base, target, proposed):
             "reads": 0,
         }
         media[tag] = (drive, changed, record)
-        host.log["firmware_transfers"].append(record)
+        transfers.append(record)
         host.save(force=True)
         print(
             json.dumps(
@@ -122,10 +147,12 @@ def transfer(host, base, target, proposed):
         if got != desired:
             raise RuntimeError(f"Complete target readback mismatch in tag {tag:x}")
         record.update(
-            reads=sectors,
-            original_bytes_sha256=sha(got[: len(target)]),
-            padded_sha256=sha(got),
-            matches_input=sha(got[: len(target)]) == sha(target),
+            {
+                "reads": sectors,
+                "original_bytes_sha256": sha(got[: len(target)]),
+                "padded_sha256": sha(got),
+                "matches_input": sha(got[: len(target)]) == sha(target),
+            }
         )
         host.save(force=True)
         print(
@@ -146,7 +173,7 @@ def transfer(host, base, target, proposed):
     host.log["user_data_drive_writes"] = False
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", type=Path, required=True)
     parser.add_argument("--target", type=Path, required=True)
@@ -168,7 +195,9 @@ def main():
             "Different SB policy/version/header profile; use a separately reviewed deployment path"
         )
 
-    def session(rsp, out, operation, firmware_path):
+    def session(
+        rsp: RSPProtocol, out: Path, operation: str, firmware_path: Path
+    ) -> dict[str, object]:
         if operation != "write-firmware":
             raise ValueError("Delta deployment is a write operation")
         h = Host(rsp, out)
@@ -180,16 +209,16 @@ def main():
             h.scsi(bytes.fromhex("120000002400"), 36)
             transfer(h, base, target, proposed)
             h.log["first_failure"] = None
-        except Exception as error:
+        except (OSError, RuntimeError, ValueError, struct.error) as error:
             h.log["first_failure"] = repr(error)
             try:
                 h.log["failure_state"] = h.state(full=True)
-            except Exception as state_error:
+            except (OSError, RuntimeError, ValueError) as state_error:
                 h.log["failure_state_error"] = repr(state_error)
         finally:
             try:
                 h.log["gdb_physical_memory_mode_restored"] = rsp.command("Qqemu.PhyMemMode:0")
-            except Exception as error:
+            except (OSError, RuntimeError, ValueError, struct.error) as error:
                 h.log["gdb_physical_memory_mode_restore_error"] = repr(error)
                 if h.log.get("first_failure") is None:
                     h.log["first_failure"] = repr(error)

@@ -1,25 +1,29 @@
 #!/usr/bin/env python3
 """Build the permanent Rev19148 bootstrap; external Runtime is not linked."""
 
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+from pathlib import Path
+
 from elftools.elf.elffile import ELFFile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from catalog.tools.build_hooks import catalog_build_hooks
+
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "catalog/tools"))
-from build_hooks import catalog_build_hooks
 
 
-def digest(p):
+def digest(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-def build(out):
+def build(out: Path) -> None:
     out.mkdir(parents=True, exist_ok=False)
     sources = [
         "integration/entry.S",
@@ -33,7 +37,8 @@ def build(out):
         "catalog/src/shim_class.c",
         "catalog/src/shim_ui.c",
     ]
-    tracked = sources + [
+    tracked = [
+        *sources,
         "bootstrap/include/aspex_boot.h",
         "bootstrap/src/internal.h",
         "bootstrap/build.py",
@@ -50,12 +55,12 @@ def build(out):
         dest = out / "source-snapshot" / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / rel, dest)
-    commands = []
+    commands: list[list[str]] = []
 
-    def run(args):
+    def run(args: list[str]) -> str:
         commands.append(args)
         p = subprocess.run(
-            args, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+            args, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False
         )
         with (out / "build.log").open("a") as f:
             f.write("$ " + " ".join(args) + "\n" + p.stdout)
@@ -134,25 +139,26 @@ def build(out):
         for section in image.iter_sections():
             assert not (section["sh_flags"] & 2 and section["sh_flags"] & 1 and section["sh_size"])
             assert section["sh_type"] not in ("SHT_REL", "SHT_RELA") or not section["sh_size"]
-    receipt = dict(
-        schema="aspex.bootstrap.build.v1",
-        sources={p: digest(ROOT / p) for p in tracked},
-        commands=commands,
-        symbols=symbols,
-        entry_points={
+    receipt = {
+        "schema": "aspex.bootstrap.build.v1",
+        "sources": {p: digest(ROOT / p) for p in tracked},
+        "commands": commands,
+        "symbols": symbols,
+        "entry_points": {
             p: symbols[p]
             for p in ("aspex_identifier_entry", "aspex_rebind_entry", "aspex_command_entry")
         },
-        stock_patches=catalog_build_hooks(symbols),
-        binary_bytes=binary.stat().st_size,
-        binary_sha256=digest(binary),
-        elf_sha256=digest(elf),
-        applications_linked=[],
-        runtime_linked=False,
-        abi=dict(major=1, minor=0, bytes=32),
-        mutable_storage="caller stack and original owned heap",
-        original_firmware_sha256="1eed3bed373d8721d7ba79aa9d217a18fe40e475dff5395ccf532e0d15b26cc5",
-    )
+        "stock_patches": catalog_build_hooks(symbols),
+        "binary_bytes": binary.stat().st_size,
+        "binary_sha256": digest(binary),
+        "elf_sha256": digest(elf),
+        "applications_linked": [],
+        "runtime_linked": False,
+        "abi": {"major": 1, "minor": 1, "bytes": 32},
+        "minimum_runtime": 0x20100,
+        "mutable_storage": "caller stack and original owned heap",
+        "original_firmware_sha256": "1eed3bed373d8721d7ba79aa9d217a18fe40e475dff5395ccf532e0d15b26cc5",
+    }
     (out / "build.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(
         json.dumps(

@@ -8,23 +8,60 @@ SB layout/checks follow the public ExistOS/Rockbox sbtools source pinned by the
 project. A matching MAC is format consistency, not a vendor signature claim.
 """
 
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import struct
 import sys
 import time
+from pathlib import Path
+from typing import NotRequired, TypedDict
+
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 
-def aes(data, key, iv, encrypt=False):
+class Section(TypedDict):
+    id: str
+    name: str
+    file_offset: int
+    bytes: int
+    flags: int
+
+
+class Command(TypedDict):
+    section: str
+    file_offset: int
+    opcode: str
+    flags: int
+    args: list[str]
+    payload_sha256: NotRequired[str]
+
+
+class GateReport(TypedDict, total=False):
+    header_sha1_valid: bool
+    first_boot_tag_file_offset: str
+    first_boot_section_id: str
+    sections: list[Section]
+    configuration: str
+    dictionary_mac_stored: list[str]
+    dictionary_mac_model: str
+    dictionary_mac_matches_model_reset: bool
+    image_sha1_valid: bool
+    boot_tag: dict[str, str | int]
+    commands: list[Command]
+    body_decryption_performed: bool
+    all_implemented_integrity_checks_valid: bool
+
+
+def aes(data: bytes | bytearray, key: bytes, iv: bytes | bytearray, encrypt: bool = False) -> bytes:
     ctx = Cipher(algorithms.AES(key), modes.CBC(iv))
     op = ctx.encryptor() if encrypt else ctx.decryptor()
     return op.update(data) + op.finalize()
 
 
-def crc_mpeg(data):
+def crc_mpeg(data: bytes | bytearray) -> int:
     value = 0xFFFFFFFF
     for b in data:
         value ^= b << 24
@@ -33,8 +70,8 @@ def crc_mpeg(data):
     return value
 
 
-def inspect(data, report):
-    def need(ok, reason):
+def inspect(data: bytes, report: dict[str, object] | GateReport) -> dict[str, bytes]:
+    def need(ok: bool, reason: str) -> None:
         if not ok:
             raise ValueError(reason)
 
@@ -55,7 +92,7 @@ def inspect(data, report):
     report["header_sha1_valid"] = True
     report["first_boot_tag_file_offset"] = hex(first_tag * 16)
     report["first_boot_section_id"] = hex(first_id)
-    sections = []
+    sections: list[Section] = []
     for i in range(nsec):
         ident, off, count, flags = struct.unpack_from("<IIII", data, 96 + 16 * i)
         need(first_tag < off and off * 16 + count * 16 <= len(data) - 32, "section bounds invalid")
@@ -86,9 +123,9 @@ def inspect(data, report):
     dek = aes(data[at : at + 16], model_key, data[:16])
     tail = aes(data[-32:], dek, data[:16])
     report["image_sha1_valid"] = tail[:20] == hashlib.sha1(data[:-32]).digest()
-    need(report["image_sha1_valid"], "whole-image SHA1 mismatch")
-    commands = []
-    validated = {}
+    need(bool(report["image_sha1_valid"]), "whole-image SHA1 mismatch")
+    commands: list[Command] = []
+    validated: dict[str, bytes] = {}
     for section in sections:
         start, end = section["file_offset"], section["file_offset"] + section["bytes"]
         raw = data[start:end]
@@ -123,7 +160,7 @@ def inspect(data, report):
             a, b, c = struct.unpack_from("<III", chunk, 4)
             names = {0: "NOP", 2: "LOAD", 3: "FILL", 4: "JUMP", 5: "CALL", 6: "MODE"}
             need(op in names, f"unsupported command {op:#x} at {start + pos:#x}")
-            item = {
+            item: Command = {
                 "section": section["name"],
                 "file_offset": start + pos,
                 "opcode": names[op],
@@ -144,7 +181,7 @@ def inspect(data, report):
     return validated
 
 
-def main():
+def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("input", type=Path)
     ap.add_argument("--output", type=Path, required=True)
@@ -152,7 +189,7 @@ def main():
     args = ap.parse_args()
     start = time.monotonic()
     data = args.input.read_bytes()
-    report = {
+    report: dict[str, object] = {
         "input": str(args.input.resolve()),
         "input_sha256": hashlib.sha256(data).hexdigest(),
         "command": [sys.executable, *sys.argv],

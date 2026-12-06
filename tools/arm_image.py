@@ -5,26 +5,42 @@ addresses encoded as C constants are unchanged because they have no relocation.
 A runtime module and an application use this same ELF validation contract.
 """
 
-from pathlib import Path
+from __future__ import annotations
+
 import struct
+from pathlib import Path
+from typing import TypedDict
 
 WORD = struct.Struct("<I")
+
+
+class ArmImage(TypedDict):
+    payload: bytes
+    bss: int
+    text: int
+    rodata: int
+    data: int
+    entry: int
+    relocations: tuple[int, ...]
+    relocation_kinds: dict[str, int]
+    elf_bytes: int
 
 
 class ArmImageError(ValueError):
     pass
 
 
-def require(condition, message):
+def require(condition: bool, message: str) -> None:
     if not condition:
         raise ArmImageError(message)
 
 
-def read_arm_image(source: Path, entry_symbol="axf_app_entry") -> dict:
+def read_arm_image(source: Path, entry_symbol: str = "axf_app_entry") -> ArmImage:
     source = Path(source)
     # Keep pyelftools a build-only dependency; format parsing uses stdlib only.
     from elftools.elf.elffile import ELFFile
     from elftools.elf.relocation import RelocationSection
+    from elftools.elf.sections import ARMAttributesSection, Section, SymbolTableSection
 
     with source.open("rb") as stream:
         elf = ELFFile(stream)
@@ -41,7 +57,7 @@ def read_arm_image(source: Path, entry_symbol="axf_app_entry") -> dict:
         )
         attrs = elf.get_section_by_name(".ARM.attributes")
         arches = []
-        if attrs:
+        if isinstance(attrs, ARMAttributesSection):
             for sub in attrs.iter_subsections():
                 for subsub in sub.iter_subsubsections():
                     arches += [a.value for a in subsub.iter_attributes() if a.tag == "TAG_CPU_ARCH"]
@@ -52,7 +68,8 @@ def read_arm_image(source: Path, entry_symbol="axf_app_entry") -> dict:
             ".data": ("SHT_PROGBITS", 3),
             ".bss": ("SHT_NOBITS", 3),
         }
-        sections, allocated = {}, {}
+        sections: dict[str, Section] = {}
+        allocated: dict[int, Section] = {}
         for index, section in enumerate(elf.iter_sections()):
             if section["sh_flags"] & 2:
                 require(section.name in allowed, f"unsupported allocated section {section.name}")
@@ -67,19 +84,24 @@ def read_arm_image(source: Path, entry_symbol="axf_app_entry") -> dict:
                 )
                 sections[section.name] = section
                 allocated[index] = section
-        payload, sizes, cursor = bytearray(), {}, 0
+        payload = bytearray()
+        sizes: dict[str, int] = {}
+        cursor = 0
         for name in allowed:
-            section = sections.get(name)
-            size = section["sh_size"] if section else 0
+            image_section = sections.get(name)
+            size = int(image_section["sh_size"]) if image_section else 0
             sizes[name] = size
-            if section:
-                require(section["sh_addr"] == cursor, "contiguous zero-linked sections required")
+            if image_section:
+                require(
+                    image_section["sh_addr"] == cursor, "contiguous zero-linked sections required"
+                )
                 if name != ".bss":
-                    payload.extend(section.data())
+                    payload.extend(image_section.data())
             cursor += size
         require(sizes[".text"] >= 4 and cursor <= 0xFFFFFFE0, "ELF image limits")
         symbols = elf.get_section_by_name(".symtab")
-        require(symbols is not None, "symbol metadata required")
+        if not isinstance(symbols, SymbolTableSection):
+            raise ArmImageError("symbol metadata required")
         entry_symbols = []
         for symbol in symbols.iter_symbols():
             require(
@@ -99,9 +121,11 @@ def read_arm_image(source: Path, entry_symbol="axf_app_entry") -> dict:
             and entry_symbols[0]["st_value"] == elf["e_entry"],
             "entry symbol",
         )
-        entry = elf["e_entry"]
+        entry = int(elf["e_entry"])
         require(entry % 4 == 0 and entry + 4 <= sizes[".text"], "ARM entry within text")
-        relocs, all_sites, kinds = [], set(), {}
+        relocs: list[int] = []
+        all_sites: set[int] = set()
+        kinds: dict[str, int] = {}
         found = False
         for section in elf.iter_sections():
             if not isinstance(section, RelocationSection):
@@ -113,6 +137,8 @@ def read_arm_image(source: Path, entry_symbol="axf_app_entry") -> dict:
             require(target.name != ".bss", "relocation site in BSS")
             found = True
             symtab = elf.get_section(section["sh_link"])
+            if not isinstance(symtab, SymbolTableSection):
+                raise ArmImageError("relocation symbol table required")
             for rel in section.iter_relocations():
                 kind, off, symidx = rel["r_info_type"], rel["r_offset"], rel["r_info_sym"]
                 require(kind in (1, 2, 3, 28, 29, 38, 40), f"unsupported ARM relocation {kind}")

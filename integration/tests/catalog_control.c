@@ -9,7 +9,7 @@
 
 uintptr_t ax_runtime_dispatch(const struct ax_boot_api*, const struct ax_boot_request*);
 
-static struct {
+static struct fixture_state {
   int enumerating, live, allocations, allocation_failure;
   int enumeration_error, control_error, control_committed, remove_error, sync_one_error;
   int copy_result;
@@ -75,7 +75,7 @@ int32_t axl_control(const struct axl_io* io, const struct ax_api* api, uint32_t 
   assert(state.controls < 3 && id != 20);
   event('c');
   state.controlled[state.controls++] = id;
-  memset(receipt, 0, sizeof(*receipt));
+  *receipt = (struct axl_receipt){0};
   receipt->app_id = id;
   receipt->committed = id == state.failing_id ? state.control_committed : 1;
   return id == state.failing_id ? state.control_error : 0;
@@ -84,7 +84,7 @@ int32_t ax_catalog_remove(uint32_t id, struct ax_catalog_result* result) {
   assert(!state.enumerating && state.removes < 3);
   event('r');
   state.removed[state.removes++] = id;
-  memset(result, 0, sizeof(*result));
+  *result = (struct ax_catalog_result){0};
   return state.remove_error;
 }
 int32_t ax_catalog_remove_copy(struct ax_stock_app* app, uint32_t id,
@@ -92,7 +92,7 @@ int32_t ax_catalog_remove_copy(struct ax_stock_app* app, uint32_t id,
   assert(app && id == 10 && !state.controls && !state.enumerating);
   event('p');
   ++state.copy_calls;
-  memset(result, 0, sizeof(*result));
+  *result = (struct ax_catalog_result){0};
   return state.copy_result;
 }
 int32_t ax_catalog_sync_one(const struct axl_io* io, const struct ax_api* api, uint32_t id) {
@@ -138,12 +138,20 @@ int32_t axl_run(const struct axl_io* io, const struct ax_api* api, uint32_t id,
 void ax_catalog_return_home(void) {
   abort();
 }
+ax_status ax_catalog_select_workspace(struct ax_stock_app* app, struct ax_service_scope* scope,
+                                      struct ax_api* api) {
+  (void)app;
+  (void)scope;
+  (void)api;
+  abort();
+}
 
 static int32_t manage_selected(uint32_t operation, uint32_t id, struct ax_stock_app* app) {
   const struct ax_boot_api boot = {.magic = AX_BOOT_MAGIC,
                                    .abi_version = AX_BOOT_ABI,
                                    .bytes = sizeof(boot),
-                                   .firmware_revision = AX_REV19148};
+                                   .firmware_revision = AX_REV19148,
+                                   .capabilities = AX_BOOT_CAP_WORKSPACE};
   const struct ax_boot_request request = {
       .op = AX_BOOT_APP_MANAGE, .kind = operation, .appid = id, .app = app};
   int32_t result = (int32_t)ax_runtime_dispatch(&boot, &request);
@@ -155,9 +163,22 @@ static int32_t manage(uint32_t operation, uint32_t id) {
 }
 static void reset(void) {
   assert(!state.live);
-  memset(&state, 0, sizeof(state));
+  state = (struct fixture_state){0};
 }
 int main(void) {
+  /* Bootstrap 1.0 cannot preserve workspace records when loading older
+   * Runtime builds. Reject it before any management or user-data mutation. */
+  struct ax_boot_api incompatible = {.magic = AX_BOOT_MAGIC,
+                                     .abi_version = 0x00010000u,
+                                     .bytes = sizeof(incompatible),
+                                     .firmware_revision = AX_REV19148,
+                                     .capabilities = AX_BOOT_CAP_WORKSPACE};
+  const struct ax_boot_request request = {.op = AX_BOOT_APP_MANAGE, .kind = AX_BOOT_REMOVE_ALL_GUI};
+  assert((int32_t)ax_runtime_dispatch(&incompatible, &request) == AX_E_ABI);
+  incompatible.abi_version = AX_BOOT_ABI;
+  incompatible.capabilities = 0;
+  assert((int32_t)ax_runtime_dispatch(&incompatible, &request) == AX_E_ABI);
+  assert(!state.controls && !state.removes && !state.syncs && !state.barriers);
   reset();
   assert(manage(AX_BOOT_REMOVE_ALL_GUI, 0) == AXL_OK);
   assert(state.controls == 2 && state.controlled[0] == 10 && state.controlled[1] == 30);

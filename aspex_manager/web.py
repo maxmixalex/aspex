@@ -1,0 +1,279 @@
+"""Small local desktop UI using the user's browser and native Windows HID."""
+
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import secrets
+import threading
+import time
+import webbrowser
+from dataclasses import asdict
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from aspex_manager.__main__ import connect, probe
+from aspex_manager.backup import backup_device
+from aspex_manager.model import Model, ModelConfig
+from aspex_manager.operations import install_package, prepare_stream_packages
+from aspex_manager.packages import control_source, inspect
+from tools.json_data import object_value, str_value
+
+LOGGER = logging.getLogger(__name__)
+
+
+class Desktop:
+    def __init__(self, model_path: Path | None) -> None:
+        self.model = Model(ModelConfig.load(model_path)) if model_path else None
+        self.lock = threading.Lock()
+        self.job: dict[str, object] = {"state": "idle", "message": "Ready"}
+        self.worker: threading.Thread | None = None
+        self.closing = False
+        self.output = Path.home() / "Downloads" / "Aspex"
+
+    def snapshot(self) -> dict[str, object]:
+        with self.lock:
+            job = dict(self.job)
+        panel = self.model.panel if self.model else None
+        running = bool(panel and panel.alive())
+        return {
+            "mode": "emulator" if self.model else "physical",
+            "version": "2.1.0",
+            "running": running,
+            "job": job,
+            "output": str(self.output),
+        }
+
+    def progress(self, message: str) -> None:
+        with self.lock:
+            self.job["message"] = message
+
+    def destination(self, label: str) -> Path:
+        return self.output / (
+            time.strftime("%Y%m%dT%H%M%S", time.gmtime()) + "-" + secrets.token_hex(3) + "-" + label
+        )
+
+    @staticmethod
+    def package(request: dict[str, object]) -> bytes:
+        return base64.b64decode(str_value(request["data"], "package"), validate=True)
+
+    def start(self, request: dict[str, object]) -> dict[str, object]:
+        with self.lock:
+            if self.closing:
+                raise RuntimeError("Aspex Manager is closing")
+            if self.job["state"] == "running":
+                raise RuntimeError("Wait for the current operation to finish")
+            self.job = {"state": "running", "message": "Starting", "action": request.get("action")}
+        self.worker = threading.Thread(target=self.run, args=(request,), daemon=False)
+        try:
+            self.worker.start()
+        except RuntimeError as error:
+            with self.lock:
+                self.job.update(state="failed", message=str(error))
+            raise
+        return {"accepted": True}
+
+    def run(self, request: dict[str, object]) -> None:
+        try:
+            result = self.perform(request)
+        except Exception as error:
+            LOGGER.exception("The desktop operation failed")
+            with self.lock:
+                self.job.update(state="failed", message=str(error))
+        else:
+            with self.lock:
+                self.job.update(state="completed", message="Completed", result=result)
+
+    def input(self, request: dict[str, object]) -> dict[str, bool]:
+        # Hold the same lock used to reserve a background operation until this
+        # input completes. A newly reserved job must never race a panel key.
+        with self.lock:
+            if self.closing or self.job["state"] == "running":
+                raise RuntimeError("Wait for the current operation before using the panel")
+            if self.model is None:
+                raise ValueError("Select an emulator configuration to use the panel")
+            return self.model.action(request)
+
+    def begin_close(self) -> None:
+        with self.lock:
+            if self.job["state"] == "running":
+                raise RuntimeError("Finish the current operation before closing Manager")
+            self.closing = True
+
+    def perform(self, request: dict[str, object]) -> object:
+        action = str_value(request["action"], "action")
+        if action == "inspect":
+            return asdict(inspect(self.package(request)))
+        if action == "prepare":
+            return prepare_stream_packages([self.package(request)], self.destination("programs"))
+        if action == "probe":
+            if self.model:
+                return {
+                    "physical_device": False,
+                    "mode": "Rev 19148 original OS in EmuGII",
+                    "firmware": str(self.model.config.firmware),
+                    "seed": str(self.model.config.seed),
+                }
+            self.progress("Reading the original calculator identity and object directory")
+            return probe()
+        if action == "boot":
+            if self.model is None:
+                raise ValueError("Select an emulator configuration to start the model")
+            self.progress("Starting the original calculator OS")
+            return self.model.boot()
+        if action in ("power-off", "restart"):
+            if self.model is None:
+                raise ValueError("Use the calculator's own power key on physical devices")
+            self.progress("Waiting for the original OS to save its workspace")
+            saved = self.model.save_and_stop()
+            return {"saved": saved, "boot": self.model.boot()} if action == "restart" else saved
+        if action == "install" and self.model:
+            return self.model.install(self.package(request), self.progress)
+        if action == "manage":
+            command = str_value(request["operation"], "management operation")
+            identifier = request.get("app_id")
+            if identifier is not None and type(identifier) is not int:
+                raise TypeError("Application ID must be an integer")
+            if self.model:
+                return self.model.manage(command, identifier, self.progress)
+            name = "AXMANAGE"
+            source = control_source(command, identifier, name)
+            directory = self.destination("management")
+            directory.mkdir(parents=True)
+            (directory / f"{name}.ppl").write_text(source, encoding="utf-8")
+            return {
+                "program": name,
+                "source": str(directory / f"{name}.ppl"),
+                "transferred": False,
+                "executed": False,
+                "next_step": "Management source prepared. Native physical operations require a separately verified Rev 19148 Bootstrap ABI 1.1 environment.",
+            }
+        if action in ("backup", "install"):
+            if self.model:
+                raise ValueError(
+                    "Use the model's saved environment or original menus for this operation"
+                )
+            client = connect()
+            try:
+                if action == "backup":
+                    return asdict(
+                        backup_device(
+                            client, self.destination("backup").with_suffix(".axb"), self.progress
+                        )
+                    )
+                if action == "install":
+                    return install_package(
+                        client,
+                        self.package(request),
+                        self.destination("installation"),
+                        self.progress,
+                    )
+            finally:
+                client.close()
+        raise ValueError("Unknown desktop operation")
+
+    def close(self) -> None:
+        if self.worker and self.worker.is_alive():
+            self.worker.join()
+        if self.model:
+            try:
+                self.model.save_and_stop()
+            finally:
+                self.model.close()
+
+
+def make_server(desktop: Desktop, port: int = 0) -> ThreadingHTTPServer:
+    token = secrets.token_hex(24)
+    html = (
+        Path(__file__)
+        .with_suffix(".html")
+        .read_text(encoding="utf-8")
+        .replace("__ASPEX_TOKEN__", token)
+        .encode()
+    )
+
+    class Handler(BaseHTTPRequestHandler):
+        server: ThreadingHTTPServer
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+        def reply(self, code: int, content: bytes, content_type: str) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(content)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(content)
+
+        def json_reply(self, code: int, value: object) -> None:
+            self.reply(
+                code,
+                json.dumps(value, ensure_ascii=False, default=str).encode(),
+                "application/json; charset=utf-8",
+            )
+
+        def do_GET(self) -> None:
+            if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
+                self.json_reply(403, {"error": "Use the local Aspex Manager address"})
+                return
+            path = urlsplit(self.path).path
+            if path == "/":
+                self.reply(200, html, "text/html; charset=utf-8")
+            elif path == "/api/state":
+                self.json_reply(200, desktop.snapshot())
+            elif path == "/frame.png" and desktop.model:
+                try:
+                    frame = desktop.model.frame()
+                    self.reply(200 if frame else 204, frame, "image/png")
+                except (OSError, ValueError, RuntimeError):
+                    self.reply(204, b"", "image/png")
+            else:
+                self.json_reply(404, {"error": "Not found"})
+
+        def do_POST(self) -> None:
+            if self.headers.get("X-Aspex-Token") != token:
+                self.json_reply(
+                    403, {"error": "Open the local Aspex Manager page to use this operation"}
+                )
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 0x7FFFFFFF:
+                    raise ValueError("Invalid request length")
+                request = object_value(json.loads(self.rfile.read(length)), "request")
+                path = urlsplit(self.path).path
+                if path == "/api/action":
+                    self.json_reply(202, desktop.start(request))
+                elif path == "/api/input" and desktop.model:
+                    self.json_reply(200, desktop.input(request))
+                elif path == "/api/quit":
+                    desktop.begin_close()
+                    self.json_reply(200, {"closing": True})
+                    threading.Thread(target=self.server.shutdown, daemon=True).start()
+                else:
+                    self.json_reply(404, {"error": "Not found"})
+            except (OSError, ValueError, RuntimeError, TypeError, KeyError) as error:
+                self.json_reply(400, {"error": str(error)})
+
+    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+
+
+def serve(model: Path | None = None, *, open_browser: bool = True) -> int:
+    desktop = Desktop(model)
+    server = make_server(desktop)
+    address = f"http://127.0.0.1:{server.server_address[1]}/"
+    print(f"Aspex Manager: {address}", flush=True)
+    if open_browser:
+        webbrowser.open(address)
+    try:
+        server.serve_forever(poll_interval=0.2)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+        desktop.close()
+    return 0

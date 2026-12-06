@@ -5,18 +5,21 @@ The host native-call stub aborts. These checks never execute an application;
 the firmware integration runner supplies the original-OS execution evidence.
 """
 
-from pathlib import Path
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
 import os
 import shutil
 import subprocess
+from collections.abc import Sequence
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def main():
+def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--out", type=Path, default=ROOT / "build/loader")
     p.add_argument("--apps", type=Path, default=ROOT / "dist/apps")
@@ -30,20 +33,21 @@ def main():
         p.error(
             "ARM toolchain unavailable; add its bin directory to PATH or set --toolchain-prefix"
         )
-    report = {
+    commands: list[dict[str, object]] = []
+    report: dict[str, object] = {
         "scope": "ARM object build and host file-transaction contracts",
         "arm_application_execution": False,
-        "commands": [],
+        "commands": commands,
     }
     environment = dict(os.environ, LC_ALL="C", ASAN_OPTIONS="detect_leaks=0")
 
-    def run(command, label):
-        command = list(map(str, command))
-        done = subprocess.run(command, cwd=ROOT, env=environment, capture_output=True, text=True)
-        (out / (label + ".log")).write_text(done.stdout + done.stderr)
-        report["commands"].append(
-            {"argv": command, "exit_code": done.returncode, "log": label + ".log"}
+    def run(command: Sequence[str | Path], label: str) -> str:
+        argv = list(map(str, command))
+        done = subprocess.run(
+            argv, cwd=ROOT, env=environment, capture_output=True, text=True, check=False
         )
+        (out / (label + ".log")).write_text(done.stdout + done.stderr)
+        commands.append({"argv": argv, "exit_code": done.returncode, "log": label + ".log"})
         (out / "build.json").write_text(json.dumps(report, indent=2) + "\n")
         if done.returncode:
             raise RuntimeError(label + ": " + done.stderr)

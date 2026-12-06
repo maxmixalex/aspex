@@ -1,78 +1,120 @@
 # Aspex
 
-**A native application platform for the HP 39gII, integrated with the original operating system.**
+**Native ARM applications for the HP 39gII, inside its original operating system.**
 
-[简体中文](README.zh-CN.md) · [Build](docs/building.md) · [Install](docs/installation.md) · [SDK](sdk/README.md) · [Compatibility](docs/compatibility.md)
+[![CI](https://github.com/maxmixalex/aspex/actions/workflows/ci.yml/badge.svg)](https://github.com/maxmixalex/aspex/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Preview 2.1.0](https://img.shields.io/badge/preview-2.1.0-blue.svg)](https://github.com/maxmixalex/aspex/releases)
 
-Aspex builds on the existing C03 native-command entry, AXF loader, original-system service adapter and ASPEXGFX work. It separates a small permanent bootstrap from an independently replaceable Runtime module and independently built ARM applications. Graphical applications install into and launch from the calculator's original Apps Catalog.
+[简体中文](README.zh-CN.md) · [Quick start](docs/user/quickstart.md) ·
+[User manual](docs/user/manual.md) · [Windows](docs/user/windows.md) ·
+[SDK](docs/development/hello-world.md) · [Compatibility](docs/user/compatibility.md)
 
-This is a research-stage platform. The supported development target is **Rev 19148 in the maintained EmuGII model**. Physical-device deployment and Rev 17818 require further verification; the model does not establish silicon boot-ROM acceptance. See the precise results in [acceptance](docs/acceptance.md).
+Aspex applications appear in the original **Apps Catalog** beside HP's built-in
+apps. Install an independent AXF, select it in Apps, and return to the calculator
+when finished. GraphPad provides a native sketch sheet with drawing, erasing,
+undo and saved pages. The SDK also supports standard C `main`, allocation and
+file I/O through the original system's services.
 
-## Architecture
+**Current status:** the native platform runs in the maintained **EmuGII model
+with Rev 19148 ARM firmware**. Physical-device Bootstrap installation, recovery
+and persistent storage are still being verified. Windows native-HID identity,
+directory probing and object backup passed on a physical Rev 17818 unit; its native port is still
+incomplete. [See the support table](docs/user/compatibility.md)
+before using a real calculator.
 
-| Component | Responsibility | Build output |
-|---|---|---|
-| Bootstrap | Original name resolution, stable App class callbacks, Runtime validation and recovery | `addon.bin`, linked for Rev 19148 |
-| Runtime | AXF installation, relocation, lifecycle, original OS services and Catalog reconciliation | `aspex-runtime.axrt` |
-| Applications | Independent ARM code, metadata, declared ABI and capabilities | `.axf` |
-| SDK | Public service ABI, freestanding entry and standard C integration | Headers, linker scripts, examples |
-| Host tools | Reproducible builds, ordinary Program packaging, original USB/updater model workflows | Python commands |
+## See it running
 
-Runtime installation and application installation are different operations. The bootstrap remains available when the Runtime is disabled or missing, so saved Programs can still resolve Aspex command names and Runtime recovery remains possible. Applications are loaded from original-system files and are never linked into firmware.
+| Original Apps Catalog | GraphPad with a saved drawing |
+| --- | --- |
+| ![GraphPad, Hello World and Tally beside built-in apps in EmuGII](docs/media/apps-catalog.png) | ![GraphPad drawing interface showing a saved house sketch in EmuGII](docs/media/graphpad.png) |
 
-Runtime 2.0.3 commits package transactions and completed application file writes through the original filesystem cache and NAND mapping services. Installation also executes a final storage-sync receipt through the ordinary Program Catalog. The storage contract and version-bound cold-start results are documented in [acceptance](docs/acceptance.md).
+Captured from EmuGII running the original Rev 19148 operating system.
+The tour opens GraphPad from Apps, draws a house, saves it and returns to Home.
 
-## Build
+![Actual EmuGII recording: open GraphPad, draw, save and exit](docs/media/quick-tour.webp)
 
-Use Linux x86-64, Python 3.12 or later, a host C compiler, and ARM GCC. For the exact compiler packages used by this project:
+[Watch the MP4 recording](docs/media/quick-tour.mp4) ·
+[2.1.0 acceptance results](docs/acceptance/2.1.0.md)
+
+## Try it
+
+- **See the original OS in action:** [emulator guide](docs/user/emulator.md) and
+  [GraphPad controls](docs/graphpad.md).
+- **Use Windows PC Manager:** download the Windows asset from
+  [Releases](https://github.com/maxmixalex/aspex/releases), then follow the
+  [Windows guide](docs/user/windows.md). It includes Python and needs no ARM
+  compiler. Package inspection, USB object backup and installation preparation
+  are separate from physical native-deployment acceptance.
+- **Write an app:** follow the complete [Hello World tutorial](docs/development/hello-world.md),
+  from a standalone C source to an AXF and its original Apps entry.
+
+Public downloads contain Aspex-owned components and permitted dependencies.
+HP firmware, integrated firmware images and NAND state must be obtained
+separately; they are not part of the source or public release packages.
+
+## What is included
+
+| Component | Purpose |
+| --- | --- |
+| Bootstrap | Stable original-system hooks, native App objects and Runtime recovery |
+| Independent AXRT Runtime | Package validation, loading, lifecycle, services and Catalog management |
+| Independent AXF applications | GUI metadata, ARM code, capabilities and application-owned resources |
+| C SDK | Graphics, keys, timing, memory, files and a newlib-backed standard C entry |
+| PC Manager | Package inspection/preparation and original USB object workflows |
+| Maintained EmuGII patches | Reproducible model source and original-OS acceptance tools |
+
+Runtime and application updates do not require a separate firmware build for
+each app. Disabling or removing Runtime preserves applications and personal
+files while the Bootstrap remains installed. Restoring a completely stock
+system additionally requires migration of persisted native objects; it is not
+an automatic data-preserving uninstall.
+
+The 2.1 preview requires Bootstrap ABI 1.1 as well as Runtime 2.1. Older 2.0.3
+environments need the matching Bootstrap update; existing ABI 1.0–1.4 AXF
+applications remain compatible.
+
+Original Apps **SAVE** creates named workspaces; **DELETE** and package management
+keep the Catalog and installed state consistent. App-level private files and
+workspace files have distinct ownership; Tally demonstrates both. `ASPEX(id,a,b)` remains available for
+HP PPL programs. [The user manual](docs/user/manual.md) explains these operations
+and the limits of object backups and SEND.
+
+## Develop
+
+Use Python 3.12 or later, Poetry 2.x and the pinned ARM GCC/newlib toolchain on a
+supported Linux host. The default build needs no HP firmware.
 
 ```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install -r requirements-dev.txt
-python toolchain/install.py --download
-export PATH="$PWD/toolchain/sysroot/usr/bin:$PATH"
-make build
-make test
+git clone https://github.com/maxmixalex/aspex.git
+cd aspex
+poetry sync
+poetry run python toolchain/install.py --download
+poetry run poe check
 ```
 
-[Host prerequisites and fresh-checkout instructions](docs/building.md) explain the compiler's shared-library dependencies. The default build requires no HP firmware. Outputs, logs and checksums are written to `build/reproduced/`.
+[Fresh-checkout setup](docs/building.md) lists system prerequisites. The unified
+check runs Ruff, formatting, strict mypy, unittest, Clang analysis, independent
+ARM builds, host resource/transaction checks and Catalog regressions. The
+Makefile remains the underlying build entry point.
 
-To construct a local bootstrap integration image, separately obtain the exact supported original firmware and use a new output directory:
+The repository keeps maintained source in `bootstrap/`, `integration/`,
+`catalog/`, `runtime/`, `services/`, `sdk/`, `apps/` and `aspex_manager/`.
+`firmware/`, `emulator/` and `tools/` contain verified profiles, dependency recipes
+and reproducible tooling. [Contributing](CONTRIBUTING.md) and the
+[developer guides](docs/development/README.md) describe the engineering
+contracts. [2.1.0 acceptance](docs/acceptance/2.1.0.md) records the current results;
+[earlier acceptance](docs/acceptance.md) retains the established baseline.
 
-```sh
-make build OUT=build/with-firmware STOCK=/path/to/firmware.sb
-```
+## License and acknowledgements
 
-HP firmware, integrated images, NAND state and toolchain archives are intentionally absent from this repository. Their acquisition and checksum contracts are in `firmware/inputs.lock.json` and `toolchain/packages.json`.
+Aspex-owned source retains its [MIT license](LICENSE). EmuGII/QEMU modifications
+retain their upstream GPL terms; newlib, libgcc and the InstallShield extraction
+helper have their own notices. See [THIRD-PARTY.md](THIRD-PARTY.md).
 
-## Applications
-
-GraphPad is a persistent native sketch sheet with cursor movement, drawing, erasing, undo and two alternating save files. It uses the public graphics, keyboard, file and memory APIs. Its original Apps Catalog launch, drawing, file save, cold reopen and return to the original Home view have been exercised in the supported model.
-
-The examples also cover original numeric-object handoff, managed resource cleanup, application-private storage and standard C `main`, allocation and stdio. See [GraphPad](docs/graphpad.md) and [SDK usage](sdk/README.md).
-
-Original Apps SAVE creates named workspaces for a native GUI package. Package updates preserve each workspace's notes and associated Program while synchronizing its version, icon and state. The version-bound original-OS results, including a cold launch on the rebuilt model, are recorded in [acceptance](docs/acceptance.md).
-
-`ASPEX(id,a,b)` remains available to HP PPL programs as a native-function interface. It is not the intended launcher for graphical applications.
-
-## Source layout
-
-- `bootstrap/`: stable original-system hooks and the AXRT loader.
-- `integration/`: Runtime entry, original file/memory adapters and build scripts.
-- `catalog/`: original App object, persistence and UI integration.
-- `runtime/`: AXF validation, relocation, transactional application management and tests.
-- `services/`: versioned ABI and resource scopes.
-- `sdk/`, `apps/`: C SDK, examples and packaging.
-- `firmware/`, `tools/`: verified image preparation and deployment tools.
-- `emulator/`: pinned upstream reconstruction, focused GPL patches and model tooling.
-
-The repository contains maintained source and compact dependency contracts. Raw execution traces, disassembly databases and large reproduction materials are kept outside Git history.
-
-## Development and licensing
-
-[Contributing](CONTRIBUTING.md) describes formatting, validation, ABI changes and the evidence expected for original-OS behavior. CI compiles the platform and exercises host contracts; it does not run proprietary firmware.
-
-Aspex-owned source retains its existing [MIT license](LICENSE). EmuGII/QEMU changes retain upstream GPL terms. Newlib, libgcc and the InstallShield extraction helper have their own notices; see [THIRD-PARTY.md](THIRD-PARTY.md).
-
-The project draws architectural inspiration from [Ndless](https://github.com/ndless-nspire/Ndless), [arTIfiCE](https://github.com/YvanTT/arTIfiCE) and [HP-GCC / ARM Toolbox](https://sourceforge.net/projects/hpgcc/). Emulation is based on [EmuGII](https://github.com/ExistOS-Team/EmuGII) and [QEMU](https://www.qemu.org/). Aspex is an independent project and is not affiliated with HP.
+The project draws architectural inspiration from
+[Ndless](https://github.com/ndless-nspire/Ndless),
+[arTIfiCE](https://github.com/YvanTT/arTIfiCE) and
+[HP-GCC / ARM Toolbox](https://sourceforge.net/projects/hpgcc/).
+Emulation is based on [EmuGII](https://github.com/ExistOS-Team/EmuGII) and
+[QEMU](https://www.qemu.org/). Aspex is an independent project, unaffiliated with HP.

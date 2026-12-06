@@ -13,29 +13,36 @@ import gzip
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import struct
 import subprocess
 import sys
 import traceback
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+from typing import TextIO
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from firmware.sb_gate import inspect
+from tools import usb_updater
+from tools.json_data import list_value, object_value, str_value
+from tools.model_checkpoint import NAND_BYTES, digest, source_stream, stream_copy
+from tools.model_identity import check_model
+from tools.model_protocol import QMP, RSP, port
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "firmware"))
-from sb_gate import inspect
-from model_protocol import QMP, RSP, port
-from model_checkpoint import NAND_BYTES, digest, source_stream, stream_copy
-from model_identity import check_model
-import usb_updater
 
 UPDATER_SHA256 = "471915a767d1cbe4f9c1f0f919fef84984862eeb3568094c3173d09280c062b2"
 
 
-def save(path, value):
+def save(path: Path, value: object) -> None:
     path.write_text(json.dumps(value, indent=2) + "\n")
 
 
-def qemu_host_command(binary, library_path, report):
+def qemu_host_command(
+    binary: Path, library_path: Path | None, report: dict[str, object]
+) -> list[str]:
     """Use the supplied Linux loader with its libc when a bundle provides it."""
     if library_path:
         library_path = library_path.resolve(strict=True)
@@ -46,30 +53,51 @@ def qemu_host_command(binary, library_path, report):
     return [str(binary)]
 
 
-class LoggedRSP(RSP):
-    def __init__(self, tcp_port, out):
-        self.log = gzip.open(out / "rsp-wire.jsonl.gz", "wt")
-        self.seq = 0
-        super().__init__(tcp_port)
+@contextmanager
+def wire_log(out: Path) -> Iterator[TextIO]:
+    with gzip.open(out / "rsp-wire.jsonl.gz", "wt") as stream:
+        yield stream
 
-    def record(self, direction, body):
+
+class LoggedRSP(RSP):
+    def __init__(self, tcp_port: int, out: Path) -> None:
+        self._resources = ExitStack()
+        self.log = self._resources.enter_context(wire_log(out))
+        self.seq = 0
+        try:
+            super().__init__(tcp_port)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        self._resources.close()
+
+    def record(self, direction: str, body: str) -> None:
         self.seq += 1
         self.log.write(json.dumps({"seq": self.seq, "direction": direction, "body": body}) + "\n")
 
-    def send(self, body):
+    def send(self, body: str) -> None:
         self.record("tx", body)
         return super().send(body)
 
-    def receive(self, timeout=10):
+    def receive(self, timeout: float = 10) -> str:
         body = super().receive(timeout)
         self.record("rx", body)
         return body
 
 
-def dispatch_updater(rsp, sections, gate, report):
+def dispatch_updater(
+    rsp: RSP, sections: Mapping[str, bytes], gate: Mapping[str, object], report: dict[str, object]
+) -> None:
     """Execute real SB host CALL/JUMP commands using the existing ROM model."""
-    boot = next(item for item in gate["sections"] if item["id"] == gate["first_boot_section_id"])
-    host, offset = sections[boot["name"]], 0
+    boot = next(
+        item
+        for value in list_value(gate["sections"], "sections")
+        if (item := object_value(value, "section"))["id"] == gate["first_boot_section_id"]
+    )
+    host, offset = sections[str_value(boot["name"], "section.name")], 0
+    boot_events = list_value(report["boot_events"], "boot_events")
     while offset < len(host):
         opcode = host[offset + 1]
         address, size, argument = struct.unpack_from("<III", host, offset + 4)
@@ -88,8 +116,8 @@ def dispatch_updater(rsp, sections, gate, report):
                 rsp.putreg(14, 0xFFFF0000)
                 if rsp.command("Z1,ffff0000,2") != "OK":
                     raise RuntimeError("Cannot observe the real SB CALL return")
-            event = {"op": opcode, "entry": address, "before": rsp.registers()}
-            report["boot_events"].append(event)
+            event: dict[str, object] = {"op": opcode, "entry": address, "before": rsp.registers()}
+            boot_events.append(event)
             event["execution"] = rsp.run(3)
             event["after"] = rsp.registers()
             if opcode == 5:
@@ -104,7 +132,12 @@ def dispatch_updater(rsp, sections, gate, report):
     raise ValueError("Original updater did not contain a JUMP")
 
 
-def main(argv=None, *, session_runner=usb_updater.session, report_metadata=None):
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    session_runner: Callable[[RSP, Path, str, Path], dict[str, object]] = usb_updater.session,
+    report_metadata: Mapping[str, object] | None = None,
+) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--firmware", type=Path, required=True)
     parser.add_argument("--updater", type=Path, required=True)
@@ -140,7 +173,8 @@ def main(argv=None, *, session_runner=usb_updater.session, report_metadata=None)
     qemu_sha256 = identity["binary_sha256"]
     if digest(args.updater) != UPDATER_SHA256:
         parser.error("The original Rev19148 updater has a different SHA-256")
-    gate, firmware_gate = {}, {}
+    gate: dict[str, object] = {}
+    firmware_gate: dict[str, object] = {}
     sections = inspect(args.updater.read_bytes(), gate)
     inspect(args.firmware.read_bytes(), firmware_gate)
     source_sha = digest(args.seed)
@@ -150,7 +184,12 @@ def main(argv=None, *, session_runner=usb_updater.session, report_metadata=None)
         size, initial_sha = stream_copy(source, target)
     if size != NAND_BYTES or digest(args.seed) != source_sha:
         raise ValueError("Seed changed while creating the working NAND")
-    report = {
+    nand_record: dict[str, object] = {
+        "path": str(nand),
+        "before_sha256": initial_sha,
+        "bytes": size,
+    }
+    report: dict[str, object] = {
         "schema": "aspex.runtime.model-install.v1",
         "classification": "original ARM updater in EmuGII functional ROM/USB model",
         "physical_device_test": False,
@@ -160,7 +199,7 @@ def main(argv=None, *, session_runner=usb_updater.session, report_metadata=None)
         "qemu_model": identity["model_name"],
         "qemu_identity": identity,
         "seed_sha256": source_sha,
-        "nand": {"path": str(nand), "before_sha256": initial_sha, "bytes": size},
+        "nand": nand_record,
         "gate": gate,
         "candidate_gate": firmware_gate,
         "boot_events": [],
@@ -182,7 +221,8 @@ def main(argv=None, *, session_runner=usb_updater.session, report_metadata=None)
     if report_metadata:
         report["deployment"] = report_metadata
     gdb_port, qmp_port = port(), port()
-    command = qemu_host_command(args.binary, args.library_path, report) + [
+    command = [
+        *qemu_host_command(args.binary, args.library_path, report),
         "-accel",
         "tcg,tb-size=64",
         "-M",
@@ -214,7 +254,9 @@ def main(argv=None, *, session_runner=usb_updater.session, report_metadata=None)
     environment = os.environ.copy()
     if args.library_path:
         environment["LD_LIBRARY_PATH"] = str(args.library_path.resolve())
-    process = rsp = qmp = None
+    process: subprocess.Popen[bytes] | None = None
+    rsp: LoggedRSP | None = None
+    qmp: QMP | None = None
     try:
         with (out / "stderr.log").open("wb") as errors:
             process = subprocess.Popen(
@@ -228,7 +270,10 @@ def main(argv=None, *, session_runner=usb_updater.session, report_metadata=None)
             report["usb_session"] = session
             if session["first_failure"] is not None:
                 raise RuntimeError(session["first_failure"])
-            transfers = session["firmware_transfers"]
+            transfers = [
+                object_value(value, "firmware transfer")
+                for value in list_value(session["firmware_transfers"], "firmware_transfers")
+            ]
             if len(transfers) != 3 or not all(
                 item["matches_input"]
                 and item["original_bytes_sha256"] == report["candidate_sha256"]
@@ -238,7 +283,14 @@ def main(argv=None, *, session_runner=usb_updater.session, report_metadata=None)
             report["status"] = "verified" if args.verify_only else "installed-and-readback-verified"
             qmp.command("quit")
             process.wait(timeout=10)
-    except Exception as error:
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        RuntimeError,
+        subprocess.SubprocessError,
+    ) as error:
         report["error"] = repr(error)
         report["traceback"] = traceback.format_exc()
         print(report["traceback"], flush=True)
@@ -250,8 +302,8 @@ def main(argv=None, *, session_runner=usb_updater.session, report_metadata=None)
             process.wait(timeout=10)
         report["exit_code"] = process.returncode if process else None
         if rsp:
-            rsp.log.close()
-        report["nand"]["after_sha256"] = digest(nand)
+            rsp.close()
+        nand_record["after_sha256"] = digest(nand)
         report["seed_unchanged"] = digest(args.seed) == source_sha
         raw_log = out / "usb-session.json"
         if raw_log.exists():
@@ -267,7 +319,7 @@ def main(argv=None, *, session_runner=usb_updater.session, report_metadata=None)
                 "raw_sha256": raw_digest,
                 "gzip_sha256": digest(compressed),
             }
-            session = report.get("usb_session", {})
+            session = object_value(report.get("usb_session", {}), "usb_session")
             report["usb_session"] = {
                 key: session[key]
                 for key in (

@@ -6,20 +6,33 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import struct
 import sys
 import zlib
+from pathlib import Path
+from typing import TypedDict
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.arm_image import read_arm_image
 
 HEADER = struct.Struct("<16I")
 MAGIC = 0x54525841
 
 
-def parse(data: bytes) -> dict:
+class RuntimeMetadata(TypedDict):
+    format: int
+    firmware_revision: int
+    module_version: int
+    image_bytes: int
+    bss_bytes: int
+    entry_offset: int
+    reloc_count: int
+    file_bytes: int
+    crc32: int
+    sha256: str
+
+
+def parse(data: bytes | bytearray) -> RuntimeMetadata:
     if len(data) < HEADER.size:
         raise ValueError("truncated AXRT header")
     (
@@ -70,7 +83,7 @@ def parse(data: bytes) -> dict:
     }
 
 
-def pack(elf: Path, output: Path, version: int) -> dict:
+def pack(elf: Path, output: Path, version: int) -> RuntimeMetadata:
     obj = read_arm_image(elf, entry_symbol="ax_runtime_dispatch")
     payload, relocations = obj["payload"], obj["relocations"]
     size = 64 + len(payload) + len(relocations) * 4
@@ -102,7 +115,7 @@ def pack(elf: Path, output: Path, version: int) -> dict:
     return report
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("pack")

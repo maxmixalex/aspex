@@ -1,0 +1,216 @@
+name: Release packages
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag to create after checks, or an existing matching tag
+        required: true
+        type: string
+      prerelease:
+        description: Mark this as a preview release
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  POETRY_NO_INTERACTION: '1'
+  POETRY_VIRTUALENVS_IN_PROJECT: 'true'
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+
+jobs:
+  identity:
+    name: Verify the release version and source commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+      commit: ${{ steps.release.outputs.commit }}
+      notes: ${{ steps.release.outputs.notes }}
+      tag_preexisting: ${{ steps.release.outputs.tag_preexisting }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Match tag, source revision, project version and release notes
+        id: release
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          ALLOW_NEW_TAG: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          args=(--tag "$RELEASE_TAG" --github-output "$GITHUB_OUTPUT")
+          if [ "$ALLOW_NEW_TAG" = 'true' ]; then
+            args+=(--allow-new-tag)
+          fi
+          python tools/release.py check "${args[@]}"
+
+  linux:
+    name: Linux Manager and native platform
+    needs: identity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.identity.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Install host prerequisites and locked dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential dpkg libisl23 libmpc3 libmpfr6 libgmp10 zlib1g libzstd1
+          python -m pip install poetry==2.5.2
+          poetry env use python
+          poetry check --lock
+          poetry sync --with bundle
+      - name: Lint, format, strict types and unittest
+        run: poetry run poe python-check
+      - name: Install checksum-verified ARM GCC and newlib
+        run: poetry run python toolchain/install.py --download
+      - name: Build independently and run Clang, Catalog and Bootstrap gates
+        run: poetry run python tools/project.py cpp-check --out build/release
+      - name: Package the verified platform and standalone SDK
+        run: poetry run python tools/bundle_platform.py --build-dir build/release --out dist/platform
+      - name: Build and test the distributed Linux Manager
+        run: poetry run python tools/bundle_manager.py --out dist/linux-manager
+      - name: Transfer only final Linux and platform ZIPs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-linux
+          path: |
+            dist/platform/aspex-platform-*.zip
+            dist/linux-manager/aspex-manager-*-linux-x86_64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  python-314:
+    name: Python 3.14 compatibility
+    needs: identity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.identity.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14'
+      - name: Install locked dependencies
+        run: |
+          python -m pip install poetry==2.5.2
+          poetry env use python
+          poetry check --lock
+          poetry sync
+      - name: Python lint, format, strict types and unittest
+        run: poetry run poe python-check
+
+  windows:
+    name: Windows Manager
+    needs: identity
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.identity.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Install locked bundling dependencies
+        run: |
+          python -m pip install poetry==2.5.2
+          poetry env use python
+          poetry check --lock
+          poetry sync --with bundle
+      - name: Check portable Manager and Windows HID ownership
+        run: |
+          poetry run mypy --platform win32 aspex_manager tools/bundle_manager.py
+          poetry run python -m unittest discover -s tests -p test_manager.py -v
+          poetry run python -m unittest discover -s tests -p test_windows_hid.py -v
+      - name: Build and test the distributed Windows executable
+        run: poetry run python tools/bundle_manager.py --out dist/windows-manager
+      - name: Transfer only the final Windows ZIP
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-windows
+          path: dist/windows-manager/aspex-manager-*-windows-x86_64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    name: Publish the verified release assets
+    needs: [identity, linux, python-314, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.identity.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          pattern: release-*
+          path: dist/incoming
+      - name: Verify exact package identities and create combined checksums
+        env:
+          RELEASE_TAG: ${{ needs.identity.outputs.tag }}
+          ALLOW_NEW_TAG: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          args=(--tag "$RELEASE_TAG" --incoming dist/incoming --out dist/release)
+          if [ "$ALLOW_NEW_TAG" = 'true' ]; then
+            args+=(--allow-new-tag)
+          fi
+          python tools/release.py assemble "${args[@]}"
+          cd dist/release
+          sha256sum --check SHA256SUMS
+      - name: Publish once without replacing existing assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.identity.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.identity.outputs.version }}
+          RELEASE_NOTES: ${{ needs.identity.outputs.notes }}
+          RELEASE_COMMIT: ${{ needs.identity.outputs.commit }}
+          TAG_PREEXISTING: ${{ needs.identity.outputs.tag_preexisting }}
+          PRERELEASE: ${{ github.event_name != 'workflow_dispatch' || inputs.prerelease }}
+        run: |
+          args=(--target "$RELEASE_COMMIT" --title "Aspex $RELEASE_VERSION" --notes-file "$RELEASE_NOTES")
+          if [ "$TAG_PREEXISTING" = 'true' ]; then
+            args+=(--verify-tag)
+          fi
+          if [ "$PRERELEASE" = 'true' ]; then
+            args+=(--prerelease)
+          fi
+          gh release create "$RELEASE_TAG" \
+            "dist/release/aspex-platform-$RELEASE_VERSION.zip" \
+            "dist/release/aspex-manager-$RELEASE_VERSION-linux-x86_64.zip" \
+            "dist/release/aspex-manager-$RELEASE_VERSION-windows-x86_64.zip" \
+            dist/release/SHA256SUMS dist/release/release.json "${args[@]}"

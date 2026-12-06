@@ -5,22 +5,28 @@ JSON lines on stdin contain actions such as key:2 or click:apps, a label,
 optional wait seconds, and quit. Screens and the exact action log are retained.
 """
 
+from __future__ import annotations
+
 import argparse
 import gzip
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import time
 import traceback
+from pathlib import Path
+
 from PIL import Image
 
-from model_install import LoggedRSP, dispatch_updater, inspect, save, qemu_host_command
-from model_identity import check_model
-from model_protocol import QMP, port
-from model_checkpoint import digest, source_stream, stream_copy
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from firmware.sb_gate import inspect
+from tools.json_data import decode_object, float_value, list_value, object_value, str_value
+from tools.model_checkpoint import digest, source_stream, stream_copy
+from tools.model_identity import check_model
+from tools.model_install import LoggedRSP, dispatch_updater, qemu_host_command, save
+from tools.model_protocol import QMP, port
 
 BUTTONS = {
     "apps": (188, 587),
@@ -35,7 +41,7 @@ class BootRSP(LoggedRSP):
     sealed = False
     last_guest_write = 0
 
-    def send(self, body):
+    def send(self, body: str) -> None:
         if body.startswith(("M", "X", "P", "G")):
             if self.sealed:
                 raise RuntimeError("UI replay does not write guest memory or registers")
@@ -43,7 +49,7 @@ class BootRSP(LoggedRSP):
         return super().send(body)
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("firmware", "seed", "binary", "out"):
         parser.add_argument("--" + key, type=Path, required=True)
@@ -61,14 +67,17 @@ def main():
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
     qemu_sha256 = identity["binary_sha256"]
-    gate = {}
+    gate: dict[str, object] = {}
     sections = inspect(args.firmware.read_bytes(), gate)
     seed_hash = digest(args.seed)
     out.mkdir(parents=True, exist_ok=False)
     nand = out / "nand-working.bin"
     with source_stream(args.seed) as source, nand.open("xb") as target:
         size, raw_seed_hash = stream_copy(source, target)
-    report = {
+    commands: list[dict[str, object]] = []
+    actions: list[dict[str, object]] = []
+    screens: list[dict[str, str]] = []
+    report: dict[str, object] = {
         "schema": "aspex.model-ui-replay.v1",
         "physical_device_test": False,
         "firmware_sha256": digest(args.firmware),
@@ -79,12 +88,13 @@ def main():
         "initial_nand_sha256": raw_seed_hash,
         "nand_bytes": size,
         "boot_events": [],
-        "commands": [],
-        "actions": [],
-        "screens": [],
+        "commands": commands,
+        "actions": actions,
+        "screens": screens,
     }
     gp, qp = port(), port()
-    command = qemu_host_command(args.binary.resolve(), args.library_path, report) + [
+    command = [
+        *qemu_host_command(args.binary.resolve(), args.library_path, report),
         "-accel",
         "tcg,tb-size=64",
         "-M",
@@ -109,7 +119,9 @@ def main():
     environment = os.environ.copy()
     if args.library_path:
         environment["LD_LIBRARY_PATH"] = str(args.library_path.resolve())
-    process = rsp = qmp = None
+    process: subprocess.Popen[bytes] | None = None
+    rsp: BootRSP | None = None
+    qmp: QMP | None = None
     try:
         with (out / "stderr.log").open("wb") as errors:
             process = subprocess.Popen(
@@ -123,11 +135,14 @@ def main():
             report["post_jump_write_guard_enabled"] = True
             rsp.run(6)
 
-            def screen(label):
-                path = out / f"screen-{len(report['screens']):03}.ppm"
-                qmp.command("screendump", filename=str(path))
+            active_rsp, active_qmp = rsp, qmp
+
+            def screen(label: str) -> dict[str, str]:
+                path = out / f"screen-{len(screens):03}.ppm"
+                active_qmp.command("screendump", filename=str(path))
                 raw_sha = digest(path)
-                Image.open(path).save(path.with_suffix(".png"))
+                with Image.open(path) as captured:
+                    captured.save(path.with_suffix(".png"))
                 with path.open("rb") as source, gzip.open(str(path) + ".gz", "wb") as target:
                     shutil.copyfileobj(source, target)
                 path.unlink()
@@ -136,30 +151,30 @@ def main():
                     "png": path.with_suffix(".png").name,
                     "raw_ppm_sha256": raw_sha,
                 }
-                report["screens"].append(record)
+                screens.append(record)
                 save(out / "run.json", report)
                 return record
 
-            def counter():
-                raw = rsp.command("m8001c0c0,4")
+            def counter() -> int:
+                raw = active_rsp.command("m8001c0c0,4")
                 if len(raw) != 8:
                     raise RuntimeError("Virtual microsecond counter is unavailable")
                 return int.from_bytes(bytes.fromhex(raw), "little")
 
-            def wait_us(microseconds):
+            def wait_us(microseconds: int) -> int:
                 start = counter()
                 deadline = time.monotonic() + 30
                 while (counter() - start) & 0xFFFFFFFF < microseconds:
                     if time.monotonic() >= deadline:
                         raise RuntimeError("Front-panel wait exceeded host timeout")
-                    rsp.run(0.025)
+                    active_rsp.run(0.025)
                 return (counter() - start) & 0xFFFFFFFF
 
-            def action(value):
+            def action(value: str) -> None:
                 kind, name = value.split(":", 1)
                 if kind == "key":
 
-                    def event(down):
+                    def event(down: bool) -> list[dict[str, object]]:
                         return [
                             {
                                 "type": "key",
@@ -169,7 +184,7 @@ def main():
                 elif kind == "click":
                     x, y = BUTTONS[name]
 
-                    def event(down):
+                    def event(down: bool) -> list[dict[str, object]]:
                         return [
                             {"type": "abs", "data": {"axis": "x", "value": round(x * 32767 / 575)}},
                             {
@@ -180,28 +195,36 @@ def main():
                         ]
                 else:
                     raise ValueError("Unsupported front-panel action")
-                record = {"action": value}
+                record: dict[str, object] = {"action": value}
                 for down in (True, False):
-                    rsp.send("c")
-                    qmp.command("input-send-event", events=event(down))
-                    rsp.wait_running(0.001)
+                    active_rsp.send("c")
+                    active_qmp.command("input-send-event", events=event(down))
+                    active_rsp.wait_running(0.001)
                     record["down_us" if down else "released_us"] = wait_us(200000)
-                report["actions"].append(record)
+                actions.append(record)
 
             print(json.dumps({"ready": True, "screen": screen("after boot")}), flush=True)
             inputs = (
-                iter(json.loads(args.commands.read_text()))
+                (
+                    object_value(value, "UI command")
+                    for value in list_value(json.loads(args.commands.read_text()), "UI commands")
+                )
                 if args.commands
-                else (json.loads(line) for line in sys.stdin)
+                else (decode_object(line, "UI command") for line in sys.stdin)
             )
             for item in inputs:
-                report["commands"].append(item)
-                for value in item.get("actions", []):
-                    action(value)
+                commands.append(item)
+                for value in list_value(item.get("actions", []), "actions"):
+                    action(str_value(value, "action"))
                 if item.get("wait"):
-                    rsp.run(item["wait"])
+                    rsp.run(float_value(item["wait"], "wait"))
                 print(
-                    json.dumps({"done": item, "screen": screen(item.get("label", "normal UI"))}),
+                    json.dumps(
+                        {
+                            "done": item,
+                            "screen": screen(str_value(item.get("label", "normal UI"), "label")),
+                        }
+                    ),
                     flush=True,
                 )
                 if item.get("quit"):
@@ -209,7 +232,14 @@ def main():
             report["final_registers"] = rsp.registers()
             qmp.command("quit")
             process.wait(timeout=10)
-    except Exception as error:
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        RuntimeError,
+        subprocess.SubprocessError,
+    ) as error:
         report["error"] = repr(error)
         report["traceback"] = traceback.format_exc()
         print(report["traceback"], flush=True)
@@ -218,7 +248,7 @@ def main():
             process.terminate()
             process.wait(timeout=10)
         if rsp:
-            rsp.log.close()
+            rsp.close()
         report["final_nand_sha256"] = digest(nand)
         report["seed_unchanged"] = digest(args.seed) == seed_hash
         save(out / "run.json", report)

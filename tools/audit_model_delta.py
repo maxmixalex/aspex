@@ -7,54 +7,76 @@ assumes it when deciding what to write.
 """
 
 from __future__ import annotations
+
 import argparse
 import gzip
 import hashlib
 import json
-from pathlib import Path
 import struct
 import sys
-from audit_model_update import audit
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from firmware.delta_image import SECTOR_BYTES, plan
+from tools.audit_model_update import audit
+from tools.json_data import (
+    decode_object,
+    int_value,
+    list_value,
+    load_object,
+    object_value,
+    str_value,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "firmware"))
-from delta_image import plan, SECTOR_BYTES
 
 
-def sha(data):
+def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def review(directory, base, target):
+def review(directory: Path, base: bytes, target: bytes) -> dict[str, object]:
     summary = audit(directory)
-    report = json.loads((directory / "run.json").read_text())
+    report = load_object(directory / "run.json")
     if report.get("exit_code") != 0:
         raise ValueError("QEMU did not exit normally")
     expected = plan(base, target)
+    deployment = object_value(report["deployment"], "deployment")
     if (
-        report["deployment"]["mode"] != "compatible-system-sector-delta"
-        or report["deployment"]["offline_plan"] != expected
+        deployment["mode"] != "compatible-system-sector-delta"
+        or deployment["offline_plan"] != expected
     ):
         raise ValueError("Delta inputs do not match the executed plan")
-    usb = json.loads(gzip.decompress((directory / report["usb_log"]["path"]).read_bytes()))
+    log = object_value(report["usb_log"], "USB log")
+    usb = decode_object(
+        gzip.decompress((directory / str_value(log["path"], "USB log path")).read_bytes()),
+        "USB session",
+    )
     if not usb["preflight_complete_before_writes"]:
         raise ValueError("Missing complete three-replica base preflight")
-    records = {item["drive"]: item for item in usb["firmware_transfers"]}
-    by_tag = {int(item["tag"], 16): drive for drive, item in records.items()}
+    records = {
+        int_value(item["drive"], "drive"): item
+        for value in list_value(usb["firmware_transfers"], "firmware_transfers")
+        for item in [object_value(value, "firmware transfer")]
+    }
+    by_tag = {int(str_value(item["tag"], "tag"), 16): drive for drive, item in records.items()}
     sectors = expected["span_sectors"]
     original = base.ljust(sectors * SECTOR_BYTES, b"\xff")
     desired = target.ljust(sectors * SECTOR_BYTES, b"\xff")
     for item in records.values():
         if item["base_actual_span_sha256"] != sha(original):
             raise ValueError("This audit requires separately supported non-0xff base padding")
-    pre, post, written = ({drive: [] for drive in records} for _ in range(3))
+    pre: dict[int, list[int]] = {drive: [] for drive in records}
+    post: dict[int, list[int]] = {drive: [] for drive in records}
+    written: dict[int, list[int]] = {drive: [] for drive in records}
     changed = [item["sector"] for item in expected["changes"]]
     first_write = False
-    write_order = []
-    for event in usb["transactions"]:
+    write_order: list[int] = []
+    for value in list_value(usb["transactions"], "transactions"):
+        event = object_value(value, "USB transaction")
         if event["kind"] != "BOT/SCSI":
             continue
-        cdb = bytes.fromhex(event["cdb_hex"])
+        cdb = bytes.fromhex(str_value(event["cdb_hex"], "cdb_hex"))
         if cdb[:2] not in (b"\xc0\x13", b"\xc1\x23"):
             continue
         drive = cdb[2]
@@ -135,7 +157,7 @@ def review(directory, base, target):
     return summary
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path)
     parser.add_argument("--base", type=Path, required=True)

@@ -5,34 +5,48 @@ The original image is supplied by its owner. The existing pager provides the
 Runtime's read-only pages, while applications remain separate AXF files.
 """
 
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import struct
 import sys
+from pathlib import Path
 
 from elftools.elf.elffile import ELFFile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from catalog.tools.build_hooks import catalog_build_hooks, verify_catalog_profile
+from firmware.compatibility import check as check_compatibility
+from firmware.compatibility import load_profile
+from firmware.sb_gate import GateReport, aes, crc_mpeg, inspect
+from tools.json_data import int_value, list_value, load_object, object_value, str_value
+
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sb_gate import inspect, aes, crc_mpeg
-from compatibility import PROFILE, check as check_compatibility
 
 ORIGINAL_SHA = "1eed3bed373d8721d7ba79aa9d217a18fe40e475dff5395ccf532e0d15b26cc5"
 BASE, ADDON_VA, OLD_PAGE_END, MAX_PAGE_END = 0xE8000, 0x6B85B0, 0x6B9000, 0x700000
 BOUND_LITERALS = (0xEC060, 0xEE6B8)
 
 
-def sha(b):
+def sha(b: bytes | bytearray) -> str:
     return hashlib.sha256(b).hexdigest()
 
 
-def align(n, a):
+def align(n: int, a: int) -> int:
     return (n + a - 1) & ~(a - 1)
 
 
-def checked_patch(target, offset, before, after, role, log, **extra):
+def checked_patch(
+    target: bytearray,
+    offset: int,
+    before: bytes | bytearray,
+    after: bytes | bytearray,
+    role: str,
+    log: list[dict[str, object]],
+    **extra: object,
+) -> None:
     assert len(before) == len(after)
     assert bytes(target[offset : offset + len(before)]) == before, (role, hex(offset))
     target[offset : offset + len(after)] = after
@@ -48,35 +62,37 @@ def checked_patch(target, offset, before, after, role, log, **extra):
     )
 
 
-def checksum_command(command):
+def checksum_command(command: bytearray) -> bytearray:
     command[0] = (0x5A + sum(command[1:16])) & 255
     return command
 
 
-def build(original, build_dir, out, source_root=ROOT, layout="auto"):
+def build(
+    original: Path, build_dir: Path, out: Path, source_root: Path = ROOT, layout: str = "auto"
+) -> dict[str, object]:
     if not __debug__:
         raise RuntimeError("Run without Python -O: image consistency assertions are required")
     out.mkdir(parents=True, exist_ok=False)
-    report = dict(
-        schema="aspex.runtime.stock-image.v1",
-        executed=False,
-        physical_device_acceptance_verified=False,
-        output_dir=str(out),
-        status="started",
-    )
+    report: dict[str, object] = {
+        "schema": "aspex.runtime.stock-image.v1",
+        "executed": False,
+        "physical_device_acceptance_verified": False,
+        "output_dir": str(out),
+        "status": "started",
+    }
     report_path = out / "candidate.json"
 
-    def save():
+    def save() -> None:
         report_path.write_text(json.dumps(report, indent=2) + "\n")
 
     save()
     try:
         data = original.read_bytes()
         assert sha(data) == ORIGINAL_SHA, "Only pinned Rev19148 original is supported"
-        old_gate = {}
+        old_gate: GateReport = {}
         old = inspect(data, old_gate)
         original_compatibility = check_compatibility(data)
-        profile = json.loads(PROFILE.read_text())
+        profile = load_profile()
         assert all(
             item["variant"] == "original"
             for item in original_compatibility["verified_integration_variants"]
@@ -86,11 +102,11 @@ def build(original, build_dir, out, source_root=ROOT, layout="auto"):
         h_host, h_hv, h_rsrc = headers
         assert BASE + len(old["hvmi"]) == ADDON_VA
         assert h_host["file_offset"] == 0xC0 and h_hv["file_offset"] == 0x23000
-        manifest = json.loads((build_dir / "build.json").read_text())
+        manifest = load_object(build_dir / "build.json")
         addon = (build_dir / "addon.bin").read_bytes()
         assert addon and sha(addon) == manifest["binary_sha256"]
         assert sha((build_dir / "addon.elf").read_bytes()) == manifest["elf_sha256"]
-        for rel, digest in manifest.get("sources", {}).items():
+        for rel, digest in object_value(manifest.get("sources", {}), "build sources").items():
             path = (source_root / rel).resolve()
             assert path.is_relative_to(source_root.resolve()), ("source outside project", rel)
             assert sha(path.read_bytes()) == digest, ("changed source", rel)
@@ -99,24 +115,32 @@ def build(original, build_dir, out, source_root=ROOT, layout="auto"):
             elf = ELFFile(f)
             assert elf.header["e_machine"] == "EM_ARM" and elf.elfclass == 32 and elf.little_endian
             assert elf.header["e_entry"] == ADDON_VA
-            for section in elf.iter_sections():
-                if section["sh_flags"] & 2 and section["sh_size"]:
-                    assert not section["sh_flags"] & 1, ("writable static section", section.name)
-                    assert section["sh_type"] != "SHT_NOBITS"
+            for elf_section in elf.iter_sections():
+                if elf_section["sh_flags"] & 2 and elf_section["sh_size"]:
+                    assert not elf_section["sh_flags"] & 1, (
+                        "writable static section",
+                        elf_section.name,
+                    )
+                    assert elf_section["sh_type"] != "SHT_NOBITS"
                     assert (
                         ADDON_VA
-                        <= section["sh_addr"]
-                        < section["sh_addr"] + section["sh_size"]
+                        <= elf_section["sh_addr"]
+                        < elf_section["sh_addr"] + elf_section["sh_size"]
                         <= ADDON_VA + len(addon)
                     )
-                    begin = section["sh_addr"] - ADDON_VA
-                    assert addon[begin : begin + section["sh_size"]] == section.data()
+                    begin = elf_section["sh_addr"] - ADDON_VA
+                    assert addon[begin : begin + elf_section["sh_size"]] == elf_section.data()
                     allocated.append(
-                        dict(
-                            name=section.name, address=section["sh_addr"], bytes=section["sh_size"]
-                        )
+                        {
+                            "name": elf_section.name,
+                            "address": elf_section["sh_addr"],
+                            "bytes": elf_section["sh_size"],
+                        }
                     )
-                assert section["sh_type"] not in ("SHT_REL", "SHT_RELA") or section["sh_size"] == 0
+                assert (
+                    elf_section["sh_type"] not in ("SHT_REL", "SHT_RELA")
+                    or elf_section["sh_size"] == 0
+                )
         page_end = align(ADDON_VA + len(addon), 0x1000)
         assert OLD_PAGE_END <= page_end <= MAX_PAGE_END, (
             "Core exceeds existing paged coarse-table extent"
@@ -161,7 +185,7 @@ def build(original, build_dir, out, source_root=ROOT, layout="auto"):
             end = headers[i + 1]["file_offset"] - 16 if i + 1 < len(headers) else len(data) - 32
             assert section["file_offset"] + blocks * 16 == end
             tags.append(tag)
-        changes = []
+        changes: list[dict[str, object]] = []
         hvmi = bytearray(old["hvmi"])
         # The resident host overlay wins over corresponding hvmi bytes, so both
         # copies of each bound must change. No blind global integer replacement.
@@ -210,7 +234,10 @@ def build(original, build_dir, out, source_root=ROOT, layout="auto"):
             changes,
             section="host-clear",
         )
-        entries = manifest["entry_points"]
+        entries = {
+            name: int_value(value, "entry point")
+            for name, value in object_value(manifest["entry_points"], "entry_points").items()
+        }
         for key in ("aspex_identifier_entry", "aspex_rebind_entry"):
             assert ADDON_VA <= entries[key] < ADDON_VA + len(addon)
         veneers = [
@@ -236,41 +263,44 @@ def build(original, build_dir, out, source_root=ROOT, layout="auto"):
                 section="hvmi",
                 virtual_address=va,
             )
-        catalog_patches = manifest.get("stock_patches", [])
+        catalog_patches = [
+            object_value(value, "Catalog patch")
+            for value in list_value(manifest.get("stock_patches", []), "stock_patches")
+        ]
         if catalog_patches:
-            sys.path.insert(0, str(source_root / "catalog/tools"))
-            from build_hooks import catalog_build_hooks, verify_catalog_profile
-
             verify_catalog_profile(old["hvmi"], BASE)
-            assert catalog_patches == catalog_build_hooks(manifest["symbols"]), (
-                "Catalog patch specification changed"
-            )
+            assert catalog_patches == catalog_build_hooks(
+                {
+                    name: int_value(value, "symbol")
+                    for name, value in object_value(manifest["symbols"], "symbols").items()
+                }
+            ), "Catalog patch specification changed"
             for patch in catalog_patches:
-                va = patch["virtual_address"]
+                va = int_value(patch["virtual_address"], "virtual_address")
                 before, after = (
-                    bytes.fromhex(patch["before_hex"]),
-                    bytes.fromhex(patch["after_hex"]),
+                    bytes.fromhex(str_value(patch["before_hex"], "before_hex")),
+                    bytes.fromhex(str_value(patch["after_hex"], "after_hex")),
                 )
                 checked_patch(
                     hvmi,
                     va - BASE,
                     before,
                     after,
-                    patch["role"],
+                    str_value(patch["role"], "role"),
                     changes,
                     section="hvmi",
                     virtual_address=va,
                 )
-        integration_patches = profile.get("integration_patches", [])
-        for patch in integration_patches:
-            assert patch["section"] == "hvmi"
-            va = patch["virtual_address"]
+        integration_patches = profile["integration_patches"]
+        for integration_patch in integration_patches:
+            assert integration_patch["section"] == "hvmi"
+            va = integration_patch["virtual_address"]
             checked_patch(
                 hvmi,
                 va - BASE,
-                bytes.fromhex(patch["before_hex"]),
-                bytes.fromhex(patch["after_hex"]),
-                patch["role"],
+                bytes.fromhex(integration_patch["before_hex"]),
+                bytes.fromhex(integration_patch["after_hex"]),
+                integration_patch["role"],
                 changes,
                 section="hvmi",
                 virtual_address=va,
@@ -299,10 +329,10 @@ def build(original, build_dir, out, source_root=ROOT, layout="auto"):
         struct.pack_into("<I", tags[1], 8, (new_rsrc_offset - 16 - h_hv["file_offset"]) // 16)
         checksum_command(tags[1])
         offsets = [h_host["file_offset"], h_hv["file_offset"], new_rsrc_offset]
-        for offset, tag in zip(offsets, tags):
+        for offset, tag in zip(offsets, tags, strict=True):
             result[offset - 16 : offset] = aes(bytes(tag), dek, new_iv, True)
         result[-32:] = aes(hashlib.sha1(result[:-32]).digest() + tail_clear[20:], dek, new_iv, True)
-        new_gate = {}
+        new_gate: GateReport = {}
         new = inspect(bytes(result), new_gate)
         assert new["rsrc"] == old["rsrc"]
         # The complete rebind descriptor table is 341 entries plus its empty
@@ -315,38 +345,49 @@ def build(original, build_dir, out, source_root=ROOT, layout="auto"):
         allowed_hv = {va - BASE + i for va, before, after in veneers for i in range(len(after))}
         allowed_hv.update(va - BASE + i for va in BOUND_LITERALS for i in range(4))
         allowed_hv.update(
-            p["virtual_address"] - BASE + i
+            int_value(p["virtual_address"], "virtual_address") - BASE + i
             for p in catalog_patches
-            for i in range(len(bytes.fromhex(p["after_hex"])))
+            for i in range(len(bytes.fromhex(str_value(p["after_hex"], "after_hex"))))
         )
         allowed_hv.update(
             p["virtual_address"] - BASE + i
             for p in integration_patches
             for i in range(len(bytes.fromhex(p["after_hex"])))
         )
-        hv_diffs = [i for i, (a, b) in enumerate(zip(old["hvmi"], new["hvmi"])) if a != b]
+        hv_diffs = [
+            i for i, (a, b) in enumerate(zip(old["hvmi"], new["hvmi"], strict=False)) if a != b
+        ]
         assert set(hv_diffs) <= allowed_hv
-        host_diffs = [i for i, (a, b) in enumerate(zip(old["host"], new["host"])) if a != b]
+        host_diffs = [
+            i for i, (a, b) in enumerate(zip(old["host"], new["host"], strict=True)) if a != b
+        ]
         allowed_host = {payload_off + va - BASE + i for va in BOUND_LITERALS for i in range(4)}
         allowed_host.update({command_off, *range(command_off + 12, command_off + 16)})
         assert set(host_diffs) <= allowed_host
         assert len(new_gate["commands"]) == len(old_gate["commands"])
-        for i, (before, after) in enumerate(zip(old_gate["commands"], new_gate["commands"])):
+        for i, (previous, candidate) in enumerate(
+            zip(old_gate["commands"], new_gate["commands"], strict=True)
+        ):
             if i != 14:
-                assert before == after
+                assert previous == candidate
             else:
                 assert all(
-                    before[k] == after[k] for k in ("section", "file_offset", "opcode", "flags")
+                    previous.get(k) == candidate.get(k)
+                    for k in ("section", "file_offset", "opcode", "flags")
                 )
-                assert before["args"][:2] == after["args"][:2]
-        for before, after in zip(headers, new_gate["sections"]):
-            assert all(before[k] == after[k] for k in ("id", "name", "flags"))
+                assert previous["args"][:2] == candidate["args"][:2]
+        for previous_header, candidate_header in zip(headers, new_gate["sections"], strict=True):
+            assert all(
+                previous_header.get(k) == candidate_header.get(k) for k in ("id", "name", "flags")
+            )
         assert new_gate["sections"][0] == headers[0]
         for i, section in enumerate(new_gate["sections"]):
-            tag = aes(result[section["file_offset"] - 16 : section["file_offset"]], dek, new_iv)
-            assert tag[0] == (0x5A + sum(tag[1:])) & 255
+            checked_tag = aes(
+                result[section["file_offset"] - 16 : section["file_offset"]], dek, new_iv
+            )
+            assert checked_tag[0] == (0x5A + sum(checked_tag[1:])) & 255
             end = offsets[i + 1] - 16 if i < 2 else len(result) - 32
-            assert section["file_offset"] + struct.unpack_from("<I", tag, 8)[0] * 16 == end
+            assert section["file_offset"] + struct.unpack_from("<I", checked_tag, 8)[0] * 16 == end
         image = out / "aspex-runtime-rev19148.sb"
         image.write_bytes(result)
         candidate_compatibility = check_compatibility(bytes(result))
@@ -413,7 +454,7 @@ def build(original, build_dir, out, source_root=ROOT, layout="auto"):
         raise
 
 
-def main():
+def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument(
         "--original",

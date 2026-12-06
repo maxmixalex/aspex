@@ -50,7 +50,8 @@ static int32_t header(const uint8_t* b, const struct ax_api* api, struct axl_hea
       axl_u32(b + 80) != 1)
     return AXL_E_FORMAT;
   if (!api || api->magic != AX_API_MAGIC || api->major != AX_ABI_MAJOR ||
-      api->minor < (h->abi & 65535u) || api->size < sizeof(struct ax_api))
+      api->minor < (h->abi & 65535u) || api->size < AX_API_V1_4_BYTES ||
+      ((h->abi & 65535u) >= 5u && api->size < sizeof(struct ax_api)))
     return AXL_E_ABI;
   if (api->firmware_revision != AX_REV19148)
     return AXL_E_PLATFORM;
@@ -129,6 +130,8 @@ static int32_t metadata_fields(struct axl_metadata* m) {
     if (m->encoded_bytes - at < 8)
       return AXL_E_FORMAT;
     type = axl_u16(b + at);
+    if (type == AXL_METADATA_CATALOG_PRIVATE)
+      return AXL_E_FORMAT;
     flags = axl_u16(b + at + 2);
     bytes = axl_u32(b + at + 4);
     at += 8;
@@ -307,7 +310,7 @@ int32_t axl_load(const struct axl_io* io, uint32_t file, const struct ax_api* ap
     status = AXL_E_RESOURCE;
     goto done;
   }
-  im->base = (uint8_t*)aligned;
+  im->base = (uint8_t*)im->allocation + (aligned - (uintptr_t)im->allocation);
   end = im->h.image + im->h.bss;
   im->stack_bottom = im->base + ((end + 7u) & ~7u) + 8u;
   im->stack_top = im->stack_bottom + im->h.stack;

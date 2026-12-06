@@ -11,11 +11,24 @@
 #define AX_CATALOG_NAME_UNITS 31u
 #define AX_CATALOG_ENABLED 1u
 #define AX_CATALOG_GUI 1u
+#define AX_CATALOG_WORKSPACE_TLV 0xA501u
+
+/* These volatile slots belong to the identity-checked Rev 19148 firmware.
+ * Accessing them is the original OS adapter's contract, not heap ownership. */
+static inline uint8_t* ax_catalog_stock_manager(void) {
+  // NOLINTNEXTLINE(clang-analyzer-core.FixedAddressDereference)
+  return *(uint8_t* volatile*)0x91A4u;
+}
+static inline void* ax_catalog_stock_surface(void) {
+  // NOLINTNEXTLINE(clang-analyzer-core.FixedAddressDereference)
+  return *(void* volatile*)0x91A8u;
+}
 
 struct ax_catalog_body {
   uint32_t magic, schema, bytes, app_id;
   uint32_t app_version, state, entry_kind, metadata_bytes;
-  /* Unmodified AXF v2 metadata TLVs follow. The body owns no pointers. */
+  /* AXF v2 metadata followed by Catalog-owned workspace TLVs. The body
+   * owns no pointers; the original SAVE/SEND serializer copies all bytes. */
 };
 struct ax_stock_app;
 struct ax_stock_app_meta;
@@ -103,6 +116,12 @@ uint32_t ax_catalog_stock_count(void);
 struct ax_stock_app* ax_catalog_stock_at(uint32_t);
 uint32_t ax_catalog_stock_id(struct ax_stock_app*);
 uint32_t ax_catalog_name_utf16(uint16_t out[32], const char*, uint32_t);
+/* Workspace data belongs to this exact original App object. read borrows a
+ * slice until the next mutation; replace commits a new owned body on success. */
+int32_t ax_catalog_workspace_read(struct ax_stock_app*, const char*, const void**, uint32_t*);
+int32_t ax_catalog_workspace_replace(struct ax_stock_app*, const char*, const void*, uint32_t);
+/* Validate original directory membership before following a borrowed App. */
+uint32_t ax_catalog_workspace_id(struct ax_stock_app*);
 
 #if UINTPTR_MAX == UINT32_MAX
 _Static_assert(sizeof(struct ax_stock_app_class) == 64, "stock class layout");

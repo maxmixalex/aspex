@@ -4,7 +4,7 @@ Aspex is maintained as one platform, not as a collection of phase directories. C
 
 ## Development
 
-Follow [building](docs/building.md), then run `make format`, `make check-format lint test` and a complete `make build` in a new output directory. Host checks must not be described as ARM execution. Changes to original function addresses, bootstrap hooks, App callbacks or resource ownership also need original-OS model evidence.
+Follow [building](docs/building.md), install the locked environment with `poetry sync`, and run `poetry run poe check`. Use `poetry run poe format` and `poetry run poe cpp-format` to apply the repository styles. The [code quality guide](docs/development/code-quality.md) lists individual tasks and the compilation database used for ARM analysis. Host checks must not be described as ARM execution. Changes to original function addresses, bootstrap hooks, App callbacks or resource ownership also need original-OS model evidence.
 
 Use ordinary original input paths for acceptance: USB transfers, normal front-panel events and the original updater. Read-only breakpoints and memory observations are appropriate. A host-written result, forced function call or patched return value is not evidence of integration.
 

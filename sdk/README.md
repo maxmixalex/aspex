@@ -6,6 +6,17 @@ directly or use **standard C `int main(void)` with newlib**. The latter links
 newlib and the GCC runtime into the application, not into the Aspex Runtime.
 The target is ARM926EJ-S, little-endian ARM EABI5, software floating point.
 
+## Start here
+
+The [Hello World tutorial](../docs/development/hello-world.md) builds a standalone
+graphical C application, packages it as AXF, installs it through the original
+Program flow and launches it from Apps. A [Simplified Chinese edition](../docs/zh-CN/hello-world.md)
+is also available. Continue below for the full service and C-library contract.
+
+ABI 1.5 adds [workspace files](../docs/development/workspace-storage.md) alongside
+the existing app-shared named files. The graphical Tally example demonstrates
+both scopes and original App SAVE behavior without changing the ABI 1.4 prefix.
+
 ## Standard main
 
 A minimal application is:
@@ -127,7 +138,7 @@ update preserves this namespace; package removal preserves its data. Stock open
 errors that do not have a verified public classification are reported as `EIO`,
 not guessed to be `ENOENT` or another POSIX condition.
 
-With Runtime 2.0.3, closing a writable file requests the original storage
+Since Runtime 2.0.3, closing a writable file requests the original storage
 barrier after the underlying file close. `fclose` reports a failed close/barrier
 as an I/O error; ordinary exit also closes remaining descriptors. `fflush`
 drains newlib's stream buffer through the write service, but it does not by

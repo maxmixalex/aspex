@@ -46,6 +46,9 @@ __attribute__((noinline)) void* aspex_command(const struct ax_boot_descriptor* s
   }
   const struct ax_boot_request request = {
       AX_BOOT_COMMAND, gateway->kind, argc, 0, argv, 0, self, 0};
+  /* The versioned bridge returns either an object address or an integer status
+   * according to request.kind; this command path returns the stock object. */
+  // NOLINTNEXTLINE(performance-no-int-to-ptr)
   return (void*)ax_boot_dispatch(&request);
 }
 uintptr_t ax_boot_catalog_activate(void* app, uint32_t app_id) {

@@ -4,7 +4,7 @@
 /* These UI callbacks are permanent. Neither a widget nor an App object may
  * retain a callback or text pointer into a temporary AXRT allocation. */
 static uint8_t* stock_manager(void) {
-  return *(uint8_t* volatile*)0x91A4u;
+  return ax_catalog_stock_manager();
 }
 
 struct ax_catalog_body* ax_catalog_load_body(struct ax_stock_app* app) {
@@ -43,7 +43,7 @@ static uint32_t append_number(uint16_t* out, uint32_t at, uint32_t value) {
 }
 
 void ax_catalog_message(const char* message, int32_t status) {
-  void* surface = *(void* volatile*)0x91A8u;
+  void* surface = ax_catalog_stock_surface();
   if (!surface)
     return;
   /* Original message-widget constructor copies at most127 UTF-16 units
@@ -183,7 +183,7 @@ void ax_catalog_delete_confirm(void* dialog, uint32_t confirmed) {
     ((void (*)(void*, uint32_t))0x140C1Fu)(dialog, confirmed);
     return;
   }
-  void* surface = *(void* volatile*)0x91A8u;
+  void* surface = ax_catalog_stock_surface();
   void* widget = surface ? ((void* (*)(void*))0x13CEEDu)(surface) : 0;
   struct ax_stock_app* app = selected_app(widget);
   if (!app || app->meta.type != AX_CATALOG_TYPE) {
@@ -215,7 +215,7 @@ void ax_catalog_clear_confirm(void* parent, uint32_t confirmed) {
   }
   /* The original confirmation dispatcher has already destroyed its dialog.
    * Keep the live Apps widget; module management never switches its view. */
-  void* surface = *(void* volatile*)0x91A8u;
+  void* surface = ax_catalog_stock_surface();
   void* widget = surface ? ((void* (*)(void*))0x13CEEDu)(surface) : 0;
   uint8_t* manager = stock_manager();
   if (!widget || !manager)

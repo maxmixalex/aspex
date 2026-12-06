@@ -5,21 +5,63 @@ Run from any directory. The output .actions.json is for an already open empty
 Program editor. It does not create, CHECK, RUN, save, or execute anything.
 """
 
-from pathlib import Path
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
 import re
 import struct
 import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import NotRequired, TypedDict
 
-HERE = Path(__file__).resolve().parent
-PROJECT = HERE.parents[1]
-sys.path.insert(0, str(PROJECT / "runtime/tools"))
-from axf import parse
-
-sys.path.insert(0, str(PROJECT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from runtime.tools.axf import parse
 from tools.axrt import parse as parse_runtime
+
+PROJECT = Path(__file__).resolve().parents[2]
+
+
+class ExpectedCall(TypedDict):
+    command: str
+    operation: NotRequired[int]
+    offset: int
+    result: int
+
+
+class SourcePart(TypedDict):
+    name: str
+    text: str
+    index: int
+    count: int
+    package_sha256: str
+    expected_result: int
+    expected_calls: list[ExpectedCall]
+
+
+class DriverSource(TypedDict):
+    name: str
+    text: str
+    helpers: list[str]
+    expected_result: int
+    expected_calls: list[ExpectedCall]
+
+
+class ChainSources(TypedDict):
+    parts: list[SourcePart]
+    driver: DriverSource
+
+
+RESERVED_PROGRAM_NAMES = frozenset({"ASPEX", "ASPEXRT", "ASPEXCTL", "ASPEXPUT"})
+
+
+def program_name(name: str) -> str:
+    if not re.fullmatch(r"[A-Z][A-Z0-9]{0,7}", name) or name in RESERVED_PROGRAM_NAMES:
+        raise ValueError("use a 1..8 character uppercase Program name distinct from Aspex commands")
+    return name
+
 
 LETTERS = {
     "A": "click:vars",
@@ -72,7 +114,7 @@ SPECIAL = {
 }
 
 
-def actions(text):
+def actions(text: str) -> list[str]:
     result = []
     for char in text:
         if char in LETTERS:
@@ -88,7 +130,7 @@ def actions(text):
     return result
 
 
-def direct_punctuation(items):
+def direct_punctuation(items: Sequence[str]) -> list[str]:
     """These qcodes resolve to the exact same front-panel matrix keys as clicks."""
     aliases = {
         "click:leftparen": "key:bracket_left",
@@ -99,11 +141,13 @@ def direct_punctuation(items):
     return [aliases.get(item, item) for item in items]
 
 
-def digest(data):
+def digest(data: bytes | bytearray) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def make_source(blob, name, words_per_line):
+def make_source(
+    blob: bytes | bytearray, name: str, words_per_line: int
+) -> tuple[str, tuple[int, ...]]:
     if len(blob) < 128 or blob[:8] != b"AXF5APP\0" or len(blob) % 2:
         raise ValueError("Complete even-length AXF package required")
     words = struct.unpack("<" + "H" * (len(blob) // 2), blob)
@@ -127,7 +171,9 @@ def make_source(blob, name, words_per_line):
     return source, words
 
 
-def make_chunk_source(blob, name, runtime=False, chunk_bytes=256):
+def make_chunk_source(
+    blob: bytes | bytearray, name: str, runtime: bool = False, chunk_bytes: int = 256
+) -> str:
     """Use bounded original String values, with a verified byte round trip."""
     pieces = [blob[i : i + chunk_bytes] for i in range(0, len(blob), chunk_bytes)]
     lines = ["EXPORT", name + "()", "BEGIN", "ASPEXRT(1,0,0);" if runtime else "ASPEXCTL(1,0);"]
@@ -146,7 +192,9 @@ def make_chunk_source(blob, name, runtime=False, chunk_bytes=256):
     return source
 
 
-def make_stream_sources(blob, name, runtime=False, part_bytes=2048):
+def make_stream_sources(
+    blob: bytes | bytearray, name: str, runtime: bool = False, part_bytes: int = 2048
+) -> list[SourcePart]:
     """Reuse one original Program name while streaming into native staging.
 
     The host must explicitly run and verify each part before importing the next.
@@ -154,14 +202,15 @@ def make_stream_sources(blob, name, runtime=False, part_bytes=2048):
     """
     if part_bytes < 256 or part_bytes % 256:
         raise ValueError("stream part bytes must be a positive multiple of 256")
-    parsed = parse_runtime(blob) if runtime else parse(blob)
-    final_result = parsed["module_version"] if runtime else struct.unpack_from("<I", blob, 28)[0]
+    final_result = (
+        parse_runtime(blob)["module_version"] if runtime else parse(blob).metadata["app_id"]
+    )
     count = (len(blob) + part_bytes - 1) // part_bytes
-    sources = []
+    sources: list[SourcePart] = []
     for index, first in enumerate(range(0, len(blob), part_bytes)):
         end = min(first + part_bytes, len(blob))
         lines = ["EXPORT", name + "()", "BEGIN"]
-        calls = []
+        calls: list[ExpectedCall] = []
         if not index:
             lines.append("ASPEXRT(1,0,0);" if runtime else "ASPEXCTL(1,0);")
             calls.append(
@@ -181,7 +230,7 @@ def make_stream_sources(blob, name, runtime=False, part_bytes=2048):
             )
             last = offset + len(piece) == end and index != count - 1
             lines.append("RETURN(" + call + ");" if last else call + ";")
-            step = {
+            step: ExpectedCall = {
                 "command": "ASPEXRT" if runtime else "ASPEXPUT",
                 "offset": offset,
                 "result": offset + len(piece),
@@ -221,15 +270,76 @@ def make_stream_sources(blob, name, runtime=False, part_bytes=2048):
     return sources
 
 
-def main():
+def make_chain_driver(name: str, parts: Sequence[SourcePart]) -> DriverSource:
+    """Call already imported, distinct helper Programs in their package order.
+
+    Each helper is an ordinary EXPORT function. This is source generation only;
+    compilation, execution and persistence require the original OS runner.
+    """
+    program_name(name)
+    if not parts:
+        raise ValueError("a Program chain requires at least one helper")
+    helpers = [program_name(part["name"]) for part in parts]
+    if len(set(helpers)) != len(helpers) or name in helpers:
+        raise ValueError("chain driver and helper Program names must be distinct")
+    lines = ["EXPORT", name + "()", "BEGIN"]
+    lines.extend(helper + "();" for helper in helpers[:-1])
+    lines.extend(["RETURN(" + helpers[-1] + "());", "END;", ""])
+    return {
+        "name": name,
+        "text": "\n".join(lines),
+        "helpers": helpers,
+        "expected_result": parts[-1]["expected_result"],
+        "expected_calls": [call.copy() for part in parts for call in part["expected_calls"]],
+    }
+
+
+def make_chain_sources(
+    blob: bytes | bytearray,
+    name: str,
+    runtime: bool = False,
+    part_bytes: int = 2048,
+    *,
+    helper_prefix: str = "AXP",
+    first_helper: int = 1,
+) -> ChainSources:
+    """Generate bounded, distinct helpers and one driver for a single RUN.
+
+    A multi-package host may concatenate the returned parts, advance
+    first_helper by their count, and call make_chain_driver once for the complete
+    list. Upload every helper first and the driver last; source readback alone
+    never establishes execution.
+    """
+    program_name(name)
+    if not re.fullmatch(r"[A-Z][A-Z0-9]{0,2}", helper_prefix):
+        raise ValueError("helper prefix must contain 1..3 uppercase letters/digits")
+    if type(first_helper) is not int or first_helper < 1:
+        raise ValueError("first helper number must be a positive integer")
+    parts = make_stream_sources(blob, name, runtime, part_bytes)
+    if first_helper + len(parts) - 1 > 99999:
+        raise ValueError("helper numbers exceed the five-digit Program naming field")
+    for number, part in enumerate(parts, first_helper):
+        helper = helper_prefix + f"{number:05d}"
+        part["name"] = helper
+        part["text"] = part["text"].replace(
+            "EXPORT\n" + name + "()\n", "EXPORT\n" + helper + "()\n", 1
+        )
+    return {"parts": parts, "driver": make_chain_driver(name, parts)}
+
+
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("container", type=Path)
     parser.add_argument(
         "--name", required=True, help="owned Program name, uppercase letters/digits, max 8"
     )
     parser.add_argument("--out", type=Path, default=PROJECT / "dist/installers")
-    parser.add_argument(
-        "--stream", action="store_true", help="recommended: sequential same-name carrier manifest"
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--stream", action="store_true", help="sequential same-name carrier manifest")
+    mode.add_argument(
+        "--chain",
+        action="store_true",
+        help="distinct bounded helpers and one original-OS driver RUN",
     )
     parser.add_argument(
         "--part-bytes", type=int, default=2048, help="container bytes per sequential carrier"
@@ -261,41 +371,69 @@ def main():
         parser.error("part bytes must be a positive multiple of 256")
     blob = args.container.read_bytes()
     runtime = blob[:4] == b"AXRT"
-    metadata = parse_runtime(blob) if runtime else parse(blob)
-    if (runtime or args.stream) and args.encoding != "hex":
+    version = (
+        parse_runtime(blob)["module_version"] if runtime else parse(blob).metadata["app_version"]
+    )
+    if (runtime or args.stream or args.chain) and args.encoding != "hex":
         parser.error("AXRT and sequential streams require hex transport")
     package = {
         "kind": "AXRT" if runtime else "AXF",
         "sha256": digest(blob),
         "file_bytes": len(blob),
         "app_id": None if runtime else struct.unpack_from("<I", blob, 28)[0],
-        "version": metadata["module_version"] if runtime else struct.unpack_from("<I", blob, 32)[0],
+        "version": version,
     }
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     stem = args.container.stem
-    if args.stream:
+    if args.stream or args.chain:
         if args.front_panel_actions:
             parser.error(
                 "sequential streams are executed and verified by the explicit stream runner"
             )
-        parts = make_stream_sources(blob, args.name, runtime, args.part_bytes)
-        for row in parts:
-            filename = f"{stem}.stream{row['index'] + 1:03d}.ppl"
-            text = row.pop("text")
+        chain_sources = (
+            make_chain_sources(blob, args.name, runtime, args.part_bytes) if args.chain else None
+        )
+        source_parts = (
+            chain_sources["parts"]
+            if chain_sources
+            else make_stream_sources(blob, args.name, runtime, args.part_bytes)
+        )
+        mode_name = "chain" if chain_sources else "stream"
+        parts: list[dict[str, object]] = []
+        for row in source_parts:
+            filename = f"{stem}.{mode_name}{row['index'] + 1:03d}.ppl"
+            text = row["text"]
+            part: dict[str, object] = {key: value for key, value in row.items() if key != "text"}
             (out / filename).write_text(text)
-            row.update(
+            part.update(
                 source=filename,
                 source_sha256=digest(text.encode()),
                 source_utf16_bytes=len(text.encode("utf-16le")),
             )
-        manifest = {
-            "schema": "aspex.program-stream.v1",
+            parts.append(part)
+        manifest: dict[str, object] = {
+            "schema": "aspex.program-chain.v1" if chain_sources else "aspex.program-stream.v1",
             "program_name": args.name,
             "packages": [package],
             "parts": parts,
         }
-        target = out / (stem + ".stream.json")
+        if chain_sources:
+            driver = chain_sources["driver"]
+            driver_file = stem + ".driver.ppl"
+            driver_text = driver["text"]
+            (out / driver_file).write_text(driver_text)
+            manifest["part_bytes"] = args.part_bytes
+            manifest["driver"] = {
+                "name": driver["name"],
+                "helpers": driver["helpers"],
+                "source": driver_file,
+                "source_sha256": digest(driver_text.encode()),
+                "source_utf16_bytes": len(driver_text.encode("utf-16le")),
+                "expected_result": driver["expected_result"],
+                "expected_calls": driver["expected_calls"],
+            }
+        target = out / (stem + "." + mode_name + ".json")
         target.write_text(json.dumps(manifest, indent=2) + "\n")
         print(
             json.dumps(
@@ -305,7 +443,8 @@ def main():
                     "program_name": args.name,
                     "container_sha256": digest(blob),
                     "constant_roundtrip_equal": True,
-                    "requires_sequential_execution": True,
+                    "requires_sequential_execution": not bool(chain_sources),
+                    "original_program_runs": 1 if chain_sources else len(parts),
                 },
                 indent=2,
             )

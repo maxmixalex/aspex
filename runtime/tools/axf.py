@@ -2,22 +2,29 @@
 """Pack and validate independent Aspex ARM applications (AXF v1 and v2)."""
 
 from __future__ import annotations
+
 import argparse
-from dataclasses import dataclass
 import hashlib
 import json
-from pathlib import Path
 import struct
 import sys
 import zlib
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TypedDict, cast
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.arm_image import read_arm_image
+from tools.json_data import int_value, load_object, object_value, str_value
 
 MAGIC = b"AXF5APP\0"
 FORMAT = 2
 HEADER_BYTES = 128
 ARCH = 0x00050926
-ABI = CORE = 0x00010004
+ABI = CORE = 0x00010005
 PLATFORM = 0x36435841
-CAPS = 8191
+CAPS = 16383
 # This is the signed byte-count representation exposed by the stock OS and
 # command transport, not a RAM/storage quota. The OS allocator decides fit.
 MAX_FILE = 0x7FFFFFFF
@@ -45,28 +52,71 @@ FIELDS = (
 HEADER = struct.Struct("<8sHH19I32s8s")
 WORD = struct.Struct("<I")
 TLV = struct.Struct("<HHI")
+# Runtime-owned Catalog workspace state must never arrive in an AXF package.
+WORKSPACE_TAG = 0xA501
 assert HEADER.size == HEADER_BYTES
+
+
+class Icon(TypedDict):
+    width: int
+    height: int
+    format: int
+    data_hex: str
+
+
+class HeaderFields(TypedDict):
+    architecture: int
+    abi: int
+    platform: int
+    min_core: int
+    app_id: int
+    app_version: int
+    capabilities: int
+    image_bytes: int
+    text_bytes: int
+    rodata_bytes: int
+    data_bytes: int
+    bss_bytes: int
+    entry_offset: int
+    reloc_count: int
+    stack_bytes: int
+    heap_bytes: int
+    memory_bytes: int
+    lifecycle: int
+    crc32: int
+
+
+class ApplicationMetadata(HeaderFields):
+    name: str
+    display_name: str
+    description: str
+    icon: Icon | None
+    entry_kind: int
+    metadata_bytes: int
+    file_bytes: int
+    format_version: int
+    header_bytes: int
 
 
 class FormatError(ValueError):
     pass
 
 
-def require(condition, message):
+def require(condition: bool, message: str) -> None:
     if not condition:
         raise FormatError(message)
 
 
-def align8(n):
+def align8(n: int) -> int:
     return (n + 7) & ~7
 
 
-def checksum(blob):
+def checksum(blob: bytes | bytearray) -> int:
     return zlib.crc32(blob[:84] + b"\0" * 4 + blob[88:]) & 0xFFFFFFFF
 
 
-def decode_metadata(raw):
-    result = {}
+def decode_metadata(raw: bytes) -> dict[int, str | Icon]:
+    result: dict[int, str | Icon] = {}
     offset = 0
     while offset < len(raw):
         require(offset + TLV.size <= len(raw), "truncated metadata TLV")
@@ -78,6 +128,7 @@ def decode_metadata(raw):
         value = raw[offset:end]
         require(not any(raw[end:padded]), "metadata padding")
         require(flags == 0, "unsupported mandatory metadata flags")
+        require(kind != WORKSPACE_TAG, "workspace metadata is reserved for the Catalog")
         if kind in (1, 2, 3):
             require(kind not in result, "duplicate metadata field")
             if kind in (1, 2):
@@ -91,26 +142,33 @@ def decode_metadata(raw):
                     w > 0 and h > 0 and fmt == 1 and size == 8 + ((w + 7) // 8) * h,
                     "mono1 icon layout",
                 )
-                result[kind] = dict(width=w, height=h, format=fmt, data_hex=value[8:].hex())
+                result[kind] = {"width": w, "height": h, "format": fmt, "data_hex": value[8:].hex()}
         offset = padded
     return result
 
 
-def encode_metadata(manifest):
-    chunks = []
+def encode_metadata(manifest: Mapping[str, object]) -> bytes:
+    chunks: list[bytes] = []
 
-    def put(kind, value):
+    def put(kind: int, value: bytes) -> None:
         chunks.append(TLV.pack(kind, 0, len(value)) + value + b"\0" * (-len(value) % 4))
 
-    put(1, manifest.get("display_name", manifest["name"]).encode("utf-8"))
+    put(
+        1, str_value(manifest.get("display_name", manifest["name"]), "display_name").encode("utf-8")
+    )
     if "description" in manifest:
-        put(2, manifest["description"].encode("utf-8"))
+        put(2, str_value(manifest["description"], "description").encode("utf-8"))
     if "icon" in manifest:
-        icon = manifest["icon"]
+        icon = object_value(manifest["icon"], "icon")
         put(
             3,
-            struct.pack("<HHI", icon["width"], icon["height"], icon.get("format", 1))
-            + bytes.fromhex(icon["data_hex"]),
+            struct.pack(
+                "<HHI",
+                int_value(icon["width"], "icon.width"),
+                int_value(icon["height"], "icon.height"),
+                int_value(icon.get("format", 1), "icon.format"),
+            )
+            + bytes.fromhex(str_value(icon["data_hex"], "icon.data_hex")),
         )
     encoded = b"".join(chunks)
     decode_metadata(encoded)
@@ -119,22 +177,28 @@ def encode_metadata(manifest):
 
 @dataclass(frozen=True)
 class Application:
-    metadata: dict
+    metadata: ApplicationMetadata
     payload: bytes
     relocations: tuple[int, ...]
     sha256: str
 
-    def inspect(self):
+    def inspect(self) -> dict[str, object]:
         return {**self.metadata, "relocations": self.relocations, "sha256": self.sha256}
 
 
-def parse(blob: bytes, *, supported_abi=ABI, core_version=CORE, supported_caps=CAPS) -> Application:
+def parse(
+    blob: bytes | bytearray | memoryview,
+    *,
+    supported_abi: int = ABI,
+    core_version: int = CORE,
+    supported_caps: int = CAPS,
+) -> Application:
     require(isinstance(blob, (bytes, bytearray, memoryview)), "bytes required")
     require(HEADER_BYTES <= len(blob) <= MAX_FILE, "file byte-count representation")
     blob = bytes(blob)
     values = HEADER.unpack_from(blob)
     magic, version, header_bytes = values[:3]
-    h = dict(zip(FIELDS, values[3:22]))
+    h: dict[str, int] = dict(zip(FIELDS, values[3:22], strict=True))
     raw_name, extension = values[22:]
     require(
         magic == MAGIC and version in (1, 2) and header_bytes == HEADER_BYTES, "magic/format/header"
@@ -199,59 +263,61 @@ def parse(blob: bytes, *, supported_abi=ABI, core_version=CORE, supported_caps=C
         require(off % 4 == 0 and off + 4 <= h["image_bytes"], "relocation site")
         target = WORD.unpack_from(blob, image_start + off)[0]
         require(target < h["image_bytes"] + h["bss_bytes"], "relocation target")
-    h.update(
-        name=name.decode("ascii"),
-        display_name=meta.get(1, name.decode("ascii")),
-        description=meta.get(2, ""),
-        icon=meta.get(3),
-        entry_kind=entry_kind,
-        metadata_bytes=metadata_bytes,
-        file_bytes=len(blob),
-        format_version=version,
-        header_bytes=header_bytes,
+    # Every numeric key comes from FIELDS and the fixed 19-word header above.
+    metadata: ApplicationMetadata = {
+        **cast(HeaderFields, h),
+        "name": name.decode("ascii"),
+        "display_name": cast(str, meta.get(1, name.decode("ascii"))),
+        "description": cast(str, meta.get(2, "")),
+        "icon": cast(Icon | None, meta.get(3)),
+        "entry_kind": entry_kind,
+        "metadata_bytes": metadata_bytes,
+        "file_bytes": len(blob),
+        "format_version": version,
+        "header_bytes": header_bytes,
+    }
+    return Application(
+        metadata, blob[image_start:end_image], relocs, hashlib.sha256(blob).hexdigest()
     )
-    return Application(h, blob[image_start:end_image], relocs, hashlib.sha256(blob).hexdigest())
 
 
-def pack_elf(source: Path, destination: Path, manifest: dict) -> dict:
-    root = Path(__file__).resolve().parents[2]
-    if str(root) not in sys.path:
-        sys.path.insert(0, str(root))
-    from tools.arm_image import read_arm_image
-
+def pack_elf(source: Path, destination: Path, manifest: Mapping[str, object]) -> dict[str, object]:
     image = read_arm_image(source)
     payload, entry, relocs = image["payload"], image["entry"], image["relocations"]
-    name = manifest["name"].encode("ascii")
+    name = str_value(manifest["name"], "name").encode("ascii")
     require(1 <= len(name) <= 31 and all(32 <= c <= 126 for c in name), "manifest name")
-    version = manifest.get("format_version", FORMAT)
+    version = int_value(manifest.get("format_version", FORMAT), "format_version")
     metadata = encode_metadata(manifest) if version == 2 else b""
     kind = manifest.get("entry_kind", 0)
     if isinstance(kind, str):
         kind = {"legacy": 0, "gui": 1}[kind]
+    kind = int_value(kind, "entry_kind")
     require(version != 1 or kind == 0, "v1 entry kind")
-    h = dict(
-        architecture=ARCH,
-        abi=manifest.get("abi", ABI),
-        platform=PLATFORM,
-        min_core=manifest.get("min_core", CORE if version == 2 else 0x10003),
-        app_id=manifest["app_id"],
-        app_version=manifest["app_version"],
-        capabilities=manifest["capabilities"],
-        image_bytes=len(payload),
-        text_bytes=image["text"],
-        rodata_bytes=image["rodata"],
-        data_bytes=image["data"],
-        bss_bytes=image["bss"],
-        entry_offset=entry,
-        reloc_count=len(relocs),
-        stack_bytes=manifest["stack_bytes"],
-        heap_bytes=manifest.get("heap_bytes", 0),
-        memory_bytes=align8(len(payload) + image["bss"])
-        + manifest["stack_bytes"]
-        + manifest.get("heap_bytes", 0),
-        lifecycle=1,
-        crc32=0,
-    )
+    h = {
+        "architecture": ARCH,
+        "abi": int_value(manifest.get("abi", ABI), "abi"),
+        "platform": PLATFORM,
+        "min_core": int_value(
+            manifest.get("min_core", CORE if version == 2 else 0x10003), "min_core"
+        ),
+        "app_id": int_value(manifest["app_id"], "app_id"),
+        "app_version": int_value(manifest["app_version"], "app_version"),
+        "capabilities": int_value(manifest["capabilities"], "capabilities"),
+        "image_bytes": len(payload),
+        "text_bytes": image["text"],
+        "rodata_bytes": image["rodata"],
+        "data_bytes": image["data"],
+        "bss_bytes": image["bss"],
+        "entry_offset": entry,
+        "reloc_count": len(relocs),
+        "stack_bytes": int_value(manifest["stack_bytes"], "stack_bytes"),
+        "heap_bytes": int_value(manifest.get("heap_bytes", 0), "heap_bytes"),
+        "memory_bytes": align8(len(payload) + image["bss"])
+        + int_value(manifest["stack_bytes"], "stack_bytes")
+        + int_value(manifest.get("heap_bytes", 0), "heap_bytes"),
+        "lifecycle": 1,
+        "crc32": 0,
+    }
     blob = bytearray(
         HEADER.pack(
             MAGIC,
@@ -276,7 +342,7 @@ def pack_elf(source: Path, destination: Path, manifest: dict) -> dict:
     }
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="command", required=True)
     check = subs.add_parser("verify")
@@ -290,9 +356,9 @@ def main():
         result = (
             parse(args.file.read_bytes()).inspect()
             if args.command == "verify"
-            else pack_elf(args.elf, args.destination, json.loads(args.manifest.read_text()))
+            else pack_elf(args.elf, args.destination, load_object(args.manifest))
         )
-    except (ValueError, KeyError, UnicodeError, struct.error) as error:
+    except (ValueError, TypeError, KeyError, UnicodeError, struct.error) as error:
         parser.exit(2, f"AXF reject: {error}\n")
     print(json.dumps(result, indent=2))
 

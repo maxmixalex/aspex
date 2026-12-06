@@ -4,19 +4,19 @@
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import socket
 import subprocess
 import time
+from pathlib import Path
 
 
-def port():
+def port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+        return int(s.getsockname()[1])
 
 
-def main():
+def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--qemu", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
@@ -40,10 +40,12 @@ def main():
         "-qmp",
         f"tcp:127.0.0.1:{qp},server=on,wait=off",
     ]
-    report = {
+    commands: list[dict[str, str]] = []
+    checks: list[dict[str, str | int]] = []
+    report: dict[str, object] = {
         "guest_execution": False,
-        "commands": [],
-        "checks": [],
+        "commands": commands,
+        "checks": checks,
         "binary_sha256": hashlib.sha256(a.qemu.read_bytes()).hexdigest(),
     }
     with (a.out / "stderr.log").open("wb") as error:
@@ -53,26 +55,29 @@ def main():
                 try:
                     s = socket.create_connection(("127.0.0.1", tp), timeout=1)
                     break
-                except OSError:
+                except OSError as error:
                     if proc.poll() is not None:
-                        raise RuntimeError("emulator exited during startup")
+                        raise RuntimeError("emulator exited during startup") from error
                     time.sleep(0.02)
             else:
                 raise RuntimeError("qtest startup timeout")
             s.settimeout(5)
             stream = s.makefile("rwb", buffering=0)
 
-            def q(text):
+            def q(text: str) -> int | None:
                 stream.write((text + "\n").encode())
                 reply = stream.readline().decode().strip()
-                report["commands"].append({"command": text, "reply": reply})
+                commands.append({"command": text, "reply": reply})
                 if not reply.startswith("OK"):
                     raise RuntimeError(reply)
                 return int(reply.split()[1], 16) if reply.startswith("OK 0x") else None
 
-            def check(name, address, mask, expected):
-                actual = q(f"readl {address:#x}") & mask
-                report["checks"].append(dict(name=name, actual=actual, expected=expected))
+            def check(name: str, address: int, mask: int, expected: int) -> None:
+                read_value = q(f"readl {address:#x}")
+                if read_value is None:
+                    raise RuntimeError("qtest readl returned no value")
+                actual = read_value & mask
+                checks.append({"name": name, "actual": actual, "expected": expected})
                 if actual != expected:
                     raise AssertionError(name)
 
@@ -116,7 +121,7 @@ def main():
                 proc.terminate()
                 proc.wait(timeout=10)
             (a.out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
-    print(json.dumps({"passed": report["passed"], "checks": len(report["checks"])}))
+    print(json.dumps({"passed": report["passed"], "checks": len(checks)}))
 
 
 if __name__ == "__main__":

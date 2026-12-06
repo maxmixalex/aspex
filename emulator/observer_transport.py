@@ -1,22 +1,41 @@
 import gzip
 import json
-from model_protocol import RSP
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+from typing import TextIO
+
+from tools.model_protocol import RSP
+
+
+@contextmanager
+def wire_log(path: Path) -> Iterator[TextIO]:
+    with gzip.open(path, "wt") as stream:
+        yield stream
 
 
 class ObservedRSP(RSP):
-    def __init__(self, port, out):
-        self.log = gzip.open(out / "rsp-wire.jsonl.gz", "wt")
+    def __init__(self, port: int, out: Path) -> None:
+        self._streams = ExitStack()
+        self.log = self._streams.enter_context(wire_log(out / "rsp-wire.jsonl.gz"))
         self.seq = 0
-        super().__init__(port)
+        try:
+            super().__init__(port)
+        except BaseException:
+            self._streams.close()
+            raise
 
-    def record(self, direction, body):
+    def close(self) -> None:
+        self._streams.close()
+
+    def record(self, direction: str, body: str) -> None:
         self.seq += 1
         self.log.write(json.dumps({"seq": self.seq, "direction": direction, "body": body}) + "\n")
         self.log.flush()
 
     sealed = False
 
-    def send(self, body):
+    def send(self, body: str) -> None:
         if self.sealed:
             if body.startswith(("M", "X", "P", "G", "Z0")):
                 raise RuntimeError("Unexpected post-boot guest write: " + body[:40])
@@ -25,12 +44,12 @@ class ObservedRSP(RSP):
         self.record("tx", body)
         return super().send(body)
 
-    def receive(self, timeout=10):
+    def receive(self, timeout: float = 10) -> str:
         body = super().receive(timeout)
         self.record("rx", body)
         return body
 
-    def read(self, address, size):
+    def read(self, address: int, size: int) -> bytes:
         result = bytearray()
         for off in range(0, size, 1024):
             n = min(1024, size - off)
@@ -40,13 +59,13 @@ class ObservedRSP(RSP):
             result.extend(bytes.fromhex(reply))
         return bytes(result)
 
-    def word(self, address):
+    def word(self, address: int) -> int:
         return int.from_bytes(self.read(address, 4), "little")
 
-    def bp(self, address, enabled=True):
+    def bp(self, address: int, enabled: bool = True) -> None:
         reply = self.command(f"{'Z' if enabled else 'z'}1,{address:x},2")
         if reply != "OK":
             raise RuntimeError(("hardware breakpoint", address, enabled, reply))
 
-    def regs(self):
+    def regs(self) -> dict[str, int]:
         return {**{f"r{i}": self.reg(i) for i in range(16)}, "cpsr": self.reg(25)}

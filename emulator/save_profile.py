@@ -7,7 +7,16 @@ pre-power-reset point proves a control-flow boundary, not cold persistence.
 
 import hashlib
 import struct
+from collections.abc import Mapping
 
+from emulator.contracts import (
+    Call,
+    Fingerprint,
+    MemoryReader,
+    PersistenceStatus,
+    SaveAssessment,
+    SaveProfile,
+)
 
 PROFILE = "hp39gii-rev19148-original-save-v2"
 SOURCE_STOCK_SB_SHA256 = "1eed3bed373d8721d7ba79aa9d217a18fe40e475dff5395ccf532e0d15b26cc5"
@@ -85,7 +94,7 @@ SPANS = (
 )
 
 
-def _fingerprint(data, span, origin):
+def _fingerprint(data: bytes, span: tuple[int, int, str, str], origin: str) -> Fingerprint:
     address, size, expected, name = span
     actual = hashlib.sha256(data).hexdigest()
     if len(data) != size or actual != expected:
@@ -96,7 +105,7 @@ def _fingerprint(data, span, origin):
     return {"address": address, "bytes": size, "sha256": actual, "name": name}
 
 
-def _mapped_span(sections, address, size):
+def _mapped_span(sections: Mapping[str, bytes], address: int, size: int) -> bytes:
     """Map a span from sb_gate.inspect's already validated, decoded sections.
 
     HVMI is linked at 0xe8000. The original first CALL initializes memory;
@@ -106,13 +115,20 @@ def _mapped_span(sections, address, size):
     hvmi, host = sections["hvmi"], sections["host"]
     result, covered = bytearray(size), bytearray(size)
 
-    def overlay(start, length, payload=None, fill=None):
+    def overlay(
+        start: int, length: int, payload: bytes | None = None, fill: bytes | None = None
+    ) -> None:
         lo, hi = max(address, start), min(address + size, start + length)
         if lo >= hi:
             return
         for target in range(lo, hi):
             source = target - start
-            result[target - address] = payload[source] if payload is not None else fill[source % 4]
+            if payload is None and fill is None:
+                raise ValueError("overlay requires LOAD bytes or a FILL word")
+            if payload is not None:
+                result[target - address] = payload[source]
+            elif fill is not None:
+                result[target - address] = fill[source % 4]
             covered[target - address] = 1
 
     overlay(0xE8000, len(hvmi), payload=hvmi)
@@ -146,7 +162,7 @@ def _mapped_span(sections, address, size):
     return bytes(result)
 
 
-def verify(rsp, sections):
+def verify(rsp: MemoryReader, sections: Mapping[str, bytes]) -> SaveProfile:
     """Verify candidate bytes before USB transfer, then preflight mapped pages.
 
     Original demand-paged code can return E14 to a debugger read. Record that
@@ -160,7 +176,8 @@ def verify(rsp, sections):
         for span in SPANS
         for a, n in [span[:2]]
     ]
-    spans, deferred = [], []
+    spans: list[Fingerprint] = []
+    deferred: list[Fingerprint] = []
     for span in SPANS:
         address, size, _, _ = span
         try:
@@ -188,7 +205,7 @@ def verify(rsp, sections):
     }
 
 
-def live_entry_guard(rsp, address):
+def live_entry_guard(rsp: MemoryReader, address: int) -> Fingerprint:
     """Verify code at a natural stop, or explicitly defer a prefetch-unmapped page.
 
     A deferred result is not a verified entry. The observer may let the CPU
@@ -216,15 +233,17 @@ def live_entry_guard(rsp, address):
     return {"profile": PROFILE, **_fingerprint(data, span, "natural entry")}
 
 
-def assess(status):
+def assess(status: PersistenceStatus) -> SaveAssessment:
     """Assess recorded save control flow; never assert cold-data durability.
 
     The cache layer ignores individual drive errors, so retain and reject observed
     nonzero drive returns rather than treating a zero outer return as sufficient.
     No unsupported-drive exception has been established for this profile.
     """
-    checks, issues, drive_results = {}, [], []
-    result = {
+    checks: dict[str, bool] = {}
+    issues: list[str] = []
+    drive_results: list[dict[str, int]] = []
+    result: SaveAssessment = {
         "schema": "aspex.stock-save-assessment.v1",
         "profile": PROFILE,
         "completed": False,
@@ -236,7 +255,7 @@ def assess(status):
         "scope": "Observed original save path and flush returns; requires a separate cold-data check.",
     }
 
-    def check(name, value):
+    def check(name: str, value: object) -> None:
         checks[name] = bool(value)
         if not value:
             issues.append(name)
@@ -289,7 +308,7 @@ def assess(status):
         verification = status["entry_verification"]
         check("live_entry_guard_enabled", verification["enabled"] is True)
         check("no_live_entry_guard_failures", not verification["failures"])
-        expected = {
+        expected: dict[int, Fingerprint] = {
             a: {"profile": PROFILE, "address": a, "bytes": n, "sha256": digest, "name": name}
             for a, n, digest, name in SPANS
             if a in FUNCTIONS or a in CHECKPOINTS
@@ -327,19 +346,23 @@ def assess(status):
         for deferred in deferrals:
             address = deferred["address"]
             wanted = expected.get(address, {})
-            expected_deferred = {k: v for k, v in wanted.items() if k != "sha256"}
+            expected_deferred: dict[str, object] = {
+                k: v for k, v in wanted.items() if k != "sha256"
+            }
             expected_deferred.update(
-                expected_sha256=wanted.get("sha256"),
-                deferred=True,
-                reason="unmapped_instruction",
-                read_error="E14",
+                {
+                    "expected_sha256": wanted.get("sha256"),
+                    "deferred": True,
+                    "reason": "unmapped_instruction",
+                    "read_error": "E14",
+                }
             )
             before, after = deferred["before_registers"], deferred["after_registers"]
             valid_deferrals = valid_deferrals and (
                 address in expected
                 and deferred["result"] == expected_deferred
                 and before["r15"] == address
-                and before["cpsr"] & 0x20
+                and bool(before["cpsr"] & 0x20)
                 and after["r15"] in (0xC, 0xFFFF000C)
                 and after["cpsr"] & 0x3F == 0x17
                 and after["r14"] == (address + 4) & 0xFFFFFFFF
@@ -363,7 +386,7 @@ def assess(status):
             full["registers"]["r1"] == 0 and full["registers"]["r14"] == 0x109F13,
         )
 
-        def records(name):
+        def records(name: str) -> list[Call]:
             return [
                 c
                 for c in functions[name]["completed"]

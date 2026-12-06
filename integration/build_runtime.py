@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
 """Build the independently replaceable Runtime, without original firmware."""
 
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import shlex
 import shutil
 import subprocess
 import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.axrt import pack
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from tools.axrt import pack
 
 SOURCES = [
     "integration/module.c",
@@ -33,11 +37,11 @@ SOURCES = [
 ]
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "build/runtime")
     parser.add_argument("--dist", type=Path, default=ROOT / "dist/runtime")
-    parser.add_argument("--version", type=lambda x: int(x, 0), default=0x20003)
+    parser.add_argument("--version", type=lambda x: int(x, 0), default=0x20100)
     parser.add_argument("--toolchain-prefix", default=os.getenv("CROSS_COMPILE", "arm-none-eabi-"))
     args = parser.parse_args()
     out, dist = args.out.resolve(), args.dist.resolve()
@@ -77,15 +81,13 @@ def main():
         "catalog/include",
         "bootstrap/include",
     ]
-    tracked = set(
-        SOURCES
-        + [
-            "integration/module.ld",
-            "integration/build_runtime.py",
-            "tools/axrt.py",
-            "tools/arm_image.py",
-        ]
-    )
+    tracked = {
+        *SOURCES,
+        "integration/module.ld",
+        "integration/build_runtime.py",
+        "tools/axrt.py",
+        "tools/arm_image.py",
+    }
     for directory in includes:
         tracked.update(str(path.relative_to(ROOT)) for path in (ROOT / directory).glob("*.h"))
     source_hashes = {}
@@ -95,16 +97,16 @@ def main():
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(data)
         source_hashes[relative] = hashlib.sha256(data).hexdigest()
-    commands = []
+    commands: list[list[str]] = []
     with (out / "build.log").open("w") as log:
 
-        def run(command):
-            command = list(map(str, command))
-            commands.append(command)
-            log.write("$ " + shlex.join(command) + "\n")
+        def run(command: Sequence[str | Path]) -> str:
+            argv = list(map(str, command))
+            commands.append(argv)
+            log.write("$ " + shlex.join(argv) + "\n")
             log.flush()
             result = subprocess.run(
-                command,
+                argv,
                 cwd=ROOT,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
@@ -148,7 +150,7 @@ def main():
             ]
         )
         (out / "symbols.txt").write_text(run([args.toolchain_prefix + "nm", "-n", elf]))
-        report = pack(elf, dist / "aspex-runtime.axrt", args.version)
+        report: dict[str, object] = dict(pack(elf, dist / "aspex-runtime.axrt", args.version))
         if any(
             hashlib.sha256((ROOT / path).read_bytes()).hexdigest() != expected
             for path, expected in source_hashes.items()

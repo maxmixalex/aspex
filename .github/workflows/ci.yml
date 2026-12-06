@@ -1,37 +1,106 @@
 name: Build and test
+
 on:
   push:
+    branches: ['**']
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+env:
+  POETRY_NO_INTERACTION: '1'
+  POETRY_VIRTUALENVS_IN_PROJECT: 'true'
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+
 jobs:
-  source:
+  python:
+    name: Python ${{ matrix.python-version }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.12', '3.14']
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Install host prerequisites
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install Poetry and locked dependencies
+        run: |
+          python -m pip install poetry==2.5.2
+          poetry env use python
+          poetry check --lock
+          poetry sync
+      - name: Lint, format, strict types and unittest
+        run: poetry run poe python-check
+
+  arm:
+    name: ARM build and Clang contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Install host prerequisites and locked tools
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends build-essential dpkg python3-venv libisl23 libmpc3 libmpfr6 libgmp10 zlib1g libzstd1
-          python3 -m venv .venv
-          .venv/bin/python -m pip install -r requirements-dev.txt
-      - name: Install the checked compiler packages
-        run: .venv/bin/python toolchain/install.py --download
-      - name: Formatting and Python checks
+          sudo apt-get install -y --no-install-recommends \
+            build-essential dpkg libisl23 libmpc3 libmpfr6 libgmp10 zlib1g libzstd1
+          python -m pip install poetry==2.5.2
+          poetry env use python
+          poetry check --lock
+          poetry sync
+      - name: Install checksum-verified ARM GCC and newlib
+        run: poetry run python toolchain/install.py --download
+      - name: C format, independent ARM build, Clang and regression checks
+        run: poetry run poe cpp-check
+      # The combined task uses one normal Make build for the Clang database,
+      # host contracts and Bootstrap gate; Catalog has its own ARM adapter build.
+      # No proprietary firmware or NAND is downloaded or supplied to CI.
+      # These checks establish build and adapter contracts, not original-OS execution.
+
+  windows-manager:
+    name: Windows user package
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Install Poetry and locked bundling dependencies
         run: |
-          export PATH="$PWD/.venv/bin:$PATH"
-          make check-format lint test PYTHON=.venv/bin/python
-      - name: Build independent bootstrap, Runtime and applications
+          python -m pip install poetry==2.5.2
+          poetry env use python
+          poetry check --lock
+          poetry sync --with bundle
+      - name: Check portable Manager and Windows HID layouts
         run: |
-          export PATH="$PWD/.venv/bin:$PWD/toolchain/sysroot/usr/bin:$PATH"
-          make build PYTHON=.venv/bin/python
-      - name: Check native Catalog copy synchronization
-        run: |
-          export PATH="$PWD/.venv/bin:$PWD/toolchain/sysroot/usr/bin:$PATH"
-          make test-catalog PYTHON=.venv/bin/python
-      # Original HP firmware and NAND state are deliberately absent from CI.
-      # This job establishes compilation and host contracts, not ARM OS execution.
+          poetry run mypy --platform win32 aspex_manager tools/bundle_manager.py
+          poetry run python -m unittest discover -s tests -p test_manager.py -v
+          poetry run python -m unittest discover -s tests -p test_windows_hid.py -v
+      - name: Build and smoke-test the standalone Windows Manager
+        run: poetry run python tools/bundle_manager.py --out dist/windows-manager
+      - name: Retain the final user package briefly
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: aspex-manager-windows-x86_64
+          path: |
+            dist/windows-manager/aspex-manager-*-windows-x86_64.zip
+            dist/windows-manager/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1

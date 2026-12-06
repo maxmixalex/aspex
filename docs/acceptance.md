@@ -1,4 +1,9 @@
-# Acceptance and evidence
+# Aspex 2.0.3 acceptance (historical)
+
+This page preserves the 2.0.3 build identities and observations. Current
+behavior, physical USB results and release verification are recorded in
+[Aspex 2.1.0 acceptance](acceptance/2.1.0.md). The versions, package hashes and
+model results below describe the historical environment.
 
 Aspex's execution target is the **original Rev 19148 ARM operating system in
 the maintained EmuGII model**. Host loader checks and peripheral tests are
@@ -6,7 +11,7 @@ separate from original-OS execution. Physical calculator acceptance and a
 Rev 17818 port are not claimed. Raw traces, HP inputs, build receipts and stopped
 NAND states are retained in the separate reproduction evidence, not in Git.
 
-## Current release identities
+## Recorded 2.0.3 release identities
 
 | Product | Bytes | SHA-256 |
 |---|---:|---|
@@ -16,7 +21,7 @@ NAND states are retained in the separate reproduction evidence, not in Git.
 | Standard C 1.0.0 AXF | 46,636 | `b5b4f38bb2d23f3e0087b0b78b3e49f930e53eb89343c9925aaf75ea0c237805` |
 | RTC v2 model ELF | 34,848,608 | `65555b7ae6918da8a6da3472cbccbfdb52e858716ffed903b24027689dc7c248` |
 
-The current local integration SB has SHA-256
+The recorded local integration SB has SHA-256
 `ee1c6c807985523f50ecbc0392a1443268226f1465b7372782670e10e7d401f9`.
 It contains the bootstrap and original-system integration repairs, with no
 external Runtime or application linked into firmware. The proprietary SB is
@@ -80,7 +85,7 @@ The adapter preserves exposed errors. A failure after publication is not an
 automatic rollback. NSSM does not propagate every inner merge error; a zero
 status is not a universal media-failure or power-loss guarantee.
 
-## Current original-OS acceptance
+## Recorded original-OS acceptance
 
 ### Reinstall through the original USB receiver and Program Catalog
 

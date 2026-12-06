@@ -8,25 +8,27 @@ guest call target or mutate executable bytes.
 
 import hashlib
 import json
-from pathlib import Path
 import time
-from input_keys import LETTERS
+from pathlib import Path
+
+from emulator.contracts import Call, MemoryHex, ObserverRSP, Snapshot
+from emulator.input_keys import LETTERS
 
 
-def sha(path):
+def sha(path: str | Path) -> str:
     with Path(path).open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def save(path, value):
+def save(path: Path, value: object) -> None:
     path.write_text(json.dumps(value, indent=2) + "\n")
 
 
-def signed(v):
+def signed(v: int) -> int:
     return v if v < 0x80000000 else v - 0x100000000
 
 
-def text_actions(value):
+def text_actions(value: str) -> list[str]:
     out = []
     simple = {
         "(": "key:bracket_left",
@@ -62,7 +64,15 @@ def text_actions(value):
 
 
 class Observer:
-    def bp(self, a, on=True):
+    r: ObserverRSP
+    out: Path
+    active: set[int]
+    calls: list[Call]
+    pending: list[Call]
+    events: list[object]
+    last_save: float
+
+    def bp(self, a: int, on: bool = True) -> None:
         a &= ~1
         if on and a not in self.active:
             self.r.bp(a)
@@ -71,24 +81,24 @@ class Observer:
             self.r.bp(a, False)
             self.active.remove(a)
 
-    def read(self, a, n):
+    def read(self, a: int, n: int) -> MemoryHex:
         try:
             return self.r.read(a, n).hex()
         except RuntimeError as exc:
             return {"unmapped": str(exc)}
 
-    def snap(self):
+    def snap(self) -> Snapshot:
         r = self.r
         g = r.regs()
-        return dict(
-            registers=g,
-            thread=r.word(0x1BB90),
-            allocation_count=r.word(0x1939C),
-            wire_seq=r.seq,
-            code_hex=self.read(g["r15"], 8),
-        )
+        return {
+            "registers": g,
+            "thread": r.word(0x1BB90),
+            "allocation_count": r.word(0x1939C),
+            "wire_seq": r.seq,
+            "code_hex": self.read(g["r15"], 8),
+        }
 
-    def utf16(self, a):
+    def utf16(self, a: int) -> str:
         out = bytearray()
         for i in range(64):
             try:
@@ -100,7 +110,7 @@ class Observer:
             out.extend(b)
         return out.decode("utf-16le", errors="replace")
 
-    def save(self, force=False):
+    def save(self, force: bool = False) -> None:
         # Retain every observation in memory and the complete RSP wire stream.
         # Rewriting a growing multi-MiB JSON at every CPU stop made ordinary
         # installer Programs hit host-only observation time limits. Flush at
@@ -110,11 +120,11 @@ class Observer:
             return
         path = self.out / "observations.json"
         temporary = self.out / "observations.tmp"
-        save(temporary, dict(calls=self.calls, pending=self.pending, events=self.events))
+        save(temporary, {"calls": self.calls, "pending": self.pending, "events": self.events})
         temporary.replace(path)
         self.last_save = now
 
-    def until(self, seconds, already=False):
+    def until(self, seconds: float, already: bool = False) -> None:
         end = time.monotonic() + seconds
         if already:
             self.r.wait_running(max(0.001, min(seconds, 0.08)))
@@ -126,7 +136,7 @@ class Observer:
             self.process()
         self.save(force=True)
 
-    def until_virtual(self, microseconds, already=False):
+    def until_virtual(self, microseconds: int, already: bool = False) -> dict[str, int]:
         # DIGCTL_MICROSECONDS is a read-only low32 virtual-clock counter in the
         # pinned model. Wall time is only a timeout, never an input-delay proof.
         if already:
@@ -144,7 +154,12 @@ class Observer:
                 raise RuntimeError("normal input virtual-clock wait exceeded host bound")
             self.r.run(min(0.005, max(0.001, (microseconds - elapsed) / 1000000)))
         self.save(force=True)
-        return dict(start_us=start, end_us=now, elapsed_us=elapsed, requested_us=microseconds)
+        return {
+            "start_us": start,
+            "end_us": now,
+            "elapsed_us": elapsed,
+            "requested_us": microseconds,
+        }
 
-    def process(self):
+    def process(self) -> None:
         raise NotImplementedError("A concrete observer must process real CPU stops")

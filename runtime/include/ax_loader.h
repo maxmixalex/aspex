@@ -3,11 +3,11 @@
 #include <stdint.h>
 #include "aspex.h"
 
-#define AXL_ABI 0x00010004u
+#define AXL_ABI 0x00010005u
 #define AXL_PLATFORM 0x36435841u /* AXC6; actual Rev19148 Core adapter */
-#define AXL_CORE_VERSION 0x00010004u
+#define AXL_CORE_VERSION 0x00010005u
 #define AXL_HEADER_BYTES 128u
-#define AXL_CAPS 8191u
+#define AXL_CAPS 16383u
 #define AXL_STAGE_FILE 1u /* Legacy staging bank, retained for existing installs. */
 #define AXL_STAGE_BANK1 0xFFFFFFF1u
 #define AXL_STAGE_JOURNAL0 0xFFFFFFF2u
@@ -22,6 +22,7 @@
 #define AXL_METADATA_NAME 1u
 #define AXL_METADATA_DESCRIPTION 2u
 #define AXL_METADATA_ICON 3u
+#define AXL_METADATA_CATALOG_PRIVATE 0xA501u
 #define AXL_ICON_MONO1 1u
 #define AXL_RECORD_ACTIVE 1u
 #define AXL_RECORD_REMOVED 2u

@@ -38,7 +38,7 @@ int ax_catalog_class_activate(struct ax_stock_app* app) {
   struct ax_catalog_body* body = ax_catalog_load_body(app);
   /* Same original view transition used by stock app activation, with its
    * normal widget ownership. Do this even when the module is unavailable. */
-  void* manager = *(void* volatile*)0x91A4u;
+  void* manager = ax_catalog_stock_manager();
   if (manager)
     ((int (*)(void*, const void*))0x10B5AFu)(manager, 0);
   if (!body || !body->app_id)

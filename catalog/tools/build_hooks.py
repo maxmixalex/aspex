@@ -1,6 +1,7 @@
 """Exact Rev 19148 application-class table extension, consumed by the builder."""
 
 from __future__ import annotations
+
 import struct
 
 STOCK_HVMI_SHA256 = "7ffc5ddfa8990b8e282c660f5dd42f14eb00a956493e29a99a7d8493e0d0d602"
@@ -45,11 +46,11 @@ ENTRY_HOOK_PROFILE = (
 )
 
 
-def catalog_build_hooks(symbols: dict[str, int]) -> list[dict]:
+def catalog_build_hooks(symbols: dict[str, int]) -> list[dict[str, object]]:
     address = int(symbols[TABLE_SYMBOL])
     if address & 3:
         raise ValueError("permanent application-template table is not word aligned")
-    patches = [
+    patches: list[dict[str, object]] = [
         dict(
             virtual_address=address_,
             before_hex=before,
@@ -61,30 +62,30 @@ def catalog_build_hooks(symbols: dict[str, int]) -> list[dict]:
     ]
     for address_, before, symbol, role in UI_CALLBACK_HOOK_PROFILE:
         patches.append(
-            dict(
-                virtual_address=address_,
-                before_hex=before,
-                after_hex=struct.pack("<I", int(symbols[symbol]) | 1).hex(),
-                role=role,
-                replacement_symbol=symbol,
-                replacement_thumb=True,
-            )
+            {
+                "virtual_address": address_,
+                "before_hex": before,
+                "after_hex": struct.pack("<I", int(symbols[symbol]) | 1).hex(),
+                "role": role,
+                "replacement_symbol": symbol,
+                "replacement_thumb": True,
+            }
         )
     for address_, before, symbol, resume, role in ENTRY_HOOK_PROFILE:
         if address_ & 3 != 2 or len(bytes.fromhex(before)) != 10:
             raise ValueError("unexpected Thumb entry veneer layout")
         patches.append(
-            dict(
-                virtual_address=address_,
-                before_hex=before,
-                after_hex=(
+            {
+                "virtual_address": address_,
+                "before_hex": before,
+                "after_hex": (
                     b"\x01\x4b\x18\x47\xc0\x46" + struct.pack("<I", int(symbols[symbol]) | 1)
                 ).hex(),
-                role=role,
-                replacement_symbol=symbol,
-                replacement_thumb=True,
-                stock_continuation=resume,
-            )
+                "role": role,
+                "replacement_symbol": symbol,
+                "replacement_thumb": True,
+                "stock_continuation": resume,
+            }
         )
     return patches
 

@@ -63,6 +63,10 @@ struct c_allocation {
   void* raw;
   size_t size, alignment;
 };
+static unsigned char* aligned_payload(void* raw, size_t alignment) {
+  unsigned char* first = (unsigned char*)raw + sizeof(struct c_allocation);
+  return first + ((0u - (uintptr_t)first) & (alignment - 1));
+}
 static void* allocation_aligned(size_t alignment, size_t n) {
   const size_t fundamental = _Alignof(max_align_t);
   if (!alignment || (alignment & (alignment - 1)) || alignment > UINT32_MAX) {
@@ -83,13 +87,12 @@ static void* allocation_aligned(size_t alignment, size_t n) {
     errno = ENOMEM;
     return NULL;
   }
-  uintptr_t address =
-      ((uintptr_t)raw + sizeof(struct c_allocation) + alignment - 1) & ~(uintptr_t)(alignment - 1);
-  struct c_allocation* header = (struct c_allocation*)address - 1;
+  unsigned char* payload = aligned_payload(raw, alignment);
+  struct c_allocation* header = (struct c_allocation*)payload - 1;
   header->raw = raw;
   header->size = n;
   header->alignment = alignment;
-  return (void*)address;
+  return payload;
 }
 void* malloc(size_t n) {
   return allocation_aligned(_Alignof(max_align_t), n);
@@ -105,7 +108,9 @@ void* calloc(size_t n, size_t size) {
     errno = ENOMEM;
     return NULL;
   }
-  return malloc(n * size); /* ABI allocations, including user bytes, are zeroed. */
+  /* ABI allocations, including user bytes, are zeroed. The common allocator
+   * also implements this port's deliberate non-null calloc(0, size) behavior. */
+  return allocation_aligned(_Alignof(max_align_t), n * size);
 }
 void* realloc(void* p, size_t n) {
   if (!p)
@@ -126,16 +131,20 @@ void* realloc(void* p, size_t n) {
     errno = ENOMEM;
     return NULL;
   }
-  uintptr_t address = ((uintptr_t)raw + sizeof(*old) + alignment - 1) & ~(uintptr_t)(alignment - 1);
+  unsigned char* payload = aligned_payload(raw, alignment);
   size_t copied = bytes < n ? bytes : n;
-  memmove((void*)address, (unsigned char*)raw + old_offset, copied);
+  /* Both ranges fit n + overhead; they may overlap after alignment changes.
+   * newlib does not provide the optional C11 Annex K memmove_s/memset_s. */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+  memmove(payload, (unsigned char*)raw + old_offset, copied);
   if (n > copied)
-    memset((unsigned char*)address + copied, 0, n - copied);
-  struct c_allocation* header = (struct c_allocation*)address - 1;
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+    memset(payload + copied, 0, n - copied);
+  struct c_allocation* header = (struct c_allocation*)payload - 1;
   header->raw = raw;
   header->size = n;
   header->alignment = alignment;
-  return (void*)address;
+  return payload;
 }
 void* aligned_alloc(size_t alignment, size_t n) {
   if (!alignment || n % alignment) {
@@ -305,7 +314,7 @@ int _fstat(int fd, struct stat* st) {
     errno = EBADF;
     return -1;
   }
-  memset(st, 0, sizeof(*st));
+  *st = (struct stat){0};
   st->st_mode = fd < 3 ? S_IFCHR : S_IFREG;
   return 0;
 }
@@ -327,6 +336,8 @@ int _kill(int pid, int sig) {
 void* _sbrk(ptrdiff_t increment) {
   (void)increment;
   errno = ENOMEM;
+  /* newlib's syscall contract requires this sentinel on allocation failure. */
+  // NOLINTNEXTLINE(performance-no-int-to-ptr)
   return (void*)-1;
 }
 int _gettimeofday(struct timeval* tv, void* tz) {
@@ -366,7 +377,7 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
   (void)call;
   const ax_u32 caps = AX_CAP_MEMORY | AX_CAP_APP_FILES | AX_CAP_NAMED_FILES | AX_CAP_REALLOC;
   if (!api || !out || api->magic != AX_API_MAGIC || api->major != 1 || api->minor < 4 ||
-      api->size < sizeof(*api) || !api->context || (api->capabilities & caps) != caps ||
+      api->size < AX_API_V1_4_BYTES || !api->context || (api->capabilities & caps) != caps ||
       !api->mem_alloc || !api->mem_realloc || !api->mem_free || !api->file_open_named ||
       !api->file_read || !api->file_write || !api->file_close)
     return AX_E_ABI;

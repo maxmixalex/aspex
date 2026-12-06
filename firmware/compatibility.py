@@ -7,19 +7,93 @@ prove acceptance by a physical calculator's ROM and OTP configuration.
 """
 
 from __future__ import annotations
+
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import struct
-from sb_gate import inspect
+import sys
+from pathlib import Path
+from typing import TypedDict, cast
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from firmware.sb_gate import GateReport, inspect
+from tools.json_data import int_value, list_value, load_object, object_value, str_value
 
 PROFILE = Path(__file__).resolve().parent / "profiles/rev19148.json"
 
 
-def check(data: bytes):
-    profile = json.loads(PROFILE.read_text())
-    gate = {}
+class Fingerprint(TypedDict):
+    role: str
+    section: str
+    virtual_address: int
+    bytes: int
+    sha256: str
+
+
+class IntegrationPatch(TypedDict):
+    role: str
+    section: str
+    virtual_address: int
+    before_hex: str
+    after_hex: str
+
+
+class Profile(TypedDict):
+    name: str
+    revision: int
+    hvmi_virtual_base: int
+    original_sb_sha256: str
+    fingerprints: list[Fingerprint]
+    integration_patches: list[IntegrationPatch]
+
+
+class IntegrationVariant(TypedDict):
+    role: str
+    virtual_address: int
+    bytes: int
+    variant: str
+
+
+class FirmwareIdentity(TypedDict):
+    profile: str
+    revision: int
+    profile_sha256: str
+    image_sha256: str
+    image_bytes: int
+    exact_original_image: bool
+    verified_immutable_fingerprints: list[str]
+    verified_integration_variants: list[IntegrationVariant]
+    sb_integrity_checks_valid: bool
+    physical_device_acceptance_proven: bool
+    security_scope: str
+
+
+def load_profile() -> Profile:
+    """Validate fields consumed by the adapter while retaining descriptive fields."""
+    profile = load_object(PROFILE)
+    for key in ("name", "original_sb_sha256"):
+        str_value(profile[key], key)
+    for key in ("revision", "hvmi_virtual_base"):
+        int_value(profile[key], key)
+    for value in list_value(profile["fingerprints"], "fingerprints"):
+        item = object_value(value, "fingerprint")
+        for key in ("role", "section", "sha256"):
+            str_value(item[key], key)
+        for key in ("virtual_address", "bytes"):
+            int_value(item[key], key)
+    profile.setdefault("integration_patches", [])
+    for value in list_value(profile["integration_patches"], "integration_patches"):
+        item = object_value(value, "integration patch")
+        for key in ("role", "section", "before_hex", "after_hex"):
+            str_value(item[key], key)
+        int_value(item["virtual_address"], "virtual_address")
+    return cast(Profile, profile)
+
+
+def check(data: bytes) -> FirmwareIdentity:
+    profile = load_profile()
+    gate: GateReport = {}
     sections = inspect(data, gate)
     if set(sections) != {"host", "hvmi", "rsrc"}:
         raise ValueError("Not a supported ARM system image")
@@ -32,34 +106,34 @@ def check(data: bytes):
         raise ValueError(
             f"Rev19148 profile mismatch: its revision location contains {revision:#x}; this does not identify the revision of an unknown image"
         )
-    verified = []
+    verified: list[str] = []
     for item in profile["fingerprints"]:
         offset = item["virtual_address"] - base
         chunk = sections[item["section"]][offset : offset + item["bytes"]]
         if len(chunk) != item["bytes"] or hashlib.sha256(chunk).hexdigest() != item["sha256"]:
             raise ValueError("Unsupported original service layout: " + item["role"])
         verified.append(item["role"])
-    integration_variants = []
-    for item in profile.get("integration_patches", []):
-        before = bytes.fromhex(item["before_hex"])
-        after = bytes.fromhex(item["after_hex"])
+    integration_variants: list[IntegrationVariant] = []
+    for patch in profile["integration_patches"]:
+        before = bytes.fromhex(patch["before_hex"])
+        after = bytes.fromhex(patch["after_hex"])
         if not before or len(before) != len(after):
-            raise ValueError("Invalid integration patch profile: " + item["role"])
-        offset = item["virtual_address"] - base
-        chunk = sections[item["section"]][offset : offset + len(before)]
+            raise ValueError("Invalid integration patch profile: " + patch["role"])
+        offset = patch["virtual_address"] - base
+        chunk = sections[patch["section"]][offset : offset + len(before)]
         if chunk == before:
             variant = "original"
         elif chunk == after:
             variant = "aspex"
         else:
-            raise ValueError("Unsupported integration instruction: " + item["role"])
+            raise ValueError("Unsupported integration instruction: " + patch["role"])
         integration_variants.append(
-            dict(
-                role=item["role"],
-                virtual_address=item["virtual_address"],
-                bytes=len(before),
-                variant=variant,
-            )
+            {
+                "role": patch["role"],
+                "virtual_address": patch["virtual_address"],
+                "bytes": len(before),
+                "variant": variant,
+            }
         )
     digest = hashlib.sha256(data).hexdigest()
     return {
@@ -77,7 +151,7 @@ def check(data: bytes):
     }
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", type=Path, required=True)
     args = parser.parse_args()

@@ -9,29 +9,31 @@ See licenses/ISx-MIT.txt. This intentionally supports only observed
 ISSetupStream version 2, encoding flag 6, compressed entries.
 """
 
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import struct
 import zlib
+from pathlib import Path
 
 MAX_SIZE = 256 * 1024 * 1024
 
 
-def sha(data):
+def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def extract(source, destination):
+def extract(source: Path, destination: Path) -> dict[str, object]:
     if source.stat().st_size > MAX_SIZE:
         raise ValueError("Installer exceeds input limit")
     with source.open("rb") as stream:
         data = stream.read(MAX_SIZE + 1)
-    if len(data) > MAX_SIZE or data[:2] != b"MZ":
+    if not 0x40 <= len(data) <= MAX_SIZE or data[:2] != b"MZ":
         raise ValueError("Not a bounded PE sample")
     pe = struct.unpack_from("<I", data, 0x3C)[0]
-    if data[pe : pe + 4] != b"PE\0\0":
+    if pe + 24 > len(data) or data[pe : pe + 4] != b"PE\0\0":
         raise ValueError("Invalid PE signature")
     nsect = struct.unpack_from("<H", data, pe + 6)[0]
     opts = struct.unpack_from("<H", data, pe + 20)[0]
@@ -44,7 +46,7 @@ def extract(source, destination):
         if off + size > len(data):
             raise ValueError("PE section outside file")
         end = max(end, off + size)
-    if data[end : end + 14] != b"ISSetupStream\0":
+    if end + 46 > len(data) or data[end : end + 14] != b"ISSetupStream\0":
         raise ValueError("Unsupported overlay")
     count, version = struct.unpack_from("<HI", data, end + 14)
     if version != 2 or count > 1024:

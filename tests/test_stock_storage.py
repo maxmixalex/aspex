@@ -1,16 +1,18 @@
 """Exercise the target C barrier against distinct original-service results."""
 
+from __future__ import annotations
+
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class StockStorageTest(unittest.TestCase):
-    def test_order_and_original_error_codes(self):
+    def test_order_and_original_error_codes(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aspex-storage-test-") as temporary:
             directory = Path(temporary)
             (directory / "stock19148_profile.h").write_text(

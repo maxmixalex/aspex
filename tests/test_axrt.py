@@ -1,7 +1,9 @@
 """Reject damaged Runtime packages before they become installer Programs."""
 
-import struct
+from __future__ import annotations
+
 import re
+import struct
 import unittest
 import zlib
 
@@ -9,12 +11,18 @@ from apps.tools.make_installer import make_chunk_source, make_stream_sources
 from tools.axrt import HEADER, MAGIC, parse
 
 
-def package(*, image=None, bss=0, sites=()):
+def package(
+    *,
+    image: bytes | None = None,
+    bss: int = 0,
+    sites: tuple[int, ...] = (),
+    module_version: int = 0x20100,
+) -> bytearray:
     image = bytes.fromhex("1eff2fe1") if image is None else image
     n = 64 + len(image) + 4 * len(sites)
     data = bytearray(
         HEADER.pack(
-            MAGIC, 1, 64, 19148, 0x20000, len(image), bss, 0, len(sites), n, 0, 0, 0, 0, 0, 0
+            MAGIC, 1, 64, 19148, module_version, len(image), bss, 0, len(sites), n, 0, 0, 0, 0, 0, 0
         )
         + image
         + struct.pack(f"<{len(sites)}I", *sites)
@@ -24,7 +32,12 @@ def package(*, image=None, bss=0, sites=()):
 
 
 class RuntimeContainer(unittest.TestCase):
-    def test_crc_covers_header_image_and_relocations(self):
+    def test_format_parser_can_inspect_pre_workspace_runtime(self) -> None:
+        # The execution floor belongs to Bootstrap. Inspection and migration
+        # tools must still identify an otherwise valid earlier AXRT container.
+        self.assertEqual(parse(package(module_version=0x20003))["module_version"], 0x20003)
+
+    def test_crc_covers_header_image_and_relocations(self) -> None:
         original = package(image=bytes.fromhex("1eff2fe100000000"), sites=(4,))
         self.assertEqual(parse(original)["reloc_count"], 1)
         for index in (16, 64, 72):
@@ -34,13 +47,13 @@ class RuntimeContainer(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     parse(changed)
 
-    def test_reject_truncation_and_extra_bytes(self):
+    def test_reject_truncation_and_extra_bytes(self) -> None:
         original = package()
         for changed in (original[:63], original[:-1], original + bytes(1)):
             with self.assertRaises(ValueError):
                 parse(changed)
 
-    def test_reject_external_or_aliased_relocation(self):
+    def test_reject_external_or_aliased_relocation(self) -> None:
         cases = (
             package(image=bytes.fromhex("1eff2fe1ff000000"), sites=(4,)),
             package(image=bytes.fromhex("1eff2fe100000000"), sites=(4, 4)),
@@ -50,7 +63,7 @@ class RuntimeContainer(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse(changed)
 
-    def test_runtime_program_uses_bootstrap_management(self):
+    def test_runtime_program_uses_bootstrap_management(self) -> None:
         blob = package(image=bytes.fromhex("1eff2fe1") * 200)
         source = make_chunk_source(blob, "AXRTNEW", runtime=True)
         self.assertIn("ASPEXRT(1,0,0)", source)
@@ -58,7 +71,7 @@ class RuntimeContainer(unittest.TestCase):
         self.assertIn("RETURN(ASPEXRT(3,0,0))", source)
         self.assertNotIn("ASPEXPUT", source)
 
-    def test_stream_uses_one_carrier_and_publishes_only_at_the_end(self):
+    def test_stream_uses_one_carrier_and_publishes_only_at_the_end(self) -> None:
         blob = package(image=bytes(range(256)) * 19)
         parts = make_stream_sources(blob, "AXCHUNK", runtime=True)
         self.assertGreater(len(parts), 1)
@@ -74,7 +87,7 @@ class RuntimeContainer(unittest.TestCase):
                 self.assertNotIn("ASPEXRT(3,", row["text"])
         self.assertEqual(decoded, blob)
         self.assertEqual(parts[0]["expected_calls"][0]["operation"], 1)
-        self.assertEqual(parts[-1]["expected_result"], 0x20000)
+        self.assertEqual(parts[-1]["expected_result"], 0x20100)
         self.assertEqual(parts[-1]["expected_calls"][-1]["operation"], 3)
 
 

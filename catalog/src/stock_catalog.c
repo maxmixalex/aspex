@@ -1,4 +1,5 @@
 #include "ax_catalog.h"
+#include "stock_storage.h"
 
 /* All file operations are performed by the original OS. typed_open appends
  * .hpapp and performs the same data-directory setup as original Save As. */
@@ -25,7 +26,7 @@ static void release(void* p) {
     ((void (*)(void*))0xEF3FBu)(p);
 }
 static uint8_t* manager(void) {
-  return *(uint8_t* volatile*)0x91A4u;
+  return ax_catalog_stock_manager();
 }
 static uint32_t app_count(void) {
   uint8_t* m = manager();
@@ -47,6 +48,100 @@ static int bytes_equal(const void* a, const void* b, uint32_t n) {
     if (*x++ != *y++)
       return 0;
   return 1;
+}
+#define WORKSPACE_MAGIC 0x31465357u /* WSF1 */
+struct metadata_record {
+  uint32_t start, total, type, bytes;
+  const uint8_t* payload;
+};
+static uint32_t read_u32(const uint8_t* p) {
+  return p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+static void write_u32(uint8_t* p, uint32_t value) {
+  for (uint32_t i = 0; i < 4; ++i)
+    p[i] = (uint8_t)(value >> (8 * i));
+}
+static int next_metadata(const uint8_t* data, uint32_t bytes, uint32_t* cursor,
+                         struct metadata_record* record) {
+  uint32_t at = *cursor;
+  if (at == bytes)
+    return 0;
+  if (at > bytes || bytes - at < 8)
+    return -1;
+  uint32_t length = read_u32(data + at + 4);
+  if (data[at + 2] || data[at + 3] || length > bytes - at - 8 || length > UINT32_MAX - 3)
+    return -1;
+  uint32_t padded = (length + 3u) & ~3u;
+  if (padded > bytes - at - 8)
+    return -1;
+  for (uint32_t i = length; i < padded; ++i)
+    if (data[at + 8 + i])
+      return -1;
+  *record = (struct metadata_record){at, 8 + padded, data[at] | ((uint32_t)data[at + 1] << 8),
+                                     length, data + at + 8};
+  *cursor = at + record->total;
+  return 1;
+}
+/* Catalog-private records never come from an AXF package. A record contains
+ * WSF1, UTF-8 name byte count, data byte count, name bytes and data bytes.
+ * Its ordinary TLV padding is zero. No name hash or mutable-name identity is
+ * used: the original App owns and serializes the complete record. */
+static int workspace_metadata(const uint8_t* data, uint32_t bytes, const char* name,
+                              uint32_t name_bytes, struct metadata_record* match,
+                              uint32_t* private_bytes) {
+  uint32_t cursor = 0;
+  struct metadata_record record;
+  int step, found = 0;
+  *private_bytes = 0;
+  if (match)
+    *match = (struct metadata_record){0};
+  while ((step = next_metadata(data, bytes, &cursor, &record)) > 0) {
+    if (record.type != AX_CATALOG_WORKSPACE_TLV)
+      continue;
+    if (record.bytes < 12 || read_u32(record.payload) != WORKSPACE_MAGIC)
+      return AX_CATALOG_STATE;
+    uint32_t leaf_bytes = read_u32(record.payload + 4);
+    if (!leaf_bytes || leaf_bytes > record.bytes - 12 ||
+        read_u32(record.payload + 8) != record.bytes - 12 - leaf_bytes)
+      return AX_CATALOG_STATE;
+    for (uint32_t i = 0; i < leaf_bytes; ++i)
+      if (!record.payload[12 + i])
+        return AX_CATALOG_STATE;
+    *private_bytes += record.total;
+    if (name && match && leaf_bytes == name_bytes &&
+        bytes_equal(record.payload + 12, name, name_bytes)) {
+      if (found++)
+        return AX_CATALOG_STATE;
+      *match = record;
+    }
+  }
+  return step < 0 ? AX_CATALOG_STATE : AX_CATALOG_OK;
+}
+static struct ax_catalog_body* loaded_body(struct ax_stock_app* app) {
+  if (!app->meta.body) {
+    /* The stock lazy loader rereads settings; preserve pending user edits. */
+    uint32_t angle = app->meta.angle, format = app->meta.format;
+    uint32_t digits = app->meta.digits, complex_mode = app->meta.complex_mode;
+    ((void (*)(struct ax_stock_app*))0x10C49Du)(app);
+    app->meta.angle = angle;
+    app->meta.format = format;
+    app->meta.digits = digits;
+    app->meta.complex_mode = complex_mode;
+  }
+  return app->meta.body && ax_catalog_body_valid(app->meta.body, app->meta.body->bytes)
+             ? app->meta.body
+             : 0;
+}
+static struct ax_catalog_body* workspace_body(struct ax_stock_app* selected) {
+  struct ax_stock_app** apps = app_array();
+  for (uint32_t i = 0, n = app_count(); apps && i < n; ++i)
+    if (apps[i] == selected)
+      return selected->meta.type == AX_CATALOG_TYPE ? loaded_body(selected) : 0;
+  return 0;
+}
+uint32_t ax_catalog_workspace_id(struct ax_stock_app* selected) {
+  struct ax_catalog_body* body = workspace_body(selected);
+  return body ? body->app_id : 0;
 }
 static struct ax_stock_app* lookup_name(const uint16_t* name) {
   return ((struct ax_stock_app * (*)(void*, const uint16_t*))0x10B64Fu)(manager(), name);
@@ -195,11 +290,13 @@ static int verify_body(const uint16_t* name, const struct ax_catalog_body* body,
                             meta ? meta->complex_mode : 0,
                             body->bytes};
   uint8_t buf[64];
+  uint32_t read_head[7];
   int32_t h = -1;
   if (!typed_open(name, &h, 0))
     return 0;
-  int ok = file_read(h, buf, sizeof(head)) == (int32_t)sizeof(head) &&
-           bytes_equal(buf, head, sizeof(head));
+  int ok = file_read(h, read_head, sizeof(read_head)) == (int32_t)sizeof(read_head);
+  for (uint32_t i = 0; ok && i < sizeof(head) / sizeof(head[0]); ++i)
+    ok = read_head[i] == head[i];
   const uint8_t* source = (const uint8_t*)body;
   for (uint32_t offset = 0; ok && offset < body->bytes;) {
     uint32_t part = body->bytes - offset;
@@ -213,6 +310,94 @@ static int verify_body(const uint16_t* name, const struct ax_catalog_body* body,
   if (file_close(h))
     ok = 0;
   return ok;
+}
+static uint32_t workspace_name_bytes(const char* name) {
+  uint32_t bytes = 0;
+  if (!name)
+    return 0;
+  while (name[bytes]) {
+    if (bytes == 0x7FFFFFE0u)
+      return 0;
+    ++bytes;
+  }
+  return bytes;
+}
+int32_t ax_catalog_workspace_read(struct ax_stock_app* app, const char* name, const void** data,
+                                  uint32_t* bytes) {
+  uint32_t name_bytes = workspace_name_bytes(name), private_bytes;
+  if (!data || !bytes || !name_bytes)
+    return AX_CATALOG_ARGUMENT;
+  *data = 0;
+  *bytes = 0;
+  struct ax_catalog_body* body = workspace_body(app);
+  if (!body)
+    return AX_CATALOG_STATE;
+  struct metadata_record match;
+  int32_t status = workspace_metadata((const uint8_t*)(body + 1), body->metadata_bytes, name,
+                                      name_bytes, &match, &private_bytes);
+  if (status)
+    return status;
+  if (!match.total)
+    return AX_CATALOG_IO;
+  *bytes = read_u32(match.payload + 8);
+  *data = match.payload + 12 + name_bytes;
+  return AX_CATALOG_OK;
+}
+int32_t ax_catalog_workspace_replace(struct ax_stock_app* app, const char* name, const void* data,
+                                     uint32_t bytes) {
+  uint32_t name_bytes = workspace_name_bytes(name), private_bytes;
+  if (!name_bytes || (!data && bytes) || bytes > 0x7FFFFFFFu - 23u - name_bytes)
+    return AX_CATALOG_ARGUMENT;
+  struct ax_catalog_body* old = workspace_body(app);
+  if (!old)
+    return AX_CATALOG_STATE;
+  struct metadata_record match;
+  int32_t status = workspace_metadata((const uint8_t*)(old + 1), old->metadata_bytes, name,
+                                      name_bytes, &match, &private_bytes);
+  if (status)
+    return status;
+  uint32_t payload_bytes = 12 + name_bytes + bytes;
+  uint32_t record_bytes = 8 + ((payload_bytes + 3u) & ~3u);
+  uint32_t kept = old->bytes - match.total;
+  if (kept > 0x7FFFFFFFu - record_bytes)
+    return AX_CATALOG_MEMORY;
+  uint32_t total = kept + record_bytes;
+  struct ax_catalog_body* body = allocate(total);
+  if (!body)
+    return AX_CATALOG_MEMORY;
+  *body = *old;
+  body->bytes = total;
+  body->metadata_bytes = total - sizeof(*body);
+  const uint8_t* source = (const uint8_t*)(old + 1);
+  uint8_t* target = (uint8_t*)(body + 1);
+  uint32_t prefix = match.total ? match.start : old->metadata_bytes;
+  bytes_copy(target, source, prefix);
+  uint32_t after = prefix + match.total;
+  bytes_copy(target + prefix, source + after, old->metadata_bytes - after);
+  target += old->metadata_bytes - match.total;
+  write_u32(target, AX_CATALOG_WORKSPACE_TLV);
+  write_u32(target + 4, payload_bytes);
+  write_u32(target + 8, WORKSPACE_MAGIC);
+  write_u32(target + 12, name_bytes);
+  write_u32(target + 16, bytes);
+  bytes_copy(target + 20, name, name_bytes);
+  bytes_copy(target + 20 + name_bytes, data, bytes);
+  for (uint32_t i = 8 + payload_bytes; i < record_bytes; ++i)
+    target[i] = 0;
+  if (!write_body(app->name, body, &app->meta) || !verify_body(app->name, body, &app->meta) ||
+      ax_stock_storage_sync()) {
+    /* Keep the live old object and try to restore its original file. The
+     * caller receives failure even when the restoration itself succeeds. */
+    write_body(app->name, old, &app->meta);
+    ax_stock_storage_sync();
+    release(body);
+    return AX_CATALOG_IO;
+  }
+  app->meta.body = body;
+  app->flags = (app->flags & ~1u) | 2u;
+  app->cached_size = -1;
+  release(old);
+  return AX_CATALOG_OK;
 }
 static int32_t finish(struct ax_catalog_result* out, int32_t status) {
   if (out)
@@ -378,24 +563,36 @@ static int32_t upsert_one(const struct ax_catalog_info* info, struct ax_stock_ap
     if (conflict && conflict != old)
       return finish(out, AX_CATALOG_CONFLICT);
   }
-  uint32_t total = sizeof(struct ax_catalog_body) + info->metadata_bytes;
+  struct ax_catalog_body* previous = old ? loaded_body(old) : 0;
+  uint32_t private_bytes = 0;
+  if (previous && workspace_metadata((const uint8_t*)(previous + 1), previous->metadata_bytes, 0, 0,
+                                     0, &private_bytes))
+    return finish(out, AX_CATALOG_STATE);
+  if (info->metadata_bytes > 0x7FFFFFFFu - sizeof(struct ax_catalog_body) ||
+      private_bytes > 0x7FFFFFFFu - sizeof(struct ax_catalog_body) - info->metadata_bytes)
+    return finish(out, AX_CATALOG_MEMORY);
+  uint32_t total = sizeof(struct ax_catalog_body) + info->metadata_bytes + private_bytes;
   struct ax_catalog_body* body = allocate(total);
   if (!body)
     return finish(out, AX_CATALOG_MEMORY);
-  *body = (struct ax_catalog_body){AX_CATALOG_MAGIC, AX_CATALOG_SCHEMA,   total,
-                                   info->app_id,     info->version,       info->state,
-                                   info->entry_kind, info->metadata_bytes};
+  *body = (struct ax_catalog_body){AX_CATALOG_MAGIC,
+                                   AX_CATALOG_SCHEMA,
+                                   total,
+                                   info->app_id,
+                                   info->version,
+                                   info->state,
+                                   info->entry_kind,
+                                   info->metadata_bytes + private_bytes};
   bytes_copy(body + 1, info->metadata, info->metadata_bytes);
-  if (old && !old->meta.body) {
-    /* The stock lazy body loader also rereads the six-word file header.
-     * Preserve the live object's settings, including pending user edits. */
-    uint32_t angle = old->meta.angle, format = old->meta.format;
-    uint32_t digits = old->meta.digits, complex_mode = old->meta.complex_mode;
-    ((void (*)(struct ax_stock_app*))0x10C49Du)(old);
-    old->meta.angle = angle;
-    old->meta.format = format;
-    old->meta.digits = digits;
-    old->meta.complex_mode = complex_mode;
+  if (private_bytes) {
+    uint32_t cursor = 0, copied = info->metadata_bytes;
+    struct metadata_record record;
+    const uint8_t* data = (const uint8_t*)(previous + 1);
+    while (next_metadata(data, previous->metadata_bytes, &cursor, &record) > 0)
+      if (record.type == AX_CATALOG_WORKSPACE_TLV) {
+        bytes_copy((uint8_t*)(body + 1) + copied, data + record.start, record.total);
+        copied += record.total;
+      }
   }
   const struct ax_stock_app_meta* settings = old ? &old->meta : 0;
   if (old && old->meta.body && ax_catalog_body_valid(old->meta.body, old->meta.body->bytes) &&
@@ -444,6 +641,10 @@ int32_t ax_catalog_upsert(const struct ax_catalog_info* info, struct ax_catalog_
   if (!info || !info->app_id || info->entry_kind > AX_CATALOG_GUI || !manager() ||
       info->metadata_bytes > UINT32_MAX - sizeof(struct ax_catalog_body) ||
       (info->metadata_bytes && !info->metadata))
+    return finish(out, AX_CATALOG_ARGUMENT);
+  uint32_t private_bytes;
+  if (workspace_metadata(info->metadata, info->metadata_bytes, 0, 0, 0, &private_bytes) ||
+      private_bytes)
     return finish(out, AX_CATALOG_ARGUMENT);
   if (out) {
     out->app_id = info->app_id;

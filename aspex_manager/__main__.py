@@ -1,0 +1,178 @@
+"""Aspex Manager command-line entry point and local desktop UI launcher."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from dataclasses import asdict
+from pathlib import Path
+
+from aspex_manager.protocol import StockClient
+from aspex_manager.windows import WindowsHid, enumerate_devices
+
+
+def connect() -> StockClient:
+    devices = enumerate_devices()
+    if len(devices) != 1:
+        raise OSError(f"Connect exactly one HP 39gII in normal mode (found {len(devices)})")
+    client = StockClient(WindowsHid(devices[0]))
+    try:
+        client.handshake()
+    except BaseException:
+        client.close()
+        raise
+    return client
+
+
+def probe() -> dict[str, object]:
+    devices = enumerate_devices()
+    result: dict[str, object] = {
+        "schema": "aspex.desktop-probe.v1",
+        "physical_device": True,
+        "firmware_write_available": False,
+        "devices": [asdict(device) for device in devices],
+    }
+    if len(devices) == 1:
+        client = StockClient(WindowsHid(devices[0]))
+        try:
+            client.handshake()
+            result["identity_hex"] = client.identity().hex()
+            objects = client.list_objects()
+            result["objects"] = [
+                {"key": item.key, "kind": item.kind, "index": item.index, "name": item.name}
+                for item in objects
+            ]
+            result["original_usb_read_verified"] = True
+            result["runtime_execution_verified"] = False
+            result["firmware_revision_from_usb_release"] = False
+        finally:
+            client.close()
+    return result
+
+
+def print_json(value: object, output: Path | None = None) -> None:
+    text = json.dumps(value, indent=2, ensure_ascii=False, default=str) + "\n"
+    if output:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with output.open("x", encoding="utf-8") as file:
+            file.write(text)
+    print(text, end="")
+
+
+def parser() -> argparse.ArgumentParser:
+    argument_parser = argparse.ArgumentParser(description="Aspex Manager for HP 39gII")
+    argument_parser.add_argument("--version", action="version", version="Aspex Manager 2.1.0")
+    argument_parser.add_argument("--model", type=Path, help="local emulator session configuration")
+    argument_parser.add_argument(
+        "--no-browser", action="store_true", help="print the local UI address"
+    )
+    commands = argument_parser.add_subparsers(dest="command")
+    inspect_parser = commands.add_parser(
+        "inspect", help="validate an independent AXF or AXRT package"
+    )
+    inspect_parser.add_argument("package", type=Path)
+    prepare_parser = commands.add_parser(
+        "prepare", help="prepare sequential bounded Program sources"
+    )
+    prepare_parser.add_argument("package", type=Path)
+    prepare_parser.add_argument("--out", type=Path, required=True)
+    prepare_parser.add_argument("--name", default="AXSETUP")
+    probe_parser = commands.add_parser(
+        "probe", help="read the connected calculator identity and objects"
+    )
+    probe_parser.add_argument("--out", type=Path)
+    backup_parser = commands.add_parser("backup", help="back up objects exposed by original USB")
+    backup_parser.add_argument("output", type=Path)
+    restore_parser = commands.add_parser(
+        "restore", help="restore selected Program sources from a backup"
+    )
+    restore_parser.add_argument("backup", type=Path)
+    restore_parser.add_argument("--program", action="append", required=True)
+    restore_parser.add_argument("--safety-backup", type=Path, required=True)
+    install_parser = commands.add_parser(
+        "install", help="install a package in a verified emulator environment"
+    )
+    install_parser.add_argument("package", type=Path)
+    install_parser.add_argument(
+        "--out", type=Path, required=True, help="save transferred sources and receipt"
+    )
+    manage_parser = commands.add_parser(
+        "manage", help="manage a model installation or prepare a physical management Program"
+    )
+    manage_parser.add_argument("action")
+    manage_parser.add_argument("--app-id", type=lambda value: int(value, 0))
+    manage_parser.add_argument("--out", type=Path, required=True)
+    manage_parser.add_argument("--name", default="AXSETUP")
+    return argument_parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    try:
+        if args.command is None:
+            from aspex_manager.web import serve
+
+            return serve(args.model, open_browser=not args.no_browser)
+        if args.model and args.command in ("install", "manage"):
+            from aspex_manager.model import Model, ModelConfig
+
+            model = Model(ModelConfig.load(args.model))
+            try:
+                if args.command == "install":
+                    result = model.install(args.package.read_bytes(), print, output=args.out)
+                else:
+                    result = model.manage(
+                        args.action, args.app_id, print, output=args.out, name=args.name
+                    )
+                print_json(result)
+                model.save_and_stop()
+            finally:
+                model.close()
+            return 0
+        if args.model and args.command in ("probe", "backup", "restore"):
+            raise ValueError("This command uses physical USB; omit --model or use the model UI")
+        if args.command == "probe":
+            print_json(probe(), args.out)
+        elif args.command == "inspect":
+            from aspex_manager.packages import inspect
+
+            print_json(asdict(inspect(args.package.read_bytes())))
+        elif args.command == "prepare":
+            from aspex_manager.operations import prepare_stream_packages
+
+            print_json(prepare_stream_packages([args.package.read_bytes()], args.out, args.name))
+        elif args.command == "manage":
+            from aspex_manager.packages import control_source
+
+            source = control_source(args.action, args.app_id, args.name)
+            args.out.mkdir(parents=True, exist_ok=True)
+            destination = args.out / f"{args.name}.ppl"
+            with destination.open("x", encoding="utf-8", newline="\n") as file:
+                file.write(source)
+            print_json({"program": args.name, "source": str(destination), "executed": False})
+        elif args.command in ("backup", "restore", "install"):
+            from aspex_manager.backup import backup_device, restore_programs
+
+            client = connect()
+            try:
+                if args.command == "backup":
+                    print_json(asdict(backup_device(client, args.output)))
+                elif args.command == "restore":
+                    safety = backup_device(client, args.safety_backup)
+                    restored = restore_programs(client, args.backup, set(args.program))
+                    print_json({"programs_restored": restored, "safety_backup": asdict(safety)})
+                else:
+                    from aspex_manager.operations import install_package
+
+                    print_json(install_package(client, args.package.read_bytes(), args.out))
+            finally:
+                client.close()
+        return 0
+    except (OSError, ValueError, RuntimeError, TypeError) as error:
+        print(f"Aspex Manager: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

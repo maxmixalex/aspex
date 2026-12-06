@@ -7,7 +7,7 @@ The pinned compiler packages target Linux x86-64 and require glibc 2.38 or newer
 ```sh
 sudo apt-get update
 sudo apt-get install --no-install-recommends \
-  build-essential dpkg python3-venv python3-pip \
+  build-essential dpkg python3-venv pipx \
   libc6 libgcc-s1 libstdc++6 libgmp10 libisl23 libmpc3 libmpfr6 zlib1g libzstd1
 ```
 
@@ -16,14 +16,30 @@ sudo apt-get install --no-install-recommends \
 ```sh
 git clone https://github.com/maxmixalex/aspex.git
 cd aspex
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install -r requirements-dev.txt
-python toolchain/install.py --download
+pipx install poetry==2.5.2
+pipx ensurepath
+# Open a new terminal if Poetry is not yet on PATH.
+poetry env use python3
+poetry sync
+poetry run python toolchain/install.py --download
+poetry run poe check
+```
+
+Python must be 3.12 or newer. `pyproject.toml` declares the supported range and
+`poetry.lock` fixes the complete dependency graph. `poetry sync` installs the
+build helpers, Ruff, mypy, Poe, Clang tools and existing test dependencies in an
+isolated environment. Do not install an independently selected formatter or
+replace the lock file with a requirements file.
+
+`poe check` runs Python checks, C analysis, native builds and Catalog/Bootstrap
+regressions. Its combined C task shares one normal Make build between the
+compiler receipts, static analysis and Bootstrap test. The C task runner finds
+the private compiler automatically. To produce a
+named set of deliverables, use the existing Makefile:
+
+```sh
 export PATH="$PWD/toolchain/sysroot/usr/bin:$PATH"
-make build
-make test
-make test-catalog
+poetry run make build OUT=build/platform
 ```
 
 The exact package hashes are checked before extraction. A different compatible compiler can be supplied through `PATH` or individual build commands' `--toolchain-prefix`; byte-identical output is only claimed when the compiler inputs also match.
@@ -52,11 +68,11 @@ execution. CI runs this check separately from the host tests and platform build.
 Individual entry points:
 
 ```sh
-python bootstrap/build.py --out build/bootstrap
-python integration/build_runtime.py --out build/runtime --dist dist/runtime
-python apps/build.py --out build/apps --dist dist/apps
-python runtime/build.py --out build/loader --apps dist/apps
-python tools/axrt.py inspect dist/runtime/aspex-runtime.axrt
+poetry run python bootstrap/build.py --out build/bootstrap
+poetry run python integration/build_runtime.py --out build/runtime --dist dist/runtime
+poetry run python apps/build.py --out build/apps --dist dist/apps
+poetry run python runtime/build.py --out build/loader --apps dist/apps
+poetry run python tools/axrt.py inspect dist/runtime/aspex-runtime.axrt
 ```
 
 ## Original firmware inputs
@@ -66,9 +82,9 @@ Obtain the HP 39gII Connectivity Kit separately. The maintained extraction contr
 A previously installed Kit contains `firmware.sb` and `updater.sb`. Alternatively, acquire the installer above, install 7-Zip, and extract it statically:
 
 ```sh
-python tools/extract_hp_kit.py /path/to/HP_Connectivity_Kit_2013_11_11.exe \
+poetry run python tools/extract_hp_kit.py /path/to/HP_Connectivity_Kit_2013_11_11.exe \
   --sevenzip /path/to/7zz --out build/hp-inputs
-make build OUT=build/with-firmware STOCK=build/hp-inputs/firmware.sb
+poetry run make build OUT=build/with-firmware STOCK=build/hp-inputs/firmware.sb
 ```
 
 The extraction helper never executes HP's installer or its custom actions. The builder rejects an input whose full SHA-256 differs from the supported Rev 19148 image; a filename or displayed revision is insufficient.
@@ -85,8 +101,8 @@ input boundary in [Installation](installation.md#1-build-and-install-the-bootstr
 Do not copy a complete emulator tree into this repository. `emulator/sources.lock.json` pins the EmuGII and QEMU commits, upstream overlay, upstream patches, Aspex patches and 54 relevant final source hashes.
 
 ```sh
-python emulator/prepare.py --out build/emulator-source
-python emulator/rebuild.py --source build/emulator-source/qemu \
+poetry run python emulator/prepare.py --out build/emulator-source
+poetry run python emulator/rebuild.py --source build/emulator-source/qemu \
   --build-dir build/emulator --jobs 4
 ```
 
@@ -97,8 +113,25 @@ Use `--verify-only` with `rebuild.py` to verify a prepared source tree. A succes
 ## Formatting and CI
 
 ```sh
-make format
-make check-format lint test
+poetry run poe format
+poetry run poe cpp-format
+poetry run poe check
 ```
 
-Python uses the pinned Ruff formatter; C uses the pinned clang-format configuration. Patch files and third-party license texts are excluded. The GitHub workflow uses read-only repository permissions and does not upload firmware, intermediate artifacts or Releases.
+Ruff checks and formats Python; mypy checks it in strict mode. Clang checks the
+real ARM freestanding compilation parameters without replacing GCC. The
+[code quality guide](development/code-quality.md) describes every Poe task,
+the generated compilation database and the analysis boundaries. The Makefile's
+`format`, `check-format`, `test` and `test-catalog` targets remain available
+inside `poetry run`.
+
+The GitHub workflow uses read-only repository permissions. Its Python 3.12 and
+3.14 matrix runs lint, formatting, strict typing and unittest with the lock file.
+A separate Linux job runs C formatting, the independent ARM build, Clang analysis
+and Catalog/Bootstrap regressions without proprietary firmware. A Windows x64
+job builds and smoke-tests the PC Manager without an ARM toolchain. It retains
+only the final Windows ZIP and checksum for one day. The separate
+[release workflow](development/releasing.md) builds a tagged or manually selected source commit,
+checks Linux/Windows Manager and platform packages, then publishes the final
+ZIPs with combined checksums. Repository write access is confined to that
+workflow's publishing job.

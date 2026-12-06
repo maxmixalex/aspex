@@ -14,9 +14,30 @@ The existing root MIT license covers Aspex-owned Runtime, bootstrap, SDK adapter
 | libgcc | Compiler support routines linked by the optional C SDK | GNU GPLv3 with the GCC Runtime Library Exception; texts in `sdk/licenses/` |
 | ISx format/decoder adaptation | Static extraction of the separately acquired HP installer | [lifenjoiner/ISx](https://github.com/lifenjoiner/ISx), MIT; preserved copyright and license in `tools/licenses/ISx-MIT.txt` |
 | 7-Zip | External MSI/CAB extraction | Acquired separately; its distribution's licenses apply |
-| Python and development packages | Build, image observation and formatting | Exact direct versions in `requirements*.txt`; each distribution retains its own license |
+| Python and development packages | Build, image observation and formatting | Dependencies and complete versions are recorded in `pyproject.toml` and `poetry.lock`; each distribution retains its own license |
 
 The emulator patch workflow reconstructs full corresponding source from public pinned repositories. `emulator/licenses/QEMU-COPYING` and `QEMU-LICENSE` retain the existing notices. If distributing an emulator binary, also satisfy its GPL source-distribution requirements; the Aspex source repository alone is not the full QEMU corresponding-source archive.
+
+## PC Manager distributions
+
+The optional `bundle` dependency group pins PyInstaller. Its original
+`COPYING.txt`, including the bootloader exception and runtime-hook terms, is
+included in each Manager package. The package also retains the Python license,
+the installed notices for Pillow (including its bundled image libraries),
+cryptography, cffi, pycparser and pyelftools, and the ISx notice for the included
+extraction helper. These materials retain their own licenses; the root MIT
+license does not replace them.
+
+The Linux bundler additionally copies the host notices for collected libgcc,
+libstdc++ and zlib libraries, together with the GCC Runtime Library Exception
+and GPL text. The `licenses/` directory travels with the executable and its
+`_internal/` dependencies. `build.json` identifies dependency versions and the
+Poetry lock checksum. It records executable startup, local UI and format-parser
+smoke checks separately from native-app or USB execution.
+
+The PC Manager archive contains no EmuGII/QEMU binary, model test framework,
+ARM toolchain, HP firmware or NAND state. Those components have separate
+acquisition and redistribution requirements.
 
 ## HP material
 

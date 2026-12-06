@@ -11,8 +11,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.json_data import list_value, load_object, str_value
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE_QEMU = "9cc26a734325592e6d1075307f34fa79b2c179bcf644c5a64e481e814dcc56cf"
@@ -24,17 +28,19 @@ SUPPORTED_QEMU = {
 VENDOR = ROOT / "emulator/sources.lock.json"
 
 
-def digest(path):
+def digest(path: Path) -> str:
     with Path(path).open("rb") as source:
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
-def require(condition, message):
+def require(condition: bool, message: str) -> None:
     if not condition:
         raise ValueError(message)
 
 
-def check_model(binary, receipt=None, *, require_usb_inputs=False):
+def check_model(
+    binary: Path, receipt: Path | None = None, *, require_usb_inputs: bool = False
+) -> dict[str, object]:
     """Return auditable identity metadata; reject unsupported/mismatched input.
 
     With no receipt only the two retained ELF hashes are accepted. The USB
@@ -58,7 +64,7 @@ def check_model(binary, receipt=None, *, require_usb_inputs=False):
             binary_sha != BASELINE_QEMU,
             "main-OS USB import requires the external physical-input model",
         )
-    vendor = json.loads(VENDOR.read_text())
+    vendor = load_object(VENDOR)
     require(
         vendor.get("schema") == "aspex.emulator.sources.v1"
         and vendor.get("model_revision")
@@ -66,7 +72,7 @@ def check_model(binary, receipt=None, *, require_usb_inputs=False):
         and vendor.get("reference_binary_sha256") == USB_QEMU,
         "the source lock is not the supported physical-input model",
     )
-    result = {
+    result: dict[str, object] = {
         "schema": "aspex.model-identity.v1",
         "binary_sha256": binary_sha,
         "validator_sha256": digest(Path(__file__)),
@@ -90,7 +96,7 @@ def check_model(binary, receipt=None, *, require_usb_inputs=False):
 
     receipt = Path(receipt).resolve(strict=True)
     receipt_sha = digest(receipt)
-    record = json.loads(receipt.read_text())
+    record = load_object(receipt)
     require(isinstance(record, dict), "binary receipt must be a JSON object")
     require(
         record.get("binary_sha256") == binary_sha,
@@ -122,7 +128,7 @@ def check_model(binary, receipt=None, *, require_usb_inputs=False):
         "current_source_pins": record.get("source_pins") == vendor["source_pins"],
         "current_model_revision": record.get("model_revision") == vendor["model_revision"],
         "all_current_model_files_verified": record.get("model_files_verified")
-        == len(vendor["critical_model_files"]),
+        == len(list_value(vendor["critical_model_files"], "critical_model_files")),
         "fresh_objects": record.get("fresh_objects") is True,
         "completed_build": record.get("completed") is True,
         "expected_build_target": build_ok,
@@ -131,7 +137,7 @@ def check_model(binary, receipt=None, *, require_usb_inputs=False):
     basis = (
         "explicit local build receipt bound to pinned upstream commits, patches and configuration"
     )
-    name = vendor["model_revision"] + " source-bound rebuild"
+    name = str_value(vendor["model_revision"], "model_revision") + " source-bound rebuild"
     require(
         all(checks.values()),
         "binary receipt failed: " + ", ".join(k for k, v in checks.items() if not v),
@@ -148,7 +154,7 @@ def check_model(binary, receipt=None, *, require_usb_inputs=False):
     return result
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--binary-receipt", type=Path)

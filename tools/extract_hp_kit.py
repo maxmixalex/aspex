@@ -5,24 +5,29 @@ This reuses the existing InstallShield decoder and 7-Zip's MSI/CAB readers.
 No installer, custom action or original updater executable is run.
 """
 
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import shutil
 import subprocess
+import sys
+from pathlib import Path
 
-from installshield import extract
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.installshield import extract
+from tools.json_data import load_object, object_value, str_value
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def digest(path):
+def digest(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("installer", type=Path)
     parser.add_argument("--out", type=Path, required=True)
@@ -30,14 +35,14 @@ def main():
     args = parser.parse_args()
     if not args.sevenzip:
         parser.error("install 7-Zip or supply --sevenzip")
-    lock = json.loads((ROOT / "firmware/inputs.lock.json").read_text())
-    kit = lock["connectivity_kit"]
+    lock = load_object(ROOT / "firmware/inputs.lock.json")
+    kit = object_value(lock["connectivity_kit"], "connectivity_kit")
     if digest(args.installer) != kit["installer_sha256"]:
         parser.error("installer differs from the pinned HP Connectivity Kit")
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=False)
     extract(args.installer, out / "installer")
-    msi = out / "installer" / kit["msi"]
+    msi = out / "installer" / str_value(kit["msi"], "msi")
     if digest(msi) != kit["msi_sha256"]:
         raise ValueError("decoded MSI checksum mismatch")
     with (out / "extraction.log").open("w") as log:
@@ -48,13 +53,15 @@ def main():
                 stderr=subprocess.STDOUT,
                 check=True,
             )
-    for name, expected in lock["files"].items():
+    files = object_value(lock["files"], "firmware files")
+    for name, value in files.items():
+        expected = object_value(value, "firmware identity")
         file = out / "payload" / name
         if file.stat().st_size != expected["bytes"] or digest(file) != expected["sha256"]:
             raise ValueError("original firmware checksum mismatch: " + name)
         shutil.copy2(file, out / name)
     (out / "inputs.json").write_text(json.dumps(lock, indent=2) + "\n")
-    print(json.dumps({"verified_inputs": list(lock["files"]), "directory": str(out)}, indent=2))
+    print(json.dumps({"verified_inputs": list(files), "directory": str(out)}, indent=2))
 
 
 if __name__ == "__main__":

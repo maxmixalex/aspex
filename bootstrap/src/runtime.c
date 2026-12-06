@@ -88,6 +88,10 @@ static int32_t header_check(const struct axrt_header* h, uint32_t* allocation) {
     return AX_BOOT_E_FORMAT;
   if (h->firmware_revision != AX_BOOT_REVISION)
     return AX_BOOT_E_FIRMWARE;
+  /* Earlier Runtimes replace Catalog metadata without preserving workspace
+   * blobs. Apply this gate to staging, active banks and every fallback. */
+  if (h->module_version < AX_BOOT_MIN_RUNTIME)
+    return AX_BOOT_E_VERSION;
   if (h->image_bytes > UINT32_MAX - 64 || h->bss_bytes > UINT32_MAX - 64 - h->image_bytes ||
       h->reloc_count > h->image_bytes / 4 ||
       h->reloc_count > (UINT32_MAX - 64 - h->image_bytes) / 4 ||
@@ -117,7 +121,7 @@ static int32_t read_module(uint32_t file, struct module* m) {
     status = AX_BOOT_E_MEMORY;
     goto closed;
   }
-  m->raw = (uint8_t*)(((uintptr_t)m->allocation + 7u) & ~(uintptr_t)7u);
+  m->raw = (uint8_t*)m->allocation + ((0u - (uintptr_t)m->allocation) & 7u);
   copy(m->raw, &m->header, 64);
   if (read_file(fd, m->raw + 64, m->header.file_bytes - 64) !=
       (int32_t)(m->header.file_bytes - 64)) {
@@ -232,12 +236,13 @@ uint32_t ax_boot_catalog_state(void) {
   return state;
 }
 static int32_t commit_keep(struct journals* all, struct journal* next, int keep) {
+  if (all->newest < -1 || all->newest > 1 || keep < -1 || keep > 1)
+    return AX_BOOT_E_STATE;
   uint32_t seq = all->newest < 0 ? 0 : all->record[all->newest].sequence;
   if (seq == UINT32_MAX)
     return AX_BOOT_E_STATE;
-  uint32_t slot = keep >= 0         ? ((uint32_t)keep ^ 1u)
-                  : all->newest < 0 ? 0
-                                    : ((uint32_t)all->newest ^ 1u);
+  int preserved = keep >= 0 ? keep : all->newest;
+  uint32_t slot = preserved == 0 ? 1u : 0u;
   next->magic = JOURNAL_MAGIC;
   next->format = 1;
   next->sequence = seq + 1;
@@ -492,8 +497,9 @@ __attribute__((noinline)) uintptr_t ax_boot_dispatch(const struct ax_boot_reques
     *(uint32_t*)(base + rel[i]) += (uint32_t)(uintptr_t)base;
   zero(base + m.header.image_bytes, m.header.bss_bytes);
   ax_stock_publish_code(base, m.header.image_bytes);
-  const struct ax_boot_api api = {AX_BOOT_MAGIC,    AX_BOOT_ABI,       sizeof(api),
-                                  AX_BOOT_REVISION, &ax_catalog_class, {0, 0, 0}};
+  const struct ax_boot_api api = {
+      AX_BOOT_MAGIC,     AX_BOOT_ABI,           sizeof(api), AX_BOOT_REVISION,
+      &ax_catalog_class, AX_BOOT_CAP_WORKSPACE, {0, 0}};
   uintptr_t result = ax_boot_call((uintptr_t)base + m.header.entry_offset, &api, request);
   unload(&m);
   return request->op == AX_BOOT_COMMAND && !result ? 0x3E0134u : result;

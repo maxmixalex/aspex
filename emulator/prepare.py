@@ -11,24 +11,28 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tarfile
+from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+from emulator.model_sources import load_source_lock
 
 
-def digest(path):
+def digest(path: str | Path) -> str:
     with Path(path).open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def archive(repository, revision, output):
+def archive(repository: Path, revision: str, output: Path) -> None:
     output.mkdir(parents=True, exist_ok=False)
     process = subprocess.Popen(
         ["git", "-C", str(repository), "archive", revision], stdout=subprocess.PIPE
     )
+    assert process.stdout is not None
     try:
         with tarfile.open(fileobj=process.stdout, mode="r|") as source:
             source.extractall(output, filter="data")
@@ -38,8 +42,10 @@ def archive(repository, revision, output):
         raise RuntimeError("git archive failed: " + str(repository))
 
 
-def prepare(out, cache, emugii=None, qemu=None):
-    lock = json.loads((HERE / "sources.lock.json").read_text())
+def prepare(
+    out: Path, cache: Path, emugii: Path | None = None, qemu: Path | None = None
+) -> dict[str, object]:
+    lock = load_source_lock(HERE / "sources.lock.json")
     cache.mkdir(parents=True, exist_ok=True)
     out.mkdir(parents=True, exist_ok=False)
     paths = {}
@@ -56,6 +62,7 @@ def prepare(out, cache, emugii=None, qemu=None):
                     ["git", "-C", str(repository), "cat-file", "-e", revision + "^{commit}"],
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
+                    check=False,
                 ).returncode
                 == 0
             )
@@ -112,7 +119,7 @@ def prepare(out, cache, emugii=None, qemu=None):
     for row in lock["critical_model_files"]:
         if digest(source / row["path"]) != row["sha256"]:
             raise ValueError("prepared model source mismatch: " + row["path"])
-    receipt = {
+    receipt: dict[str, object] = {
         "schema": "aspex.emulator.prepared.v1",
         "source_lock_sha256": digest(HERE / "sources.lock.json"),
         "source_pins": lock["source_pins"],
@@ -126,7 +133,7 @@ def prepare(out, cache, emugii=None, qemu=None):
     return receipt
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--cache", type=Path, default=HERE.parent / ".cache/emulator")

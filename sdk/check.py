@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """Run small host ownership/adapter checks; never execute target ARM code."""
 
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import subprocess
+from collections.abc import Sequence
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "build/sdk-checks")
     args = parser.parse_args()
@@ -29,14 +32,14 @@ def main():
     ]
     includes = ["-Isdk/include", "-Iservices/include"]
     cc = os.environ.get("CC", "cc")
-    commands = []
+    commands: list[dict[str, object]] = []
     env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
 
-    def run(command, label):
-        command = list(map(str, command))
-        p = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True)
+    def run(command: Sequence[str | Path], label: str) -> None:
+        argv = list(map(str, command))
+        p = subprocess.run(argv, cwd=ROOT, env=env, capture_output=True, text=True, check=False)
         (out / (label + ".log")).write_text(p.stdout + p.stderr)
-        commands.append({"argv": command, "exit_code": p.returncode, "log": label + ".log"})
+        commands.append({"argv": argv, "exit_code": p.returncode, "log": label + ".log"})
         if p.returncode:
             raise RuntimeError(label + ": " + p.stdout + p.stderr)
 

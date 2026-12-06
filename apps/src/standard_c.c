@@ -24,12 +24,16 @@ int main(void) {
     sum += grown[i];
   free(grown);
   char expected[64], actual[64];
-  if (snprintf(expected, sizeof(expected), "Aspex C: sorted sum=%d\n", sum) < 0)
+  /* The destination bound and truncation are checked. newlib has no Annex K. */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+  int length = snprintf(expected, sizeof(expected), "Aspex C: sorted sum=%d\n", sum);
+  if (length < 0 || (size_t)length >= sizeof(expected))
     return 3;
   FILE* file = fopen("standard-c.txt", "w");
   if (!file)
     return 4;
-  if (fputs(expected, file) == EOF || fclose(file))
+  int written = fputs(expected, file), closed = fclose(file);
+  if (written == EOF || closed)
     return 5;
   file = fopen("standard-c.txt", "r");
   if (!file)

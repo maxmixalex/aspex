@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""Validate a release tag and assemble the three final, firmware-free packages."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tomllib
+import zipfile
+from dataclasses import asdict, dataclass
+from pathlib import Path, PurePosixPath
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tools.json_data import decode_object, object_value, str_value
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@dataclass(frozen=True)
+class Release:
+    tag: str
+    version: str
+    commit: str
+    notes: str
+    tag_preexisting: bool = True
+
+
+def digest(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def source_identity(root: Path = ROOT) -> dict[str, object]:
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    if re.fullmatch(r"[0-9a-f]{40,64}", commit) is None:
+        raise ValueError("The checkout has no valid source revision")
+    dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=root, text=True)
+    return {"revision": commit, "worktree_clean": not bool(dirty.strip())}
+
+
+def check_tag(tag: str, root: Path = ROOT, *, allow_new_tag: bool = False) -> Release:
+    if re.fullmatch(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", tag) is None:
+        raise ValueError("Use a vMAJOR.MINOR.PATCH release tag")
+    project = object_value(
+        tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    )
+    version = str_value(project["version"])
+    if tag != "v" + version:
+        raise ValueError("The release tag must match the checked-out project version")
+    if any(int(part) > 255 for part in version.split(".")):
+        raise ValueError("The version exceeds the native module-version representation")
+    notes = Path("docs/releases") / (version + ".md")
+    if not (root / notes).is_file() or not (root / notes).read_text(encoding="utf-8").strip():
+        raise ValueError("Add maintained release notes before publishing this version")
+    source = source_identity(root)
+    head = str_value(source["revision"])
+    if source["worktree_clean"] is not True:
+        raise ValueError("Release assembly requires a clean source checkout")
+    tag_lookup = subprocess.run(
+        ["git", "show-ref", "--verify", "--quiet", f"refs/tags/{tag}"],
+        cwd=root,
+        check=False,
+    )
+    if tag_lookup.returncode not in (0, 1):
+        raise RuntimeError("The source repository's release tag could not be inspected")
+    exists = tag_lookup.returncode == 0
+    if exists:
+        commit = subprocess.check_output(
+            ["git", "rev-parse", "--verify", "--end-of-options", f"refs/tags/{tag}^{{commit}}"],
+            cwd=root,
+            text=True,
+        ).strip()
+        if commit != head:
+            raise ValueError("Check out the exact commit identified by the existing release tag")
+    elif not allow_new_tag:
+        raise ValueError("This operation requires an existing release tag")
+    return Release(tag, version, head, notes.as_posix(), exists)
+
+
+def expected_packages(version: str) -> dict[str, str]:
+    return {
+        f"aspex-manager-{version}-linux-x86_64.zip": "linux",
+        f"aspex-manager-{version}-windows-x86_64.zip": "windows",
+        f"aspex-platform-{version}.zip": "platform",
+    }
+
+
+def inspect_bundle(path: Path, kind: str, release: Release, lock_digest: str) -> None:
+    prefix = f"Aspex-{release.version}" if kind == "platform" else "AspexManager"
+    with zipfile.ZipFile(path) as archive:
+        names = archive.namelist()
+        if not names or len(names) != len(set(names)) or archive.testzip() is not None:
+            raise ValueError("A release ZIP is empty, duplicated or corrupt")
+        for item in archive.infolist():
+            name = item.filename
+            relative = PurePosixPath(name)
+            if (
+                not relative.parts
+                or relative.is_absolute()
+                or ".." in relative.parts
+                or "\\" in name
+                or ":" in name
+                or any(ord(character) < 32 for character in name)
+                or relative.parts[0] != prefix
+                or relative.as_posix() != name.rstrip("/")
+                or stat.S_ISLNK(item.external_attr >> 16)
+                or {".git", "__pycache__", "sysroot"}.intersection(relative.parts)
+                or name.lower().endswith((".sb", ".bin.gz", ".nand", ".deb", ".o", ".a", ".log"))
+                or (name.lower().endswith(".bin") and name != prefix + "/bootstrap/addon.bin")
+            ):
+                raise ValueError(f"Unexpected or private release member: {name}")
+        record = decode_object(archive.read(prefix + "/build.json"), "release package receipt")
+        schema = (
+            "aspex.platform-distribution.v1"
+            if kind == "platform"
+            else "aspex.desktop-distribution.v1"
+        )
+        if (
+            record.get("schema") != schema
+            or record.get("version") != release.version
+            or record.get("includes_firmware") is not False
+            or record.get("includes_arm_toolchain") is not False
+        ):
+            raise ValueError("A package version or public-content receipt differs")
+        source = object_value(record["source"], "package source identity")
+        if source.get("revision") != release.commit or source.get("worktree_clean") is not True:
+            raise ValueError("A package was not built from this clean release commit")
+        required: tuple[str, ...]
+        if kind == "platform":
+            if record.get("includes_emulator") is not False:
+                raise ValueError("The platform release must not bundle an emulator")
+            required = ("LICENSE", "licenses/newlib.txt", "licenses/gcc-runtime-exception.txt")
+        else:
+            if record.get("platform") != kind or record.get("poetry_lock_sha256") != lock_digest:
+                raise ValueError("The desktop package used a different platform or dependency lock")
+            smoke = object_value(record["smoke"], "desktop smoke result")
+            for name in ("http_ui", "clean_shutdown", "synthetic_axf_inspection"):
+                if smoke.get(name) is not True:
+                    raise ValueError("The desktop package did not pass its executable smoke check")
+            executable = "AspexManager.exe" if kind == "windows" else "AspexManager"
+            required = (
+                executable,
+                "licenses/Aspex-MIT.txt",
+                "licenses/Python-LICENSE.txt",
+                "licenses/ISx-MIT.txt",
+            )
+        for name in required:
+            if not archive.read(prefix + "/" + name):
+                raise ValueError(f"A required release member is empty: {name}")
+
+
+def assemble(
+    incoming: Path, output: Path, release: Release, root: Path = ROOT
+) -> dict[str, object]:
+    expected = expected_packages(release.version)
+    files = [path for path in incoming.rglob("*") if path.is_file()]
+    if (
+        len(files) != len(expected)
+        or {path.name for path in files} != set(expected)
+        or any(path.is_symlink() for path in files)
+    ):
+        raise ValueError("Release input must contain exactly the three final ZIP packages")
+    lock_digest = digest(root / "poetry.lock")
+    packages: list[dict[str, object]] = []
+    for path in sorted(files):
+        inspect_bundle(path, expected[path.name], release, lock_digest)
+        packages.append({"name": path.name, "bytes": path.stat().st_size, "sha256": digest(path)})
+    manifest = {
+        "schema": "aspex.release.v1",
+        **asdict(release),
+        "poetry_lock_sha256": lock_digest,
+        "packages": packages,
+        "includes_firmware": False,
+        "includes_nand": False,
+        "packaging_establishes_hardware_support": False,
+    }
+    output.mkdir(parents=True, exist_ok=False)
+    for path in files:
+        shutil.copyfile(path, output / path.name)
+    (output / "release.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (output / "SHA256SUMS").write_text(
+        "".join(f"{digest(path)}  {path.name}\n" for path in sorted(output.iterdir())),
+        encoding="ascii",
+    )
+    return manifest
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    check = commands.add_parser("check", help="verify an existing tag and the source checkout")
+    check.add_argument("--tag", required=True)
+    check.add_argument("--github-output", type=Path)
+    check.add_argument(
+        "--allow-new-tag", action="store_true", help="validate a proposed tag without creating it"
+    )
+    collect = commands.add_parser("assemble", help="verify and collect the final release assets")
+    collect.add_argument("--tag", required=True)
+    collect.add_argument("--incoming", type=Path, required=True)
+    collect.add_argument("--out", type=Path, required=True)
+    collect.add_argument("--allow-new-tag", action="store_true")
+    args = parser.parse_args()
+    release = check_tag(args.tag, allow_new_tag=args.allow_new_tag)
+    if args.command == "check":
+        result: object = asdict(release)
+        if args.github_output:
+            with args.github_output.open("a", encoding="utf-8") as stream:
+                for key, value in asdict(release).items():
+                    rendered = str(value).lower() if isinstance(value, bool) else value
+                    stream.write(f"{key}={rendered}\n")
+    else:
+        result = assemble(args.incoming, args.out, release)
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    main()

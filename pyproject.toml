@@ -1,12 +1,78 @@
+[project]
+name = "aspex-host-tools"
+version = "2.1.0"
+description = "Build, package and manage native HP 39gII applications"
+requires-python = ">=3.12"
+dependencies = [
+    "cryptography (==50.0.0)",
+    "pillow (==13.0.0)",
+    "pyelftools (==0.33)",
+]
+
+[dependency-groups]
+dev = [
+    "ruff (>=0.17.6,<0.18.0)",
+    "mypy (>=2.3.0,<2.4.0)",
+    "poethepoet (>=0.48.0,<0.49.0)",
+    "clang-format (>=22.1.8,<23.0.0)",
+    "clang-tidy (>=22.1.8,<23.0.0)",
+    "unicorn (==2.1.4)",
+    "pytest (>=9.2.0,<10.0.0)",
+    "pytest-asyncio (>=1.5.0,<2.0.0)",
+]
+
+bundle = [
+    'pyinstaller (>=6.22.3,<7.0.0) ; python_version < "3.16"',
+]
+
+[build-system]
+requires = ["poetry-core>=2.0.0,<3.0.0"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.poetry]
+package-mode = false
+
+[tool.poetry.group.bundle]
+optional = true
+
+[tool.poe.tasks]
+lint-check = "ruff check ."
+format-check = "ruff format --check ."
+format = "ruff format ."
+type-check = "mypy ."
+python-test = "make test PYTHON=python"
+cpp-format-check = "python tools/project.py cpp-format --check"
+cpp-format = "python tools/project.py cpp-format"
+cpp-tidy = "python tools/project.py cpp-tidy"
+cpp-test = "python tools/project.py cpp-test"
+catalog-test = "make test-catalog PYTHON=python"
+build = "python tools/project.py build"
+static-check.sequence = ["lint-check", "format-check", "type-check"]
+python-check.sequence = ["static-check", "python-test"]
+cpp-check = "python tools/project.py cpp-check"
+check.sequence = ["python-check", "cpp-check"]
+check.ignore_fail = "return_non_zero"
+
 [tool.ruff]
 target-version = "py312"
 line-length = 100
+output-format = "grouped"
 extend-exclude = ["build", "dist", "toolchain/sysroot", "emulator/patches"]
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F"]
-ignore = ["E402"]
+extend-select = ["I", "UP", "A", "N", "SIM", "RET", "PTH", "C4", "B", "RUF", "TID252"]
+ignore = ["B008", "E501", "UP045", "UP046", "SIM117", "RET504", "RUF001", "RUF002", "RUF003", "A002"]
 
-[tool.ruff.format]
-quote-style = "double"
-indent-style = "space"
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+explicit_package_bases = true
+exclude = '(^|/)(build|dist|\.venv|toolchain/sysroot|emulator/patches)/'
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_return_any = true
+warn_unused_ignores = true
+show_error_codes = true

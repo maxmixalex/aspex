@@ -50,6 +50,7 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api* boot,
                               const struct ax_boot_request* request) {
   if (!boot || !request || boot->magic != AX_BOOT_MAGIC || boot->abi_version != AX_BOOT_ABI ||
       boot->bytes < sizeof(*boot) || boot->firmware_revision != AX_REV19148 ||
+      !(boot->capabilities & AX_BOOT_CAP_WORKSPACE) ||
       ax_services.negotiate(AX_ABI_MAJOR, AX_ABI_MINOR, AX_REV19148, 0) != AX_OK)
     return request && request->op == AX_BOOT_COMMAND ? 0x3E0134u : (uintptr_t)AX_E_ABI;
   if (request->op == AX_BOOT_COMMAND)
@@ -117,7 +118,9 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api* boot,
   struct axl_trace trace;
   const struct ax_call call = {0, 0, 0};
   ax_services_begin(&scope, request->appid, &api);
-  ax_i32 status = axl_run(&ax_stock_io, &api, request->appid, &call, &result, &trace);
+  ax_i32 status = ax_catalog_select_workspace(request->app, &scope, &api);
+  if (!status)
+    status = axl_run(&ax_stock_io, &api, request->appid, &call, &result, &trace);
   if (result.kind == AX_RESULT_OBJECT) {
     /* A GUI invocation has no original expression dispatcher to accept
      * a fresh count-zero value. Stock dispose-unrooted ignores constants.

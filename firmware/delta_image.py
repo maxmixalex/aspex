@@ -7,21 +7,55 @@ is checked separately by model_deploy.py before writing anything.
 """
 
 from __future__ import annotations
+
 import argparse
 import hashlib
 import json
+import sys
+from collections.abc import Iterable
 from pathlib import Path
-from compatibility import check
+from typing import TypedDict
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from firmware.compatibility import FirmwareIdentity, check
 
 SECTOR_BYTES = 2048
 
 
-def sha(data):
+class SectorRange(TypedDict):
+    start: int
+    count: int
+
+
+class SectorChange(TypedDict):
+    sector: int
+    before_sha256: str
+    after_sha256: str
+
+
+class DeltaPlan(TypedDict):
+    schema: str
+    base: FirmwareIdentity
+    target: FirmwareIdentity
+    sector_bytes: int
+    span_sectors: int
+    changed_sectors: int
+    bytes_per_replica: int
+    runs: list[SectorRange]
+    changes: list[SectorChange]
+    padding_assumption_for_offline_count: str
+    execution_requirement: str
+    system_tags_in_write_order: list[int]
+    user_data_drive_writes: bool
+    physical_device_test: bool
+
+
+def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def ranges(indices, maximum=None):
-    result = []
+def ranges(indices: Iterable[int], maximum: int | None = None) -> list[SectorRange]:
+    result: list[SectorRange] = []
     for index in indices:
         if (
             result
@@ -34,14 +68,14 @@ def ranges(indices, maximum=None):
     return result
 
 
-def plan(base: bytes, target: bytes):
+def plan(base: bytes, target: bytes) -> DeltaPlan:
     base_identity, target_identity = check(base), check(target)
     if base_identity["profile"] != target_identity["profile"]:
         raise ValueError("Different firmware profiles")
     sectors = (max(len(base), len(target)) + SECTOR_BYTES - 1) // SECTOR_BYTES
     left = base.ljust(sectors * SECTOR_BYTES, b"\xff")
     right = target.ljust(sectors * SECTOR_BYTES, b"\xff")
-    changes = []
+    changes: list[SectorChange] = []
     for sector in range(sectors):
         a, b = (
             left[sector * SECTOR_BYTES : (sector + 1) * SECTOR_BYTES],
@@ -68,7 +102,7 @@ def plan(base: bytes, target: bytes):
     }
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", type=Path, required=True)
     parser.add_argument("--target", type=Path, required=True)
@@ -81,7 +115,7 @@ def main():
     print(
         json.dumps(
             {
-                key: result[key]
+                key: result.get(key)
                 for key in ("span_sectors", "changed_sectors", "bytes_per_replica", "runs")
             }
         )

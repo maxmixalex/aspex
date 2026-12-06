@@ -80,7 +80,14 @@ A real-device result needs evidence from the device itself at each boundary:
 4. **Cold execution:** the original OS must boot the bootstrap, install an independent Runtime and application through the original USB source receiver and normal Program Catalog RUN action, execute native code and return normally. For streamed installation, the package hashes and each real command result must agree; F8 source readback alone is insufficient. Physical ARM926 cache publication, heap alignment, key events and timing require direct checks.
 5. **Persistence and recovery:** new ordinary Programs and Function data must survive Runtime update, disable, payload removal and reinstall. Application files and saved native metadata must remain loadable through the permanent shim. Recovery from interrupted writes and the real flash driver's durability need separate device evidence.
 
-No tool in this repository automatically connects to or writes a physical calculator. Current deployment tools target a new local model-NAND copy and record actual binary, source, input and output hashes. The conditions above are the boundary of the claim, not an assertion that a hardware deployment path is impossible.
+The Windows HID backend connects through the existing Microsoft driver for
+original-device identity, directory reads and object backup. These read paths
+have been exercised on the owner's Rev 17818 calculator; the separate guarded
+ordinary PPL event is documented in [hardware readiness](hardware/readiness.md).
+Physical firmware writing and native Aspex installation remain unavailable.
+Firmware deployment tools target a new local model-NAND copy and record actual
+binary, source, input and output hashes. The conditions above define the
+remaining physical acceptance work.
 
 ## Removal semantics
 

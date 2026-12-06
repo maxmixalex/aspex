@@ -22,13 +22,18 @@ struct fixture {
   unsigned long long fail_open_mask, fail_read_mask, fail_close_mask;
 };
 static unsigned assertions;
+static _Noreturn void check_failed(unsigned line, const char* expression) {
+  /* Fixed format string; output goes to a stream, not a caller-sized buffer.
+   * The host libc has no optional C11 Annex K fprintf_s. */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+  fprintf(stderr, "FAIL line %u: %s\n", line, expression);
+  exit(1);
+}
 #define CHECK(x)                                                                                   \
   do {                                                                                             \
     ++assertions;                                                                                  \
-    if (!(x)) {                                                                                    \
-      fprintf(stderr, "FAIL line %u: %s\n", __LINE__, #x);                                         \
-      exit(1);                                                                                     \
-    }                                                                                              \
+    if (!(x))                                                                                      \
+      check_failed(__LINE__, #x);                                                                  \
   } while (0)
 static unsigned index_of(uint32_t id) {
   if (id == AXL_STAGE_BANK1)
@@ -75,6 +80,8 @@ static int32_t reading(void* p, int32_t fd, void* buffer, uint32_t n) {
     n = file->n - d->pos;
   if (f->partial && n > f->partial)
     n = f->partial;
+  /* The fixture clamps n to the live file prefix and the requested capacity. */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(buffer, file->data + d->pos, n);
   d->pos += n;
   return (int32_t)n;
@@ -92,8 +99,10 @@ static int32_t writing(void* p, int32_t fd, const void* buffer, uint32_t n) {
   }
   if (f->partial && n > f->partial)
     n = f->partial;
-  if (d->pos + n > sizeof(file->data))
+  if (d->pos > sizeof(file->data) || n > sizeof(file->data) - d->pos)
     return -1;
+  /* The preceding subtraction checks the entire destination range. */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(file->data + d->pos, buffer, n);
   d->pos += n;
   file->n = d->pos;
@@ -185,6 +194,8 @@ static void record_checksum(struct file* p) {
 static struct file fixture_app(void) {
   struct file f = {.n = 152, .present = 1};
   unsigned char* p = f.data;
+  /* Fixed binary fields fit the statically allocated TEST_FILE_BYTES array. */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(p, "AXF5APP", 7);
   p[8] = 1;
   p[10] = 128;
@@ -204,6 +215,7 @@ static struct file fixture_app(void) {
   put(p + 68, 1024);
   put(p + 76, 1048);
   put(p + 80, 1);
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(p + 88, "RelocationFixture", 17);
   put(p + 128, 0xe12fff1e);
   put(p + 132, 0x31415926);
@@ -317,6 +329,24 @@ int main(int argc, char** argv) {
   im.busy = 0;
   CHECK(axl_unload(&io, &im) == 0);
   clean(&f);
+  /* Other unknown metadata remains forward-compatible, but the Catalog's
+   * private tag must fail in the loader before an install journal commits. */
+  bad = g;
+  unsigned metadata_end = 128u + get(bad.data + 120);
+  CHECK(metadata_end <= bad.n && bad.n <= sizeof(bad.data) - 8u);
+  for (unsigned i = bad.n; i > metadata_end; --i)
+    bad.data[i + 7u] = bad.data[i - 1u];
+  put(bad.data + metadata_end, AXL_METADATA_CATALOG_PRIVATE + 1u);
+  put(bad.data + metadata_end + 4u, 0);
+  bad.n += 8u;
+  put(bad.data + 120, get(bad.data + 120) + 8u);
+  rechecksum(&bad);
+  f.files[1] = bad;
+  CHECK(axl_load(&io, 1, &api, &im) == 0);
+  CHECK(axl_unload(&io, &im) == 0);
+  put(bad.data + metadata_end, AXL_METADATA_CATALOG_PRIVATE);
+  rechecksum(&bad);
+  rejection(&f, &io, &bad, AXL_E_FORMAT);
   f.fail_open_mask = 1ull << 1;
   rejection(&f, &io, &app, AXL_E_IO);
   f.fail_open_mask = 0;
@@ -345,8 +375,32 @@ int main(int argc, char** argv) {
   put(bad.data + 24, AXL_CORE_VERSION + 1);
   rejection(&f, &io, &bad, AXL_E_REVISION);
   bad = app;
-  put(bad.data + 36, 8192);
+  put(bad.data + 36, AXL_CAPS + 1u);
   rejection(&f, &io, &bad, AXL_E_CAP);
+  /* Extending the table does not raise the entry requirement of ABI 1.4
+   * applications. Only an application requesting 1.5 needs the new tail. */
+  bad = app;
+  put(bad.data + 16, 0x10004u);
+  rechecksum(&bad);
+  api.size = AX_API_V1_4_BYTES;
+  f.files[1] = bad;
+  CHECK(axl_load(&io, 1, &api, &im) == 0);
+  CHECK(axl_unload(&io, &im) == 0);
+  put(bad.data + 16, 0x10005u);
+  put(bad.data + 36, AX_CAP_WORKSPACE_FILES);
+  rechecksum(&bad);
+  rejection(&f, &io, &bad, AXL_E_ABI);
+  api.size = sizeof(api);
+  api.minor = 4;
+  rejection(&f, &io, &bad, AXL_E_ABI);
+  api.minor = AX_ABI_MINOR;
+  api.capabilities &= ~AX_CAP_WORKSPACE_FILES;
+  rejection(&f, &io, &bad, AXL_E_CAP);
+  api.capabilities = AXL_CAPS;
+  f.files[1] = bad;
+  CHECK(axl_load(&io, 1, &api, &im) == 0);
+  CHECK(axl_unload(&io, &im) == 0);
+  clean(&f);
   bad = app;
   put(bad.data + 44, 0xfffffffc);
   rejection(&f, &io, &bad, AXL_E_FORMAT);
@@ -389,6 +443,8 @@ int main(int argc, char** argv) {
    * the backend heap, not a replacement arbitrary quota. */
   bad = app;
   bad.n = 128 + 65536;
+  /* The 64 KiB malformed-image fixture fits TEST_FILE_BYTES after its header. */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memset(bad.data + 128, 0, 65536);
   put(bad.data + 128, 0xe12fff1e);
   put(bad.data + 28, 12);
@@ -459,6 +515,8 @@ int main(int argc, char** argv) {
   unsigned char journals_before[2][40];
   unsigned journal_sizes[2], journal_present[2], syncs_before = f.syncs;
   for (unsigned j = 0; j < 2; ++j) {
+    /* Each destination is exactly one complete 40-byte on-disk journal. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     memcpy(journals_before[j], f.files[4 + j].data, 40);
     journal_sizes[j] = f.files[4 + j].n;
     journal_present[j] = f.files[4 + j].present;

@@ -1,0 +1,19 @@
+{
+  "name": "GRAPHPAD",
+  "display_name": "GraphPad Studio",
+  "description": "Updated native sketch sheet. Package metadata changes preserve your original App name, notes, settings and saved page.",
+  "app_id": 5,
+  "app_version": 65537,
+  "abi": 65540,
+  "min_core": 65540,
+  "capabilities": 3874,
+  "stack_bytes": 8192,
+  "heap_bytes": 0,
+  "entry_kind": "gui",
+  "icon": {
+    "width": 16,
+    "height": 16,
+    "format": 1,
+    "data_hex": "ffff8001800187f187f187f187f187f187f187f187f187f1800180018001ffff"
+  }
+}

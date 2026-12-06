@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Build independent Aspex ARM applications. No firmware/Core is linked here."""
 
-from pathlib import Path
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
@@ -11,17 +12,21 @@ import shlex
 import shutil
 import subprocess
 import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from runtime.tools.axf import pack_elf, parse
+from tools.json_data import bool_value, list_value, load_object, object_value, str_value
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "runtime/tools"))
-from axf import pack_elf, parse
 
 
-def digest(path):
+def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def main():
+def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--out", type=Path, default=ROOT / "build/apps")
     p.add_argument("--dist", type=Path, default=ROOT / "dist/apps")
@@ -48,8 +53,9 @@ def main():
     newlib_dir = args.newlib_dir or compiler_root / "lib/arm-none-eabi/newlib"
     newlib_include = args.newlib_include or compiler_root / "include/newlib"
     manifest_path = args.manifest.resolve()
-    manifest = json.loads(manifest_path.read_text())
-    commands, records = [], []
+    manifest = load_object(manifest_path)
+    commands: list[list[str]] = []
+    records: list[dict[str, object]] = []
     source_paths = {
         Path(__file__).resolve(),
         manifest_path,
@@ -59,6 +65,7 @@ def main():
         ROOT / "runtime/tools/axf.py",
         ROOT / "tools/arm_image.py",
     }
+    source_paths.update((ROOT / "sdk/include").glob("*.h"))
     flags = [
         "-mcpu=arm926ej-s",
         "-marm",
@@ -90,36 +97,38 @@ def main():
     )
     with (out / "compile.log").open("w") as log:
 
-        def run(command):
-            command = list(map(str, command))
-            commands.append(command)
-            log.write("$ " + shlex.join(command) + "\n")
+        def run(command: Sequence[str | Path]) -> str:
+            argv = list(map(str, command))
+            commands.append(argv)
+            log.write("$ " + shlex.join(argv) + "\n")
             done = subprocess.run(
-                command,
+                argv,
                 cwd=ROOT,
                 env=environment,
                 text=True,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
+                check=False,
             )
             log.write(done.stdout)
             log.flush()
             if done.returncode:
                 raise RuntimeError(
-                    str(done.returncode) + ": " + shlex.join(command) + "\n" + done.stdout
+                    str(done.returncode) + ": " + shlex.join(argv) + "\n" + done.stdout
                 )
             return done.stdout
 
         version = run([compiler, "--version"]).splitlines()[0]
-        for row in manifest["apps"]:
-            name = row["artifact"]
+        for entry in list_value(manifest["apps"], "apps"):
+            row = object_value(entry, "application manifest")
+            name = str_value(row["artifact"], "artifact")
             # Manifest paths are relative to the manifest, so users may build
             # applications from another directory with the same SDK.
             sources = [
-                (manifest_path.parent / item).resolve()
-                for item in row.get("sources", [row.get("source")])
+                (manifest_path.parent / str_value(item, "source")).resolve()
+                for item in list_value(row.get("sources", [row.get("source")]), "sources")
             ]
-            standard_c = row.get("standard_c", False)
+            standard_c = bool_value(row.get("standard_c", False), "standard_c")
             extra_flags, libraries = [], []
             linker_script = ROOT / "apps/app.ld"
             if standard_c:
@@ -160,7 +169,7 @@ def main():
                 out / (name + ("" if i == 0 else "-" + str(i)) + ".o") for i in range(len(sources))
             ]
             elf = out / (name + ".elf")
-            for source, obj in zip(sources, objects):
+            for source, obj in zip(sources, objects, strict=True):
                 run([compiler, *flags, *extra_flags, "-c", source, "-o", obj])
             run(
                 [
@@ -205,7 +214,7 @@ def main():
                     ).strip()
                 )
                 record["libgcc_archive_sha256"] = digest(gcc_library)
-                selected = {}
+                selected: dict[str, set[str]] = {}
                 map_head = (
                     (out / (name + ".map")).read_text().split("Discarded input sections", 1)[0]
                 )

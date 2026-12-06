@@ -16,6 +16,15 @@ void ax_resource_scope_begin(struct ax_service_scope* s, ax_u32 app_id,
   s->backend = backend;
   s->next_token = 1;
 }
+void ax_services_workspace(struct ax_service_scope* s, struct ax_api* api, void* workspace,
+                           const struct ax_workspace_backend* backend) {
+  if (!scope(s) || !api || api->context != s || !workspace || !backend || !backend->read ||
+      !backend->replace)
+    return;
+  s->workspace = workspace;
+  s->workspace_backend = backend;
+  api->capabilities |= AX_CAP_WORKSPACE_FILES;
+}
 static struct ax_scope_file* file(struct ax_service_scope* s, ax_i32 token) {
   if (!s || token <= 0)
     return (void*)0;
@@ -33,7 +42,7 @@ static ax_i32 open_named(struct ax_service_scope* s, const ax_u16* name, ax_u32 
   struct ax_scope_file* f = s->backend->allocate((ax_u32)sizeof(*f));
   if (!f)
     return AX_E_RESOURCE;
-  f->token = (ax_i32)s->next_token++;
+  *f = (struct ax_scope_file){.token = (ax_i32)s->next_token++};
   f->raw = s->backend->open(name, mode == AX_FILE_READ ? "r" : "w");
   if (f->raw < 0) {
     s->backend->release(f);
@@ -154,6 +163,60 @@ ax_i32 ax_app_file_open_named(void* context, const char* leaf, ax_u32 mode) {
   s->backend->release(name);
   return rc;
 }
+ax_i32 ax_app_file_open_workspace(void* context, const char* leaf, ax_u32 mode) {
+  struct ax_service_scope* s = scope(context);
+  if (!s || !s->workspace || !s->workspace_backend)
+    return AX_E_UNAVAILABLE;
+  if (mode != AX_FILE_READ && mode != AX_FILE_WRITE)
+    return AX_E_ARGUMENT;
+  ax_u32 units, name_bytes = 0;
+  ax_status status = utf8_leaf(leaf, 0, &units);
+  if (status)
+    return status;
+  while (leaf[name_bytes]) {
+    if (name_bytes == 0xFFFFFFFEu)
+      return AX_E_RESOURCE;
+    ++name_bytes;
+  }
+  if (s->next_token > 0x7FFFFFFFu)
+    return AX_E_RESOURCE;
+  struct ax_scope_file* f = s->backend->allocate((ax_u32)sizeof(*f));
+  if (!f)
+    return AX_E_RESOURCE;
+  *f = (struct ax_scope_file){.token = (ax_i32)s->next_token++, .mode = mode};
+  f->workspace_name = s->backend->allocate(name_bytes + 1);
+  if (!f->workspace_name) {
+    s->backend->release(f);
+    return AX_E_RESOURCE;
+  }
+  for (ax_u32 i = 0; i <= name_bytes; ++i)
+    f->workspace_name[i] = leaf[i];
+  if (mode == AX_FILE_READ) {
+    const void* source = 0;
+    status = s->workspace_backend->read(s->workspace, leaf, &source, &f->length);
+    if (status || f->length > 0x7FFFFFFFu || (!source && f->length)) {
+      status = AX_E_IO;
+      goto failed;
+    }
+    if (f->length) {
+      f->data = s->backend->allocate(f->length);
+      if (!f->data) {
+        status = AX_E_RESOURCE;
+        goto failed;
+      }
+      for (ax_u32 i = 0; i < f->length; ++i)
+        f->data[i] = ((const ax_u8*)source)[i];
+    }
+    f->capacity = f->length;
+  }
+  f->next = s->files;
+  s->files = f;
+  return f->token;
+failed:
+  s->backend->release(f->workspace_name);
+  s->backend->release(f);
+  return status;
+}
 ax_i32 ax_app_file_read(void* context, ax_i32 token, void* buffer, ax_u32 count) {
   struct ax_scope_file* f = file(scope(context), token);
   if (!f || f->mode != AX_FILE_READ)
@@ -162,18 +225,60 @@ ax_i32 ax_app_file_read(void* context, ax_i32 token, void* buffer, ax_u32 count)
     return AX_E_ARGUMENT;
   if (!count)
     return 0;
+  if (f->workspace_name) {
+    if (count > f->length - f->position)
+      count = f->length - f->position;
+    for (ax_u32 i = 0; i < count; ++i)
+      ((ax_u8*)buffer)[i] = f->data[f->position + i];
+    f->position += count;
+    return (ax_i32)count;
+  }
   ax_i32 n = scope(context)->backend->read(f->raw, buffer, count);
   return n < 0 || (ax_u32)n > count ? AX_E_IO : n;
 }
 ax_i32 ax_app_file_write(void* context, ax_i32 token, const void* buffer, ax_u32 count) {
-  struct ax_scope_file* f = file(scope(context), token);
+  struct ax_service_scope* s = scope(context);
+  struct ax_scope_file* f = file(s, token);
   if (!f || f->mode != AX_FILE_WRITE)
     return AX_E_HANDLE;
-  if ((!buffer && count) || count > 0x7FFFFFFFu)
+  if ((!buffer && count) || count > 0x7FFFFFFFu) {
+    if (f->workspace_name)
+      f->write_error = AX_E_ARGUMENT;
     return AX_E_ARGUMENT;
+  }
   if (!count)
     return 0;
-  ax_i32 n = scope(context)->backend->write(f->raw, buffer, count);
+  if (f->workspace_name) {
+    if (f->write_error)
+      return f->write_error;
+    if (count > 0x7FFFFFFFu - f->position) {
+      f->write_error = AX_E_RESOURCE;
+      return f->write_error;
+    }
+    ax_u32 needed = f->position + count;
+    if (needed > f->capacity) {
+      ax_u32 capacity = f->capacity > 0x3FFFFFFFu ? needed : f->capacity * 2u;
+      if (capacity < needed)
+        capacity = needed;
+      ax_u8* data = s->backend->allocate(capacity);
+      if (!data) {
+        f->write_error = AX_E_RESOURCE;
+        return f->write_error;
+      }
+      for (ax_u32 i = 0; i < f->length; ++i)
+        data[i] = f->data[i];
+      if (f->data)
+        s->backend->release(f->data);
+      f->data = data;
+      f->capacity = capacity;
+    }
+    for (ax_u32 i = 0; i < count; ++i)
+      f->data[f->position + i] = ((const ax_u8*)buffer)[i];
+    f->position = needed;
+    f->length = needed;
+    return (ax_i32)count;
+  }
+  ax_i32 n = s->backend->write(f->raw, buffer, count);
   return n < 0 || (ax_u32)n > count ? AX_E_IO : n;
 }
 ax_status ax_app_file_close(void* context, ax_i32 token) {
@@ -187,6 +292,17 @@ ax_status ax_app_file_close(void* context, ax_i32 token) {
     return AX_E_HANDLE;
   struct ax_scope_file* f = *link;
   *link = f->next;
+  if (f->workspace_name) {
+    ax_status status = f->write_error;
+    if (!status && f->mode == AX_FILE_WRITE &&
+        s->workspace_backend->replace(s->workspace, f->workspace_name, f->data, f->length))
+      status = AX_E_IO;
+    if (f->data)
+      s->backend->release(f->data);
+    s->backend->release(f->workspace_name);
+    s->backend->release(f);
+    return status;
+  }
   ax_i32 result = s->backend->close(f->raw);
   /* Opening with "w" truncates even without a write call. A failed close
    * can also have changed persistent state, so still attempt the barrier

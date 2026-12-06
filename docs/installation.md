@@ -5,9 +5,11 @@ open a physical calculator. The supported image checks, measured updater
 behavior and outstanding hardware conditions are listed in
 [Compatibility](compatibility.md) and [Acceptance](acceptance.md).
 
-Aspex installation has two stages. Install the permanent bootstrap once, then
-install the external Runtime and applications as files. A later Runtime or
-application update uses the second stage only. Preserve the most recent stopped
+Aspex installation has two stages. Install the matching permanent Bootstrap,
+then install the external Runtime and applications as files. Ordinary later
+Runtime and application updates use the second stage only. The 2.1 release
+requires Bootstrap ABI 1.1; an existing 2.0.3 environment also needs that
+Bootstrap update. ABI 1.0–1.4 applications remain compatible. Preserve the most recent stopped
 NAND when starting the next model session; an old checkpoint also contains old
 user data.
 
@@ -30,17 +32,17 @@ model session. A different valid initialized state can be supplied, but its
 identity and original first-run completion must be recorded independently.
 
 ```sh
-make build OUT=build/platform STOCK=inputs/firmware.sb
-python tools/model_checkpoint.py snapshot \
+poetry run make build OUT=build/platform STOCK=inputs/firmware.sb
+poetry run python tools/model_checkpoint.py snapshot \
   --input inputs/stock-nand.bin.gz --out checkpoints/before-aspex
-python tools/model_install.py \
+poetry run python tools/model_install.py \
   --firmware build/platform/firmware/aspex-runtime-rev19148.sb \
   --updater inputs/updater.sb \
   --binary build/emulator/qemu-system-arm \
   --binary-receipt build/emulator/build-receipt.json \
   --seed checkpoints/before-aspex/nand.bin.gz --out runs/bootstrap
-python tools/audit_model_update.py runs/bootstrap --out runs/bootstrap/audit.json
-python tools/model_checkpoint.py snapshot \
+poetry run python tools/audit_model_update.py runs/bootstrap --out runs/bootstrap/audit.json
+poetry run python tools/model_checkpoint.py snapshot \
   --input runs/bootstrap/nand-working.bin --out checkpoints/bootstrap
 ```
 
@@ -66,7 +68,7 @@ readback, selects that Program in the original Program Catalog and presses
 **RUN**. It verifies the actual native command returns before advancing.
 
 ```sh
-python emulator/usb_import.py \
+poetry run python emulator/usb_import.py \
   --seed checkpoints/bootstrap/nand.bin.gz \
   --firmware build/platform/firmware/aspex-runtime-rev19148.sb \
   --build-dir build/platform/bootstrap \
@@ -85,7 +87,7 @@ runner executes this receipt through the original Program Catalog and requires
 a successful storage-sync result. The carrier may subsequently be deleted
 through the original Program Catalog. This workflow requires the current
 bootstrap with explicit storage synchronization, the current firmware image's
-mapper reserved-region repair, and Runtime 2.0.3. The stream runner checks the
+mapper reserved-region repair, and Runtime 2.1.0 or later. The stream runner checks the
 firmware profile before creating a working NAND or starting the model, and
 rejects an older integration image without this repair. Updating only AXRT does
 not update the permanent bootstrap or original-system instruction.
@@ -133,7 +135,7 @@ not a substitute for that check.
 ## 3. Launch from the original Apps Catalog
 
 ```sh
-python emulator/ui.py \
+poetry run python emulator/ui.py \
   --binary build/emulator/qemu-system-arm \
   --candidate build/platform/firmware/aspex-runtime-rev19148.sb \
   --seed runs/graphpad-install/nand-checkpoint.bin.gz \
@@ -159,7 +161,7 @@ unique `app_id` stable and increase `app_version` for an update. Generate a
 stream from the new file:
 
 ```sh
-python apps/tools/make_installer.py dist/apps/my-app.axf \
+poetry run python apps/tools/make_installer.py dist/apps/my-app.axf \
   --stream --name AXCHUNK --out dist/installers
 ```
 
@@ -179,8 +181,11 @@ unusable graphical row.
 
 Original Apps **SAVE** creates another named App workspace for the same package.
 Each copy keeps its own name, note, associated Program and numeric settings;
-package updates and enable/disable operations synchronize every copy. Files
-accessed through the native SDK are shared by the stable package ID.
+package updates and enable/disable operations synchronize every copy. The existing
+named-file API shares files by the stable package ID. ABI 1.5 additionally
+provides workspace files inside each original App body; SAVE copies their
+current contents and subsequent edits remain independent. See the
+[workspace storage contract](development/workspace-storage.md).
 
 Original Apps **Delete** removes the selected workspace. Other SAVE copies
 remain usable; deleting the final copy also uninstalls the native package.
@@ -205,13 +210,16 @@ PPL management remains available for scripts and development:
 Build a higher Runtime version and generate its AXRT stream:
 
 ```sh
-python integration/build_runtime.py --version 0x00020004 \
+poetry run python integration/build_runtime.py --version 0x00020101 \
   --out build/runtime-update --dist dist/runtime-update
-python apps/tools/make_installer.py dist/runtime-update/aspex-runtime.axrt \
+poetry run python apps/tools/make_installer.py dist/runtime-update/aspex-runtime.axrt \
   --stream --name AXCHUNK --out dist/runtime-installers
 ```
 
-Use the same USB/Program workflow with the latest state and unchanged bootstrap.
+Use the same USB/Program workflow with the latest state and a compatible
+Bootstrap ABI 1.1. The Bootstrap refuses Runtime versions before 2.1 in staging,
+active selection, fallback and rollback, so old code cannot discard workspace
+metadata. For later compatible updates, the Bootstrap remains unchanged.
 For mixed manifests observed across an update, `--additional-runtime AXRT
 BUILD_DIR` supplies another exact known module identity. A successful SEAL
 publishes the new bank only after validation and readback. Normal same-version
@@ -226,7 +234,7 @@ absent or disabled:
 | `ASPEXRT(0,0,0)` | Query the active Runtime version |
 | `ASPEXRT(0,1,0)` | Query absent/active/disabled/invalid state |
 | `ASPEXRT(4,0,0)` | Disable Runtime, retaining recovery banks |
-| `ASPEXRT(5,0,0)` | Validate and republish the retained previous Runtime |
+| `ASPEXRT(5,0,0)` | Validate and republish a retained Runtime meeting the Bootstrap version floor |
 | `ASPEXRT(6,0,0)` | Disable execution and remove the owned Runtime payload/stage |
 | `ASPEXRT(7,0,0)` | Commit closed-file cache and NAND mapping changes; return zero on success |
 

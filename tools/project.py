@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""Run maintained C quality tasks using the actual ARM GCC build commands.
+
+Clang only parses and analyzes these sources. The existing Makefile and build
+scripts still produce every target binary and execute the C contract tests.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import uuid
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TypedDict
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tests.test_catalog_control import compile_command
+from tools.json_data import list_value, load_object, object_value, str_value
+
+ROOT = Path(__file__).resolve().parents[1]
+COMPONENTS = ("apps", "bootstrap", "catalog", "integration", "runtime", "sdk", "services")
+RECEIPTS = (
+    "bootstrap/build.json",
+    "runtime-build/build.json",
+    "app-build/build-report.json",
+    "loader-checks/build.json",
+    "sdk-checks/verification.json",
+)
+
+
+class CompileEntry(TypedDict):
+    directory: str
+    file: str
+    arguments: list[str]
+
+
+def run(command: Sequence[str], environment: dict[str, str]) -> None:
+    subprocess.run(command, cwd=ROOT, env=environment, check=True)
+
+
+def environment() -> dict[str, str]:
+    result = dict(os.environ)
+    # Also support invoking .venv/bin/python directly: the locked Clang tools
+    # live alongside that interpreter even if the shell has not activated it.
+    result["PATH"] = str(Path(sys.executable).parent) + os.pathsep + result.get("PATH", "")
+    prefix = result.get("CROSS_COMPILE", "arm-none-eabi-")
+    if shutil.which(prefix + "gcc", path=result.get("PATH")) is None:
+        directory = ROOT / "toolchain/sysroot/usr/bin"
+        result["PATH"] = str(directory) + os.pathsep + result.get("PATH", "")
+    return result
+
+
+def sources(suffixes: tuple[str, ...]) -> list[Path]:
+    return sorted(
+        path
+        for directory in COMPONENTS
+        for path in (ROOT / directory).rglob("*")
+        if path.is_file() and path.suffix in suffixes
+    )
+
+
+def format_sources(check: bool, env: dict[str, str]) -> None:
+    options = ["--dry-run", "--Werror"] if check else ["-i"]
+    run(["clang-format", *options, *map(str, sources((".c", ".h")))], env)
+
+
+def new_output() -> Path:
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
+    return ROOT / "build/quality" / f"run-{stamp}-{uuid.uuid4().hex[:8]}"
+
+
+def build(output: Path, env: dict[str, str]) -> None:
+    output.parent.mkdir(parents=True, exist_ok=True)
+    run(["make", "build", f"OUT={output}", f"PYTHON={sys.executable}"], env)
+
+
+def recorded_commands(output: Path) -> list[list[str]]:
+    result: list[list[str]] = []
+    for relative in RECEIPTS:
+        receipt = load_object(output / relative)
+        for entry in list_value(receipt["commands"], relative + " commands"):
+            if isinstance(entry, dict):
+                record = object_value(entry)
+                if record.get("exit_code") != 0:
+                    raise ValueError(f"Cannot analyze a failed build command in {relative}")
+                entry = record["argv"]
+            result.append([str_value(value) for value in list_value(entry)])
+    # These small harnesses are compiled by unittest, outside reproduce.py.
+    # Reuse the test's own command builder so its defines cannot drift here.
+    result.extend(
+        [
+            compile_command(
+                ["integration/module.c", "integration/tests/catalog_control.c"],
+                [],
+                output / "analysis-catalog-control",
+            ),
+            compile_command(
+                ["integration/command.c", "integration/tests/command_storage.c"],
+                ["ASPEX_CATALOG"],
+                output / "analysis-command-storage",
+            ),
+        ]
+    )
+    return result
+
+
+def arm_includes(compiler: str, env: dict[str, str]) -> list[str]:
+    executable = shutil.which(compiler, path=env.get("PATH"))
+    if executable is None:
+        raise FileNotFoundError(f"ARM GCC is unavailable: {compiler}")
+    # This is the same newlib installation layout used by apps/build.py.
+    newlib = Path(executable).resolve().parents[1] / "include/newlib"
+    found = subprocess.run(
+        [executable, "-print-file-name=include"],
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    internal = Path(found.stdout.strip()).resolve()
+    if not (newlib / "stdio.h").is_file() or not (internal / "unwind.h").is_file():
+        raise FileNotFoundError("Install the pinned ARM GCC and newlib with toolchain/install.py")
+    # Keep Clang's builtins first; use GCC's real ARM EHABI header as a fallback.
+    return ["--target=arm-none-eabi", "-isystem", str(newlib), "-idirafter", str(internal)]
+
+
+def compile_entries(
+    command: list[str], include_cache: dict[str, list[str]], env: dict[str, str]
+) -> list[CompileEntry]:
+    inputs = [item for item in command[1:] if not item.startswith("-") and item.endswith(".c")]
+    if not inputs:
+        return []
+    flags: list[str] = []
+    arguments = iter(command[1:])
+    for argument in arguments:
+        if argument == "-o":
+            next(arguments)
+        elif (
+            argument in inputs
+            or argument.endswith((".o", ".a"))
+            or argument in ("-c", "-no-pie", "-nostdlib")
+            or argument.startswith(("-Wl,", "-l"))
+        ):
+            continue
+        elif argument == "-mthumb-interwork":
+            # GCC code-generation switch; Clang uses ARM/Thumb interworking by
+            # default. Keep -mthumb/-marm and the ARM926 EABI settings intact.
+            continue
+        else:
+            flags.append(argument)
+    if "-mcpu=arm926ej-s" in command:
+        if command[0] not in include_cache:
+            include_cache[command[0]] = arm_includes(command[0], env)
+        flags = include_cache[command[0]] + flags
+    return [
+        {
+            "directory": str(ROOT),
+            "file": str((ROOT / source).resolve()),
+            "arguments": ["clang", *flags, "-c", str((ROOT / source).resolve())],
+        }
+        for source in inputs
+    ]
+
+
+def tidy(output: Path, env: dict[str, str]) -> None:
+    commands = recorded_commands(output)
+    include_cache: dict[str, list[str]] = {}
+    entries: list[CompileEntry] = []
+    seen: set[tuple[str, ...]] = set()
+    for command in commands:
+        for entry in compile_entries(command, include_cache, env):
+            key = tuple(entry["arguments"])
+            if key not in seen:
+                entries.append(entry)
+                seen.add(key)
+    expected = set(sources((".c",)))
+    covered = {Path(entry["file"]) for entry in entries}
+    if expected != covered:
+        missing = sorted(str(path.relative_to(ROOT)) for path in expected - covered)
+        extra = sorted(str(path) for path in covered - expected)
+        raise ValueError(f"Compile database coverage differs: missing={missing}; extra={extra}")
+    database = output / "clang"
+    database.mkdir()
+    (database / "compile_commands.json").write_text(
+        json.dumps(entries, indent=2) + "\n", encoding="utf-8"
+    )
+    print(f"Clang: {len(entries)} compile configurations, {len(covered)} C sources", flush=True)
+    run(["clang-tidy", "-p", str(database), *map(str, sorted(covered))], env)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest="task", required=True)
+    formatting = subparsers.add_parser("cpp-format", help="Format every maintained C source/header")
+    formatting.add_argument("--check", action="store_true")
+    for task in ("build", "cpp-test", "cpp-tidy", "cpp-check"):
+        subparser = subparsers.add_parser(task)
+        subparser.add_argument("--out", type=Path, help="New output directory (never overwrites)")
+    args = parser.parse_args()
+    env = environment()
+    if args.task == "cpp-format":
+        format_sources(args.check, env)
+        return
+    output = args.out.resolve() if args.out else new_output()
+    if args.task == "cpp-check":
+        format_sources(True, env)
+    build(output, env)
+    if args.task in ("cpp-tidy", "cpp-check"):
+        tidy(output, env)
+    if args.task in ("cpp-test", "cpp-check"):
+        run(["make", "test-catalog", f"PYTHON={sys.executable}"], env)
+        run(
+            [
+                sys.executable,
+                "bootstrap/tests/check_runtime_gate.py",
+                "--build-dir",
+                str(output / "bootstrap"),
+                "--out",
+                str(output / "bootstrap/runtime-gate.json"),
+            ],
+            env,
+        )
+
+
+if __name__ == "__main__":
+    main()

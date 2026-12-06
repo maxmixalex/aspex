@@ -8,12 +8,9 @@ through QMP; no guest-memory or register writes occur after the SB boot.
 from __future__ import annotations
 
 import argparse
-from datetime import datetime
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import os
-from pathlib import Path
 import secrets
 import signal
 import socket
@@ -21,18 +18,26 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
+from contextlib import suppress
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from types import FrameType
+from typing import BinaryIO
 from urllib.parse import urlsplit
 
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tools"))
-sys.path.insert(0, str(ROOT / "firmware"))
-from model_protocol import QMP, RSP, port
-from model_checkpoint import digest, source_stream, stream_copy
-from model_install import dispatch_updater
-from sb_gate import inspect
-from input_keys import BUTTONS, LETTERS
+sys.path.insert(0, str(ROOT))
+from emulator.input_keys import BUTTONS, LETTERS
+from emulator.observer_transport import ObservedRSP
+from firmware.sb_gate import inspect
+from tools.json_data import bool_value, decode_object, int_value, object_value, str_value
+from tools.model_checkpoint import digest, source_stream, stream_copy
+from tools.model_install import dispatch_updater
+from tools.model_protocol import QMP, port
 
 KEYS = set("0123456789") | {
     "ret",
@@ -58,11 +63,23 @@ KEYS = set("0123456789") | {
 }
 
 
-class BootRSP(RSP):
+class PanelArguments(argparse.Namespace):
+    binary: Path
+    candidate: Path
+    seed: Path
+    out: Path
+    library_path: Path | None
+    port: int
+    boot_seconds: float
+    hold_ms: int
+    release_ms: int
+
+
+class BootRSP(ObservedRSP):
     sealed = False
     writes = 0
 
-    def send(self, body):
+    def send(self, body: str) -> None:
         if body.startswith(("M", "X", "P", "G")):
             if self.sealed:
                 raise RuntimeError("Guest writes are disabled after boot")
@@ -71,11 +88,14 @@ class BootRSP(RSP):
 
 
 class Panel:
-    def __init__(self, args):
+    def __init__(self, args: PanelArguments) -> None:
         self.args = args
         self.out = args.out.resolve()
         self.out.mkdir(parents=True, exist_ok=False)
-        self.process = self.qmp = self.rsp = self.errors = None
+        self.process: subprocess.Popen[bytes] | None = None
+        self.qmp: QMP | None = None
+        self.rsp: BootRSP | None = None
+        self.errors: BinaryIO | None = None
         self.qmp_lock = threading.Lock()
         self.action_lock = threading.Lock()
         self.frame = b""
@@ -83,7 +103,8 @@ class Panel:
         self.width, self.height = 576, 1152
         self.closed = False
         self.nand = self.out / "nand-working.bin"
-        self.report = {
+        self.actions: list[dict[str, object]] = []
+        self.report: dict[str, object] = {
             "schema": "aspex.local-front-panel.v1",
             "physical_device_test": False,
             "seed_sha256": digest(args.seed),
@@ -91,18 +112,18 @@ class Panel:
             "binary_sha256": digest(args.binary),
             "input_model": "normal QMP front-panel mouse and key down/up",
             "boot_events": [],
-            "actions": [],
+            "actions": self.actions,
         }
 
-    def save(self):
+    def save(self) -> None:
         (self.out / "session.json").write_text(json.dumps(self.report, indent=2) + "\n")
 
-    def boot(self):
-        gate = {}
+    def boot(self) -> None:
+        gate: dict[str, object] = {}
         sections = inspect(self.args.candidate.read_bytes(), gate)
         with source_stream(self.args.seed) as reader, self.nand.open("xb") as writer:
             size, raw_hash = stream_copy(reader, writer)
-        self.report.update(initial_nand_sha256=raw_hash, nand_bytes=size)
+        self.report.update({"initial_nand_sha256": raw_hash, "nand_bytes": size})
         gp, qp = port(), port()
         cmd = [
             str(self.args.binary.resolve()),
@@ -146,7 +167,7 @@ class Panel:
         self.report["owned_pid"] = self.process.pid
         self.qmp = QMP(qp, self.process)
         self.qmp.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        self.rsp = BootRSP(gp)
+        self.rsp = BootRSP(gp, self.out)
         dispatch_updater(self.rsp, sections, gate, self.report)
         self.rsp.sealed = True
         self.report["post_boot_guest_write_guard"] = True
@@ -158,10 +179,10 @@ class Panel:
         (self.out / "boot.png").write_bytes(self.frame)
         self.save()
 
-    def alive(self):
+    def alive(self) -> bool:
         return bool(self.process and self.process.poll() is None and not self.closed)
 
-    def screenshot(self, force=False):
+    def screenshot(self, force: bool = False) -> bytes:
         with self.qmp_lock:
             if not force and self.frame and time.monotonic() - self.frame_time < 0.12:
                 return self.frame
@@ -170,6 +191,8 @@ class Panel:
                     return self.frame
                 raise RuntimeError("Emulator has stopped")
             ppm = self.out / "frame.ppm"
+            if self.qmp is None:
+                raise RuntimeError("Emulator QMP is not connected")
             self.qmp.command("screendump", filename=str(ppm))
             with Image.open(ppm) as im:
                 self.width, self.height = im.size
@@ -180,11 +203,13 @@ class Panel:
             self.frame_time = time.monotonic()
             return self.frame
 
-    def press(self, event, record):
-        if not self.alive():
+    def press(
+        self, event: Callable[[bool], list[dict[str, object]]], record: dict[str, object]
+    ) -> None:
+        if not self.alive() or self.qmp is None:
             raise RuntimeError("Emulator has stopped")
         with self.qmp_lock:
-            if not self.qmp.command("query-status")["running"]:
+            if not bool_value(object_value(self.qmp.command("query-status"))["running"]):
                 self.qmp.command("cont")
             self.qmp.command("input-send-event", events=event(True))
         try:
@@ -194,9 +219,9 @@ class Panel:
                 if self.alive():
                     self.qmp.command("input-send-event", events=event(False))
         time.sleep(self.args.release_ms / 1000)
-        self.report["actions"].append(record)
+        self.actions.append(record)
 
-    def key(self, name):
+    def key(self, name: str) -> None:
         if name not in KEYS:
             raise ValueError("Unsupported key")
         self.press(
@@ -206,12 +231,12 @@ class Panel:
             {"key": name},
         )
 
-    def click(self, x, y):
+    def click(self, x: int, y: int) -> None:
         x, y = int(x), int(y)
         if not (0 <= x < self.width and 0 <= y < self.height):
             raise ValueError("Click is outside the panel")
 
-        def event(down):
+        def event(down: bool) -> list[dict[str, object]]:
             return [
                 {
                     "type": "abs",
@@ -227,7 +252,7 @@ class Panel:
         self.press(event, {"click": [x, y]})
 
     @staticmethod
-    def text_actions(text):
+    def text_actions(text: object) -> list[str]:
         if not isinstance(text, str) or not 1 <= len(text) <= 160:
             raise ValueError("Enter 1–160 command characters")
         punctuation = {
@@ -256,21 +281,22 @@ class Panel:
                 )
         return actions
 
-    def action(self, request):
+    def action(self, request: dict[str, object]) -> dict[str, bool]:
         # Validate the entire command before sending its first physical key.
         kind = request.get("kind")
         actions = self.text_actions(request.get("text")) if kind == "text" else None
         with self.action_lock:
             if kind == "key":
-                self.key(request.get("key"))
+                self.key(str_value(request.get("key")))
             elif kind == "click":
-                self.click(request.get("x"), request.get("y"))
+                self.click(int_value(request.get("x")), int_value(request.get("y")))
             elif kind == "button":
-                name = request.get("name")
+                name = str_value(request.get("name"))
                 if name not in BUTTONS:
                     raise ValueError("Unknown panel button")
                 self.click(*BUTTONS[name])
             elif kind == "text":
+                assert actions is not None
                 for action in actions:
                     category, name = action.split(":", 1)
                     self.key(name) if category == "key" else self.click(*BUTTONS[name])
@@ -281,14 +307,17 @@ class Panel:
             self.save()
         return {"ok": True}
 
-    def close(self):
+    def close(self) -> None:
         if self.closed:
             return
         self.closed = True
         if self.process and self.process.poll() is None:
             try:
                 with self.qmp_lock:
-                    self.qmp.command("quit")
+                    if self.qmp is not None:
+                        self.qmp.command("quit")
+                    else:
+                        self.process.terminate()
                 self.process.wait(timeout=5)
             except (OSError, RuntimeError, subprocess.TimeoutExpired):
                 self.process.terminate()
@@ -298,6 +327,7 @@ class Panel:
                     self.process.kill()
                     self.process.wait(timeout=5)
         if self.rsp:
+            self.rsp.close()
             self.rsp.s.close()
         if self.qmp:
             self.qmp.file.close()
@@ -308,41 +338,40 @@ class Panel:
             self.report["final_nand_sha256"] = digest(self.nand)
         self.report["seed_unchanged"] = digest(self.args.seed) == self.report["seed_sha256"]
         self.report["exit_code"] = self.process.returncode if self.process else None
-        try:
-            import resource
+        if sys.platform != "win32":
+            try:
+                import resource
 
-            self.report["child_peak_RSS_KiB"] = resource.getrusage(
-                resource.RUSAGE_CHILDREN
-            ).ru_maxrss
-        except ImportError:
-            pass
+                self.report["child_peak_RSS_KiB"] = resource.getrusage(
+                    resource.RUSAGE_CHILDREN
+                ).ru_maxrss
+            except ImportError:
+                pass
         self.report["closed"] = True
         self.save()
 
 
-def make_server(panel, http_port):
+def make_server(panel: Panel, http_port: int) -> ThreadingHTTPServer:
     token = secrets.token_hex(24)
     document = (
         Path(__file__).with_suffix(".html").read_text().replace("__ASPEX_TOKEN__", token).encode()
     )
 
     class Handler(BaseHTTPRequestHandler):
-        def log_message(self, *_):
+        def log_message(self, format: str, *args: object) -> None:
             pass
 
-        def respond(self, status, data, mime="application/json"):
+        def respond(self, status: int, data: bytes, mime: str = "application/json") -> None:
             self.send_response(status)
             self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
-            try:
+            with suppress(BrokenPipeError, ConnectionResetError):
                 self.wfile.write(data)
-            except (BrokenPipeError, ConnectionResetError):
-                pass
 
-        def do_GET(self):
+        def do_GET(self) -> None:
             path = urlsplit(self.path).path
             try:
                 if path == "/":
@@ -361,7 +390,7 @@ def make_server(panel, http_port):
             except (OSError, RuntimeError) as error:
                 self.respond(503, json.dumps({"error": str(error)}).encode())
 
-        def do_POST(self):
+        def do_POST(self) -> None:
             if self.headers.get("X-Aspex-Token") != token:
                 self.respond(403, b'{"error":"Invalid session"}')
                 return
@@ -369,9 +398,7 @@ def make_server(panel, http_port):
                 length = int(self.headers.get("Content-Length", "0"))
                 if not 0 < length <= 4096:
                     raise ValueError("Invalid request size")
-                request = json.loads(self.rfile.read(length))
-                if not isinstance(request, dict):
-                    raise ValueError("Expected a JSON object")
+                request = decode_object(self.rfile.read(length))
                 path = urlsplit(self.path).path
                 if path == "/api/input":
                     result = panel.action(request)
@@ -388,7 +415,7 @@ def make_server(panel, http_port):
     return ThreadingHTTPServer(("127.0.0.1", http_port), Handler)
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("binary", "candidate", "seed"):
         parser.add_argument("--" + name, type=Path, required=True)
@@ -404,7 +431,7 @@ def main():
     parser.add_argument("--boot-seconds", type=float, default=6)
     parser.add_argument("--hold-ms", type=int, default=200)
     parser.add_argument("--release-ms", type=int, default=100)
-    args = parser.parse_args()
+    args = parser.parse_args(namespace=PanelArguments())
     if (
         not 0 <= args.port <= 65535
         or not 50 <= args.hold_ms <= 1000
@@ -415,7 +442,7 @@ def main():
         parser.error("boot-seconds must be 1..60")
     panel = server = None
 
-    def stop_signal(*_):
+    def stop_signal(signum: int, frame: FrameType | None) -> None:
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, stop_signal)

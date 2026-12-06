@@ -12,7 +12,7 @@ The 64-byte header is sixteen little-endian `uint32_t` values. The implementatio
 | 4 | `format` | 1 |
 | 8 | `header_bytes` | 64 |
 | 12 | `firmware_revision` | 19148 for this profile |
-| 16 | `module_version` | Nonzero version number |
+| 16 | `module_version` | At least `0x00020100` (Runtime 2.1.0) for Bootstrap ABI 1.1 |
 | 20 | `image_bytes` | Word-aligned file-backed image length |
 | 24 | `bss_bytes` | Word-aligned zero-initialized extent |
 | 28 | `entry_offset` | Image-relative entry, including ARM/Thumb state bit |
@@ -25,6 +25,14 @@ The 64-byte header is sixteen little-endian `uint32_t` values. The implementatio
 Image bytes follow the header; relocation offsets follow the image. Every relocation site is word-aligned, lies completely inside the image, and appears once in strictly increasing order. Its stored target must refer inside the image plus BSS, with a possible Thumb bit. No external symbol name is resolved by this loader. An aligned heap base is added to each validated target; the BSS is zeroed before execution.
 
 There is no policy limit of 64 KiB. Header arithmetic is checked for unsigned overflow; file reads must fit the original signed read-count contract; allocation also depends on available original OS heap memory. CRC32 detects accidental corruption and incomplete transfer. It is not a publisher signature or an isolation mechanism.
+
+Bootstrap ABI 1.1 advertises workspace support and requires Runtime 2.1.0 or
+newer. SEAL, stored-bank loading, journal selection, fallback and rollback all
+apply the same minimum-version gate. An older bank cannot become executable
+through a recovery path: Runtime 2.0.3 predates workspace-owned Catalog data.
+The container inspection tools can still parse older AXRT files without
+granting permission to execute them. The [ARM gate regressions](tests/check_runtime_gate.py)
+exercise these paths with the production Bootstrap code.
 
 ## Dispatch and lifetime
 

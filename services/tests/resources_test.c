@@ -10,6 +10,7 @@ static unsigned allocations, releases, opens, closes, redraws, syncs;
 static unsigned order, last_close_order, last_sync_order;
 static size_t live_bytes, budget = 1024 * 1024;
 static int fail_close, fail_alloc, fail_open, bad_count, fail_sync;
+static unsigned fail_at_allocation;
 static ax_u16 opened_name[512];
 static unsigned char data[32];
 static unsigned pos, length;
@@ -18,7 +19,7 @@ union allocation_header {
   long double alignment;
 };
 static void* allocate(ax_u32 bytes) {
-  if (fail_alloc || bytes > budget - live_bytes)
+  if (fail_alloc || allocations + 1 == fail_at_allocation || bytes > budget - live_bytes)
     return NULL;
   union allocation_header* p = malloc(sizeof(*p) + bytes);
   assert(p);
@@ -54,6 +55,8 @@ static ax_i32 read_file(ax_i32 h, void* out, ax_u32 count) {
     return (ax_i32)(count + 1);
   if (count > length - pos)
     count = length - pos;
+  /* count is bounded by both the request and the remaining fixture data. */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(out, data + pos, count);
   pos += count;
   return (ax_i32)count;
@@ -62,6 +65,8 @@ static ax_i32 write_file(ax_i32 h, const void* in, ax_u32 count) {
   (void)h;
   if (count > sizeof(data) - pos)
     count = sizeof(data) - pos;
+  /* The preceding capacity check bounds this fixture write. */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(data + pos, in, count);
   pos += count;
   if (pos > length)
@@ -89,6 +94,133 @@ static void redraw(void* p) {
 }
 static const struct ax_resource_backend backend = {
     allocate, release, open_file, read_file, write_file, close_file, surface, redraw, sync_storage};
+
+struct workspace_fixture {
+  ax_u8* data;
+  ax_u32 bytes;
+  unsigned commits;
+  int fail_replace;
+};
+static ax_status workspace_read(void* owner, const char* name, const void** out, ax_u32* bytes) {
+  struct workspace_fixture* workspace = owner;
+  assert(!strcmp(name, "note.dat"));
+  if (!workspace->commits)
+    return AX_E_IO;
+  *out = workspace->data;
+  *bytes = workspace->bytes;
+  return AX_OK;
+}
+static ax_status workspace_replace(void* owner, const char* name, const void* in, ax_u32 bytes) {
+  struct workspace_fixture* workspace = owner;
+  assert(!strcmp(name, "note.dat"));
+  if (workspace->fail_replace)
+    return AX_E_IO;
+  ax_u8* next = bytes ? allocate(bytes) : NULL;
+  if (bytes && !next)
+    return AX_E_RESOURCE;
+  for (ax_u32 i = 0; i < bytes; ++i)
+    next[i] = ((const ax_u8*)in)[i];
+  if (workspace->data)
+    release(workspace->data);
+  workspace->data = next;
+  workspace->bytes = bytes;
+  ++workspace->commits;
+  return AX_OK;
+}
+static const struct ax_workspace_backend workspace_backend = {workspace_read, workspace_replace};
+
+static void check_workspaces(void) {
+  struct ax_service_scope first, second;
+  struct workspace_fixture original = {0}, copy = {0};
+  ax_resource_scope_begin(&first, 8, &backend);
+  ax_resource_scope_begin(&second, 8, &backend);
+  struct ax_api api = {.context = &first};
+  assert(ax_app_file_open_workspace(&first, "note.dat", AX_FILE_WRITE) == AX_E_UNAVAILABLE);
+  ax_services_workspace(&second, &api, &copy, &workspace_backend);
+  assert(!(api.capabilities & AX_CAP_WORKSPACE_FILES));
+  ax_services_workspace(&first, &api, &original, &workspace_backend);
+  assert(api.capabilities & AX_CAP_WORKSPACE_FILES);
+  api.context = &second;
+  ax_services_workspace(&second, &api, &copy, &workspace_backend);
+  assert(ax_app_file_open_workspace(&first, "../note.dat", AX_FILE_WRITE) == AX_E_ARGUMENT);
+  assert(ax_app_file_open_workspace(&first, "note.dat", 0) == AX_E_ARGUMENT);
+  assert(ax_app_file_open_workspace(&first, "note.dat", AX_FILE_READ) == AX_E_IO);
+
+  ax_i32 writer = ax_app_file_open_workspace(&first, "note.dat", AX_FILE_WRITE);
+  assert(writer > 0 && ax_app_file_write(&first, writer, "old", 3) == 3);
+  assert(!original.commits);
+  assert(ax_app_file_close(&first, writer) == AX_OK);
+  assert(original.commits == 1 && original.bytes == 3 && !memcmp(original.data, "old", 3));
+  ax_i32 reader = ax_app_file_open_workspace(&first, "note.dat", AX_FILE_READ);
+  writer = ax_app_file_open_workspace(&first, "note.dat", AX_FILE_WRITE);
+  assert(reader > 0 && writer > reader);
+  assert(ax_app_file_write(&first, writer, "replacement", 11) == 11);
+  assert(ax_app_file_close(&first, writer) == AX_OK);
+  char buffer[16] = {0};
+  assert(ax_app_file_read(&first, reader, buffer, sizeof(buffer)) == 3);
+  assert(!memcmp(buffer, "old", 3));
+  assert(ax_app_file_read(&first, reader, buffer, 1) == 0);
+  assert(ax_app_file_close(&first, reader) == AX_OK);
+
+  /* A stock SAVE clone starts with the same serialized bytes. Later commits
+   * replace one owner's body; they never mutate the clone or an open reader. */
+  assert(workspace_replace(&copy, "note.dat", original.data, original.bytes) == AX_OK);
+  writer = ax_app_file_open_workspace(&first, "note.dat", AX_FILE_WRITE);
+  assert(writer > 0 && ax_app_file_write(&first, writer, "A", 1) == 1);
+  assert(ax_app_file_close(&first, writer) == AX_OK);
+  assert(copy.bytes == 11 && !memcmp(copy.data, "replacement", 11));
+  assert(original.bytes == 1 && original.data[0] == 'A');
+
+  unsigned commits = original.commits;
+  writer = ax_app_file_open_workspace(&first, "note.dat", AX_FILE_WRITE);
+  assert(writer > 0 && ax_app_file_write(&first, writer, "prefix", 6) == 6);
+  fail_alloc = 1;
+  assert(ax_app_file_write(&first, writer, "cannot allocate", 15) == AX_E_RESOURCE);
+  fail_alloc = 0;
+  assert(ax_app_file_close(&first, writer) == AX_E_RESOURCE);
+  assert(original.commits == commits && original.bytes == 1 && original.data[0] == 'A');
+  writer = ax_app_file_open_workspace(&first, "note.dat", AX_FILE_WRITE);
+  assert(writer > 0 && ax_app_file_write(&first, writer, "prefix", 6) == 6);
+  assert(ax_app_file_write(&first, writer, NULL, 1) == AX_E_ARGUMENT);
+  assert(ax_app_file_close(&first, writer) == AX_E_ARGUMENT);
+  assert(original.commits == commits && original.data[0] == 'A');
+
+  writer = ax_app_file_open_workspace(&first, "note.dat", AX_FILE_WRITE);
+  assert(writer > 0 && ax_app_file_write(&first, writer, "draft", 5) == 5);
+  original.fail_replace = 1;
+  assert(ax_app_file_close(&first, writer) == AX_E_IO);
+  original.fail_replace = 0;
+  assert(original.commits == commits && original.bytes == 1 && original.data[0] == 'A');
+  size_t before = live_bytes;
+  fail_at_allocation = allocations + 3;
+  assert(ax_app_file_open_workspace(&first, "note.dat", AX_FILE_READ) == AX_E_RESOURCE);
+  fail_at_allocation = 0;
+  assert(live_bytes == before && !first.files);
+
+  /* Empty replacement is intentional and survives a subsequent read. */
+  writer = ax_app_file_open_workspace(&first, "note.dat", AX_FILE_WRITE);
+  assert(writer > 0 && ax_app_file_close(&first, writer) == AX_OK);
+  reader = ax_app_file_open_workspace(&first, "note.dat", AX_FILE_READ);
+  assert(reader > 0 && ax_app_file_read(&first, reader, buffer, sizeof(buffer)) == 0);
+  assert(ax_app_file_close(&first, reader) == AX_OK);
+  assert(!original.bytes && !original.data);
+  for (unsigned i = 0; i < 40; ++i)
+    assert(ax_app_file_open_workspace(&second, "note.dat", AX_FILE_READ) > 0);
+  writer = ax_app_file_open_workspace(&first, "note.dat", AX_FILE_WRITE);
+  assert(writer > 0 && ax_app_file_write(&first, writer, "cleanup", 7) == 7);
+  assert(ax_services_end(&first) == AX_OK);
+  assert(original.bytes == 7 && !memcmp(original.data, "cleanup", 7));
+  writer = ax_app_file_open_workspace(&second, "note.dat", AX_FILE_WRITE);
+  assert(writer > 0 && ax_app_file_write(&second, writer, "failed cleanup", 14) == 14);
+  copy.fail_replace = 1;
+  assert(ax_services_end(&second) == AX_E_IO);
+  assert(copy.bytes == 11 && !memcmp(copy.data, "replacement", 11));
+  assert(!first.files && !second.files && !first.blocks && !second.blocks);
+  assert(ax_services_end(&second) == AX_OK);
+  release(original.data);
+  release(copy.data);
+  assert(allocations == releases && !live_bytes);
+}
 
 static void check_storage_failures(void) {
   struct ax_service_scope s;
@@ -130,6 +262,8 @@ int main(void) {
   unsigned char* p = ax_app_mem_alloc(&s, 16);
   assert(p && (uintptr_t)p % 8 == 0);
   assert(!memcmp(p, (char[16]){0}, 16));
+  /* Exactly the 16 bytes successfully allocated above are initialized. */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memset(p, 0xA5, 16);
   fail_alloc = 1;
   assert(!ax_app_mem_realloc(&s, p, 128));
@@ -208,7 +342,8 @@ int main(void) {
   assert(ax_app_managed_redraw(&s) == 0 && redraws == 2);
   assert(ax_services_end(&s) == 0 && redraws == 2);
   check_storage_failures();
+  check_workspaces();
   puts("PASS: dynamic allocation/handles, OS exhaustion, realloc, UTF-8 namespaces, stale "
-       "tokens, failure cleanup, writable-close durability errors");
+       "tokens, failure cleanup, writable-close durability errors, workspace snapshots and aborts");
   return 0;
 }

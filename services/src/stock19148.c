@@ -5,7 +5,7 @@
 #define CAPS                                                                                       \
   (AX_CAP_INTEGER | AX_CAP_TIME_KEY | AX_CAP_NUMERIC_ADD | AX_CAP_DIRECT_GRAPHICS |                \
    AX_CAP_MEMORY | AX_CAP_APP_FILES | AX_CAP_MANAGED_GRAPHICS | AX_CAP_NAMED_FILES |               \
-   AX_CAP_REALLOC)
+   AX_CAP_REALLOC | AX_CAP_WORKSPACE_FILES)
 
 static ax_status negotiate(ax_u32 major, ax_u32 minor, ax_u32 revision, ax_u32 caps) {
   if (major != AX_ABI_MAJOR || minor > AX_ABI_MINOR)
@@ -16,11 +16,18 @@ static ax_status negotiate(ax_u32 major, ax_u32 minor, ax_u32 revision, ax_u32 c
     return AX_E_CAPABILITY;
   /* Immutable ABI anchors; complete input identity is pinned by the image
    * builder. The pixel entry is halfword-aligned, not word-aligned. */
+  // NOLINTBEGIN(clang-analyzer-core.FixedAddressDereference)
   if (*(const volatile ax_u32*)AX19148_RESULT_U32_ANCHOR != AX19148_RESULT_U32_WORD ||
       *(const volatile ax_u32*)AX19148_NUMERIC_ADD_ANCHOR != AX19148_NUMERIC_ADD_WORD ||
       *(const volatile ax_u16*)AX19148_PIXEL_ANCHOR != AX19148_PIXEL_HALFWORD)
     return AX_E_FIRMWARE;
+  // NOLINTEND(clang-analyzer-core.FixedAddressDereference)
   return AX_OK;
+}
+static ax_status negotiate_without_workspace(ax_u32 major, ax_u32 minor, ax_u32 revision,
+                                             ax_u32 caps) {
+  ax_status status = negotiate(major, minor, revision, caps);
+  return !status && (caps & AX_CAP_WORKSPACE_FILES) ? AX_E_CAPABILITY : status;
 }
 static ax_u32 type(const ax_value* v) {
   return *(const ax_u8*)v;
@@ -67,6 +74,8 @@ ax_i32 ax_stock_file_close(ax_i32 handle) {
   return ((ax_i32 (*)(ax_i32))AX19148_FILE_CLOSE)(handle);
 }
 static void* graphics_surface(void) {
+  /* Borrow the original G0 slot in the checked Rev 19148 address space. */
+  // NOLINTNEXTLINE(clang-analyzer-core.FixedAddressDereference)
   ax_u32* surface = *(ax_u32* volatile*)AX19148_G0_POINTER;
   if (!surface || surface[2] != AX19148_G0_WIDTH || surface[3] != AX19148_G0_HEIGHT ||
       !surface[4] || surface[9] != AX19148_G0_STRIDE || surface[11] != AX19148_G0_VTABLE)
@@ -118,7 +127,8 @@ const struct ax_api ax_services = {AX_API_MAGIC,
                                    ax_app_managed_surface,
                                    ax_app_managed_redraw,
                                    ax_app_file_open_named,
-                                   ax_app_mem_realloc};
+                                   ax_app_mem_realloc,
+                                   ax_app_file_open_workspace};
 static ax_i32 storage_sync(void) {
   return (ax_i32)ax_stock_storage_sync();
 }
@@ -130,4 +140,6 @@ void ax_services_begin(struct ax_service_scope* scope, ax_u32 app_id, struct ax_
   ax_resource_scope_begin(scope, app_id, &stock_backend);
   *api = ax_services;
   api->context = scope;
+  api->capabilities &= ~AX_CAP_WORKSPACE_FILES;
+  api->negotiate = negotiate_without_workspace;
 }

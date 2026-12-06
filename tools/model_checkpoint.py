@@ -8,16 +8,29 @@ checkpoint timestamp. This is disaster recovery, not Runtime payload uninstall.
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 import gzip
 import hashlib
 import json
-from pathlib import Path
 import sys
+from contextlib import AbstractContextManager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Protocol
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.json_data import load_object
 
 SCHEMA = "aspex.model-checkpoint.v1"
 NAND_BYTES = 138412032
 CHUNK = 1024 * 1024
+
+
+class BinaryReader(Protocol):
+    def read(self, size: int, /) -> bytes: ...
+
+
+class BinaryWriter(Protocol):
+    def write(self, data: bytes, /) -> int: ...
 
 
 def digest(path: Path) -> str:
@@ -25,11 +38,11 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def source_stream(path: Path):
+def source_stream(path: Path) -> AbstractContextManager[BinaryReader]:
     return gzip.open(path, "rb") if path.suffix == ".gz" else path.open("rb")
 
 
-def stream_copy(source, target=None):
+def stream_copy(source: BinaryReader, target: BinaryWriter | None = None) -> tuple[int, str]:
     hash_value = hashlib.sha256()
     size = 0
     while chunk := source.read(CHUNK):
@@ -44,12 +57,14 @@ def stream_copy(source, target=None):
     return size, hash_value.hexdigest()
 
 
-def identity(path: Path):
+def identity(path: Path) -> tuple[int, int, int, int, int]:
     state = path.stat()
     return state.st_dev, state.st_ino, state.st_size, state.st_mtime_ns, state.st_ctime_ns
 
 
-def snapshot(source: Path, destination: Path, label: str, expected_sha256=None):
+def snapshot(
+    source: Path, destination: Path, label: str, expected_sha256: str | None = None
+) -> dict[str, object]:
     source = source.resolve(strict=True)
     before = identity(source)
     source_sha256 = digest(source)
@@ -68,7 +83,7 @@ def snapshot(source: Path, destination: Path, label: str, expected_sha256=None):
     receipt = {
         "schema": SCHEMA,
         "label": label,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(UTC).isoformat(),
         "medium": "EmuGII k9f1g08u0d-cs0 NAND with spare bytes",
         "physical_device_backup": False,
         "contents": "complete firmware, filesystem and user data",
@@ -86,8 +101,8 @@ def snapshot(source: Path, destination: Path, label: str, expected_sha256=None):
     return receipt
 
 
-def verify(directory: Path):
-    manifest = json.loads((directory / "manifest.json").read_text())
+def verify(directory: Path) -> dict[str, object]:
+    manifest = load_object(directory / "manifest.json")
     if manifest.get("schema") != SCHEMA:
         raise ValueError("Unsupported checkpoint manifest")
     if manifest.get("nand_file") != "nand.bin.gz" or manifest.get("nand_bytes") != NAND_BYTES:
@@ -100,13 +115,13 @@ def verify(directory: Path):
     if digest(compressed) != manifest.get("compressed_sha256"):
         raise ValueError("Compressed checkpoint hash changed")
     with gzip.open(compressed, "rb") as reader:
-        size, raw_sha256 = stream_copy(reader)
+        _size, raw_sha256 = stream_copy(reader)
     if raw_sha256 != manifest.get("nand_sha256"):
         raise ValueError("Uncompressed NAND hash changed")
     return manifest
 
 
-def restore(directory: Path, output: Path):
+def restore(directory: Path, output: Path) -> dict[str, object]:
     manifest = verify(directory)
     output = output.absolute()
     receipt_path = output.with_name(output.name + ".restore.json")
@@ -127,7 +142,7 @@ def restore(directory: Path, output: Path):
             "output": str(output),
             "nand_bytes": size,
             "nand_sha256": raw_sha256,
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": datetime.now(UTC).isoformat(),
             "data_timestamp": manifest["created_at"],
             "existing_media_overwritten": False,
             "physical_device_write": False,
@@ -141,7 +156,7 @@ def restore(directory: Path, output: Path):
         raise
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     create = commands.add_parser("snapshot", help="Back up a stopped raw or gzip NAND")

@@ -13,17 +13,15 @@ standard `int main(void)` application linked with the SDK's newlib port. See
 
 ## Build
 
-Install the pinned toolchain with `toolchain/install.py` and the Python
-requirements. The toolchain manifest includes newlib's target library package,
+Install the pinned toolchain with `toolchain/install.py` and the Poetry-locked
+Python dependencies. The toolchain manifest includes newlib's target library package,
 not only its headers. From the repository root:
 
 ```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install -r requirements.txt
-python toolchain/install.py --download
+poetry sync
+poetry run python toolchain/install.py --download
 export PATH="$PWD/toolchain/sysroot/usr/bin:$PATH"
-python apps/build.py --out build/apps --dist dist/apps
+poetry run python apps/build.py --out build/apps --dist dist/apps
 ```
 
 `apps/build.py` also accepts `--toolchain-prefix /path/to/arm-none-eabi-`,
@@ -54,12 +52,25 @@ does not create another identity. Versions must increase for an update.
 | `aspexclean-1.0.0` | 4 | Legacy | Cleanup after normal/error return |
 | `graphpad-1.0.0` | 5 | GUI | Persistent pixel sketch sheet, drawing/erasing, undo and saves |
 | `standard-c-1.0.0` | 6 | GUI | Standard main, allocation, sorting, formatting, file I/O and exit |
+| `hello-world-1.0.0` | 7 | GUI | Small graphical standard-C application; ABI 1.4 |
+| `tally-1.0.1` | 8 | GUI | Shared application and independent workspace counters; ABI 1.5 |
+
+The command above writes each `.axf` to `dist/apps/` and its independently linked
+`.elf` to `build/apps/`. The default manifest builds nine packages, including
+the two versions of app ID 1. The GraphPad 1.0.1 metadata-update example below
+is a separate packaging step, so it does not appear in the default build list.
 
 GraphPad uses the original arrow keys and its displayed function-key actions.
 Its application data is independent of its package version. The standard-C
 example writes and reads `standard-c.txt` inside its own private namespace and
 exits with value 21 on success; that is an application result, not a system
 process exit code.
+
+Hello World exits with **F6** or **ON/C**. Tally uses **F1** for the shared count,
+**F2** for the selected workspace count, **F5** to save both and **F6** or
+**ON/C** to exit. Its 1.0.1 update improves the contrast of the status text and
+separator; storage semantics and ABI are unchanged. See the
+[workspace storage contract](../docs/development/workspace-storage.md).
 
 ## Install and launch
 
@@ -68,7 +79,7 @@ source. Use a sequential stream for packages that should not occupy the
 original Program heap in full. Each small carrier has the same owned name:
 
 ```sh
-python apps/tools/make_installer.py dist/apps/graphpad-1.0.0.axf \
+poetry run python apps/tools/make_installer.py dist/apps/graphpad-1.0.0.axf \
   --stream --name AXCHUNK --out dist/installers
 ```
 
@@ -112,6 +123,13 @@ persists these states in paired journals; package removal preserves private
 application data. Runtime update/uninstall and restoration of the original
 firmware are separate deployment operations described by the integration tools.
 
+With a configured emulator, PC Manager's **Run management operation** performs
+the selected action through an original Program and saves the resulting OS
+state. Its CLI equivalent accepts `--model CONFIG manage ACTION --app-id ID
+--out DIRECTORY`. Physical mode provides **Prepare management Program**, which
+only creates local source. The [management guide](../docs/development/management-commands.md)
+defines the verified command/result boundary.
+
 There is no configured four-app or 8 KiB package ceiling. The manager extends
 its directory and streams package/staging copies; actual filesystem space and
 OS heap determine feasibility. The installer cannot guarantee that every u32
@@ -122,11 +140,34 @@ semantics.
 ## Development checks
 
 ```sh
-python sdk/check.py --out build/sdk-checks
-python runtime/build.py --apps dist/apps --out build/loader-checks
-python runtime/tools/axf.py verify dist/apps/graphpad-1.0.0.axf
+poetry run python sdk/check.py --out build/sdk-checks
+poetry run python runtime/build.py --apps dist/apps --out build/loader-checks
+poetry run python runtime/tools/axf.py verify dist/apps/graphpad-1.0.0.axf
 ```
 
 These commands validate host ownership/transactions and ARM package construction.
 They are not substitutes for installing, launching, returning to the original
 UI, and cold-start persistence in the original-OS emulator or a verified device.
+
+## Package an independent update
+
+`graphpad-update.json` is a metadata-only update example for the same independently
+built GraphPad ELF. It keeps application ID 5 and changes the version to 1.0.1.
+After building the apps above, package it without rebuilding Bootstrap or Runtime:
+
+```sh
+poetry run python runtime/tools/axf.py pack \
+  build/apps/graphpad-1.0.0.elf dist/apps/graphpad-1.0.1.axf \
+  apps/graphpad-update.json
+poetry run python runtime/tools/axf.py verify dist/apps/graphpad-1.0.1.axf
+```
+
+Install the new AXF with Manager. The original App workspace name and saved page
+remain user-owned; the Catalog's package version and description are updated.
+An equal or older version is rejected. This manifest does not contain a second
+copy of the application source.
+
+The pinned GraphPad ELF and this manifest reproduce a 3,404-byte update package,
+SHA-256 `d605fc75b727f19d95477d96f072c2ec628859751d1a09936f37a4dfe3535e5d`.
+This verifies the independent packing example; the original-OS installation
+and saved-page checks are recorded in [2.1.0 acceptance](../docs/acceptance/2.1.0.md).

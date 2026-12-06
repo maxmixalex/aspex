@@ -7,7 +7,9 @@
 #define AXRT_FORMAT 1u
 #define AXRT_HEADER_BYTES 64u
 #define AX_BOOT_MAGIC 0x31544241u
-#define AX_BOOT_ABI 0x00010000u
+#define AX_BOOT_ABI 0x00010001u
+#define AX_BOOT_CAP_WORKSPACE 1u
+#define AX_BOOT_MIN_RUNTIME 0x00020100u
 #define AX_BOOT_REVISION 19148u
 #define AX_BOOT_CHUNK_BYTES 256u
 
@@ -39,7 +41,7 @@ struct ax_boot_request {
 struct ax_boot_api {
   uint32_t magic, abi_version, bytes, firmware_revision;
   const void* catalog_class;
-  uint32_t reserved[3];
+  uint32_t capabilities, reserved[2];
 };
 typedef uintptr_t (*ax_runtime_dispatch_fn)(const struct ax_boot_api*,
                                             const struct ax_boot_request*);

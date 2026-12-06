@@ -1,15 +1,39 @@
 #!/usr/bin/env python3
 """QMP/RSP transport reused from the Aspex original-OS EmuGII runner."""
 
+from __future__ import annotations
+
 import json
 import socket
 import struct
 import time
 import xml.etree.ElementTree as ET
+from typing import Protocol, TypedDict
+
+from tools.json_data import decode_object
+
+
+class RunStop(TypedDict):
+    reason: str
+    timeout: bool
+
+
+class ProcessStatus(Protocol):
+    def poll(self) -> int | None: ...
+
+
+class RSPProtocol(Protocol):
+    """Operations used by the virtual USB host; no model implementation is required."""
+
+    def command(self, body: str) -> str: ...
+    def write(self, address: int, data: bytes) -> None: ...
+    def reg(self, num: int) -> int: ...
+    def registers(self) -> dict[str, str]: ...
+    def run(self, seconds: float) -> RunStop: ...
 
 
 class QMP:
-    def __init__(self, port, proc):
+    def __init__(self, port: int, proc: ProcessStatus) -> None:
         self.socket = socket.socket(socket.AF_INET)
         self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         deadline = time.monotonic() + 10
@@ -17,18 +41,20 @@ class QMP:
             try:
                 self.socket.connect(("127.0.0.1", port))
                 break
-            except (FileNotFoundError, ConnectionRefusedError):
+            except (FileNotFoundError, ConnectionRefusedError) as error:
                 if proc.poll() is not None or time.monotonic() > deadline:
-                    raise RuntimeError("Emulator exited or QMP did not start; inspect stderr.log")
+                    raise RuntimeError(
+                        "Emulator exited or QMP did not start; inspect stderr.log"
+                    ) from error
                 time.sleep(0.05)
         self.socket.settimeout(10)
         self.file = self.socket.makefile("rwb", buffering=0)
-        self.greeting = json.loads(self.file.readline())
-        self.events = []
+        self.greeting = decode_object(self.file.readline(), "QMP greeting")
+        self.events: list[dict[str, object]] = []
         self.command("qmp_capabilities")
 
-    def command(self, name, **arguments):
-        request = {"execute": name}
+    def command(self, name: str, **arguments: object) -> object:
+        request: dict[str, object] = {"execute": name}
         if arguments:
             request["arguments"] = arguments
         self.file.write((json.dumps(request) + "\n").encode())
@@ -43,7 +69,7 @@ class QMP:
                 if name == "quit":
                     return None
                 raise RuntimeError("QMP disconnected")
-            reply = json.loads(raw)
+            reply = decode_object(raw, "QMP reply")
             if "event" in reply:
                 self.events.append(reply)
                 continue
@@ -52,14 +78,14 @@ class QMP:
             return reply.get("return")
 
 
-def port():
+def port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+        return int(s.getsockname()[1])
 
 
 class RSP:
-    def __init__(self, port):
+    def __init__(self, port: int) -> None:
         self.s = socket.create_connection(("127.0.0.1", port))
         self.s.settimeout(10)
         self.s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -81,20 +107,23 @@ class RSP:
             if block[0] == "l":
                 break
         self.system_xml = "".join(parts)
-        self.system_fields = []
+        self.system_fields: list[tuple[str, int]] = []
         if self.system_xml:
             for elem in ET.fromstring(self.system_xml).iter("reg"):
                 if any(
                     n in elem.get("name", "").upper()
                     for n in ("SCTLR", "DACR", "TTBR", "FSR", "FAR", "VBAR", "FCSE")
                 ):
-                    self.system_fields.append((elem.get("name"), int(elem.get("regnum"))))
+                    name, regnum = elem.get("name"), elem.get("regnum")
+                    if name is None or regnum is None:
+                        raise ValueError("system register descriptor lacks name or number")
+                    self.system_fields.append((name, int(regnum)))
 
-    def send(self, body):
+    def send(self, body: str) -> None:
         data = body.encode()
         self.s.sendall(b"$" + data + b"#" + f"{sum(data) % 256:02x}".encode())
 
-    def receive(self, timeout=10):
+    def receive(self, timeout: float = 10) -> str:
         self.s.settimeout(timeout)
         # Preserve exact RSP packets while avoiding one host syscall per hex
         # character during full-image USB readback. This changes no guest state.
@@ -119,41 +148,41 @@ class RSP:
             self.s.sendall(b"+")
         return body.decode()
 
-    def command(self, body):
+    def command(self, body: str) -> str:
         self.send(body)
         return self.receive()
 
-    def putreg(self, num, value):
+    def putreg(self, num: int, value: int) -> None:
         response = self.command(f"P{num:x}=" + struct.pack("<I", value).hex())
         if response != "OK":
             raise RuntimeError(f"register write failed {num}: {response}")
 
-    def reg(self, num):
+    def reg(self, num: int) -> int:
         response = self.command(f"p{num:x}")
         if len(response) != 8:
             raise RuntimeError(f"register read failed {num}: {response}")
         return int.from_bytes(bytes.fromhex(response), "little")
 
-    def registers(self):
+    def registers(self) -> dict[str, str]:
         return {**{f"r{i}": hex(self.reg(i)) for i in range(16)}, "cpsr": hex(self.reg(25))}
 
-    def system_registers(self):
+    def system_registers(self) -> dict[str, str]:
         return {name: self.command(f"p{number:x}") for name, number in self.system_fields}
 
-    def write(self, address, data):
+    def write(self, address: int, data: bytes) -> None:
         for off in range(0, len(data), 1024):
             chunk = data[off : off + 1024]
             ret = self.command(f"M{address + off:x},{len(chunk):x}:" + chunk.hex())
             if ret != "OK":
                 raise RuntimeError(f"memory write failed at {address + off:#x}: {ret}")
 
-    def run(self, seconds):
+    def run(self, seconds: float) -> RunStop:
         self.send("c")
         return self.wait_running(seconds)
 
-    def wait_running(self, seconds):
+    def wait_running(self, seconds: float) -> RunStop:
         try:
             return {"reason": self.receive(seconds), "timeout": False}
-        except socket.timeout:
+        except TimeoutError:
             self.s.sendall(b"\x03")
             return {"reason": self.receive(5), "timeout": True}

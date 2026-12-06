@@ -1,56 +1,69 @@
 """Small host checks for explicit carrier authorization and return matching."""
 
-from pathlib import Path
 import struct
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "emulator"), str(ROOT / "tools")]
-from program_stream import source_calls, StreamObserver
+sys.path.insert(0, str(ROOT))
+from apps.tools.make_installer import ExpectedCall
+from emulator.contracts import Call, Fingerprint, ObserverRSP, RuntimeInput
+from emulator.program_stream import StreamObserver, source_calls
+from emulator.tests.fixtures import NoExecutionRSP
 
 
-class PersistenceRSP:
+class PersistenceRSP(NoExecutionRSP):
     """Read-only stop fixtures; no guest memory/register write interface."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.seq = 0
         self.thread = 7
         self.g = {f"r{i}": i for i in range(16)}
         self.g["r13"] = 0x7000
         self.g["cpsr"] = 0x33
-        self.breakpoints = set()
-        self.step_stop = None
+        self.breakpoints: set[int] = set()
+        self.step_stop: dict[str, int] | None = None
 
-    def at(self, pc, *, result=0, sp=0x7000, lr=0x13B0AF, thread=7, cpsr=0x33):
-        self.g.update(r0=result, r13=sp, r14=lr, r15=pc, cpsr=cpsr)
+    def at(
+        self,
+        pc: int,
+        *,
+        result: int = 0,
+        sp: int = 0x7000,
+        lr: int = 0x13B0AF,
+        thread: int = 7,
+        cpsr: int = 0x33,
+    ) -> None:
+        self.g.update({"r0": result, "r13": sp, "r14": lr, "r15": pc, "cpsr": cpsr})
         self.thread = thread
 
-    def reg(self, index):
+    def reg(self, index: int) -> int:
         self.seq += 1
         return self.g[f"r{index}"]
 
-    def regs(self):
+    def regs(self) -> dict[str, int]:
         self.seq += 1
         return dict(self.g)
 
-    def word(self, address):
+    def word(self, address: int) -> int:
         self.seq += 1
         return self.thread if address == 0x1BB90 else 0
 
-    def read(self, address, count):
+    def read(self, address: int, count: int) -> bytes:
         self.seq += 1
         return bytes(count)
 
-    def bp(self, address, on=True):
+    def bp(self, address: int, enabled: bool = True) -> None:
         self.seq += 1
-        if on:
+        if enabled:
             self.breakpoints.add(address)
         else:
             self.breakpoints.discard(address)
 
-    def command(self, command):
+    def command(self, command: str) -> str:
         if command != "s":
             raise AssertionError("fixture permits only an actual single-step request")
         self.seq += 1
@@ -62,11 +75,15 @@ class PersistenceRSP:
         return "T05"
 
 
+class FixtureStreamObserver(StreamObserver):
+    r: PersistenceRSP
+
+
 class PersistenceTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        self.observer = StreamObserver.__new__(StreamObserver)
+        self.observer = FixtureStreamObserver.__new__(FixtureStreamObserver)
         self.observer.r = PersistenceRSP()
         self.observer.out = Path(self.directory.name)
         self.observer.active = set()
@@ -78,7 +95,7 @@ class PersistenceTests(unittest.TestCase):
         self.observer.names = {}
         self.observer.persistence = None
 
-    def test_source_only_import_requires_no_bootstrap_symbols(self):
+    def test_source_only_import_requires_no_bootstrap_symbols(self) -> None:
         memory = PersistenceRSP()
         observer = StreamObserver(memory, Path(self.directory.name), {}, [])
         self.assertFalse(observer.active)
@@ -96,7 +113,7 @@ class PersistenceTests(unittest.TestCase):
         self.assertEqual(len(status["checkpoints"]["pre_power_reset"]["observations"]), 1)
         self.assertFalse(status["pending"])
 
-    def test_storage_helper_scopes_stock_watches_and_matches_tail_returns(self):
+    def test_storage_helper_scopes_stock_watches_and_matches_tail_returns(self) -> None:
         memory = PersistenceRSP()
         helper = 0x6B9274
         observer = StreamObserver(
@@ -141,7 +158,7 @@ class PersistenceTests(unittest.TestCase):
         barrier = next(call for call in observer.calls if call["name"] == "bootstrap_storage_sync")
         self.assertFalse(barrier["storage_barrier"]["cold_persistence_verified"])
 
-    def test_storage_cache_failure_keeps_error_and_existing_watch(self):
+    def test_storage_cache_failure_keeps_error_and_existing_watch(self) -> None:
         memory = PersistenceRSP()
         helper = 0x6B9274
         observer = StreamObserver(
@@ -167,42 +184,47 @@ class PersistenceTests(unittest.TestCase):
             {"bootstrap_storage_sync", "existing_cache_watch"},
         )
 
-    def test_verified_runtime_retains_relocated_storage_helper(self):
+    def test_verified_runtime_retains_relocated_storage_helper(self) -> None:
         memory = PersistenceRSP()
         base = 0x10000
         header = (0x54525841, 1, 64, 19148, 0x20003, 16, 4, 0, 0, 80, 0, 0, 0, 0, 0, 0)
         data = struct.pack("<16I", *header) + bytes(16)
-        runtime = dict(
-            header=header,
-            data=data,
-            sha256="a" * 64,
-            symbols={
+        runtime: RuntimeInput = {
+            "path": "fixture.axrt",
+            "build_dir": "fixture",
+            "build_receipt_sha256": "b" * 64,
+            "header": header,
+            "data": data,
+            "sha256": "a" * 64,
+            "symbols": {
                 "ax_runtime_dispatch": 0,
                 "aspex_finish": 4,
                 "ax_stock_storage_sync": 8,
                 "axl_load": 12,
             },
-        )
+        }
 
-        def read(address, count):
+        def read(address: int, count: int) -> bytes:
             memory.seq += 1
             return data[:64] if (address, count) == (base - 64, 64) else bytes(count)
 
-        memory.read = read
+        self.enterContext(patch.object(memory, "read", read))
         observer = StreamObserver(memory, Path(self.directory.name), {}, [runtime])
-        call = {}
+        call: Call = {}
         observer.module_entry({"r0": base, "r1": 0x9000, "r2": 0x9100}, call)
-        self.assertTrue(call["module"]["relocation_matches"])
+        module = call["module"]
+        assert module is not None
+        self.assertTrue(module["relocation_matches"])
         self.assertEqual(observer.names[base + 8], "ax_stock_storage_sync")
         self.assertIn(base + 8, observer.dynamic)
         self.assertNotIn(base + 12, observer.names)
         self.assertNotIn(0x3B5A80, observer.names)
 
-    def test_entry_guard_precedes_function_and_shared_checkpoint_capture(self):
+    def test_entry_guard_precedes_function_and_shared_checkpoint_capture(self) -> None:
         observer = self.observer
-        seen = []
+        seen: list[int] = []
 
-        def guard(rsp, pc):
+        def guard(rsp: ObserverRSP, pc: int) -> Fingerprint:
             seen.append(pc)
             rsp.read(pc, 12)
             return {"address": pc, "bytes": 12, "verified": True}
@@ -229,10 +251,10 @@ class PersistenceTests(unittest.TestCase):
         self.assertTrue(verification["results"][1]["result"]["verified"])
         self.assertFalse(status["pending"])
 
-    def test_guard_failure_stops_before_new_frame_or_real_step(self):
+    def test_guard_failure_stops_before_new_frame_or_real_step(self) -> None:
         observer = self.observer
 
-        def mismatch(rsp, pc):
+        def mismatch(rsp: ObserverRSP, pc: int) -> Fingerprint:
             rsp.read(pc, 12)
             raise RuntimeError("original code fingerprint mismatch")
 
@@ -251,11 +273,11 @@ class PersistenceTests(unittest.TestCase):
         self.assertFalse(observer.calls)
         self.assertFalse(status["cold_persistence_verified"])
 
-    def test_unmapped_entry_waits_for_real_prefetch_abort_then_verified_retry(self):
+    def test_unmapped_entry_waits_for_real_prefetch_abort_then_verified_retry(self) -> None:
         observer = self.observer
-        attempts = []
+        attempts: list[int] = []
 
-        def guard(rsp, pc):
+        def guard(rsp: ObserverRSP, pc: int) -> Fingerprint:
             attempts.append(pc)
             rsp.read(pc, 12)
             if len(attempts) == 1:
@@ -286,7 +308,7 @@ class PersistenceTests(unittest.TestCase):
         self.assertEqual(len(status["checkpoints"]["full_save"]["observations"]), 1)
         self.assertEqual(status["observations"], 2)
 
-    def test_unmapped_entry_rejects_a_skipped_prologue(self):
+    def test_unmapped_entry_rejects_a_skipped_prologue(self) -> None:
         observer = self.observer
         observer.begin_persistence(
             {0x108408: "cache_flush"},
@@ -308,7 +330,7 @@ class PersistenceTests(unittest.TestCase):
         self.assertFalse(observer.calls)
         self.assertIn(0x108408, observer.active)
 
-    def test_unmapped_deferrals_share_the_observation_budget(self):
+    def test_unmapped_deferrals_share_the_observation_budget(self) -> None:
         observer = self.observer
         observer.begin_persistence(
             {},
@@ -331,7 +353,7 @@ class PersistenceTests(unittest.TestCase):
         self.assertEqual(observer.r.g["r15"], 0x10B3EA)
         self.assertFalse(status["checkpoints"]["full_save"]["observations"])
 
-    def test_completion_point_preserves_real_return_before_step(self):
+    def test_completion_point_preserves_real_return_before_step(self) -> None:
         observer = self.observer
         observer.begin_persistence(
             {0x3B1328: "close_and_flush"},
@@ -359,7 +381,7 @@ class PersistenceTests(unittest.TestCase):
         self.assertFalse(status["cold_persistence_verified"])
         self.assertIn(0x13B0AE, observer.active)
 
-    def test_return_requires_original_thread_and_stack(self):
+    def test_return_requires_original_thread_and_stack(self) -> None:
         observer = self.observer
         observer.begin_persistence({0x2ED7C: "drive_flush"})
         observer.r.at(0x2ED7C, lr=0x3B461D)
@@ -379,7 +401,7 @@ class PersistenceTests(unittest.TestCase):
         self.assertFalse(status["pending"])
         self.assertFalse(status["cold_persistence_verified"])
 
-    def test_explicit_observation_budget_fails_without_claiming_success(self):
+    def test_explicit_observation_budget_fails_without_claiming_success(self) -> None:
         observer = self.observer
         observer.begin_persistence(
             {0x108408: "cache_flush"}, {0x10B3EA: "full_save"}, max_observations=1
@@ -395,7 +417,7 @@ class PersistenceTests(unittest.TestCase):
         self.assertEqual(observer.r.g["r15"], 0x108408)
         self.assertFalse(status["functions"]["cache_flush"]["completed"])
 
-    def test_invalid_profile_does_not_install_breakpoints(self):
+    def test_invalid_profile_does_not_install_breakpoints(self) -> None:
         observer = self.observer
         with self.assertRaisesRegex(ValueError, "unique even"):
             observer.begin_persistence({0x108408: "flush"}, {0x108408: "point"})
@@ -408,24 +430,24 @@ class PersistenceTests(unittest.TestCase):
 
 
 class CarrierTests(unittest.TestCase):
-    def test_program_name_stops_at_utf16_terminator(self):
+    def test_program_name_stops_at_utf16_terminator(self) -> None:
         # Real third replacement retained invalid UTF-16 heap bytes after
         # AXCHUNK's terminator. They are not part of the original name.
-        class Memory:
+        class Memory(NoExecutionRSP):
             seq = 1
             data = bytearray(8192)
 
-            def read(self, address, size):
+            def read(self, address: int, size: int) -> bytes:
                 return bytes(self.data[address : address + size])
 
-            def word(self, address):
+            def word(self, address: int) -> int:
                 if address == 0x91A4:
                     return 0x100
                 if address == 0x91A8:
                     return 0x200
                 return int.from_bytes(self.read(address, 4), "little")
 
-            def put(self, address, value):
+            def put(self, address: int, value: int) -> None:
                 struct.pack_into("<I", self.data, address, value)
 
         memory = Memory()
@@ -452,14 +474,14 @@ class CarrierTests(unittest.TestCase):
         self.assertEqual(selected["selected_row"], 1)
         self.assertTrue(selected["source_in_memory_matches"])
 
-    def test_straight_line_commands(self):
+    def test_straight_line_commands(self) -> None:
         source = 'EXPORT\nAXCHUNK()\nBEGIN\nASPEXRT(1,0,0);\nRETURN(ASPEXRT(2,0,"0102"));\nEND;\n'
         self.assertEqual(
             source_calls(source, "AXCHUNK"),
             [("ASPEXRT", [1, 0, 0]), ("ASPEXRT", [2, 0, b"\x01\x02"])],
         )
 
-    def test_extra_program_or_expression_is_not_authorized(self):
+    def test_extra_program_or_expression_is_not_authorized(self) -> None:
         candidates = [
             'ASPEXPUT(0,"01");\nDELETE("note");\nRETURN(ASPEXPUT(1,"02"));',
             'RETURN(ASPEXPUT(0,EXPR("x")));',
@@ -469,11 +491,11 @@ class CarrierTests(unittest.TestCase):
             with self.subTest(body=body), self.assertRaises(ValueError):
                 source_calls("EXPORT AXCHUNK()\nBEGIN\n" + body + "\nEND;\n", "AXCHUNK")
 
-    def test_unexpected_real_result_stops_carrier(self):
+    def test_unexpected_real_result_stops_carrier(self) -> None:
         # This tests only return-matching logic; it supplies no guest input.
         observer = StreamObserver.__new__(StreamObserver)
         result = 256
-        gateway = {
+        gateway: Call = {
             "id": 1,
             "name": "aspex_command",
             "command_name": "ASPEXRT",
@@ -482,7 +504,7 @@ class CarrierTests(unittest.TestCase):
             "return": {"wire_seq": 40},
             "result_object_hex": (b"\x01\x01\x00" + result.to_bytes(5, "little")).hex(),
         }
-        management = {
+        management: Call = {
             "id": 2,
             "name": "ax_boot_manage",
             "entry": {"wire_seq": 20, "registers": {"r0": 2, "r1": 0}},
@@ -491,7 +513,9 @@ class CarrierTests(unittest.TestCase):
             "management_result_hex": struct.pack("<I", result).hex(),
         }
         observer.calls = [management, gateway]
-        expected = [{"command": "ASPEXRT", "operation": 2, "offset": 0, "result": result}]
+        expected: list[ExpectedCall] = [
+            {"command": "ASPEXRT", "operation": 2, "offset": 0, "result": result}
+        ]
         self.assertEqual(observer.completed(0, expected)[0]["result"], result)
         management["return_signed"] = -15
         with self.assertRaisesRegex(RuntimeError, "failed"):

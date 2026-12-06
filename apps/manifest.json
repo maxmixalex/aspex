@@ -103,6 +103,38 @@
       "min_core": 65540,
       "entry_kind": "gui",
       "standard_c": true
+    },
+    {
+      "artifact": "hello-world-1.0.0",
+      "source": "src/hello.c",
+      "name": "HELLO_WORLD",
+      "display_name": "Hello World",
+      "description": "A standalone standard C graphical application. F6 or ON exits.",
+      "app_id": 7,
+      "app_version": 65536,
+      "capabilities": 7970,
+      "stack_bytes": 16384,
+      "heap_bytes": 0,
+      "abi": 65540,
+      "min_core": 65540,
+      "entry_kind": "gui",
+      "standard_c": true
+    },
+    {
+      "artifact": "tally-1.0.1",
+      "source": "src/tally.c",
+      "name": "ASPEX_TALLY",
+      "display_name": "Tally",
+      "description": "Count shared totals and workspace totals. F1/F2 add, F5 saves, F6 exits.",
+      "app_id": 8,
+      "app_version": 65537,
+      "capabilities": 16162,
+      "stack_bytes": 16384,
+      "heap_bytes": 0,
+      "abi": 65541,
+      "min_core": 65541,
+      "entry_kind": "gui",
+      "standard_c": true
     }
   ]
 }

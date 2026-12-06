@@ -1,5 +1,29 @@
 #include "ax_catalog_runtime.h"
 
+_Static_assert(AX_CATALOG_WORKSPACE_TLV == AXL_METADATA_CATALOG_PRIVATE,
+               "workspace records cannot be supplied by packages");
+
+static ax_status workspace_read(void* app, const char* name, const void** data, ax_u32* bytes) {
+  uint32_t count = 0;
+  int32_t status = ax_catalog_workspace_read(app, name, data, &count);
+  *bytes = (ax_u32)count;
+  return status;
+}
+static ax_status workspace_replace(void* app, const char* name, const void* data, ax_u32 bytes) {
+  return ax_catalog_workspace_replace(app, name, data, bytes);
+}
+ax_status ax_catalog_select_workspace(struct ax_stock_app* app, struct ax_service_scope* scope,
+                                      struct ax_api* api) {
+  if (!scope || !api || api->context != scope)
+    return AX_E_ARGUMENT;
+  if (!scope->app_id || ax_catalog_workspace_id(app) != scope->app_id)
+    return AX_E_HANDLE;
+  static const struct ax_workspace_backend backend = {workspace_read, workspace_replace};
+  ax_services_workspace(scope, api, app, &backend);
+  api->negotiate = ax_services.negotiate;
+  return AX_OK;
+}
+
 static int32_t sync_entry(void* unused, const struct axl_catalog_entry* entry) {
   (void)unused;
   const struct axl_metadata* m = &entry->metadata;
@@ -69,10 +93,10 @@ int32_t ax_catalog_sync(const struct axl_io* io, const struct ax_api* api) {
   return AX_CATALOG_OK;
 }
 void ax_catalog_return_home(void) {
-  void* m = *(void* volatile*)0x91A4u;
+  void* m = ax_catalog_stock_manager();
   if (m)
     ((int (*)(void*, const void*))0x10B5AFu)(m, 0);
-  void* surface = *(void* volatile*)0x91A8u;
+  void* surface = ax_catalog_stock_surface();
   if (surface)
     ((void (*)(void*, uint32_t))0x1A7163u)(surface, 0);
 }

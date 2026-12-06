@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static struct {
+static struct fixture_state {
   uint32_t operation, argument, committed;
   int32_t control_status, projection_status, barrier_status;
   struct axl_receipt* receipt;
@@ -109,33 +109,33 @@ static void* dispatch(uint32_t operation, uint32_t argument) {
 int main(void) {
   const uint32_t operations[] = {AXL_SEAL, AXL_REMOVE, AXL_DISABLE, AXL_ENABLE};
   for (unsigned i = 0; i < sizeof(operations) / sizeof(operations[0]); ++i) {
-    memset(&state, 0, sizeof(state));
+    state = (struct fixture_state){0};
     state.committed = 1;
     assert(dispatch(operations[i], 5) == &result_number && result_number == 5);
     assert(!strcmp(state.order, "ctsb"));
   }
-  memset(&state, 0, sizeof(state));
+  state = (struct fixture_state){0};
   assert(dispatch(AXL_INSPECT, 5) == &result_number && result_number == 65537);
   assert(!strcmp(state.order, "c"));
 
-  memset(&state, 0, sizeof(state));
+  state = (struct fixture_state){0};
   state.control_status = AXL_E_CRC;
   assert(dispatch(AXL_SEAL, 0) == (void*)0x3E0134);
   assert(!strcmp(state.order, "c"));
 
-  memset(&state, 0, sizeof(state));
+  state = (struct fixture_state){0};
   state.committed = 1;
   state.barrier_status = -777;
   assert(dispatch(AXL_SEAL, 0) == (void*)0x3E0134);
   assert(!strcmp(state.order, "ctsb"));
 
-  memset(&state, 0, sizeof(state));
+  state = (struct fixture_state){0};
   state.committed = 1;
   state.projection_status = AX_CATALOG_IO;
   assert(dispatch(AXL_DISABLE, 5) == (void*)0x3E0134);
   assert(!strcmp(state.order, "ctb"));
 
-  memset(&state, 0, sizeof(state));
+  state = (struct fixture_state){0};
   state.committed = 1;
   state.control_status = AXL_E_IO;
   assert(dispatch(AXL_REMOVE, 5) == (void*)0x3E0134);

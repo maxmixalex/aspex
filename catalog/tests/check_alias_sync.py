@@ -7,16 +7,21 @@ and checks named SAVE copies, independent ownership and partial-failure repair.
 Build outputs must be outside the source repository or under its ignored build/.
 """
 
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import shutil
 import struct
 import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass
+from importlib.metadata import version
+from pathlib import Path
+from typing import Protocol, cast
 
-import unicorn
-from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_ARM, Uc
+from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_ARM
 from unicorn.arm_const import (
     UC_ARM_REG_CPSR,
     UC_ARM_REG_LR,
@@ -35,11 +40,13 @@ from unicorn.arm_const import (
     UC_ARM_REG_R11,
     UC_ARM_REG_SP,
 )
+from unicorn.unicorn import Uc
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "catalog/src/stock_catalog.c"
 HEADER = ROOT / "catalog/include/ax_catalog.h"
 SUPPORT = ROOT / "integration/support.c"
+STORAGE = ROOT / "integration/stock_storage.c"
 REGS = [UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3]
 SAVED = [
     UC_ARM_REG_R4,
@@ -56,15 +63,45 @@ MANAGER, ARRAY = 0x40000, 0x44000
 MISSING = 0xF030500C
 
 
-def u32(*values):
+def u32(*values: int) -> bytes:
     return struct.pack("<" + "I" * len(values), *values)
 
 
+type PreservedState = tuple[str, bytes, bytes, bytes, bytes, bytes]
+
+
+@dataclass
+class FileHandle:
+    key: tuple[int, str]
+    position: int
+    writable: bool
+
+
+class ArmMachine(Protocol):
+    """The integer ARM register/memory subset used from the untyped Unicorn API."""
+
+    def mem_map(self, address: int, size: int) -> None: ...
+    def mem_read(self, address: int, size: int) -> bytearray: ...
+    def mem_write(self, address: int, data: bytes) -> None: ...
+    def reg_read(self, register: int) -> int: ...
+    def reg_write(self, register: int, value: int) -> None: ...
+    def hook_add(
+        self, kind: int, callback: Callable[[ArmMachine, int, int, object], None]
+    ) -> int: ...
+    def emu_start(self, begin: int, until: int, *, count: int = 0) -> None: ...
+    def emu_stop(self) -> None: ...
+
+
+# Unicorn 2.1.4 exposes these methods without annotations. Keep that dependency
+# boundary local; all callers and callbacks use the precise ARM subset above.
+create_arm_machine = cast(Callable[[int, int], ArmMachine], Uc)
+
+
 class Stock:
-    def __init__(self, image, symbols):
-        self.uc = Uc(UC_ARCH_ARM, UC_MODE_ARM)
+    def __init__(self, image: bytes, symbols: dict[str, int]) -> None:
+        self.uc = create_arm_machine(UC_ARCH_ARM, UC_MODE_ARM)
         for base, size in [
-            (0, 0x200000),
+            (0, 0x400000),
             (CODE, 0x100000),
             (HEAP, 0x400000),
             (0x3000000, 0x10000),
@@ -76,22 +113,26 @@ class Stock:
         self.uc.mem_write(MANAGER + 0x1C, u32(ARRAY))
         self.symbols = symbols
         self.next = HEAP
-        self.live = set()
-        self.apps = []
-        self.files = {}
-        self.handles = {}
+        self.live: set[int] = set()
+        self.apps: list[int] = []
+        self.files: dict[tuple[int, str], bytearray] = {}
+        self.handles: dict[int, FileHandle] = {}
         self.next_handle = 1
-        self.writes = []
-        self.removals = []
-        self.fail_write = set()
+        self.writes: list[tuple[int, str]] = []
+        self.removals: list[str] = []
+        self.fail_write: set[tuple[int, str]] = set()
+        self.fail_verify: set[tuple[int, str]] = set()
+        self.fail_close: set[tuple[int, str]] = set()
+        self.fail_sync = False
+        self.syncs = 0
         self.fail_allocate = False
         self.stopped = False
         self.uc.hook_add(UC_HOOK_CODE, self.hook)
 
-    def word(self, address):
-        return struct.unpack("<I", self.uc.mem_read(address, 4))[0]
+    def word(self, address: int) -> int:
+        return int.from_bytes(self.uc.mem_read(address, 4), "little")
 
-    def alloc(self, size):
+    def alloc(self, size: int) -> int:
         if self.fail_allocate:
             self.fail_allocate = False
             return 0
@@ -102,11 +143,11 @@ class Stock:
         self.uc.mem_write(result, bytes(size))
         return result
 
-    def free(self, address):
+    def free(self, address: int) -> None:
         assert address in self.live, f"double/foreign free {address:x}"
         self.live.remove(address)
 
-    def text(self, address):
+    def text(self, address: int) -> str:
         result = bytearray()
         for index in range(32):
             unit = bytes(self.uc.mem_read(address + index * 2, 2))
@@ -115,17 +156,21 @@ class Stock:
             result += unit
         raise AssertionError("unterminated stock name")
 
-    def directory(self):
+    def directory(self) -> None:
         self.uc.mem_write(MANAGER + 0x370, u32(len(self.apps)))
         self.uc.mem_write(ARRAY, u32(*self.apps))
 
-    def body(self, app_id, version=0x10000, state=1, metadata=b""):
+    def body(
+        self, app_id: int, version: int = 0x10000, state: int = 1, metadata: bytes = b""
+    ) -> bytes:
         return (
             u32(0x41435841, 1, 32 + len(metadata), app_id, version, state, 1, len(metadata))
             + metadata
         )
 
-    def add(self, name, app_id, settings, lazy=False):
+    def add(
+        self, name: str, app_id: int, settings: tuple[int, int, int, int], lazy: bool = False
+    ) -> int:
         app = self.alloc(204)
         data = self.body(app_id)
         body = 0 if lazy else self.alloc(len(data))
@@ -142,7 +187,7 @@ class Stock:
         self.files[(8, name)] = bytearray(("user program " + name).encode("utf-16le"))
         return app
 
-    def load_body(self, app):
+    def load_body(self, app: int) -> None:
         file = bytes(self.files[(2, self.text(app))])
         # Original 10C49D also reloads the first six header words. The body
         # adapter must not lose newer, unsaved settings already in this App.
@@ -153,13 +198,13 @@ class Stock:
         self.uc.mem_write(pointer, data)
         self.uc.mem_write(app + 0x60, u32(pointer))
 
-    def hook(self, uc, address, size, user):
+    def hook(self, uc: ArmMachine, address: int, size: int, user: object) -> None:
         del size, user
         if address == RETURN:
             self.stopped = True
             uc.emu_stop()
             return
-        a, b, c, d = [uc.reg_read(reg) for reg in REGS]
+        a, b, c, d = [int(uc.reg_read(reg)) for reg in REGS]
         if address == 0xEF40E:
             result = self.alloc(a)
         elif address == 0xEF3FA:
@@ -178,32 +223,42 @@ class Stock:
             else:
                 if d:
                     self.files[key] = bytearray()
-                handle = self.next_handle
+                handle_id = self.next_handle
                 self.next_handle += 1
-                self.handles[handle] = [key, 0, d]
-                uc.mem_write(c, u32(handle))
+                self.handles[handle_id] = FileHandle(key, 0, bool(d))
+                uc.mem_write(c, u32(handle_id))
                 result = 1
         elif address == 0x29000:
             handle = self.handles[a]
-            assert not handle[2]
-            data = self.files[handle[0]][handle[1] : handle[1] + c]
+            assert not handle.writable
+            data = bytes(self.files[handle.key][handle.position : handle.position + c])
+            if handle.key in self.fail_verify and data:
+                self.fail_verify.remove(handle.key)
+                data = bytes([data[0] ^ 1]) + data[1:]
             uc.mem_write(b, bytes(data))
-            handle[1] += len(data)
+            handle.position += len(data)
             result = len(data)
         elif address == 0x28F76:
             handle = self.handles[a]
-            assert handle[2]
-            key = handle[0]
+            assert handle.writable
+            key = handle.key
             data = bytes(uc.mem_read(b, c))
             self.writes.append(key)
             result = c
             if key in self.fail_write:
                 self.fail_write.remove(key)
                 result -= 1
-            self.files[key][handle[1] : handle[1] + result] = data[:result]
-            handle[1] += result
+            self.files[key][handle.position : handle.position + result] = data[:result]
+            handle.position += result
         elif address == 0x28F58:
-            self.handles.pop(a)
+            handle = self.handles.pop(a)
+            result = -1 if handle.writable and handle.key in self.fail_close else 0
+            self.fail_close.discard(handle.key)
+        elif address == 0x108408:
+            self.syncs += 1
+            result = -1 if self.fail_sync else 0
+            self.fail_sync = False
+        elif address == 0x3B5A80:
             result = 0
         elif address == 0x10C49C:
             self.load_body(a)
@@ -226,18 +281,18 @@ class Stock:
             result = 0
         elif address == 0x10A3DE:
             raise AssertionError("existing SAVE copies must not create another App")
-        elif address < 0x200000:
+        elif address < 0x400000:
             raise AssertionError(f"unexpected original-OS boundary 0x{address:x}")
         else:
             return
         uc.reg_write(UC_ARM_REG_R0, result & 0xFFFFFFFF)
         uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
 
-    def invoke(self, name, *args):
+    def invoke(self, name: str, *args: int) -> int:
         self.uc.reg_write(UC_ARM_REG_CPSR, 0x13)
         for index, reg in enumerate(SAVED):
             self.uc.reg_write(reg, 0x12340000 + index)
-        for reg, value in zip(REGS, args):
+        for reg, value in zip(REGS, args, strict=False):
             self.uc.reg_write(reg, value)
         self.uc.reg_write(UC_ARM_REG_SP, STACK)
         self.uc.reg_write(UC_ARM_REG_LR, RETURN)
@@ -248,10 +303,10 @@ class Stock:
         assert [self.uc.reg_read(reg) for reg in SAVED] == [
             0x12340000 + index for index in range(8)
         ]
-        value = self.uc.reg_read(UC_ARM_REG_R0)
+        value = int(self.uc.reg_read(UC_ARM_REG_R0))
         return value if value < 0x80000000 else value - 0x100000000
 
-    def info(self, version, state):
+    def info(self, version: int, state: int) -> tuple[int, bytes]:
         # Real TLV layout: title changed while original copy names must survive.
         title = b"GraphPad Studio"
         metadata = struct.pack("<HHI", 1, 0, len(title)) + title
@@ -267,7 +322,7 @@ class Stock:
         )
         return result, self.body(5, version, state, metadata)
 
-    def preserved(self, app):
+    def preserved(self, app: int) -> PreservedState:
         name = self.text(app)
         note = self.word(app + 0x64)
         loaded_note = b""
@@ -283,7 +338,7 @@ class Stock:
             loaded_note,
         )
 
-    def verify(self, app, expected, before):
+    def verify(self, app: int, expected: bytes, before: PreservedState) -> None:
         assert self.preserved(app) == before
         pointer = self.word(app + 0x60)
         assert pointer in self.live
@@ -294,7 +349,140 @@ class Stock:
         )
 
 
-def main():
+def workspace_record(name: bytes, data: bytes) -> bytes:
+    payload = u32(0x31465357, len(name), len(data)) + name + data
+    return struct.pack("<HHI", 0xA501, 0, len(payload)) + payload + bytes(-len(payload) % 4)
+
+
+def check_workspaces(image: bytes, symbols: dict[str, int]) -> list[str]:
+    stock = Stock(image, symbols)
+    first = stock.add("Tally", 8, (1, 2, 7, 1))
+    copy = stock.add("Project A", 8, (2, 3, 9, 0))
+    unrelated = stock.add("Other package", 9, (0, 0, 4, 0))
+    other_file = bytes(stock.files[(2, "Other package")])
+    checks: list[str] = []
+
+    def write(app: int, data: bytes, *, failure: str = "") -> int:
+        name = stock.alloc(10)
+        stock.uc.mem_write(name, b"count.dat\0")
+        pointer = stock.alloc(len(data)) if data else 0
+        if data:
+            stock.uc.mem_write(pointer, data)
+        if failure == "allocate":
+            stock.fail_allocate = True
+        elif failure == "write":
+            stock.fail_write.add((2, stock.text(app)))
+        elif failure == "readback":
+            stock.fail_verify.add((2, stock.text(app)))
+        elif failure == "close":
+            stock.fail_close.add((2, stock.text(app)))
+        elif failure == "sync":
+            stock.fail_sync = True
+        status = stock.invoke("ax_catalog_workspace_replace", app, name, pointer, len(data))
+        stock.free(name)
+        if pointer:
+            stock.free(pointer)
+        return status
+
+    def read(app: int) -> bytes:
+        name = stock.alloc(10)
+        stock.uc.mem_write(name, b"count.dat\0")
+        out = stock.alloc(8)
+        assert stock.invoke("ax_catalog_workspace_read", app, name, out, out + 4) == 0
+        data = bytes(stock.uc.mem_read(stock.word(out), stock.word(out + 4)))
+        stock.free(name)
+        stock.free(out)
+        return data
+
+    assert stock.invoke("ax_catalog_workspace_id", 0xDEADBEEF) == 0
+    assert stock.invoke("ax_catalog_workspace_id", first) == 8
+    assert write(first, u32(11)) == 0
+    assert read(first) == u32(11)
+    # Emulate the stock serializer's byte-for-byte SAVE/SEND payload. This
+    # fixture proves body ownership; it is not a claim of live USB transfer.
+    copied = bytes(stock.files[(2, "Tally")][28:])
+    old_copy_body = stock.word(copy + 0x60)
+    pointer = stock.alloc(len(copied))
+    stock.uc.mem_write(pointer, copied)
+    stock.uc.mem_write(copy + 0x60, u32(pointer))
+    stock.free(old_copy_body)
+    settings = bytes(stock.uc.mem_read(copy + 0x50, 16))
+    stock.files[(2, "Project A")] = bytearray(u32(15, 1) + settings + u32(len(copied)) + copied)
+    assert read(copy) == u32(11)
+    assert write(first, u32(22)) == 0
+    assert read(first) == u32(22) and read(copy) == u32(11)
+    # The App owns the bytes; changing its directory name does not address a
+    # different namespace or collide with another copy of the same package.
+    for kind in (2, 7, 8):
+        stock.files[(kind, "Garden")] = stock.files.pop((kind, "Project A"))
+    stock.uc.mem_write(copy, ("Garden\0".encode("utf-16le")).ljust(64, b"\0"))
+    assert read(copy) == u32(11)
+    preserved = {app: stock.preserved(app) for app in stock.apps}
+    checks.append("workspace body copy and rename retain data; later writes are independent")
+
+    result = stock.alloc(24)
+    for state in (0, 1):
+        info, package = stock.info(0x10001, state)
+        stock.uc.mem_write(info, u32(8))
+        assert stock.invoke("ax_catalog_upsert", info, result) == 0
+        for app, value in ((first, 22), (copy, 11)):
+            metadata = package[32:] + workspace_record(b"count.dat", u32(value))
+            expected = stock.body(8, 0x10001, state, metadata)
+            stock.verify(app, expected, preserved[app])
+            assert read(app) == u32(value)
+        before = len(stock.writes), set(stock.live)
+        assert stock.invoke("ax_catalog_upsert", info, result) == 0
+        assert (len(stock.writes), stock.live) == before
+    checks.append("package update, disable and enable preserve each workspace's private TLVs")
+
+    for failure in ("allocate", "write", "readback", "close", "sync"):
+        previous = bytes(stock.files[(2, "Tally")])
+        body = stock.word(first + 0x60)
+        live = set(stock.live)
+        assert write(first, u32(33), failure=failure) == (-2 if failure == "allocate" else -3)
+        assert stock.word(first + 0x60) == body
+        assert stock.live == live
+        assert bytes(stock.files[(2, "Tally")]) == previous
+        assert stock.preserved(first) == preserved[first]
+        assert read(first) == u32(22) and read(copy) == u32(11)
+        checks.append(f"workspace {failure} failure preserves old body, file and all user state")
+
+    # Packages cannot inject private data. A malformed existing private record
+    # is rejected before a rewrite, retaining its bytes for recovery.
+    info, _ = stock.info(0x10002, 1)
+    stock.uc.mem_write(info, u32(8))
+    injected = workspace_record(b"count.dat", u32(77))
+    injected_pointer = stock.alloc(len(injected))
+    stock.uc.mem_write(injected_pointer, injected)
+    stock.uc.mem_write(info + 24, u32(injected_pointer, len(injected)))
+    previous = bytes(stock.files[(2, "Tally")])
+    assert stock.invoke("ax_catalog_upsert", info, result) == -1
+    body = stock.word(first + 0x60)
+    data = bytes(stock.uc.mem_read(body, stock.word(body + 8)))
+    private_at = data.index(injected[:4], 32)
+    stock.uc.mem_write(body + private_at + 4, u32(0xFFFFFFFF))
+    assert write(first, u32(33)) == -5
+    stock.uc.mem_write(body, data)
+    assert bytes(stock.files[(2, "Tally")]) == previous
+    checks.append("private TLV injection and malformed stored lengths fail without mutation")
+
+    assert write(first, b"") == 0 and read(first) == b""
+    # Remove the loaded body to force the production adapter's lazy load from
+    # the serialized file, including private records and the stock settings.
+    stock.free(stock.word(copy + 0x60))
+    stock.uc.mem_write(copy + 0x60, u32(0))
+    assert read(copy) == u32(11)
+    assert stock.invoke("ax_catalog_remove_copy", first, 8, result) == 0
+    assert stock.invoke("ax_catalog_workspace_id", first) == 0
+    assert read(copy) == u32(11)
+    assert stock.preserved(copy) == preserved[copy]
+    assert bytes(stock.files[(2, "Other package")]) == other_file
+    assert stock.preserved(unrelated) == preserved[unrelated]
+    checks.append("empty blobs, lazy reload and selected-copy DELETE preserve other workspaces")
+    return checks
+
+
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cc", default=shutil.which("arm-none-eabi-gcc"))
     parser.add_argument("--out", type=Path, required=True)
@@ -322,8 +510,13 @@ def main():
         "-Werror",
         "-I",
         str(HEADER.parent),
+        "-I",
+        str(ROOT / "integration"),
+        "-I",
+        str(ROOT / "services/include"),
         str(SOURCE),
         str(SUPPORT),
+        str(STORAGE),
         "-Wl,-Ttext=0x1000000,-e,ax_catalog_upsert",
         "-o",
         str(elf),
@@ -355,12 +548,12 @@ def main():
     result = stock.alloc(24)
     checks = []
 
-    for version, state, label in [
+    for app_version, state, label in [
         (0x10001, 1, "package update"),
         (0x10001, 0, "disable all copies"),
         (0x10001, 1, "enable all copies"),
     ]:
-        info, expected = stock.info(version, state)
+        info, expected = stock.info(app_version, state)
         assert stock.invoke("ax_catalog_upsert", info, result) == 0
         assert stock.word(result + 12) == 2
         for app in (first, second):
@@ -390,10 +583,10 @@ def main():
             f"{failure} failure: remaining copy synchronized, first error retained, retry repaired"
         )
 
-    before = list(stock.apps), dict(stock.files)
+    before_removal = list(stock.apps), dict(stock.files)
     assert stock.invoke("ax_catalog_remove_copy", 0xDEADBEEF, 5, result) == -5
     assert stock.invoke("ax_catalog_remove_copy", first, 6, result) == -5
-    assert (stock.apps, stock.files) == before
+    assert (stock.apps, stock.files) == before_removal
     first_file = bytes(stock.files[(2, "GraphPad")])
     assert stock.invoke("ax_catalog_remove_copy", second, 5, result) == 0
     assert stock.word(result + 16) == 1
@@ -418,15 +611,17 @@ def main():
     assert stock.preserved(unrelated) == preserved[unrelated]
     assert bytes(stock.files[(2, "Other package")]) == other_file
     checks.append("REMOVE deletes every package copy and preserves unrelated Apps")
+    checks.extend(check_workspaces(binary.read_bytes(), symbols))
     report = {
         "schema": "aspex.catalog.alias-sync.arm-regression.v1",
         "status": "PASS",
         "scope": "Production ARM adapter with host stubs for original OS boundaries; not original-OS acceptance",
-        "unicorn_version": unicorn.__version__,
+        "unicorn_version": version("unicorn"),
         "checks": checks,
         "source_sha256": hashlib.sha256(SOURCE.read_bytes()).hexdigest(),
         "header_sha256": hashlib.sha256(HEADER.read_bytes()).hexdigest(),
         "support_sha256": hashlib.sha256(SUPPORT.read_bytes()).hexdigest(),
+        "storage_sha256": hashlib.sha256(STORAGE.read_bytes()).hexdigest(),
         "test_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "elf_sha256": hashlib.sha256(elf.read_bytes()).hexdigest(),
         "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
