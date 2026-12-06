@@ -2,6 +2,7 @@
 #include "stock_storage.h"
 #include "aspex_boot.h"
 #include "ax_platform.h"
+#include "ax_diagnostic.h"
 #include "ax_shell.h"
 #include "ax_native_migration.h"
 
@@ -108,10 +109,9 @@ static ax_status maintenance_execute(struct axl_image* image,
   struct ax_service_scope scope;
   struct ax_api api;
   ax_services_begin(&scope, image->h.app_id, &api);
-  /* Startup diagnostics do not create a Shell or mount FAT. The archive-only
-   * tool borrows original-file readers directly and owns only its memory and
-   * display scope; no ordinary application file or update service is exposed. */
-  scope.paths = 0;
+  /* The archive-only helper has no ordinary file/update API. A private scoped
+   * writer can create only its exclusive archive on the existing FAT volume;
+   * the internal backend remains installed for ordinary scope cleanup. */
   api.capabilities &= MAINTENANCE_CAPS;
   api.negotiate = maintenance_negotiate;
   api.paths = 0;
@@ -124,10 +124,13 @@ static ax_status maintenance_execute(struct axl_image* image,
   api.file_close = 0;
   api.file_seek = 0;
   api.file_size = 0;
-  const struct ax_call call = {0, 0, cold};
+  struct ax_diagnostic_context diagnostic = {0};
+  ax_status status = ax_platform_archive_context(&scope, cold, &diagnostic);
+  const struct ax_call call = {0, 0, &diagnostic};
   struct ax_result result = {AX_RESULT_U32, {.number = 0}};
   struct axl_trace trace = {0};
-  ax_status status = loader_status(axl_invoke(image, &api, &call, &result, &trace));
+  if (!status)
+    status = loader_status(axl_invoke(image, &api, &call, &result, &trace));
   /* This entry accepts archive-only tools. Cancellation and normal completion
    * both return to the original startup path after all resources are closed. */
   if (trace.app_status == AX_E_CANCELLED)
@@ -135,6 +138,16 @@ static ax_status maintenance_execute(struct axl_image* image,
   if (result.kind == AX_RESULT_OBJECT) {
     ((void (*)(void*))0x135DA5u)(result.value.object);
     status = AX_E_TYPE;
+  }
+  if (diagnostic.context) {
+    ax_status archived;
+    do {
+      archived = ax_platform_archive_end(&diagnostic);
+      if (archived == AX_E_BUSY)
+        ax_services.key_wait(100);
+    } while (archived == AX_E_BUSY);
+    if (!status)
+      status = archived;
   }
   ax_status cleaned = ax_services_end(&scope);
   int32_t synced = ax_stock_storage_sync();

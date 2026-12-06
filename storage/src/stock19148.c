@@ -290,6 +290,39 @@ ax_status ax_exchange_stock_close(struct ax_exchange* volume) {
   ax_status closed = close_backing(&stock);
   return result == AX_OK ? closed : result;
 }
+ax_status ax_exchange_stock_identity(struct ax_exchange* volume,
+                                     struct ax_exchange_stock_identity* out) {
+  if (!out)
+    return AX_E_ARGUMENT;
+  *out = (struct ax_exchange_stock_identity){0};
+  if (!volume || volume != stock_volume || stock.descriptor < 0 || selected_bank > 1)
+    return AX_E_HANDLE;
+  struct ax_exchange_status status;
+  ax_status result = ax_exchange_get_status(volume, &status);
+  if (result)
+    return result;
+  if (status.owner != AX_EXCHANGE_OWNER_DEVICE || status.dirty)
+    return AX_E_DIRTY;
+  if (status.open_files || status.open_directories)
+    return AX_E_BUSY;
+  ax_i32 size = ax_stock_file_size(stock.descriptor);
+  if (size < 0 || (ax_u32)size != stock.length)
+    return AX_E_IO;
+  if (!status.sector_count ||
+      status.sector_count > (0x7fffffffu - AX_EXCHANGE_HEADER_BYTES) / 512u ||
+      stock.length < AX_EXCHANGE_HEADER_BYTES + status.sector_count * 512u ||
+      (stock.length - AX_EXCHANGE_HEADER_BYTES) % 512u)
+    return AX_E_RANGE;
+  out->backing_bytes = stock.length;
+  out->sector_count = status.sector_count;
+  out->volume_generation = status.generation;
+  out->selector_generation = selection_generation;
+  out->bank = selected_bank;
+  const ax_u16* name = selected_bank ? alternate_name : backing_name;
+  for (ax_u32 i = 0; name[i]; ++i)
+    out->name[i] = name[i];
+  return AX_OK;
+}
 static ax_status reopen_selected(struct ax_exchange** volume, ax_status operation) {
   ax_status closed = ax_exchange_stock_close(*volume);
   *volume = 0;

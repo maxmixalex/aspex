@@ -75,6 +75,13 @@ struct ax_exchange_stock_space {
   ax_u32 free_clusters;
   ax_u32 free_bytes;
 };
+/* Internal mounted-container identity for explicit self-exclusion during an
+ * original-file archive. Includes the integrity area and allocated tail;
+ * sector_count below still describes only the inner Mass Storage volume. */
+struct ax_exchange_stock_identity {
+  ax_u32 backing_bytes, sector_count, volume_generation, selector_generation, bank;
+  ax_u16 name[32];
+};
 
 /* Format only a newly created and fully allocated backing file. This never
  * retries or reformats a corrupt existing volume. The caller owns the backend
@@ -142,5 +149,6 @@ ax_status ax_exchange_stock_resize(struct ax_exchange**, ax_u32 sectors);
 /* Snapshot the original allocator's current free-cluster count under its
  * filesystem mutex. This does not scan NAND or reserve space for a caller. */
 ax_status ax_exchange_stock_space(struct ax_exchange_stock_space*);
+ax_status ax_exchange_stock_identity(struct ax_exchange*, struct ax_exchange_stock_identity*);
 
 #endif

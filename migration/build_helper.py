@@ -15,6 +15,19 @@ from runtime.tools.axf import pack_elf
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = [ROOT / "migration/src/stock19148.c", ROOT / "migration/src/values.c"]
+DEPENDENCIES = [
+    ROOT / relative
+    for relative in (
+        "apps/app.ld",
+        "bootstrap/include/aspex_boot.h",
+        "migration/include/ax_migration.h",
+        "migration/include/ax_msc_archive.h",
+        "migration/include/ax_uninstall.h",
+        "runtime/include/ax_diagnostic.h",
+        "services/include/aspex.h",
+        "sdk/include/aspex_text.h",
+    )
+]
 
 
 def compile_command(output: Path, mode: str, compiler: str) -> list[str]:
@@ -44,6 +57,7 @@ def compile_command(output: Path, mode: str, compiler: str) -> list[str]:
         "-Werror",
         "-Imigration/include",
         "-Ibootstrap/include",
+        "-Iruntime/include",
         "-Iservices/include",
         "-Isdk/include",
         "-DAX_UNINSTALL_LEGACY_ONLY=" + str(int(mode == "legacy")),
@@ -110,7 +124,7 @@ def build_helper(output: Path, mode: str, compiler: str | None = None) -> dict[s
     report = {
         "schema": "aspex.native-migration-helper.v1",
         "mode": mode,
-        "features": ["archive-only-v1", "startup-diagnostic-v1"]
+        "features": ["archive-only-v1", "startup-diagnostic-v1", "fat-archive-sink-v1"]
         if mode == "archive"
         else ["aspex3-forces-archive-v1"]
         + (["canonical-platform-removal-v1"] if mode == "uninstall" else []),
@@ -122,7 +136,7 @@ def build_helper(output: Path, mode: str, compiler: str | None = None) -> dict[s
         "offsets": offsets,
         "source_sha256": {
             str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in (SOURCES[:1] if mode == "archive" else SOURCES)
+            for p in [*(SOURCES[:1] if mode == "archive" else SOURCES), *DEPENDENCIES]
         },
         "package": package,
     }

@@ -6,6 +6,8 @@
 #include <stdint.h>
 #include "ax_migration.h"
 #include "ax_uninstall.h"
+#include "ax_diagnostic.h"
+#include "ax_msc_archive.h"
 #ifndef AX_UNINSTALL_LEGACY_ONLY
 #define AX_UNINSTALL_LEGACY_ONLY 0
 #endif
@@ -24,6 +26,8 @@ static uint32_t stream_crc;
 static uint32_t crc_table[256];
 static int archive_only, diagnostic_present;
 static struct ax_boot_cold_context diagnostic;
+static const struct ax_diagnostic_context* archive_transport;
+static const struct ax_msc_archive_begin* archive_backing;
 #if !AX_UNINSTALL_ARCHIVE_ONLY
 struct purge_target {
   uint32_t index, size, attributes, crc;
@@ -81,6 +85,11 @@ static int emit(uint32_t type, int status) {
   if (!quiet)
 #endif
     ax_uninstall_chunk(&frame);
+  if (archive_transport) {
+    int written = archive_transport->emit(archive_transport->context, &frame);
+    if (!status)
+      status = written;
+  }
   return status;
 }
 static int last_short_alias;
@@ -117,11 +126,16 @@ static int open_entry(const struct entry* entry, const char* mode) {
       frame.data[2 * i] = (uint8_t)alias[i];
       frame.data[2 * i + 1] = 0;
     }
-    emit(4, 0);
+    int emitted = emit(4, 0);
+    if (emitted) {
+      (void)((int (*)(int))0x28f59u)(result);
+      return emitted;
+    }
   }
   return result;
 }
 static int export_files(void) {
+  clear(&frame, sizeof(frame));
   stream_crc = 0xffffffffu;
 #if !AX_UNINSTALL_ARCHIVE_ONLY
   if (quiet) {
@@ -145,13 +159,17 @@ static int export_files(void) {
     // Rev19148 identity is checked before the helper runs; this is its Function template.
     // NOLINTNEXTLINE(clang-analyzer-core.FixedAddressDereference)
     frame.data[i] = ((const uint8_t*)0x45a348u)[i];
-  emit(6, 0);
+  status = emit(6, 0);
+  if (status)
+    goto finished;
   if (diagnostic_present) {
     frame.size = frame.bytes = sizeof(diagnostic);
     frame.attributes = 1;
     for (uint32_t i = 0; i < sizeof(diagnostic); ++i)
       frame.data[i] = ((const uint8_t*)&diagnostic)[i];
-    emit(7, 0);
+    status = emit(7, 0);
+    if (status)
+      goto finished;
   }
   frame.index = 0;
   do {
@@ -177,6 +195,49 @@ static int export_files(void) {
     frame.size = entry.size;
     frame.attributes = entry.attr;
     frame.offset = 0;
+    if (archive_backing) {
+      uint32_t exact = frame.name_bytes == archive_backing->name_bytes;
+      uint32_t folded = exact;
+      for (uint32_t i = 0; i < n && folded; ++i) {
+        uint16_t a = frame.name[i], b = archive_backing->backing_name[i];
+        exact = exact && a == b;
+        if (a >= 'a' && a <= 'z')
+          a -= 'a' - 'A';
+        if (b >= 'a' && b <= 'z')
+          b -= 'a' - 'A';
+        folded = a == b;
+      }
+      if (folded) {
+        if (!exact || entry.size != archive_backing->backing_bytes) {
+          status = AX_E_TYPE;
+          break;
+        }
+        frame.bytes = 0;
+        status = emit(AX_MSC_ARCHIVE_EXCLUDED_FRAME, 0);
+        if (status)
+          break;
+        ++frame.index;
+        continue;
+      }
+      /* A malformed long name must not hide the active container behind its
+       * known short alias and accidentally archive the file being written. */
+      uint32_t alias = archive_backing->name_bytes / 2u;
+      if (alias < sizeof(entry.short_name) && !entry.short_name[alias]) {
+        uint32_t same = 1;
+        for (uint32_t i = 0; i < alias; ++i) {
+          uint16_t a = (uint8_t)entry.short_name[i], b = archive_backing->backing_name[i];
+          if (a >= 'a' && a <= 'z')
+            a -= 'a' - 'A';
+          if (b >= 'a' && b <= 'z')
+            b -= 'a' - 'A';
+          same = same && a == b;
+        }
+        if (same) {
+          status = AX_E_TYPE;
+          break;
+        }
+      }
+    }
     int file = open_entry(&entry, "r");
     if (file < 0) {
       status = file;
@@ -236,7 +297,9 @@ static int export_files(void) {
         selected->crc = crc_update(selected->crc, frame.data, count);
       }
 #endif
-      emit(1, 0);
+      status = emit(1, 0);
+      if (status)
+        break;
       frame.offset += count;
     } while (frame.offset < entry.size);
     if (!status) {
@@ -253,6 +316,7 @@ static int export_files(void) {
   } while ((next = ((int (*)(int, void*))0x3b0ba9u)(d, &entry)) == 0);
   if (!status && next != (int)0xf030501fu)
     status = next ? next : -103;
+finished:;
   int closed = ((int (*)(int))0x28f59u)(d);
   if (!status && closed)
     status = closed;
@@ -262,6 +326,8 @@ static int export_files(void) {
 #endif
   frame.bytes = 0;
   frame.name_bytes = 0;
+  frame.size = frame.offset = frame.attributes = 0;
+  clear(frame.name, sizeof(frame.name));
   return emit(2, status);
 }
 static void hex(char* out, const char* label, uint32_t v) {
@@ -658,9 +724,20 @@ int ax_uninstall_archive_only(const struct ax_api* api) {
 }
 static int diagnostic_context(const struct ax_api* api, const struct ax_call* call) {
   diagnostic_present = 0;
+  archive_transport = 0;
+  archive_backing = 0;
   if (api->minor < 7 || !call->context)
     return 0; /* Earlier APIs carry an unrelated borrowed stock invocation object. */
   const struct ax_boot_cold_context* context = call->context;
+  const struct ax_diagnostic_context* transport = call->context;
+  if (transport->magic == AX_DIAGNOSTIC_CONTEXT_MAGIC) {
+    if (transport->bytes != sizeof(*transport) || transport->format != 1 || transport->reserved ||
+        !transport->startup || !transport->context || !transport->begin || !transport->emit ||
+        !transport->finish || !transport->transfer)
+      return AX_E_ARGUMENT;
+    archive_transport = transport;
+    context = transport->startup;
+  }
   if (context->magic != AX_BOOT_COLD_CONTEXT_MAGIC || context->bytes != sizeof(*context) ||
       context->format != 1 || context->origin != AX_BOOT_ORIGIN_PRIMARY_RESTORE ||
       context->mode != AX_BOOT_MAINTENANCE_ARCHIVE_ONLY ||
@@ -685,10 +762,23 @@ static ax_status archive_finish(const struct ax_api* api, void* surface, int sta
   char text[40];
   hex(text, "READ STATUS ", (uint32_t)status);
   aspex_draw_text(api, surface, 4, 72, text, 7);
-  aspex_draw_text(api, surface, 4, 90, "HOST MUST VERIFY ARCHIVE", 7);
-  aspex_draw_text(api, surface, 4, 108, "READ ONLY   F6 RETURN", 7);
+  aspex_draw_text(
+      api, surface, 4, 90,
+      archive_transport && !status ? "F1 USB BACKUP TO COMPUTER" : "HOST MUST VERIFY ARCHIVE", 7);
+  aspex_draw_text(api, surface, 4, 108, "NO CONVERSION   F6 RETURN", 7);
   for (;;) {
     unsigned key = api->key_wait(100);
+    if (key == AX_KEY_F1 && archive_transport && !status) {
+      int transferred = archive_transport->transfer(archive_transport->context);
+      for (int y = 0; y < 127; ++y)
+        api->line(surface, 0, y, 255, y, 0);
+      aspex_draw_text(api, surface, 4, 8, "ASPEX ORIGINAL DATA ARCHIVE", 7);
+      hex(text, "USB STATUS ", (uint32_t)transferred);
+      aspex_draw_text(api, surface, 4, 52, text, 7);
+      aspex_draw_text(api, surface, 4, 72, "HOST MUST VERIFY BACKUP", 7);
+      aspex_draw_text(api, surface, 4, 90, "F1 USB AGAIN  F6 RETURN", 7);
+      continue;
+    }
     if (key == AX_KEY_F6 || key == AX_KEY_ON_C) {
       api->managed_redraw(api->context);
       return status ? status : AX_E_CANCELLED;
@@ -717,7 +807,9 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
                   : AX_UNINSTALL_LEGACY_ONLY ? "PREPARE ASPEX 3 UPGRADE"
                                              : "ASPEX REMOVAL PREPARATION",
                   7);
-  aspex_draw_text(api, surface, 4, 30, "CONNECT HOST BACKUP TOOL", 7);
+  aspex_draw_text(api, surface, 4, 30,
+                  archive_transport ? "ARCHIVE TO ASPEX FILESYSTEM" : "CONNECT HOST BACKUP TOOL",
+                  7);
   aspex_draw_text(api, surface, 4, 52, "F2 EXPORT  F6 CANCEL", 7);
   unsigned key;
   do {
@@ -727,7 +819,17 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
     api->managed_redraw(api->context);
     return AX_E_CANCELLED;
   }
-  status = export_files();
+  if (archive_transport) {
+    status = archive_transport->begin(archive_transport->context, &archive_backing);
+    if (!status && (!archive_backing || archive_backing->bytes != AX_MSC_ARCHIVE_BEGIN_BYTES ||
+                    !archive_backing->name_bytes || archive_backing->name_bytes > 64 ||
+                    (archive_backing->name_bytes & 1u)))
+      status = AX_E_ARGUMENT;
+  }
+  if (!status)
+    status = export_files();
+  if (archive_transport)
+    status = archive_transport->finish(archive_transport->context, status);
 #if AX_UNINSTALL_ARCHIVE_ONLY
   return archive_finish(api, surface, status);
 #else

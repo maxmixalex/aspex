@@ -746,7 +746,14 @@ ax_status ax_exchange_mkdir(struct ax_exchange* volume, const char* path) {
   if (result != AX_OK)
     return result;
   result = mutation_begin(volume);
-  return result == AX_OK ? mutation_end(volume, f_mkdir(path)) : result;
+  if (result)
+    return result;
+  FRESULT operation = f_mkdir(path);
+  result = mutation_end(volume, operation);
+  /* f_mkdir uses FR_DENIED for an exhausted cluster or directory table.
+   * Preserve separate write-protection and failed durability outcomes. */
+  return operation == FR_DENIED && result == AX_EXCHANGE_E_READ_ONLY ? AX_EXCHANGE_E_NO_SPACE
+                                                                     : result;
 }
 ax_status ax_exchange_unlink(struct ax_exchange* volume, const char* path) {
   ax_status result = path_access(volume, path, 1);

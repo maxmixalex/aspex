@@ -154,8 +154,13 @@ The private startup request is operation 7, kind ARCHIVE_ONLY, with capability
 16 present only for this invocation. Its 96-byte `ax_boot_cold_context` states
 origin PRIMARY_RESTORE and phase ENTERED, plus the stock retry value, consumed
 sequence, helper bank/length/version, nonce and SHA-256. Runtime validates the
-context, rechecks the fixed bank and complete AXF, closes all files, then passes
-the context as borrowed `ax_call.context` with zero arguments. The archive
+context, rechecks the fixed bank and complete AXF, and closes those files. It
+passes a private `ADG1` wrapper as borrowed `ax_call.context` with zero arguments;
+the wrapper retains the 96-byte startup context and synchronous bounded archive
+callbacks. The supported helper has no ordinary file or update API in this
+invocation. Its Runtime-owned FAT writer and USB lease must finish cleanup
+before the helper/Runtime can be unloaded and deferred stock dispatch resumes.
+See the [MSC archive contract](../migration/MSC_ARCHIVE.md). The archive
 helper identity is AXDG (`0x41584447`), distinct from historical AXUN tools.
 
 The dedicated archive build omits conversion and purge paths. No live-state

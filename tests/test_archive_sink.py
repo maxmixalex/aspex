@@ -1,0 +1,60 @@
+"""Execute the native archive sink through real FatFs, then parse its disk protocol."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from migration.msc_format import decode_begin, decode_complete, scan_native
+from tests.test_catalog_control import ROOT, compile_command
+
+
+def archive_compile_command(binary: Path) -> list[str]:
+    command = compile_command(
+        [
+            "services/src/archive.c",
+            "services/src/resources.c",
+            "services/src/exchange.c",
+            "bootstrap/src/sha256.c",
+            "storage/src/exchange.c",
+            "external/fatfs/ff.c",
+            "external/fatfs/ffunicode.c",
+            "services/tests/archive_test.c",
+        ],
+        (),
+        binary,
+    )
+    for directory in ("runtime/src", "storage/include", "storage", "external/fatfs"):
+        command[1:1] = ["-I", str(ROOT / directory)]
+    command.append("-Wl,--wrap=ax_exchange_rename")
+    return command
+
+
+class NativeArchiveSink(unittest.TestCase):
+    def test_native_writer_failures_and_independent_host_parser(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aspex-archive-sink-") as temporary:
+            root = Path(temporary)
+            executable = root / "sink"
+            subprocess.run(archive_compile_command(executable), check=True, capture_output=True)
+            stream, complete = root / "native.axs", root / "complete.axc"
+            checked = subprocess.run(
+                [str(executable), str(stream), str(complete)],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=dict(os.environ, ASAN_OPTIONS="detect_leaks=0"),
+            )
+            self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            begin = decode_begin(stream.read_bytes()[:256])
+            self.assertEqual(begin.sectors, 8192)
+            end = decode_complete(complete.read_bytes())
+            with stream.open("rb") as source:
+                report = scan_native(source, end)
+            self.assertEqual(report["original_file_count"], 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

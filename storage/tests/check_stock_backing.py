@@ -82,6 +82,7 @@ class Stock:
         self.exchange_error = 0
         self.format_error = 0
         self.write_excess = False
+        self.volume_status = [8192, 100, 0, 0, 7, 0, 0]
         self.events: list[tuple[str, object]] = []
         self.live = 0
         self.stopped = False
@@ -171,6 +172,9 @@ class Stock:
                     self.uc.mem_write(b, words(HEAP + 8192))
             elif name == "ax_exchange_close":
                 self.events.append(("unmount", 0))
+            elif name == "ax_exchange_get_status":
+                assert a == HEAP + 8192
+                self.uc.mem_write(b, words(*self.volume_status))
             else:
                 raise AssertionError(name)
         self.uc.reg_write(UC_ARM_REG_R0, result & 0xFFFFFFFF)
@@ -239,6 +243,53 @@ class BackingContract(unittest.TestCase):
         self.assertEqual(stock.invoke("ax_exchange_stock_open", 65536, HEAP), -7)
         self.assertNotIn("format", [event for event, _ in stock.events])
         self.assertFalse(stock.handles)
+
+    def test_archive_identity_binds_complete_backing_length_and_no_write(self) -> None:
+        stock = self.fixture()
+        size = 4096 + 8192 * 512 + 512  # Safe rollback may retain an allocated tail.
+        stock.files["ASPEXUSB.DAT"] = size
+        self.assertEqual(stock.invoke("ax_exchange_stock_open", 0, HEAP), 0)
+        self.assertEqual(stock.invoke("ax_exchange_stock_identity", HEAP + 8192, HEAP + 128), 0)
+        identity = bytes(stock.uc.mem_read(HEAP + 128, 84))
+        self.assertEqual(struct.unpack_from("<5I", identity), (size, 8192, 7, 0, 0))
+        self.assertEqual(identity[20:44], "ASPEXUSB.DAT".encode("utf-16le"))
+        self.assertFalse(any(identity[44:]))
+        self.assertNotIn("write", [event for event, _ in stock.events])
+        self.assertEqual(stock.invoke("ax_exchange_stock_close", HEAP + 8192), 0)
+
+    def test_archive_identity_refuses_changed_length_foreign_mount_dirty_and_open_handles(
+        self,
+    ) -> None:
+        for field, value, expected in ((2, 1, -11), (3, 1, -11), (5, 1, -12), (6, 1, -12)):
+            stock = self.fixture()
+            stock.files["ASPEXUSB.DAT"] = 4096 + 8192 * 512
+            self.assertEqual(stock.invoke("ax_exchange_stock_open", 0, HEAP), 0)
+            stock.volume_status[field] = value
+            self.assertEqual(
+                stock.invoke("ax_exchange_stock_identity", HEAP + 8192, HEAP + 128), expected
+            )
+            self.assertFalse(any(stock.uc.mem_read(HEAP + 128, 84)))
+            self.assertEqual(stock.invoke("ax_exchange_stock_close", HEAP + 8192), 0)
+        stock = self.fixture()
+        stock.files["ASPEXUSB.DAT"] = 4096 + 8192 * 512
+        self.assertEqual(stock.invoke("ax_exchange_stock_open", 0, HEAP), 0)
+        self.assertEqual(stock.invoke("ax_exchange_stock_identity", HEAP + 1, HEAP + 128), -10)
+        stock.files["ASPEXUSB.DAT"] += 512
+        self.assertEqual(stock.invoke("ax_exchange_stock_identity", HEAP + 8192, HEAP + 128), -7)
+        self.assertFalse(any(stock.uc.mem_read(HEAP + 128, 84)))
+        self.assertEqual(stock.invoke("ax_exchange_stock_close", HEAP + 8192), 0)
+
+    def test_archive_identity_rejects_unaligned_or_impossible_geometry(self) -> None:
+        for extra, sectors in ((1, 8192), (0, 0), (0, 8193), (0, 0xFFFFFFFF)):
+            stock = self.fixture()
+            stock.files["ASPEXUSB.DAT"] = 4096 + 8192 * 512 + extra
+            self.assertEqual(stock.invoke("ax_exchange_stock_open", 0, HEAP), 0)
+            stock.volume_status[0] = sectors
+            self.assertEqual(
+                stock.invoke("ax_exchange_stock_identity", HEAP + 8192, HEAP + 128), -13
+            )
+            self.assertFalse(any(stock.uc.mem_read(HEAP + 128, 84)))
+            self.assertEqual(stock.invoke("ax_exchange_stock_close", HEAP + 8192), 0)
 
 
 def check(output: Path, compiler: str) -> None:

@@ -25,4 +25,15 @@ void ax_usb_msc_status(struct ax_usb_msc_status*);
  * yield through normal stock key_wait and retry, keeping Runtime resident. */
 ax_status ax_usb_msc_stop(ax_u32 force);
 
+/* Internal archive lease; not an application-facing service. Begin serializes
+ * HID shutdown on original worker 0 and pauses the original OTG monitor. It
+ * acquires no FAT handles or DMA. Only AX_OK permits archive I/O. Pair every
+ * attempted begin with end, including failed begins. While held, MSC start
+ * borrows the lease and stop returns to quiet; HID stays off until final end.
+ * End is idempotent AX_OK when no ownership was taken. AX_EXCHANGE_E_BUSY
+ * means original restoration or an MSC callback is not yet detached: retain
+ * the Runtime and retry. End never returns another error with live ownership. */
+ax_status ax_usb_msc_quiet_begin(void);
+ax_status ax_usb_msc_quiet_end(void);
+
 #endif

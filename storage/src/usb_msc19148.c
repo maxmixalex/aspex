@@ -55,6 +55,12 @@ struct usb_session {
   ax_u32 restart;
 };
 static struct usb_session usb;
+/* Separate from usb: each MSC start resets its session while this lease must
+ * survive capture -> host transfer -> receipt verification -> final release. */
+static struct {
+  ax_u32 owned, ready, monitor_was_active, monitor_paused;
+  ax_u32 restore_hid, restore_started;
+} quiet;
 /* Extra source bytes are required by the stock LUN initializer's inquiry and
  * mode-data copy; the wire inquiry itself is the standard 28-byte text. */
 static const char inquiry[48] = "Aspex   Exchange volume 2.2 ";
@@ -109,24 +115,31 @@ static int monitor_valid(void) {
 }
 /* The original timer APIs are nonblocking and nest their own IRQ guard.
  * Call with our short guard held; never mask IRQs across I/O or shutdown. */
-static void pause_monitor(void) {
+static void pause_monitor_lease(ax_u32* paused) {
   if (read_word(USB_MONITOR + 32))
     ((int (*)(void*))0x000276e9u)((void*)USB_MONITOR);
-  usb.monitor_paused = 1;
+  *paused = 1;
 }
-static ax_status resume_monitor(void) {
+static ax_status resume_monitor_lease(ax_u32* paused, ax_u32 was_active) {
   ax_status result = AX_OK;
   ax_u32 saved = enter_critical();
-  if (usb.monitor_paused) {
-    if (usb.monitor_was_active &&
+  if (*paused) {
+    if (was_active &&
         (!monitor_valid() ||
-         (!read_word(USB_MONITOR + 32) && ((int (*)(void*))0x0002776du)((void*)USB_MONITOR) != 0)))
+         (!read_word(USB_MONITOR + 32) && (((int (*)(void*))0x0002776du)((void*)USB_MONITOR) != 0 ||
+                                           !read_word(USB_MONITOR + 32)))))
       result = AX_E_FIRMWARE;
     if (result == AX_OK)
-      usb.monitor_paused = 0;
+      *paused = 0;
   }
   leave_critical(saved);
   return result;
+}
+static void pause_monitor(void) {
+  pause_monitor_lease(&usb.monitor_paused);
+}
+static ax_status resume_monitor(void) {
+  return resume_monitor_lease(&usb.monitor_paused, usb.monitor_was_active);
 }
 static ax_status stock_binding_status(void) {
   if (read_byte(USB_STOP_PENDING))
@@ -137,6 +150,15 @@ static ax_status stock_binding_status(void) {
     if (read_word(SCSI_TABLE + i * 4) != expected_table[i])
       return AX_E_FIRMWARE;
   return AX_OK;
+}
+static ax_status quiet_binding_status(void) {
+  ax_status result = stock_binding_status();
+  ax_u32 workers = read_word(0x0001c3acu);
+  ax_u32 mode = read_word(USB_CONNECTION_MODE);
+  if (result == AX_OK &&
+      (!workers || workers > 3 || !read_word(0x0001c3b0u) || (mode != 0 && mode != 2)))
+    result = AX_E_FIRMWARE;
+  return result;
 }
 static void* state(void) {
   return (void*)MSC_STATE;
@@ -472,6 +494,12 @@ static int task_init(ax_u32 interface_number) {
     return -1;
   }
   pause_monitor();
+  if (read_word(USB_MONITOR + 32)) {
+    usb.stopping = 1;
+    usb.error = (ax_u32)AX_E_FIRMWARE;
+    leave_critical(saved);
+    return -1;
+  }
   leave_critical(saved);
   lun_word(12, 2); /* Present/ready: bypass original raw-drive capacity probing. */
   lun_word(15, usb.sectors);
@@ -490,12 +518,51 @@ static void clear_lifecycle_flags(void) {
   write_byte(USB_DISCONNECT, 0);
   write_byte(USB_STOP_PENDING, 0);
 }
+static ax_status quiet_handoff(int taking) {
+  ax_u32 saved = enter_critical();
+  ax_status result = quiet_binding_status();
+  if (result == AX_OK && (!quiet.owned || usb.active || read_word(USB_MONITOR + 32)))
+    result = AX_EXCHANGE_E_BUSY;
+  int initialized = read_byte(USB_INITIALIZED);
+  int device_mode = read_word(USB_CONNECTION_MODE) == 2;
+  int restart = !taking && quiet.restore_hid && device_mode && !initialized;
+  if (result == AX_OK && restart && quiet.restore_started)
+    result = AX_EXCHANGE_E_BUSY; /* Do not nest an uncertain partial initialization. */
+  if (result == AX_OK && taking && initialized && device_mode)
+    quiet.restore_hid = 1;
+  if (result == AX_OK && restart)
+    quiet.restore_started = 1;
+  leave_critical(saved);
+  if (result != AX_OK)
+    return result;
+  if (taking && initialized)
+    ((int (*)(void))0x00100387u)();
+  else if (restart)
+    ((void (*)(void))0x003ab8ddu)();
+  saved = enter_critical();
+  if (taking && read_word(USB_PLATFORM) == DEFAULT_PLATFORM)
+    write_byte(USB_INITIALIZED, 0);
+  result = quiet_binding_status();
+  if (result == AX_OK && read_word(USB_MONITOR + 32))
+    result = AX_EXCHANGE_E_BUSY;
+  if (result == AX_OK && !taking && quiet.restore_hid && device_mode && !read_byte(USB_INITIALIZED))
+    result = AX_EXCHANGE_E_BUSY;
+  if (result == AX_OK)
+    quiet.ready = (ax_u32)taking;
+  leave_critical(saved);
+  return result;
+}
 /* The original queued shutdown runs on worker 0. Perform our shutdown and
  * pointer publication on that same worker while OTG_DET is leased, so neither
  * owner can nest a second task deletion inside this one. No filesystem or
  * allocation service is called here. Foreground retains all callback memory. */
 static void worker_handoff(ax_u32 argument) {
   (void)argument;
+  if (usb.worker_action == 3 || usb.worker_action == 4) {
+    usb.worker_result = quiet_handoff(usb.worker_action == 3);
+    usb.worker_done = 1;
+    return;
+  }
   int starting = usb.worker_action == 1;
   ax_u32 expected = starting ? DEFAULT_PLATFORM : (ax_u32)usb.platform;
   ax_u32 saved = enter_critical();
@@ -503,12 +570,17 @@ static void worker_handoff(ax_u32 argument) {
                      : read_byte(USB_STOP_PENDING)         ? AX_EXCHANGE_E_BUSY
                      : read_word(USB_PLATFORM) != expected ? AX_E_FIRMWARE
                                                            : AX_OK;
+  if (result == AX_OK && (!monitor_valid() || read_word(USB_MONITOR + 32)))
+    result = AX_EXCHANGE_E_BUSY;
   /* While leased, unplug/replug can occur before the monitor sees an edge.
    * STOP may rebuild HID after an already completed low-level init even
    * with VBUS currently low; cold START still belongs to the VBUS owner. */
   usb.restart =
       (ax_u32)(starting ? connection_ready()
                         : read_byte(USB_INITIALIZED) && read_word(USB_CONNECTION_MODE) == 2);
+  if (starting && quiet.owned && quiet.restore_hid && read_word(USB_CONNECTION_MODE) == 2 &&
+      vbus_present())
+    usb.restart = 1; /* Quiet already shut down a completely initialized HID. */
   int initialized = read_byte(USB_INITIALIZED);
   leave_critical(saved);
   if (result == AX_OK && initialized)
@@ -518,6 +590,8 @@ static void worker_handoff(ax_u32 argument) {
     if (read_word(USB_PLATFORM) == expected)
       write_byte(USB_INITIALIZED, 0);
     if (read_byte(USB_STOP_PENDING))
+      result = AX_EXCHANGE_E_BUSY;
+    else if (!monitor_valid() || read_word(USB_MONITOR + 32))
       result = AX_EXCHANGE_E_BUSY;
     else if (read_word(USB_PLATFORM) != expected)
       result = AX_E_FIRMWARE;
@@ -531,12 +605,20 @@ static void worker_handoff(ax_u32 argument) {
       write_word(USB_PLATFORM, (ax_u32)usb.platform);
       clear_lifecycle_flags();
       usb.active = 1;
+      if (quiet.owned)
+        quiet.ready = 0;
     } else {
       write_word(USB_PLATFORM, usb.saved_platform);
       for (ax_u32 i = 0; i < 38; ++i)
         write_word(SCSI_TABLE + i * 4, usb.saved_table[i]);
       clear_lifecycle_flags();
       usb.active = 0;
+      if (quiet.owned) {
+        quiet.restore_hid |= usb.restart;
+        quiet.monitor_paused = 1;
+        quiet.ready = 1;
+        usb.restart = 0; /* Receipt checking remains quiet until final release. */
+      }
     }
     leave_critical(saved);
   }
@@ -563,8 +645,63 @@ static ax_status run_on_worker(ax_u32 action) {
     ((void (*)(void))0x00028975u)();
   return usb.worker_result;
 }
+ax_status ax_usb_msc_quiet_begin(void) {
+  ax_u32 saved = enter_critical();
+  ax_status result = quiet_binding_status();
+  if (usb.active)
+    result = AX_EXCHANGE_E_BUSY;
+  if (quiet.owned) {
+    result = result == AX_OK && quiet.ready && !read_byte(USB_INITIALIZED) &&
+                     !read_word(USB_MONITOR + 32)
+                 ? AX_OK
+                 : AX_EXCHANGE_E_BUSY;
+    leave_critical(saved);
+    return result;
+  }
+  /* Do not borrow a foreign inactive monitor or an unfinished device reset. */
+  if (result == AX_OK && (!read_word(USB_MONITOR + 32) ||
+                          (read_byte(USB_INITIALIZED) && read_word(USB_CONNECTION_MODE) != 2)))
+    result = AX_EXCHANGE_E_BUSY;
+  if (result != AX_OK) {
+    leave_critical(saved);
+    return result;
+  }
+  quiet.owned = 1;
+  quiet.monitor_was_active = 1;
+  quiet.restore_hid = (ax_u32)connection_ready();
+  pause_monitor_lease(&quiet.monitor_paused);
+  result = read_word(USB_MONITOR + 32) ? AX_EXCHANGE_E_BUSY : AX_OK;
+  leave_critical(saved);
+  return result == AX_OK ? run_on_worker(3) : result;
+}
+ax_status ax_usb_msc_quiet_end(void) {
+  ax_u32 saved = enter_critical();
+  if (!quiet.owned) {
+    leave_critical(saved);
+    return AX_OK;
+  }
+  if (usb.active || quiet_binding_status() != AX_OK) {
+    leave_critical(saved);
+    return AX_EXCHANGE_E_BUSY;
+  }
+  pause_monitor_lease(&quiet.monitor_paused);
+  int paused = !read_word(USB_MONITOR + 32);
+  leave_critical(saved);
+  if (!paused || run_on_worker(4) != AX_OK ||
+      resume_monitor_lease(&quiet.monitor_paused, quiet.monitor_was_active) != AX_OK)
+    return AX_EXCHANGE_E_BUSY;
+  if (!read_word(USB_MONITOR + 32))
+    return AX_EXCHANGE_E_BUSY;
+  /* The worker has restored the original binding, no MSC callback remains,
+   * and the monitor is active again. Foreground may now release Runtime. */
+  quiet.owned = quiet.ready = quiet.monitor_was_active = quiet.monitor_paused = 0;
+  quiet.restore_hid = quiet.restore_started = 0;
+  return AX_OK;
+}
 ax_status ax_usb_msc_start(struct ax_exchange* volume) {
   if (usb.active)
+    return AX_EXCHANGE_E_BUSY;
+  if (quiet.owned && (!quiet.ready || read_byte(USB_INITIALIZED) || read_word(USB_MONITOR + 32)))
     return AX_EXCHANGE_E_BUSY;
   ax_status result = stock_binding_status();
   if (result != AX_OK)
@@ -631,8 +768,14 @@ ax_status ax_usb_msc_start(struct ax_exchange* volume) {
     leave_critical(saved);
     goto failed;
   }
-  usb.monitor_was_active = read_word(USB_MONITOR + 32) != 0;
+  usb.monitor_was_active =
+      quiet.owned ? quiet.monitor_was_active : (ax_u32)(read_word(USB_MONITOR + 32) != 0);
   pause_monitor();
+  if (read_word(USB_MONITOR + 32)) {
+    result = AX_EXCHANGE_E_BUSY;
+    leave_critical(saved);
+    goto failed;
+  }
   leave_critical(saved);
   result = run_on_worker(1);
   if (result != AX_OK)
@@ -643,10 +786,11 @@ ax_status ax_usb_msc_start(struct ax_exchange* volume) {
 failed:
   /* The custom backend was never published, so no host changed its FAT.
    * Undo a completed hot shutdown if no original transition took over. */
-  if (usb.restart && read_word(USB_PLATFORM) == DEFAULT_PLATFORM && !read_byte(USB_STOP_PENDING) &&
-      !read_byte(USB_INITIALIZED))
+  if (!quiet.owned && usb.restart && read_word(USB_PLATFORM) == DEFAULT_PLATFORM &&
+      !read_byte(USB_STOP_PENDING) && !read_byte(USB_INITIALIZED))
     ((void (*)(void))0x003ab8ddu)();
-  (void)resume_monitor();
+  if (!quiet.owned)
+    (void)resume_monitor();
   if (!usb.initial_dirty)
     (void)ax_exchange_host_eject(volume);
   (void)ax_exchange_host_end(volume);
@@ -700,6 +844,10 @@ ax_status ax_usb_msc_stop(ax_u32 force) {
     return AX_EXCHANGE_E_BUSY; /* Retain callbacks and ownership on an unknown binding. */
   }
   pause_monitor();
+  if (read_word(USB_MONITOR + 32)) {
+    leave_critical(saved);
+    return AX_EXCHANGE_E_BUSY;
+  }
   /* No new callback may begin I/O after the final busy check. The original
    * shutdown flushes endpoints and deletes its worker before DMA release. */
   usb.stopping = 1;
@@ -720,6 +868,6 @@ ax_status ax_usb_msc_stop(ax_u32 force) {
   ax_stock_release(usb.dma_owner);
   usb.dma_owner = 0;
   usb.dma_buffer = 0;
-  ax_status resumed = resume_monitor();
+  ax_status resumed = quiet.owned ? AX_OK : resume_monitor();
   return result != AX_OK ? result : ended != AX_OK ? ended : resumed;
 }

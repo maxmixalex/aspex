@@ -35,6 +35,7 @@ from tools.json_data import int_value
 CODE, OUTPUT, STACK, RETURN = 0x1000000, 0x2000000, 0x300FFF0, 0x4000000
 API, CALL, RESULT, CONTEXT = OUTPUT + 0x8000, OUTPUT + 0x8100, OUTPUT + 0x8200, OUTPUT + 0x8300
 SURFACE, LINE, REDRAW, KEY = 0x500100, 0x500104, 0x500108, 0x50010C
+SINK_BEGIN, SINK_EMIT, SINK_FINISH, SINK_TRANSFER = 0x500110, 0x500114, 0x500118, 0x50011C
 
 
 def words(*values: int) -> bytes:
@@ -59,6 +60,10 @@ class OriginalFiles:
         self.handles: dict[int, tuple[str, int]] = {}
         self.events: list[tuple[str, object]] = []
         self.frames: list[bytes] = []
+        self.native_frames: list[bytes] = []
+        self.sink_begin_error = 0
+        self.sink_emit_failure: int | None = None
+        self.sink_finish_error = 0
         self.directory_index = 0
         self.read_limit = 4096
         self.read_fail_at: int | None = None
@@ -117,6 +122,24 @@ class OriginalFiles:
                 raise AssertionError("The helper did not return after the supplied ordinary keys")
             result = self.keys.pop(0)
             self.events.append(("key", result))
+        elif address == SINK_BEGIN:
+            self.events.append(("archive.begin", 0))
+            self.uc.mem_write(b, words(OUTPUT + 0x8600))
+            result = self.sink_begin_error
+        elif address == SINK_EMIT:
+            count = struct.unpack("<I", self.uc.mem_read(b + 20, 4))[0]
+            frame = bytes(self.uc.mem_read(b, 560 + count))
+            self.native_frames.append(frame)
+            sequence = struct.unpack_from("<I", frame, 36)[0]
+            self.events.append(("archive.emit", sequence))
+            result = -18 if sequence == self.sink_emit_failure else 0
+        elif address == SINK_FINISH:
+            self.events.append(("archive.finish", b))
+            assert not self.handles
+            result = self.sink_finish_error or b
+        elif address == SINK_TRANSFER:
+            self.events.append(("archive.transfer", 0))
+            assert not self.handles
         elif address == 0x3B0D58:
             self.directory_index = 0
             self.directory_entry(a)
@@ -219,6 +242,30 @@ class OriginalFiles:
         self.uc.mem_write(CALL, words(0, 0, CONTEXT if context is not None else 0))
         if context is not None:
             self.uc.mem_write(CONTEXT, context)
+
+    def native_transport(self) -> None:
+        diagnostic = words(0x314D4341, 96, 1, 1, 1, 7, 2, 1, 4000, 0x30000)
+        diagnostic += bytes(range(16)) + bytes(range(32)) + words(3, 0)
+        wrapper = words(
+            0x31474441,
+            40,
+            1,
+            0,
+            OUTPUT + 0x8500,
+            OUTPUT + 0x8700,
+            SINK_BEGIN,
+            SINK_EMIT,
+            SINK_FINISH,
+            SINK_TRANSFER,
+        )
+        self.api(7, wrapper)
+        self.uc.mem_write(OUTPUT + 0x8500, diagnostic)
+        begin = b"AXMSCAP1" + words(
+            1, 256, 560, 4096, 1, 19148, 4096 + 8192 * 512, 8192, 1, 0, 0, 1, 24, 0
+        )
+        begin += diagnostic + "ASPEXUSB.DAT".encode("utf-16le").ljust(64, b"\0") + bytes(28)
+        begin += words(zlib.crc32(begin))
+        self.uc.mem_write(OUTPUT + 0x8600, begin)
 
 
 class HelperContract(unittest.TestCase):
@@ -456,6 +503,7 @@ class ArchiveContract(unittest.TestCase):
             machine.api(7, bytes(malformed))
             self.assertEqual(machine.invoke("axf_app_entry", API, CALL, RESULT), -1)
             self.assertFalse(machine.events)
+
         for start, end, value in (
             (24, 28, words(0)),
             (28, 32, words(2)),
@@ -470,6 +518,68 @@ class ArchiveContract(unittest.TestCase):
             malformed[start:end] = value
             machine = self.fixture()
             machine.api(7, bytes(malformed))
+            self.assertEqual(machine.invoke("axf_app_entry", API, CALL, RESULT), -1)
+            self.assertFalse(machine.events)
+
+    def test_native_sink_excludes_only_active_container_and_closes_before_usb(self) -> None:
+        machine = self.fixture()
+        machine.files = {
+            "ASPEXUSB.DAT": bytes(4096 + 8192 * 512),
+            "ASPEXALT.DAT": b"inactive old volume is included",
+            "USER.BIN": bytes(range(256)) * 17,
+        }
+        before = dict(machine.files)
+        machine.native_transport()
+        machine.keys = [1, 0, 5]  # Export, standard USB callback, return.
+        self.assertEqual(machine.invoke("axf_app_entry", API, CALL, RESULT), -8)
+        self.assertEqual(machine.files, before)
+        self.assertFalse(machine.handles)
+        self.assertNotIn(("open", "ASPEXUSB.DAT"), machine.events)
+        self.assertIn(("open", "ASPEXALT.DAT"), machine.events)
+        self.assertEqual(machine.frames, machine.native_frames)
+        self.assertEqual(
+            [struct.unpack_from("<I", p, 4)[0] for p in machine.frames], [6, 7, 8, 1, 1, 1, 2]
+        )
+        self.assertEqual(
+            [struct.unpack_from("<I", p, 36)[0] for p in machine.frames], list(range(7))
+        )
+        self.assertEqual(struct.unpack_from("<I", machine.frames[-1], 8)[0], 3)
+        self.assertEqual(
+            [x for x in machine.events if x[0] in ("archive.finish", "archive.transfer")],
+            [("archive.finish", 0), ("archive.transfer", 0)],
+        )
+        self.assertFalse(
+            any(event in ("truncate", "write", "unlink") for event, _ in machine.events)
+        )
+
+    def test_native_sink_failure_stops_reads_and_closes_without_usb(self) -> None:
+        for fault in ("begin", "template", "context", "chunk", "finish", "active-spelling"):
+            machine = self.fixture()
+            active = "aspexusb.dat" if fault == "active-spelling" else "ASPEXUSB.DAT"
+            machine.files = {active: bytes(4096 + 8192 * 512), "USER.BIN": b"unchanged"}
+            before = dict(machine.files)
+            machine.native_transport()
+            machine.sink_begin_error = -18 if fault == "begin" else 0
+            machine.sink_emit_failure = {"template": 0, "context": 1, "chunk": 3}.get(fault)
+            machine.sink_finish_error = -7 if fault == "finish" else 0
+            machine.keys = [1, 0, 5]
+            with self.subTest(fault=fault):
+                self.assertLess(machine.invoke("axf_app_entry", API, CALL, RESULT), 0)
+                self.assertEqual(machine.files, before)
+                self.assertFalse(machine.handles)
+                self.assertNotIn(("archive.transfer", 0), machine.events)
+                self.assertNotIn(("open", active), machine.events)
+                if fault in ("begin", "template", "context", "active-spelling"):
+                    self.assertNotIn(("open", "USER.BIN"), machine.events)
+                self.assertFalse(
+                    any(e in ("truncate", "write", "unlink") for e, _ in machine.events)
+                )
+
+    def test_private_native_callback_header_is_required_before_use(self) -> None:
+        for offset in (0, 4, 8, 12, 16, 20, 24, 28, 32, 36):
+            machine = self.fixture()
+            machine.native_transport()
+            machine.uc.mem_write(CONTEXT + offset, words(1 if offset == 12 else 0))
             self.assertEqual(machine.invoke("axf_app_entry", API, CALL, RESULT), -1)
             self.assertFalse(machine.events)
 

@@ -1,0 +1,431 @@
+/* Production FAT archive writer with real FatFs and owned-resource cleanup.
+ * Raw original enumeration and USB worker handoff have independent ARM gates. */
+#include "ax_diagnostic.h"
+#include "ax_exchange.h"
+#include "ax_msc_archive.h"
+#include "ax_uninstall.h"
+#include "ax_sha256.h"
+#include "ax_usb_msc.h"
+#include "stock_services.h"
+#include "private.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static ax_u8* media;
+static const ax_u32 media_bytes = AX_EXCHANGE_HEADER_BYTES + 8192u * 512u;
+static unsigned live, opened, transfers, syncs;
+static int fail_allocate, fail_read, fail_write, fail_sync, corrupt_read;
+static int fail_identity_busy, after_rename_fault;
+static int quiet_owned, quiet_begin_busy, quiet_end_busy;
+static unsigned quiet_begins, quiet_ends;
+static struct ax_exchange* mounted;
+static struct ax_service_scope scope;
+static struct ax_diagnostic_context diagnostic;
+static struct ax_boot_cold_context cold;
+static const struct ax_msc_archive_begin* begin;
+static struct ax_uninstall_chunk frame;
+#define CAPTURE_PATH "/System/Maintenance/00000009-01000000000000000000000000000000"
+static const char stream_path[] = CAPTURE_PATH "/native.axs";
+static const char complete_path[] = CAPTURE_PATH "/complete.axc";
+
+static void* allocate(ax_u32 bytes) {
+  if (fail_allocate)
+    return 0;
+  void* pointer = malloc(bytes);
+  if (pointer)
+    live++;
+  return pointer;
+}
+static void release(void* pointer) {
+  assert(pointer && live);
+  live--;
+  free(pointer);
+}
+static ax_status read_at(void* context, ax_u32 offset, void* data, ax_u32 bytes) {
+  (void)context;
+  assert(offset <= media_bytes && bytes <= media_bytes - offset);
+  if (fail_read)
+    return AX_E_IO;
+  axl_copy(data, media + offset, bytes);
+  if (corrupt_read && bytes && offset >= AX_EXCHANGE_HEADER_BYTES)
+    ((ax_u8*)data)[0] ^= 1;
+  return AX_OK;
+}
+static ax_status write_at(void* context, ax_u32 offset, const void* data, ax_u32 bytes) {
+  (void)context;
+  assert(offset <= media_bytes && bytes <= media_bytes - offset);
+  if (fail_write)
+    return AX_E_IO;
+  axl_copy(media + offset, data, bytes);
+  return AX_OK;
+}
+static ax_status sync_at(void* context) {
+  (void)context;
+  syncs++;
+  return fail_sync ? AX_E_IO : AX_OK;
+}
+static ax_u32 size_at(void* context) {
+  (void)context;
+  return media_bytes;
+}
+static const struct ax_exchange_backend backend = {0,       read_at,  write_at, sync_at,
+                                                   size_at, allocate, release};
+static const struct ax_resource_backend resources = {.allocate = allocate, .release = release};
+ax_status ax_exchange_stock_open(ax_u32 sectors, struct ax_exchange** out) {
+  assert(!sectors && !mounted);
+  opened++;
+  ax_status status = ax_exchange_open(&backend, out);
+  if (!status)
+    mounted = *out;
+  return status;
+}
+ax_status ax_usb_msc_quiet_begin(void) {
+  assert(!quiet_owned);
+  quiet_begins++;
+  if (quiet_begin_busy) {
+    quiet_owned = quiet_begin_busy == 2;
+    return AX_E_BUSY;
+  }
+  quiet_owned = 1;
+  return AX_OK;
+}
+ax_status ax_usb_msc_quiet_end(void) {
+  assert(!mounted); /* FAT closes before restoring any original callback. */
+  quiet_ends++;
+  if (quiet_owned && quiet_end_busy) {
+    quiet_end_busy--;
+    return AX_E_BUSY;
+  }
+  quiet_owned = 0;
+  return AX_OK;
+}
+ax_status ax_exchange_stock_close(struct ax_exchange* volume) {
+  assert(volume == mounted);
+  ax_status status = ax_exchange_close(volume);
+  if (status != AX_E_BUSY)
+    mounted = 0;
+  return status;
+}
+ax_status ax_exchange_stock_identity(struct ax_exchange* volume,
+                                     struct ax_exchange_stock_identity* out) {
+  assert(volume == mounted);
+  if (fail_identity_busy)
+    return AX_E_BUSY;
+  struct ax_exchange_status state;
+  ax_status status = ax_exchange_get_status(volume, &state);
+  if (status)
+    return status;
+  if (state.owner != AX_EXCHANGE_OWNER_DEVICE || state.dirty)
+    return AX_E_DIRTY;
+  if (state.open_files || state.open_directories)
+    return AX_E_BUSY;
+  *out = (struct ax_exchange_stock_identity){.backing_bytes = media_bytes,
+                                             .sector_count = state.sector_count,
+                                             .volume_generation = state.generation};
+  const char* name = "ASPEXUSB.DAT";
+  for (ax_u32 i = 0; name[i]; ++i)
+    out->name[i] = (ax_u8)name[i];
+  return AX_OK;
+}
+ax_status __real_ax_exchange_rename(struct ax_exchange*, const char*, const char*);
+ax_status __wrap_ax_exchange_rename(struct ax_exchange* volume, const char* source,
+                                    const char* destination) {
+  ax_status status = __real_ax_exchange_rename(volume, source, destination);
+  if (!status && after_rename_fault) {
+    assert(!strcmp(destination, complete_path));
+    fail_sync = after_rename_fault == 1;
+    corrupt_read = after_rename_fault == 2;
+  }
+  return status;
+}
+ax_status ax_storage_transfer(void* context) {
+  assert(quiet_owned && context == &scope && scope.path_volume == mounted);
+  struct ax_exchange_status state;
+  assert(ax_exchange_get_status(mounted, &state) == AX_OK);
+  assert(!state.open_files && !state.open_directories && !state.dirty);
+  transfers++;
+  assert(ax_exchange_host_begin(mounted) == AX_OK);
+  assert(ax_exchange_host_eject(mounted) == AX_OK);
+  return ax_exchange_host_end(mounted);
+}
+static void setup(void) {
+  assert(!mounted && !live && !quiet_owned);
+  fail_allocate = fail_read = fail_write = fail_sync = corrupt_read = 0;
+  fail_identity_busy = after_rename_fault = 0;
+  quiet_begin_busy = quiet_end_busy = 0;
+  quiet_begins = quiet_ends = 0;
+  opened = transfers = syncs = 0;
+  media = calloc(1, media_bytes);
+  assert(media && ax_exchange_format(&backend, 8192) == AX_OK);
+  ax_resource_scope_begin(&scope, AX_BOOT_MAINTENANCE_APP_ID, &resources);
+  scope.paths = &ax_exchange_resources;
+  cold = (struct ax_boot_cold_context){.magic = AX_BOOT_COLD_CONTEXT_MAGIC,
+                                       .bytes = sizeof(cold),
+                                       .format = 1,
+                                       .origin = AX_BOOT_ORIGIN_PRIMARY_RESTORE,
+                                       .mode = AX_BOOT_MAINTENANCE_ARCHIVE_ONLY,
+                                       .sequence = 9,
+                                       .helper_bytes = 4096,
+                                       .helper_version = 0x30000,
+                                       .intent_phase = AX_BOOT_MAINTENANCE_ENTERED};
+  cold.nonce[0] = cold.helper_sha256[0] = 1;
+  assert(ax_platform_archive_context(&scope, &cold, &diagnostic) == AX_OK);
+  assert(diagnostic.startup == &cold && !opened && !mounted);
+  assert(diagnostic.transfer(diagnostic.context) == AX_E_BUSY && !transfers);
+}
+static void cleanup(ax_status expected) {
+  fail_read = fail_write = fail_sync = corrupt_read = 0;
+  assert(ax_platform_archive_end(&diagnostic) == expected);
+  assert(!diagnostic.context && !diagnostic.magic);
+  assert(ax_services_end(&scope) == AX_OK && !mounted && !live && !quiet_owned);
+  free(media);
+  media = 0;
+}
+static void start(void) {
+  assert(diagnostic.begin(diagnostic.context, &begin) == AX_OK && begin);
+  assert(quiet_owned && quiet_begins == 1 && opened == 1 && mounted &&
+         begin->backing_bytes == media_bytes && begin->sectors == 8192);
+  assert(begin->name_bytes == 24 &&
+         begin->crc32 == ~axl_crc(0xffffffffu, (const ax_u8*)begin, 252));
+  assert(diagnostic.begin(diagnostic.context, &begin) == AX_E_BUSY);
+  /* The failed repeated call does not revoke the originally borrowed begin. */
+  frame = (struct ax_uninstall_chunk){
+      .magic = 0x31434d41, .type = 6, .size = 400, .bytes = 400, .attributes = 2};
+  assert(diagnostic.emit(diagnostic.context, &frame) == AX_OK);
+  frame = (struct ax_uninstall_chunk){
+      .magic = 0x31434d41, .type = 7, .size = 96, .bytes = 96, .attributes = 1, .sequence = 1};
+  axl_copy(frame.data, &cold, sizeof(cold));
+  assert(diagnostic.emit(diagnostic.context, &frame) == AX_OK);
+  frame.sequence = 2;
+}
+static void name_file(const char* name, ax_u32 bytes) {
+  ax_u32 sequence = frame.sequence, index = frame.index;
+  frame = (struct ax_uninstall_chunk){.magic = 0x31434d41,
+                                      .type = 1,
+                                      .index = index,
+                                      .size = bytes,
+                                      .attributes = 0x20,
+                                      .sequence = sequence};
+  for (ax_u32 i = 0; name[i]; ++i) {
+    frame.name[i] = (ax_u8)name[i];
+    frame.name_bytes += 2;
+  }
+}
+static void exclusion(void) {
+  name_file("ASPEXUSB.DAT", media_bytes);
+  frame.type = 8;
+  assert(diagnostic.emit(diagnostic.context, &frame) == AX_OK);
+  frame.sequence++;
+  frame.index++;
+}
+static void ordinary(void) {
+  name_file("My note.hpnote", 4097);
+  frame.bytes = 4096;
+  for (ax_u32 i = 0; i < frame.bytes; ++i)
+    frame.data[i] = (ax_u8)i;
+  assert(diagnostic.emit(diagnostic.context, &frame) == AX_OK);
+  frame.sequence++;
+  frame.offset = 4096;
+  frame.bytes = 1;
+  frame.data[0] = 0xA5;
+  assert(diagnostic.emit(diagnostic.context, &frame) == AX_OK);
+  frame.sequence++;
+  frame.index++;
+  name_file("empty.hpprgm", 0);
+  assert(diagnostic.emit(diagnostic.context, &frame) == AX_OK);
+  frame.sequence++;
+  frame.index++;
+}
+static void ending(void) {
+  frame.type = 2;
+  frame.size = frame.offset = frame.bytes = frame.name_bytes = frame.attributes = 0;
+  axl_zero(frame.name, sizeof(frame.name));
+  assert(diagnostic.emit(diagnostic.context, &frame) == AX_OK);
+}
+static void export_file(const char* path, const char* destination) {
+  struct ax_exchange_file* file = 0;
+  assert(ax_exchange_file_open(mounted, path, AX_PATH_READ, &file) == AX_OK);
+  FILE* host = fopen(destination, "wb");
+  assert(host);
+  ax_u8 chunk[512];
+  ax_u32 count;
+  do {
+    assert(ax_exchange_file_read(file, chunk, sizeof(chunk), &count) == AX_OK);
+    assert(fwrite(chunk, 1, count, host) == count);
+  } while (count);
+  assert(!fclose(host) && ax_exchange_file_close(file) == AX_OK);
+}
+int main(int argc, char** argv) {
+  assert(argc == 3);
+  setup();
+  start();
+  exclusion();
+  ordinary();
+  ending();
+  assert(diagnostic.finish(diagnostic.context, AX_OK) == AX_OK);
+  struct ax_exchange_info info;
+  assert(ax_exchange_stat(mounted, complete_path, &info) == AX_OK && info.size == 96);
+  export_file(stream_path, argv[1]);
+  export_file(complete_path, argv[2]);
+  assert(diagnostic.transfer(diagnostic.context) == AX_OK && transfers == 1);
+  assert(diagnostic.transfer(diagnostic.context) == AX_OK && transfers == 2);
+  assert(diagnostic.finish(diagnostic.context, AX_OK) == AX_E_BUSY);
+  assert(ax_platform_archive_end(&diagnostic) == AX_OK);
+  assert(ax_platform_archive_context(&scope, &cold, &diagnostic) == AX_OK);
+  assert(diagnostic.begin(diagnostic.context, &begin) == AX_E_EXISTS);
+  assert(ax_exchange_stat(mounted, complete_path, &info) == AX_OK && info.size == 96);
+  cleanup(AX_E_EXISTS);
+
+  setup();
+  struct ax_diagnostic_context unavailable = {0};
+  fail_allocate = 1;
+  assert(ax_platform_archive_context(&scope, &cold, &unavailable) == AX_E_RESOURCE);
+  assert(!unavailable.context && !opened && !mounted);
+  fail_allocate = 0;
+  cleanup(AX_OK); /* Cancellation before EXPORT creates no FAT file or mount. */
+  assert(!quiet_begins && !quiet_ends);
+  setup();
+  quiet_begin_busy = 1;
+  assert(diagnostic.begin(diagnostic.context, &begin) == AX_E_BUSY && !begin);
+  assert(!mounted && !opened && !quiet_owned);
+  cleanup(AX_E_UNAVAILABLE);
+  assert(quiet_begins == 1 && quiet_ends == 1);
+  setup();
+  quiet_begin_busy = 2; /* Partial handoff still needs a deferred restoration. */
+  quiet_end_busy = 1;
+  assert(diagnostic.begin(diagnostic.context, &begin) == AX_E_BUSY && !begin);
+  assert(!mounted && !opened && quiet_owned);
+  assert(ax_platform_archive_end(&diagnostic) == AX_E_BUSY && diagnostic.context);
+  cleanup(AX_E_UNAVAILABLE);
+  assert(quiet_begins == 1 && quiet_ends == 2);
+  setup();
+  start();
+  exclusion();
+  ordinary();
+  ending();
+  assert(diagnostic.finish(diagnostic.context, AX_OK) == AX_OK);
+  quiet_end_busy = 1;
+  assert(ax_platform_archive_end(&diagnostic) == AX_E_BUSY);
+  assert(diagnostic.context && !scope.path_volume && !mounted && quiet_owned && live);
+  cleanup(AX_OK);
+  assert(quiet_ends == 2);
+  setup();
+  fail_identity_busy = 1;
+  assert(diagnostic.begin(diagnostic.context, &begin) == AX_E_BUSY && !begin);
+  assert(diagnostic.finish(diagnostic.context, AX_E_BUSY) == AX_E_BUSY);
+  /* The capture error is no longer an instruction to retain the writer. */
+  cleanup(AX_E_UNAVAILABLE);
+  setup();
+  start();
+  cleanup(AX_E_IO); /* Interrupted helper leaves a partial stream, no receipt. */
+  for (unsigned mutation = 0; mutation < 10; ++mutation) {
+    setup();
+    start();
+    exclusion();
+    name_file("ordinary.hpnote", 1);
+    frame.bytes = 1;
+    switch (mutation) {
+    case 0:
+      frame.sequence++;
+      break;
+    case 1:
+      frame.index++;
+      break;
+    case 2:
+      frame.offset = 1;
+      break;
+    case 3:
+      frame.bytes = 4097;
+      break;
+    case 4:
+      frame.name_bytes = 519;
+      break;
+    case 5:
+      frame.attributes = 0x10;
+      break;
+    case 6:
+      frame.type = 8;
+      break;
+    case 7:
+      frame.name[1] = 0;
+      break;
+    case 8:
+      frame.status = AX_E_IO;
+      break;
+    case 9:
+      frame.size = 0xffffffffu;
+      break;
+    }
+    assert(diagnostic.emit(diagnostic.context, &frame) == AX_E_TYPE);
+    assert(diagnostic.finish(diagnostic.context, AX_OK) == AX_E_TYPE);
+    assert(diagnostic.transfer(diagnostic.context) == AX_E_TYPE && !transfers);
+    assert(ax_exchange_stat(mounted, complete_path, &info) == AX_E_NOT_FOUND);
+    cleanup(AX_E_TYPE);
+  }
+  for (unsigned fault = 0; fault < 3; ++fault) {
+    setup();
+    start();
+    exclusion();
+    ordinary();
+    ending();
+    fail_sync = fault == 0;
+    fail_read = fault == 1;
+    corrupt_read = fault == 2;
+    ax_status status = diagnostic.finish(diagnostic.context, AX_OK);
+    assert(status != AX_OK && diagnostic.transfer(diagnostic.context) == status && !transfers);
+    fail_sync = fail_read = corrupt_read = 0;
+    assert(ax_exchange_stat(mounted, complete_path, &info) == AX_E_NOT_FOUND);
+    cleanup(status);
+  }
+  for (int fault = 1; fault <= 2; ++fault) {
+    setup();
+    start();
+    exclusion();
+    ordinary();
+    ending();
+    after_rename_fault = fault;
+    ax_status status = diagnostic.finish(diagnostic.context, AX_OK);
+    assert(status != AX_OK && diagnostic.transfer(diagnostic.context) == status && !transfers);
+    fail_sync = corrupt_read = 0;
+    /* The candidate was already renamed. An error must still deny transfer;
+     * its presence alone never proves complete, durable or authorized data. */
+    assert(ax_exchange_stat(mounted, complete_path, &info) == AX_OK && info.size == 96);
+    cleanup(status);
+  }
+  setup();
+  start();
+  exclusion();
+  fail_write = 1;
+  name_file("large.dat", 4096);
+  frame.bytes = 4096;
+  assert(diagnostic.emit(diagnostic.context, &frame) == AX_E_IO);
+  assert(diagnostic.finish(diagnostic.context, AX_OK) == AX_E_IO);
+  fail_write = 0;
+  assert(ax_exchange_stat(mounted, complete_path, &info) == AX_E_NOT_FOUND);
+  cleanup(AX_E_IO);
+  setup();
+  assert(ax_exchange_scope_volume(&scope, &mounted) == AX_OK);
+  struct ax_exchange_file* filler = 0;
+  assert(ax_exchange_file_open(mounted, "/keep.dat", AX_PATH_WRITE | AX_PATH_CREATE, &filler) ==
+         AX_OK);
+  ax_u8 block[4096] = {0};
+  ax_u32 written;
+  ax_status fill_status;
+  do {
+    fill_status = ax_exchange_file_write(filler, block, sizeof(block), &written);
+    assert(fill_status == AX_OK || fill_status == AX_E_NO_SPACE);
+  } while (!fill_status && written == sizeof(block));
+  assert(ax_exchange_file_close(filler) == AX_OK);
+  assert(ax_exchange_stat(mounted, "/keep.dat", &info) == AX_OK && info.size > 1024 * 1024);
+  ax_u32 preserved = info.size;
+  ax_status full = diagnostic.begin(diagnostic.context, &begin);
+  assert(full == AX_E_NO_SPACE);
+  assert(ax_exchange_stat(mounted, "/keep.dat", &info) == AX_OK && info.size == preserved);
+  assert(!transfers);
+  cleanup(AX_E_NO_SPACE);
+  puts("archive sink: bounded FAT output, independent readback, no partial publication, cleanup "
+       "PASS");
+  return 0;
+}

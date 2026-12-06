@@ -12,6 +12,46 @@ establish physical-device acceptance.
 协议，不需要原厂固件输入，也不向计算器卷写入数据。设备端必须先通过受控启动维护
 生成完整归档。当前软件与合成数据测试不等同于真机验收。
 
+## Device archive lifetime
+
+The dedicated AXDG helper is armed from Shell for the protected startup flow;
+it is not launched as an ordinary application. At its explicit EXPORT action,
+Runtime acquires the original USB worker's [quiet lease](../storage/USB_QUIET.md)
+before opening the existing FAT volume or enumerating original files. It never
+creates or formats a replacement volume for an archive. The selected original
+backing-file identity is read from the active descriptor, and only that exact
+file is excluded from raw enumeration. Other original files, including an
+inactive container, remain in the stream.
+
+The helper borrows a private synchronous callback context. Ordinary application
+file/update services are absent from that invocation. Runtime owns the writer,
+its scoped allocation and every FAT handle; the helper owns its original-file
+read handles and closes them before completion or USB transfer. This is an
+ownership contract within the shared address space, not process isolation.
+The writer uses at most 512 bytes per FAT write and independently reopens and
+hashes its output before publishing completion.
+
+F1 opens the normal Mass Storage interface only after a successful completed
+capture. Safe eject returns to the quiet lease, so the original HID interface
+does not resume between host transfer and final cleanup. Runtime first closes
+FAT, then restores original USB ownership, then releases the archive scope.
+An incomplete callback/timer restoration returns BUSY and keeps Runtime live.
+A finished capture that was refused as busy is reported as unavailable after
+cleanup; it cannot request a retry through an already released context.
+
+A failure before completion leaves partial files. A failure in the final sync
+or readback after the completion rename can leave a candidate `complete.axc`;
+the device still refuses transfer success for that invocation. Its existence
+alone is never sufficient: the host independently verifies the entire stream
+and all copied payloads. No failure path grants conversion or deletion.
+
+设备端只在启动维护工具的明确 EXPORT 操作后获取 USB 静默所有权，再打开已有 FAT
+卷并读取原厂清单；不会为了归档新建或格式化卷。原厂活动容器根据实际打开句柄的
+名称、大小和代际精确排除，非活动容器仍完整归档。每次原厂读取句柄都在完成或进入
+USB 前关闭。最终先关闭 FAT，再恢复原厂 USB，最后释放调用资源；恢复仍忙时保持
+Runtime 驻留。完成记录改名后的最后同步或读回若失败，文件可能已存在，但此次操作
+仍失败，必须由主机独立验证内容，不能把文件存在当成完成或转换授权。
+
 ## Copy and independently verify
 
 Create an empty parent directory on the computer or another storage device,

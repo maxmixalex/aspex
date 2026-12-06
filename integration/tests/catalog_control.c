@@ -3,6 +3,7 @@
 #include "internal.h"
 #include "aspex_boot.h"
 #include "ax_platform.h"
+#include "ax_diagnostic.h"
 #include "ax_shell.h"
 #include <assert.h>
 #include <stdlib.h>
@@ -21,6 +22,9 @@ enum scenario {
   TOOL_CLOSE_FAILURE,
   TOOL_SYNC_FAILURE,
   TOOL_UNLOAD_FAILURE,
+  TOOL_ARCHIVE_ALLOCATION,
+  TOOL_ARCHIVE_FINALIZE,
+  TOOL_ARCHIVE_BUSY,
   DIAGNOSTIC_ARM,
   DIAGNOSTIC_ARM_FAILURE,
   DIAGNOSTIC_SCOPE_FAILURE,
@@ -37,6 +41,7 @@ static struct session_fixture {
   int load_error, share_error, invoke_error, end_error;
   unsigned live;
   unsigned arms, cancels;
+  unsigned archive_begins, archive_ends, archive_waits;
   const struct ax_boot_cold_context* cold;
 } fixture;
 static const struct ax_path_api dummy_paths = {0};
@@ -92,7 +97,14 @@ static ax_status negotiate(ax_u32 major, ax_u32 minor, ax_u32 revision, ax_u32 c
   ++fixture.negotiations;
   return AX_OK;
 }
+static ax_u32 wait_key(ax_u32 timeout) {
+  assert(timeout == 100 && fixture.child && fixture.live && !fixture.ends &&
+         fixture.scenario == TOOL_ARCHIVE_BUSY && fixture.archive_ends == 1);
+  fixture.archive_waits++;
+  return AX_KEY_NONE;
+}
 const struct ax_api ax_services = {.negotiate = negotiate,
+                                   .key_wait = wait_key,
                                    .capabilities = TOOL_CAPS | AX_CAP_STORAGE_MANAGEMENT |
                                                    AX_CAP_PATH_FILES | AX_CAP_FILE_READ |
                                                    AX_CAP_APP_FILES | AX_CAP_NAMED_FILES |
@@ -202,6 +214,29 @@ int32_t ax_platform_load_diagnostic(const struct ax_boot_cold_context* cold,
   ++fixture.loaded;
   return fixture.scenario == TOOL_LOAD_FAILURE ? AXL_E_IO : AXL_OK;
 }
+ax_status ax_platform_archive_context(struct ax_service_scope* scope,
+                                      const struct ax_boot_cold_context* cold,
+                                      struct ax_diagnostic_context* output) {
+  assert(scope == fixture.child && cold == fixture.cold && !fixture.archive_begins);
+  ++fixture.archive_begins;
+  if (fixture.scenario == TOOL_ARCHIVE_ALLOCATION)
+    return AX_E_RESOURCE;
+  *output = (struct ax_diagnostic_context){.magic = AX_DIAGNOSTIC_CONTEXT_MAGIC,
+                                           .bytes = sizeof(*output),
+                                           .format = 1,
+                                           .startup = cold,
+                                           .context = &fixture};
+  return AX_OK;
+}
+ax_status ax_platform_archive_end(struct ax_diagnostic_context* context) {
+  assert(context->startup == fixture.cold && context->context == &fixture && fixture.child &&
+         fixture.archive_begins == 1 && !fixture.ends);
+  ++fixture.archive_ends;
+  if (fixture.scenario == TOOL_ARCHIVE_BUSY && fixture.archive_ends == 1)
+    return AX_E_BUSY;
+  *context = (struct ax_diagnostic_context){0};
+  return fixture.scenario == TOOL_ARCHIVE_FINALIZE ? AX_E_IO : AX_OK;
+}
 static void assert_busy(void) {
   const struct ax_shell_ops* ops = fixture.operations;
   ax_i32 result = 0;
@@ -218,8 +253,10 @@ int32_t axl_invoke(struct axl_image* image, const struct ax_api* api, const stru
   *result = (struct ax_result){AX_RESULT_U32, {.number = 42}};
   if (image->h.app_id == AX_DIAGNOSTIC_APP_ID) {
     assert(fixture.cold && !fixture.parent && !fixture.ends && !fixture.syncs);
-    assert(call->context == fixture.cold);
-    assert(!fixture.child->paths && !api->paths && api->capabilities == TOOL_CAPS);
+    const struct ax_diagnostic_context* diagnostic = call->context;
+    assert(diagnostic && diagnostic->magic == AX_DIAGNOSTIC_CONTEXT_MAGIC &&
+           diagnostic->startup == fixture.cold && diagnostic->context == &fixture);
+    assert(fixture.child->paths == &dummy_backend && !api->paths && api->capabilities == TOOL_CAPS);
     assert(!api->file_open && !api->file_open_named && !api->file_open_workspace &&
            !api->file_read && !api->file_write && !api->file_close && !api->file_seek &&
            !api->file_size);
@@ -377,16 +414,26 @@ int main(void) {
   static const struct {
     enum scenario scenario;
     ax_status status;
-  } cold_cases[] = {{TOOL_SUCCESS, AX_OK},         {TOOL_CANCEL, AX_OK},
-                    {TOOL_LOAD_FAILURE, AX_E_IO},  {TOOL_INVOKE_FAILURE, AX_E_TYPE},
-                    {TOOL_CLOSE_FAILURE, AX_E_IO}, {TOOL_SYNC_FAILURE, AX_E_IO},
-                    {TOOL_UNLOAD_FAILURE, AX_E_IO}};
+  } cold_cases[] = {{TOOL_SUCCESS, AX_OK},
+                    {TOOL_CANCEL, AX_OK},
+                    {TOOL_LOAD_FAILURE, AX_E_IO},
+                    {TOOL_INVOKE_FAILURE, AX_E_TYPE},
+                    {TOOL_CLOSE_FAILURE, AX_E_IO},
+                    {TOOL_SYNC_FAILURE, AX_E_IO},
+                    {TOOL_UNLOAD_FAILURE, AX_E_IO},
+                    {TOOL_ARCHIVE_ALLOCATION, AX_E_RESOURCE},
+                    {TOOL_ARCHIVE_FINALIZE, AX_E_IO},
+                    {TOOL_ARCHIVE_BUSY, AX_OK}};
   for (unsigned index = 0; index < sizeof(cold_cases) / sizeof(cold_cases[0]); ++index) {
     fixture = (struct session_fixture){.scenario = cold_cases[index].scenario, .cold = &cold};
     assert((int32_t)ax_runtime_dispatch(&boot, &request) == cold_cases[index].status);
-    unsigned invoked = cold_cases[index].scenario != TOOL_LOAD_FAILURE;
+    unsigned scoped = cold_cases[index].scenario != TOOL_LOAD_FAILURE;
+    unsigned invoked = scoped && cold_cases[index].scenario != TOOL_ARCHIVE_ALLOCATION;
     assert(!fixture.runs && !fixture.shares && !fixture.arms && !fixture.cancels);
-    assert(fixture.begins == invoked && fixture.ends == invoked && fixture.syncs == invoked);
+    assert(fixture.begins == scoped && fixture.ends == scoped && fixture.syncs == scoped);
+    unsigned waited = cold_cases[index].scenario == TOOL_ARCHIVE_BUSY;
+    assert(fixture.archive_begins == scoped && fixture.archive_ends == invoked + waited);
+    assert(fixture.archive_waits == waited);
     assert(fixture.invoked == invoked && !fixture.live && fixture.loaded == fixture.unloaded);
   }
   return 0;
