@@ -62,7 +62,21 @@ jobs:
       - name: Install checksum-verified ARM GCC and newlib
         run: poetry run python toolchain/install.py --download
       - name: C format, independent ARM build, Clang and regression checks
-        run: poetry run poe cpp-check
+        run: poetry run python tools/project.py cpp-check --out build/ci-platform
+      - name: Package the checked native platform
+        if: github.event_name != 'pull_request'
+        run: poetry run python tools/bundle_platform.py --build-dir build/ci-platform --out dist/ci-platform
+      - name: Retain the final platform package briefly
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: aspex-platform
+          path: |
+            dist/ci-platform/aspex-platform-*.zip
+            dist/ci-platform/aspex-platform-*.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
       # The combined task uses one normal Make build for the Clang database,
       # host contracts and Bootstrap gate; Catalog has its own ARM adapter build.
       # No proprietary firmware or NAND is downloaded or supplied to CI.
