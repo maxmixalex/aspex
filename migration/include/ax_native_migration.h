@@ -14,6 +14,7 @@ struct ax_native_legacy_backend {
   ax_status (*program_source)(void*, struct ax_stock_app*, const void**, ax_u32*);
   ax_status (*select_platform)(void*);
   void (*remove)(void*, struct ax_stock_app*);
+  ax_status (*typed_remove)(void*, ax_u32, const ax_u16*);
 };
 ax_status ax_native_environment_prepare(struct ax_service_scope*, const struct axl_io*,
                                         const struct ax_native_legacy_backend*);

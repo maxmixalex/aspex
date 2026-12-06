@@ -38,4 +38,19 @@ ax_status ax_environment_verify(struct ax_service_scope*, const struct ax_enviro
  * Caller must compare report.receipt_crc with its durably recorded READY
  * receipt identity; this is not a replacement for first-time exact verification. */
 ax_status ax_environment_verify_receipt(struct ax_service_scope*, struct ax_environment_report*);
+/* Independent immutable receipts for later verified backup transactions.
+ * Each receipt owns "<receipt>.pending"; the default retains manifest.pending.
+ * Paths must be canonical UTF-8 long names, without traversal or 8.3 aliases.
+ * Receipt names ending in .pending, Claims/Staging namespaces, and collisions
+ * between targets and receipt metadata are rejected. Source IDs are globally
+ * stable and disjoint because Claims/Staging are shared across transactions. */
+ax_status ax_environment_migrate_to(struct ax_service_scope*, const struct ax_environment_source*,
+                                    const char* receipt, struct ax_environment_report*);
+ax_status ax_environment_verify_at(struct ax_service_scope*, const struct ax_environment_source*,
+                                   const char* receipt, struct ax_environment_report*);
+/* If non-NULL, required_path must occur exactly once, with exact UTF-8 bytes.
+ * A missing or duplicated required path fails with AX_E_IO. */
+ax_status ax_environment_verify_receipt_at(struct ax_service_scope*, const char* receipt,
+                                           const char* required_path,
+                                           struct ax_environment_report*);
 #endif

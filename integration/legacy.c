@@ -18,6 +18,11 @@ static ax_status typed_open(void* context, ax_u32 kind, const ax_u16* name, ax_i
     return *handle >= 0 ? AX_OK : AX_E_IO;
   return (ax_u32)*handle == 0xf030500cu ? AX_E_NOT_FOUND : AX_E_IO;
 }
+static ax_status typed_remove(void* context, ax_u32 kind, const ax_u16* name) {
+  (void)context;
+  ax_i32 status = ((ax_i32 (*)(ax_u32, const ax_u16*))0x16576bu)(kind, name);
+  return !status ? AX_OK : (ax_u32)status == 0xf030500cu ? AX_E_NOT_FOUND : AX_E_IO;
+}
 static ax_status program_source(void* context, struct ax_stock_app* app, const void** data,
                                 ax_u32* bytes) {
   (void)context;
@@ -49,6 +54,6 @@ ax_status ax_stock_environment_prepare(struct ax_service_scope* scope) {
   if (!manager)
     return AX_E_UNAVAILABLE;
   const struct ax_native_legacy_backend backend = {
-      manager, count, at, typed_open, program_source, select_platform, remove_app};
+      manager, count, at, typed_open, program_source, select_platform, remove_app, typed_remove};
   return ax_native_environment_prepare(scope, &ax_stock_io, &backend);
 }

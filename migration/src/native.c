@@ -11,6 +11,12 @@
 #define SOURCE_NAMED 2u
 #define SOURCE_MEMORY 3u
 #define SOURCE_COMPOSED 4u
+#define RETIRE_PLAN "/System/Migration/retire.bin"
+#define RETIRE_PLAN_MAGIC 0x33504d41u
+#define RETIRE_LEDGER_MAGIC 0x33524d41u
+#define RETIRE_LIMIT 1024u
+#define RETIRE_RECORD_BYTES 68u
+#define RETIRE_PATH_BYTES 256u
 
 struct stream {
   struct stream* next;
@@ -29,6 +35,7 @@ struct legacy_app {
   struct legacy_app* next;
   struct ax_stock_app* app;
   ax_u16 name[32];
+  ax_u32 app_id, plan_index;
 };
 struct journal {
   ax_u32 generation, state, receipt, slot;
@@ -45,6 +52,10 @@ struct migration {
   ax_u16 name[260];
   char text[1024], path[1600];
   ax_status path_error;
+  ax_u8* retirement;
+  ax_u32 retirement_count;
+  ax_u8* ledger;
+  ax_u32 ledger_bytes, ledger_slot;
   ax_u8 buffer[512], other[512];
 };
 static ax_u32 get32(const void* input) {
@@ -84,6 +95,10 @@ static ax_status close_source(struct migration* m) {
 }
 static void dispose(struct migration* m) {
   (void)close_source(m);
+  if (m->retirement)
+    m->scope->backend->release(m->retirement);
+  if (m->ledger)
+    m->scope->backend->release(m->ledger);
   while (m->items) {
     struct item* next = m->items->next;
     m->scope->backend->release(m->items);
@@ -240,7 +255,8 @@ static ax_status add_item(struct migration* m, struct stream* stream, ax_u32 off
   // Extents are checked above; newlib/POSIX do not provide optional Annex K APIs.
   // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(item->path, path, length + 1u);
-  item->id = crc(path, length);
+  /* Retirement receipts have a separate stable high-bit source namespace. */
+  item->id = crc(path, length) & 0x7fffffffu;
   for (struct item* previous = m->items; previous; previous = previous->next)
     if (previous->id == item->id) {
       m->scope->backend->release(item);
@@ -488,9 +504,8 @@ static ax_status typed_stream(struct migration* m, struct legacy_app* app, ax_u3
       break;
   }
   status = named_stream(m, m->name, out);
-  /* A successful typed lookup established that this companion exists. A
-   * mismatched filename or disappearing object must not become an optional
-   * absent file and permit retirement without an archived copy. */
+  /* A typed lookup already proved this exact companion exists. Never turn a
+   * disappearing or mismatched raw filename into an optional missing file. */
   return status == AX_E_NOT_FOUND ? AX_E_DIRTY : status;
 }
 static ax_status app_path(struct migration* m, const struct legacy_app* app, const char* leaf) {
@@ -507,7 +522,7 @@ static ax_status archive_companion(struct migration* m, struct legacy_app* app, 
     return AX_OK;
   if (!status)
     status = app_path(m, app, leaf);
-  return status ? status : add_item(m, stream, 0, stream->bytes, m->path, 1, 0);
+  return status ? status : add_item(m, stream, 0, stream->bytes, m->path, 3, 0);
 }
 static ax_status workspace_items(struct migration* m, struct legacy_app* app, struct stream* stream,
                                  ax_u32 id, ax_u32 priority) {
@@ -624,6 +639,7 @@ static ax_status catalog_inventory(struct migration* m) {
       status = AX_E_DIRTY;
       break;
     }
+    app->app_id = id;
     status = app_path(m, app, "workspace.hpapp");
     if (!status)
       status = add_item(m, current, 0, current->bytes, m->path, 2, 0);
@@ -771,7 +787,7 @@ static ax_status write_journal(struct migration* m, struct journal* record, ax_u
 }
 static ax_status compare_archives(struct migration* m) {
   for (struct item* item = m->items; item; item = item->next) {
-    if (item->archive != 1)
+    if (!item->archive || item->archive == 3)
       continue;
     void* file = 0;
     ax_status status = m->scope->paths->open(m->scope, item->path, AX_PATH_READ, &file);
@@ -805,10 +821,509 @@ static ax_status compare_archives(struct migration* m) {
   }
   return AX_OK;
 }
-static ax_status retire(struct migration* m) {
-  if (!m->apps)
+
+/* The original destructor can recreate App-specific files after deleting them.
+ * Persist names before touching the Catalog, and preserve each final rewrite
+ * under an independently committed receipt before invoking typed deletion. */
+static void retirement_target(const struct migration* m, ax_u32 index, struct legacy_app* app) {
+  const ax_u8* record = m->retirement + 16u + index * RETIRE_RECORD_BYTES;
+  // Fixed destination extent; newlib does not implement optional Annex K APIs.
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+  memset(app, 0, sizeof(*app));
+  for (ax_u32 i = 0; i < 32; ++i)
+    app->name[i] = (ax_u16)(record[i * 2u] | ((ax_u32)record[i * 2u + 1u] << 8));
+  app->app_id = get32(record + 64);
+}
+static ax_status create_retirement(struct migration* m) {
+  ax_u32 count = 0;
+  for (struct legacy_app* app = m->apps; app; app = app->next)
+    if (++count > RETIRE_LIMIT)
+      return AX_E_RANGE;
+  ax_u32 bytes = 16u + count * RETIRE_RECORD_BYTES;
+  m->retirement = allocate(m, bytes);
+  if (!m->retirement)
+    return AX_E_RESOURCE;
+  m->retirement_count = count;
+  put32(m->retirement, RETIRE_PLAN_MAGIC);
+  put32(m->retirement + 4, 1);
+  put32(m->retirement + 8, count);
+  ax_u32 index = 0;
+  for (struct legacy_app* app = m->apps; app; app = app->next, ++index) {
+    ax_u8* record = m->retirement + 16u + index * RETIRE_RECORD_BYTES;
+    for (ax_u32 i = 0; i < 32 && app->name[i]; ++i) {
+      record[i * 2u] = (ax_u8)app->name[i];
+      record[i * 2u + 1u] = (ax_u8)(app->name[i] >> 8);
+    }
+    put32(record + 64, app->app_id);
+  }
+  struct stream* stream;
+  ax_status status = memory_stream(m, m->retirement, bytes, &stream);
+  return status ? status : add_item(m, stream, 0, bytes, RETIRE_PLAN, 1, 0);
+}
+static ax_status path_read_exact(struct migration* m, void* file, void* output, ax_u32 bytes) {
+  ax_u8* data = output;
+  while (bytes) {
+    ax_i32 got = m->scope->paths->read(file, data, bytes);
+    if (got <= 0 || (ax_u32)got > bytes)
+      return AX_E_IO;
+    data += got;
+    bytes -= (ax_u32)got;
+  }
+  return AX_OK;
+}
+static ax_status load_retirement(struct migration* m) {
+  void* file = 0;
+  ax_status status = m->scope->paths->open(m->scope, RETIRE_PLAN, AX_PATH_READ, &file);
+  if (status)
+    return status;
+  ax_i32 size = m->scope->paths->size(file);
+  if (size < 16 || (ax_u32)size > 16u + RETIRE_LIMIT * RETIRE_RECORD_BYTES ||
+      ((ax_u32)size - 16u) % RETIRE_RECORD_BYTES)
+    status = AX_E_DIRTY;
+  if (!status) {
+    m->retirement = allocate(m, (ax_u32)size);
+    if (!m->retirement)
+      status = AX_E_RESOURCE;
+  }
+  if (!status)
+    status = path_read_exact(m, file, m->retirement, (ax_u32)size);
+  ax_status closed = m->scope->paths->close(file);
+  if (!status)
+    status = closed;
+  if (status)
+    return status;
+  const ax_u8* plan = m->retirement;
+  ax_u32 count = ((ax_u32)size - 16u) / RETIRE_RECORD_BYTES;
+  if (get32(plan) != RETIRE_PLAN_MAGIC || get32(plan + 4) != 1 || get32(plan + 8) != count ||
+      get32(plan + 12))
+    return AX_E_DIRTY;
+  m->retirement_count = count;
+  struct legacy_app previous = {0};
+  static const ax_u16 platform[] = {'A', 's', 'p', 'e', 'x', 0};
+  for (ax_u32 i = 0; i < count; ++i) {
+    struct legacy_app app;
+    retirement_target(m, i, &app);
+    if (!app.app_id || app.app_id > 0x7fffffffu ||
+        unicode_name(app.name, 32, m->text, sizeof(m->text)) || !compare_name(app.name, platform) ||
+        (i && compare_name(previous.name, app.name) >= 0))
+      return AX_E_DIRTY;
+    int ended = 0;
+    for (ax_u32 j = 0; j < 32; ++j) {
+      if (!app.name[j])
+        ended = 1;
+      else if (ended)
+        return AX_E_DIRTY;
+    }
+    previous = app;
+  }
+  return AX_OK;
+}
+static ax_status match_retirement(struct migration* m) {
+  ax_u32 index = 0;
+  for (struct legacy_app* app = m->apps; app; app = app->next) {
+    struct legacy_app target = {0};
+    while (index < m->retirement_count) {
+      retirement_target(m, index, &target);
+      if (compare_name(target.name, app->name) >= 0)
+        break;
+      ++index;
+    }
+    if (index == m->retirement_count || compare_name(target.name, app->name) ||
+        target.app_id != app->app_id)
+      return AX_E_DIRTY;
+    app->plan_index = index;
+    ++index;
+  }
+  return AX_OK;
+}
+static void ledger_name(ax_u16 name[16], ax_u32 slot) {
+  const char* value = slot ? "AX3RET1.DAT" : "AX3RET0.DAT";
+  for (ax_u32 i = 0;; ++i) {
+    name[i] = (ax_u8)value[i];
+    if (!value[i])
+      break;
+  }
+}
+static ax_status raw_read_exact(struct migration* m, ax_i32 handle, void* output, ax_u32 bytes) {
+  ax_u8* data = output;
+  while (bytes) {
+    ax_i32 got = m->scope->backend->read(handle, data, bytes);
+    if (got <= 0 || (ax_u32)got > bytes)
+      return AX_E_IO;
+    data += got;
+    bytes -= (ax_u32)got;
+  }
+  return AX_OK;
+}
+static ax_status read_ledger_slot(struct migration* m, ax_u32 slot, ax_u32 receipt, ax_u8** output,
+                                  ax_u32* length) {
+  *output = 0;
+  *length = 0;
+  ax_u16 name[16];
+  ledger_name(name, slot);
+  ax_i32 handle = m->scope->backend->open(name, "r");
+  if (handle < 0)
+    return (ax_u32)handle == 0xf030500cu ? AX_E_NOT_FOUND : AX_E_IO;
+  ax_i32 size = m->scope->backend->size(handle);
+  ax_status status = AX_OK;
+  if (size < 32 || (ax_u32)size > 32u + m->retirement_count * 32u || ((ax_u32)size - 32u) % 8u)
+    status = AX_E_DIRTY;
+  ax_u8* data = status ? 0 : allocate(m, (ax_u32)size);
+  if (!status && !data)
+    status = AX_E_RESOURCE;
+  if (!status)
+    status = raw_read_exact(m, handle, data, (ax_u32)size);
+  if (m->scope->backend->close(handle) && !status)
+    status = AX_E_IO;
+  if (!status) {
+    ax_u32 count = ((ax_u32)size - 32u) / 8u;
+    if (get32(data) != RETIRE_LEDGER_MAGIC || get32(data + 4) != 1 || !get32(data + 8) ||
+        get32(data + 8) > 0x7fffffffu || get32(data + 8) != count || get32(data + 12) != receipt ||
+        get32(data + 16) != count || get32(data + 20) != m->retirement_count || get32(data + 24) ||
+        crc(data, (ax_u32)size - 4u) != get32(data + size - 4))
+      status = AX_E_DIRTY;
+    for (ax_u32 i = 0; !status && i < count; ++i) {
+      ax_u32 key = get32(data + 28u + i * 8u);
+      if (key >= m->retirement_count * 4u || (i && get32(data + 28u + (i - 1u) * 8u) >= key))
+        status = AX_E_DIRTY;
+    }
+  }
+  if (status) {
+    if (data)
+      m->scope->backend->release(data);
+    return status;
+  }
+  *output = data;
+  *length = (ax_u32)size;
+  return AX_OK;
+}
+static ax_status load_ledger(struct migration* m, ax_u32 receipt) {
+  ax_u8* data[2] = {0, 0};
+  ax_u32 bytes[2] = {0, 0};
+  ax_status a = read_ledger_slot(m, 0, receipt, &data[0], &bytes[0]);
+  ax_status b = read_ledger_slot(m, 1, receipt, &data[1], &bytes[1]);
+  ax_status status = AX_OK;
+  if (a == AX_E_IO || b == AX_E_IO)
+    status = AX_E_IO;
+  else if (a == AX_E_RESOURCE || b == AX_E_RESOURCE)
+    status = AX_E_RESOURCE;
+  else if (!a && !b && get32(data[0] + 8) == get32(data[1] + 8))
+    status = AX_E_DIRTY;
+  else if (!a || !b) {
+    ax_u32 slot = a || (!b && get32(data[1] + 8) > get32(data[0] + 8)) ? 1u : 0u;
+    if (!a && !b) {
+      const ax_u8* newer = data[slot];
+      const ax_u8* older = data[slot ^ 1u];
+      ax_u32 old_count = get32(older + 16), new_count = get32(newer + 16), next = 0;
+      if (new_count != old_count + 1u)
+        status = AX_E_DIRTY;
+      for (ax_u32 i = 0; !status && i < old_count; ++i) {
+        const ax_u8* record = older + 28u + i * 8u;
+        while (next < new_count && get32(newer + 28u + next * 8u) < get32(record))
+          ++next;
+        if (next == new_count || memcmp(newer + 28u + next * 8u, record, 8))
+          status = AX_E_DIRTY;
+      }
+    }
+    if (!status) {
+      m->ledger = data[slot];
+      m->ledger_bytes = bytes[slot];
+      m->ledger_slot = slot;
+      data[slot] = 0;
+    }
+  } else if (a != AX_E_NOT_FOUND && b != AX_E_NOT_FOUND)
+    status = AX_E_DIRTY;
+  /* A torn first ledger cannot authorize a deletion: only a fully synced,
+   * independently reread slot is used by commit_ledger below. */
+  for (ax_u32 i = 0; i < 2; ++i)
+    if (data[i])
+      m->scope->backend->release(data[i]);
+  if (!status && m->ledger) {
+    /* A readable cached record may come from a failed prior sync in this same
+     * boot. Flush and reread its exact identity before authorizing deletion. */
+    if (m->scope->backend->sync())
+      status = AX_E_IO;
+    ax_u8* verified = 0;
+    ax_u32 verified_bytes = 0;
+    if (!status)
+      status = read_ledger_slot(m, m->ledger_slot, receipt, &verified, &verified_bytes);
+    if (!status &&
+        (verified_bytes != m->ledger_bytes || memcmp(verified, m->ledger, m->ledger_bytes)))
+      status = AX_E_DIRTY;
+    if (verified)
+      m->scope->backend->release(verified);
+  }
+  return status;
+}
+static int ledger_receipt(const struct migration* m, ax_u32 key, ax_u32* receipt) {
+  ax_u32 count = m->ledger ? get32(m->ledger + 16) : 0;
+  for (ax_u32 i = 0; i < count; ++i)
+    if (get32(m->ledger + 28u + i * 8u) == key) {
+      *receipt = get32(m->ledger + 32u + i * 8u);
+      return 1;
+    }
+  return 0;
+}
+static ax_status commit_ledger(struct migration* m, ax_u32 base, ax_u32 key, ax_u32 receipt) {
+  ax_u32 prior;
+  if (ledger_receipt(m, key, &prior))
+    return prior == receipt ? AX_OK : AX_E_DIRTY;
+  ax_u32 generation = m->ledger ? get32(m->ledger + 8) : 0;
+  ax_u32 count = m->ledger ? get32(m->ledger + 16) : 0;
+  if (generation == 0x7fffffffu || key >= m->retirement_count * 4u ||
+      count >= m->retirement_count * 4u)
+    return AX_E_RANGE;
+  ax_u32 bytes = 32u + (count + 1u) * 8u;
+  ax_u8* data = allocate(m, bytes);
+  if (!data)
+    return AX_E_RESOURCE;
+  put32(data, RETIRE_LEDGER_MAGIC);
+  put32(data + 4, 1);
+  put32(data + 8, generation + 1u);
+  put32(data + 12, base);
+  put32(data + 16, count + 1u);
+  put32(data + 20, m->retirement_count);
+  ax_u32 from = 0;
+  int inserted = 0;
+  for (ax_u32 to = 0; to <= count; ++to) {
+    ax_u8* record = data + 28u + to * 8u;
+    if (!inserted && (from == count || get32(m->ledger + 28u + from * 8u) > key)) {
+      put32(record, key);
+      put32(record + 4, receipt);
+      inserted = 1;
+    } else {
+      // Both record arrays were length-checked; from is below the prior count.
+      // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+      memcpy(record, m->ledger + 28u + from * 8u, 8);
+      ++from;
+    }
+  }
+  put32(data + bytes - 4u, crc(data, bytes - 4u));
+  ax_u32 slot = generation ? m->ledger_slot ^ 1u : 0u;
+  ax_u16 name[16];
+  ledger_name(name, slot);
+  ax_i32 handle = m->scope->backend->open(name, "w");
+  ax_status status = handle < 0 ? AX_E_IO : AX_OK;
+  for (ax_u32 offset = 0; !status && offset < bytes;) {
+    ax_i32 wrote = m->scope->backend->write(handle, data + offset, bytes - offset);
+    if (wrote <= 0 || (ax_u32)wrote > bytes - offset)
+      status = AX_E_IO;
+    else
+      offset += (ax_u32)wrote;
+  }
+  if (handle >= 0 && m->scope->backend->close(handle) && !status)
+    status = AX_E_IO;
+  if (!status && m->scope->backend->sync())
+    status = AX_E_IO;
+  ax_u8* verified = 0;
+  ax_u32 verified_bytes = 0;
+  if (!status)
+    status = read_ledger_slot(m, slot, base, &verified, &verified_bytes);
+  if (!status && (verified_bytes != bytes || memcmp(data, verified, bytes)))
+    status = AX_E_IO;
+  if (!status) {
+    if (m->ledger)
+      m->scope->backend->release(m->ledger);
+    m->ledger = verified;
+    m->ledger_bytes = verified_bytes;
+    m->ledger_slot = slot;
+    verified = 0;
+  }
+  if (verified)
+    m->scope->backend->release(verified);
+  m->scope->backend->release(data);
+  return status;
+}
+static ax_status retirement_paths(struct migration* m, ax_u32 key, char target[RETIRE_PATH_BYTES],
+                                  char receipt[RETIRE_PATH_BYTES]) {
+  if (key >= m->retirement_count * 4u)
+    return AX_E_RANGE;
+  int before = key >= m->retirement_count * 2u;
+  ax_u32 target_key = before ? key - m->retirement_count * 2u : key;
+  struct legacy_app app;
+  retirement_target(m, target_key / 2u, &app);
+  const char* leaf = before ? (key & 1u ? "retiring.hpappprgm" : "retiring.hpappnote")
+                            : (key & 1u ? "retired.hpappprgm" : "retired.hpappnote");
+  ax_status status = app_path(m, &app, leaf);
+  if (!status)
+    status = m->path_error;
+  ax_u32 bytes = (ax_u32)strlen(m->path);
+  if (!status && bytes >= RETIRE_PATH_BYTES)
+    status = AX_E_RANGE;
+  if (status)
+    return status;
+  // The terminator fits in the checked RETIRE_PATH_BYTES destination extent.
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+  memcpy(target, m->path, bytes + 1u);
+  format_path(m, "/System/Migration/Retirement/%08X.bin", 0x80000000u | key);
+  if (m->path_error)
+    return m->path_error;
+  bytes = (ax_u32)strlen(m->path);
+  if (bytes >= RETIRE_PATH_BYTES)
+    return AX_E_RANGE;
+  // The terminator fits in the checked RETIRE_PATH_BYTES destination extent.
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+  memcpy(receipt, m->path, bytes + 1u);
+  return AX_OK;
+}
+static ax_status verify_ledger(struct migration* m) {
+  ax_u32 count = m->ledger ? get32(m->ledger + 16) : 0;
+  for (ax_u32 i = 0; i < count; ++i) {
+    ax_u32 key = get32(m->ledger + 28u + i * 8u);
+    char target[RETIRE_PATH_BYTES], receipt[RETIRE_PATH_BYTES];
+    ax_status status = retirement_paths(m, key, target, receipt);
+    struct ax_environment_report report;
+    if (!status)
+      status = ax_environment_verify_receipt_at(m->scope, receipt, target, &report);
+    if (!status && (report.matched != 1 || report.receipt_crc != get32(m->ledger + 32u + i * 8u)))
+      status = AX_E_DIRTY;
+    if (status)
+      return status;
+  }
+  return AX_OK;
+}
+struct retired_source {
+  struct migration* migration;
+  struct stream* stream;
+  ax_u32 id;
+  const char* path;
+};
+static ax_i32 retired_next(void* context, ax_u32 index, struct ax_environment_item* output) {
+  struct retired_source* source = context;
+  if (index)
+    return 0;
+  *output = (struct ax_environment_item){source->id, source->stream->bytes, source->path};
+  return 1;
+}
+static ax_status retired_read(void* context, ax_u32 id, ax_u32 offset, void* data, ax_u32 bytes,
+                              ax_u32* count) {
+  struct retired_source* source = context;
+  *count = 0;
+  if (id != source->id || offset > source->stream->bytes)
+    return AX_E_ARGUMENT;
+  if (bytes > source->stream->bytes - offset)
+    bytes = source->stream->bytes - offset;
+  ax_status status = stream_read(source->migration, source->stream, offset, data, bytes);
+  if (!status)
+    *count = bytes;
+  return status;
+}
+static ax_status retired_finish(void* context, ax_u32 id) {
+  struct retired_source* source = context;
+  if (id != source->id)
+    return AX_E_ARGUMENT;
+  return close_source(source->migration);
+}
+static ax_status require_absent(struct migration* m, ax_u32 kind, const ax_u16* name) {
+  ax_i32 handle;
+  ax_status status = m->stock->typed_open(m->stock->context, kind, name, &handle);
+  if (status == AX_E_NOT_FOUND)
     return AX_OK;
-  ax_status status = m->stock->select_platform(m->stock->context);
+  if (status)
+    return status;
+  return m->scope->backend->close(handle) ? AX_E_IO : AX_E_DIRTY;
+}
+static ax_status no_uncommitted_backup(struct migration* m, ax_u32 key) {
+  char target[RETIRE_PATH_BYTES], receipt[RETIRE_PATH_BYTES];
+  ax_status status = retirement_paths(m, key, target, receipt);
+  if (status)
+    return status;
+  /* A fallback ledger must not silently forget a formerly committed deletion.
+   * An absent source with unbound backup artifacts needs recovery, not DONE. */
+  const char* paths[] = {target, receipt};
+  struct ax_path_info info;
+  for (ax_u32 i = 0; i < 5; ++i) {
+    const char* path;
+    if (i < 2)
+      path = paths[i];
+    else if (i == 4) {
+      format_path(m, "%s.pending", receipt);
+      if (m->path_error)
+        return m->path_error;
+      path = m->path;
+    } else {
+      format_path(
+          m, i == 2 ? "/System/Migration/Claims/%08X.bin" : "/System/Migration/Staging/%08X.part",
+          0x80000000u | key);
+      if (m->path_error)
+        return m->path_error;
+      path = m->path;
+    }
+    status = m->scope->paths->stat(m->scope, path, &info);
+    if (status != AX_E_NOT_FOUND)
+      return status ? status : AX_E_DIRTY;
+  }
+  return AX_OK;
+}
+static ax_status check_removed_pre_backups(struct migration* m) {
+  struct legacy_app* app = m->apps;
+  for (ax_u32 index = 0; index < m->retirement_count; ++index) {
+    int live = app && app->plan_index == index && app->app;
+    if (app && app->plan_index == index)
+      app = app->next;
+    if (live)
+      continue;
+    for (ax_u32 companion = 0; companion < 2; ++companion) {
+      ax_u32 key = m->retirement_count * 2u + index * 2u + companion, receipt;
+      if (!ledger_receipt(m, key, &receipt)) {
+        ax_status status = no_uncommitted_backup(m, key);
+        if (status)
+          return status;
+      }
+    }
+  }
+  return AX_OK;
+}
+static ax_status retire_companion(struct migration* m, ax_u32 key, ax_u32 base) {
+  int before = key >= m->retirement_count * 2u;
+  ax_u32 target_key = before ? key - m->retirement_count * 2u : key;
+  struct legacy_app app;
+  retirement_target(m, target_key / 2u, &app);
+  ax_u32 kind = key & 1u ? 8u : 7u;
+  ax_u32 committed = 0;
+  int exists = ledger_receipt(m, key, &committed);
+  struct stream* stream;
+  ax_status status = typed_stream(m, &app, kind, key & 1u ? ".hpappprgm" : ".hpappnote", &stream);
+  if (status == AX_E_NOT_FOUND)
+    return exists ? AX_OK : no_uncommitted_backup(m, key);
+  if (status)
+    return status;
+  char target[RETIRE_PATH_BYTES], receipt[RETIRE_PATH_BYTES];
+  status = retirement_paths(m, key, target, receipt);
+  if (status)
+    return status;
+  struct retired_source context = {m, stream, 0x80000000u | key, target};
+  const struct ax_environment_source source = {&context, retired_next, retired_read,
+                                               retired_finish};
+  struct ax_environment_report report;
+  if (!exists)
+    status = ax_environment_migrate_to(m->scope, &source, receipt, &report);
+  if (!status)
+    status = ax_environment_verify_at(m->scope, &source, receipt, &report);
+  if (!status && exists && report.receipt_crc != committed)
+    status = AX_E_DIRTY;
+  if (!status && !exists)
+    status = commit_ledger(m, base, key, report.receipt_crc);
+  if (before)
+    return status;
+  /* No source unlink is reachable until both the exact-byte receipt and its
+   * protected ledger identity have been flushed and independently reread. */
+  if (!status)
+    status = m->stock->typed_remove(m->stock->context, kind, app.name);
+  if (!status)
+    status = require_absent(m, kind, app.name);
+  if (!status && m->scope->backend->sync())
+    status = AX_E_IO;
+  return status;
+}
+static ax_status retire(struct migration* m, ax_u32 receipt) {
+  ax_status status = load_ledger(m, receipt);
+  if (!status)
+    status = verify_ledger(m);
+  if (!status)
+    status = check_removed_pre_backups(m);
+  if (!status && m->apps)
+    status = m->stock->select_platform(m->stock->context);
   if (status)
     return status;
   for (struct legacy_app* app = m->apps; app; app = app->next) {
@@ -817,30 +1332,68 @@ static ax_status retire(struct migration* m) {
       if (m->stock->at(m->stock->context, i) == app->app)
         member = 1;
     if (!member || app->app->meta.type != AX_CATALOG_TYPE ||
-        compare_name(app->app->name, app->name))
+        compare_name(app->app->name, app->name) ||
+        (app->app->meta.body && app->app->meta.body->app_id != app->app_id))
       return AX_E_DIRTY;
-    m->stock->remove(m->stock->context, app->app);
-    app->app = 0;
-    const ax_u32 kinds[] = {2, 7, 8};
-    for (ax_u32 i = 0; i < 3; ++i) {
-      ax_i32 handle;
-      status = m->stock->typed_open(m->stock->context, kinds[i], app->name, &handle);
-      if (!status)
-        (void)m->scope->backend->close(handle);
-      if (status != AX_E_NOT_FOUND)
-        return AX_E_IO;
+    /* A previous destructor may have rewritten this still-live App's raw
+     * companion. Preserve its current bytes before this App's own destructor
+     * can replace them, without changing the original migration archive. */
+    for (ax_u32 companion = 0; companion < 2; ++companion) {
+      ax_u32 key = m->retirement_count * 2u + app->plan_index * 2u + companion;
+      status = retire_companion(m, key, receipt);
+      if (status)
+        return status;
     }
-    if (m->scope->backend->sync())
-      return AX_E_IO;
+    struct ax_stock_app* retired = app->app;
+    m->stock->remove(m->stock->context, retired);
+    app->app = 0;
+    for (ax_u32 i = 0, count = m->stock->count(m->stock->context); i < count; ++i) {
+      struct ax_stock_app* current = m->stock->at(m->stock->context, i);
+      if (!current || current == retired || !compare_name(current->name, app->name))
+        return AX_E_DIRTY;
+    }
+    status = require_absent(m, 2, app->name);
+    if (!status && m->scope->backend->sync())
+      status = AX_E_IO;
+    if (status)
+      return status;
+  }
+  /* Complete every destructor before final companion snapshots. A later App
+   * destructor must not rewrite an already cleaned Program behind our back. */
+  status = check_removed_pre_backups(m);
+  if (status)
+    return status;
+  for (ax_u32 i = 0; i < m->retirement_count; ++i) {
+    struct legacy_app app;
+    retirement_target(m, i, &app);
+    status = require_absent(m, 2, app.name);
+    if (status)
+      return status;
+    for (ax_u32 companion = 0; companion < 2; ++companion) {
+      status = retire_companion(m, i * 2u + companion, receipt);
+      if (status)
+        return status;
+    }
+  }
+  for (ax_u32 i = 0; i < m->retirement_count; ++i) {
+    struct legacy_app app;
+    retirement_target(m, i, &app);
+    const ax_u32 kinds[] = {2, 7, 8};
+    for (ax_u32 j = 0; j < 3; ++j) {
+      status = require_absent(m, kinds[j], app.name);
+      if (status)
+        return status;
+    }
   }
   return AX_OK;
 }
+
 ax_status ax_native_environment_prepare(struct ax_service_scope* scope, const struct axl_io* io,
                                         const struct ax_native_legacy_backend* stock) {
   if (!ax_resource_scope(scope) || !scope->paths || !scope->backend->seek ||
       !scope->backend->size || !scope->backend->sync || !io || !stock || !stock->count ||
       !stock->at || !stock->typed_open || !stock->program_source || !stock->select_platform ||
-      !stock->remove)
+      !stock->remove || !stock->typed_remove || !scope->backend->write)
     return AX_E_ARGUMENT;
   struct migration* m = scope->backend->allocate(sizeof(*m));
   if (!m)
@@ -854,6 +1407,18 @@ ax_status ax_native_environment_prepare(struct ax_service_scope* scope, const st
   m->handle = -1;
   struct journal journal;
   ax_status status = read_journal(m, &journal);
+  if (!status && journal.state) {
+    /* A same-boot retry must not mistake a readable but unsynced READY record
+     * for a durable grant. Confirm the selected identity after the barrier. */
+    if (scope->backend->sync())
+      status = AX_E_IO;
+    struct journal verified;
+    if (!status)
+      status = read_journal(m, &verified);
+    if (!status && (verified.generation != journal.generation || verified.state != journal.state ||
+                    verified.receipt != journal.receipt || verified.slot != journal.slot))
+      status = AX_E_DIRTY;
+  }
   if (!status && journal.state == JOURNAL_DONE)
     goto done;
   struct ax_storage_status disk;
@@ -871,6 +1436,8 @@ ax_status ax_native_environment_prepare(struct ax_service_scope* scope, const st
   }
   if (!status)
     status = catalog_inventory(m);
+  if (!status && !journal.state)
+    status = create_retirement(m);
   if (!status)
     status = close_source(m);
   struct ax_environment_report report;
@@ -883,13 +1450,17 @@ ax_status ax_native_environment_prepare(struct ax_service_scope* scope, const st
       status = write_journal(m, &journal, JOURNAL_READY, report.receipt_crc);
   }
   if (!status)
-    status = ax_environment_verify_receipt(scope, &report);
+    status = ax_environment_verify_receipt_at(scope, AX_ENVIRONMENT_RECEIPT, RETIRE_PLAN, &report);
   if (!status && report.receipt_crc != journal.receipt)
     status = AX_E_DIRTY;
+  if (!status && !m->retirement)
+    status = load_retirement(m);
+  if (!status)
+    status = match_retirement(m);
   if (!status)
     status = compare_archives(m);
   if (!status)
-    status = retire(m);
+    status = retire(m, journal.receipt);
   if (!status)
     status = write_journal(m, &journal, JOURNAL_DONE, journal.receipt);
 done:
