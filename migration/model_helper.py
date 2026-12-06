@@ -12,11 +12,12 @@ import os
 import struct
 import time
 import zlib
+from collections.abc import Mapping
 from pathlib import Path
 
 from migration.archive import read_archive, write_archive
 from migration.names import directory_bytes, lfn_name
-from migration.plan import StockProfile, make_plan
+from migration.plan import MigrationPlan, StockProfile, make_plan
 from migration.receipt import verify_transformed_inventory
 from migration.snapshot import (
     HEADER,
@@ -26,6 +27,7 @@ from migration.snapshot import (
     decode_snapshot,
     validate_inventory,
 )
+from migration.typed import PLATFORM_APP_NAME, is_platform_entry
 from migration.uninstall import write_json_new
 from tools.arm_image import read_arm_image
 from tools.json_data import int_value, list_value, load_object, object_value, str_value
@@ -324,6 +326,70 @@ class Capture:
             self.rsp.run(0.01)
 
 
+def review_cleanup_selection(
+    before: tuple[FileRecord, ...],
+    profile: StockProfile,
+    mode: str,
+    build: Mapping[str, object],
+    selection: dict[str, object] | None,
+) -> tuple[MigrationPlan, set[bytes]]:
+    """Bind explicit cleanup to the current full capture before any approval input."""
+    selected: set[bytes] = set()
+    if selection is not None:
+        if mode != "uninstall" or selection.get("schema") != "aspex.uninstall-selection.v1":
+            raise ValueError("An explicit full-uninstall cleanup selection is required")
+        names = [
+            bytes.fromhex(str_value(name)) for name in list_value(selection["names_utf16_hex"])
+        ]
+        if len(names) > 64 or len(set(names)) != len(names):
+            raise ValueError("Cleanup accepts at most64 distinct exact filenames")
+        selected = set(names)
+    remove_platform = PLATFORM_APP_NAME.encode("utf-16le") in selected
+    if remove_platform and "canonical-platform-removal-v1" not in list_value(
+        build.get("features", [])
+    ):
+        raise ValueError("Rebuild the helper with canonical platform-removal support")
+    plan = make_plan(before, profile, mode, remove_platform=remove_platform)
+    if selection is not None:
+        eligible = {
+            row.original.name_utf16
+            for row in plan.files
+            if not row.original.attributes & 0x1D
+            and (
+                row.classification == "resource-file"
+                or (
+                    plan.remove_platform
+                    and row.classification == "platform-entry-removal"
+                    and is_platform_entry(row.original.name, row.original.data)
+                )
+            )
+        }
+        if not selected <= eligible:
+            raise ValueError(
+                "Cleanup requires archived resources or the exact canonical platform entry"
+            )
+        if "files" in selection:
+            records = list_value(selection["files"])
+            selected_records = {
+                str_value(row["name_utf16_hex"]): row
+                for value in records
+                for row in (object_value(value),)
+            }
+            if len(selected_records) != len(records) or set(selected_records) != {
+                name.hex() for name in selected
+            }:
+                raise ValueError("Cleanup review records do not match its exact selected names")
+            for original in before:
+                reviewed = selected_records.get(original.name_utf16.hex())
+                if reviewed is not None and (
+                    reviewed["sha256"] != original.sha256
+                    or reviewed["bytes"] != len(original.data)
+                    or reviewed["attributes"] != original.attributes
+                ):
+                    raise ValueError("Selected original file changed since cleanup review")
+    return plan, selected
+
+
 def run_model_helper(
     *,
     gdb_port: int,
@@ -395,43 +461,8 @@ def run_model_helper(
         rsp.command(f"Z1,{capture.callback:x},2")
         before, checksum = capture.files()
         snapshot_bytes, snapshot_sha = write_snapshot(output / "before.bin", before)
-        plan = make_plan(before, profile, mode)
-        selected: set[bytes] = set()
-        if purge_selection:
-            selection = load_object(purge_selection)
-            if mode != "uninstall" or selection.get("schema") != "aspex.uninstall-selection.v1":
-                raise ValueError("An explicit full-uninstall cleanup selection is required")
-            names = [
-                bytes.fromhex(str_value(name)) for name in list_value(selection["names_utf16_hex"])
-            ]
-            if len(names) > 64 or len(set(names)) != len(names):
-                raise ValueError("Cleanup accepts at most64 distinct exact filenames")
-            selected = set(names)
-            eligible = {
-                row.original.name_utf16
-                for row in plan.files
-                if row.classification == "resource-file" and not row.original.attributes & 0x1D
-            }
-            if not selected <= eligible:
-                raise ValueError(
-                    "Cleanup selection contains an absent, typed, protected or unclassified file"
-                )
-            if "files" in selection:
-                selected_records = {
-                    str_value(row["name_utf16_hex"]): row
-                    for value in list_value(selection["files"])
-                    for row in (object_value(value),)
-                }
-                if set(selected_records) != {name.hex() for name in selected}:
-                    raise ValueError("Cleanup review records do not match its exact selected names")
-                for original in before:
-                    reviewed = selected_records.get(original.name_utf16.hex())
-                    if reviewed is not None and (
-                        reviewed["sha256"] != original.sha256
-                        or reviewed["bytes"] != len(original.data)
-                        or reviewed["attributes"] != original.attributes
-                    ):
-                        raise ValueError("Selected original file changed since cleanup review")
+        selection = load_object(purge_selection) if purge_selection else None
+        plan, selected = review_cleanup_selection(before, profile, mode, build, selection)
         indices = [index for index, row in enumerate(before) if row.name_utf16 in selected]
         receipt = {
             "files": len(before),
@@ -449,6 +480,15 @@ def run_model_helper(
             raise ValueError(f"Backup/classification did not validate: {recovered.blockers}")
         if not recovered.transformable and not capture_only:
             raise ValueError(f"Typed classification blocks migration: {recovered.blockers}")
+        if (
+            not capture_only
+            and mode == "uninstall"
+            and not recovered.remove_platform
+            and any(
+                is_platform_entry(row.original.name, row.original.data) for row in recovered.files
+            )
+        ):
+            raise ValueError("Select the archived canonical Aspex entry before full removal")
         report["classification"] = recovered.summary()
         before = tuple(row.original for row in recovered.files)
         del plan

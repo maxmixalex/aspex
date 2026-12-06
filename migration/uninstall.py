@@ -16,7 +16,18 @@ from pathlib import Path
 from firmware.compatibility import load_profile
 from migration.archive import read_archive
 from migration.receipt import TEMPLATE_SHA256, create_model_receipt, digest, validate_model_receipt
+from migration.typed import PLATFORM_APP_NAME, is_platform_entry
 from tools.json_data import bool_value, int_value, load_object
+
+# Exact storage roles are review hints, never permission to delete by prefix.
+STORAGE_ROLES = {
+    "ASPEXUSB.DAT": "primary FAT container and capacity selector anchor",
+    "ASPEXALT.DAT": "alternate FAT container from a verified legacy expansion",
+    "AX3MIG0.DAT": "migration authorization journal slot 0",
+    "AX3MIG1.DAT": "migration authorization journal slot 1",
+    "AX3RET0.DAT": "retirement backup-identity ledger slot 0",
+    "AX3RET1.DAT": "retirement backup-identity ledger slot 1",
+}
 
 
 def removal_plan(archive: Path) -> dict[str, object]:
@@ -24,6 +35,10 @@ def removal_plan(archive: Path) -> dict[str, object]:
     blockers = list(plan.blockers)
     if plan.mode != "uninstall":
         blockers.append("A legacy upgrade archive cannot authorize full uninstallation")
+    if not plan.remove_platform and any(
+        is_platform_entry(item.original.name, item.original.data) for item in plan.files
+    ):
+        blockers.append(f"Explicitly select archived {PLATFORM_APP_NAME} for complete removal")
     original = load_profile()["original_sb_sha256"]
     if (
         plan.profile.image_sha256 != original
@@ -32,6 +47,7 @@ def removal_plan(archive: Path) -> dict[str, object]:
     ):
         blockers.append("The archive does not contain the pinned original Rev19148 profile")
     changes = []
+    removals = []
     retained = []
     for item in plan.files:
         row = {
@@ -41,7 +57,9 @@ def removal_plan(archive: Path) -> dict[str, object]:
             "bytes": len(item.original.data),
             "before_sha256": item.original.sha256,
         }
-        if item.changed:
+        if item.classification == "platform-entry-removal":
+            removals.append({**row, "classification": item.classification})
+        elif item.changed:
             changes.append(
                 {
                     **row,
@@ -60,7 +78,13 @@ def removal_plan(archive: Path) -> dict[str, object]:
         "original_target_sha256": original,
         "files": len(plan.files),
         "typed_transformations": changes,
+        "explicit_typed_removals": removals,
         "retained_files": retained,
+        "known_storage_roles": [
+            {"name": item.original.name, "role": STORAGE_ROLES[item.original.name]}
+            for item in plan.files
+            if item.original.name in STORAGE_ROLES
+        ],
         "blockers": blockers,
         "file_transformations_available": not blockers,
         "device_writes_performed": False,
@@ -71,6 +95,7 @@ def removal_plan(archive: Path) -> dict[str, object]:
             "preserve_fat_containers_and_private_data": True,
             "delete_by_filename_prefix": False,
             "replace_native_apps_with_original_function_placeholders": True,
+            "remove_exact_archived_platform_entry": plan.remove_platform,
             "unbind_native_calls_in_programs_history_and_ans": True,
             "preserve_program_source_and_symbols": True,
             "normal_save_after_transformation": False,
@@ -114,17 +139,24 @@ def removal_plan(archive: Path) -> dict[str, object]:
 
 
 def cleanup_selection(archive: Path, names: list[str]) -> dict[str, object]:
-    """Select exact backed-up resource filenames; names never imply ownership."""
+    """Select backed-up resources or the independently proved canonical entry."""
     plan, _ = read_archive(archive)
     if plan.mode != "uninstall" or not plan.transformable:
         raise ValueError("A fully classified uninstall archive is required")
     if not names or len(names) > 64 or len(names) != len(set(names)):
-        raise ValueError("Select between 1 and 64 distinct exact resource filenames")
+        raise ValueError("Select between 1 and 64 distinct exact filenames")
     files = {row.original.name: row for row in plan.files}
     selected = []
     for name in names:
         row = files.get(name)
-        if row is None or row.classification != "resource-file" or row.original.attributes & 0x1D:
+        if (
+            row is None
+            or row.original.attributes & 0x1D
+            or (
+                row.classification != "resource-file"
+                and not is_platform_entry(row.original.name, row.original.data)
+            )
+        ):
             raise ValueError(f"Cannot remove an absent, typed or protected file: {name!r}")
         selected.append(
             {
@@ -140,7 +172,7 @@ def cleanup_selection(archive: Path, names: list[str]) -> dict[str, object]:
         "source_archive_sha256": digest(archive),
         "names_utf16_hex": [row["name_utf16_hex"] for row in selected],
         "files": selected,
-        "selection_policy": "Explicit exact resource names; no inferred prefix ownership",
+        "selection_policy": "Explicit archived resources or proved canonical entry; no inferred prefix ownership",
     }
 
 

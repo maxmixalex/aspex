@@ -15,6 +15,7 @@ from firmware.compatibility import load_profile
 from migration.archive import read_archive
 from migration.plan import MigrationPlan, make_plan
 from migration.snapshot import FileRecord, decode_snapshot
+from migration.typed import PLATFORM_APP_NAME, is_platform_entry
 from tools.json_data import load_object
 from tools.model_checkpoint import NAND_BYTES
 
@@ -32,15 +33,39 @@ def verify_transformed_inventory(
 ) -> list[dict[str, str | int]]:
     if not plan.transformable:
         raise ValueError("The migration contains unclassified persistent roots")
+    if (
+        plan.mode == "uninstall"
+        and not plan.remove_platform
+        and any(is_platform_entry(item.original.name, item.original.data) for item in plan.files)
+    ):
+        raise ValueError("Full removal must explicitly remove the archived canonical Aspex entry")
     expected = {item.original.name_utf16: item for item in plan.files}
     if purged and plan.mode != "uninstall":
         raise ValueError("Upgrade preparation cannot delete original files")
     if len(set(purged)) != len(purged):
         raise ValueError("Duplicate cleanup selection")
+    if (PLATFORM_APP_NAME.encode("utf-16le") in purged) != plan.remove_platform:
+        raise ValueError(
+            "Canonical platform removal requires its explicit matching plan and selection"
+        )
     for name in purged:
         item = expected.get(name)
-        if item is None or item.classification != "resource-file" or item.changed:
-            raise ValueError("Only explicitly selected archived resource files can be removed")
+        if (
+            item is None
+            or item.changed
+            or item.original.attributes & 0x1D
+            or not (
+                item.classification == "resource-file"
+                or (
+                    plan.remove_platform
+                    and item.classification == "platform-entry-removal"
+                    and is_platform_entry(item.original.name, item.original.data)
+                )
+            )
+        ):
+            raise ValueError(
+                "Only explicitly selected archived resources or the canonical entry can be removed"
+            )
         del expected[name]
     actual = {item.name_utf16: item for item in after}
     if len(actual) != len(after) or set(actual) != set(expected):
@@ -151,6 +176,8 @@ def create_model_receipt(
             for row in plan.files
             if row.original.name_utf16 in purged
         ]
+    if plan.remove_platform:
+        result["canonical_platform_entry_removed"] = True
     return result
 
 

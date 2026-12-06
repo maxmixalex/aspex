@@ -7,14 +7,66 @@ from pathlib import Path
 from unittest.mock import patch
 
 from migration.archive import write_archive
+from migration.model_helper import review_cleanup_selection
 from migration.plan import make_plan
 from migration.snapshot import FileRecord
 from migration.uninstall import cleanup_selection, removal_plan, removal_receipt, write_json_new
 from tests.test_migration import command, integer, profile, settings
+from tests.test_migration_platform import original_stock_app, platform_app
 from tools.json_data import list_value, object_value
 
 
 class UninstallTests(unittest.TestCase):
+    def test_canonical_selection_is_reclassified_and_binds_settings_before_approval(self) -> None:
+        files = (
+            FileRecord("calc.settings", settings(("Aspex", "Function"))),
+            FileRecord("Aspex.hpapp", platform_app()),
+            FileRecord("Function.hpapp", original_stock_app()),
+            FileRecord("Aspex.hpappnote", b"keep this note"),
+            FileRecord("AX3RET0.DAT", b"ledger zero"),
+            FileRecord("AX3RET1.DAT", b"ledger one"),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "captured.axm"
+            write_archive(archive, make_plan(files, profile()), {"complete": True})
+            selection = cleanup_selection(archive, ["Aspex.hpapp", "AX3RET0.DAT", "AX3RET1.DAT"])
+            build = {"features": ["canonical-platform-removal-v1"]}
+            plan, selected = review_cleanup_selection(
+                files, profile(), "uninstall", build, selection
+            )
+            self.assertTrue(plan.remove_platform)
+            self.assertTrue(plan.transformable, plan.blockers)
+            self.assertEqual(selected, {files[index].name_utf16 for index in (1, 4, 5)})
+            self.assertEqual(plan.files[1].classification, "platform-entry-removal")
+            self.assertEqual(plan.files[1].replacement, platform_app())
+            self.assertEqual(plan.files[3].replacement, b"keep this note")
+            for mode, metadata in (("uninstall", {}), ("legacy", build)):
+                with self.subTest(mode=mode, metadata=metadata), self.assertRaises(ValueError):
+                    review_cleanup_selection(files, profile(), mode, metadata, selection)
+            changed = (*files[:4], FileRecord("AX3RET0.DAT", b"changed ledger"), files[5])
+            with self.assertRaisesRegex(ValueError, "changed"):
+                review_cleanup_selection(changed, profile(), "uninstall", build, selection)
+            bad_platform = bytearray(platform_app())
+            bad_platform[40] ^= 1
+            wrong = (files[0], FileRecord("Aspex.hpapp", bytes(bad_platform)), *files[2:])
+            with self.assertRaises(ValueError):
+                review_cleanup_selection(wrong, profile(), "uninstall", build, selection)
+            for name in ("Aspex.hpappnote", "Function.hpapp", "aspex.hpapp", "AX3RET2.DAT"):
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    cleanup_selection(archive, [name])
+            removal = Path(directory) / "removal.axm"
+            write_archive(removal, plan, {"complete": True})
+            result = removal_plan(removal)
+            self.assertEqual(len(list_value(result["explicit_typed_removals"])), 1)
+            self.assertEqual(
+                {object_value(row)["name"] for row in list_value(result["known_storage_roles"])},
+                {"AX3RET0.DAT", "AX3RET1.DAT"},
+            )
+            self.assertNotIn(
+                "Aspex.hpapp",
+                {object_value(row)["name"] for row in list_value(result["retained_files"])},
+            )
+
     def test_cleanup_selection_is_exact_and_rejects_typed_user_objects(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             archive = Path(directory) / "recovery.axm"

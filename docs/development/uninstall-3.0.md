@@ -17,12 +17,13 @@ The standalone native helper, build/capture commands, selective2.2-to3 upgrade
 mode, exact cleanup protocol and current limits are documented in
 [migration/HELPER.md](../../migration/HELPER.md). Its maintained ARM tests are
 boundary tests, not original-OS or physical acceptance. The RSP/QMP capture
-driver is model-only; full3 maintenance launch and physical backup transport
-remain integration requirements before complete user-facing removal is accepted.
+driver is model-only. The reserved Aspex3 maintenance handoff is implemented;
+verified pre-capture persistence/cold entry and physical backup transport remain
+requirements before complete user-facing removal is accepted.
 
 独立 helper、构建与捕获命令、2.2到3选择性升级、清理协议和现有限制详见上述文档。
-ARM 测试不等同于原系统或真机验收；RSP/QMP 工具仅供模型使用，完整3维护启动及
-真机备份传输仍须集成和验收。
+ARM 测试不等同于原系统或真机验收；RSP/QMP 工具仅供模型使用，专用维护交接已实现，
+备份前保存保证、独立冷启门禁及真机备份传输仍须验证。
 
 The commands below prepare and verify evidence. They do not directly flash a
 physical calculator. The existing original-updater model workflow accepts the
@@ -40,7 +41,8 @@ Use a complete original-filesystem capture, not just the Connectivity Kit App
 list. Preserve exact UTF-16 filenames, attributes, complete contents, directory
 termination evidence, and the capture receipt. This includes `calc.settings`,
 App/Note/Program files, AXRT and AXF banks, both `ASPEXUSB.DAT` and `ASPEXALT.DAT`
-if present, and original private files. A complete FAT export alone is not a
+if present, `AX3MIG0.DAT`/`AX3MIG1.DAT`, `AX3RET0.DAT`/`AX3RET1.DAT`, and original
+private files. A complete FAT export alone is not a
 complete original-filesystem uninstall backup.
 
 使用原文件系统的完整清单，而不是仅使用连接套件的应用列表。保留文件名的原始
@@ -71,7 +73,11 @@ Existing archive/plan filenames are never overwritten.
 Apply the approved replacements with the existing native typed migration helper
 while the original OS is running. Class-15 native workspaces become ordinary
 Function placeholders under their existing names, retaining numeric settings;
-the archive retains their original App body and embedded private data. The
+the archive retains their original App body and embedded private data. The unique
+canonical 60-byte `Aspex.hpapp` instead requires explicit deletion and the paired
+settings name/count change; the complete-removal receipt refuses an Aspex
+Function placeholder. Associated user Notes and Program source remain preserved.
+The
 compiled expression walker unbinds only actual `ASPEX`, `ASPEXCTL`, `ASPEXPUT`
 and `ASPEXRT` descriptors in Programs, history and Ans. Original source text,
 symbol tables, associated Notes and unrelated user content are preserved.
@@ -80,6 +86,10 @@ symbol tables, associated Notes and unrelated user content are preserved.
 工作区转为同名的普通 Function 占位工作区并保留数值设置；完整原对象及嵌入私有数据
 保存在备份中。表达式遍历器只解除上述四种真实命令描述符的绑定，不按文本搜索删除
 同名字符串。程序源码、符号表、关联 Note 和无关用户内容保持不变。
+
+唯一的标准60字节 `Aspex.hpapp` 则需明确选择并删除，同时只移除 settings 中对应的
+精确名称并减小计数；保留一个 Aspex Function 入口不能获得完整卸载凭据。完整选择
+和新 helper 功能标记要求见维护工具文档。
 
 Recapture the complete original filesystem after transformation. Every file and
 attribute must match the archive's planned result, with zero native App classes

@@ -22,9 +22,13 @@ from unicorn.arm_const import (
 from aspex_manager.protocol import AppSections
 from catalog.tests.check_alias_sync import REGS, create_arm_machine
 from migration.build_helper import ROOT, compile_command
+from migration.plan import make_plan
+from migration.receipt import verify_transformed_inventory
+from migration.snapshot import FileRecord
 from migration.typed import migrate_app
 from tests.test_app_transfer import native_message, workspace_tlv
-from tests.test_migration import profile
+from tests.test_migration import command, integer, profile, settings
+from tests.test_migration_platform import original_stock_app, platform_app
 from tools.arm_image import read_arm_image
 from tools.json_data import int_value
 
@@ -49,12 +53,15 @@ class OriginalFiles:
             self.uc.mem_map(address, size)
         self.uc.mem_write(CODE, payload)
         self.files: dict[str, bytes] = {}
+        self.attributes: dict[str, int] = {}
         self.handles: dict[int, tuple[str, int]] = {}
         self.events: list[tuple[str, object]] = []
         self.frames: list[bytes] = []
         self.directory_index = 0
         self.read_limit = 4096
         self.read_fail_at: int | None = None
+        self.write_limit = 4096
+        self.write_fail_at: int | None = None
         self.unlink_status = 0
         self.reopen_error = 0xF030500C
         self.stopped = False
@@ -70,7 +77,9 @@ class OriginalFiles:
     def directory_entry(self, address: int) -> None:
         name = list(self.files)[self.directory_index]
         alias = name.encode("ascii")[:14] + b"\0"
-        data = words(0x20, len(self.files[name]), 0, self.directory_index + 1)
+        data = words(
+            self.attributes.get(name, 0x20), len(self.files[name]), 0, self.directory_index + 1
+        )
         self.uc.mem_write(address, data + alias.ljust(16, b"\0") + bytes(8))
 
     def name(self, at: int) -> str:
@@ -124,11 +133,27 @@ class OriginalFiles:
         elif address == 0x3B0944:
             name = self.name(a)
             self.events.append(("open", name))
-            if name not in self.files:
+            if bytes(self.uc.mem_read(b, 2)) == b"w\0":
+                self.files[name] = b""
+                result = 1
+                self.handles[result] = name, 0
+                self.events.append(("truncate", name))
+            elif name not in self.files:
                 result = self.reopen_error
             else:
                 result = 1
                 self.handles[result] = name, 0
+        elif address == 0x28F76:
+            name, at = self.handles[a]
+            if self.write_fail_at is not None and at >= self.write_fail_at:
+                result = -7
+            else:
+                count = min(c, self.write_limit)
+                data = bytes(self.uc.mem_read(b, count))
+                self.files[name] = self.files[name][:at] + data + self.files[name][at + count :]
+                result = len(data)
+                self.handles[a] = name, at + result
+            self.events.append(("write", name))
         elif address == 0x28F58:
             if a != 90:
                 del self.handles[a]
@@ -158,11 +183,20 @@ class OriginalFiles:
 
     def select(self, name: str, data: bytes, attributes: int = 0x20) -> None:
         self.files[name] = data
-        record = words(0, len(data), attributes, zlib.crc32(data) ^ 0xFFFFFFFF)
+        self.attributes[name] = attributes
+        index = list(self.files).index(name)
+        record = words(index, len(data), attributes, zlib.crc32(data) ^ 0xFFFFFFFF)
         record += (name.encode("utf-16le") + b"\0\0").ljust(520, b"\0")
         self.uc.mem_write(self.symbols["purge"], record)
         for key in ("purge_count", "purge_found"):
             self.uc.mem_write(self.symbols[key], words(1))
+
+    def global_value(self, name: str) -> int:
+        return int_value(struct.unpack("<I", self.uc.mem_read(self.symbols[name], 4))[0])
+
+    def quiet_export(self) -> int:
+        self.uc.mem_write(self.symbols["quiet"], words(1))
+        return self.invoke("export_files")
 
 
 class HelperContract(unittest.TestCase):
@@ -252,6 +286,87 @@ class HelperContract(unittest.TestCase):
         machine.unlink_status = -7
         self.assertLess(machine.invoke("ax_uninstall_purge_files"), 0)
         self.assertIn("AXRT0.bin", machine.files)
+
+    def platform_fixture(self) -> OriginalFiles:
+        machine = self.fixture()
+        machine.files = {
+            "calc.settings": settings(("Aspex", "Function"), (command("ASPEX", integer(7)),)),
+            "Aspex.hpapp": platform_app(),
+            "Function.hpapp": original_stock_app(),
+            "Aspex.hpappnote": b"preserved companion note",
+            "AX3RET0.DAT": b"protected ledger identity 0",
+            "AX3RET1.DAT": b"protected ledger identity 1",
+        }
+        machine.select("Aspex.hpapp", machine.files["Aspex.hpapp"])
+        return machine
+
+    def test_canonical_removal_requires_preflight_settings_and_exact_body(self) -> None:
+        machine = self.platform_fixture()
+        before = tuple(FileRecord(name, data) for name, data in machine.files.items())
+        plan = make_plan(before, profile(), remove_platform=True)
+        self.assertTrue(plan.transformable, plan.blockers)
+        machine.read_limit, machine.write_limit = 7, 11
+        self.assertLess(machine.invoke("ax_uninstall_purge_files"), 0)
+        self.assertEqual(machine.quiet_export(), 0)
+        self.assertEqual(machine.global_value("platform_purge"), 1)
+        self.assertEqual(machine.global_value("platform_ready"), 0)
+        self.assertLess(machine.invoke("ax_uninstall_purge_files"), 0)
+        self.assertEqual(machine.invoke("migrate_files", 0), 0)
+        self.assertFalse(any(event in ("write", "unlink") for event, _ in machine.events))
+        self.assertEqual(machine.invoke("migrate_files", 1), 0)
+        self.assertEqual(machine.global_value("platform_ready"), 1)
+        self.assertEqual(machine.files["Aspex.hpapp"], platform_app())
+        self.assertEqual(machine.invoke("ax_uninstall_purge_files"), 0)
+        after = tuple(FileRecord(name, data) for name, data in machine.files.items())
+        verify_transformed_inventory(plan, after, ("Aspex.hpapp".encode("utf-16le"),))
+        self.assertFalse(machine.handles)
+        self.assertEqual(machine.files["Aspex.hpappnote"], b"preserved companion note")
+        self.assertEqual(machine.files["AX3RET0.DAT"], b"protected ledger identity 0")
+        self.assertEqual(machine.files["AX3RET1.DAT"], b"protected ledger identity 1")
+
+    def test_canonical_identity_and_settings_faults_do_not_start_writes(self) -> None:
+        for fault in ("name", "body", "missing-settings", "last-app", "protected", "unselected"):
+            machine = self.platform_fixture()
+            if fault == "name":
+                data = machine.files.pop("Aspex.hpapp")
+                machine.select("aspex.hpapp", data)
+            elif fault == "body":
+                machine.select("Aspex.hpapp", platform_app()[:-1] + b"\1")
+            elif fault == "missing-settings":
+                del machine.files["calc.settings"]
+                machine.select("Aspex.hpapp", platform_app())
+            elif fault == "last-app":
+                machine.files["calc.settings"] = settings(("Aspex",))
+            elif fault == "protected":
+                machine.select("Aspex.hpapp", platform_app(), 0x21)
+            else:
+                machine.uc.mem_write(machine.symbols["purge_count"], words(0))
+            result = machine.quiet_export()
+            if result == 0:
+                result = machine.invoke("migrate_files", 0)
+            with self.subTest(fault=fault):
+                self.assertLess(result, 0)
+                self.assertFalse(any(event in ("write", "unlink") for event, _ in machine.events))
+                self.assertFalse(machine.handles)
+
+    def test_canonical_purge_refuses_failed_replacement_or_changed_original(self) -> None:
+        for fault in ("write", "changed-body"):
+            machine = self.platform_fixture()
+            self.assertEqual(machine.quiet_export(), 0)
+            self.assertEqual(machine.invoke("migrate_files", 0), 0)
+            if fault == "write":
+                machine.write_fail_at = 0
+                self.assertLess(machine.invoke("migrate_files", 1), 0)
+            else:
+                self.assertEqual(machine.invoke("migrate_files", 1), 0)
+                changed = bytearray(machine.files["Aspex.hpapp"])
+                changed[8] ^= 1  # Still a canonical body, but not the archived numeric setting.
+                machine.files["Aspex.hpapp"] = bytes(changed)
+            with self.subTest(fault=fault):
+                self.assertLess(machine.invoke("ax_uninstall_purge_files"), 0)
+                self.assertIn("Aspex.hpapp", machine.files)
+                self.assertFalse(any(event == "unlink" for event, _ in machine.events))
+                self.assertFalse(machine.handles)
 
 
 def check(output: Path, compiler: str) -> None:

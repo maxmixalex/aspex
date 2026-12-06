@@ -157,6 +157,19 @@ class MigrationPlatformTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             verify_transformed_inventory(plan, retained)
+        selected = (files[1].name_utf16,)
+        after = tuple(item for item in retained if item.name != PLATFORM_APP_NAME)
+        changed = verify_transformed_inventory(plan, after, selected)
+        self.assertEqual(len(changed), 2)  # Settings and the companion Program only.
+        for invalid in ((), (files[1].name_utf16, files[3].name_utf16)):
+            with self.subTest(selected=invalid), self.assertRaises(ValueError):
+                verify_transformed_inventory(plan, after, invalid)
+        with self.assertRaises(ValueError):
+            verify_transformed_inventory(make_plan(files, profile()), after, selected)
+        with self.assertRaises(ValueError):
+            verify_transformed_inventory(plan, (files[0], *after[1:]), selected)
+        with self.assertRaises(ValueError):
+            verify_transformed_inventory(plan, after[:-1], selected)
         with tempfile.TemporaryDirectory() as temporary:
             archive = Path(temporary) / "platform.axm"
             write_archive(archive, plan, {"model_only": True})

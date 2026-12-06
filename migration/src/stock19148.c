@@ -24,7 +24,9 @@ struct purge_target {
 };
 static struct purge_target purge[AX_UNINSTALL_MAX_PURGE];
 static uint32_t purge_count, purge_found;
+static uint32_t platform_purge, platform_ready;
 static int purge_permitted(const uint16_t* name);
+static int platform_name(const uint16_t* name);
 static int quiet;
 static volatile uint32_t delivered;
 __attribute__((noinline)) void ax_uninstall_chunk(const struct ax_uninstall_chunk* p) {
@@ -109,8 +111,10 @@ static int open_entry(const struct entry* entry, const char* mode) {
 }
 static int export_files(void) {
   stream_crc = 0xffffffffu;
-  if (quiet)
+  if (quiet) {
     purge_found = 0;
+    platform_purge = platform_ready = 0;
+  }
   struct entry entry;
   clear(&entry, sizeof(entry));
   int d = ax_uninstall_findfirst(&entry, "*.*");
@@ -159,7 +163,10 @@ static int export_files(void) {
     }
     struct purge_target* selected = 0;
     if (quiet && purge_found < purge_count && purge[purge_found].index == frame.index) {
-      if (!purge_permitted(frame.name) || (entry.attr & 0x1du)) {
+      if (AX_UNINSTALL_LEGACY_ONLY ||
+          (!purge_permitted(frame.name) &&
+           (last_short_alias || entry.size != 60 || !platform_name(frame.name))) ||
+          (entry.attr & 0x1du)) {
         (void)((int (*)(int))0x28f59u)(file);
         status = -123;
         break;
@@ -193,8 +200,17 @@ static int export_files(void) {
       if (status)
         break;
       frame.bytes = count;
-      if (selected)
+      if (selected) {
+        if (platform_name(selected->name)) {
+          if (platform_purge || frame.offset || count != 60 ||
+              !ax_migration_platform_app(frame.data, count)) {
+            status = -127;
+            break;
+          }
+          platform_purge = 1;
+        }
         selected->crc = crc_update(selected->crc, frame.data, count);
+      }
       emit(1, 0);
       frame.offset += count;
     } while (frame.offset < entry.size);
@@ -301,6 +317,13 @@ static int ending(const uint16_t* name, const char* suffix) {
   }
   return 1;
 }
+static int platform_name(const uint16_t* name) {
+  static const char canonical[] = "Aspex.hpapp";
+  for (uint32_t i = 0; i < sizeof(canonical); ++i)
+    if (name[i] != (uint8_t)canonical[i])
+      return 0;
+  return 1;
+}
 static int purge_permitted(const uint16_t* name) {
   /* Typed user objects are transformed or retained, never deleted by cleanup. */
   static const char* const suffixes[] = {".hpapp",  ".hpprgm",    ".hpappprgm",
@@ -317,12 +340,17 @@ int ax_uninstall_purge_files(void) {
     return -123;
   for (uint32_t i = 0; i < purge_count; i++) {
     const struct purge_target* target = &purge[i];
-    if (!purge_permitted(target->name) || (target->attributes & 0x1du))
+    int canonical = platform_name(target->name);
+    if ((!purge_permitted(target->name) &&
+         !(canonical && platform_purge && platform_ready && target->size == 60)) ||
+        (target->attributes & 0x1du))
       return -123;
     int file = ((int (*)(const uint16_t*, const char*))0x3b0945u)(target->name, "r");
     if (file < 0)
       return file;
     uint32_t crc = 0xffffffffu, at = 0;
+    uint8_t canonical_body[60];
+    clear(canonical_body, sizeof(canonical_body));
     int status = 0;
     if (((int (*)(int))0x1089d5u)(file) != (int)target->size)
       status = -124;
@@ -335,12 +363,17 @@ int ax_uninstall_purge_files(void) {
         status = -124;
         break;
       }
+      if (canonical)
+        for (uint32_t j = 0; j < (uint32_t)got; ++j)
+          canonical_body[at + j] = frame.data[j];
       crc = crc_update(crc, frame.data, (uint32_t)got);
       at += (uint32_t)got;
     }
     if (!status &&
         (crc != target->crc || ((int (*)(int, void*, unsigned))0x29001u)(file, frame.data, 1) != 0))
       status = -124;
+    if (!status && canonical && !ax_migration_platform_app(canonical_body, 60))
+      status = -127;
     int closed = ((int (*)(int))0x28f59u)(file);
     if (status || closed)
       return status ? status : closed;
@@ -375,7 +408,7 @@ static int read_exact(int file, uint8_t* data, uint32_t bytes) {
 /* Streaming equivalent of the C AXCA envelope validator. Host classification
  * additionally validates workspace records before releasing the backup code.
  * Return 1 for an ordinary App, 0 for a prepared472-byte Function placeholder. */
-int ax_uninstall_prepare_app(int file, uint32_t bytes, uint8_t* output) {
+int ax_uninstall_prepare_app(int file, uint32_t bytes, uint8_t* output, int reject_platform) {
   if (bytes < 4 || read_exact(file, output, 4))
     return -122;
   if (u32(output) != 15)
@@ -413,6 +446,8 @@ int ax_uninstall_prepare_app(int file, uint32_t bytes, uint8_t* output) {
   }
   if (((int (*)(int, void*, unsigned))0x29001u)(file, frame.data, 1) != 0)
     return -122;
+  if (reject_platform && ax_migration_platform_app(output, bytes))
+    return -127; /* The unique v3 entrance requires an explicit archived purge. */
   clear(output, 8);
   output[4] = 26;
   clear(output + 24, 448);
@@ -464,6 +499,9 @@ static int migrate_files(int apply) {
   struct entry entry;
   clear(&entry, sizeof(entry));
   int next = 0, status = 0;
+  uint32_t platform_seen = 0, settings_seen = 0;
+  if (apply)
+    platform_ready = 0;
   int d = ax_uninstall_findfirst(&entry, "*.*");
   if (d < 0)
     return d;
@@ -504,7 +542,21 @@ static int migrate_files(int apply) {
       break;
     }
     if (kind == AX_MIGRATION_APP) {
-      status = ax_uninstall_prepare_app(file, entry.size, input);
+      if (platform_purge && platform_name(frame.name)) {
+        status = entry.size == 60 && !last_short_alias ? read_exact(file, input, 60) : -127;
+        if (!status && (!ax_migration_platform_app(input, 60) ||
+                        ((int (*)(int, void*, unsigned))0x29001u)(file, frame.data, 1) != 0))
+          status = -127;
+        int closed = ((int (*)(int))0x28f59u)(file);
+        if (!status && closed)
+          status = closed;
+        if (status)
+          break;
+        ++platform_seen;
+        continue; /* Keep the archived 60 bytes until the later explicit purge. */
+      }
+      status = ax_uninstall_prepare_app(file, entry.size, input,
+                                        !last_short_alias && platform_name(frame.name));
       int closed = ((int (*)(int))0x28f59u)(file);
       if (status == 1)
         status = 0;
@@ -533,10 +585,15 @@ static int migrate_files(int apply) {
     pool_reset();
     struct ax_migration_memory memory = {0, allocate, release};
     struct ax_migration_result result = {0};
-    status = ax_migration_file_select(&memory, (enum ax_migration_file_kind)kind, input, entry.size,
-                                      (const uint8_t*)0x45a348u, &result,
-                                      AX_UNINSTALL_LEGACY_ONLY ? AX_MIGRATION_LEGACY_COMMANDS
-                                                               : AX_MIGRATION_ALL_COMMANDS);
+    if (platform_purge && kind == AX_MIGRATION_SETTINGS) {
+      ++settings_seen;
+      status = ax_migration_settings_remove_platform(&memory, input, entry.size, &result,
+                                                     AX_MIGRATION_ALL_COMMANDS);
+    } else
+      status = ax_migration_file_select(&memory, (enum ax_migration_file_kind)kind, input,
+                                        entry.size, (const uint8_t*)0x45a348u, &result,
+                                        AX_UNINSTALL_LEGACY_ONLY ? AX_MIGRATION_LEGACY_COMMANDS
+                                                                 : AX_MIGRATION_ALL_COMMANDS);
     if (status)
       break;
     if (result.bytes == entry.size && same(result.data, input, entry.size))
@@ -552,6 +609,10 @@ static int migrate_files(int apply) {
   int closed = ((int (*)(int))0x28f59u)(d);
   if (!status && closed)
     status = closed;
+  if (!status && platform_purge && (platform_seen != 1 || settings_seen != 1))
+    status = -127;
+  if (!status && platform_purge && apply)
+    platform_ready = 1;
   return status;
 }
 static int digit(unsigned key) {

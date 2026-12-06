@@ -100,6 +100,7 @@ def build_helper(output: Path, mode: str, compiler: str | None = None) -> dict[s
     report = {
         "schema": "aspex.native-migration-helper.v1",
         "mode": mode,
+        "features": ["canonical-platform-removal-v1"] if mode == "uninstall" else [],
         "physical_device_acceptance": False,
         "original_os_execution_in_this_build": False,
         "artifact": axf.name,

@@ -55,7 +55,7 @@ def main() -> int:
     names.add_argument("inventory", type=Path)
     names.add_argument("--output", type=Path, required=True)
     cleanup = commands.add_parser(
-        "select-cleanup", help="select exact archived resource filenames for removal"
+        "select-cleanup", help="select archived resources or the proved canonical platform entry"
     )
     cleanup.add_argument("archive", type=Path)
     cleanup.add_argument("--name", action="append", required=True)
