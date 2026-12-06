@@ -9,7 +9,13 @@ from pathlib import Path
 from migration.archive import read_archive, write_archive
 from migration.plan import StockProfile, make_plan
 from migration.snapshot import decode_snapshot
-from migration.uninstall import check_removal_receipt, removal_plan, removal_receipt, write_json_new
+from migration.uninstall import (
+    check_removal_receipt,
+    cleanup_selection,
+    removal_plan,
+    removal_receipt,
+    write_json_new,
+)
 from tools.json_data import load_object
 
 
@@ -40,6 +46,20 @@ def main() -> int:
     model.add_argument("--stock-image", type=Path, required=True)
     model.add_argument("--output", type=Path, required=True)
     model.add_argument("--name-bindings", type=Path)
+    model.add_argument("--purge-selection", type=Path)
+    model.add_argument("--capture-only", action="store_true")
+    names = commands.add_parser(
+        "prepare-name-bindings",
+        help="validate exact FAT LFN/SFN identity for truncated original names",
+    )
+    names.add_argument("inventory", type=Path)
+    names.add_argument("--output", type=Path, required=True)
+    cleanup = commands.add_parser(
+        "select-cleanup", help="select exact archived resource filenames for removal"
+    )
+    cleanup.add_argument("archive", type=Path)
+    cleanup.add_argument("--name", action="append", required=True)
+    cleanup.add_argument("--output", type=Path, required=True)
     inspect_command = commands.add_parser("inspect", help="revalidate an existing recovery archive")
     inspect_command.add_argument("archive", type=Path)
     uninstall = commands.add_parser(
@@ -64,6 +84,17 @@ def main() -> int:
     removal.add_argument("--output", type=Path, required=True)
     validate.add_argument("receipt", type=Path)
     args = parser.parse_args()
+    if args.command == "select-cleanup":
+        result = cleanup_selection(args.archive, args.name)
+        write_json_new(args.output, result)
+        print(json.dumps(result, indent=2))
+        return 0
+    if args.command == "prepare-name-bindings":
+        from migration.names import prepare_bindings
+
+        document = prepare_bindings(args.inventory, args.output)
+        print(json.dumps({"output": str(args.output), "schema": document["schema"]}, indent=2))
+        return 0
     if args.command == "build-helper":
         from migration.build_helper import build_helper
 

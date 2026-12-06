@@ -26,12 +26,16 @@ static void release(void* p) {
 static ax_status disk_read(void* ctx, ax_u32 at, void* p, ax_u32 n) {
   (void)ctx;
   assert(at <= disk_size && n <= disk_size - at);
+  // Extents are checked above; newlib/POSIX do not provide optional Annex K APIs.
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(p, disk_bytes + at, n);
   return AX_OK;
 }
 static ax_status disk_write(void* ctx, ax_u32 at, const void* p, ax_u32 n) {
   (void)ctx;
   assert(at <= disk_size && n <= disk_size - at);
+  // Extents are checked above; newlib/POSIX do not provide optional Annex K APIs.
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(disk_bytes + at, p, n);
   return AX_OK;
 }
@@ -67,6 +71,18 @@ static struct file files[40];
 static struct handle handles[20];
 static unsigned file_count, removed;
 static int fail_after_first_remove, selected, original_io_error;
+static int disappearing_companion, deny_companion_once;
+static void copy_text(char* target, size_t capacity, const char* source) {
+  size_t bytes = strlen(source);
+  assert(bytes < capacity);
+  for (size_t i = 0; i <= bytes; ++i)
+    target[i] = source[i];
+}
+static void append_text(char* target, size_t capacity, const char* source) {
+  size_t bytes = strlen(target);
+  assert(bytes < capacity);
+  copy_text(target + bytes, capacity - bytes, source);
+}
 static void name_ascii(const ax_u16* name, char* out) {
   unsigned n = 0;
   while (name[n]) {
@@ -82,13 +98,19 @@ static int find_file(const char* name) {
       return (int)i;
   return -1;
 }
+static int file_exists(const char* name) {
+  int index = find_file(name);
+  return index >= 0 && files[index].exists;
+}
 static int add_file(const char* name, const void* data, unsigned bytes) {
   assert(file_count < 40);
   struct file* file = &files[file_count];
-  strcpy(file->name, name);
+  copy_text(file->name, sizeof(file->name), name);
   file->data = malloc(bytes ? bytes : 1);
   assert(file->data);
   if (bytes)
+    // Extents are checked above; newlib/POSIX do not provide optional Annex K APIs.
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     memcpy(file->data, data, bytes);
   file->bytes = bytes;
   file->exists = 1;
@@ -99,6 +121,10 @@ static ax_i32 raw_open(const ax_u16* name, const char* mode) {
     return -7;
   char ascii[80];
   name_ascii(name, ascii);
+  if (deny_companion_once && !strcmp(ascii, "Legacy A.hpappnote")) {
+    deny_companion_once = 0;
+    return (ax_i32)0xf030500c;
+  }
   int index = find_file(ascii);
   if (mode[0] == 'r' && (index < 0 || !files[index].exists))
     return (ax_i32)0xf030500c;
@@ -122,6 +148,8 @@ static ax_i32 raw_read(ax_i32 handle, void* out, ax_u32 count) {
   if (count > file->bytes - h->at)
     count = file->bytes - h->at;
   if (count)
+    // Extents are checked above; newlib/POSIX do not provide optional Annex K APIs.
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     memcpy(out, file->data + h->at, count);
   h->at += count;
   return (ax_i32)count;
@@ -135,6 +163,8 @@ static ax_i32 raw_write(ax_i32 handle, const void* data, ax_u32 count) {
     file->data = realloc(file->data, file->bytes);
     assert(file->data);
   }
+  // Extents are checked above; newlib/POSIX do not provide optional Annex K APIs.
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(file->data + h->at, data, count);
   h->at += count;
   return (ax_i32)count;
@@ -173,6 +203,8 @@ static const struct ax_resource_backend resources = {.allocate = allocate,
 static ax_i32 directory_entry(struct ax_stock_directory_entry* entry, unsigned start) {
   for (unsigned i = start; i < file_count; ++i)
     if (files[i].exists) {
+      // Extents are checked above; newlib/POSIX do not provide optional Annex K APIs.
+      // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
       memset(entry, 0, sizeof(*entry));
       entry->bytes = files[i].bytes;
       entry->next_index = i + 1;
@@ -224,14 +256,14 @@ int32_t axl_enumerate(const struct axl_io* io, const struct ax_api* api,
                       axl_catalog_visitor visitor, void* context) {
   assert(io == &bank_io && api == &ax_services);
   struct axl_catalog_entry entry = {.record = {.app_id = 42, .file_bytes = 128}};
-  strcpy(entry.metadata.internal_name, "hello");
+  copy_text(entry.metadata.internal_name, sizeof(entry.metadata.internal_name), "hello");
   int32_t status = visitor(context, &entry);
   if (status)
     return status;
   entry.slot = 1;
   entry.record.app_id = 9;
   entry.metadata.h.caps = AX_CAP_STORAGE_MANAGEMENT;
-  strcpy(entry.metadata.internal_name, "files");
+  copy_text(entry.metadata.internal_name, sizeof(entry.metadata.internal_name), "files");
   return visitor(context, &entry);
 }
 static struct ax_stock_app* apps[3];
@@ -248,13 +280,15 @@ static ax_status typed_open(void* context, ax_u32 kind, const ax_u16* name, ax_i
   (void)context;
   char ascii[80];
   name_ascii(name, ascii);
-  strcat(ascii, kind == 2 ? ".hpapp" : kind == 7 ? ".hpnote" : ".hpprgm");
+  append_text(ascii, sizeof(ascii), kind == 2 ? ".hpapp" : kind == 7 ? ".hpappnote" : ".hpappprgm");
   ax_u16 wide[80];
   unsigned i = 0;
   do {
     wide[i] = (ax_u8)ascii[i];
   } while (ascii[i++]);
   *handle = raw_open(wide, "r");
+  if (*handle >= 0 && kind == 7 && disappearing_companion)
+    deny_companion_once = 1;
   return *handle < 0 ? (ax_u32)*handle == 0xf030500cu ? AX_E_NOT_FOUND : AX_E_IO : AX_OK;
 }
 static ax_status program(void* context, struct ax_stock_app* app, const void** data,
@@ -276,11 +310,11 @@ static void remove_app(void* context, struct ax_stock_app* app) {
   assert(selected);
   char ascii[80];
   name_ascii(app->name, ascii);
-  const char* suffixes[] = {".hpapp", ".hpnote", ".hpprgm"};
+  const char* suffixes[] = {".hpapp", ".hpappnote", ".hpappprgm"};
   for (unsigned k = 0; k < 3; ++k) {
     char path[80];
-    strcpy(path, ascii);
-    strcat(path, suffixes[k]);
+    copy_text(path, sizeof(path), ascii);
+    append_text(path, sizeof(path), suffixes[k]);
     int i = find_file(path);
     if (i >= 0)
       files[i].exists = 0;
@@ -289,6 +323,8 @@ static void remove_app(void* context, struct ax_stock_app* app) {
   for (i = 0; i < app_count && apps[i] != app; ++i) {
   }
   assert(i < app_count);
+  // Extents are checked above; newlib/POSIX do not provide optional Annex K APIs.
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memmove(apps + i, apps + i + 1, (app_count - i - 1) * sizeof(*apps));
   --app_count;
   free(app->meta.body);
@@ -320,7 +356,11 @@ static void make_app(const char* name, const char* value) {
   put32(body + 40, 0x31465357);
   put32(body + 44, 9);
   put32(body + 48, n);
+  // Extents are checked above; newlib/POSIX do not provide optional Annex K APIs.
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(body + 52, "state.dat", 9);
+  // Extents are checked above; newlib/POSIX do not provide optional Annex K APIs.
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(body + 61, value, n);
   ax_u8* serialized = calloc(1, 28 + total);
   assert(serialized);
@@ -328,10 +368,12 @@ static void make_app(const char* name, const char* value) {
   put32(serialized + 4, 1);
   put32(serialized + 16, 4);
   put32(serialized + 24, total);
+  // Extents are checked above; newlib/POSIX do not provide optional Annex K APIs.
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(serialized + 28, body, total);
   char path[80];
-  strcpy(path, name);
-  strcat(path, ".hpapp");
+  copy_text(path, sizeof(path), name);
+  append_text(path, sizeof(path), ".hpapp");
   add_file(path, serialized, 28 + total);
   free(serialized);
   apps[app_count++] = app;
@@ -351,12 +393,18 @@ int main(void) {
   assert(disk_bytes);
   assert(ax_exchange_format(&disk, 8192) == AX_OK);
   ax_u8 bank[128];
+  // Extents are checked above; newlib/POSIX do not provide optional Annex K APIs.
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memset(bank, 0x42, sizeof(bank));
   add_file("BANK.axf", bank, sizeof(bank));
   add_file("FILES.axf", bank, sizeof(bank));
   add_file("U0000002A_state.dat", "named-private", 13);
   add_file("D0000002A01.dat", "slot-private", 12);
   add_file("Unrelated.hpprgm", "ordinary-original-data", 22);
+  add_file("Legacy A.hpappnote", "associated-note", 15);
+  add_file("Legacy A.hpappprgm", "associated-program", 18);
+  add_file("Legacy A.hpnote", "ordinary-note-same-name", 23);
+  add_file("Legacy A.hpprgm", "ordinary-program-same-name", 26);
   make_app("Legacy B", "workspace-B");
   make_app("Legacy A", "workspace-A");
   struct ax_service_scope scope;
@@ -365,6 +413,9 @@ int main(void) {
   original_io_error = 1;
   assert(ax_native_environment_prepare(&scope, &bank_io, &stock) == AX_E_IO && !removed);
   original_io_error = 0;
+  disappearing_companion = 1;
+  assert(ax_native_environment_prepare(&scope, &bank_io, &stock) == AX_E_DIRTY && !removed);
+  disappearing_companion = 0;
   fail_after_first_remove = 1;
   assert(ax_native_environment_prepare(&scope, &bank_io, &stock) == AX_E_IO && removed == 1 &&
          app_count == 1);
@@ -372,6 +423,8 @@ int main(void) {
   check_file(&scope, "/Data/0000002A/slot-00000001.dat", "slot-private");
   check_file(&scope, "/System/Migration/Workspaces/Legacy A/state.dat", "workspace-A");
   check_file(&scope, "/System/Migration/Workspaces/Legacy B/state.dat", "workspace-B");
+  check_file(&scope, "/System/Migration/Legacy/Legacy A/stored.hpappnote", "associated-note");
+  check_file(&scope, "/System/Migration/Legacy/Legacy A/stored.hpappprgm", "associated-program");
   void* old_files;
   assert(scope.paths->open(&scope, "/System/Migration/Packages/00000009.axf", AX_PATH_READ,
                            &old_files) == AX_OK);
@@ -386,8 +439,10 @@ int main(void) {
   assert(ax_environment_verify_receipt(&scope, &report) == AX_OK);
   assert(ax_native_environment_prepare(&scope, &bank_io, &stock) == AX_OK && removed == 2 &&
          !app_count);
-  assert(files[find_file("Unrelated.hpprgm")].exists && files[find_file("BANK.axf")].exists);
-  assert(files[find_file("U0000002A_state.dat")].exists);
+  assert(file_exists("Unrelated.hpprgm") && file_exists("BANK.axf"));
+  assert(file_exists("U0000002A_state.dat"));
+  assert(file_exists("Legacy A.hpnote") && file_exists("Legacy A.hpprgm"));
+  assert(!file_exists("Legacy A.hpappnote") && !file_exists("Legacy A.hpappprgm"));
   /* Once DONE is durable, ordinary user edits/removals do not resurrect old data. */
   assert(scope.paths->unlink(&scope, "/Data/0000002A/state.dat") == AX_OK);
   assert(ax_native_environment_prepare(&scope, &bank_io, &stock) == AX_OK && removed == 2);

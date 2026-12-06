@@ -341,11 +341,16 @@ static ax_status scan_page(struct shell* s, ax_u32 mode, int directories_only) {
     }
   }
   ax_status closed = s->api->paths->dir_close(s->api->context, fd);
+  ax_status status = result < 0 ? result : closed;
+  if (status) {
+    s->rows = s->first = s->count = s->selected = 0;
+    return status;
+  }
   if (mode == PAGE_BEFORE)
     s->first = eligible - s->rows;
   if (s->selected >= s->rows)
     s->selected = s->rows ? s->rows - 1 : 0;
-  return result < 0 ? result : closed;
+  return AX_OK;
 }
 static void refresh(struct shell* s, int preserve, int tree) {
   release(s, s->icon_path);
@@ -363,7 +368,7 @@ static void refresh(struct shell* s, int preserve, int tree) {
   s->directory_status = scan_page(s, mode, tree);
   if (!s->directory_status && !s->rows && s->count && mode != PAGE_FIRST)
     s->directory_status = scan_page(s, PAGE_BEFORE, tree);
-  for (ax_u32 i = 0; i < s->rows; ++i)
+  for (ax_u32 i = 0; selected_name[0] && i < s->rows; ++i)
     if (!compare_text(s->entries[i].name, selected_name))
       s->selected = i;
   s->disk_status = s->api->storage->status(s->api->context, &s->disk);

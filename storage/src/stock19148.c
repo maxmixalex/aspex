@@ -203,6 +203,10 @@ static ax_status append_allocation(struct stock_exchange* file, ax_u32 length) {
     if (bytes > 4096)
       bytes = 4096;
     ax_i32 written = ax_stock_file_write(file->descriptor, zeros, bytes);
+    if (written > (ax_i32)bytes) {
+      result = AX_E_IO;
+      break;
+    }
     if (written > 0)
       file->length += (ax_u32)written;
     if (written < 0 || (ax_u32)written != bytes) {

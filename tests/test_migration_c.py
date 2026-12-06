@@ -15,7 +15,7 @@ from migration.typed import (
     read_records,
     write_records,
 )
-from migration.values import unbind_native_calls
+from migration.values import EXTENDED_COMMANDS, parse_value, unbind_native_calls
 from tests.test_app_transfer import native_message
 from tests.test_migration import command, integer, profile, settings
 
@@ -35,14 +35,29 @@ class MigrationCTests(unittest.TestCase):
         cls.temporary.cleanup()
 
     def run_c(
-        self, data: bytes, kind: int = 1, fail_at: int = 0
+        self, data: bytes, kind: int = 1, fail_at: int = 0, mask: int = 15
     ) -> subprocess.CompletedProcess[bytes]:
         return subprocess.run(
-            [str(self.driver), str(kind), str(fail_at)],
+            [str(self.driver), str(kind), str(fail_at), str(mask)],
             input=data,
             capture_output=True,
             check=False,
         )
+
+    def test_upgrade_mask_preserves_runtime_descriptor_and_unbinds_nested_legacy(self) -> None:
+        value = command("ASPEXRT", command("ASPEX", integer(3)), command("ASPEXPUT", integer(8)))
+        selected = EXTENDED_COMMANDS - {"ASPEXRT"}
+        expected, references = unbind_native_calls(value, selected)
+        self.assertEqual({row.name for row in references}, {"ASPEX", "ASPEXPUT"})
+        result = self.run_c(value, mask=7)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, expected)
+        self.assertEqual({row.name for row in parse_value(result.stdout).references}, {"ASPEXRT"})
+        self.assertEqual(self.run_c(value, mask=0).stdout, value)
+        for mask in (16, 0xFFFFFFFF):
+            invalid = self.run_c(value, mask=mask)
+            self.assertEqual(invalid.returncode, 3)
+            self.assertEqual(invalid.stdout, b"")
 
     def test_value_graphs_match_and_each_allocation_failure_releases_ownership(self) -> None:
         value = command("SIN", command("ASPEX", integer(7), command("ASPEXCTL", integer(4))))

@@ -326,7 +326,15 @@ static void load(const char* path) {
 int main(int argc, char** argv) {
   assert(argc == 3);
   load(argv[2]);
-  struct ax_package_info description = {.size = sizeof(description)};
+  struct ax_package_info description;
+  uint8_t* description_bytes = (uint8_t*)&description;
+  for (unsigned i = 0; i < sizeof(description); ++i)
+    description_bytes[i] = 0xA5;
+  description.size = sizeof(description);
+  assert(ax_storage_services.describe(NULL, "/Apps/missing.axf", &description) == AX_E_ARGUMENT);
+  assert(description.size == sizeof(description));
+  for (unsigned i = sizeof(description.size); i < sizeof(description); ++i)
+    assert(!description_bytes[i]);
   state.allocation_limit = 1024;
   assert(ax_storage_services.describe(&state.scope, "/Apps/large.axf", &description) == AX_OK);
   assert(state.maximum_allocation <= 1024 && description.package.app_id == 9);

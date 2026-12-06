@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stddef.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,7 +23,6 @@ struct allocation {
 struct handle {
   FILE* file;
   DIR* directory;
-  char path[4096];
 };
 static struct handle handles[32];
 static char root[4096];
@@ -30,6 +30,7 @@ static size_t live_bytes, peak_bytes, live_allocations;
 static int allocation_budget = -1;
 static unsigned live_handles, opened, closed;
 static int write_budget = -1, read_limit = 83, write_limit = 17;
+static int directory_budget = -1;
 static unsigned char screens[2][127][256];
 static unsigned screen_index, surface_calls, launch_count, install_count, describe_count;
 static unsigned transfer_count, resize_count;
@@ -40,6 +41,29 @@ static size_t key_count, key_index;
 static int check_after_launch;
 static char launched[4096];
 
+static void fixture_copy(char* destination, size_t capacity, const char* source) {
+  size_t bytes = strlen(source) + 1;
+  assert(bytes <= capacity);
+  /* The host libc has no Annex K; the destination bound is checked above. */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+  memcpy(destination, source, bytes);
+}
+static void fixture_fill(void* destination, size_t bytes, unsigned char value) {
+  /* Every caller supplies its complete array or allocated object's sizeof.
+   * The host libc does not implement Annex K memset_s. */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+  memset(destination, value, bytes);
+}
+static void fixture_format(char* destination, size_t capacity, const char* format, ...) {
+  va_list arguments;
+  va_start(arguments, format);
+  /* Bounded output with checked result; host libc has no Annex K variant. */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+  int n = vsnprintf(destination, capacity, format, arguments);
+  va_end(arguments);
+  assert(n >= 0 && (size_t)n < capacity);
+}
+
 static ax_status error_status(void) {
   return errno == ENOENT    ? AX_E_NOT_FOUND
          : errno == EEXIST  ? AX_E_EXISTS
@@ -47,8 +71,7 @@ static ax_status error_status(void) {
                             : AX_E_IO;
 }
 static void full_path(char out[4096], const char* path) {
-  int n = snprintf(out, 4096, "%s%s", root, path);
-  assert(n > 0 && n < 4096);
+  fixture_format(out, 4096, "%s%s", root, path);
 }
 static void* mock_alloc(void* context, ax_u32 bytes) {
   (void)context;
@@ -139,8 +162,11 @@ static ax_i32 mock_seek(void* context, ax_i32 fd, ax_i32 offset, ax_u32 origin) 
 }
 static ax_i32 mock_size(void* context, ax_i32 fd) {
   (void)context;
+  assert(fd > 0 && fd < 32 && handles[fd].file);
   struct stat st;
-  return fstat(fileno(handles[fd].file), &st) ? AX_E_IO : (ax_i32)st.st_size;
+  int file_fd = fileno(handles[fd].file);
+  assert(file_fd >= 0);
+  return fstat(file_fd, &st) ? AX_E_IO : (ax_i32)st.st_size;
 }
 static void path_info(struct ax_path_info* out, const struct stat* st) {
   *out = (struct ax_path_info){.bytes = (ax_u32)st->st_size,
@@ -167,7 +193,6 @@ static ax_i32 mock_dir_open(void* context, const char* path) {
     return error_status();
   unsigned h = free_handle();
   handles[h].directory = d;
-  memcpy(handles[h].path, host, strlen(host) + 1);
   ++live_handles;
   ++opened;
   return (ax_i32)h;
@@ -175,14 +200,19 @@ static ax_i32 mock_dir_open(void* context, const char* path) {
 static ax_i32 mock_dir_read(void* context, ax_i32 fd, struct ax_directory_entry* out) {
   (void)context;
   assert(fd > 0 && fd < 32 && handles[fd].directory);
+  if (!directory_budget)
+    return AX_E_IO;
+  if (directory_budget > 0)
+    --directory_budget;
   struct dirent* e = readdir(handles[fd].directory);
   if (!e)
     return 0;
   struct stat st;
-  assert(!fstatat(dirfd(handles[fd].directory), e->d_name, &st, 0));
+  int directory_fd = dirfd(handles[fd].directory);
+  assert(directory_fd >= 0);
+  assert(!fstatat(directory_fd, e->d_name, &st, 0));
   path_info(&out->info, &st);
-  assert(strlen(e->d_name) < sizeof(out->name));
-  strcpy(out->name, e->d_name);
+  fixture_copy(out->name, sizeof(out->name), e->d_name);
   return 1;
 }
 static ax_status mock_dir_close(void* context, ax_i32 fd) {
@@ -286,9 +316,9 @@ static ax_status mock_describe(void* context, const char* path, struct ax_packag
   ++describe_count;
   assert(!live_handles && out->size == sizeof(*out));
   out->package.version = 0x30000;
-  strcpy(out->name, "Test application");
+  fixture_copy(out->name, sizeof(out->name), "Test application");
   out->icon_width = out->icon_height = 16;
-  memset(out->icon, 255, sizeof(out->icon));
+  fixture_fill(out->icon, sizeof(out->icon), 255);
   return AX_OK;
 }
 static ax_status mock_install_progress(void* context, const char* path, struct ax_install_info* out,
@@ -311,11 +341,10 @@ static ax_status mock_space(void* context, struct ax_storage_space* out) {
 static ax_status mock_launch(void* context, const char* path, ax_i32* result) {
   (void)context;
   assert(!live_handles);
-  assert(strlen(path) < sizeof(launched));
-  strcpy(launched, path);
+  fixture_copy(launched, sizeof(launched), path);
   ++launch_count;
   screen_index ^= 1u;
-  memset(screens[screen_index], 4, sizeof(screens[screen_index]));
+  fixture_fill(screens[screen_index], sizeof(screens[screen_index]), 4);
   *result = 0;
   return AX_OK;
 }
@@ -369,7 +398,7 @@ static void key_sequence(const ax_u32* sequence, size_t n) {
 
 static void setup(const char* parent, const char* name) {
   assert(!live_handles && !live_allocations && !live_bytes);
-  assert(snprintf(root, sizeof(root), "%s/%s", parent, name) < (int)sizeof(root));
+  fixture_format(root, sizeof(root), "%s/%s", parent, name);
   assert(!mkdir(root, 0700));
   assert(!mock_mkdir(0, "/Apps"));
   peak_bytes = 0;
@@ -377,6 +406,7 @@ static void setup(const char* parent, const char* name) {
   read_limit = 83;
   write_limit = 17;
   write_budget = -1;
+  directory_budget = -1;
 }
 static void file_data(const char* path, const void* data, size_t size) {
   char host[4096];
@@ -390,7 +420,7 @@ static int exists(const char* path) {
 }
 static struct shell* shell_new(void) {
   struct shell* s = mock_alloc(0, sizeof(*s));
-  memset(s, 0, sizeof(*s));
+  *s = (struct shell){0};
   s->api = &api;
   s->ops = &ops;
   s->path = duplicate(s, "/Apps");
@@ -409,10 +439,10 @@ static void shell_free(struct shell* s) {
 static void paging_test(const char* directory) {
   setup(directory, "paging");
   char name[64], bytes[160];
-  memset(bytes, 'x', sizeof(bytes));
+  fixture_fill(bytes, sizeof(bytes), 'x');
   for (unsigned i = 0; i < 113; ++i) {
     unsigned n = i * 47u % 113u;
-    snprintf(name, sizeof(name), "/Apps/ITEM%03u.TXT", n);
+    fixture_format(name, sizeof(name), "/Apps/ITEM%03u.TXT", n);
     file_data(name, bytes, 113u - n);
   }
   assert(!mock_mkdir(0, "/Apps/ZZZ"));
@@ -426,10 +456,10 @@ static void paging_test(const char* directory) {
     assert(!live_handles);
     for (unsigned i = 0; i < s->rows; ++i) {
       if (seen >= 2) {
-        snprintf(name, sizeof(name), "ITEM%03u.TXT", seen - 2u);
+        fixture_format(name, sizeof(name), "ITEM%03u.TXT", seen - 2u);
         assert(!strcmp(s->entries[i].name, name));
         assert(!previous[0] || compare_text(previous, name) < 0);
-        strcpy(previous, name);
+        fixture_copy(previous, sizeof(previous), name);
       }
       ++seen;
     }
@@ -449,7 +479,7 @@ static void paging_test(const char* directory) {
   while (s->first + s->rows < s->count)
     page(s, 1, 0);
   for (unsigned i = 0; i < s->rows; ++i) {
-    snprintf(name, sizeof(name), "/Apps/%s", s->entries[i].name);
+    fixture_format(name, sizeof(name), "/Apps/%s", s->entries[i].name);
     assert(!mock_unlink(0, name));
   }
   refresh(s, 1, 0);
@@ -601,6 +631,22 @@ static void migration_gate_test(const char* directory) {
   assert(migration_count == previous + 1 && s->migration_status == AX_OK);
   shell_free(s);
 }
+static void directory_failure_test(const char* directory) {
+  setup(directory, "directory-errors");
+  file_data("/Apps/A.TXT", "a", 1);
+  file_data("/Apps/B.TXT", "b", 1);
+  struct shell* s = shell_new();
+  assert(s->rows == 2);
+  s->selected = 1;
+  directory_budget = 3;
+  refresh(s, 1, 0);
+  assert(s->directory_status == AX_E_IO);
+  assert(!s->rows && !s->count && !s->first && !s->selected && !live_handles);
+  directory_budget = -1;
+  refresh(s, 0, 0);
+  assert(s->directory_status == AX_OK && s->rows == 2 && !s->selected);
+  shell_free(s);
+}
 int main(int argc, char** argv) {
   assert(argc == 2);
   paging_test(argv[1]);
@@ -609,6 +655,7 @@ int main(int argc, char** argv) {
   update_and_disk_test(argv[1]);
   preview_test(argv[1]);
   migration_gate_test(argv[1]);
+  directory_failure_test(argv[1]);
   assert(opened == closed && !live_handles && !live_allocations);
   printf("Shell paging, file operations, physical keys, resident return, update and USB: PASS\n");
   return 0;

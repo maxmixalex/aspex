@@ -29,6 +29,8 @@ static ax_status read_at(void* opaque, ax_u32 offset, void* output, ax_u32 bytes
   struct medium* medium = opaque;
   if (offset > medium->size || bytes > medium->size - offset)
     return AX_E_IO;
+  // Bounds are asserted above; C11 Annex K is unavailable on the host test libc.
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(output, medium->data + offset, bytes);
   return AX_OK;
 }
@@ -38,9 +40,13 @@ static ax_status write_at(void* opaque, ax_u32 offset, const void* data, ax_u32 
     return AX_E_IO;
   medium->writes++;
   if (medium->fail_write == medium->writes) {
+    // Bounds are asserted above; C11 Annex K is unavailable on the host test libc.
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     memcpy(medium->data + offset, data, bytes / 2);
     return AX_E_IO;
   }
+  // Bounds are asserted above; C11 Annex K is unavailable on the host test libc.
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(medium->data + offset, data, bytes);
   return AX_OK;
 }
@@ -64,8 +70,6 @@ static void init(struct medium* medium, ax_u32 sectors, ax_u32 maximum) {
 }
 static void seed(struct ax_exchange* volume) {
   ax_status prepared = ax_exchange_prepare_primary(volume);
-  if (prepared)
-    fprintf(stderr, "prepare status %d\n", prepared);
   assert(prepared == AX_OK);
   assert(ax_exchange_prepare_primary(volume) == AX_OK);
   assert(ax_exchange_mkdir(volume, "/Documents/测试") == AX_OK);

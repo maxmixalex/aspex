@@ -355,7 +355,11 @@ static ax_status describe(void* context, const char* path, struct ax_package_inf
   if (!output || output->size < AX_PACKAGE_V1_6_BYTES)
     return AX_E_ARGUMENT;
   uint32_t capacity = output->size;
-  struct ax_package_info info = {.size = capacity};
+  /* This structure is returned as a versioned byte prefix, including padding
+   * on host builds. Initialize its complete representation before copying. */
+  struct ax_package_info info;
+  axl_zero(&info, sizeof(info));
+  info.size = capacity;
   struct source source;
   ax_status status = open_source(context, path, &source);
   if (!status) {

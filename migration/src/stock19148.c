@@ -18,6 +18,13 @@ struct entry {
 static struct ax_uninstall_chunk frame;
 static uint32_t stream_crc;
 static uint32_t crc_table[256];
+struct purge_target {
+  uint32_t index, size, attributes, crc;
+  uint16_t name[260];
+};
+static struct purge_target purge[AX_UNINSTALL_MAX_PURGE];
+static uint32_t purge_count, purge_found;
+static int purge_permitted(const uint16_t* name);
 static int quiet;
 static volatile uint32_t delivered;
 __attribute__((noinline)) void ax_uninstall_chunk(const struct ax_uninstall_chunk* p) {
@@ -41,10 +48,14 @@ static uint32_t crc_byte(uint32_t value, uint8_t byte) {
     value = (value >> 1) ^ ((0u - (value & 1u)) & 0xedb88320u);
   return value;
 }
-static void crc_bytes(const void* data, uint32_t bytes) {
+static uint32_t crc_update(uint32_t value, const void* data, uint32_t bytes) {
   const uint8_t* input = data;
   for (uint32_t i = 0; i < bytes; i++)
-    stream_crc = (stream_crc >> 8) ^ crc_table[(stream_crc ^ input[i]) & 255u];
+    value = (value >> 8) ^ crc_table[(value ^ input[i]) & 255u];
+  return value;
+}
+static void crc_bytes(const void* data, uint32_t bytes) {
+  stream_crc = crc_update(stream_crc, data, bytes);
 }
 static int emit(uint32_t type, int status) {
   frame.magic = 0x31434d41;
@@ -98,7 +109,10 @@ static int open_entry(const struct entry* entry, const char* mode) {
 }
 static int export_files(void) {
   stream_crc = 0xffffffffu;
+  if (quiet)
+    purge_found = 0;
   struct entry entry;
+  clear(&entry, sizeof(entry));
   int d = ax_uninstall_findfirst(&entry, "*.*");
   if (d < 0)
     return emit(2, d);
@@ -110,10 +124,16 @@ static int export_files(void) {
   frame.attributes = AX_UNINSTALL_LEGACY_ONLY;
   frame.name_bytes = 0;
   for (uint32_t i = 0; i < 400; i++)
+    // Rev19148 identity is checked before the helper runs; this is its Function template.
+    // NOLINTNEXTLINE(clang-analyzer-core.FixedAddressDereference)
     frame.data[i] = ((const uint8_t*)0x45a348u)[i];
   emit(6, 0);
   frame.index = 0;
   do {
+    if (!entry.next) {
+      status = -126;
+      break;
+    }
     clear(frame.name, sizeof(frame.name));
     status = ((int (*)(int, int, uint16_t*))0x3b0729u)(d, (int)entry.next - 1, frame.name);
     if (status < 0)
@@ -137,6 +157,26 @@ static int export_files(void) {
       status = file;
       break;
     }
+    struct purge_target* selected = 0;
+    if (quiet && purge_found < purge_count && purge[purge_found].index == frame.index) {
+      if (!purge_permitted(frame.name) || (entry.attr & 0x1du)) {
+        (void)((int (*)(int))0x28f59u)(file);
+        status = -123;
+        break;
+      }
+      selected = &purge[purge_found++];
+      selected->size = entry.size;
+      selected->attributes = entry.attr;
+      selected->crc = 0xffffffffu;
+      clear(selected->name, sizeof(selected->name));
+      if (last_short_alias) {
+        for (uint32_t i = 0; i < 15 && entry.short_name[i]; i++)
+          selected->name[i] = (uint8_t)entry.short_name[i];
+      } else {
+        for (uint32_t i = 0; i < n; i++)
+          selected->name[i] = frame.name[i];
+      }
+    }
     do {
       uint32_t count = entry.size - frame.offset;
       if (count > sizeof(frame.data))
@@ -153,6 +193,8 @@ static int export_files(void) {
       if (status)
         break;
       frame.bytes = count;
+      if (selected)
+        selected->crc = crc_update(selected->crc, frame.data, count);
       emit(1, 0);
       frame.offset += count;
     } while (frame.offset < entry.size);
@@ -173,6 +215,8 @@ static int export_files(void) {
   int closed = ((int (*)(int))0x28f59u)(d);
   if (!status && closed)
     status = closed;
+  if (!status && quiet && purge_found != purge_count)
+    status = -118;
   frame.bytes = 0;
   frame.name_bytes = 0;
   return emit(2, status);
@@ -257,19 +301,177 @@ static int ending(const uint16_t* name, const char* suffix) {
   }
   return 1;
 }
+static int purge_permitted(const uint16_t* name) {
+  /* Typed user objects are transformed or retained, never deleted by cleanup. */
+  static const char* const suffixes[] = {".hpapp",  ".hpprgm",    ".hpappprgm",
+                                         ".hpnote", ".hpappnote", ".hplist",
+                                         ".hpmat",  ".hpgraph",   "calc.settings"};
+  for (uint32_t i = 0; i < sizeof(suffixes) / sizeof(suffixes[0]); i++)
+    if (ending(name, suffixes[i]))
+      return 0;
+  return 1;
+}
+int ax_uninstall_purge_files(void) {
+  if (AX_UNINSTALL_LEGACY_ONLY || purge_count > AX_UNINSTALL_MAX_PURGE ||
+      purge_found != purge_count)
+    return -123;
+  for (uint32_t i = 0; i < purge_count; i++) {
+    const struct purge_target* target = &purge[i];
+    if (!purge_permitted(target->name) || (target->attributes & 0x1du))
+      return -123;
+    int file = ((int (*)(const uint16_t*, const char*))0x3b0945u)(target->name, "r");
+    if (file < 0)
+      return file;
+    uint32_t crc = 0xffffffffu, at = 0;
+    int status = 0;
+    if (((int (*)(int))0x1089d5u)(file) != (int)target->size)
+      status = -124;
+    while (!status && at < target->size) {
+      uint32_t count = target->size - at;
+      if (count > sizeof(frame.data))
+        count = sizeof(frame.data);
+      int got = ((int (*)(int, void*, unsigned))0x29001u)(file, frame.data, count);
+      if (got <= 0 || (uint32_t)got > count) {
+        status = -124;
+        break;
+      }
+      crc = crc_update(crc, frame.data, (uint32_t)got);
+      at += (uint32_t)got;
+    }
+    if (!status &&
+        (crc != target->crc || ((int (*)(int, void*, unsigned))0x29001u)(file, frame.data, 1) != 0))
+      status = -124;
+    int closed = ((int (*)(int))0x28f59u)(file);
+    if (status || closed)
+      return status ? status : closed;
+    status = ((int (*)(const uint16_t*))0x3b0829u)(target->name);
+    if (status)
+      return status;
+    file = ((int (*)(const uint16_t*, const char*))0x3b0945u)(target->name, "r");
+    if ((uint32_t)file != 0xf030500cu) {
+      if (file >= 0)
+        (void)((int (*)(int))0x28f59u)(file);
+      return -125;
+    }
+  }
+  return 0;
+}
 static int same(const uint8_t* a, const uint8_t* b, uint32_t bytes) {
   for (uint32_t i = 0; i < bytes; ++i)
     if (a[i] != b[i])
       return 0;
   return 1;
 }
+static int read_exact(int file, uint8_t* data, uint32_t bytes) {
+  uint32_t at = 0;
+  while (at < bytes) {
+    int got = ((int (*)(int, void*, unsigned))0x29001u)(file, data + at, bytes - at);
+    if (got <= 0 || (uint32_t)got > bytes - at)
+      return -121;
+    at += (uint32_t)got;
+  }
+  return 0;
+}
+/* Streaming equivalent of the C AXCA envelope validator. Host classification
+ * additionally validates workspace records before releasing the backup code.
+ * Return 1 for an ordinary App, 0 for a prepared472-byte Function placeholder. */
+int ax_uninstall_prepare_app(int file, uint32_t bytes, uint8_t* output) {
+  if (bytes < 4 || read_exact(file, output, 4))
+    return -122;
+  if (u32(output) != 15)
+    return 1;
+  if (bytes < 60 || read_exact(file, output + 4, 56))
+    return -122;
+  if (u32(output + 4) != 1 || u32(output + 24) != bytes - 28 || u32(output + 28) != 0x41435841u ||
+      u32(output + 32) != 1 || u32(output + 36) != bytes - 28 || !u32(output + 40) ||
+      u32(output + 40) > INT32_MAX || !u32(output + 44) || u32(output + 44) > INT32_MAX ||
+      u32(output + 52) > 1 || u32(output + 56) != bytes - 60)
+    return -122;
+  uint32_t at = 60;
+  while (at < bytes) {
+    if (bytes - at < 8 || read_exact(file, frame.data, 8) || frame.data[2] || frame.data[3])
+      return -122;
+    uint32_t length = u32(frame.data + 4);
+    if (length > bytes - at - 8 || length > UINT32_MAX - 3)
+      return -122;
+    uint32_t padded = (length + 3u) & ~3u;
+    if (padded > bytes - at - 8)
+      return -122;
+    uint32_t read = 0;
+    while (read < padded) {
+      uint32_t count = padded - read;
+      if (count > sizeof(frame.data))
+        count = sizeof(frame.data);
+      if (read_exact(file, frame.data, count))
+        return -122;
+      for (uint32_t i = 0; i < count; i++)
+        if (read + i >= length && frame.data[i])
+          return -122;
+      read += count;
+    }
+    at += 8 + padded;
+  }
+  if (((int (*)(int, void*, unsigned))0x29001u)(file, frame.data, 1) != 0)
+    return -122;
+  clear(output, 8);
+  output[4] = 26;
+  clear(output + 24, 448);
+  output[24] = 0x90;
+  output[25] = 1;
+  for (uint32_t i = 0; i < 400; i++)
+    // Read the pinned original Function defaults; no firmware bytes are bundled.
+    // NOLINTNEXTLINE(clang-analyzer-core.FixedAddressDereference)
+    output[28 + i] = ((const uint8_t*)0x45a348u)[i];
+  return 0;
+}
+static int replace_entry(const struct entry* entry, const uint8_t* data, uint32_t bytes) {
+  int file = open_entry(entry, "w");
+  if (file < 0)
+    return file;
+  uint32_t at = 0;
+  int status = 0;
+  while (at < bytes) {
+    int wrote = ((int (*)(int, const void*, unsigned))0x28f77u)(file, data + at, bytes - at);
+    if (wrote <= 0 || (uint32_t)wrote > bytes - at) {
+      status = -113;
+      break;
+    }
+    at += (uint32_t)wrote;
+  }
+  int closed = ((int (*)(int))0x28f59u)(file);
+  if (status || closed)
+    return status ? status : closed;
+  file = open_entry(entry, "r");
+  if (file < 0)
+    return file;
+  at = 0;
+  while (at < bytes) {
+    uint32_t count = bytes - at;
+    if (count > sizeof(frame.data))
+      count = sizeof(frame.data);
+    if (read_exact(file, frame.data, count) || !same(frame.data, data + at, count)) {
+      status = -115;
+      break;
+    }
+    at += count;
+  }
+  if (!status && ((int (*)(int, void*, unsigned))0x29001u)(file, frame.data, 1) != 0)
+    status = -116;
+  closed = ((int (*)(int))0x28f59u)(file);
+  return status ? status : closed;
+}
 static int migrate_files(int apply) {
   struct entry entry;
+  clear(&entry, sizeof(entry));
   int next = 0, status = 0;
   int d = ax_uninstall_findfirst(&entry, "*.*");
   if (d < 0)
     return d;
   do {
+    if (!entry.next) {
+      status = -126;
+      break;
+    }
     clear(frame.name, sizeof(frame.name));
     status = ((int (*)(int, int, uint16_t*))0x3b0729u)(d, (int)entry.next - 1, frame.name);
     if (status < 0)
@@ -292,7 +494,7 @@ static int migrate_files(int apply) {
       kind = AX_MIGRATION_SETTINGS;
     if (!kind || (AX_UNINSTALL_LEGACY_ONLY && kind == AX_MIGRATION_APP))
       continue;
-    if (entry.size > INPUT_LIMIT) {
+    if (kind != AX_MIGRATION_APP && entry.size > INPUT_LIMIT) {
       status = -111;
       break;
     }
@@ -300,6 +502,19 @@ static int migrate_files(int apply) {
     if (file < 0) {
       status = file;
       break;
+    }
+    if (kind == AX_MIGRATION_APP) {
+      status = ax_uninstall_prepare_app(file, entry.size, input);
+      int closed = ((int (*)(int))0x28f59u)(file);
+      if (status == 1)
+        status = 0;
+      else if (!status && !closed && apply)
+        status = replace_entry(&entry, input, 472);
+      if (!status && closed)
+        status = closed;
+      if (status)
+        break;
+      continue;
     }
     uint32_t got = 0;
     while (got < entry.size) {
@@ -315,9 +530,6 @@ static int migrate_files(int apply) {
       status = closed;
     if (status)
       break;
-    if (kind == AX_MIGRATION_APP &&
-        (AX_UNINSTALL_LEGACY_ONLY || entry.size < 4 || u32(input) != 15))
-      continue;
     pool_reset();
     struct ax_migration_memory memory = {0, allocate, release};
     struct ax_migration_result result = {0};
@@ -331,48 +543,7 @@ static int migrate_files(int apply) {
       continue;
     if (!apply)
       continue;
-    file = open_entry(&entry, "w");
-    if (file < 0) {
-      status = file;
-      break;
-    }
-    uint32_t written = 0;
-    while (written < result.bytes) {
-      int n = ((int (*)(int, const void*, unsigned))0x28f77u)(file, result.data + written,
-                                                              result.bytes - written);
-      if (n <= 0 || (uint32_t)n > result.bytes - written) {
-        status = n ? n : -113;
-        break;
-      }
-      written += (uint32_t)n;
-    }
-    closed = ((int (*)(int))0x28f59u)(file);
-    if (!status && closed)
-      status = closed;
-    if (status)
-      break;
-    file = open_entry(&entry, "r");
-    if (file < 0) {
-      status = file;
-      break;
-    }
-    uint32_t verified = 0;
-    while (verified < result.bytes) {
-      uint32_t count = result.bytes - verified;
-      if (count > sizeof(frame.data))
-        count = sizeof(frame.data);
-      int n = ((int (*)(int, void*, unsigned))0x29001u)(file, frame.data, count);
-      if (n != (int)count || !same(frame.data, result.data + verified, count)) {
-        status = -115;
-        break;
-      }
-      verified += count;
-    }
-    if (!status && ((int (*)(int, void*, unsigned))0x29001u)(file, frame.data, 1) != 0)
-      status = -116;
-    closed = ((int (*)(int))0x28f59u)(file);
-    if (!status && closed)
-      status = closed;
+    status = replace_entry(&entry, result.data, result.bytes);
     if (status)
       break;
   } while ((next = ((int (*)(int, void*))0x3b0ba9u)(d, &entry)) == 0);
@@ -415,13 +586,14 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
     return AX_E_CANCELLED;
   }
   int status = export_files();
-  uint32_t expected = (~stream_crc) ^ AX_UNINSTALL_APPROVAL_XOR;
+  uint32_t original_crc = stream_crc;
   char text[40];
   hex(text, "EXPORT ", (uint32_t)status);
   aspex_draw_text(api, surface, 4, 72, text, 7);
   aspex_draw_text(api, surface, 4, 90, "ENTER VERIFIED BACKUP CODE", 7);
   aspex_draw_text(api, surface, 4, 108, "F1 APPLY  F6 CANCEL", 7);
   uint32_t entered = 0, count = 0;
+  int selection_error = 0;
   for (;;) {
     key = api->key_wait(100);
     if (key == AX_KEY_F6 || key == AX_KEY_ON_C) {
@@ -432,8 +604,20 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
     if (value >= 0 && count < 10 && entered <= (0xffffffffu - (uint32_t)value) / 10u) {
       entered = entered * 10u + (uint32_t)value;
       count++;
+    } else if (key == AX_KEY_F3) {
+      if (AX_UNINSTALL_LEGACY_ONLY || !count || purge_count == AX_UNINSTALL_MAX_PURGE ||
+          (purge_count && entered <= purge[purge_count - 1].index))
+        selection_error = 1;
+      else
+        purge[purge_count++].index = entered;
+      entered = 0;
+      count = 0;
     } else if (key == AX_KEY_F1) {
-      if (!status && count && entered == expected)
+      uint32_t selected_crc = original_crc;
+      for (uint32_t i = 0; i < purge_count; i++)
+        selected_crc = crc_update(selected_crc, &purge[i].index, 4);
+      if (!status && !selection_error && count &&
+          entered == ((~selected_crc) ^ AX_UNINSTALL_APPROVAL_XOR))
         break;
       entered = 0;
       count = 0;
@@ -445,12 +629,14 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
    * typed-plan revalidation. Ordinary key input is the only approval channel. */
   quiet = 1;
   status = export_files();
-  if (!status && (((~stream_crc) ^ AX_UNINSTALL_APPROVAL_XOR) != expected))
+  if (!status && stream_crc != original_crc)
     status = -117;
   if (!status)
     status = migrate_files(0); /* All input/allocator failures precede writes. */
   if (!status)
     status = migrate_files(1);
+  if (!status && purge_count)
+    status = ax_uninstall_purge_files();
   quiet = 0;
   int cache = -1, media = -1;
   if (!status)
@@ -470,11 +656,14 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
   }
   for (int y = 0; y < 127; ++y)
     api->line(surface, 0, y, 255, y, 0);
-  aspex_draw_text(api, surface, 4, 8, "REMOVAL DATA PREPARED", 7);
+  aspex_draw_text(api, surface, 4, 8,
+                  AX_UNINSTALL_LEGACY_ONLY ? "UPGRADE DATA PREPARED" : "REMOVAL DATA PREPARED", 7);
   hex(text, "STATUS ", (uint32_t)status);
   aspex_draw_text(api, surface, 4, 32, text, 7);
   aspex_draw_text(api, surface, 4, 56, "HOST MUST STOP WITHOUT SAVE", 7);
-  aspex_draw_text(api, surface, 4, 78, "THEN RESTORE ORIGINAL SYSTEM", 7);
+  aspex_draw_text(
+      api, surface, 4, 78,
+      AX_UNINSTALL_LEGACY_ONLY ? "THEN INSTALL ASPEX 3 SYSTEM" : "THEN RESTORE ORIGINAL SYSTEM", 7);
   /* Returning, OFF, or a normal SAVE can reserialize stale native objects.
    * The verified host workflow stops this session before system restoration. */
   for (;;)

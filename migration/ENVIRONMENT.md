@@ -44,6 +44,17 @@ copies, not a substitute for validating a typed original object's deletion API.
 CRCs detect accidental damage; they are not authentication. Exact byte comparison
 establishes source/target equality while the originals remain available.
 
+`ax_environment_verify_receipt` validates the complete committed manifest and
+every current FAT target without re-enumerating original objects. It checks
+path bounds, exact file lengths, content and path CRCs, record totals, footer,
+and absence of trailing bytes, and returns the aggregate receipt CRC. The native
+adapter compares that CRC with its protected original-file READY journal before
+resuming an interrupted Catalog retirement. This is read-only recovery after an
+earlier exact source verification; it must never replace that first verification
+or authorize retirement using an arbitrary unbound FAT manifest. A missing,
+modified or corrupt destination blocks recovery. A committed DONE journal is
+independent of later intentional user changes to FAT files.
+
 `storage/check.py` includes the production writer with real FatFs and exercises
 3 MiB streaming migration, full-volume failure and retry, empty and UTF-8 files,
 idempotence, complete receipt verification, source changes and target conflicts.

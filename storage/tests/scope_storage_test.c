@@ -25,6 +25,8 @@ static ax_status read_at(void* context, ax_u32 offset, void* bytes, ax_u32 lengt
   (void)context;
   if (offset > size || length > size - offset)
     return AX_E_IO;
+  // Bounds are asserted above; C11 Annex K is unavailable on the host test libc.
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(bytes, data + offset, length);
   return AX_OK;
 }
@@ -32,6 +34,8 @@ static ax_status write_at(void* context, ax_u32 offset, const void* bytes, ax_u3
   (void)context;
   if (offset > size || length > size - offset)
     return AX_E_IO;
+  // Bounds are asserted above; C11 Annex K is unavailable on the host test libc.
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(data + offset, bytes, length);
   return AX_OK;
 }

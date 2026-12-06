@@ -81,6 +81,12 @@ def write_archive(path: Path, plan: MigrationPlan, capture_receipt: dict[str, ob
         with staging.open("r+b") as stream:
             os.fsync(stream.fileno())
         os.link(staging, path)
+        if os.name == "posix":
+            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
     finally:
         staging.unlink(missing_ok=True)
 
@@ -92,6 +98,7 @@ def read_archive(path: Path) -> tuple[MigrationPlan, dict[str, object]]:
             raise ValueError("Unsupported migration archive schema")
         profile = object_value(manifest["profile"], "migration profile")
         expected = {"manifest.json"}
+        cached: dict[str, bytes] = {}
 
         def blob(digest_value: object, length: int | None = None) -> bytes:
             digest = str_value(digest_value, "blob sha256")
@@ -102,9 +109,12 @@ def read_archive(path: Path) -> tuple[MigrationPlan, dict[str, object]]:
             info = archive.getinfo(member)
             if info.file_size > 0x7FFFFFFF or (length is not None and info.file_size != length):
                 raise ValueError("Migration blob extent mismatch")
+            if digest in cached:
+                return cached[digest]
             data = archive.read(member)
             if _digest(data) != digest:
                 raise ValueError("Migration blob checksum mismatch")
+            cached[digest] = data
             return data
 
         original_profile = StockProfile(

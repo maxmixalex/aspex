@@ -4,12 +4,25 @@ Removing AXF applications, disabling Runtime, and restoring the original system
 are separate operations. Complete removal restores the pinned original Rev19148
 system only after every persistent native command and native App dependency has
 been transformed and backed up. The primary FAT containers and user files can
-remain as inert recovery data; deleting files by an `AX`, `U`, `D` or `ASPEX`
+remain as inert recovery data, or be removed through an explicit externally
+backed-up cleanup selection. Deleting files by an `AX`, `U`, `D` or `ASPEX`
 filename prefix is not part of this process.
 
 删除 AXF 应用、停用 Runtime、恢复原厂系统是三个不同的操作。完整卸载应先备份并迁移
 原系统中所有原生应用对象及已绑定命令，再通过原厂更新程序恢复经过校验的 Rev19148
-镜像。FAT 容器和用户私有文件可以作为恢复数据保留；不能仅凭文件名前缀批量删除。
+镜像。FAT 容器和用户私有文件可以作为恢复数据保留，也可在外部备份校验后按明确
+清单逐项删除；不能仅凭文件名前缀批量删除。
+
+The standalone native helper, build/capture commands, selective2.2-to3 upgrade
+mode, exact cleanup protocol and current limits are documented in
+[migration/HELPER.md](../../migration/HELPER.md). Its maintained ARM tests are
+boundary tests, not original-OS or physical acceptance. The RSP/QMP capture
+driver is model-only; full3 maintenance launch and physical backup transport
+remain integration requirements before complete user-facing removal is accepted.
+
+独立 helper、构建与捕获命令、2.2到3选择性升级、清理协议和现有限制详见上述文档。
+ARM 测试不等同于原系统或真机验收；RSP/QMP 工具仅供模型使用，完整3维护启动及
+真机备份传输仍须集成和验收。
 
 The commands below prepare and verify evidence. They do not directly flash a
 physical calculator. The existing original-updater model workflow accepts the

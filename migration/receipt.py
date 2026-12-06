@@ -28,11 +28,20 @@ def digest(path: Path) -> str:
 
 
 def verify_transformed_inventory(
-    plan: MigrationPlan, after: tuple[FileRecord, ...]
+    plan: MigrationPlan, after: tuple[FileRecord, ...], purged: tuple[bytes, ...] = ()
 ) -> list[dict[str, str | int]]:
     if not plan.transformable:
         raise ValueError("The migration contains unclassified persistent roots")
     expected = {item.original.name_utf16: item for item in plan.files}
+    if purged and plan.mode != "uninstall":
+        raise ValueError("Upgrade preparation cannot delete original files")
+    if len(set(purged)) != len(purged):
+        raise ValueError("Duplicate cleanup selection")
+    for name in purged:
+        item = expected.get(name)
+        if item is None or item.classification != "resource-file" or item.changed:
+            raise ValueError("Only explicitly selected archived resource files can be removed")
+        del expected[name]
     actual = {item.name_utf16: item for item in after}
     if len(actual) != len(after) or set(actual) != set(expected):
         raise ValueError("The migrated inventory has missing, additional or duplicate files")
@@ -85,7 +94,7 @@ def create_model_receipt(
         )
     if stopped_nand.stat().st_size != NAND_BYTES:
         raise ValueError("A closed raw NAND with the exact supported model geometry is required")
-    plan, _ = read_archive(archive)
+    plan, capture = read_archive(archive)
     if plan.mode != "uninstall":
         raise ValueError("Legacy upgrade preparation cannot authorize stock firmware restoration")
     profile = load_profile()
@@ -100,8 +109,12 @@ def create_model_receipt(
     if before != tuple(item.original for item in plan.files):
         raise ValueError("The recovery archive does not contain the exact pre-migration inventory")
     after = decode_snapshot(after_capture.read_bytes())
-    changed = verify_transformed_inventory(plan, after)
-    return {
+    selected = capture.get("purge_names_utf16_hex", [])
+    if not isinstance(selected, list) or any(not isinstance(name, str) for name in selected):
+        raise TypeError("Invalid archived cleanup selection")
+    purged = tuple(bytes.fromhex(name) for name in selected)
+    changed = verify_transformed_inventory(plan, after, purged)
+    result: dict[str, object] = {
         "schema": SCHEMA,
         "physical_device_test": False,
         "archive_sha256": digest(archive),
@@ -123,6 +136,22 @@ def create_model_receipt(
         "inactive_native_files_retained": True,
         "retention_policy": "Exact AXRT/AXF banks, journals and private data remain as inert recovery data",
     }
+    if purged:
+        result["inactive_native_files_retained"] = False
+        result["retention_policy"] = (
+            "Only explicit archived cleanup selections were removed; all other files retained"
+        )
+        result["purged_files"] = [
+            {
+                "name_utf16_hex": row.original.name_utf16.hex(),
+                "sha256": row.original.sha256,
+                "bytes": len(row.original.data),
+                "attributes": row.original.attributes,
+            }
+            for row in plan.files
+            if row.original.name_utf16 in purged
+        ]
+    return result
 
 
 def validate_model_receipt(

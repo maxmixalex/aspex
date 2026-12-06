@@ -81,6 +81,7 @@ class Stock:
         self.read_error = False
         self.exchange_error = 0
         self.format_error = 0
+        self.write_excess = False
         self.events: list[tuple[str, object]] = []
         self.live = 0
         self.stopped = False
@@ -145,6 +146,8 @@ class Stock:
                 self.files[path] = max(self.files[path], at + c)
                 self.events.append(("write", c))
                 result = c
+                if self.write_excess:
+                    result += 1
             elif name == "ax_stock_file_close":
                 del self.handles[a]
                 self.events.append(("close", a))
@@ -229,6 +232,13 @@ class BackingContract(unittest.TestCase):
             self.assertNotIn("format", [e[0] for e in stock.events])
             self.assertNotIn("write", [e[0] for e in stock.events])
             self.assertFalse(stock.handles)
+
+    def test_impossible_original_write_count_never_publishes_a_volume(self) -> None:
+        stock = self.fixture()
+        stock.write_excess = True
+        self.assertEqual(stock.invoke("ax_exchange_stock_open", 65536, HEAP), -7)
+        self.assertNotIn("format", [event for event, _ in stock.events])
+        self.assertFalse(stock.handles)
 
 
 def check(output: Path, compiler: str) -> None:

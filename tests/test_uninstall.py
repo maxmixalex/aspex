@@ -9,12 +9,30 @@ from unittest.mock import patch
 from migration.archive import write_archive
 from migration.plan import make_plan
 from migration.snapshot import FileRecord
-from migration.uninstall import removal_plan, removal_receipt, write_json_new
+from migration.uninstall import cleanup_selection, removal_plan, removal_receipt, write_json_new
 from tests.test_migration import command, integer, profile, settings
 from tools.json_data import list_value, object_value
 
 
 class UninstallTests(unittest.TestCase):
+    def test_cleanup_selection_is_exact_and_rejects_typed_user_objects(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "recovery.axm"
+            files = (
+                FileRecord("calc.settings", settings()),
+                FileRecord("AXRT0.bin", b"code"),
+                FileRecord("user.bin", b"keep"),
+            )
+            write_archive(archive, make_plan(files, profile()), {"complete": True})
+            selected = cleanup_selection(archive, ["AXRT0.bin"])
+            self.assertEqual(selected["names_utf16_hex"], [files[1].name_utf16.hex()])
+            self.assertEqual(
+                object_value(list_value(selected["files"])[0])["sha256"], files[1].sha256
+            )
+            for names in ([], ["AXRT0"], ["calc.settings"], ["AXRT0.bin", "AXRT0.bin"]):
+                with self.assertRaises(ValueError):
+                    cleanup_selection(archive, names)
+
     def test_plan_preserves_all_data_and_refuses_unpinned_profile(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             archive = Path(directory) / "recovery.axm"

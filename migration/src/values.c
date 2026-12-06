@@ -179,9 +179,6 @@ int ax_migration_file_select(const struct ax_migration_memory* memory,
     return -1;
   if (kind == AX_MIGRATION_VALUE)
     return ax_migration_value_select(memory, source, bytes, result, command_mask);
-  if (!result)
-    return -1;
-  *result = (struct ax_migration_result){0};
   if (!memory || !memory->allocate || !memory->release || !source ||
       bytes > UINT32_MAX - (bytes / 24) * 8)
     return -1;
@@ -399,9 +396,6 @@ int ax_migration_value_select(const struct ax_migration_memory* memory, const ui
   *result = (struct ax_migration_result){0};
   if (command_mask & ~AX_MIGRATION_ALL_COMMANDS)
     return -1;
-  if (!result)
-    return -1;
-  *result = (struct ax_migration_result){0};
   if (!memory || !memory->allocate || !memory->release || !source || bytes < 4 ||
       bytes > UINT32_MAX - (bytes / 24) * 8)
     return -1;

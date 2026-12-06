@@ -113,6 +113,37 @@ def removal_plan(archive: Path) -> dict[str, object]:
     }
 
 
+def cleanup_selection(archive: Path, names: list[str]) -> dict[str, object]:
+    """Select exact backed-up resource filenames; names never imply ownership."""
+    plan, _ = read_archive(archive)
+    if plan.mode != "uninstall" or not plan.transformable:
+        raise ValueError("A fully classified uninstall archive is required")
+    if not names or len(names) > 64 or len(names) != len(set(names)):
+        raise ValueError("Select between 1 and 64 distinct exact resource filenames")
+    files = {row.original.name: row for row in plan.files}
+    selected = []
+    for name in names:
+        row = files.get(name)
+        if row is None or row.classification != "resource-file" or row.original.attributes & 0x1D:
+            raise ValueError(f"Cannot remove an absent, typed or protected file: {name!r}")
+        selected.append(
+            {
+                "name": name,
+                "name_utf16_hex": row.original.name_utf16.hex(),
+                "bytes": len(row.original.data),
+                "sha256": row.original.sha256,
+                "attributes": row.original.attributes,
+            }
+        )
+    return {
+        "schema": "aspex.uninstall-selection.v1",
+        "source_archive_sha256": digest(archive),
+        "names_utf16_hex": [row["name_utf16_hex"] for row in selected],
+        "files": selected,
+        "selection_policy": "Explicit exact resource names; no inferred prefix ownership",
+    }
+
+
 def write_json_new(path: Path, value: dict[str, object]) -> None:
     """Publish durable JSON without replacing an earlier recovery/evidence file."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -127,6 +158,12 @@ def write_json_new(path: Path, value: dict[str, object]) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         os.link(staging, path)
+        if os.name == "posix":
+            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
     finally:
         staging.unlink(missing_ok=True)
 

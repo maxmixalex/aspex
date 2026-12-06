@@ -120,6 +120,9 @@ class Panel:
         (self.out / "session.json").write_text(json.dumps(self.report, indent=2) + "\n")
 
     def boot(self) -> None:
+        tcg_cache_mib = int(os.environ.get("ASPEX_MODEL_TCG_CACHE_MIB", "64"))
+        if not 8 <= tcg_cache_mib <= 64:
+            raise ValueError("ASPEX_MODEL_TCG_CACHE_MIB must be between 8 and 64")
         gate: dict[str, object] = {}
         sections = inspect(self.args.candidate.read_bytes(), gate)
         with source_stream(self.args.seed) as reader, self.nand.open("xb") as writer:
@@ -131,7 +134,7 @@ class Panel:
             "-M",
             "stmp3770,boot-lcd-rs=1,boot-lcd-data=6",
             "-accel",
-            "tcg,tb-size=64",
+            f"tcg,tb-size={tcg_cache_mib}",
             "-S",
             "-display",
             "none",
@@ -169,7 +172,7 @@ class Panel:
                 cmd = [str(loader), "--library-path", str(libraries), *cmd]
                 self.report["host_loader_sha256"] = digest(loader)
         self.report["qemu_command"] = cmd
-        self.report["host_TCG_cache_MiB"] = 64
+        self.report["host_TCG_cache_MiB"] = tcg_cache_mib
         self.errors = (self.out / "stderr.log").open("wb")
         self.process = subprocess.Popen(
             cmd, env=environment, stdout=subprocess.DEVNULL, stderr=self.errors

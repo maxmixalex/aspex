@@ -9,9 +9,16 @@ import unittest
 from pathlib import Path
 
 from migration.check import ROOT, native_compile_command
+from storage.fetch_fatfs import fetch
 
 
 class NativeMigration(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        # Direct unittest runs need the same checksum-verified source cache as
+        # the ARM/host build. A prepared offline cache performs no download.
+        fetch(ROOT / "external/fatfs")
+
     def test_private_workspace_inventory_and_interrupted_retirement(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aspex-native-migration-") as directory:
             output = Path(directory) / "native-migration"

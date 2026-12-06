@@ -15,10 +15,19 @@ import zlib
 from pathlib import Path
 
 from migration.archive import read_archive, write_archive
+from migration.names import directory_bytes, lfn_name
 from migration.plan import StockProfile, make_plan
 from migration.receipt import verify_transformed_inventory
-from migration.snapshot import FileRecord, decode_snapshot, encode_snapshot
+from migration.snapshot import (
+    HEADER,
+    MAGIC,
+    RECORD,
+    FileRecord,
+    decode_snapshot,
+    validate_inventory,
+)
 from migration.uninstall import write_json_new
+from tools.arm_image import read_arm_image
 from tools.json_data import int_value, list_value, load_object, object_value, str_value
 from tools.model_identity import check_model
 from tools.model_install import LoggedRSP
@@ -26,6 +35,29 @@ from tools.model_protocol import QMP
 
 DIRECTORY = 0x3B0D58
 APPROVAL_XOR = 0x4158554E
+
+
+def write_snapshot(path: Path, files: tuple[FileRecord, ...]) -> tuple[int, str]:
+    """Persist the capture without a second in-memory copy of entire containers."""
+    validate_inventory(files)
+    total = HEADER.size + sum(RECORD.size + len(row.name_utf16) + len(row.data) for row in files)
+    digest = hashlib.sha256()
+    with path.open("xb") as stream:
+
+        def write(data: bytes | memoryview) -> None:
+            stream.write(data)
+            digest.update(data)
+
+        write(HEADER.pack(MAGIC, len(files), total))
+        for row in files:
+            write(RECORD.pack(len(row.name_utf16), len(row.data), row.attributes, 0))
+            write(row.name_utf16)
+            data = memoryview(row.data)
+            for offset in range(0, len(data), 65536):
+                write(data[offset : offset + 65536])
+        stream.flush()
+        os.fsync(stream.fileno())
+    return total, digest.hexdigest()
 
 
 class ReadOnlyRSP(LoggedRSP):
@@ -46,10 +78,20 @@ class ReadOnlyRSP(LoggedRSP):
 
 
 class ModelProcess:
-    def __init__(self, pid: int, binary: Path) -> None:
+    def __init__(self, pid: int, binary: Path, gdb_port: int, qmp_port: int) -> None:
         self.pid = pid
         if pid <= 1 or Path(f"/proc/{pid}/exe").resolve() != binary.resolve():
             raise ValueError("The selected PID is not the explicitly verified model binary")
+        arguments = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        for option, port in ((b"-gdb", gdb_port), (b"-qmp", qmp_port)):
+            if not 0 < port < 65536 or option not in arguments:
+                raise ValueError("The selected model PID does not own the requested transport")
+            endpoint = arguments[arguments.index(option) + 1].split(b",", 1)[0]
+            if (
+                not endpoint.startswith(b"tcp:")
+                or endpoint.rsplit(b":", 1)[-1] != str(port).encode()
+            ):
+                raise ValueError("Requested transport port differs from the selected model PID")
 
     def poll(self) -> int | None:
         try:
@@ -73,7 +115,7 @@ def bindings(path: Path | None) -> list[dict[str, object]]:
     prefixes: set[str] = set()
     for row in result:
         original = originals[str_value(row["exact_name_utf16_hex"])]
-        sector = Path(str_value(row["directory_sector"])).read_bytes()
+        sector = directory_bytes(row)
         offset = int_value(row["entry_offset"])
         entry = sector[offset : offset + 32]
         short = entry[:8].rstrip(b" ") + b"." + entry[8:11].rstrip(b" ")
@@ -81,12 +123,14 @@ def bindings(path: Path | None) -> list[dict[str, object]]:
         prefix = str_value(row["reported_name_utf16_hex"])
         if (
             len(entry) != 32
-            or hashlib.sha256(sector).hexdigest() != row["sector_sha256"]
+            or lfn_name(sector, offset) != original.name_utf16
             or entry.hex() != row["short_entry_hex"]
             or alias.hex() != row["alias_utf16_hex"]
             or original.sha256 != row["sha256"]
             or len(original.data) != row["bytes"]
             or original.attributes != row["attributes"]
+            or entry[11] != original.attributes
+            or struct.unpack_from("<I", entry, 28)[0] != len(original.data)
             or prefix in prefixes
         ):
             raise ValueError("Original directory/name/content binding is incomplete or ambiguous")
@@ -108,23 +152,53 @@ class Capture:
         self.callback = 0
         self.sequence = 0
         self.flush: dict[str, object] | None = None
+        self.pending_releases: list[str] = []
+
+    def hold(self, breakpoint: int) -> bool:
+        start = int.from_bytes(self.rsp.read(0x8001C0C0, 4), "little")
+        deadline = time.monotonic() + 30
+        while (
+            int.from_bytes(self.rsp.read(0x8001C0C0, 4), "little") - start
+        ) & 0xFFFFFFFF < 200000:
+            if breakpoint and self.rsp.reg(15) == breakpoint:
+                return True
+            if time.monotonic() > deadline:
+                raise TimeoutError("Ordinary model key hold did not advance virtual time")
+            self.rsp.run(0.025)
+        return False
+
+    def release_keys(self) -> None:
+        if not self.pending_releases:
+            return
+        self.rsp.send("c")
+        for name in self.pending_releases:
+            self.qmp.command(
+                "input-send-event",
+                events=[
+                    {"type": "key", "data": {"down": False, "key": {"type": "qcode", "data": name}}}
+                ],
+            )
+        self.pending_releases.clear()
+        self.rsp.wait_running(0.001)
 
     def key(self, name: str, breakpoint: int = 0) -> bool:
         """Release every physical key even if a filesystem breakpoint interrupts it."""
-        stopped = False
         for down in (True, False):
-            if down or not stopped:
-                self.rsp.send("c")
+            self.rsp.send("c")
             self.qmp.command(
                 "input-send-event",
                 events=[
                     {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": name}}}
                 ],
             )
-            if down or not stopped:
-                self.rsp.wait_running(0.25)
-                stopped = bool(breakpoint and self.rsp.reg(15) == breakpoint)
-        return stopped
+            if down:
+                self.pending_releases.append(name)
+            else:
+                self.pending_releases.remove(name)
+            self.rsp.wait_running(0.001)
+            if self.hold(breakpoint):
+                return True
+        return False
 
     def advance(self) -> None:
         self.rsp.command(f"z1,{self.callback:x},2")
@@ -140,6 +214,7 @@ class Capture:
         aliases: dict[int, bytes] = {}
         used: set[str] = set()
         digest = 0
+        template_seen = False
         deadline = time.monotonic() + 3600
         while True:
             if time.monotonic() > deadline:
@@ -162,10 +237,20 @@ class Capture:
                 digest = zlib.crc32(name, digest)
                 digest = zlib.crc32(data, digest)
             if kind == 6:
-                if data != self.profile.function_template or attr != int(self.mode == "legacy"):
+                if (
+                    template_seen
+                    or files
+                    or partial
+                    or name_bytes
+                    or offset
+                    or index
+                    or data != self.profile.function_template
+                    or attr != int(self.mode == "legacy")
+                ):
                     raise ValueError(
                         "Helper mode or original Function template differs from the verified profile"
                     )
+                template_seen = True
             elif kind == 4:
                 if count > 30 or count % 2:
                     raise ValueError("Invalid original short-alias observation")
@@ -175,13 +260,25 @@ class Capture:
                     raise ValueError("Original cache or media flush failed")
                 self.flush = {"cache_flush_status": index, "media_flush_status": total}
             elif kind == 2:
-                if index != len(files) or partial or active is not None:
+                if not template_seen or index != len(files) or partial or active is not None:
                     raise ValueError("Incomplete original filesystem directory export")
-                if used != {str_value(row["exact_name_utf16_hex"]) for row in self.names}:
+                required = {
+                    str_value(row["exact_name_utf16_hex"])
+                    for row in self.names
+                    if expected is None or str_value(row["exact_name_utf16_hex"]) in expected
+                }
+                if used != required:
                     raise ValueError("Not every raw-name binding was observed exactly once")
                 return tuple(files), digest
             elif kind == 1:
-                if index != len(files) or offset != len(partial) or count > total - offset:
+                if (
+                    not template_seen
+                    or not name_bytes
+                    or (not count and total)
+                    or index != len(files)
+                    or offset != len(partial)
+                    or count > total - offset
+                ):
                     raise ValueError("Original file chunk order/extent differs")
                 if active is None:
                     active = name, total, attr
@@ -239,18 +336,27 @@ def run_model_helper(
     stock_image: Path,
     output: Path,
     name_bindings: Path | None = None,
+    purge_selection: Path | None = None,
+    capture_only: bool = False,
 ) -> dict[str, object]:
     identity = check_model(binary, binary_receipt)
-    process = ModelProcess(model_pid, binary)
+    process = ModelProcess(model_pid, binary, gdb_port, qmp_port)
     build = load_object(helper_build)
     if build.get("schema") != "aspex.native-migration-helper.v1":
         raise ValueError("Expected a built standalone native migration helper")
     if hashlib.sha256(helper_elf.read_bytes()).hexdigest() != build["elf_sha256"]:
         raise ValueError("Helper ELF differs from its build receipt")
     mode = str_value(build["mode"])
+    if mode not in ("legacy", "uninstall"):
+        raise ValueError("Unknown native migration helper mode")
     profile = StockProfile.from_image(stock_image.read_bytes())
     offsets = object_value(build["offsets"])
     output.mkdir(parents=True, exist_ok=False)
+    parent = os.open(output.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(parent)
+    finally:
+        os.close(parent)
     report: dict[str, object] = {
         "schema": "aspex.native-migration-model.v1",
         "mode": mode,
@@ -278,27 +384,74 @@ def run_model_helper(
         capture.callback = base + int_value(offsets["ax_uninstall_chunk"])
         if base <= 0 or base & 3:
             raise ValueError("Invalid observed helper image base")
+        arm = read_arm_image(helper_elf)
+        expected_image = bytearray(arm["payload"])
+        for relocation in arm["relocations"]:
+            value = struct.unpack_from("<I", expected_image, relocation)[0]
+            struct.pack_into("<I", expected_image, relocation, (value + base) & 0xFFFFFFFF)
+        if rsp.read(base, len(expected_image)) != expected_image:
+            raise ValueError("Live helper image differs from its verified ELF after relocation")
         rsp.command(f"z1,{DIRECTORY:x},2")
         rsp.command(f"Z1,{capture.callback:x},2")
         before, checksum = capture.files()
-        snapshot = encode_snapshot(before)
-        with (output / "before.bin").open("xb") as stream:
-            stream.write(snapshot)
-            stream.flush()
-            os.fsync(stream.fileno())
+        snapshot_bytes, snapshot_sha = write_snapshot(output / "before.bin", before)
         plan = make_plan(before, profile, mode)
+        selected: set[bytes] = set()
+        if purge_selection:
+            selection = load_object(purge_selection)
+            if mode != "uninstall" or selection.get("schema") != "aspex.uninstall-selection.v1":
+                raise ValueError("An explicit full-uninstall cleanup selection is required")
+            names = [
+                bytes.fromhex(str_value(name)) for name in list_value(selection["names_utf16_hex"])
+            ]
+            if len(names) > 64 or len(set(names)) != len(names):
+                raise ValueError("Cleanup accepts at most64 distinct exact filenames")
+            selected = set(names)
+            eligible = {
+                row.original.name_utf16
+                for row in plan.files
+                if row.classification == "resource-file" and not row.original.attributes & 0x1D
+            }
+            if not selected <= eligible:
+                raise ValueError(
+                    "Cleanup selection contains an absent, typed, protected or unclassified file"
+                )
+            if "files" in selection:
+                selected_records = {
+                    str_value(row["name_utf16_hex"]): row
+                    for value in list_value(selection["files"])
+                    for row in (object_value(value),)
+                }
+                if set(selected_records) != {name.hex() for name in selected}:
+                    raise ValueError("Cleanup review records do not match its exact selected names")
+                for original in before:
+                    reviewed = selected_records.get(original.name_utf16.hex())
+                    if reviewed is not None and (
+                        reviewed["sha256"] != original.sha256
+                        or reviewed["bytes"] != len(original.data)
+                        or reviewed["attributes"] != original.attributes
+                    ):
+                        raise ValueError("Selected original file changed since cleanup review")
+        indices = [index for index, row in enumerate(before) if row.name_utf16 in selected]
         receipt = {
             "files": len(before),
-            "bytes": len(snapshot),
+            "bytes": snapshot_bytes,
             "status": 0,
-            "sha256": hashlib.sha256(snapshot).hexdigest(),
+            "sha256": snapshot_sha,
             "stream_crc": checksum,
             "scope": "complete original directory with exact reads and clean termination",
         }
+        if selected:
+            receipt["purge_names_utf16_hex"] = [before[index].name_utf16.hex() for index in indices]
         write_archive(output / "recovery.axm", plan, receipt)
         recovered, _ = read_archive(output / "recovery.axm")
-        if not recovered.transformable or tuple(row.original for row in recovered.files) != before:
+        if tuple(row.original for row in recovered.files) != before:
             raise ValueError(f"Backup/classification did not validate: {recovered.blockers}")
+        if not recovered.transformable and not capture_only:
+            raise ValueError(f"Typed classification blocks migration: {recovered.blockers}")
+        report["classification"] = recovered.summary()
+        before = tuple(row.original for row in recovered.files)
+        del plan
         # The preflight remains native and runs before writes; this host check
         # explains its fixed source-buffer boundary before approval is entered.
         for row in recovered.files:
@@ -306,20 +459,37 @@ def run_model_helper(
                 "stock-program",
                 "stock-settings",
                 "stock-value",
-                "native-app-to-function",
             )
-            if typed and len(row.original.data) > 12288:
+            if not capture_only and typed and len(row.original.data) > 12288:
                 raise ValueError(
                     f"Native typed preflight input exceeds 12288 bytes: {row.original.name}"
                 )
         report["archive_verified_before_approval"] = hashlib.sha256(
             (output / "recovery.axm").read_bytes()
         ).hexdigest()
+        if capture_only:
+            qmp.command("quit")
+            deadline = time.monotonic() + 30
+            while process.poll() is None:
+                if time.monotonic() > deadline:
+                    raise TimeoutError("The captured model did not stop")
+                time.sleep(0.05)
+            report["capture_only"] = True
+            report["success"] = True
+            report["model_stopped_without_save"] = True
+            write_json_new(output / "before-receipt.json", receipt)
+            return report
         report["approval_wire_sequence"] = rsp.seq
         write_json_new(output / "before-receipt.json", receipt)
         capture.advance()
         rsp.command(f"z1,{capture.callback:x},2")
+        capture.release_keys()
         rsp.run(1)
+        for index in indices:
+            for digit in str(index):
+                capture.key(digit)
+            capture.key("f3")
+            checksum = zlib.crc32(struct.pack("<I", index), checksum)
         for digit in str(checksum ^ APPROVAL_XOR):
             capture.key(digit)
         rsp.command(f"Z1,{capture.callback:x},2")
@@ -330,13 +500,14 @@ def run_model_helper(
                 row.original.name, row.replacement, row.original.attributes
             )
             for row in recovered.files
+            if row.original.name_utf16 not in selected
         }
         after, _ = capture.files(expected)
-        with (output / "after.bin").open("xb") as stream:
-            stream.write(encode_snapshot(after))
-            stream.flush()
-            os.fsync(stream.fileno())
-        report["verified_transformations"] = verify_transformed_inventory(recovered, after)
+        write_snapshot(output / "after.bin", after)
+        report["verified_transformations"] = verify_transformed_inventory(
+            recovered, after, tuple(selected)
+        )
+        report["purged_names_utf16_hex"] = [before[index].name_utf16.hex() for index in indices]
         if capture.flush is None:
             raise ValueError("No original cache/media flush observation")
         qmp.command("quit")
@@ -355,11 +526,15 @@ def run_model_helper(
         report["success"] = True
         report["model_stopped_without_save"] = True
         return report
+    except Exception as error:
+        report["error"] = str(error)
+        raise
     finally:
         if approved and process.poll() is None:
             # A partial typed rewrite must never fall through to ordinary SAVE.
             qmp.command("quit")
             report["stopped_after_approval_failure"] = True
+        rsp.s.close()
         rsp.close()
         qmp.file.close()
         qmp.socket.close()

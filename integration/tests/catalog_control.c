@@ -27,7 +27,7 @@ ax_status ax_stock_environment_prepare(struct ax_service_scope* scope) {
   return AX_OK;
 }
 void ax_services_begin(struct ax_service_scope* scope, ax_u32 id, struct ax_api* api) {
-  memset(scope, 0, sizeof(*scope));
+  *scope = (struct ax_service_scope){0};
   scope->app_id = id;
   *api = ax_services;
   api->context = scope;
@@ -90,7 +90,7 @@ int32_t axl_unload(const struct axl_io* io, struct axl_image* image) {
     ++fixture.unloaded;
     free(image->allocation);
   }
-  memset(image, 0, sizeof(*image));
+  *image = (struct axl_image){0};
   return AXL_OK;
 }
 ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops) {

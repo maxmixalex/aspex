@@ -659,7 +659,11 @@ int32_t ax_boot_restore_builtin(uint32_t* version) {
   if (!version)
     return AX_BOOT_E_ARGUMENT;
   *version = 0;
-  uint32_t bytes = (uint32_t)(ax_boot_recovery_end - ax_boot_recovery_start);
+  /* These are independent linker symbols, not two C array pointers. */
+  uintptr_t start = (uintptr_t)ax_boot_recovery_start, end = (uintptr_t)ax_boot_recovery_end;
+  if (end < start || end - start > 0x7fffffffu)
+    return AX_BOOT_E_FORMAT;
+  uint32_t bytes = (uint32_t)(end - start);
   if (bytes < AXRT_HEADER_BYTES)
     return AX_BOOT_E_ABSENT;
   struct journals journals;

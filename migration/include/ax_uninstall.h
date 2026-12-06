@@ -4,6 +4,7 @@
 #define AX_UNINSTALL_INPUT_LIMIT 12288u
 #define AX_UNINSTALL_POOL_BYTES 8192u
 #define AX_UNINSTALL_APPROVAL_XOR 0x4158554eu
+#define AX_UNINSTALL_MAX_PURGE 64u
 /* Read-only observer protocol. No host memory/register writes are required.
  * 1 file chunk, 2 directory end, 3 flush result, 4 observed short alias,
  * 6 original Function template. Frames 1/4 feed the CRC approval challenge. */

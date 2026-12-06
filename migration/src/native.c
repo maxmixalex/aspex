@@ -69,6 +69,8 @@ static ax_u32 crc(const void* input, ax_u32 bytes) {
 static void* allocate(struct migration* m, ax_u32 bytes) {
   void* p = m->scope->backend->allocate(bytes);
   if (p)
+    // Extents are checked above; newlib/POSIX do not provide optional Annex K APIs.
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     memset(p, 0, bytes);
   return p;
 }
@@ -107,6 +109,8 @@ static struct stream* new_stream(struct migration* m, const ax_u16* name) {
   struct stream* stream = allocate(m, (ax_u32)sizeof(*stream) + (units + 1u) * 2u);
   if (stream) {
     if (units)
+      // Extents are checked above; newlib/POSIX do not provide optional Annex K APIs.
+      // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
       memcpy(stream->name, name, (units + 1u) * 2u);
     stream->next = m->streams;
     m->streams = stream;
@@ -123,17 +127,23 @@ static ax_status stream_read(struct migration* m, struct stream* stream, ax_u32 
       ax_u32 head = sizeof(stream->header) - offset;
       if (head > count)
         head = count;
+      // Extents are checked above; newlib/POSIX do not provide optional Annex K APIs.
+      // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
       memcpy(bytes, stream->header + offset, head);
       offset += head;
       count -= head;
       bytes += head;
     }
     if (count)
+      // Extents are checked above; newlib/POSIX do not provide optional Annex K APIs.
+      // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
       memcpy(bytes, stream->memory + offset - sizeof(stream->header), count);
     return AX_OK;
   }
   if (stream->kind == SOURCE_MEMORY) {
     if (count)
+      // Extents are checked above; newlib/POSIX do not provide optional Annex K APIs.
+      // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
       memcpy(bytes, stream->memory + offset, count);
     return AX_OK;
   }
@@ -227,6 +237,8 @@ static ax_status add_item(struct migration* m, struct stream* stream, ax_u32 off
                         .bytes = bytes,
                         .archive = archive,
                         .priority = priority};
+  // Extents are checked above; newlib/POSIX do not provide optional Annex K APIs.
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(item->path, path, length + 1u);
   item->id = crc(path, length);
   for (struct item* previous = m->items; previous; previous = previous->next)
@@ -339,6 +351,8 @@ static ax_status private_inventory(struct migration* m) {
   ax_status status = AX_OK;
   ax_i32 next;
   do {
+    // Extents are checked above; newlib/POSIX do not provide optional Annex K APIs.
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     memset(m->name, 0, sizeof(m->name));
     if (ax_stock_file_long_name(directory, (ax_i32)entry.next_index - 1, m->name) < 0) {
       status = AX_E_IO;
@@ -438,6 +452,8 @@ static ax_status catalog_list(struct migration* m) {
     if (!legacy)
       return AX_E_RESOURCE;
     legacy->app = app;
+    // Extents are checked above; newlib/POSIX do not provide optional Annex K APIs.
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     memcpy(legacy->name, app->name, sizeof(legacy->name));
     struct legacy_app** place = &m->apps;
     while (*place && compare_name((*place)->name, legacy->name) < 0)
@@ -471,7 +487,11 @@ static ax_status typed_stream(struct migration* m, struct legacy_app* app, ax_u3
     if (!suffix[i])
       break;
   }
-  return named_stream(m, m->name, out);
+  status = named_stream(m, m->name, out);
+  /* A successful typed lookup established that this companion exists. A
+   * mismatched filename or disappearing object must not become an optional
+   * absent file and permit retirement without an archived copy. */
+  return status == AX_E_NOT_FOUND ? AX_E_DIRTY : status;
 }
 static ax_status app_path(struct migration* m, const struct legacy_app* app, const char* leaf) {
   ax_status status = unicode_name(app->name, 32, m->text, sizeof(m->text));
@@ -610,9 +630,9 @@ static ax_status catalog_inventory(struct migration* m) {
     if (!status)
       status = workspace_items(m, app, current, id, priority);
     if (!status)
-      status = archive_companion(m, app, 7, ".hpnote", "stored.hpnote");
+      status = archive_companion(m, app, 7, ".hpappnote", "stored.hpappnote");
     if (!status)
-      status = archive_companion(m, app, 8, ".hpprgm", "stored.hpprgm");
+      status = archive_companion(m, app, 8, ".hpappprgm", "stored.hpappprgm");
     struct original_note {
       ax_u32 bytes;
       const ax_u8* data;
@@ -825,6 +845,8 @@ ax_status ax_native_environment_prepare(struct ax_service_scope* scope, const st
   struct migration* m = scope->backend->allocate(sizeof(*m));
   if (!m)
     return AX_E_RESOURCE;
+  // Extents are checked above; newlib/POSIX do not provide optional Annex K APIs.
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memset(m, 0, sizeof(*m));
   m->scope = scope;
   m->io = io;

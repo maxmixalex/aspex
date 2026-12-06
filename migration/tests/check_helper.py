@@ -1,0 +1,287 @@
+"""Production standalone ARM helper boundaries; not original-OS acceptance."""
+
+from __future__ import annotations
+
+import argparse
+import struct
+import subprocess
+import unittest
+import zlib
+from pathlib import Path
+from typing import ClassVar
+
+from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_ARM
+from unicorn.arm_const import (
+    UC_ARM_REG_CPSR,
+    UC_ARM_REG_LR,
+    UC_ARM_REG_PC,
+    UC_ARM_REG_R0,
+    UC_ARM_REG_SP,
+)
+
+from aspex_manager.protocol import AppSections
+from catalog.tests.check_alias_sync import REGS, create_arm_machine
+from migration.build_helper import ROOT, compile_command
+from migration.typed import migrate_app
+from tests.test_app_transfer import native_message, workspace_tlv
+from tests.test_migration import profile
+from tools.arm_image import read_arm_image
+from tools.json_data import int_value
+
+CODE, OUTPUT, STACK, RETURN = 0x1000000, 0x2000000, 0x300FFF0, 0x4000000
+
+
+def words(*values: int) -> bytes:
+    return struct.pack("<" + "I" * len(values), *(value & 0xFFFFFFFF for value in values))
+
+
+class OriginalFiles:
+    def __init__(self, payload: bytes, symbols: dict[str, int]) -> None:
+        self.symbols = symbols
+        self.uc = create_arm_machine(UC_ARCH_ARM, UC_MODE_ARM)
+        for address, size in (
+            (0, 0x600000),
+            (CODE, 0x100000),
+            (OUTPUT, 0x10000),
+            (0x3000000, 0x10000),
+            (RETURN, 0x1000),
+        ):
+            self.uc.mem_map(address, size)
+        self.uc.mem_write(CODE, payload)
+        self.files: dict[str, bytes] = {}
+        self.handles: dict[int, tuple[str, int]] = {}
+        self.events: list[tuple[str, object]] = []
+        self.frames: list[bytes] = []
+        self.directory_index = 0
+        self.read_limit = 4096
+        self.read_fail_at: int | None = None
+        self.unlink_status = 0
+        self.reopen_error = 0xF030500C
+        self.stopped = False
+        self.uc.hook_add(UC_HOOK_CODE, self.hook)
+        table = []
+        for byte in range(256):
+            crc = byte
+            for _ in range(8):
+                crc = (crc >> 1) ^ (0xEDB88320 if crc & 1 else 0)
+            table.append(crc)
+        self.uc.mem_write(symbols["crc_table"], words(*table))
+
+    def directory_entry(self, address: int) -> None:
+        name = list(self.files)[self.directory_index]
+        alias = name.encode("ascii")[:14] + b"\0"
+        data = words(0x20, len(self.files[name]), 0, self.directory_index + 1)
+        self.uc.mem_write(address, data + alias.ljust(16, b"\0") + bytes(8))
+
+    def name(self, at: int) -> str:
+        data = bytearray()
+        while unit := bytes(self.uc.mem_read(at, 2)):
+            if unit == b"\0\0":
+                break
+            data.extend(unit)
+            at += 2
+        return data.decode("utf-16le", "surrogatepass")
+
+    def hook(self, uc: object, address: int, size: int, user: object) -> None:
+        del uc, size, user
+        if address == RETURN:
+            self.stopped = True
+            self.uc.emu_stop()
+            return
+        if address == self.symbols["ax_uninstall_chunk"]:
+            at = self.uc.reg_read(UC_ARM_REG_R0)
+            count = struct.unpack("<I", self.uc.mem_read(at + 20, 4))[0]
+            self.frames.append(bytes(self.uc.mem_read(at, 560 + count)))
+        if CODE <= address < CODE + 0x100000:
+            return
+        a, b, c, _ = [self.uc.reg_read(register) for register in REGS]
+        result = 0
+        if address == 0x3B0D58:
+            self.directory_index = 0
+            self.directory_entry(a)
+            result = 90
+        elif address == 0x3B0BA8:
+            self.directory_index += 1
+            if self.directory_index == len(self.files):
+                result = 0xF030501F
+            else:
+                self.directory_entry(b)
+        elif address == 0x3B0728:
+            self.uc.mem_write(c, list(self.files)[b].encode("utf-16le") + b"\0\0")
+        elif address == 0x29000:
+            name, at = self.handles[a]
+            if self.read_fail_at is not None and at >= self.read_fail_at:
+                result = -7
+            else:
+                data = self.files[name][at : at + min(c, self.read_limit)]
+                if data:
+                    self.uc.mem_write(b, data)
+                result = len(data)
+                self.handles[a] = name, at + result
+            self.events.append(("read", c))
+        elif address == 0x1089D4:
+            result = len(self.files[self.handles[a][0]])
+        elif address == 0x3B0944:
+            name = self.name(a)
+            self.events.append(("open", name))
+            if name not in self.files:
+                result = self.reopen_error
+            else:
+                result = 1
+                self.handles[result] = name, 0
+        elif address == 0x28F58:
+            if a != 90:
+                del self.handles[a]
+            self.events.append(("close", a))
+        elif address == 0x3B0828:
+            name = self.name(a)
+            self.events.append(("unlink", name))
+            result = self.unlink_status
+            if not result:
+                del self.files[name]
+        else:
+            raise AssertionError(f"Unexpected original boundary {address:#x}")
+        self.uc.reg_write(UC_ARM_REG_R0, result & 0xFFFFFFFF)
+        self.uc.reg_write(UC_ARM_REG_PC, self.uc.reg_read(UC_ARM_REG_LR))
+
+    def invoke(self, name: str, *arguments: int) -> int:
+        self.uc.reg_write(UC_ARM_REG_CPSR, 0x13)
+        for register, value in zip(REGS, (*arguments, 0, 0, 0, 0), strict=False):
+            self.uc.reg_write(register, value)
+        self.uc.reg_write(UC_ARM_REG_SP, STACK)
+        self.uc.reg_write(UC_ARM_REG_LR, RETURN)
+        self.stopped = False
+        self.uc.emu_start(self.symbols[name], 0, count=30000000)
+        assert self.stopped
+        value = self.uc.reg_read(UC_ARM_REG_R0)
+        return value - 0x100000000 if value & 0x80000000 else value
+
+    def select(self, name: str, data: bytes, attributes: int = 0x20) -> None:
+        self.files[name] = data
+        record = words(0, len(data), attributes, zlib.crc32(data) ^ 0xFFFFFFFF)
+        record += (name.encode("utf-16le") + b"\0\0").ljust(520, b"\0")
+        self.uc.mem_write(self.symbols["purge"], record)
+        for key in ("purge_count", "purge_found"):
+            self.uc.mem_write(self.symbols[key], words(1))
+
+
+class HelperContract(unittest.TestCase):
+    payload: ClassVar[bytes]
+    symbols: ClassVar[dict[str, int]]
+
+    def fixture(self) -> OriginalFiles:
+        return OriginalFiles(self.payload, self.symbols)
+
+    def test_large_workspace_streams_to_exact_stock_placeholder(self) -> None:
+        data = AppSections.parse(native_message(workspace_tlv(b"large", b"user" * 65536))).body
+        machine = self.fixture()
+        machine.files["source"] = data
+        machine.handles[1] = "source", 0
+        machine.read_limit = 127
+        self.assertEqual(machine.invoke("ax_uninstall_prepare_app", 1, len(data), OUTPUT), 0)
+        self.assertEqual(
+            bytes(machine.uc.mem_read(OUTPUT, 472)),
+            migrate_app("Tally", data, profile().function_template).data,
+        )
+
+    def test_production_export_crc_matches_host_frame_challenge(self) -> None:
+        machine = self.fixture()
+        machine.files = {"EMPTY.BIN": b"", "USER.BIN": b"user bytes" * 900}
+        machine.read_limit = 23
+        self.assertEqual(machine.invoke("export_files"), 0)
+        checksum = 0
+        for frame in machine.frames:
+            kind = struct.unpack_from("<I", frame, 4)[0]
+            if kind in (1, 4):
+                name_bytes = struct.unpack_from("<I", frame, 28)[0]
+                checksum = zlib.crc32(
+                    frame[4:32] + frame[40 : 40 + name_bytes] + frame[560:], checksum
+                )
+        native = struct.unpack("<I", machine.uc.mem_read(machine.symbols["stream_crc"], 4))[0]
+        self.assertEqual(native ^ 0xFFFFFFFF, checksum)
+        self.assertEqual(struct.unpack_from("<I", machine.frames[-1], 8)[0], 2)
+        self.assertFalse(machine.handles)
+        self.assertLessEqual(
+            max(int_value(count) for event, count in machine.events if event == "read"), 4096
+        )
+
+    def test_streamed_truncation_padding_and_io_failure_refuse_replacement(self) -> None:
+        valid = AppSections.parse(native_message(workspace_tlv(b"x", b"ab"))).body
+        bad_padding = valid[:-1] + b"\1"
+        for source, declared, fail in (
+            (valid[:-1], len(valid), None),
+            (valid + b"extra", len(valid), None),
+            (valid, len(valid), 60),
+            (bad_padding, len(valid), None),
+        ):
+            machine = self.fixture()
+            machine.files["source"] = source
+            machine.handles[1] = "source", 0
+            machine.read_fail_at = fail
+            self.assertLess(machine.invoke("ax_uninstall_prepare_app", 1, declared, OUTPUT), 0)
+            self.assertFalse(any(event == "unlink" for event, _ in machine.events))
+
+    def test_purge_verifies_exact_bytes_and_exact_missing_status(self) -> None:
+        for changed in (False, True):
+            machine = self.fixture()
+            machine.select("AXRT0.bin", b"archived original bytes")
+            if changed:
+                machine.files["AXRT0.bin"] = b"different original now"
+            result = machine.invoke("ax_uninstall_purge_files")
+            self.assertEqual(result == 0, not changed)
+            self.assertEqual(any(event == "unlink" for event, _ in machine.events), not changed)
+            self.assertFalse(machine.handles)
+        machine = self.fixture()
+        machine.select("AXRT0.bin", b"archive")
+        machine.reopen_error = 0xF030500D
+        self.assertLess(machine.invoke("ax_uninstall_purge_files"), 0)
+
+    def test_typed_or_protected_files_and_unlink_failure_are_not_success(self) -> None:
+        for name, attributes in (
+            ("user.hpapp", 0x20),
+            ("calc.settings", 0x20),
+            ("AXRT0.bin", 0x21),
+        ):
+            machine = self.fixture()
+            machine.select(name, b"preserve", attributes)
+            self.assertLess(machine.invoke("ax_uninstall_purge_files"), 0)
+            self.assertFalse(machine.events)
+            self.assertIn(name, machine.files)
+        machine = self.fixture()
+        machine.select("AXRT0.bin", b"archive")
+        machine.unlink_status = -7
+        self.assertLess(machine.invoke("ax_uninstall_purge_files"), 0)
+        self.assertIn("AXRT0.bin", machine.files)
+
+
+def check(output: Path, compiler: str) -> None:
+    output.mkdir(parents=True, exist_ok=True)
+    elf = output / "helper.elf"
+    subprocess.run(compile_command(elf, "uninstall", compiler), cwd=ROOT, check=True)
+    arm = read_arm_image(elf)
+    payload = bytearray(arm["payload"])
+    for relocation in arm["relocations"]:
+        value = struct.unpack_from("<I", payload, relocation)[0]
+        struct.pack_into("<I", payload, relocation, value + CODE)
+    listing = subprocess.check_output(
+        [compiler.removesuffix("gcc") + "nm", "-n", str(elf)], text=True
+    )
+    HelperContract.symbols = {
+        fields[2]: int(fields[0], 16) + CODE
+        for line in listing.splitlines()
+        if len(fields := line.split()) == 3
+    }
+    HelperContract.payload = bytes(payload)
+    result = unittest.TextTestRunner(verbosity=2).run(
+        unittest.defaultTestLoader.loadTestsFromTestCase(HelperContract)
+    )
+    if not result.wasSuccessful():
+        raise RuntimeError("Standalone migration helper ARM boundaries failed")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--cc", required=True)
+    options = parser.parse_args()
+    check(options.out, options.cc)
