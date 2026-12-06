@@ -79,6 +79,16 @@ bytes must match the reviewed profiles in
 [`tools/licenses/desktop/manifest.json`](../../tools/licenses/desktop/manifest.json).
 The selected original notices accompany that manifest inside the archive.
 
+The Windows package targets Windows 10/11 x64. Its generated spec removes
+`api-ms-win-core-*.dll`, `api-ms-win-crt-*.dll` and `ucrtbase.dll` between
+Analysis and COLLECT because these are supplied by the operating system.
+[Microsoft's deployment guidance](https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment)
+confirms that Windows 10/11 always uses its system Universal CRT. The build
+subprocess searches only its Python installation, virtual environment and Windows
+directories, excluding unrelated SDK/JDK entries from the host PATH. The Visual
+C++ runtime DLLs remain packaged from their reviewed Python or SDK Redist
+source; the original-source and checksum guard is unchanged.
+
 The Manager only needs PPM input and PNG output for the calculator display.
 Its freeze excludes unused terminal modules and Pillow's AVIF, WebP, color
 management and Tk adapters. The actual frozen image conversion is tested before

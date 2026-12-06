@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import importlib.metadata
 import json
+import os
 import platform
 import queue
 import re
@@ -25,7 +26,7 @@ import threading
 import time
 import urllib.request
 import zipfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -35,6 +36,7 @@ from tools.json_data import decode_object, object_value
 from tools.native_licenses import collect as collect_native_licenses
 from tools.native_licenses import verify_archive_licenses
 from tools.release import source_identity
+from tools.windows_bundle import build_environment, spec_source
 
 ROOT = Path(__file__).resolve().parents[1]
 EXCLUDED_MODULES = (
@@ -353,6 +355,7 @@ def build(output: Path) -> Path:
     ]
     for module in EXCLUDED_MODULES:
         arguments.extend(["--exclude-module", module])
+    data: list[tuple[str, str]] = []
     # Model receipts hash maintained source files at runtime. Include those
     # small MIT sources as data, in addition to PyInstaller's executable code.
     for directory in ("aspex_manager", "emulator", "firmware", "tools", "catalog/tools"):
@@ -369,11 +372,35 @@ def build(output: Path) -> Path:
                     "licenses",
                 }.intersection(source.parts)
             ):
-                arguments.extend(["--add-data", f"{source}:{source.parent.relative_to(ROOT)}"])
+                data.append((str(source), str(source.parent.relative_to(ROOT))))
     # The restore observer hashes the AXF metadata validator as raw source.
-    arguments.extend(["--add-data", f"{ROOT / 'runtime/tools/axf.py'}:runtime/tools"])
-    arguments.append(str(entry))
-    subprocess.run(arguments, cwd=ROOT, check=True)
+    data.append((str(ROOT / "runtime/tools/axf.py"), "runtime/tools"))
+    if target_os == "windows":
+        # PyInstaller's compatibility include list can otherwise select API-set
+        # DLLs from an unrelated application's PATH. Windows 10/11 provides them.
+        spec = work / "AspexManager.spec"
+        spec.write_text(spec_source(ROOT, entry, hooks, data, EXCLUDED_MODULES), encoding="utf-8")
+        environment = build_environment(
+            os.environ, PureWindowsPath(sys.executable), PureWindowsPath(sys.base_prefix)
+        )
+        arguments = [
+            sys.executable,
+            "-m",
+            "PyInstaller",
+            "--noconfirm",
+            "--clean",
+            "--distpath",
+            str(work / "dist"),
+            "--workpath",
+            str(work / "pyinstaller"),
+            str(spec),
+        ]
+        subprocess.run(arguments, cwd=ROOT, env=environment, check=True)
+    else:
+        for source_name, destination in data:
+            arguments.extend(["--add-data", f"{source_name}:{destination}"])
+        arguments.append(str(entry))
+        subprocess.run(arguments, cwd=ROOT, check=True)
     folder = work / "dist" / "AspexManager"
     executable = folder / ("AspexManager.exe" if target_os == "windows" else "AspexManager")
     result = smoke(executable)
@@ -408,6 +435,13 @@ def build(output: Path) -> Path:
         "includes_firmware": False,
         "includes_arm_toolchain": False,
     }
+    if target_os == "windows":
+        receipt["windows_target"] = {
+            "minimum_version": "10",
+            "architecture": "x86_64",
+            "universal_crt": "provided by Windows",
+            "dependency_search": "current Python, virtual environment and Windows directories",
+        }
     (folder / "build.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     archive = output / f"aspex-manager-{VERSION}-{target_os}-x86_64.zip"
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:

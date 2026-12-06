@@ -13,6 +13,10 @@ ARM 编译器。
 
 ## 下载与启动
 
+独立打包的 Manager 适用于 **64 位 Windows 10 和 Windows 11**。它使用 Windows
+提供并维护的通用 C 运行库（UCRT），安装包不附带单独的 UCRT 副本。系统提供方式
+见 Microsoft 的 [UCRT 部署说明](https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment?view=msvc-170)。
+
 从选定的 [Aspex 发布页面](https://github.com/maxmixalex/aspex/releases)下载 Windows
 Manager 产物及校验文件。2.1.1 的 Windows 包名为
 `aspex-manager-2.1.1-windows-x86_64.zip`。完整解压到可写文件夹，保留其中的依赖

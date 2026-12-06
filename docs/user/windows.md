@@ -18,6 +18,11 @@ distinguishes those results.
 
 ## Get the right files
 
+The packaged Manager targets **64-bit Windows 10 and Windows 11**. It uses the
+Universal C Runtime (UCRT) provided and maintained by Windows; the archive does
+not bundle a separate UCRT copy. Microsoft documents this system component in
+its [UCRT deployment guidance](https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment?view=msvc-170).
+
 Download the Windows Manager asset and checksum file from the chosen
 [Aspex release](https://github.com/maxmixalex/aspex/releases). For version 2.1.1,
 the Windows asset is `aspex-manager-2.1.1-windows-x86_64.zip`. Extract the whole
