@@ -198,6 +198,7 @@ def main() -> None:
             "sdk/tests/check_newlib_modes.py",
             "sdk/app.ld",
             "apps/src/standard_c.c",
+            "apps/generate_resources.py",
             "sdk/tests/include/reent.h",
             "sdk/include/aspex_sdk.h",
             "services/include/aspex.h",

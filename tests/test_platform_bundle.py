@@ -14,6 +14,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
+from apps.generate_resources import RESOURCE_BYTES, resource_bytes, resource_chunks
 from catalog.tools.hpapp import package as app_distribution
 from tests.test_axrt import package
 from tests.test_distribution import executable
@@ -69,7 +70,13 @@ def native_members() -> dict[str, bytes]:
         }
     ).encode()
     newlib = json.dumps(
-        {"status": "PASS", "arm_newlib_execution": True, "original_os_execution": False}
+        {
+            "status": "PASS",
+            "arm_newlib_execution": True,
+            "original_os_execution": False,
+            "large_resource_bytes": RESOURCE_BYTES,
+            "large_resource_sha256": sha256(resource_bytes()),
+        }
     ).encode()
     receipt = {
         "version": "3.0.0",
@@ -465,6 +472,7 @@ class PlatformDistribution(unittest.TestCase):
             "apps/src/common.h",
             "apps/src/hello.c",
             "apps/src/tally.c",
+            "apps/generate_resources.py",
             "sdk/include/aspex_sdk.h",
             "sdk/include/aspex_text.h",
             "services/examples/storage.c",
@@ -485,6 +493,7 @@ class PlatformDistribution(unittest.TestCase):
                 path.write_bytes(data)
             for script in (
                 "apps/build.py",
+                "apps/generate_resources.py",
                 "runtime/tools/axf.py",
                 "tools/axrt.py",
                 "toolchain/install.py",
@@ -498,6 +507,20 @@ class PlatformDistribution(unittest.TestCase):
                     env=dict(os.environ, PYTHONPATH="", PYTHONDONTWRITEBYTECODE="1"),
                 )
                 self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+            output = Path(temporary) / "Resources/sdk-large.dat"
+            command = [
+                sys.executable,
+                "-I",
+                str(kit / "apps/generate_resources.py"),
+                "--output",
+                str(output),
+            ]
+            generated = subprocess.run(command, capture_output=True, text=True, check=False)
+            self.assertEqual(generated.returncode, 0, generated.stdout + generated.stderr)
+            self.assertEqual(output.read_bytes(), resource_bytes())
+            attempted = subprocess.run(command, capture_output=True, text=True, check=False)
+            self.assertNotEqual(attempted.returncode, 0)
+            self.assertEqual(output.read_bytes(), resource_bytes())
             manifest = json.loads(entries["apps/manifest.json"])
             for row in manifest["apps"]:
                 for source in row.get("sources", [row.get("source")]):
@@ -595,6 +618,7 @@ class PlatformDistribution(unittest.TestCase):
                 self.assertIn("apps/example.axf", collected)
                 self.assertNotIn("apps/fixture-not-distributed.axf", collected)
                 self.assertIn("Resources/sdk.txt", collected)
+                self.assertEqual(collected["Resources/sdk-large.dat"], resource_bytes())
                 self.assertIn("receipts/shell.json", collected)
                 self.assertFalse(
                     any(name.lower().endswith((".axapp", ".hpapp", ".ppl")) for name in collected)
@@ -603,6 +627,33 @@ class PlatformDistribution(unittest.TestCase):
                 (directory / "reproduce.json").write_text(json.dumps(reproduced))
                 with self.assertRaisesRegex(ValueError, "identity/link independence"):
                     collect(directory, None)
+
+    def test_large_resource_fixture_has_fixed_bytes_and_bounded_generator_chunks(self) -> None:
+        chunks = list(resource_chunks())
+        self.assertEqual(RESOURCE_BYTES, 1024 * 1024 + 513)
+        self.assertTrue(all(len(chunk) == 512 for chunk in chunks[:-1]))
+        self.assertEqual(len(chunks[-1]), 1)
+        data = b"".join(chunks)
+        self.assertEqual(len(data), RESOURCE_BYTES)
+        self.assertEqual(
+            sha256(data), "f343f951c6654e63833de5db7e77ac266fa721ed4477f76437f5611c08759050"
+        )
+        self.assertEqual(data, resource_bytes())
+        public_member("Resources/sdk-large.dat")
+        with self.assertRaisesRegex(ValueError, "private/build input"):
+            public_member("Resources/sdk-large.bin")
+
+    def test_packaged_large_resource_matches_the_target_executed_fixture(self) -> None:
+        entries = native_members()
+        entries["Resources/sdk-large.dat"] = resource_bytes()
+        with tempfile.TemporaryDirectory() as temporary:
+            archive = Path(temporary) / "Aspex.zip"
+            archive_at(archive, entries, version="3.0.0")
+            verify_archive(archive)
+            entries["Resources/sdk-large.dat"] = b"changed after target validation"
+            archive_at(archive, entries, version="3.0.0")
+            with self.assertRaisesRegex(ValueError, "target-newlib tested fixture"):
+                verify_archive(archive)
 
     def test_stale_compiled_source_is_rejected_before_release(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

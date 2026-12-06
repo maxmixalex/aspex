@@ -20,6 +20,11 @@ static unsigned char memory[262144];
 static ax_u32 used, opened, closed, last_mode, last_namespace, position, directory_position;
 static const char* resource_case = "SDK.TXT";
 static const char* resource_data = "Aspex standard C external resource\n";
+/* The ARM harness supplies the independently generated Python fixture bytes. */
+const unsigned char* large_resource_data;
+static ax_u32 large_bytes = LARGE_RESOURCE_BYTES, large_corrupt_at = UINT32_MAX;
+static ax_u32 large_error_at = UINT32_MAX, large_max_read, large_total_read;
+static int large_active, large_missing, large_seek_error, large_close_error;
 static void* test_allocate(void* context, ax_u32 bytes) {
   (void)context;
   bytes = (bytes + 15u) & ~15u;
@@ -41,6 +46,7 @@ static void* test_reallocate(void* context, void* pointer, ax_u32 bytes) {
   return NULL; /* No operation in this bounded stdio test requires realloc. */
 }
 static ax_i32 test_open(ax_u32 space, ax_u32 mode) {
+  large_active = 0;
   ++opened;
   last_namespace = space;
   last_mode = mode;
@@ -59,25 +65,41 @@ static ax_i32 workspace_open(void* context, const char* path, ax_u32 mode) {
 }
 static ax_i32 exchange_open(void* context, const char* path, ax_u32 mode) {
   (void)context;
-  (void)path;
-  return test_open(2, mode);
+  int large = !strcmp(path, "/Resources/sdk-large.dat");
+  if (large && large_missing)
+    return AX_E_NOT_FOUND;
+  ax_i32 result = test_open(2, mode);
+  large_active = large;
+  return result;
 }
 static ax_status test_close(void* context, ax_i32 handle) {
   (void)context;
   (void)handle;
   ++closed;
-  return AX_OK;
+  return large_active && large_close_error ? AX_E_IO : AX_OK;
 }
 static ax_i32 test_read(void* context, ax_i32 handle, void* buffer, ax_u32 bytes) {
   (void)context;
   (void)handle;
-  ax_u32 length = (ax_u32)strlen(resource_data);
+  ax_u32 length = large_active ? large_bytes : (ax_u32)strlen(resource_data);
+  if (large_active && position >= large_error_at)
+    return AX_E_IO;
   if (position >= length)
     return 0;
   if (bytes > length - position)
     bytes = length - position;
-  for (ax_u32 i = 0; i < bytes; ++i)
-    ((unsigned char*)buffer)[i] = (unsigned char)resource_data[position + i];
+  if (large_active && bytes > large_error_at - position)
+    bytes = large_error_at - position;
+  for (ax_u32 i = 0; i < bytes; ++i) {
+    ax_u32 at = position + i;
+    ((unsigned char*)buffer)[i] = large_active ? large_resource_data[at] ^ (at == large_corrupt_at)
+                                               : (unsigned char)resource_data[at];
+  }
+  if (large_active) {
+    if (bytes > large_max_read)
+      large_max_read = bytes;
+    large_total_read += bytes;
+  }
   position += bytes;
   return (ax_i32)bytes;
 }
@@ -90,13 +112,16 @@ static ax_i32 test_write(void* context, ax_i32 handle, const void* buffer, ax_u3
 static ax_i32 test_size(void* context, ax_i32 handle) {
   (void)context;
   (void)handle;
-  return (ax_i32)strlen(resource_data);
+  return large_active ? (ax_i32)large_bytes : (ax_i32)strlen(resource_data);
 }
 static ax_i32 test_seek(void* context, ax_i32 handle, ax_i32 offset, ax_u32 origin) {
   (void)context;
   (void)handle;
+  if (large_active && large_seek_error)
+    return AX_E_IO;
   ax_i32 start = origin == AX_SEEK_SET   ? 0
                  : origin == AX_SEEK_CUR ? (ax_i32)position
+                 : large_active          ? (ax_i32)large_bytes
                                          : (ax_i32)strlen(resource_data);
   if (offset < -start)
     return AX_E_ARGUMENT;
@@ -186,6 +211,35 @@ int main(void) {
   resource_data = "Aspex standard C external resource\r\n";
   if (external_resource())
     return 602;
+  if (!large_resource_data || !large_resource() || large_max_read > 512 ||
+      large_total_read < LARGE_RESOURCE_BYTES)
+    return 610;
+  large_missing = 1;
+  if (large_resource())
+    return 611;
+  large_missing = 0;
+  for (ax_u32 length = LARGE_RESOURCE_BYTES - 1; length <= LARGE_RESOURCE_BYTES + 1; length += 2) {
+    large_bytes = length;
+    if (large_resource())
+      return 612;
+  }
+  large_bytes = LARGE_RESOURCE_BYTES;
+  large_corrupt_at = 65536;
+  if (large_resource())
+    return 613;
+  large_corrupt_at = UINT32_MAX;
+  large_error_at = 4097;
+  if (large_resource())
+    return 614;
+  large_error_at = UINT32_MAX;
+  large_seek_error = 1;
+  if (large_resource())
+    return 615;
+  large_seek_error = 0;
+  large_close_error = 1;
+  if (large_resource())
+    return 616;
+  large_close_error = 0;
   return opened == closed ? 0 : 700;
 }
 

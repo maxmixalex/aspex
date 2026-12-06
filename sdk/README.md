@@ -59,7 +59,13 @@ separate run counters, and verifies allocation-failure recovery. Its display
 reports each result; **F1** repeats the checks and **F6** exits through C `exit`.
 For its external-resource row, copy [`apps/resources/sdk.txt`](../apps/resources/sdk.txt)
 unchanged to `ASPEX:/Resources/` through USB. The example discovers and reads that file
-through public directory and stdio APIs. See the
+through public directory and stdio APIs. Generate the larger shared resource with
+`python apps/generate_resources.py --output build/resources/sdk-large.dat` and
+copy it to `/Resources/sdk-large.dat`. It is 1 MiB + 513 bytes, verified one
+512-byte chunk at a time before seeking across storage and EOF boundaries.
+The example uses bounded stdio buffering and closes both resources before
+returning. The platform package already includes both ordinary resource files.
+See the
 [example instructions](../apps/README.md#examples) for exact contents and results.
 
 The newlib adapter accepts binary stdio modes such as `rb` and `w+b` in private

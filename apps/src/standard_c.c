@@ -174,6 +174,53 @@ static int external_resource(void) {
   return valid && closed == 0;
 }
 
+#define LARGE_RESOURCE_BYTES (1024u * 1024u + 513u)
+static int resource_chunk(FILE* file, unsigned char buffer[512], ax_u32 offset, size_t count) {
+  if (fread(buffer, 1, count, file) != count)
+    return 0;
+  for (size_t i = 0; i < count; ++i) {
+    ax_u32 at = offset + (ax_u32)i;
+    unsigned char expected = (unsigned char)((at * 37u) ^ (at >> 8) ^ (at >> 16) ^ 0xA5u);
+    if (buffer[i] != expected)
+      return 0;
+  }
+  return 1;
+}
+
+static int large_resource(void) {
+  FILE* file = fopen("ASPEX:/Resources/sdk-large.dat", "rb");
+  if (!file)
+    return 0;
+  /* Both the application's chunk and newlib's buffering stay bounded at 512 bytes. */
+  unsigned char buffer[512];
+  int valid = setvbuf(file, NULL, _IOFBF, sizeof(buffer)) == 0;
+  valid = valid && fseek(file, 0, SEEK_END) == 0 && ftell(file) == (long)LARGE_RESOURCE_BYTES;
+  valid = valid && fseek(file, 0, SEEK_SET) == 0;
+  for (ax_u32 offset = 0; valid && offset < LARGE_RESOURCE_BYTES;) {
+    size_t count = LARGE_RESOURCE_BYTES - offset;
+    if (count > sizeof(buffer))
+      count = sizeof(buffer);
+    valid = resource_chunk(file, buffer, offset, count);
+    offset += (ax_u32)count;
+  }
+  valid = valid && fgetc(file) == EOF && feof(file) && !ferror(file);
+  /* Cross sector, cluster, 64 KiB and 1 MiB boundaries after reaching EOF. */
+  static const ax_u32 boundaries[] = {511, 4095, 65535, 1048575};
+  for (size_t i = 0; valid && i < sizeof(boundaries) / sizeof(boundaries[0]); ++i) {
+    ax_u32 offset = boundaries[i];
+    valid = fseek(file, (long)offset, SEEK_SET) == 0 && ftell(file) == (long)offset;
+    valid = valid && !feof(file) && resource_chunk(file, buffer, offset, sizeof(buffer));
+    valid = valid && fseek(file, -1, SEEK_CUR) == 0;
+    valid = valid && resource_chunk(file, buffer, offset + 511u, 1);
+  }
+  valid = valid && fseek(file, -513, SEEK_END) == 0;
+  valid = valid && resource_chunk(file, buffer, LARGE_RESOURCE_BYTES - 513, sizeof(buffer));
+  valid = valid && resource_chunk(file, buffer, LARGE_RESOURCE_BYTES - 1, 1);
+  valid = valid && ftell(file) == (long)LARGE_RESOURCE_BYTES && fgetc(file) == EOF && !ferror(file);
+  int closed = fclose(file);
+  return valid && closed == 0;
+}
+
 static void result_line(const struct ax_api* api, void* surface, ax_i32 y, const char* label,
                         int passed, ax_u32 runs) {
   char text[40];
@@ -201,8 +248,9 @@ int main(void) {
     int public_files = random_access("ASPEX:/Documents/stdio-seek.txt") &&
                        next_run("/Documents/stdio-runs.dat", &public_runs);
     int external = external_resource();
+    int large = large_resource();
     failed = (basic ? 0u : 1u) | (private_files ? 0u : 2u) | (public_files ? 0u : 4u) |
-             (memory ? 0u : 8u) | (external ? 0u : 16u);
+             (memory ? 0u : 8u) | (external ? 0u : 16u) | (large ? 0u : 32u);
     for (ax_i32 y = 0; y < 127; ++y)
       api->line(surface, 0, y, 255, y, 0);
     aspex_draw_text(api, surface, 65, 5, "STANDARD C FILES", 7);
@@ -212,6 +260,7 @@ int main(void) {
     aspex_draw_text(api, surface, 8, 71, memory ? "OOM RECOVERY PASS" : "OOM RECOVERY FAIL", 7);
     aspex_draw_text(api, surface, 8, 87, external ? "RESOURCE FILE PASS" : "NEED RESOURCES/SDK.TXT",
                     7);
+    aspex_draw_text(api, surface, 8, 99, large ? "1 MIB RESOURCE PASS" : "SDK-LARGE.DAT FAIL", 7);
     aspex_draw_text(api, surface, 8, 110, "F1 RUN AGAIN    F6 SHELL", 7);
     for (;;) {
       ax_u32 key = api->key_wait(100);

@@ -22,6 +22,7 @@ from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from apps.generate_resources import resource_bytes
 from runtime.tools.axf import parse as parse_application
 from tools.axrt import RuntimeMetadata
 from tools.axrt import parse as parse_runtime
@@ -43,6 +44,7 @@ SDK_FILES = (
     "LICENSE",
     "THIRD-PARTY.md",
     "apps/build.py",
+    "apps/generate_resources.py",
     "apps/app.ld",
     "apps/manifest.json",
     "apps/graphpad-update.json",
@@ -132,6 +134,14 @@ def validate_target_newlib_report(data: bytes) -> None:
         or report.get("original_os_execution") is not False
     ):
         raise ValueError("The target-newlib report differs from its contract receipt")
+
+
+def validate_large_resource(data: bytes, evidence: bytes) -> None:
+    report = decode_object(evidence, "target newlib resource report")
+    if report.get("large_resource_bytes") != len(data) or report.get(
+        "large_resource_sha256"
+    ) != sha256(data):
+        raise ValueError("Large resource differs from the target-newlib tested fixture")
 
 
 def target_newlib_contracts(
@@ -281,8 +291,18 @@ Copy AXFs into `ASPEX:/Apps/`, safely eject USB, open the single original
 Relative filenames use `/Data/<eight-digit-hex-app-ID>/`. `ASPEX:/path`,
 `aspex:/path` and `/path` address ordinary shared FAT files. Tally uses a private
 counter and `/Documents/tally.dat`; Standard C checks private and public files,
-random access, allocation-failure recovery and an external resource. Copy
-`apps/resources/sdk.txt` unchanged to `/Resources/sdk.txt` for that resource check.
+random access, allocation-failure recovery and two external resources. Copy
+`apps/resources/sdk.txt` unchanged to `/Resources/sdk.txt`. Reproduce the larger
+resource with this standalone generator, then copy it to `/Resources/sdk-large.dat`:
+
+```sh
+python apps/generate_resources.py --output build/resources/sdk-large.dat
+```
+
+The generator refuses to overwrite an existing file. Its deterministic output
+is 1 MiB + 513 bytes. Standard C checks every byte in 512-byte chunks, then
+seeks across sector, cluster, 64 KiB, 1 MiB and EOF boundaries. Both resources
+are ordinary shared FAT files and remain separate from the AXF.
 
 For a separate application, choose a stable unused app ID and provide a manifest
 whose source paths are relative to the manifest:
@@ -315,9 +335,11 @@ A resident ARM application environment inside the original HP 39gII OS.
 - `apps/`: four ordinary AXF applications: GraphPad, Hello World, Tally and
   Standard C. Copy them to `ASPEX:/Apps/` and RUN them in the Shell.
 - `bootstrap/`: permanent Aspex hooks, the single stock Aspex entry, Bootstrap
-  ABI 1.3 and an immutable recovery copy of the exact bundled Runtime.
+  ABI 1.4 and an immutable recovery copy of the exact bundled Runtime.
 - `Resources/sdk.txt`: unchanged input for Standard C's external-resource check;
   copy it to `ASPEX:/Resources/sdk.txt`.
+- `Resources/sdk-large.dat`: reproducible 1 MiB + 513 byte resource for streamed
+  content and seek checks; copy it to `ASPEX:/Resources/sdk-large.dat`.
 - `symbols/`: exact application ELF files. The Runtime ELF is in `runtime/`.
 - `SDK/`: standalone source/build kit with locked dependencies and licenses.
 - `receipts/`: build and host/ARM contract evidence, with execution scope stated.
@@ -338,7 +360,7 @@ place. Public documents and resources use `/Documents` and `/Resources`.
 The default FAT volume is 32 MiB; the DISK menu can grow it when the original
 filesystem has enough free space. Existing volumes are never silently formatted.
 
-To update Runtime, copy an `.axrt` to `/Updates`, select it and confirm UPDATE.
+To update Runtime, copy an `.axrt` to `/System/Updates`, select it and confirm UPDATE.
 The validated inactive bank is committed transactionally. Exit and reopen
 Aspex to activate it. Bootstrap retains immutable recovery code if mutable
 Runtime selection is unavailable. Updating an application or Runtime does not
@@ -351,8 +373,9 @@ verified original firmware supplied separately by its owner.
 ## Compatibility and evidence
 
 This candidate targets the maintained Rev 19148 ARM original-OS profile.
-Bootstrap ABI 1.3 and Runtime 3.0 are required; the public application API is
-ABI 1.7 with preserved earlier prefixes. Model, host USB and physical-device
+Ordinary environment use requires Bootstrap ABI 1.3 and Runtime 3.0; startup
+archive diagnostics additionally require the bundled ABI 1.4. The public
+application API is ABI 1.7 with preserved earlier prefixes. Model, host USB and physical-device
 acceptance are separate. This package's build receipts do not assert completed
 3.0 original-OS acceptance, Rev 17818 native support or physical deployment.
 Consult the current acceptance record for exact binaries and completed operations.
@@ -494,6 +517,7 @@ def collect(build_dir: Path, expected_runtime: str | None) -> tuple[str, dict[st
         entries[destination] = json_bytes(portable(load_object(build_dir / relative), build_dir))
     entries.update({"SDK/" + name: data for name, data in sdk_entries(version).items()})
     entries["Resources/sdk.txt"] = file_bytes(ROOT / "apps/resources/sdk.txt")
+    entries["Resources/sdk-large.dat"] = resource_bytes()
     for relative in LICENSE_FILES:
         entries["licenses/" + Path(relative).name] = file_bytes(ROOT / relative)
     entries["LICENSE"] = file_bytes(ROOT / "LICENSE")
@@ -501,6 +525,9 @@ def collect(build_dir: Path, expected_runtime: str | None) -> tuple[str, dict[st
     entries["README.md"] = platform_readme(version, runtime_version)
     newlib_contracts, entries["receipts/target-newlib.json"] = target_newlib_contracts(
         build_dir, reproduction
+    )
+    validate_large_resource(
+        entries["Resources/sdk-large.dat"], entries["receipts/target-newlib.json"]
     )
     host_shell, entries["receipts/shell.json"] = shell_contracts(build_dir, reproduction)
     entries["build.json"] = json_bytes(
@@ -559,7 +586,10 @@ def verify_archived_newlib(archive: zipfile.ZipFile, prefix: str, expected: dict
         or contract.get("sha256") != expected[report_name]
     ):
         raise ValueError("The archived target-newlib report differs from its build receipt")
-    validate_target_newlib_report(archive.read(prefix + report_name))
+    evidence = archive.read(prefix + report_name)
+    validate_target_newlib_report(evidence)
+    if "Resources/sdk-large.dat" in expected:
+        validate_large_resource(archive.read(prefix + "Resources/sdk-large.dat"), evidence)
 
 
 def verify_archived_native(archive: zipfile.ZipFile, prefix: str, expected: dict[str, str]) -> None:

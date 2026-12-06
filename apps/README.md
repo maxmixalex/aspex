@@ -63,8 +63,8 @@ Standard C verifies `w+`, `r+`, `a+`, seeks, append behavior and zero-filled
 gaps. Its private files are under `/Data/00000006/`; its public files are
 `/Documents/stdio-seek.txt` and `/Documents/stdio-runs.dat`. It deliberately
 requests an unavailable allocation, checks that failed realloc preserves the
-original object, then continues with ordinary I/O. The displayed bitmask
-returns zero when every check passes. F1 repeats the tests and F6 or ON
+original object, then continues with ordinary I/O. The C exit status is a
+bitmask, zero when every check passes. F1 repeats the tests and F6 or ON
 returns through standard C `exit`.
 
 Copy [`resources/sdk.txt`](resources/sdk.txt) unchanged to
@@ -81,6 +81,25 @@ stdio. Its case-insensitive filename check respects FAT's preserved spelling;
 content and length must still match exactly. A missing resource displays an
 incomplete resource check without preventing private/public file checks.
 
+The second resource is `ASPEX:/Resources/sdk-large.dat`, an ordinary file of
+1,049,089 bytes (1 MiB + 513). The platform package includes it; the standalone
+SDK includes its dependency-free generator:
+
+```sh
+python apps/generate_resources.py --output build/resources/sdk-large.dat
+```
+
+The generator refuses to replace existing files. Copy its output unchanged to
+`/Resources/sdk-large.dat`. Byte `i` is
+`((i * 37) ^ (i >> 8) ^ (i >> 16) ^ 0xA5) & 0xFF`, and the complete SHA-256 is
+`f343f951c6654e63833de5db7e77ac266fa721ed4477f76437f5611c08759050`.
+Standard C checks the exact length and every byte with a 512-byte chunk buffer
+and a 512-byte stdio buffer. It then uses `SEEK_SET`, `SEEK_CUR` and `SEEK_END`
+around offsets 511, 4095, 65535, 1048575 and EOF, including clearing EOF by
+seeking. It closes the file on success or failure. `1 MIB RESOURCE PASS` confirms
+this check; a missing, altered or unreadable file sets result bit 32. No resource
+is embedded into or loaded wholesale with the AXF.
+
 Tally's private counter is `/Data/00000008/tally.dat`. Its public counter is
 `/Documents/tally.dat`, visible and manageable from the Shell. These are two
 independent files. F5 reports a partial failure rather than claiming an atomic
@@ -89,7 +108,8 @@ transaction covering both counters.
 ## Copy and run
 
 Open Aspex, select **DISK → USB TRANSFER**, and copy the four AXFs to `Apps`
-and `sdk.txt` to `Resources`. Safely eject the volume before leaving USB mode.
+and both `sdk.txt` and `sdk-large.dat` to `Resources`. Safely eject the volume
+before leaving USB mode.
 Select an AXF in the Shell and press **RUN** or ENTER. Files in other
 directories run the same way. The Runtime validates the selected file before
 executing it; copying a file does not execute code.
