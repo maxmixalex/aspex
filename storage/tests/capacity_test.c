@@ -88,7 +88,7 @@ static void seed(struct ax_exchange* volume) {
 }
 static void verify(struct ax_exchange* volume) {
   static const char* const directories[] = {"/Apps",      "/Data",   "/Resources",
-                                            "/Documents", "/System", "/Updates"};
+                                            "/Documents", "/System", "/System/Updates"};
   struct ax_exchange_info info;
   for (unsigned i = 0; i < sizeof directories / sizeof directories[0]; ++i)
     assert(ax_exchange_stat(volume, directories[i], &info) == AX_OK &&

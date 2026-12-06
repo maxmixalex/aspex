@@ -1,4 +1,5 @@
 #include "ax_native_migration.h"
+#include "ax_exchange.h"
 #include "aspex_boot.h"
 #include "stock_services.h"
 #include <string.h>
@@ -1419,14 +1420,24 @@ ax_status ax_native_environment_prepare(struct ax_service_scope* scope, const st
                     verified.receipt != journal.receipt || verified.slot != journal.slot))
       status = AX_E_DIRTY;
   }
-  if (!status && journal.state == JOURNAL_DONE)
-    goto done;
   struct ax_storage_status disk;
   if (!status) {
     status = ax_storage_services.status(scope, &disk);
     if (status == AX_E_NOT_FOUND && !journal.state)
       status = ax_storage_services.create(scope, 32u * 2048u);
   }
+  if (!status) {
+    /* Existing exchange volumes also become primary filesystems. Complete
+     * their layout before retirement, including an already-DONE migration.
+     * Only missing directories are created; conflicting files and recovery
+     * ownership remain visible errors, never permission to replace data. */
+    struct ax_exchange* volume;
+    status = ax_exchange_scope_volume(scope, &volume);
+    if (!status)
+      status = ax_exchange_prepare_primary(volume);
+  }
+  if (!status && journal.state == JOURNAL_DONE)
+    goto done;
   if (status)
     goto done;
   status = private_inventory(m);

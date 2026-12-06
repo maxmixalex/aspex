@@ -47,8 +47,17 @@ The default primary payload is 32 MiB (65,536 sectors). Explicit 16 MiB, 64 MiB
 and custom sector counts are supported after checking the actual original
 allocator. Apps are ordinary AXF files anywhere in FAT; `/Apps` is the suggested
 location. The initial layout also includes `/Data`, `/Resources`, `/Documents`,
-`/System`, and `/Updates`. Stable private files use `/Data/<8-digit-app-id>/`;
-the legacy workspace file API aliases this FAT namespace.
+`/System`, and `/System/Updates`. Shell startup checks this layout on existing
+volumes as well, including completed migrations. It creates only missing
+directories, preserves their contents and any historical `/Updates` directory,
+and reports a conflicting ordinary file without replacing it. Directory checks
+never clear recovery ownership or format an existing volume. Stable private files
+use `/Data/<8-digit-app-id>/`; the legacy workspace file API aliases this FAT namespace.
+
+新卷与旧卷进入 Shell 时都检查默认目录：`Apps`、`Data`、`Resources`、
+`Documents`、`System/Updates`。此检查只创建缺少的目录，保留已有文件内容及
+历史根目录下的 `Updates`；同名普通文件会明确报错，不会被覆盖。应用仍可放在
+任何目录运行，目录初始化也不会把需要恢复的卷变为可写或重新格式化。
 
 This default is an allocation size, not an
 application-size or physical-device-capacity limit. Creating a different size

@@ -767,6 +767,56 @@ static void catalog_detach_test(void) {
   assert(retained_remove_calls == 1 && app_count == 2 && !removed && !unlinked);
   end_case(&scope);
 }
+static void primary_layout_test(void) {
+  struct ax_service_scope scope;
+  begin_case(&scope);
+  replace_fat_text(&scope, "/Documents", "existing-user-file");
+  assert(scope.paths->mkdir(&scope, "/Updates") == AX_OK);
+  replace_fat_text(&scope, "/Updates/retained.txt", "historical-update-folder");
+  expect_prepare(&scope, AX_E_NOT_DIR, "existing file conflicts with default directory");
+  assert(!removed && !unlinked && app_count == 2);
+  check_file(&scope, "/Documents", "existing-user-file");
+  assert(scope.paths->rename(&scope, "/Documents", "/Old Documents.txt") == AX_OK);
+  expect_prepare(&scope, AX_OK, "legacy volume receives complete primary layout");
+  static const char* const directories[] = {"/Apps",      "/Data",   "/Resources",
+                                            "/Documents", "/System", "/System/Updates"};
+  struct ax_path_info info;
+  for (unsigned i = 0; i < sizeof directories / sizeof directories[0]; ++i)
+    assert(scope.paths->stat(&scope, directories[i], &info) == AX_OK &&
+           (info.attributes & AX_PATH_DIRECTORY));
+  check_file(&scope, "/Old Documents.txt", "existing-user-file");
+  check_file(&scope, "/Updates/retained.txt", "historical-update-folder");
+  assert(removed == 2 && !app_count);
+  /* An earlier 3.0 candidate could publish DONE without these directories.
+   * A fresh scope must repair only the layout, never replay retirement. */
+  assert(scope.paths->unlink(&scope, "/Documents") == AX_OK);
+  assert(scope.paths->unlink(&scope, "/System/Updates") == AX_OK);
+  replace_fat_text(&scope, "/Resources/keep.txt", "shared-resource");
+  reopen_case(&scope);
+  expect_prepare(&scope, AX_OK, "completed migration receives missing directories");
+  assert(scope.paths->stat(&scope, "/Documents", &info) == AX_OK &&
+         (info.attributes & AX_PATH_DIRECTORY));
+  assert(scope.paths->stat(&scope, "/System/Updates", &info) == AX_OK &&
+         (info.attributes & AX_PATH_DIRECTORY));
+  check_file(&scope, "/Resources/keep.txt", "shared-resource");
+  assert(removed == 2 && !app_count);
+  assert(scope.paths->unlink(&scope, "/System/Updates") == AX_OK);
+  replace_fat_text(&scope, "/System/Updates", "completed-migration-conflict");
+  expect_prepare(&scope, AX_E_NOT_DIR, "DONE never authorizes replacing user files");
+  check_file(&scope, "/System/Updates", "completed-migration-conflict");
+  assert(scope.paths->unlink(&scope, "/System/Updates") == AX_OK);
+  struct ax_exchange* volume;
+  assert(ax_exchange_scope_volume(&scope, &volume) == AX_OK);
+  assert(ax_exchange_host_begin(volume) == AX_OK);
+  assert(ax_exchange_host_end(volume) == AX_OK);
+  expect_prepare(&scope, AX_E_DIRTY, "layout creation cannot clear recovery ownership");
+  assert(removed == 2 && !app_count);
+  assert(ax_exchange_host_begin(volume) == AX_OK);
+  assert(ax_exchange_host_eject(volume) == AX_OK);
+  assert(ax_exchange_host_end(volume) == AX_OK);
+  expect_prepare(&scope, AX_OK, "layout retry follows explicit clean host handoff");
+  end_case(&scope);
+}
 int main(void) {
   assert(original_inventory_test() == 0);
   rewrite_and_resume_test();
@@ -776,6 +826,7 @@ int main(void) {
   cached_ready_test();
   cached_ledger_test();
   catalog_detach_test();
+  primary_layout_test();
   puts("native retirement: destructor rewrites, persistent names, source changes, torn ledger, "
        "flush/unlink boundaries, exact final backups, corrupt receipts and ledger fallback passed");
   return 0;

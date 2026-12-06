@@ -772,7 +772,7 @@ ax_status ax_exchange_rename(struct ax_exchange* volume, const char* source,
 
 ax_status ax_exchange_prepare_primary(struct ax_exchange* volume) {
   static const char* const paths[] = {"/Apps",      "/Data",   "/Resources",
-                                      "/Documents", "/System", "/Updates"};
+                                      "/Documents", "/System", "/System/Updates"};
   ax_status result = device_access(volume, 1);
   if (result)
     return result;
