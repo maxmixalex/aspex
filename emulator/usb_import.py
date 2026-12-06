@@ -502,6 +502,7 @@ def main(argv: list[str] | None = None, *, progress: Callable[[str], None] | Non
             ROOT / "tools/usb_updater.py",
             ROOT / "firmware/sb_gate.py",
             ROOT / "firmware/compatibility.py",
+            ROOT / "firmware/host_load.py",
             ROOT / "firmware/profiles/rev19148.json",
             ROOT / "tools/model_identity.py",
             ROOT / "emulator/sources.lock.json",

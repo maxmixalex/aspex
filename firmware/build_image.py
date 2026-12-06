@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from catalog.tools.build_hooks import catalog_build_hooks, verify_catalog_profile
 from firmware.compatibility import check as check_compatibility
 from firmware.compatibility import load_profile
+from firmware.host_load import HostLoad, find_host_load
 from firmware.sb_gate import GateReport, aes, crc_mpeg, inspect
 from tools.json_data import int_value, list_value, load_object, object_value, str_value
 
@@ -292,19 +293,53 @@ def build(
                     virtual_address=va,
                 )
         integration_patches = profile["integration_patches"]
+        resident_loads: dict[int, HostLoad] = {}
+        resident_allowed: set[int] = set()
         for integration_patch in integration_patches:
-            assert integration_patch["section"] == "hvmi"
             va = integration_patch["virtual_address"]
+            before = bytes.fromhex(integration_patch["before_hex"])
+            after = bytes.fromhex(integration_patch["after_hex"])
+            if integration_patch["section"] == "hvmi":
+                target, offset, patch_section = hvmi, va - BASE, "hvmi"
+            elif integration_patch["section"] == "host":
+                load = find_host_load(old_gate, va, len(before))
+                target, offset, patch_section = host, load.offset(va, len(before)), "host-clear"
+                resident_loads[load.command_index] = load
+                resident_allowed.update(range(offset, offset + len(before)))
+            else:
+                raise ValueError("Unsupported integration patch section")
             checked_patch(
-                hvmi,
-                va - BASE,
-                bytes.fromhex(integration_patch["before_hex"]),
-                bytes.fromhex(integration_patch["after_hex"]),
+                target,
+                offset,
+                before,
+                after,
                 integration_patch["role"],
                 changes,
-                section="hvmi",
+                section=patch_section,
                 virtual_address=va,
             )
+        for load in resident_loads.values():
+            before_command = host[load.command_offset : load.command_offset + 16]
+            updated_command = bytearray(before_command)
+            struct.pack_into(
+                "<I",
+                updated_command,
+                12,
+                crc_mpeg(host[load.payload_offset : load.payload_offset + load.padded_bytes]),
+            )
+            checksum_command(updated_command)
+            checked_patch(
+                host,
+                load.command_offset,
+                before_command,
+                updated_command,
+                "Resident LOAD normal CRC and command checksum",
+                changes,
+                section="host-clear",
+                command_index=load.command_index,
+            )
+            resident_allowed.add(load.command_offset)
+            resident_allowed.update(range(load.command_offset + 12, load.command_offset + 16))
         hvmi.extend(addon)
         hvmi.extend(bytes(new_hv_len - len(hvmi)))
         result = bytearray(new_image_size)
@@ -352,6 +387,7 @@ def build(
         allowed_hv.update(
             p["virtual_address"] - BASE + i
             for p in integration_patches
+            if p["section"] == "hvmi"
             for i in range(len(bytes.fromhex(p["after_hex"])))
         )
         hv_diffs = [
@@ -363,12 +399,13 @@ def build(
         ]
         allowed_host = {payload_off + va - BASE + i for va in BOUND_LITERALS for i in range(4)}
         allowed_host.update({command_off, *range(command_off + 12, command_off + 16)})
+        allowed_host.update(resident_allowed)
         assert set(host_diffs) <= allowed_host
         assert len(new_gate["commands"]) == len(old_gate["commands"])
         for i, (previous, candidate) in enumerate(
             zip(old_gate["commands"], new_gate["commands"], strict=True)
         ):
-            if i != 14:
+            if i not in {14, *resident_loads}:
                 assert previous == candidate
             else:
                 assert all(
@@ -404,6 +441,12 @@ def build(
             builder_sha256=sha(Path(__file__).read_bytes()),
             build_receipt_sha256=sha((build_dir / "build.json").read_bytes()),
             gate_sha256=sha((Path(__file__).resolve().parent / "sb_gate.py").read_bytes()),
+            host_load_resolver_sha256=sha(
+                (Path(__file__).resolve().parent / "host_load.py").read_bytes()
+            ),
+            compatibility_checker_sha256=sha(
+                (Path(__file__).resolve().parent / "compatibility.py").read_bytes()
+            ),
             addon_sha256=sha(addon),
             addon_bytes=len(addon),
             allocated_elf_sections=allocated,

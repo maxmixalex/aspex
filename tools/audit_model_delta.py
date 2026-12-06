@@ -138,6 +138,7 @@ def review(directory: Path, base: bytes, target: bytes) -> dict[str, object]:
                 ROOT / "tools/audit_model_update.py",
                 ROOT / "firmware/delta_image.py",
                 ROOT / "firmware/compatibility.py",
+                ROOT / "firmware/host_load.py",
                 ROOT / "firmware/profiles/rev19148.json",
             ]
         },

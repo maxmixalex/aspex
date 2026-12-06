@@ -117,6 +117,34 @@
       "virtual_address": 1077520,
       "bytes": 312,
       "sha256": "e82c04e2cf4965361fb5a461d1ae9ce23ba392cf024f6308ffe74780b47b310e"
+    },
+    {
+      "role": "stock_resident_nand_copy_prefix",
+      "section": "host",
+      "virtual_address": 157630,
+      "bytes": 102,
+      "sha256": "b6bedabbee3c09b6c6f5e1e32949280f9c8f17a8fe660c1b32abe10d8824c923"
+    },
+    {
+      "role": "stock_resident_nand_copy_continuation",
+      "section": "host",
+      "virtual_address": 157736,
+      "bytes": 130,
+      "sha256": "cd2fd68243feb6adc7cb3aef4b8781dfe78742beb8573b23bd8634c85418392a"
+    },
+    {
+      "role": "stock_nand_spare_byte_helper_paged",
+      "section": "hvmi",
+      "virtual_address": 957992,
+      "bytes": 12,
+      "sha256": "d974947f063129feb0c349a44da11234f8142e061530a7959ab6d02e10beda04"
+    },
+    {
+      "role": "stock_nand_spare_byte_helper_startup",
+      "section": "host",
+      "virtual_address": 957992,
+      "bytes": 12,
+      "sha256": "d974947f063129feb0c349a44da11234f8142e061530a7959ab6d02e10beda04"
     }
   ],
   "system_sector_bytes": 2048,
@@ -138,6 +166,16 @@
       "before_instruction": "ldr r4, [r3, #0x18]",
       "after_instruction": "ldr r4, [r5, #4]",
       "contract": "The original initializer has already computed mapper.reserved_start from a data/hidden region. Use that field for the empty zone-map scan instead of the first region, which can be a system firmware region. All original scan bounds, metadata handling, erase/write calls and error returns remain in place."
+    },
+    {
+      "role": "nand_copy_spare_flag_store_remains_resident",
+      "section": "host",
+      "virtual_address": 157732,
+      "before_hex": "c3f000fb",
+      "after_hex": "0372c046",
+      "before_instruction": "bl 0xE9E28",
+      "after_instruction": "strb r3, [r0, #8]; mov r8, r8",
+      "contract": "At this pinned call site r0 is the NAND metadata buffer, r1 is zero, r2 is eight and r3 is the existing metadata word OR 2. Inline the same byte store in resident code to remove a NAND-lock-held instruction-page dependency. The original helper has no other live effects: r0/r1/r2/r3/flags and LR are overwritten before use, callee-saved registers and SP are preserved. Temporary inactive stack writes and instruction-fetch exceptions intentionally differ. All original NAND read/write/erase operations, lock acquisition/release, mapper policy and error paths remain unchanged. This does not establish the cause of historical allocation overlap or physical acceptance."
     }
   ]
 }

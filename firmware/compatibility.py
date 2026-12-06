@@ -13,10 +13,12 @@ import hashlib
 import json
 import struct
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TypedDict, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from firmware.host_load import find_host_load
 from firmware.sb_gate import GateReport, inspect
 from tools.json_data import int_value, list_value, load_object, object_value, str_value
 
@@ -91,6 +93,29 @@ def load_profile() -> Profile:
     return cast(Profile, profile)
 
 
+def profile_bytes(
+    sections: Mapping[str, bytes],
+    gate: GateReport,
+    base: int,
+    section: str,
+    address: int,
+    size: int,
+) -> bytes:
+    """Resolve a profile's virtual range without treating host code as HVMI."""
+    if section == "host":
+        offset = find_host_load(gate, address, size).offset(address, size)
+    elif section == "hvmi":
+        if size <= 0 or not base <= address < address + size <= base + len(sections[section]):
+            raise ValueError("Profile range lies outside HVMI")
+        offset = address - base
+    else:
+        raise ValueError("Unsupported profile section")
+    chunk = sections[section][offset : offset + size]
+    if len(chunk) != size:
+        raise ValueError("Profile range lies outside its declared section")
+    return chunk
+
+
 def check(data: bytes) -> FirmwareIdentity:
     profile = load_profile()
     gate: GateReport = {}
@@ -108,9 +133,10 @@ def check(data: bytes) -> FirmwareIdentity:
         )
     verified: list[str] = []
     for item in profile["fingerprints"]:
-        offset = item["virtual_address"] - base
-        chunk = sections[item["section"]][offset : offset + item["bytes"]]
-        if len(chunk) != item["bytes"] or hashlib.sha256(chunk).hexdigest() != item["sha256"]:
+        chunk = profile_bytes(
+            sections, gate, base, item["section"], item["virtual_address"], item["bytes"]
+        )
+        if hashlib.sha256(chunk).hexdigest() != item["sha256"]:
             raise ValueError("Unsupported original service layout: " + item["role"])
         verified.append(item["role"])
     integration_variants: list[IntegrationVariant] = []
@@ -119,8 +145,9 @@ def check(data: bytes) -> FirmwareIdentity:
         after = bytes.fromhex(patch["after_hex"])
         if not before or len(before) != len(after):
             raise ValueError("Invalid integration patch profile: " + patch["role"])
-        offset = patch["virtual_address"] - base
-        chunk = sections[patch["section"]][offset : offset + len(before)]
+        chunk = profile_bytes(
+            sections, gate, base, patch["section"], patch["virtual_address"], len(before)
+        )
         if chunk == before:
             variant = "original"
         elif chunk == after:

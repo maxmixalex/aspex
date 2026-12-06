@@ -1,5 +1,10 @@
 # Bootstrap deployment and Runtime lifecycle
 
+For the Aspex 3.0 resident Shell and ordinary FAT applications, start with the
+[current architecture](../docs/architecture.md). The Program-carrier workflows
+below also preserve historical 2.x deployment and migration reproduction; they
+are not a requirement for copying and running ordinary 3.0 AXF files.
+
 Aspex has three separately built layers:
 
 | Layer | Artifact | Deployment |
@@ -40,6 +45,17 @@ The historical output filename `aspex-runtime-rev19148.sb` now contains the perm
 The linked addition starts at `0x006B85B0`. The original image has `0xA40` usable padding bytes before the next section's 16-byte tag. `--layout auto` uses that space only if the complete bootstrap fits; larger bootstraps extend the paged image while keeping the existing six coarse page tables. The current bootstrap exceeds the small gap. The builder checks the upper limit, both original pager-bound copies, host LOAD integrity, resource identity and the full original descriptor table. It rejects writable static sections and unresolved ELF relocations.
 
 The image also contains one exact two-byte repair to the original empty zone-map constructor. It starts the scan from the mapper's already computed data/hidden-region reserve, rather than unused space in the first system region. All original scan bounds, metadata handling and erase/write/error paths remain. The profile verifies the original selector and surrounding instructions before the builder substitutes it. This repair changes neither partitions nor data-volume formatting. The current streamed installer requires the repaired image; an AXRT update alone cannot install it. See [storage compatibility](../docs/compatibility.md#storage-layout-and-rtc-state).
+
+The 3.0 builder additionally keeps one NAND metadata byte store in resident code.
+It replaces the exact `0x26824` helper call with the equivalent ARMv5 Thumb store
+and NOP, removing an observed NAND-lock-held instruction-page dependency. The
+profile fingerprints the caller and helper, resolves its unique host LOAD, and
+the builder recomputes that LOAD's CRC and command checksum. The first controlled
+original-OS model run completed four Standard C workloads and normal OFF. A
+subsequent original-updater deployment verified all three complete replicas;
+an independent restart retained the files and completed eight more workloads,
+four application entries and normal OFF. Physical acceptance remains separate.
+See the [bilingual contract and evidence](../docs/development/nand-resident-call.md).
 
 ## Initial model installation
 

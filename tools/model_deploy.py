@@ -333,6 +333,7 @@ def main() -> int:
                 Path(__file__),
                 ROOT / "firmware/delta_image.py",
                 ROOT / "firmware/compatibility.py",
+                ROOT / "firmware/host_load.py",
                 ROOT / "firmware/profiles/rev19148.json",
             ]
         },
