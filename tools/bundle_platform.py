@@ -489,11 +489,12 @@ def verify_archived_newlib(archive: zipfile.ZipFile, prefix: str, expected: dict
         if "build.json" in expected
         else {}
     )
-    version = record.get("version")
-    required = (
+    versions = (record.get("version"), prefix.removeprefix("Aspex-").removesuffix("/"))
+    required = any(
         isinstance(version, str)
         and re.fullmatch(VERSION_PATTERN, version) is not None
         and tuple(int(part) for part in version.split(".")) >= (2, 2, 5)
+        for version in versions
     )
     if not (required or report_name in expected or "target_newlib_contracts" in record):
         return

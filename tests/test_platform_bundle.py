@@ -146,6 +146,10 @@ class PlatformDistribution(unittest.TestCase):
             archive_at(path, missing, version="2.2.5")
             with self.assertRaisesRegex(ValueError, "missing its target-newlib"):
                 verify_archive(path)
+            del missing["build.json"]
+            archive_at(path, missing, version="2.2.5")
+            with self.assertRaisesRegex(ValueError, "missing its target-newlib"):
+                verify_archive(path)
             missing[name] = data
             archive_at(path, missing, version="2.2.5")
             with self.assertRaisesRegex(ValueError, "missing its target-newlib"):
