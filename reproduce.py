@@ -191,9 +191,30 @@ def main() -> int:
         receipt["host_loader_contracts"] = loader["host_contracts"]
         run("sdk-contracts", "sdk/check.py", "--out", out / "sdk-checks")
         sdk_checks = load_object(out / "sdk-checks/verification.json")
-        if sdk_checks["result"] != "pass" or sdk_checks["arm_execution"]:
+        if (
+            sdk_checks["schema"] != "aspex.sdk.contract-checks.v2"
+            or sdk_checks["result"] != "pass"
+            or sdk_checks["original_os_execution"] is not False
+        ):
+            raise ValueError("SDK contract result is invalid")
+        sdk_host = object_value(sdk_checks["host_contracts"], "host SDK contracts")
+        if sdk_host["result"] != "pass" or sdk_host["arm_execution"] is not False:
             raise ValueError("SDK host contract result is invalid")
+        sdk_target = object_value(sdk_checks["target_stdio_contract"], "target newlib contracts")
+        if (
+            sdk_target["status"] != "PASS"
+            or sdk_target["arm_newlib_execution"] is not True
+            or sdk_target["original_os_execution"] is not False
+            or sdk_checks["target_newlib_execution"] is not True
+            or sdk_checks["arm_execution"] is not True
+        ):
+            raise ValueError("SDK target-newlib contract result is invalid")
         receipt["host_sdk_contracts"] = {"result": "pass", "report": "sdk-checks/verification.json"}
+        receipt["target_newlib_contracts"] = {
+            "result": "pass",
+            "report": "sdk-checks/newlib-modes.json",
+            "original_os_execution": False,
+        }
         receipt["host_resource_contracts"] = {
             "exit_code": 0,
             "log": "sdk-checks/resources-test.log",

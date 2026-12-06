@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run small host ownership/adapter checks; never execute target ARM code."""
+"""Run host ownership checks and bounded target-newlib stdio contracts."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -126,6 +127,66 @@ def main() -> None:
         "compile-storage-port",
     )
     run([out / "storage-port-test"], "storage-port-test")
+    compiler = shutil.which(os.environ.get("CROSS_COMPILE", "arm-none-eabi-") + "gcc")
+    if compiler is None:
+        raise FileNotFoundError("Install the pinned ARM GCC/newlib for target stdio checks")
+    arm_root = Path(compiler).resolve().parents[1]
+    arm_flags = [
+        "-mcpu=arm926ej-s",
+        "-marm",
+        "-mfloat-abi=soft",
+        "-Os",
+        "-g0",
+        "-std=c11",
+        "-ffreestanding",
+        "-fno-builtin",
+        "-fno-stack-protector",
+        "-fno-unwind-tables",
+        "-fno-asynchronous-unwind-tables",
+        "-ffunction-sections",
+        "-fdata-sections",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        *includes,
+        "-isystem",
+        str(arm_root / "include/newlib"),
+    ]
+    target_objects = []
+    for source in ("sdk/tests/newlib_modes.c", "sdk/src/newlib_port.c"):
+        obj = out / ("target-" + Path(source).stem + ".o")
+        run([compiler, *arm_flags, "-c", source, "-o", obj], "compile-" + obj.stem)
+        target_objects.append(obj)
+    run(
+        [
+            compiler,
+            "-mcpu=arm926ej-s",
+            "-marm",
+            "-mfloat-abi=soft",
+            *target_objects,
+            "-nostdlib",
+            "-Wl,-T,sdk/app.ld,--gc-sections,--target1-abs,--undefined=newlib_modes_entry",
+            "-L" + str(arm_root / "lib/arm-none-eabi/newlib"),
+            "-Wl,--start-group",
+            "-lc",
+            "-lgcc",
+            "-Wl,--end-group",
+            "-o",
+            out / "newlib-modes.elf",
+        ],
+        "link-newlib-modes",
+    )
+    run(
+        [
+            sys.executable,
+            "sdk/tests/check_newlib_modes.py",
+            "--elf",
+            out / "newlib-modes.elf",
+            "--out",
+            out / "newlib-modes.json",
+        ],
+        "newlib-modes",
+    )
     sources = [
         ROOT / name
         for name in [
@@ -133,6 +194,10 @@ def main() -> None:
             "sdk/src/newlib_port.c",
             "sdk/tests/port_test.c",
             "sdk/tests/storage_port_test.c",
+            "sdk/tests/newlib_modes.c",
+            "sdk/tests/check_newlib_modes.py",
+            "sdk/app.ld",
+            "apps/src/standard_c.c",
             "sdk/tests/include/reent.h",
             "sdk/include/aspex_sdk.h",
             "services/include/aspex.h",
@@ -147,10 +212,13 @@ def main() -> None:
         ]
     ]
     report = {
-        "schema": "aspex.sdk.host-checks.v1",
+        "schema": "aspex.sdk.contract-checks.v2",
         "result": "pass",
-        "target_newlib_execution": False,
-        "arm_execution": False,
+        "host_contracts": {"result": "pass", "arm_execution": False},
+        "target_newlib_execution": True,
+        "arm_execution": True,
+        "original_os_execution": False,
+        "target_stdio_contract": json.loads((out / "newlib-modes.json").read_text()),
         "commands": commands,
         "source_sha256": {
             str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sources
@@ -159,7 +227,7 @@ def main() -> None:
     (out / "verification.json").write_text(json.dumps(report, indent=2) + "\n")
     print(
         json.dumps(
-            {"result": "pass", "report": str(out / "verification.json"), "arm_execution": False},
+            {"result": "pass", "report": str(out / "verification.json"), "arm_execution": True},
             indent=2,
         )
     )

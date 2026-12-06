@@ -89,13 +89,13 @@
       }
     },
     {
-      "artifact": "standard-c-1.1.0",
+      "artifact": "standard-c-1.1.1",
       "source": "src/standard_c.c",
       "name": "STANDARD_C",
       "display_name": "Standard C files",
       "description": "Standard C random access, shared and workspace persistence, external resources and allocation recovery.",
       "app_id": 6,
-      "app_version": 65792,
+      "app_version": 65793,
       "capabilities": 65314,
       "stack_bytes": 16384,
       "heap_bytes": 0,
@@ -137,13 +137,13 @@
       "standard_c": true
     },
     {
-      "artifact": "aspex-files-1.0.1",
+      "artifact": "aspex-files-1.0.2",
       "source": "src/files.c",
       "name": "ASPEX_FILES",
       "display_name": "Aspex Files",
       "description": "Browse files, exchange them over standard USB storage, and install applications or Runtime updates.",
       "app_id": 9,
-      "app_version": 65537,
+      "app_version": 65538,
       "capabilities": 122658,
       "stack_bytes": 8192,
       "heap_bytes": 0,

@@ -135,6 +135,18 @@ static int allocation_failure(void) {
   return valid;
 }
 
+static int resource_filename(const char* name) {
+  static const char expected[] = "sdk.txt";
+  for (size_t i = 0; i < sizeof(expected); ++i) {
+    unsigned char c = (unsigned char)name[i];
+    if (c >= 'A' && c <= 'Z')
+      c += 'a' - 'A';
+    if (c != (unsigned char)expected[i])
+      return 0;
+  }
+  return 1;
+}
+
 static int external_resource(void) {
   static const char expected[] = "Aspex standard C external resource\n";
   struct aspex_directory* directory = aspex_opendir("exchange:/Inbox");
@@ -143,7 +155,8 @@ static int external_resource(void) {
   struct ax_directory_entry entry;
   int found = 0, status;
   while ((status = aspex_readdir(directory, &entry)) == 1) {
-    if (!strcmp(entry.name, "sdk.txt"))
+    /* FAT preserves LFN spelling and the short-name NTRes case flags. */
+    if (resource_filename(entry.name))
       found = 1;
   }
   int closed = aspex_closedir(directory);

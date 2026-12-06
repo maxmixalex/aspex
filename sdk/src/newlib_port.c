@@ -270,6 +270,11 @@ int _open(const char* name, int flags, ...) {
     errno = current_api ? EINVAL : EBADF;
     return -1;
   }
+#ifdef O_BINARY
+  /* Every Aspex file namespace transfers bytes without text translation.
+   * ARM newlib's fopen adds O_BINARY for b modes before this syscall. */
+  flags &= ~O_BINARY;
+#endif
   const char* external = exchange_path(name);
   /* ABI 1.4/1.5 retain their sequential r/w contract. Never silently accept
    * O_EXCL: the original private-file open has no exclusive-create flag. */
