@@ -653,6 +653,62 @@ class DmaContract(unittest.TestCase):
         self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
         self.assertEqual(stock.events, ["shutdown", "initialize", "host-end", "release"])
 
+    def test_unplugged_initialized_start_preserves_the_hot_handoff_and_otg_state(self) -> None:
+        for quiet in (False, True):
+            with self.subTest(quiet=quiet):
+                stock = self.fixture()
+                stock.queue_deferred = True
+                # A completed HID connection can be unplugged before OTG_DET
+                # consumes the falling edge. A later rise then matches its
+                # cached VBUS value and cannot initialize a cold backend.
+                stock.uc.mem_write(0x11488 + 5, b"\x01")
+                stock.uc.mem_write(0x11488 + 72, words(1, 1))
+                stock.uc.mem_write(0x800440B0, words(0))
+                otg = bytes(stock.uc.mem_read(0x11488, 84))
+                if quiet:
+                    self.assertEqual(stock.invoke("ax_usb_msc_quiet_begin"), 0)
+                    self.assertEqual(stock.events, ["shutdown"])
+                self.assertEqual(stock.start(), 0)
+                self.assertEqual(stock.events.count("shutdown"), 1)
+                self.assertEqual(stock.events.count("initialize"), 1)
+                self.assertEqual(bytes(stock.uc.mem_read(0x1ABD0, 1)), b"\x01")
+                self.assertEqual(stock.word(0x1152C), 0)
+                self.assertEqual(bytes(stock.uc.mem_read(0x11488, 84)), otg)
+                # Replug needs no synthetic original-state write or timer
+                # edge: the existing hot controller has already been rebuilt.
+                stock.uc.mem_write(0x800440B0, words(2))
+                self.assertEqual(stock.invoke("task_init", 0), 0)
+                self.assertEqual(stock.command(0x12), 0)
+                self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+                if quiet:
+                    self.assertEqual(stock.events.count("initialize"), 1)
+                    self.assertEqual(stock.word(0x1152C), 0)
+                    self.assertEqual(stock.invoke("ax_usb_msc_quiet_end"), 0)
+                self.assertEqual(stock.events.count("initialize"), 2)
+                self.assertEqual(stock.word(0x1ABCC), 0x44AC)
+                self.assertEqual(stock.word(0x1152C), 0x1C000)
+                self.assertEqual(stock.word(COUNT), 17)
+                self.assertEqual(bytes(stock.uc.mem_read(0x11488, 84)), otg)
+
+    def test_unplugged_hot_start_failure_restores_hid_or_defers_to_original_stop(self) -> None:
+        for fault in ("shutdown_resumes_monitor", "shutdown_pending"):
+            with self.subTest(fault=fault):
+                stock = self.fixture()
+                stock.uc.mem_write(0x800440B0, words(0))
+                otg = bytes(stock.uc.mem_read(0x11488, 84))
+                setattr(stock, fault, True)
+                self.assertEqual(stock.start(), -11)
+                self.assertEqual(stock.events.count("shutdown"), 1)
+                self.assertEqual(stock.events.count("initialize"), int(fault != "shutdown_pending"))
+                self.assertEqual(stock.word(0x1ABCC), 0x44AC)
+                self.assertEqual(stock.word(COUNT), 17)
+                self.assertEqual(stock.events[-3:], ["host-eject", "host-end", "release"])
+                self.assertEqual(bytes(stock.uc.mem_read(0x11488, 84)), otg)
+                self.assertEqual(
+                    bytes(stock.uc.mem_read(0x1ABC1, 1)),
+                    b"\x01" if fault == "shutdown_pending" else b"\0",
+                )
+
     def test_normal_stop_waits_for_original_bot_csw_after_callback_return(self) -> None:
         stock = self.fixture()
         self.assertEqual(stock.start(), 0)

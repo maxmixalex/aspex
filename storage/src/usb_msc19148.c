@@ -507,11 +507,12 @@ static int task_init(ax_u32 interface_number) {
   lun_word(17, 512);
   return 0;
 }
-static int connection_ready(void) {
-  /* OTG_DET owns the physical VBUS transition. Mode 2 alone precedes its
-   * low-level reset; initialized is published after descriptor/controller
-   * initialization. A disconnected controller must await the next edge. */
-  return read_byte(USB_INITIALIZED) && read_word(USB_CONNECTION_MODE) == 2 && vbus_present();
+static int device_initialized(void) {
+  /* Mode 2 alone precedes the original low-level reset. Once initialized
+   * is published, a hot handoff must pair shutdown with initialization even
+   * if the cable just fell: OTG_DET may still cache the previous high level.
+   * Truly uninitialized controllers remain owned by its VBUS transition. */
+  return read_byte(USB_INITIALIZED) && read_word(USB_CONNECTION_MODE) == 2;
 }
 static void clear_lifecycle_flags(void) {
   write_byte(USB_INITIALIZED, 0);
@@ -572,14 +573,12 @@ static void worker_handoff(ax_u32 argument) {
                                                            : AX_OK;
   if (result == AX_OK && (!monitor_valid() || read_word(USB_MONITOR + 32)))
     result = AX_EXCHANGE_E_BUSY;
-  /* While leased, unplug/replug can occur before the monitor sees an edge.
-   * STOP may rebuild HID after an already completed low-level init even
-   * with VBUS currently low; cold START still belongs to the VBUS owner. */
-  usb.restart =
-      (ax_u32)(starting ? connection_ready()
-                        : read_byte(USB_INITIALIZED) && read_word(USB_CONNECTION_MODE) == 2);
-  if (starting && quiet.owned && quiet.restore_hid && read_word(USB_CONNECTION_MODE) == 2 &&
-      vbus_present())
+  /* Preserve a completed controller initialization across either direction
+   * of the handoff. A low physical VBUS is not proof that OTG_DET consumed
+   * the falling edge, so waiting for another rise can strand the new binding.
+   * The lease keeps original mode/cache untouched until the backend is ready. */
+  usb.restart = (ax_u32)device_initialized();
+  if (starting && quiet.owned && quiet.restore_hid && read_word(USB_CONNECTION_MODE) == 2)
     usb.restart = 1; /* Quiet already shut down a completely initialized HID. */
   int initialized = read_byte(USB_INITIALIZED);
   leave_critical(saved);
@@ -668,7 +667,7 @@ ax_status ax_usb_msc_quiet_begin(void) {
   }
   quiet.owned = 1;
   quiet.monitor_was_active = 1;
-  quiet.restore_hid = (ax_u32)connection_ready();
+  quiet.restore_hid = (ax_u32)device_initialized();
   pause_monitor_lease(&quiet.monitor_paused);
   result = read_word(USB_MONITOR + 32) ? AX_EXCHANGE_E_BUSY : AX_OK;
   leave_critical(saved);
