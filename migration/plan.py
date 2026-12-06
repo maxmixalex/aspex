@@ -11,7 +11,7 @@ from aspex_manager.protocol import ProtocolError
 from firmware.compatibility import load_profile
 from firmware.sb_gate import GateReport, inspect
 from migration.snapshot import FileRecord, validate_inventory
-from migration.typed import Transformation, migrate_file
+from migration.typed import PLATFORM_APP_NAME, Transformation, is_platform_entry, migrate_file
 from migration.values import EXTENDED_COMMANDS
 
 
@@ -70,6 +70,7 @@ class MigrationPlan:
     files: tuple[PlannedFile, ...]
     blockers: tuple[str, ...]
     mode: str = "uninstall"
+    remove_platform: bool = False
 
     @property
     def transformable(self) -> bool:
@@ -91,15 +92,23 @@ class MigrationPlan:
 
 
 def make_plan(
-    files: tuple[FileRecord, ...], profile: StockProfile, mode: str = "uninstall"
+    files: tuple[FileRecord, ...],
+    profile: StockProfile,
+    mode: str = "uninstall",
+    *,
+    remove_platform: bool = False,
 ) -> MigrationPlan:
     if mode not in ("uninstall", "legacy"):
         raise ValueError("Unknown migration mode")
+    if remove_platform and mode != "uninstall":
+        raise ValueError("Platform removal is unavailable during legacy upgrade preparation")
     commands = EXTENDED_COMMANDS if mode == "uninstall" else EXTENDED_COMMANDS - {"ASPEXRT"}
     validate_inventory(files)
     planned: list[PlannedFile] = []
     blockers: list[str] = []
     catalog_names: tuple[str, ...] | None = None
+    if remove_platform and not any(is_platform_entry(item.name, item.data) for item in files):
+        blockers.append(f"Platform removal requires an archived canonical {PLATFORM_APP_NAME}")
     app_files = {
         original_name_key(item.name[:-6]): item.name
         for item in files
@@ -118,6 +127,7 @@ def make_plan(
                 profile.configuration_tag,
                 commands,
                 preserve_native=mode == "legacy",
+                remove_platform=remove_platform,
             )
         except (ValueError, ProtocolError, IndexError, struct.error) as error:
             failure = str(error)
@@ -150,4 +160,4 @@ def make_plan(
         for name in catalog_names:
             if original_name_key(name) not in app_files:
                 blockers.append(f"Catalog App {name!r} has no matching archived .hpapp file")
-    return MigrationPlan(profile, tuple(planned), tuple(blockers), mode)
+    return MigrationPlan(profile, tuple(planned), tuple(blockers), mode, remove_platform)

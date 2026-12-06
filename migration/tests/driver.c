@@ -21,7 +21,7 @@ static void release(void* context, void* data) {
 }
 
 int main(int argc, char** argv) {
-  if (argc != 3 && argc != 4)
+  if (argc < 3 || argc > 5)
     return 90;
   unsigned kind = (unsigned)strtoul(argv[1], NULL, 10);
   fail_at = (unsigned)strtoul(argv[2], NULL, 10);
@@ -52,12 +52,22 @@ int main(int argc, char** argv) {
       break;
     }
   }
+  if (kind == 5) {
+    int valid = ax_migration_platform_app(input, bytes);
+    free(input);
+    return valid ? 0 : 3;
+  }
   struct ax_migration_memory memory = {NULL, allocate, release};
   struct ax_migration_result result;
   uint8_t template[400] = {0};
-  uint32_t mask = argc == 4 ? (uint32_t)strtoul(argv[3], NULL, 10) : AX_MIGRATION_ALL_COMMANDS;
-  int status = ax_migration_file_select(&memory, (enum ax_migration_file_kind)kind, input, bytes,
-                                        template, &result, mask);
+  uint32_t mask = argc >= 4 ? (uint32_t)strtoul(argv[3], NULL, 10) : AX_MIGRATION_ALL_COMMANDS;
+  int remove_platform = argc == 5 && strtoul(argv[4], NULL, 10);
+  int status;
+  if (remove_platform && kind == AX_MIGRATION_SETTINGS)
+    status = ax_migration_settings_remove_platform(&memory, input, bytes, &result, mask);
+  else
+    status = ax_migration_file_select(&memory, (enum ax_migration_file_kind)kind, input, bytes,
+                                      template, &result, mask);
   int io_failed = 0;
   if (!status)
     io_failed = fwrite(result.data, 1, result.bytes, stdout) != result.bytes;

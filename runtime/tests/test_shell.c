@@ -35,11 +35,14 @@ static unsigned char screens[2][127][256];
 static unsigned screen_index, surface_calls, launch_count, install_count, describe_count;
 static unsigned transfer_count, resize_count;
 static unsigned migration_count, migration_failures;
-static ax_u32 installed_kind = AX_INSTALL_AXRT;
+static unsigned prepare_count;
+static ax_status inspect_status, prepare_status;
+static ax_u32 installed_kind = AX_INSTALL_AXF, inspected_app_id = 7;
 static const ax_u32* keys;
 static size_t key_count, key_index;
 static int check_after_launch;
 static char launched[4096];
+static char prepared[4096];
 
 static void fixture_copy(char* destination, size_t capacity, const char* source) {
   size_t bytes = strlen(source) + 1;
@@ -299,8 +302,9 @@ static ax_status mock_inspect(void* context, const char* path, struct ax_install
   (void)context;
   (void)path;
   assert(!live_handles);
-  *out = (struct ax_install_info){.kind = installed_kind, .version = 0x30000};
-  return AX_OK;
+  *out = (struct ax_install_info){
+      .kind = installed_kind, .app_id = inspected_app_id, .version = 0x30000};
+  return inspect_status;
 }
 static ax_status mock_install(void* context, const char* path, struct ax_install_info* out) {
   (void)context;
@@ -315,6 +319,8 @@ static ax_status mock_describe(void* context, const char* path, struct ax_packag
   (void)path;
   ++describe_count;
   assert(!live_handles && out->size == sizeof(*out));
+  out->package.kind = installed_kind;
+  out->package.app_id = inspected_app_id;
   out->package.version = 0x30000;
   fixture_copy(out->name, sizeof(out->name), "Test application");
   out->icon_width = out->icon_height = 16;
@@ -357,6 +363,13 @@ static ax_status mock_migrate(void* context) {
     return AX_E_NO_SPACE;
   }
   return AX_OK;
+}
+static ax_status mock_prepare_maintenance(void* context, const char* path) {
+  (void)context;
+  assert(!live_handles && live_allocations && live_bytes);
+  fixture_copy(prepared, sizeof(prepared), path);
+  ++prepare_count;
+  return prepare_status;
 }
 static const struct ax_path_api paths = {sizeof(paths), mock_open,     mock_stat,
                                          mock_dir_open, mock_dir_read, mock_dir_close,
@@ -407,6 +420,11 @@ static void setup(const char* parent, const char* name) {
   write_limit = 17;
   write_budget = -1;
   directory_budget = -1;
+  prepare_count = migration_count = migration_failures = 0;
+  inspect_status = prepare_status = AX_OK;
+  installed_kind = AX_INSTALL_AXF;
+  inspected_app_id = 7;
+  prepared[0] = 0;
 }
 static void file_data(const char* path, const void* data, size_t size) {
   char host[4096];
@@ -565,6 +583,7 @@ static void ui_test(const char* directory) {
 }
 static void update_and_disk_test(const char* directory) {
   setup(directory, "update");
+  installed_kind = AX_INSTALL_AXRT;
   file_data("/Apps/UPDATE.AXRT", "runtime", 7);
   struct shell* s = shell_new();
   KEYS(AX_KEY_F6);
@@ -647,6 +666,66 @@ static void directory_failure_test(const char* directory) {
   assert(s->directory_status == AX_OK && s->rows == 2 && !s->selected);
   shell_free(s);
 }
+static void maintenance_test(const char* directory) {
+  setup(directory, "maintenance");
+  file_data("/Apps/MAINTENANCE.AXF", "a", 1);
+  inspected_app_id = AX_MAINTENANCE_APP_ID;
+  struct ax_shell_ops maintenance = {.size = sizeof(maintenance),
+                                     .launch = mock_launch,
+                                     .migrate = mock_migrate,
+                                     .prepare_maintenance = mock_prepare_maintenance};
+  migration_failures = 1;
+  /* Close the startup failure dialog, RUN, then confirm. Maintenance remains
+   * accessible when ordinary app launches are blocked by failed migration. */
+  KEYS(AX_KEY_F6, AX_KEY_F1, AX_KEY_F1);
+  assert(ax_shell_run(&api, &maintenance) == AX_SHELL_MAINTENANCE);
+  END_KEYS;
+  assert(migration_count == 1 && prepare_count == 1 && !launch_count);
+  assert(!strcmp(prepared, "/Apps/MAINTENANCE.AXF"));
+  assert(!live_allocations && !live_handles && !live_bytes);
+
+  prepare_count = 0;
+  KEYS(AX_KEY_F1, AX_KEY_F6, AX_KEY_ON_C);
+  assert(ax_shell_run(&api, &maintenance) == AX_OK);
+  END_KEYS;
+  assert(!prepare_count && !launch_count && !live_allocations && !live_handles);
+
+  prepare_status = AX_E_IO;
+  KEYS(AX_KEY_F1, AX_KEY_F1, AX_KEY_F6, AX_KEY_ON_C);
+  assert(ax_shell_run(&api, &maintenance) == AX_OK);
+  END_KEYS;
+  assert(prepare_count == 1 && !launch_count && !live_allocations && !live_handles);
+  prepare_status = AX_OK;
+
+  prepare_count = 0;
+  maintenance.prepare_maintenance = 0;
+  KEYS(AX_KEY_F1, AX_KEY_F6, AX_KEY_ON_C);
+  assert(ax_shell_run(&api, &maintenance) == AX_OK);
+  END_KEYS;
+  assert(!prepare_count && !launch_count && !live_allocations && !live_handles);
+  maintenance.prepare_maintenance = mock_prepare_maintenance;
+
+  inspect_status = AX_E_IO;
+  KEYS(AX_KEY_F1, AX_KEY_F6, AX_KEY_ON_C);
+  assert(ax_shell_run(&api, &maintenance) == AX_OK);
+  END_KEYS;
+  assert(!prepare_count && !launch_count && !live_allocations && !live_handles);
+  inspect_status = AX_OK;
+
+  installed_kind = AX_INSTALL_AXRT;
+  KEYS(AX_KEY_F1, AX_KEY_F6, AX_KEY_ON_C);
+  assert(ax_shell_run(&api, &maintenance) == AX_OK);
+  END_KEYS;
+  assert(!prepare_count && !launch_count && !live_allocations && !live_handles);
+  installed_kind = AX_INSTALL_AXF;
+
+  /* Details / RUN must return directly through the same handoff. Mark and
+   * copy first so scope exit also proves ownership of clipboard allocations. */
+  KEYS(AX_KEY_F2, AX_KEY_F3, AX_KEY_F6, AX_KEY_F6, AX_KEY_F2, AX_KEY_F1, AX_KEY_F1);
+  assert(ax_shell_run(&api, &maintenance) == AX_SHELL_MAINTENANCE);
+  END_KEYS;
+  assert(prepare_count == 1 && !launch_count && !live_allocations && !live_handles && !live_bytes);
+}
 int main(int argc, char** argv) {
   assert(argc == 2);
   paging_test(argv[1]);
@@ -656,7 +735,9 @@ int main(int argc, char** argv) {
   preview_test(argv[1]);
   migration_gate_test(argv[1]);
   directory_failure_test(argv[1]);
+  maintenance_test(argv[1]);
   assert(opened == closed && !live_handles && !live_allocations);
-  printf("Shell paging, file operations, physical keys, resident return, update and USB: PASS\n");
+  printf("Shell paging, file operations, physical keys, resident return, maintenance, update and "
+         "USB: PASS\n");
   return 0;
 }

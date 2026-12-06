@@ -16,6 +16,8 @@ from migration.values import EXTENDED_COMMANDS, CommandReference, unbind_native_
 
 APP_HEADER = struct.Struct("<6I")
 SETTINGS_BYTES = 0x470
+PLATFORM_APP_NAME = "Aspex.hpapp"
+PLATFORM_APP_ID = 0x41535058
 # Original Home saves an inactive view descriptor as a 32-bit -1 tag and
 # four zero words. It contains no serialized expression or class reference.
 EMPTY_SAVED_VIEW = b"\xff" * 4 + bytes(16)
@@ -123,6 +125,24 @@ def _native_workspace(name: str, data: bytes) -> NativeWorkspace:
     return NativeWorkspace.parse(b"\xf7\x01" + struct.pack(">I", len(payload)) + payload)
 
 
+def is_platform_entry(name: str, data: bytes) -> bool:
+    """Recognize only the exact v3 platform file, retaining user numeric settings."""
+    if name != PLATFORM_APP_NAME or len(data) != 60:
+        return False
+    words = struct.unpack("<15I", data)
+    return words[:2] == (15, 1) and words[6:] == (
+        32,
+        0x41435841,
+        1,
+        32,
+        PLATFORM_APP_ID,
+        0x00030000,
+        1,
+        1,
+        0,
+    )
+
+
 def migrate_app(
     name: str, data: bytes, function_template: bytes, preserve_native: bool = False
 ) -> Transformation:
@@ -161,9 +181,17 @@ def migrate_app(
 
 
 def migrate_settings(
-    data: bytes, configuration_tag: bytes, commands: frozenset[str] = EXTENDED_COMMANDS
+    data: bytes,
+    configuration_tag: bytes,
+    commands: frozenset[str] = EXTENDED_COMMANDS,
+    *,
+    remove_platform: bool = False,
 ) -> Transformation:
-    """Migrate history and Ans; preserve names, real/complex values and UI state.
+    """Migrate history and Ans; preserve real/complex values and UI preferences.
+
+    Removing the exact Aspex Catalog name is permitted only after the caller
+    verifies and archives its canonical platform file. Remaining names retain
+    their saved order; the original cold loader selects the first retained App.
 
     The caller must leave the calculator in a supported original view before
     taking the snapshot. Current-view and Program-editor state are deliberately
@@ -193,8 +221,20 @@ def migrate_settings(
             if len(record) % 2 or record[-2:] != b"\0\0":
                 raise ValueError("Unterminated calc.settings object-name directory")
             record.decode("utf-16le")
+    header = data[:SETTINGS_BYTES]
+    if remove_platform and any(name != "Aspex" and name.casefold() == "aspex" for name in names):
+        raise ValueError("Platform Catalog name does not match its exact canonical spelling")
+    if remove_platform and "Aspex" in names:
+        if apps == 1:
+            raise ValueError("Platform removal must retain another saved Catalog App")
+        position = names.index("Aspex")
+        del records[position]
+        names = names[:position] + names[position + 1 :]
+        changed_header = bytearray(header)
+        struct.pack_into("<I", changed_header, 0x1BC, apps - 1)
+        header = bytes(changed_header)
     return Transformation(
-        data[:SETTINGS_BYTES] + write_records(records),
+        header + write_records(records),
         "stock-settings",
         tuple(references),
         workspace_names=names,
@@ -208,10 +248,16 @@ def migrate_file(
     configuration_tag: bytes,
     commands: frozenset[str] = EXTENDED_COMMANDS,
     preserve_native: bool = False,
+    *,
+    remove_platform: bool = False,
 ) -> Transformation:
     lowered = name.casefold()
     if lowered == "calc.settings":
-        return migrate_settings(data, configuration_tag, commands)
+        return migrate_settings(data, configuration_tag, commands, remove_platform=remove_platform)
+    if remove_platform and name == PLATFORM_APP_NAME:
+        if not is_platform_entry(name, data):
+            raise ValueError("Platform removal requires the exact canonical Aspex file")
+        return Transformation(data, "platform-entry-removal", native_app_id=PLATFORM_APP_ID)
     if lowered.endswith((".hpprgm", ".hpappprgm")):
         return migrate_program(data, commands)
     if lowered.endswith(".hpapp"):

@@ -20,6 +20,7 @@ struct shell_name {
   char text[];
 };
 struct shell {
+  int maintenance;
   const struct ax_api* api;
   const struct ax_shell_ops* ops;
   void* screen;
@@ -1255,6 +1256,34 @@ static void update_runtime(struct shell* s, const char* path) {
     message(s, "UPDATE COMMITTED", "EXIT AND REOPEN ASPEX TO ACTIVATE", AX_OK);
 }
 static void run_application(struct shell* s, const char* path) {
+  struct ax_install_info info;
+  zero(&info, sizeof(info));
+  ax_status checked = s->api->storage->inspect(s->api->context, path, &info);
+  if (checked) {
+    message(s, "APPLICATION CHECK FAILED", path, checked);
+    return;
+  }
+  if (info.kind != AX_INSTALL_AXF) {
+    message(s, "APPLICATION CHECK FAILED", path, AX_E_TYPE);
+    return;
+  }
+  if (info.app_id == AX_MAINTENANCE_APP_ID) {
+    if (!s->ops || !s->ops->prepare_maintenance) {
+      message(s, "PLATFORM MAINTENANCE", "MAINTENANCE LOADER UNAVAILABLE", AX_E_UNAVAILABLE);
+      return;
+    }
+    if (!confirm(s, "ENTER PLATFORM MAINTENANCE?", "THE FILE MANAGER WILL CLOSE",
+                 "EXTERNAL BACKUP REQUIRED TO APPLY"))
+      return;
+    busy(s, "LOADING MAINTENANCE TOOL", path);
+    checked = s->ops->prepare_maintenance(s->ops->context, path);
+    if (checked)
+      message(s, "MAINTENANCE COULD NOT START", path, checked);
+    else
+      s->maintenance = 1;
+    return;
+  }
+
   if (s->migration_status) {
     message(s, "DATA MIGRATION REQUIRED", "DISK: GROW OR RETRY MIGRATION", s->migration_status);
     return;
@@ -1639,7 +1668,7 @@ ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops)
   if (s->directory_status == AX_E_NOT_FOUND && !s->disk_status)
     change_path(s, duplicate(s, "/"), 0);
   ax_status status = AX_OK;
-  for (;;) {
+  while (!s->maintenance) {
     draw(s, 0);
     if (!s->screen) {
       status = AX_E_UNAVAILABLE;
@@ -1709,6 +1738,8 @@ ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops)
         break;
     }
   }
+  if (s->maintenance)
+    status = AX_SHELL_MAINTENANCE;
   free_names(s, &s->marks);
   free_names(s, &s->clipboard);
   release(s, s->path);

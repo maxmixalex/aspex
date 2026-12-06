@@ -54,7 +54,7 @@ def write_archive(path: Path, plan: MigrationPlan, capture_receipt: dict[str, ob
     # Firmware-derived defaults stay in the private recovery archive, never in
     # the repository or an application package. Loading revalidates the plan.
     template = plan.profile.function_template
-    manifest = {
+    manifest: dict[str, object] = {
         "schema": SCHEMA,
         "profile": {
             "image_sha256": plan.profile.image_sha256,
@@ -68,6 +68,8 @@ def write_archive(path: Path, plan: MigrationPlan, capture_receipt: dict[str, ob
     }
     if plan.mode != "uninstall":
         manifest["migration_mode"] = plan.mode
+    if plan.remove_platform:
+        manifest["remove_platform"] = True
     blobs[_digest(template)] = template
     descriptor, temporary = tempfile.mkstemp(prefix=".aspex-migration-", dir=path.parent)
     os.close(descriptor)
@@ -141,10 +143,14 @@ def read_archive(path: Path) -> tuple[MigrationPlan, dict[str, object]]:
             replacements.append(
                 blob(row["after_sha256"], int_value(row["after_bytes"], "replacement bytes"))
             )
+        remove_platform = manifest.get("remove_platform", False)
+        if not isinstance(remove_platform, bool):
+            raise TypeError("Invalid platform-removal flag in migration archive")
         plan = make_plan(
             tuple(files),
             original_profile,
             str_value(manifest.get("migration_mode", "uninstall"), "migration mode"),
+            remove_platform=remove_platform,
         )
         if len(archive.namelist()) != len(expected) or set(archive.namelist()) != expected:
             raise ValueError("Unexpected or duplicate migration archive members")

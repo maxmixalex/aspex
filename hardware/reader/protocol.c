@@ -31,9 +31,11 @@ void anr_reader_init(struct anr_reader* reader, const struct anr_backend* backen
 }
 
 static int identify(struct anr_reader* reader, uint8_t* payload) {
+  reader->known_geometry = 0;
+  zero(reader->id, sizeof(reader->id));
   if (reader->backend->read_id(reader->backend->context, reader->id))
     return ANR_IO;
-  /* Only the experimentally identified K9F1G08U0D geometry is accepted.
+  /* Only the reference K9F1G08U0D geometry is accepted; this is not physical proof.
      Unknown physical parts are reported; no geometry is guessed. */
   static const uint8_t known[5] = {0xec, 0xf1, 0x00, 0x95, 0x40};
   reader->known_geometry = 1;

@@ -22,6 +22,7 @@ from typing import TypedDict
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from hardware.reader.check_protocol import compile_command as reader_compile_command
+from hardware.reader.check_target import compile_command as reader_target_compile_command
 from migration.build_helper import compile_command as helper_compile_command
 from migration.check import compile_command as migration_compile_command
 from migration.check import environment_compile_command, native_compile_command
@@ -62,6 +63,7 @@ RECEIPTS = (
     "app-build/build-report.json",
     "loader-checks/build.json",
     "sdk-checks/verification.json",
+    "reader-build/build.json",
 )
 
 
@@ -109,6 +111,10 @@ def new_output() -> Path:
 def build(output: Path, env: dict[str, str]) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     run(["make", "build", f"OUT={output}", f"PYTHON={sys.executable}"], env)
+    run(
+        [sys.executable, "-m", "hardware.reader", "build", "--out", str(output / "reader-build")],
+        env,
+    )
 
 
 def recorded_commands(output: Path) -> list[list[str]]:
@@ -161,6 +167,7 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(platform_compile_command(output / "analysis-platform"))
     result.append(shell_compile_command(output / "analysis-shell"))
     result.append(reader_compile_command(output / "analysis-reader.so"))
+    result.append(reader_target_compile_command(output / "analysis-reader-driver"))
     compiler = next(command[0] for command in result if "-mcpu=arm926ej-s" in command)
     for mode in ("legacy", "uninstall"):
         result.append(helper_compile_command(output / ("analysis-helper-" + mode), mode, compiler))
@@ -200,14 +207,15 @@ def compile_entries(
             next(arguments)
         elif (
             argument in inputs
-            or argument.endswith((".o", ".a"))
+            or argument.endswith((".o", ".a", ".S", ".s"))
             or argument in ("-c", "-no-pie", "-nostdlib", "-shared")
             or argument.startswith(("-Wl,", "-l"))
         ):
             continue
-        elif argument == "-mthumb-interwork":
-            # GCC code-generation switch; Clang uses ARM/Thumb interworking by
-            # default. Keep -mthumb/-marm and the ARM926 EABI settings intact.
+        elif argument in ("-mthumb-interwork", "-Wa,--noexecstack"):
+            # GCC code-generation switches; Clang uses ARM/Thumb interworking by
+            # default; the assembler stack note does not affect C analysis.
+            # Keep -mthumb/-marm and the ARM926 EABI settings intact.
             continue
         else:
             flags.append(argument)
@@ -273,6 +281,17 @@ def main() -> None:
         tidy(output, env)
     if args.task in ("cpp-test", "cpp-check"):
         run([sys.executable, "hardware/reader/check_protocol.py"], env)
+        run(
+            [
+                sys.executable,
+                "hardware/reader/check_target.py",
+                "--out",
+                str(output / "reader-checks"),
+                "--payload",
+                str(output / "reader-build"),
+            ],
+            env,
+        )
         run([sys.executable, "storage/check.py", "--out", str(output / "storage-checks")], env)
         run(["make", "test-catalog", f"PYTHON={sys.executable}"], env)
         run(

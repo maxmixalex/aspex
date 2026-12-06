@@ -1,0 +1,66 @@
+{
+  "schema": "aspex.sram-reader-references.v1",
+  "physical_device_acceptance": false,
+  "sources": [
+    {
+      "kind": "manufacturer register reference",
+      "title": "SigmaTel STMP3770 Reference Manual v1.04, 2008-03-14",
+      "url": "https://device.report/m/d19868297f397fed514c029980b118e69f2a86df738eaa81af2a5468d62bd04c.pdf",
+      "use": "Register facts only: SRAM, APBH, GPMI, PINCTRL, CLKCTRL, DIGCTL and USB."
+    },
+    {
+      "kind": "board and register facts",
+      "repository": "ExistOS-Team/ExistOS-For-HP39GII",
+      "commit": "af6233575451e3a6420320223734e35674069d54",
+      "paths": [
+        "OSLoader/drivers/stmp_gpmi.c",
+        "OSLoader/drivers/stmp_board.c",
+        "OSLoader/HAL/Hardware/registers/regsgpmi.h",
+        "OSLoader/HAL/Hardware/registers/regsapbh.h",
+        "OSLoader/HAL/Hardware/registers/regspinctrl.h",
+        "OSLoader/HAL/Hardware/registers/regsclkctrl.h",
+        "OSLoader/HAL/Hardware/registers/regsdigctl.h",
+        "OSLoader/HAL/Hardware/registers/regsusbctrl.h",
+        "OSLoader/HAL/Hardware/registers/regsusbphy.h"
+      ],
+      "use": "Register/descriptor facts independently expressed; GPL implementation not copied.",
+      "board_blob_sha": "2ea210fb291fab52c562433ccbdecd3f19b3dc25"
+    },
+    {
+      "kind": "MIT USB driver reference",
+      "repository": "ExistOS-Team/ExistOS-For-HP39GII",
+      "commit": "af6233575451e3a6420320223734e35674069d54",
+      "path": "OSLoader/drivers/stmp_usbdcd.c",
+      "blob_sha": "464dac34eb62687d4f396b2174871b3743381b87",
+      "license": "MIT, Copyright (c) 2018 hathach (tinyusb.org)",
+      "notice": "LICENSE-TinyUSB.txt"
+    },
+    {
+      "kind": "ROM transport facts",
+      "repository": "Rockbox/rockbox",
+      "path": "utils/imxtools/sbtools/sbloader.c",
+      "blob_sha": "9ab9edc6febffe2fbc0c426d48573b30255cacc4",
+      "use": "BLTC download command 2, 48-byte HID chunks, matching BLTS status; GPL implementation not copied."
+    },
+    {
+      "kind": "SB format facts",
+      "repository": "Rockbox/rockbox",
+      "path": "utils/imxtools/sbtools/sb.h",
+      "blob_sha": "b85add979711a92cb2814b8418b3e9f764c33c6a",
+      "use": "SB1.1 header/command fields; no vendor-signature claim."
+    },
+    {
+      "kind": "private-test USB identity",
+      "url": "https://pid.codes/1209/0001/",
+      "use": "Private in-house testing only; not unique and not for redistributed hardware."
+    },
+    {
+      "kind": "documented ROM-entry sequence, not physical acceptance",
+      "repository": "ExistOS-Team/ExistOS-For-HP39GII",
+      "commit": "af6233575451e3a6420320223734e35674069d54",
+      "path": "README.md",
+      "blob_sha": "38d65cd4e87f82fea3c302677371e5c078464fda",
+      "use": "Generic installation and OSLoader (RAM): no batteries, hold ON/C while connecting USB; expected HID 066f:3770. No subsequent updater or flashing steps are used."
+    }
+  ]
+}

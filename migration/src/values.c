@@ -127,9 +127,21 @@ static int text_record(const uint8_t* data, uint32_t bytes, int allow_empty) {
     return allow_empty;
   if ((bytes & 1u) || bytes < 2 || half(data + bytes - 2))
     return 0;
-  for (uint32_t i = 0; i + 2 < bytes; i += 2)
-    if (!half(data + i))
+  for (uint32_t i = 0; i + 2 < bytes; i += 2) {
+    uint32_t unit = half(data + i);
+    if (!unit)
       return 0;
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      if (i + 4 >= bytes)
+        return 0;
+      uint32_t next = half(data + i + 2);
+      if (next < 0xdc00 || next > 0xdfff)
+        return 0;
+      i += 2;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      return 0;
+    }
+  }
   return 1;
 }
 
@@ -166,6 +178,93 @@ static int native_app_valid(const uint8_t* data, uint32_t bytes) {
     cursor += 8 + padded;
   }
   return 1;
+}
+
+int ax_migration_platform_app(const uint8_t* source, uint32_t bytes) {
+  return source && bytes == 60 && word(source) == 15 && word(source + 4) == 1 &&
+         word(source + 24) == 32 && word(source + 28) == 0x41435841 && word(source + 32) == 1 &&
+         word(source + 36) == 32 && word(source + 40) == 0x41535058 &&
+         word(source + 44) == 0x00030000 && word(source + 48) == 1 && word(source + 52) == 1 &&
+         !word(source + 56);
+}
+
+static int same_bytes(const uint8_t* first, const uint8_t* second, uint32_t bytes) {
+  for (uint32_t i = 0; i < bytes; ++i)
+    if (first[i] != second[i])
+      return 0;
+  return 1;
+}
+
+int ax_migration_settings_remove_platform(const struct ax_migration_memory* memory,
+                                          const uint8_t* source, uint32_t bytes,
+                                          struct ax_migration_result* result,
+                                          uint32_t command_mask) {
+  int status = ax_migration_file_select(memory, AX_MIGRATION_SETTINGS, source, bytes, NULL, result,
+                                        command_mask);
+  if (status)
+    return status;
+  static const uint8_t name[12] = {'A', 0, 's', 0, 'p', 0, 'e', 0, 'x', 0, 0, 0};
+  uint32_t apps = word(result->data + 0x1bc);
+  uint32_t cursor = 0x470, removed_at = 0, removed_bytes = 0;
+  for (uint32_t i = 0; i < apps; ++i) {
+    /* file_select has validated every extent; all records are owned here. */
+    uint32_t length = word(result->data + cursor);
+    if (length <= 2) {
+      status = -1;
+      break;
+    }
+    for (uint32_t previous = 0x470; previous < cursor;) {
+      uint32_t previous_length = word(result->data + previous);
+      if (previous_length == length &&
+          same_bytes(result->data + previous + 4, result->data + cursor + 4, length)) {
+        status = -1;
+        break;
+      }
+      previous += 4 + previous_length;
+    }
+    if (status)
+      break;
+    if (length == sizeof(name) && !same_bytes(result->data + cursor + 4, name, sizeof(name))) {
+      uint32_t matched = 0;
+      for (uint32_t j = 0; j < 5; ++j) {
+        uint32_t unit = half(result->data + cursor + 4 + 2 * j);
+        uint32_t canonical = name[2 * j];
+        if (unit >= 'A' && unit <= 'Z')
+          unit += 'a' - 'A';
+        if (unit == 0x017f)
+          unit = 's';
+        if (canonical >= 'A' && canonical <= 'Z')
+          canonical += 'a' - 'A';
+        if (unit == canonical)
+          ++matched;
+      }
+      if (matched == 5) {
+        status = -1;
+        break;
+      }
+    }
+    if (length == sizeof(name) && same_bytes(result->data + cursor + 4, name, sizeof(name))) {
+      if (apps == 1) {
+        status = -1;
+        break;
+      }
+      removed_at = cursor;
+      removed_bytes = 4 + length;
+    }
+    cursor += 4 + length;
+  }
+  if (status) {
+    memory->release(memory->context, result->data);
+    *result = (struct ax_migration_result){0};
+    return status;
+  }
+  if (removed_bytes) {
+    for (uint32_t i = removed_at; i < result->bytes - removed_bytes; ++i)
+      result->data[i] = result->data[i + removed_bytes];
+    result->bytes -= removed_bytes;
+    put_word(result->data + 0x1bc, apps - 1);
+  }
+  return 0;
 }
 
 int ax_migration_file_select(const struct ax_migration_memory* memory,

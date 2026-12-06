@@ -44,4 +44,16 @@ int ax_migration_value_select(const struct ax_migration_memory*, const uint8_t*,
 int ax_migration_file_select(const struct ax_migration_memory*, enum ax_migration_file_kind,
                              const uint8_t*, uint32_t, const uint8_t* function_template,
                              struct ax_migration_result*, uint32_t command_mask);
+/* Exact 60-byte v3 platform body, allowing all original numeric settings.
+ * This does not prove filename ownership: the caller must also require exact
+ * UTF-16 Aspex.hpapp and verify its complete external backup before deletion. */
+int ax_migration_platform_app(const uint8_t*, uint32_t);
+
+/* Unbind settings and remove the exact Aspex name if it is present once.
+ * The caller must first prove and archive the canonical platform file.
+ * All other header bytes and retained App-name order remain unchanged.
+ * Duplicate/empty names and removal of the sole saved App fail closed. */
+int ax_migration_settings_remove_platform(const struct ax_migration_memory*, const uint8_t*,
+                                          uint32_t, struct ax_migration_result*,
+                                          uint32_t command_mask);
 #endif

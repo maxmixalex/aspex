@@ -77,12 +77,13 @@ def main() -> None:
         requests: list[tuple[str, int | None]] = []
         identity = bytearray.fromhex("ecf1009540000000")
         inject_error = False
+        inject_id_error = False
 
         def read_id(context: int | None, output: ctypes._Pointer[ctypes.c_uint8]) -> int:
             requests.append(("id", None))
             for i, value in enumerate(identity):
                 output[i] = value
-            return 0
+            return -1 if inject_id_error else 0
 
         def read_page(
             context: int | None, page: int, output: ctypes._Pointer[ctypes.c_uint8]
@@ -163,6 +164,13 @@ def main() -> None:
         status, response = run(frame(2, length=PAGE_BYTES))
         assert status == -5 and response[32:] == bytes(PAGE_BYTES)
         inject_error = False
+        inject_id_error = True
+        assert run(frame(1))[0] == -5
+        before = len(requests)
+        assert run(frame(2, length=PAGE_BYTES))[0] == -4
+        assert len(requests) == before
+        inject_id_error = False
+        assert run(frame(1))[0] == 0
         identity[0] = 0xAD
         assert run(frame(1))[0] == 0
         before = len(requests)
