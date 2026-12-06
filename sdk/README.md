@@ -2,20 +2,31 @@
 
 The SDK builds standalone ARM applications against the public API in
 `services/include/aspex.h`. A program can either implement `axf_app_entry`
-directly or use **standard C `int main(void)` with newlib**. The latter links
-newlib and the GCC runtime into the application, not into the Aspex Runtime.
+directly or use **standard C `int main(void)` with newlib**. Standard C applications
+link the required newlib and GCC runtime routines into their own executable.
 The target is ARM926EJ-S, little-endian ARM EABI5, software floating point.
 
 ## Start here
 
 The [Hello World tutorial](../docs/development/hello-world.md) builds a standalone
-graphical C application, packages it as AXF, installs it through the original
-Program flow and launches it from Apps. A [Simplified Chinese edition](../docs/zh-CN/hello-world.md)
+graphical C application, produces an independent AXF and complete App package,
+installs it through Files and launches it from Apps. A [Simplified Chinese edition](../docs/zh-CN/hello-world.md)
 is also available. Continue below for the full service and C-library contract.
 
-ABI 1.5 adds [workspace files](../docs/development/workspace-storage.md) alongside
-the existing app-shared named files. The graphical Tally example demonstrates
-both scopes and original App SAVE behavior without changing the ABI 1.4 prefix.
+ABI 1.6 adds [random-access files, exchange paths and storage management](../docs/development/file-services.md).
+The ABI 1.4 and 1.5 prefixes remain compatible. The graphical Tally example
+demonstrates app-shared and [workspace files](../docs/development/workspace-storage.md),
+including original App SAVE behavior. [PNG icons](../docs/development/icons.md)
+are converted by the package builder into the existing monochrome metadata.
+
+Validate the API prefix for the ABI declared by the application: use
+`AX_API_V1_4_BYTES` (112), `AX_API_V1_5_BYTES` (116), or `AX_API_V1_6_BYTES` (132),
+together with the corresponding version, capability and function-pointer
+checks. Rebuilding an ABI 1.4 or 1.5 application with newer headers must not
+change that check to the latest `sizeof(struct ax_api)`: doing so would raise
+its actual Runtime requirement while leaving the manifest's minimum unchanged.
+Optional later services need a separate prefix and capability check before
+reading their appended fields.
 
 ## Standard main
 
@@ -42,8 +53,14 @@ supplies `axf_app_entry`, initializes newlib's C init arrays, calls main, execut
 normal C exit processing, flushes streams and closes any remaining descriptors
 before returning to Aspex. The complete example is
 [`apps/src/standard_c.c`](../apps/src/standard_c.c). It sorts an allocated array,
-formats text, writes and reopens a private file, checks its content, then calls
-`exit(21)`.
+formats text and checks private text I/O. Version 1.1.0 also exercises update,
+append, random access and zero-filled gaps in shared and workspace files, keeps
+separate run counters, and verifies allocation-failure recovery. Its display
+reports each result; **F1** repeats the checks and **F6** exits through C `exit`.
+For its exchange-resource row, copy [`apps/resources/sdk.txt`](../apps/resources/sdk.txt)
+unchanged to `Inbox` through USB. The example discovers and reads that file
+through public directory and stdio APIs. See the
+[example instructions](../apps/README.md#examples) for exact contents and results.
 
 Example manifest:
 
@@ -79,11 +96,11 @@ poetry run python apps/build.py --manifest /path/to/my-app/manifest.json \
   --out build/my-app --dist dist/my-app
 ```
 
-See [`apps/README.md`](../apps/README.md) for toolchain setup, metadata and the
-sequential carrier installation workflow. The explicit USB stream mode uses
-ordinary front-panel Program execution and checks actual management returns;
-it keeps only one small carrier resident. F7 invokes the original parser, while
-the Program editor's CHECK command remains available to diagnose source errors.
+See [`apps/README.md`](../apps/README.md) for toolchain setup and metadata,
+and [native App distribution](../docs/development/native-app-distribution.md)
+for the AXF-bearing original App envelope. The Program carrier workflow remains
+available for compatibility and initial transitions. Its explicit USB stream
+mode uses ordinary front-panel Program execution and checks management returns.
 After installation, launch a GUI application from the original Apps Catalog.
 
 ## Public services from C
@@ -115,35 +132,43 @@ host operating-system file descriptors.
 |---|---|
 | `malloc`, `calloc`, `realloc`, `free` | Original OS heap through invocation-scoped API ownership; allocation failure sets `ENOMEM` |
 | `aligned_alloc`, `memalign`, `posix_memalign` | Checked alignment/size, owned raw allocation with internal alignment metadata; no static arena |
-| `fopen`, `fread`, `fwrite`, `fgets`, `fputs`, `fprintf`, `fflush`, `fclose` | Newlib buffered I/O over private named-file services |
-| Read mode `r`/`rb` | Existing private file, sequential reads |
-| Write mode `w`/`wb` | Replace/create private file, sequential writes |
-| Append, read/write update or exclusive-create modes | Rejected with `ENOTSUP`; the stock adapter verifies only read-existing and create-or-truncate writes. Unsupported flags are rejected before any file is opened |
-| `fseek`/`lseek` | Underlying seek reports `ESPIPE`; do not depend on random-access file semantics |
+| `fopen`, `fread`, `fwrite`, `fgets`, `fputs`, `fprintf`, `fflush`, `fclose` | Newlib buffered I/O over the explicitly selected file namespace |
+| Read mode `r`/`rb` | Open an existing file |
+| Write mode `w`/`wb` | Replace or create a file |
+| `r+`, `w+`, `a`, `a+` and binary equivalents | Available with ABI 1.6 and `AX_CAP_FILE_SEEK`; older Runtimes reject unsupported modes before opening a file |
+| Exclusive creation | Supported for `exchange:` paths; private-file opens reject `O_EXCL` with `ENOTSUP` |
+| `fseek`, `ftell`, `lseek`, `fstat` | Actual position and size with ABI 1.6; legacy sequential services report `ESPIPE` for seek |
+| `mkdir`, `rename`, `remove` / `unlink`, `stat` | Exchange paths; cross-namespace rename is rejected |
+| `aspex_opendir`, `aspex_readdir`, `aspex_closedir` | Invocation-owned iteration over exchange directories |
 | `snprintf`, `sprintf`, string functions, `qsort`, numeric conversions | Supplied by linked newlib; normal C buffer-size rules apply |
 | `exit`, `atexit`, normal main return | C exit processing followed by synchronous return through the SDK entry |
 | Standard input | No terminal input descriptor; use the key API |
 | `stdout` / `stderr` | Optional application-defined output sink; otherwise writes fail with `ENOSYS` |
-| Wall-clock time, processes, links, unlink, path stat | No matching OS service is claimed; adapters report unsupported operations |
+| Wall-clock POSIX time, processes and hard links | No matching OS service is claimed; adapters report unsupported operations |
 
 `aspex_set_output(callback)` installs an application-owned text sink for stdout
 and stderr. It can render text using the graphics API or copy it to another
 owned destination. The callback must report the accepted byte count. The SDK
 does not silently claim that text appeared on a display when no sink is set.
 
-A filename is a UTF-8 **leaf** inside the application's private namespace.
-Paths and traversal are rejected. The names are prefixed with the stable app ID
-and converted to the original filesystem's UTF-16 representation. A package
-update preserves this namespace; package removal preserves its data. Stock open
-errors that do not have a verified public classification are reported as `EIO`,
-not guessed to be `ENOENT` or another POSIX condition.
+An unprefixed filename is a UTF-8 **leaf** inside the application's private
+namespace. Paths and traversal are rejected in that namespace. The names are
+prefixed with the stable app ID and converted to the original filesystem's
+UTF-16 representation. A package update preserves these files; package removal
+preserves them for reinstall or recovery. `workspace:document.bin` selects the
+current App's private workspace. `exchange:/Resources/book.txt` selects a path
+on the FAT exchange volume. These scopes are explicit; see the
+[file service contract](../docs/development/file-services.md) for ownership,
+directory APIs and host/device access rules. Stock open errors without a
+verified public classification are reported as `EIO`.
 
 Since Runtime 2.0.3, closing a writable file requests the original storage
 barrier after the underlying file close. `fclose` reports a failed close/barrier
 as an I/O error; ordinary exit also closes remaining descriptors. `fflush`
 drains newlib's stream buffer through the write service, but it does not by
 itself close the file or promise a media commit. A read-only close does not
-invoke the storage barrier. The public service-table ABI remains 1.4.
+invoke the storage barrier. ABI 1.6 appends services to the published prefixes;
+it does not change the layout or meaning of the ABI 1.4 fields.
 
 C allocation functions include their own alignment metadata. Pair C allocations
 with `free`/`realloc`; pair raw API allocations with `mem_free`/`mem_realloc`.

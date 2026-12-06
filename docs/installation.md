@@ -6,12 +6,38 @@ behavior and outstanding hardware conditions are listed in
 [Compatibility](compatibility.md) and [Acceptance](acceptance.md).
 
 Aspex installation has two stages. Install the matching permanent Bootstrap,
-then install the external Runtime and applications as files. Ordinary later
-Runtime and application updates use the second stage only. The 2.1 release
-requires Bootstrap ABI 1.1; an existing 2.0.3 environment also needs that
-Bootstrap update. ABI 1.0–1.4 applications remain compatible. Preserve the most recent stopped
-NAND when starting the next model session; an old checkpoint also contains old
-user data.
+then install the external Runtime and applications as files. The complete App
+path requires Bootstrap ABI 1.2 and Runtime 2.2.0 or later. Existing ABI 1.0–1.5
+AXFs remain compatible according to their declared requirements; the current
+SDK's ABI 1.6 adds file and exchange services. See the
+[component table](user/compatibility.md#match-bootstrap-runtime-and-applications)
+for the distinction between compatibility minimums and the development candidate.
+Preserve the most recent stopped NAND when starting the next model session; an
+old checkpoint also contains old user data.
+
+## Normal installation through Files
+
+On a compatible environment that already has Bootstrap, Runtime and **Aspex
+Files**, use Files for ordinary application and Runtime updates:
+
+1. Open **Apps → Aspex Files → START**. On first use, choose **F4 — CREATE** and
+   confirm creation of the 4 MiB exchange volume in the original filesystem.
+2. Enter **F1 — USB TRANSFER** and copy a complete `.axapp` to the disk's `Inbox`.
+3. Safely eject the disk on the computer and wait for Files to finish USB mode.
+4. Choose **F2 — INBOX**, inspect the package and confirm installation.
+5. Return to the original Apps Catalog and START the installed application.
+
+An `.axapp` contains an independent AXF together with its original App name,
+workspace, Note and linked Program. Files also accepts AXF packages and AXRT
+Runtime updates. Copying a file alone neither installs nor executes it. PC
+Manager is optional; the checked Windows Connectivity Kit has no App-file import
+menu. See [Files](user/files.md) and the separately recorded
+[USB host acceptance](user/compatibility.md#usb-host-acceptance). Standard MSC
+protocol support does not establish acceptance on every computer or device.
+
+The following source-built model procedure provisions Bootstrap, Runtime and
+Files when this normal path is not yet available. Its bounded Program streams
+also remain a recovery route when Runtime or Files cannot run.
 
 ## 1. Build and install the bootstrap
 
@@ -62,7 +88,8 @@ bootstrap, whereas an AXRT installation changes only the external Runtime.
 ## 2. Install Runtime and GraphPad through ordinary Programs
 
 The full build produces the independent Runtime, applications and a combined
-stream manifest. Each part is a small ordinary HP Program. The host repeatedly
+Runtime/GraphPad stream manifest. This is the provisioning and recovery path.
+Each part is a small ordinary HP Program. The host repeatedly
 replaces one reserved carrier name, verifies the original USB receiver's source
 readback, selects that Program in the original Program Catalog and presses
 **RUN**. It verifies the actual native command returns before advancing.
@@ -80,14 +107,31 @@ poetry run python emulator/usb_import.py \
   --execute-stream --out runs/graphpad-install
 ```
 
+Then install Files from its own generated manifest, continuing from that saved
+state. The combined GraphPad manifest does not include Files:
+
+```sh
+poetry run python emulator/usb_import.py \
+  --seed runs/graphpad-install/nand-checkpoint.bin.gz \
+  --firmware build/platform/firmware/aspex-runtime-rev19148.sb \
+  --build-dir build/platform/bootstrap \
+  --runtime build/platform/runtime/aspex-runtime.axrt \
+  --runtime-build build/platform/runtime-build \
+  --binary build/emulator/qemu-system-arm \
+  --binary-receipt build/emulator/build-receipt.json \
+  --imports build/platform/installers/aspex-files-1.0.1.stream.json \
+  --execute-stream --out runs/files-install
+```
+
 `AXCHUNK` is the default disposable Program name. Do not use the name of a user
 Program: the original transfer replaces that Program's source. The final carrier
 is replaced with a small completion receipt that calls `ASPEXRT(7,0,0)`. The
 runner executes this receipt through the original Program Catalog and requires
 a successful storage-sync result. The carrier may subsequently be deleted
 through the original Program Catalog. This workflow requires the current
-bootstrap with explicit storage synchronization, the current firmware image's
-mapper reserved-region repair, and Runtime 2.1.0 or later. The stream runner checks the
+Bootstrap with explicit storage synchronization, the current firmware image's
+mapper reserved-region repair, and a Runtime satisfying that Bootstrap's version
+floor: 2.2.0 for ABI 1.2. The stream runner checks the
 firmware profile before creating a working NAND or starting the model, and
 rejects an older integration image without this repair. Updating only AXRT does
 not update the permanent bootstrap or original-system instruction.
@@ -96,7 +140,9 @@ The default 2,048 package bytes per carrier bounds temporary interpreter memory.
 It is not an application-size limit. The manifest binds every source and the
 complete AXRT/AXF checksum, and only the final part publishes a package. Do not
 upload all same-name parts without executing them in order. Omitting
-`--execute-stream` performs a source transfer only.
+`--execute-stream` performs a source transfer only. Keeping a chain of every
+parsed installer Program resident can exhaust the original interpreter's memory;
+use the single-carrier stream for both small and large packages.
 
 The runner verifies the actual selected Program name and source, checks native
 returns, waits for the original RUN/evaluation frames to return, and returns to
@@ -138,7 +184,7 @@ not a substitute for that check.
 poetry run python emulator/ui.py \
   --binary build/emulator/qemu-system-arm \
   --candidate build/platform/firmware/aspex-runtime-rev19148.sb \
-  --seed runs/graphpad-install/nand-checkpoint.bin.gz \
+  --seed runs/files-install/nand-checkpoint.bin.gz \
   --out runs/graphpad-use --port 8765
 ```
 
@@ -156,9 +202,18 @@ required to start a graphical app.
 
 ## Install and update another application
 
-Build an independent AXF using [the SDK](../sdk/README.md). Keep the application's
-unique `app_id` stable and increase `app_version` for an update. Generate a
-stream from the new file:
+Use the normal Files workflow above with a complete `.axapp` or independent AXF.
+An update keeps the application's unique `app_id` and increases `app_version`
+when its executable content changes. Files can finish Catalog coordination by
+retrying an exactly identical file after a commit; it rejects changed content
+at the installed version and downgrades. A same-name update preserves the
+receiving workspace and personal fields. A new App name can create a separate
+workspace. See [App distribution](development/native-app-distribution.md).
+
+For source development, build an independent AXF using [the SDK](../sdk/README.md)
+and produce a complete App with the
+[App packaging tool](development/native-app-distribution.md). If Files is not
+available, generate the retained fallback stream from the AXF:
 
 ```sh
 poetry run python apps/tools/make_installer.py dist/apps/my-app.axf \
@@ -187,6 +242,12 @@ provides workspace files inside each original App body; SAVE copies their
 current contents and subsequent edits remain independent. See the
 [workspace storage contract](development/workspace-storage.md).
 
+The complete original **SEND** path includes that workspace, its Note and
+linked Program, and the verified independent AXF. It does not include Runtime
+or shared application-private files. The receiver needs the compatible platform;
+code received through original SEND is installed on first START. Physical
+calculator-to-calculator SEND remains a separate acceptance item.
+
 Original Apps **Delete** removes the selected workspace. Other SAVE copies
 remain usable; deleting the final copy also uninstalls the native package.
 Original **Clear All** follows the original confirmation flow, removes GUI
@@ -207,17 +268,24 @@ PPL management remains available for scripts and development:
 
 ## Update, remove or recover Runtime
 
-Build a higher Runtime version and generate its AXRT stream:
+On a running compatible platform, inspect and confirm an AXRT update in Files.
+For a source-built update, build the Runtime version configured in the project
+metadata. Confirm it is newer than the active version before installing:
 
 ```sh
-poetry run python integration/build_runtime.py --version 0x00020101 \
+poetry run python integration/build_runtime.py \
   --out build/runtime-update --dist dist/runtime-update
+```
+
+If Runtime is absent or Files cannot run, generate the recovery stream:
+
+```sh
 poetry run python apps/tools/make_installer.py dist/runtime-update/aspex-runtime.axrt \
   --stream --name AXCHUNK --out dist/runtime-installers
 ```
 
-Use the same USB/Program workflow with the latest state and a compatible
-Bootstrap ABI 1.1. The Bootstrap refuses Runtime versions before 2.1 in staging,
+Use the same bounded USB/Program workflow with the latest state and a compatible
+Bootstrap ABI 1.2. This Bootstrap refuses Runtime versions before 2.2.0 in staging,
 active selection, fallback and rollback, so old code cannot discard workspace
 metadata. For later compatible updates, the Bootstrap remains unchanged.
 For mixed manifests observed across an update, `--additional-runtime AXRT
@@ -242,8 +310,14 @@ Runtime removal preserves installed AXF packages, private application data and
 ordinary user objects. Reinstalling Runtime restores their execution path.
 The permanent compatibility shim remains so persisted command and App types
 still have valid original-system entry points. Removing that shim and returning
-to an unmodified stock system requires a separate object-migration procedure;
-flashing an old NAND image restores old user data as well.
+to an unmodified stock system requires the separate
+[object-migration procedure](development/bootstrap-migration.md). It converts
+native Apps to stock Function placeholders and verifies an external archive of
+the exact original native bodies, including their workspace-file contents,
+before applying changes. Shared private files remain on the data volume; the
+replaced native workspace body is recoverable from the archive, not from the
+Function placeholder. Keep the archive until native restoration is verified.
+Flashing an old NAND image also restores its older user data.
 
 If a transfer stops, retain its report and do not assume a final publication.
 Restart a complete package stream from BEGIN using the latest stopped state.

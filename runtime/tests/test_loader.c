@@ -226,6 +226,18 @@ static struct file fixture_app(void) {
   rechecksum(&f);
   return f;
 }
+struct source_fixture {
+  const struct file* file;
+  int fail;
+};
+static int32_t read_source(void* context, uint32_t offset, void* out, uint32_t bytes) {
+  const struct source_fixture* source = context;
+  if (source->fail || offset > source->file->n || bytes > source->file->n - offset)
+    return -1;
+  for (uint32_t index = 0; index < bytes; ++index)
+    ((unsigned char*)out)[index] = source->file->data[offset + index];
+  return (int32_t)bytes;
+}
 static struct file disk_file(const char* path) {
   struct file f = {.present = 1};
   FILE* s = fopen(path, "rb");
@@ -299,6 +311,55 @@ static int32_t visit(void* context, const struct axl_catalog_entry* entry) {
   ++*count;
   return 0;
 }
+static void source_validation(struct fixture* f, const struct axl_io* io) {
+  struct file original = fixture_app();
+  struct file checked = original;
+  struct axl_metadata metadata = {0};
+  struct axl_image image = {0};
+  struct source_fixture source = {&f->files[1], 0};
+  unsigned publishes = f->publishes, truncates = f->truncate_opens;
+  put(checked.data + 68, 0x80000u);
+  put(checked.data + 76, 24u + 0x80000u);
+  rechecksum(&checked);
+  f->files[1] = checked;
+  f->allocation_limit = 1;
+  CHECK(axl_validate_source(io, 1, &api, read_source, &source, &metadata) == AXL_OK);
+  CHECK(metadata.h.memory == 24u + 0x80000u && !metadata.allocation);
+  axl_metadata_free(io, &metadata);
+  CHECK(axl_load(io, 1, &api, &image) == AXL_E_RESOURCE);
+  CHECK(f->publishes == publishes && f->truncate_opens == truncates);
+  clean(f);
+  f->allocation_limit = 0;
+
+  for (unsigned scenario = 0; scenario < 5; ++scenario) {
+    checked = original;
+    if (scenario == 0)
+      put(checked.data + 144, 9); /* unaligned offset */
+    else if (scenario == 1)
+      put(checked.data + 148, 8); /* duplicate offset */
+    else if (scenario == 2)
+      put(checked.data + 148, 4); /* descending offsets */
+    else if (scenario == 3)
+      put(checked.data + 148, 16); /* outside the image */
+    else
+      put(checked.data + 140, 24); /* exactly past image+BSS */
+    rechecksum(&checked);
+    f->files[1] = checked;
+    CHECK(axl_validate_source(io, 1, &api, read_source, &source, &metadata) == AXL_E_RELOC);
+    CHECK(!metadata.allocation && !metadata.h.app_id);
+    rejection(f, io, &checked, AXL_E_RELOC);
+  }
+  f->files[1] = original;
+  source.fail = 1;
+  CHECK(axl_validate_source(io, 1, &api, read_source, &source, &metadata) == AXL_E_IO);
+  CHECK(!metadata.allocation && !metadata.h.app_id);
+  source.fail = 0;
+  f->files[1].data[132] ^= 1;
+  CHECK(axl_validate_source(io, 1, &api, read_source, &source, &metadata) == AXL_E_CRC);
+  CHECK(!metadata.allocation && !metadata.h.app_id);
+  CHECK(f->publishes == publishes && f->truncate_opens == truncates);
+  clean(f);
+}
 int main(int argc, char** argv) {
   static struct fixture f;
   struct axl_io io = {&f,        opened,   reading,   writing,       closed,
@@ -312,6 +373,7 @@ int main(int argc, char** argv) {
   struct ax_result result;
   struct axl_trace trace;
   CHECK(argc == 4);
+  source_validation(&f, &io);
   a = disk_file(argv[1]);
   b = disk_file(argv[2]);
   g = disk_file(argv[3]);
@@ -336,7 +398,7 @@ int main(int argc, char** argv) {
   CHECK(metadata_end <= bad.n && bad.n <= sizeof(bad.data) - 8u);
   for (unsigned i = bad.n; i > metadata_end; --i)
     bad.data[i + 7u] = bad.data[i - 1u];
-  put(bad.data + metadata_end, AXL_METADATA_CATALOG_PRIVATE + 1u);
+  put(bad.data + metadata_end, AXL_METADATA_CATALOG_PACKAGE + 1u);
   put(bad.data + metadata_end + 4u, 0);
   bad.n += 8u;
   put(bad.data + 120, get(bad.data + 120) + 8u);
@@ -345,6 +407,9 @@ int main(int argc, char** argv) {
   CHECK(axl_load(&io, 1, &api, &im) == 0);
   CHECK(axl_unload(&io, &im) == 0);
   put(bad.data + metadata_end, AXL_METADATA_CATALOG_PRIVATE);
+  rechecksum(&bad);
+  rejection(&f, &io, &bad, AXL_E_FORMAT);
+  put(bad.data + metadata_end, AXL_METADATA_CATALOG_PACKAGE);
   rechecksum(&bad);
   rejection(&f, &io, &bad, AXL_E_FORMAT);
   f.fail_open_mask = 1ull << 1;
@@ -397,6 +462,16 @@ int main(int argc, char** argv) {
   api.capabilities &= ~AX_CAP_WORKSPACE_FILES;
   rejection(&f, &io, &bad, AXL_E_CAP);
   api.capabilities = AXL_CAPS;
+  f.files[1] = bad;
+  CHECK(axl_load(&io, 1, &api, &im) == 0);
+  CHECK(axl_unload(&io, &im) == 0);
+  api.size = AX_API_V1_5_BYTES;
+  CHECK(axl_load(&io, 1, &api, &im) == 0);
+  CHECK(axl_unload(&io, &im) == 0);
+  put(bad.data + 16, 0x10006u);
+  rechecksum(&bad);
+  rejection(&f, &io, &bad, AXL_E_ABI);
+  api.size = AX_API_V1_6_BYTES;
   f.files[1] = bad;
   CHECK(axl_load(&io, 1, &api, &im) == 0);
   CHECK(axl_unload(&io, &im) == 0);
@@ -577,10 +652,29 @@ int main(int argc, char** argv) {
   CHECK(staged_index(&f) == active && !memcmp(f.files[active].data, "first", 5));
   CHECK(axl_put_bytes(&io, 5, "second", 6) == 0);
   CHECK(axl_control(&io, &api, AXL_STAGE_SIZE, 0, &r) == 0 && r.staged_bytes == 11);
+  active = staged_index(&f);
+  struct source_fixture source = {&a, 1};
+  CHECK(axl_stage_source(&io, read_source, &source, a.n) == AXL_E_IO);
+  CHECK(staged_index(&f) == active && f.files[active].n == 11);
+  source.fail = 0;
+  f.fail_file = active == 1 ? 59 : 1;
+  f.fail_after = 3;
+  CHECK(axl_stage_source(&io, read_source, &source, a.n) == AXL_E_IO);
+  CHECK(staged_index(&f) == active && f.files[active].n == 11);
+  f.fail_file = 0;
+  f.fail_sync = 1;
+  CHECK(axl_stage_source(&io, read_source, &source, a.n) == AXL_E_IO);
+  CHECK(staged_index(&f) == active && f.files[active].n == 11);
+  f.fail_sync = 0;
+  CHECK(axl_stage_source(&io, read_source, &source, a.n) == AXL_OK);
+  CHECK(staged_index(&f) != active);
+  CHECK(axl_control(&io, &api, AXL_STAGE_SIZE, 0, &r) == 0 && r.staged_bytes == a.n);
+  CHECK(!memcmp(f.files[staged_index(&f)].data, a.data, a.n));
   clean(&f);
   printf("{\"host_contract_only\":true,\"arm_execution\":false,\"assertions\":%u,\"balanced_"
          "opens\":%u,\"published_valid_images\":%u,\"installed_app_count\":10,\"large_package_"
-         "bytes\":65664,\"large_memory_bytes\":114688,\"v1_v2_compatible\":true,\"stream_stage_"
+         "bytes\":65664,\"large_memory_bytes\":114688,\"v1_v2_compatible\":true,\""
+         "readonly_source_validation_without_execution_memory\":true,\"stream_stage_"
          "failure_preserves_commit\":true,\"pre_journal_sync_failure_preserves_commit\":true,"
          "\"result\":\"pass\"}\n",
          assertions, f.opens, f.publishes);

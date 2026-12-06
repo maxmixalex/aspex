@@ -19,8 +19,8 @@ export PATH="$PWD/toolchain/sysroot/usr/bin:$PATH"
 mkdir -p build/hello-project
 ```
 
-如果下载的是 `aspex-platform-2.1.1.zip`，请完整解压后进入
-`Aspex-2.1.1/SDK/`。把上面的 `poetry sync` 换成 `poetry sync --only main`；
+如果下载的是 `aspex-platform-2.2.5.zip`，请完整解压后进入
+`Aspex-2.2.5/SDK/`。把上面的 `poetry sync` 换成 `poetry sync --only main`；
 步骤 1–4 的其他构建命令相同。这个独立 SDK 包含应用构建器、头文件和示例，
 不包含 Manager、模拟器工具或完整仓库测试。SDK 内的 README 链接到本在线
 教程，不需要本地 `docs/` 目录。
@@ -107,7 +107,7 @@ manifest，更不需要链接到固件。
 | --- | --- |
 | `app_id: 1001` | 包更新及私有文件的稳定身份；分发自己的应用时选择未占用 ID |
 | `app_version: 65536` | 即 `0x00010000`，本示例首版；更新必须增加 |
-| `abi` / `min_core: 65540` | ABI 1.4，示例使用该兼容前缀，也可在之后的 1.5 服务表上运行 |
+| `abi` / `min_core: 65540` | ABI 1.4，示例使用该兼容前缀，也可在之后的 1.5、1.6 服务表上运行 |
 | `entry_kind: "gui"` | 建立原厂 Apps 条目，不要求 PPL 参数 |
 | `standard_c: true` | 链接 SDK 的 main 适配器和实际 newlib 库 |
 | `capabilities: 7970` | 标准 C 内存、文件和 realloc，加键盘、直接绘图和托管绘图 |
@@ -116,7 +116,8 @@ manifest，更不需要链接到固件。
 
 仓库随附 Hello World 的 ID 为 7。本教程特意使用独立 ID 和文件名，避免覆盖
 该示例。显示名称只是元数据，不是唯一身份。可按[AXF 格式](../../runtime/FORMAT.md)
-增加单色图标。
+增加单色图标，也可以直接提供 `icon.png`，由[PNG 转换工具](../development/icons.md)
+生成兼容的元数据，原有 `data_hex` 仍可用。
 
 ## 4. 独立构建并验证 AXF
 
@@ -127,14 +128,26 @@ poetry run python apps/build.py \
 poetry run python runtime/tools/axf.py verify dist/hello/my-hello-1.0.0.axf
 ```
 
-产物包括 `dist/hello/my-hello-1.0.0.axf`、`build/hello-objects/` 中的 ELF，以及记录
+产物包括 `dist/hello/my-hello-1.0.0.axf`、完整的 `my-hello-1.0.0.axapp`、
+`build/hello-objects/` 中的 ELF，以及记录
 编译器、源码、库和包校验值的 `build-report.json`。核对 ID、名称、GUI 入口、ABI，
 并确认报告中的 `core_link_inputs: []`。
 
 打包器检查 ELF32 ARM EABI5、ARM926 属性、入口、内部重定位及准确尺寸。构建
 成功还不等于应用已经在原厂系统中运行。
 
-## 5. 准备安装文件
+## 5. 传输一个完整 App
+
+目标已有 Bootstrap ABI 1.2 和 Runtime 2.2 时，从 Apps 打开 **Aspex Files**，进入
+USB 模式，把 `dist/hello/my-hello-1.0.0.axapp` 复制到 `Inbox`。安全弹出后，在 Files
+中检查并确认安装；不需要预装对应 AXF。直接继续步骤 7，从原厂 Apps Catalog
+选择 **My Hello**。按键和实际电脑系统验收范围见 [Files 指南](files.md)。
+
+原厂 SEND 也能携带完整对象，在接收后的首次 START 时安装。已经检查的 CK 没有
+App 文件导入菜单。需要自定义初始工作区、Note 或关联 Program 时，使用
+[App 打包工具](native-app-distribution.md)。独立 AXF 也可直接复制并由 Files 安装。
+
+### 可选兼容安装器
 
 使用独立 SDK 时，请另行下载 Linux Manager，用其中的可执行文件打开一个
 已配置好的模拟器会话：
@@ -174,7 +187,7 @@ poetry run python apps/tools/make_installer.py dist/hello/my-hello-1.0.0.axf \
 
 ## 6. 进阶：通过源码观察器安装
 
-如果 Manager 已经安装应用，请跳过此步骤。此替代流程需要完整源码仓库。
+如果 Files 或 Manager 已经安装应用，请跳过此步骤。此替代流程需要完整源码仓库。
 先完成[模型准备和 Runtime 安装](../installation.md)。下面沿用该指南的
 `build/platform/`、`build/emulator/` 输出，并要求停止状态中的 Bootstrap 和
 Runtime 与回执匹配。`checkpoints/current/nand.bin.gz` 必须替换为自己的最新兼容

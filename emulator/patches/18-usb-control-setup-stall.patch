@@ -1,0 +1,53 @@
+--- a/hw/usb/stmp3770_usb.c
++++ b/hw/usb/stmp3770_usb.c
+@@ -479,6 +479,21 @@
+ }
+ 
+ /*
++ * Control endpoint stalls clear on SETUP and remain clear until software
++ * acknowledges ENDPTSETUPSTAT. See IMX23RM Rev. 1, Table 8-80 and 8-82.
++ * Each direction is considered separately; bulk/interrupt stalls survive.
++ */
++static void usb_setup_clear_control_stalls(STMP3770USBState *s, unsigned int ep)
++{
++    if (ep == 0 || !(s->endptctrl[ep] & (3U << 2))) {
++        s->endptctrl[ep] &= ~(1U << 0);
++    }
++    if (ep == 0 || !(s->endptctrl[ep] & (3U << 18))) {
++        s->endptctrl[ep] &= ~(1U << 16);
++    }
++}
++
++/*
+  * Inject a SETUP packet on the given endpoint.
+  * Writes 8 bytes to the dQH setup buffer and sets ENDPTSETUPSTAT.
+  */
+@@ -494,6 +509,8 @@
+      * updater uses dQH+0x30 as software bookkeeping; do not overwrite it. */
+     usb_mem_write32(qh_addr + 0x28, setup[0]);
+     usb_mem_write32(qh_addr + 0x2C, setup[1]);
++
++    usb_setup_clear_control_stalls(s, ep);
+ 
+     /* Set ENDPTSETUPSTAT for this endpoint. */
+     s->endptsetupstat |= (1U << ep);
+@@ -1085,6 +1102,9 @@
+     case REG_ENDPTCTRL0:
+         s->endptctrl[0] = USBCTRL_ENDPTCTRL0_RESET |
+                           ((uint32_t)value & USBCTRL_ENDPTCTRL0_WRITABLE_MASK);
++        if (s->endptsetupstat & 1U) {
++            usb_setup_clear_control_stalls(s, 0);
++        }
+         break;
+     case REG_ENDPTCTRL1 ... REG_ENDPTCTRL4:
+     {
+@@ -1100,6 +1120,9 @@
+         }
+ 
+         s->endptctrl[idx] = val;
++        if (s->endptsetupstat & (1U << idx)) {
++            usb_setup_clear_control_stalls(s, idx);
++        }
+         break;
+     }
+     case REG_GPTIMER0LD:

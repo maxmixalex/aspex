@@ -1,0 +1,49 @@
+{
+  "schema": "aspex.curated-actual-capture.v1",
+  "description": "An original Apps START installs the pending complete Tally-derived App with no preinstalled ID8705 code and opens its retained workspace",
+  "environment": "original Rev19148 ARM OS under maintained EmuGII",
+  "physical_device": false,
+  "runtime_version": "2.2.3",
+  "source_recording": "recording",
+  "source_session": "native-final-2.2.3",
+  "largest_selected_frame_gap_seconds": 0.5791072890060605,
+  "source_recording_sha256": "e4c9657b959e074f1ca79dfef9d1219ba59d0e24b5c14c7c6bc37cac12ebda2e",
+  "original_recording_seconds": 2178.4566547680006,
+  "selected_received_seconds": [
+    135.0,
+    188.0
+  ],
+  "source_frames_used": 107,
+  "first_frame_sha256": "ad44e2b9d309a53432d6a61feaeadbdd6ec1bc73bbbdf550464d2cdfff28f5ae",
+  "last_frame_sha256": "14ef1e16818d98817c52541786cb609f555df7e4046e6791a1c8af403fb23c1c",
+  "lcd_crop_xywh": [
+    32,
+    156,
+    512,
+    256
+  ],
+  "output_pixels": [
+    1024,
+    512
+  ],
+  "scale": "nearest-neighbour",
+  "speed": 1.0,
+  "cuts_within_segment": false,
+  "synthesized_interface_or_results": false,
+  "file": "native-first-start-2.2.3.mp4",
+  "bytes": 49406,
+  "sha256": "76c35639495318f18af86397da4731e6b8d4308a870203fb6b1147c05897fe8c",
+  "operation_evidence": {
+    "source": "native-flow.json",
+    "source_sha256": "81334e60d82556d6e478c239ec132ff33741532aa9949496d261b71804612528",
+    "registry_snapshot_command": 3,
+    "registry_snapshot_seconds": 93.922,
+    "application_id": 8705,
+    "installed_before_start": false,
+    "original_start_command": 5,
+    "original_start_seconds": 149.71,
+    "workspace_private_count": 17,
+    "prior_receive_scope": "Package was retained pending from an earlier failed installation; this ordinary START retries it without receiving it again.",
+    "later_host_sequencing_errors": "Two later driver-control errors are retained in the closed partial-run receipt; neither lies in this selected clip."
+  }
+}

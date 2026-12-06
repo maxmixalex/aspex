@@ -16,7 +16,7 @@ __attribute__((noinline)) void* aspex_finish(ax_i32 status, const struct ax_resu
     return (void*)0x3E0134;
   return ax_stock_result_u32(result->value.number);
 }
-void* aspex_dispatch(ax_u32 kind, void** argv, ax_u32 n) {
+void* aspex_dispatch(ax_u32 kind, void** argv, ax_u32 n, int32_t (*runtime_seal)(uint32_t*)) {
   struct ax_result result = {AX_RESULT_U32, {.number = 0}};
   ax_u32 first, second;
   ax_i32 status = AXL_E_ARGUMENT;
@@ -30,6 +30,7 @@ void* aspex_dispatch(ax_u32 kind, void** argv, ax_u32 n) {
     struct ax_service_scope scope;
     struct ax_api api;
     ax_services_begin(&scope, first, &api);
+    scope.runtime_seal = runtime_seal;
     status = axl_run(&ax_stock_io, &api, first, &call, &result, &trace);
     ax_status cleanup = ax_services_end(&scope);
     /* A new stock OBJECT must reach its dispatcher even if a final file

@@ -10,12 +10,16 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
+from catalog.tools.hpapp import package as app_distribution
 from tests.test_axrt import package
+from tests.test_distribution import executable
 from tools.bundle_platform import (
     LICENSE_FILES,
     SDK_FILES,
     build,
+    check_published_application,
     check_sources,
+    portable,
     public_member,
     release_runtime,
     release_version,
@@ -28,6 +32,7 @@ from tools.bundle_platform import (
 def members() -> dict[str, bytes]:
     return {
         "LICENSE": b"Aspex MIT license fixture",
+        "licenses/LICENSE.FatFs": b"FatFs ChaN notice fixture",
         "licenses/newlib.txt": b"newlib notices fixture",
         "licenses/gcc-runtime-exception.txt": b"GCC runtime exception fixture",
         "runtime/aspex-runtime.axrt": bytes(package()),
@@ -48,6 +53,64 @@ def archive_at(path: Path, entries: dict[str, bytes], checksum: bytes | None = N
 
 
 class PlatformDistribution(unittest.TestCase):
+    def test_receipts_normalize_the_known_external_toolchain_only(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "checkout"
+            external = Path(directory) / "shared" / "sysroot"
+            build_dir = root / "build" / "release"
+            receipt = {
+                "commands": [
+                    str(external / "usr/include/newlib"),
+                    "-L" + str(external / "usr/lib/arm-none-eabi/newlib"),
+                    str(root / "toolchain/sysroot/usr/bin/arm-none-eabi-gcc"),
+                    str(build_dir / "runtime/module.o"),
+                    str(external) + "-unrelated/private-file",
+                    str(Path(directory) / "unknown/private-file"),
+                ]
+            }
+            with (
+                patch("tools.bundle_platform.ROOT", root),
+                patch.object(Path, "resolve", return_value=external),
+            ):
+                actual = portable(receipt, build_dir)
+            self.assertEqual(
+                actual,
+                {
+                    "commands": [
+                        "$ASPEX_SOURCE/toolchain/sysroot/usr/include/newlib",
+                        "-L$ASPEX_SOURCE/toolchain/sysroot/usr/lib/arm-none-eabi/newlib",
+                        "$ASPEX_SOURCE/toolchain/sysroot/usr/bin/arm-none-eabi-gcc",
+                        "$ASPEX_BUILD/runtime/module.o",
+                        receipt["commands"][4],
+                        receipt["commands"][5],
+                    ]
+                },
+            )
+
+    def test_rebuilt_sdk_cannot_replace_a_published_app_version(self) -> None:
+        original = executable()
+        history: dict[str, object] = {
+            "schema": "aspex.published-applications.v1",
+            "applications": [{"app_id": 9, "app_version": 0x10000, "sha256": sha256(original)}],
+        }
+        check_published_application(original, history)
+        check_published_application(executable(0x10001, code=0xE3A00000), history)
+        with self.assertRaisesRegex(ValueError, "newer app version"):
+            check_published_application(executable(code=0xE3A00000), history)
+
+    def test_complete_app_distribution_matches_the_independent_executable(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "platform.zip"
+            entries = members()
+            entries["apps/example.axf"] = executable()
+            entries["apps/example.axapp"] = app_distribution(executable()).item.message
+            archive_at(path, entries)
+            self.assertEqual(verify_archive(path)["members"], 8)
+            entries["apps/example.axf"] = executable(0x10001)
+            archive_at(path, entries)
+            with self.assertRaisesRegex(ValueError, "differs from its independent AXF"):
+                verify_archive(path)
+
     def test_host_maintenance_version_keeps_the_explicit_native_runtime(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -92,7 +155,7 @@ class PlatformDistribution(unittest.TestCase):
             entries = members()
             archive_at(path, entries)
             result = verify_archive(path)
-            self.assertEqual(result["members"], 5)
+            self.assertEqual(result["members"], 6)
             self.assertEqual(result["sha256"], sha256(path.read_bytes()))
             damaged = dict(entries, LICENSE=b"changed after checksum generation")
             archive_at(path, damaged, checksums(entries))
@@ -102,6 +165,11 @@ class PlatformDistribution(unittest.TestCase):
             empty_notice["licenses/newlib.txt"] = b""
             archive_at(path, empty_notice)
             with self.assertRaisesRegex(ValueError, "license notice is empty"):
+                verify_archive(path)
+            missing_notice = dict(entries)
+            del missing_notice["licenses/LICENSE.FatFs"]
+            archive_at(path, missing_notice)
+            with self.assertRaisesRegex(ValueError, "license notice is missing"):
                 verify_archive(path)
             bad_runtime = dict(entries)
             bad_runtime["runtime/aspex-runtime.axrt"] = b"not an AXRT package"
@@ -166,7 +234,7 @@ class PlatformDistribution(unittest.TestCase):
             ):
                 archive = build(output / "input", output / "dist")
                 original = archive.read_bytes()
-                self.assertEqual(verify_archive(archive)["members"], 5)
+                self.assertEqual(verify_archive(archive)["members"], 6)
                 self.assertEqual(
                     archive.with_suffix(".zip.sha256").read_text(encoding="ascii"),
                     f"{sha256(original)}  {archive.name}\n",

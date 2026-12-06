@@ -13,6 +13,12 @@ native App class and stable proxy callbacks. It also validates, relocates and
 calls an external AXRT module. The initial bootstrap installation changes the
 system image; a Runtime or application update does not.
 
+Bootstrap ABI 1.2 supplies the permanent workspace, complete-App transfer and
+Runtime-update callbacks used by this development branch. It requires Runtime
+2.2.0 or later and checks that floor during installation, active selection and
+rollback. This is a Runtime compatibility floor, not a requirement that every
+installed AXF be rebuilt for the newest SDK ABI.
+
 The Runtime implements AXF validation and relocation, package transactions,
 Catalog reconciliation, original-service adaptation and resource scopes. Its
 image is linked at zero, copied to an original heap allocation and relocated
@@ -26,9 +32,13 @@ available ABI and capabilities, publishes executable bytes through the original
 cache-maintenance service and calls the package entry. It releases the image and
 all resources owned by that invocation afterward.
 
-Neither module may persist a pointer into its temporary image in an original
-App, callback or file. Persistent native App objects retain only the permanent
-class pointer and serialized package identity/metadata.
+Neither module may persist a pointer into its temporary image in a saved App or
+file, or leave a callback behind after unloading. Persistent native App objects
+retain only the permanent class pointer and serialized package identity and
+metadata. During an active Files USB session the Runtime remains resident while
+the original USB task invokes its adapter. The adapter must stop that task,
+quiesce the endpoints and restore original USB ownership before releasing its
+buffers or returning through the Runtime unload boundary.
 
 ## Original App objects and views
 
@@ -38,6 +48,21 @@ the existing Function, Geometry and Statistics classes are not replaced.
 Native App files use the original `.hpapp` typed file path and App registration
 mechanism. Their body contains scalar identity, version and state fields plus
 bounded metadata, without process-specific pointers.
+
+A complete `.axapp` is an original App message containing its name, typed App
+body, Note, linked Program and an independently validated AXF. It adds a bounded
+distribution envelope to the native body; it does not introduce another
+executable format or link application code into Runtime. A `.hpapp` file alone
+contains only the typed body, with no outer name, Note or Program message fields.
+
+Files inspects that complete message and commits the package only after user
+confirmation. The original SEND/receive path retains embedded code for the
+receiving App's first START. A same-name update keeps the receiver's workspace
+and personal fields; a new App name can create a separate workspace sharing the
+installed package. Original SEND reconstructs the message from the verified
+installed AXF and current workspace, Note and Program. A permanent Bootstrap
+allocation owns the outgoing message after temporary Runtime code returns.
+Runtime itself and shared application-private files are outside that message.
 
 Installation reconciles the committed package directory with these original
 App objects. A Catalog activation reaches an ordinary original App class
@@ -81,8 +106,20 @@ Each owns its metadata body and its original note, Program and settings. Runtime
 reconciliation updates all copies without renaming them or replacing user
 content. Catalog Delete removes only the selected copy while another exists;
 the last copy triggers package removal. Explicit PPL package removal and
-original Clear All remove all relevant copies. Native SDK files remain scoped
-to the package ID, rather than to an App display name.
+original Clear All remove all relevant copies. Named private SDK files remain
+scoped to the package ID. Workspace files are serialized inside each original
+App body: SAVE copies their current bytes and subsequent changes remain
+independent. The application chooses which scope owns its data.
+
+Full Bootstrap removal requires transforming the saved native class and command
+references before booting stock firmware. The migration creates ordinary
+Function placeholders and retains shared private files on the data volume.
+Exact replaced native App bodies, including their workspace-file records, are
+held in the verified external recovery archive. A stock Function cannot execute
+the former native program or recover those records by itself. Archive integrity
+is checked before applying changes; keep it until restoration of the native
+objects and their resources is verified. See
+[persistent-object migration](development/bootstrap-migration.md).
 
 Rev 19148's data-drive `DriveFlush` handler does not commit its NAND mapping.
 An ordinary OFF can therefore complete the original save path while a later
@@ -116,12 +153,46 @@ against arbitrary media failures. Cold file recovery and physical flash
 durability remain separate from an observed successful call. See the
 version-bound results in [Acceptance](acceptance.md).
 
+## Files and the exchange volume
+
+Aspex Files is an ordinary independent AXF using the public service table. It
+provides file browsing, package inspection and explicit install confirmation;
+applications continue to launch from the original Apps Catalog. PC Manager and
+bounded original Program streams remain optional provisioning, diagnostic and
+recovery tools. The checked Windows Connectivity Kit has no App-file import UI.
+
+The exchange volume is a FAT image stored in an owned file in the original
+filesystem. Files initially offers a 4 MiB volume. It neither reformats nor
+exports raw NAND, and the calculator's physical flash capacity is not a claim
+about available exchange capacity. Application-private files, original-workspace
+files and exchange paths remain separate API scopes. Exchange resources are
+addressed through explicit paths and capabilities.
+
+USB mode temporarily gives the host exclusive access to that volume through
+standard Mass Storage and the original USB controller and BOT task. Calculator
+exchange operations are blocked while the host owns it. The adapter presents
+file-backed sectors; it does not install a second USB controller or expose the
+original vendor NAND/updater commands. Owned DMA storage keeps CPU virtual
+addresses distinct from controller physical addresses, checks the translated
+page extent and performs the required directional cache maintenance. The
+original controller driver retains ownership of transfer descriptors.
+
+Safe eject commits the exchange data and completes the command's original USB
+status phase before normal shutdown restores the original HID interface. An
+unexpected disconnect leaves a recovery state and blocks calculator-side
+writes. Reconnection permits copying out data and checking FAT before a clean
+eject; no failure path silently formats the volume. An observed filesystem or
+USB success does not by itself guarantee survival of arbitrary power loss.
+
 ## ABI, resources and limits
 
 The versioned service table begins with a stable prefix. Applications declare
 their required major/minor ABI and capabilities; the loader rejects an
-incompatible requirement before entry. ABI 1.4 extends the original table with
-named private files and realloc while retaining its earlier prefix.
+incompatible requirement before entry. ABI 1.4 added named private files and
+realloc; ABI 1.5 added original-workspace files; ABI 1.6 adds random access,
+path-based operations and exchange-volume services. Each retains the preceding
+table prefix. Existing ABI 1.0–1.5 applications still use their declared minimum
+Core, firmware and capability requirements.
 
 Memory allocations and file handles are tracked in an invocation-owned linked
 resource set. The dynamic package directory, streaming staging copy and actual
@@ -150,3 +221,13 @@ code and forced-resume mutations. Dynamic evidence binds relocated Runtime and
 AXF bytes to their independently built containers. Those distinctions are
 essential to interpreting [acceptance](acceptance.md) and
 [physical-device compatibility](compatibility.md).
+
+For MSC, USB/IP connects the maintained controller model to a real host kernel;
+the calculator still executes the original ARM USB task and storage services.
+Record successful copy, safe eject, reconnect and calculator-side readback with
+their exact model, firmware, Runtime and application identities. A Linux result
+does not establish Windows, macOS or physical-controller acceptance. The known
+Rev 17818 device's original HID backup is a separate baseline, and its native
+address profile remains unaccepted. See the
+[host and device table](user/compatibility.md#usb-host-acceptance) for current
+results rather than inferring them from the protocol design.

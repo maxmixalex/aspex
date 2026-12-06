@@ -18,7 +18,7 @@ do not need ARM GCC to inspect or transfer a supplied application package.
 | Part | What it provides | How it changes |
 | --- | --- | --- |
 | Bootstrap | The original OS hooks, persistent native App class and recovery entry points | Currently installed with a verified modified system image in the emulator |
-| Runtime (`.axrt`) | Application loading, package management and system services | Installed or updated as a separate file through an ordinary Program |
+| Runtime (`.axrt`) | Application loading, package management and system services | Updated through Files; Bootstrap retains the recovery installation path |
 | Application (`.axf`) | A program such as GraphPad | Installed or updated independently of Runtime and firmware |
 
 Installing an application does not rebuild firmware. Updating Runtime does not
@@ -26,19 +26,25 @@ replace applications or their private files. The Bootstrap remains present when
 Runtime is disabled or removed, so the OS can still recognize persisted native
 App objects and recovery commands.
 
-Aspex 2.1 requires Bootstrap ABI 1.1 and Runtime 2.1 or later. An older 2.0.3
-environment needs the matching Bootstrap update as well as the new AXRT; a
-Runtime-only update is insufficient. The newer Bootstrap rejects older Runtime
-banks, including rollback candidates, because they cannot preserve the new
-workspace data. Old ABI 1.0–1.4 application packages remain supported.
+Aspex 2.2 requires Bootstrap ABI 1.2 and Runtime 2.2 or later. Older environments
+need the matching Bootstrap update as well as the new AXRT. The Bootstrap rejects
+older Runtime banks, including rollback candidates, because their Catalog
+coordination can discard a received package's pending executable. Existing ABI
+1.0–1.5 AXF applications retain their published interfaces.
 
 ## Applications
 
 ### Install
 
-Inspect the supplied AXF in PC Manager first. Check the application name, ID,
-version and required ABI. An app ID is its persistent identity; a package with
-the same ID is an update to that application, even if its display name differs.
+For a compatible environment, use [Aspex Files](files.md): enter USB mode, copy
+one complete `.axapp` or independent `.axf` into Inbox, safely eject, inspect the
+package and confirm installation. A complete App package includes its own code;
+the receiver does not need that AXF preinstalled. Original SEND also carries code
+when needed, with installation deferred to first START. An application ID is its
+persistent identity; the same ID identifies an update even if its display name
+differs. PC Manager remains an optional inspection and compatibility tool.
+
+#### Optional Manager and recovery carriers
 
 In a configured emulator session, choose **Install selected package**. Manager
 transfers bounded ordinary Programs, runs them through the original Program
@@ -71,10 +77,11 @@ The loader checks the complete package before publishing it. The original Apps
 entries are reconciled with the new package's version, description and icon.
 Existing workspace names and user notes are preserved.
 
-The same version and older versions are rejected by normal update. If a tool
-reports an error after a package was committed, inspect the installed state
-before retrying: the error may be from the later Catalog or persistence step.
-Do not assume that retrying an identical version must succeed.
+Downgrades and different content with the same installed version are rejected.
+If code committed but Catalog coordination failed, Files can retry the exact
+same bytes and repair the directory without rewriting committed code or deleting
+a workspace. Keep the original error and inspect the final result; a failed
+persistence operation is still an error.
 
 ### Disable or delete
 
@@ -101,12 +108,13 @@ Original Apps **SAVE** creates another named workspace for the same installed
 package. Each workspace has its own visible name, note, associated Program and
 original App settings. Updating the package updates all its workspaces.
 
-Applications choose between two storage scopes:
+Applications choose among three explicit storage scopes:
 
 | Scope | SAVE behavior | DELETE / uninstall behavior |
 | --- | --- | --- |
 | Shared app-private files | All workspaces of the same app ID see the same files | Retained when a workspace or package is removed |
 | Workspace files, available in ABI 1.5 | SAVE copies the current contents; subsequent edits belong to the selected workspace | Removed with that App workspace |
+| `exchange:/` resources, available in ABI 1.6 | Shared by explicit path rather than copied by SAVE | Retained until explicitly deleted from the exchange volume |
 
 A separate Catalog row does not change the storage policy of an older app.
 GraphPad currently uses shared app-private storage, so its SAVE copies share
@@ -122,11 +130,12 @@ automatically saving. The two saves are independent: a failure is reported even
 if one succeeded.
 
 Workspace files are stored inside the original App object's serialized body.
-Original **SEND** does not include the independent AXF, Runtime or shared
-app-private files. A live transfer of a native workspace to a second calculator
-has not yet passed acceptance. The destination needs a compatible Aspex
-installation and the matching application; keep separate exports of data that
-the App object does not contain. Developers can read the exact
+With Bootstrap ABI 1.2 and Runtime 2.2, original **SEND** can include the independent
+AXF when needed. A complete exported `.axapp` carries code, workspace, name, Note
+and linked Program. Runtime itself and shared app-private files are not included.
+The destination needs a compatible Aspex platform; physical calculator-to-
+calculator acceptance remains separate from model tests. Back up data outside
+the App object independently. Developers can read the exact
 [workspace storage contract](../development/workspace-storage.md).
 
 ## Back up and restore
@@ -136,7 +145,8 @@ Use the backup that matches what you want to preserve:
 | Backup | Includes | Does not establish |
 | --- | --- | --- |
 | PC Manager stock-object backup | Exact data returned by the supported original F8 object transfer | Complete native files, all App workspace/global state, firmware or NAND recovery |
-| HP Connectivity Kit exports | Objects supported by that Kit version, such as Apps, Programs, lists and matrices | A complete physical-device image or guaranteed native private-file export |
+| HP Connectivity Kit exports | Objects actually supported by that Kit version, including Programs, notes, lists and matrices | App-file import, a complete physical image or native private-file export |
+| Complete `.axapp` export | Original App name, workspace, Note, Program and necessary AXF | Runtime, shared app-private files or all exchange resources |
 | Stopped emulator NAND checkpoint | That emulator's complete firmware and user state at one timestamp | A physical calculator backup or a data-preserving uninstall |
 
 Keep the original backup file and its receipt together. Inspect several
@@ -151,9 +161,11 @@ accepted general Aspex firmware recovery flow for real units.
 
 ## Runtime updates and recovery
 
-Install a newer AXRT using the same Program transfer mechanism. It is validated
-and read back before the active version changes. The retained previous Runtime
-provides a recovery option while the Bootstrap remains installed.
+Copy a newer AXRT through USB, safely eject, then confirm it in Files. Bootstrap
+validates and commits the update; the current invocation finishes on its loaded
+Runtime, and the next invocation uses the new one. The retained previous version
+provides a recovery option while Bootstrap remains installed. If Runtime is
+missing or cannot launch Files, use Bootstrap's recovery carrier path.
 
 | Operation | Result |
 | --- | --- |
@@ -164,9 +176,14 @@ provides a recovery option while the Bootstrap remains installed.
 | Restore pure stock firmware | Requires a separate migration of native App objects and stored references to extended commands |
 
 Removing Runtime is the supported lightweight removal operation in the model.
-It leaves the Bootstrap. Returning to a completely unmodified stock OS is not
-currently an automated, data-preserving operation. Do not replace it with a full
-NAND rollback if you need to retain newer data.
+It leaves the Bootstrap. The model's complete-stock restoration additionally
+verifies and archives native objects, migrates saved command bindings, and uses
+the original updater for system-only replacement. Native workspaces become
+original Function placeholders: their original serialized bodies survive in the
+recovery archive, while shared private files remain on the original data volume.
+Retain that archive to restore native workspace data later. This is a separate
+[migration procedure](../development/bootstrap-migration.md), not a physical
+Rev 17818 deployment or a rollback to an old NAND snapshot.
 
 ## When something fails
 
@@ -185,7 +202,8 @@ a firmware format prompt as a generic troubleshooting step.
 
 ## Programming interfaces
 
-Most users can use the Apps Catalog and PC Manager. HP PPL programmers can keep
+Most users can use Apps Catalog and Files. The optional PC Manager retains
+inspection, object backup and diagnostic workflows. HP PPL programmers can keep
 using `ASPEX(id,a,b)`. The complete `ASPEXCTL` and `ASPEXRT` command tables are in
 the [management reference](../installation.md); the [C SDK](../../sdk/README.md)
 describes native application development.

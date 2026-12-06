@@ -1,0 +1,185 @@
+# Exchange storage
+
+This component provides a FAT exchange filesystem inside one ordinary original-OS
+file, `ASPEXUSB.DAT`. The original OS remains responsible for its data volume,
+NAND mapper, bad-block handling, and physical flash allocation. USB hosts see only
+the exchange file's FAT sectors. They cannot address the original filesystem,
+system drives, recovery regions, or the exchange integrity headers.
+
+The public application API is the Runtime's versioned storage/path service.
+`ax_exchange.h` and `ax_usb_msc.h` are internal Runtime integration contracts;
+applications must not call original firmware addresses or borrow these handles.
+
+## Dependencies and builds
+
+Fetch the pinned dependency and run the host ownership/persistence contracts:
+
+```sh
+poetry run python storage/fetch_fatfs.py
+poetry run python storage/check.py
+```
+
+`fatfs.lock.json` pins ChaN FatFs R0.16 patch 2 using file lengths and SHA-256
+hashes. The source mirror is
+[`abbrev/fatfs`](https://github.com/abbrev/fatfs/tree/ab992fcf2926b8a1ee3f0a8f9cefb6584174100d),
+and the authoritative project and errata are
+[elm-chan.org/fsw/ff](https://elm-chan.org/fsw/ff/) and its
+[patch page](https://elm-chan.org/fsw/ff/patches.html).
+The dependency cache is ignored by Git. Existing cache files are verified before
+use; mismatches fail the build. Keep FatFs's original notices in source packages
+and `LICENSE.FatFs` with binary distributions.
+
+The maintained configuration enables UTF-8 long filenames, 512-byte sectors,
+FAT12/16/32 reading, FAT12/16 formatting, directories, and random access. It does
+not enable exFAT. The long-name buffers cover the maximum 255 UTF-16 filename
+units. Open files consume heap memory rather than entries in a fixed stream
+array. One Runtime owns the mounted volume and serializes operations. The
+calculator's unverified RTC binding is not used: calculator-side modifications
+currently carry the explicit fixed FAT date configured in `ffconf.h`; timestamps
+written by a PC remain readable.
+
+## Capacity and allocation
+
+The default exchange payload is 4 MiB. It is a default allocation size, not an
+application-size or physical-device-capacity limit. Creating a different size
+requires complete successful allocation in the original filesystem. The backing
+file contains an additional 4096-byte integrity area. The signed 32-bit original
+seek interface is checked before every offset calculation.
+
+Creation uses the stock `a+` mode, verifies the file is empty, allocates every byte,
+closes and commits it, reopens with `r+`, and then formats the newly allocated
+payload. A failed `r+` lookup never authorizes a truncating `w+`. Existing files
+are opened and validated; a partial allocation or damaged existing header is
+not silently reformatted. A failed new allocation remains an identifiable
+incomplete reserved file for recovery.
+
+The 128 MiB physical NAND specification is not a free-space measurement. In the
+Rev19148 model, the original filesystem reported 98,500,608 free bytes before
+creating a 4 MiB exchange, and 94,289,920 afterward. The backing file consumed
+257 original clusters (4,210,688 bytes), including headers and cluster rounding.
+The measured original geometry was 2048 bytes per sector, 8 sectors per cluster,
+and 49,632 partition sectors. These values describe that saved model fixture;
+each calculator's original free space is queried separately. Free space inside
+an opened exchange is obtained from its FAT and is a separate quantity.
+
+A successful partial write returns its exact committed count. A subsequent
+nonempty write making zero progress reports `AX_EXCHANGE_E_NO_SPACE`, which the
+SDK maps to `ENOSPC`. Allocation failures remain distinct from filesystem I/O or
+flush failures. The full-volume contract checks both the partial count and
+existing file contents after exhaustion.
+
+## Ownership and durable state
+
+Two CRC32-protected, generation-numbered headers live at original-file offsets
+0 and 2048. Their geometry must agree with the exact backing-file length. The
+USB sector range starts at offset 4096. Header CRCs detect damaged records; they
+are not cryptographic authentication or a substitute for filesystem repair.
+
+| State | Calculator access | USB access | Transition |
+| --- | --- | --- | --- |
+| Device | Normal file/directory operations | None | Host entry requires all handles closed. |
+| Host | Rejected as busy | Sector I/O within the exchange payload | Safe SCSI eject commits data and a clean header. |
+| Ejected | Still withheld | Rejected | Finish class teardown before remounting on the calculator. |
+| Recovery | Read-only where FAT is readable | May be re-exported for host repair | Repair/check on the host and safely eject. |
+
+Before host access, the Runtime unmounts FatFs and durably marks the volume dirty.
+Before calculator-side mutations, it similarly commits a dirty marker; successful
+operations flush their file/FAT changes and then commit a clean header. Stream
+close releases the opaque handle even when a flush fails, leaving the volume in
+recovery state. An interrupted host session remains dirty across a cold reopen.
+
+The original storage cache and NAND mapper flush barriers are part of each
+commit. They provide a tested persistence boundary in the model; they do not
+make a multi-sector FAT update atomic against arbitrary power loss. FatFs is
+not a filesystem checker. A successful remount alone never clears the dirty
+marker, and recovery never means formatting the original user-data volume.
+
+## Original USB integration
+
+`usb_msc19148.c` reuses the original main OS's USB controller, descriptors,
+Bulk-Only Transport task, completion callbacks, and class teardown. While the
+Runtime remains resident it selects a single MSC interface and replaces the
+original RAM SCSI dispatch table with bounded exchange-volume callbacks.
+
+The full original table and platform pointer are checked before modification and
+restored before returning to normal HID communication. Vendor SCSI commands C0
+and C1 explicitly fail: the original fallback for these commands can reach raw
+NAND/updater operations and must never be inherited by the exchange mode.
+
+The original MSC task has a 1 KiB stack. Its native filesystem callback uses a
+guarded 16 KiB stack through the same ARM stack-switch convention as the AXF
+loader. No callback or task may outlive the Runtime. A busy stop result requires
+the caller to yield and retry; it is not permission to free the Runtime image.
+Normal stop waits for eject and the original BOT worker's command phase byte
+(`MSC_STATE + 30`) to clear after its synchronous CSW sender returns. Callback
+return and idle endpoints alone are insufficient: they can precede queuing that
+final status packet. Forced interruption retains the dirty marker and cancels
+pending original BOT waits before teardown.
+
+The original `OTG_DET` timer owns first VBUS initialization. Cold entry publishes
+the exchange bindings before allowing that original reset and initialization;
+starting descriptors early would let the monitor reset an already active BOT
+session. After configuration, the adapter leases the original timer using its
+normal deactivate/activate services, preserving its activity and timing state.
+This prevents the monitor from terminating a filesystem callback during unplug.
+The timer is restored after the stock platform and table are restored.
+
+Cable status and the normal-stop guard use `POWER_STS.VBUSVALID`, the same
+physical input read by the original OTG monitor. Device-mode `PORTSC1.CCS`
+records successful attachment; it does not indicate physical disconnection.
+Using VBUS lets the transfer screen request confirmation after unplugging even
+when the controller retains its attachment state.
+
+A short original IRQ guard protects final identity checks and pointer/table
+publication. Allocation, filesystem operations, waits and hardware shutdown run
+with interrupts enabled. Shutdown and publication are submitted to the original
+work queue 0, which also runs the OS's deferred shutdown, so task deletion cannot
+nest between those owners. Queue failure retains ownership for retry. Once a
+callback is queued, the foreground keeps the Runtime resident until it returns.
+
+Both DMA directions use the original asynchronous queue/completion contract.
+The adapter checks original cancellation and sleeps one original tick while
+waiting, allowing the foreground to process an exit request. The original
+synchronous IN helper can terminate its calling task during disconnect and is
+therefore unsuitable inside the exchange filesystem callback. A failed wait
+keeps DMA ownership until original shutdown has flushed the endpoints.
+
+DMA uses the audited original status-returning allocator. The adapter retains an
+8192-byte owner and chooses one aligned 4096-byte CPU window inside it, verifies
+its physical mapping at every possible ARM926 1-KiB page boundary and its last
+byte, and fails closed on noncontiguous or misaligned mappings. CPU and original
+cache routines receive the virtual address; the controller queue receives its
+physical address. IN data is cleaned before queuing. OUT data is cleaned and
+invalidated before queuing and again after completion, before filesystem access.
+The original shutdown flushes endpoints and terminates the MSC task before the
+owner is released. The stock DMA pool uses the same underlying allocator, but
+its normal failure path invokes the UI error unwinder, so it is not called.
+
+`storage/tests/check_usb_dma.py` compiles the production ARM adapter unchanged
+and exercises original-service boundaries for allocation failure, mapping and
+length checks, directional cache order, callback/CSW drain, cold cancellation,
+VBUS transitions with an independently stale attachment bit,
+original queue failure, timer ownership, sleeping-wait errors and single release.
+These boundary tests run as part of `storage/check.py`; they do not substitute
+for Linux driver or physical-device acceptance.
+
+This adapter is specific to the checked Rev19148 original OS. Rev17818 and
+physical HP 39gII behavior require separate validation. Host contracts establish
+parser, ownership and error-path behavior only. Original-OS transport tests,
+standard host-driver file-copy tests, and physical-device tests are separate
+acceptance layers and must be reported separately.
+
+## Architecture choice
+
+Exposing the original data FAT would let a PC mutate files and allocation data
+while the running original OS still holds objects and cache state. Replacing its
+FTL with Dhara would additionally conflict with the original NAND mapper's
+ownership. A separately allocated raw partition would require proven layout,
+allocation, installation and recovery semantics on each supported firmware.
+
+The file-backed exchange volume avoids those dependencies and permits ordinary
+file-level backup and migration. ExistOS's STMP USB/FAT/FTL examples are
+useful controller and architecture references, but ExistOS owns the entire
+storage stack as a replacement OS. This component does not import its GPL system
+sources, its NAND map, or a second USB-controller driver. The current production
+code dependency is the independently licensed FatFs module described above.

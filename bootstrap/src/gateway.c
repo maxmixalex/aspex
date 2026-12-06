@@ -59,3 +59,19 @@ uintptr_t ax_boot_catalog_manage(void* app, uint32_t app_id, uint32_t op) {
   const struct ax_boot_request request = {AX_BOOT_APP_MANAGE, op, 0, app_id, 0, app, 0, 0};
   return ax_boot_dispatch(&request);
 }
+uintptr_t ax_boot_catalog_export(void* app, uint32_t app_id, void** output) {
+  if (!output)
+    return (uintptr_t)AX_BOOT_E_ARGUMENT;
+  *output = 0;
+  const struct ax_boot_request request = {AX_BOOT_APP_EXPORT, 0, 1, app_id, output, app, 0, 0};
+  return ax_boot_dispatch(&request);
+}
+uintptr_t ax_boot_catalog_receive(void* existing, uint32_t app_id, const void* typed_body,
+                                  uint32_t bytes) {
+  if (!typed_body || !bytes || !app_id)
+    return (uintptr_t)AX_BOOT_E_ARGUMENT;
+  void* borrowed = (void*)typed_body;
+  const struct ax_boot_request request = {AX_BOOT_APP_RECEIVE, bytes,    1, app_id,
+                                          &borrowed,           existing, 0, 0};
+  return ax_boot_dispatch(&request);
+}

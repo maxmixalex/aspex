@@ -1,5 +1,5 @@
 {
-  "model_revision": "external-physical-inputs-rtc-v2",
+  "model_revision": "external-physical-inputs-usb-setup-v3",
   "source_pins": {
     "EmuGII": "c1d2400d5bf5b6b5868792f61bdf2fe25be5dc99",
     "QEMU": "29e39cbdfe8432ac9d2b3bfb944a32c76afe33b8"
@@ -22,7 +22,8 @@
     "--disable-tools",
     "--disable-guest-agent",
     "--audio-drv-list=",
-    "-Dbuildtype=release"
+    "-Dbuildtype=release",
+    "--disable-install-blobs"
   ],
   "aspex_patch_order": [
     {
@@ -92,6 +93,10 @@
     {
       "path": "patches/17-rtc-persistent1-general.patch",
       "sha256": "b650e7a3b6bda4f6fa3c65c5524a78325c3f5ccf9ee6b59f99a630393db2cec0"
+    },
+    {
+      "path": "patches/18-usb-control-setup-stall.patch",
+      "sha256": "767c72a3cea256629162d82f95f0bec5cd420e72b5ccc21d67f940a214c3c829"
     }
   ],
   "critical_model_files": [
@@ -193,7 +198,7 @@
     },
     {
       "path": "hw/usb/stmp3770_usb.c",
-      "sha256": "cecb84e2b2028bcbfce3ff9610101685c7cb83e5418dc3834bcddc4d59c27ffb"
+      "sha256": "a1f17951fbc9d0f8eebea5dffc66e59838f504f67b58b7c5906eaf57eec1285a"
     },
     {
       "path": "hw/usb/stmp3770_usbphy.c",

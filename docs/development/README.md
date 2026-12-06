@@ -10,6 +10,12 @@ checkout and the locked host/ARM toolchains.
 | Platform components and ownership | [Architecture](../architecture.md) |
 | App-private and selected-workspace files | [Workspace storage and ABI 1.5](workspace-storage.md) |
 | Original App serialization, copying and USB transfer | [App workspace transfer](app-workspace-transfer.md) |
+| Complete independent App packages and receiver-owned updates | [Native App distribution](native-app-distribution.md) |
+| Random access, standard C files, exchange paths and installation | [File services and ABI 1.6](file-services.md) |
+| Real Linux USB Mass Storage testing through the model | [Linux USB host](linux-usb-host.md) |
+| Developer PNG icons and monochrome metadata | [Icon conversion](icons.md) |
+| Allocation failures without original-system unwinding | [Original memory adapter](original-memory-adapter.md) |
+| Native object archival and pure-stock restoration | [Bootstrap migration](bootstrap-migration.md) |
 | Runtime and application management through original Programs | [Management commands](management-commands.md) |
 | Lint, typing, C analysis and test tasks | [Code quality](code-quality.md) |
 | Final package creation and publication | [Releasing](releasing.md) |

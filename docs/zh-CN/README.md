@@ -11,6 +11,7 @@ USB 对象传输协议；这不等于未经修改的计算器已经能运行原�
 | --- | --- |
 | [快速入门](quickstart.md) | 选择适合你的使用路径，体验 GraphPad |
 | [用户手册](manual.md) | 应用、更新、工作区、个人数据及恢复 |
+| [Aspex Files](files.md) | USB 文件交换、Inbox、完整 App 包及 Runtime 更新 |
 | [Windows 指南](windows.md) | PC Manager、下载、USB 检测与对象备份 |
 | [模拟器体验](emulator.md) | 打开原厂系统、运行应用、保留修改 |
 | [兼容性](compatibility.md) | 支持的设备与固件 |

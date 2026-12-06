@@ -1,0 +1,129 @@
+#ifndef ASPEX_EXCHANGE_H
+#define ASPEX_EXCHANGE_H
+
+#include "aspex.h"
+
+/* One mounted exchange volume belongs to the synchronous Runtime instance.
+ * The original OS keeps ownership of its NAND mapper and backing file. The
+ * PC sees only 512-byte sectors inside that file while host ownership is set. */
+#define AX_EXCHANGE_SECTOR_BYTES 512u
+#define AX_EXCHANGE_HEADER_BYTES 4096u
+#define AX_EXCHANGE_DEFAULT_SECTORS 8192u
+#define AX_EXCHANGE_NAME_BYTES 768u
+#define AX_EXCHANGE_E_BUSY (-11)
+#define AX_EXCHANGE_E_DIRTY (-12)
+#define AX_EXCHANGE_E_RANGE (-13)
+#define AX_EXCHANGE_E_NOT_FOUND (-14)
+#define AX_EXCHANGE_E_EXISTS (-15)
+#define AX_EXCHANGE_E_NOT_DIR (-16)
+#define AX_EXCHANGE_E_READ_ONLY (-17)
+#define AX_EXCHANGE_E_NO_SPACE (-18)
+#define AX_EXCHANGE_OPEN_READ 1u
+#define AX_EXCHANGE_OPEN_WRITE 2u
+#define AX_EXCHANGE_OPEN_CREATE 4u
+#define AX_EXCHANGE_OPEN_TRUNCATE 8u
+#define AX_EXCHANGE_OPEN_EXCLUSIVE 16u
+#define AX_EXCHANGE_OPEN_APPEND 32u
+#define AX_EXCHANGE_ATTRIBUTE_DIRECTORY 1u
+#define AX_EXCHANGE_ATTRIBUTE_READ_ONLY 2u
+
+struct ax_exchange;
+struct ax_exchange_file;
+struct ax_exchange_dir;
+
+struct ax_exchange_backend {
+  void* context;
+  /* Transfers must be exact, return AX_OK, and check offset + length overflow.
+   * All writes are within an already allocated, fixed-size backing file. */
+  ax_status (*read_at)(void*, ax_u32, void*, ax_u32);
+  ax_status (*write_at)(void*, ax_u32, const void*, ax_u32);
+  ax_status (*sync)(void*);
+  ax_u32 (*size)(void*);
+  void* (*allocate)(ax_u32);
+  void (*release)(void*);
+};
+
+enum ax_exchange_owner {
+  AX_EXCHANGE_OWNER_DEVICE = 0,
+  AX_EXCHANGE_OWNER_HOST = 1,
+  AX_EXCHANGE_OWNER_RECOVERY = 2,
+  AX_EXCHANGE_OWNER_EJECTED = 3,
+};
+struct ax_exchange_status {
+  ax_u32 sector_count;
+  ax_u32 free_sectors;
+  ax_u32 open_files;
+  ax_u32 open_directories;
+  ax_u32 generation;
+  enum ax_exchange_owner owner;
+  ax_u32 dirty;
+};
+struct ax_exchange_info {
+  ax_u32 size;
+  ax_u32 attributes;
+  ax_u16 modified_date; /* FAT packed date; currently the configured build date. */
+  ax_u16 modified_time; /* FAT packed time. */
+};
+struct ax_exchange_entry {
+  struct ax_exchange_info info;
+  char name[AX_EXCHANGE_NAME_BYTES]; /* UTF-8, always NUL-terminated. */
+};
+struct ax_exchange_stock_space {
+  ax_u32 bytes_per_sector;
+  ax_u32 sectors_per_cluster;
+  ax_u32 total_sectors;
+  ax_u32 free_clusters;
+  ax_u32 free_bytes;
+};
+
+/* Format only a newly created and fully allocated backing file. This never
+ * retries or reformats a corrupt existing volume. The caller owns the backend
+ * and must keep its context alive until ax_exchange_close succeeds. */
+ax_status ax_exchange_format(const struct ax_exchange_backend*, ax_u32 sectors);
+ax_status ax_exchange_open(const struct ax_exchange_backend*, struct ax_exchange**);
+ax_status ax_exchange_close(struct ax_exchange*);
+ax_status ax_exchange_get_status(struct ax_exchange*, struct ax_exchange_status*);
+ax_status ax_exchange_sync(struct ax_exchange*);
+
+/* Host entry fails while any device-side file or directory is open. It
+ * unmounts FatFs, commits the dirty marker and backing file, then grants USB
+ * access. Only a successful eject publishes a clean header. Interrupted
+ * transfers stay marked dirty and can be re-exported for host filesystem
+ * repair; they are never automatically formatted or silently marked clean. */
+ax_status ax_exchange_host_begin(struct ax_exchange*);
+ax_status ax_exchange_host_read(struct ax_exchange*, ax_u32 lba, void*, ax_u32 sectors);
+ax_status ax_exchange_host_write(struct ax_exchange*, ax_u32 lba, const void*, ax_u32 sectors);
+ax_status ax_exchange_host_eject(struct ax_exchange*);
+ax_status ax_exchange_host_end(struct ax_exchange*);
+
+/* Device paths are absolute UTF-8 paths inside the exchange filesystem.
+ * No stock OS path or NAND address is exposed. Calls reject host ownership;
+ * recovery ownership permits reads only. Seek never extends a file: writes
+ * at end append normally. File/directory pointers are private Runtime data. */
+ax_status ax_exchange_file_open(struct ax_exchange*, const char*, ax_u32 flags,
+                                struct ax_exchange_file**);
+ax_status ax_exchange_file_read(struct ax_exchange_file*, void*, ax_u32, ax_u32*);
+ax_status ax_exchange_file_write(struct ax_exchange_file*, const void*, ax_u32, ax_u32*);
+ax_status ax_exchange_file_seek(struct ax_exchange_file*, ax_i32 offset, ax_u32 origin,
+                                ax_u32* position);
+ax_status ax_exchange_file_size(struct ax_exchange_file*, ax_u32*);
+ax_status ax_exchange_file_close(struct ax_exchange_file*);
+ax_status ax_exchange_stat(struct ax_exchange*, const char*, struct ax_exchange_info*);
+ax_status ax_exchange_dir_open(struct ax_exchange*, const char*, struct ax_exchange_dir**);
+/* AX_OK with entry.name[0] == 0 means end of directory. */
+ax_status ax_exchange_dir_read(struct ax_exchange_dir*, struct ax_exchange_entry*);
+ax_status ax_exchange_dir_close(struct ax_exchange_dir*);
+ax_status ax_exchange_mkdir(struct ax_exchange*, const char*);
+ax_status ax_exchange_unlink(struct ax_exchange*, const char*);
+ax_status ax_exchange_rename(struct ax_exchange*, const char*, const char*);
+
+/* Rev19148 adapter: existing ASPEXUSB.DAT when create_sectors is zero, or
+ * explicit creation when it does not exist. No arbitrary stock paths. The
+ * adapter owns its stock file descriptor and closes it on stock_close. */
+ax_status ax_exchange_stock_open(ax_u32 create_sectors, struct ax_exchange**);
+ax_status ax_exchange_stock_close(struct ax_exchange*);
+/* Snapshot the original allocator's current free-cluster count under its
+ * filesystem mutex. This does not scan NAND or reserve space for a caller. */
+ax_status ax_exchange_stock_space(struct ax_exchange_stock_space*);
+
+#endif

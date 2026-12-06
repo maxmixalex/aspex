@@ -21,6 +21,7 @@ from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from aspex_manager.app_transfer import NativeWorkspace
 from runtime.tools.axf import parse as parse_application
 from tools.axrt import RuntimeMetadata
 from tools.axrt import parse as parse_runtime
@@ -37,11 +38,17 @@ SDK_FILES = (
     "apps/app.ld",
     "apps/manifest.json",
     "apps/graphpad-update.json",
+    "apps/resources/sdk.txt",
     "apps/tools/make_installer.py",
     "sdk/app.ld",
     "sdk/src/newlib_port.c",
     "services/include/aspex.h",
     "runtime/tools/axf.py",
+    "runtime/tools/icons.py",
+    "catalog/tools/hpapp.py",
+    "aspex_manager/__init__.py",
+    "aspex_manager/app_transfer.py",
+    "aspex_manager/protocol.py",
     "tools/arm_image.py",
     "tools/axrt.py",
     "tools/json_data.py",
@@ -50,6 +57,7 @@ SDK_FILES = (
     "toolchain/env.sh",
 )
 LICENSE_FILES = (
+    "storage/LICENSE.FatFs",
     "sdk/licenses/newlib.txt",
     "sdk/licenses/GPL-3.txt",
     "sdk/licenses/gcc-runtime-exception.txt",
@@ -120,6 +128,11 @@ def portable(value: object, build_dir: Path) -> object:
     if isinstance(value, list):
         return [portable(item, build_dir) for item in value]
     if isinstance(value, str):
+        # Builds may resolve a locally shared toolchain symlink before recording
+        # include/library arguments. Normalize only this known external input;
+        # unrelated absolute paths must remain visible to the release audit.
+        sysroot = str((ROOT / "toolchain/sysroot").resolve())
+        value = re.sub(re.escape(sysroot) + r"(?=/|$)", "$ASPEX_SOURCE/toolchain/sysroot", value)
         return value.replace(str(build_dir), "$ASPEX_BUILD").replace(str(ROOT), "$ASPEX_SOURCE")
     return value
 
@@ -146,6 +159,23 @@ def release_runtime(data: bytes, expected_module: int) -> RuntimeMetadata:
     return parsed
 
 
+def check_published_application(data: bytes, history: dict[str, object] | None = None) -> None:
+    """A rebuilt SDK must not silently change an already released app version."""
+    if history is None:
+        history = load_object(ROOT / "apps/published.json")
+    if history.get("schema") != "aspex.published-applications.v1":
+        raise ValueError("Invalid published application identity record")
+    metadata = parse_application(data).metadata
+    for value in list_value(history["applications"], "published applications"):
+        record = object_value(value, "published application")
+        if (
+            int_value(record["app_id"]) == metadata["app_id"]
+            and int_value(record["app_version"]) == metadata["app_version"]
+            and str_value(record["sha256"]) != sha256(data)
+        ):
+            raise ValueError("Changed published application bytes require a newer app version")
+
+
 def sdk_readme(version: str) -> bytes:
     return f"""# Aspex SDK {version}
 
@@ -158,7 +188,7 @@ https://github.com/maxmixalex/aspex
 
 Developer prerequisites: Python 3.12 or newer, Poetry 2.x, and the pinned Linux
 x86-64 ARM GCC/newlib toolchain. The compiler requires glibc 2.38 or newer.
-These are developer requirements; using a prebuilt app through Aspex Manager
+These are developer requirements; installing a prebuilt app with Aspex Files
 does not require an ARM compiler.
 
 From this SDK directory:
@@ -168,7 +198,7 @@ poetry sync --only main
 poetry run python toolchain/install.py --download
 export PATH="$PWD/toolchain/sysroot/usr/bin:$PATH"
 poetry run python apps/build.py --out build/apps --dist dist/apps
-poetry run python runtime/tools/axf.py verify dist/apps/hello-world-1.0.0.axf
+poetry run python runtime/tools/axf.py verify dist/apps/hello-world-1.0.1.axf
 ```
 
 The Poetry files are unchanged from the platform. `--only main` installs the
@@ -176,7 +206,11 @@ locked build dependencies; this focused kit does not contain the platform's
 full test/CI tree. Use a full repository checkout for `poetry run poe check`.
 
 `apps/src/hello.c` is a standalone graphical standard-C program. `tally.c`
-uses both shared and workspace storage. To build your own application, provide
+uses both shared and workspace storage. `standard_c.c` exercises random access,
+three file namespaces and allocation failure recovery. Copy the included
+`apps/resources/sdk.txt` to the calculator exchange volume's `Inbox` for its
+external-resource row; this file is read without modification by the example.
+To build your own application, provide
 an external manifest with a unique application ID and a source path relative
 to that manifest:
 
@@ -184,9 +218,11 @@ to that manifest:
 poetry run python apps/build.py --manifest /path/to/manifest.json --out build/my-app --dist dist/my-app
 ```
 
-Open the resulting AXF in Aspex Manager. Its emulator installation uses the
-original OS and Apps Catalog. Physical native deployment remains gated until
-the calculator's Bootstrap and firmware deployment have been accepted.
+GUI applications also produce a complete `.axapp` distribution containing the
+unchanged AXF, initial workspace, original Note and linked Program. Copy it to
+the Aspex exchange volume and import it with Files, then use the original Apps
+Catalog START action. An AXF remains the independent executable/SDK artifact.
+To package your own initial workspace, use `catalog/tools/hpapp.py`.
 
 English tutorial: https://github.com/maxmixalex/aspex/blob/main/docs/development/hello-world.md
 Chinese tutorial: https://github.com/maxmixalex/aspex/blob/main/docs/zh-CN/hello-world.md
@@ -204,8 +240,9 @@ def platform_readme(version: str, runtime_version: str) -> bytes:
 Independent native applications for the original HP 39gII operating system.
 
 - `runtime/aspex-runtime.axrt`: independently installable Runtime {runtime_version}.
-- `apps/`: independent AXF applications. GraphPad, Hello World, Tally and the
-  Standard C example use the original Apps Catalog. Numeric/graphics/storage
+- `apps/`: independent AXF applications and complete `.axapp` distributions for
+  GUI applications. GraphPad, Hello World, Tally, Files and the Standard C
+  example use the original Apps Catalog. Numeric/graphics/storage
   function examples are SDK examples; the two Numeric versions demonstrate an
   update of the same application ID.
 - `bootstrap/`: Aspex-owned Bootstrap binary, symbol ELF and build receipt.
@@ -213,7 +250,9 @@ Independent native applications for the original HP 39gII operating system.
 - `symbols/`: exact application ELFs for diagnostics. The Runtime ELF and its
   symbol list are beside the AXRT and receipt in `runtime/`.
 - `SDK/`: standalone application source/build kit with locked dependencies.
-- `licenses/`: notices required by the linked newlib/GCC runtime code.
+- `examples/sdk.txt`: input resource for the Standard C files example; copy it
+  to the exchange volume's `Inbox` without changing its LF newline.
+- `licenses/`: notices for the linked FatFs filesystem and newlib/GCC runtime code.
 - `SHA256SUMS`: hashes of every other file in this package.
 
 The distribution and native Runtime have separate version numbers. Use the
@@ -222,14 +261,23 @@ update. Updating Manager or the SDK on your computer does not update Runtime.
 
 ## Use the applications
 
-Download the separate Aspex Manager package for your host. No ARM compiler is
-needed to inspect an AXF/AXRT or use the supported emulator installation flow.
-A configured Rev 19148 EmuGII environment runs the original operating system;
-select an AXF in Manager, install it, then open Apps on the calculator panel.
+Complete `.axapp` files can be imported on the calculator with Files from the
+Aspex exchange volume. They contain the original App name, Note and Program,
+an initial workspace and the independent AXF. Files confirms installation and
+commits the code; the original Apps Catalog START action then runs the App.
+An App received through the original USB App protocol installs on first START.
+This operation does not require Connectivity Kit or a PC-side installer.
 
-Runtime 2.1 requires Bootstrap ABI 1.1. Older external AXF applications remain
-compatible. Tally requires public ABI 1.5. Runtime updates after the matching
-Bootstrap upgrade remain separate AXRT installations.
+Aspex Manager is optional for package inspection, original USB object backup,
+diagnostics, batch management and compatibility installation. A configured
+Rev 19148 EmuGII environment runs the original operating system. No ARM compiler
+is needed to use prebuilt applications. Consult the release's acceptance table
+for the tested USB host and model/device combination.
+
+Runtime 2.2 and complete App distribution require Bootstrap ABI 1.2. Older
+external AXF applications remain compatible under their declared SDK ABI.
+Runtime updates after the matching Bootstrap upgrade remain separate AXRT
+installations.
 
 Physical native deployment has a separate acceptance gate. A matching USB
 identity does not prove that the required Bootstrap is installed. The Manager
@@ -296,8 +344,8 @@ def collect(build_dir: Path, expected_runtime: str | None) -> tuple[str, dict[st
     ):
         raise ValueError("The Bootstrap, Runtime and applications must be independently linked")
     abi = object_value(bootstrap["abi"], "Bootstrap ABI")
-    if abi.get("major") != 1 or int_value(abi["minor"]) < 1:
-        raise ValueError("Runtime 2.1 requires Bootstrap ABI 1.1")
+    if abi.get("major") != 1 or int_value(abi["minor"]) < 2:
+        raise ValueError("Runtime 2.2 App distribution requires Bootstrap ABI 1.2")
     entries: dict[str, bytes] = {}
 
     def artifact(relative: str, destination: str, component_hash: object) -> bytes:
@@ -331,6 +379,7 @@ def collect(build_dir: Path, expected_runtime: str | None) -> tuple[str, dict[st
         if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name) is None:
             raise ValueError("Invalid application artifact name")
         data = artifact(f"apps/{name}.axf", f"apps/{name}.axf", record["sha256"])
+        check_published_application(data)
         metadata = parse_application(data).metadata
         if (
             metadata["app_id"] != record["app_id"]
@@ -341,6 +390,14 @@ def collect(build_dir: Path, expected_runtime: str | None) -> tuple[str, dict[st
         entries[f"symbols/{name}.elf"] = verified(
             build_dir / "app-build" / f"{name}.elf", record["elf_sha256"]
         )
+        if metadata["entry_kind"] == 1:
+            distribution = object_value(record.get("distribution"), "complete App distribution")
+            if distribution.get("file") != f"{name}.axapp":
+                raise ValueError("GUI application receipt has no complete .axapp distribution")
+            complete = artifact(f"apps/{name}.axapp", f"apps/{name}.axapp", distribution["sha256"])
+            workspace = NativeWorkspace.parse(complete)
+            if workspace.embedded_axf != data:
+                raise ValueError("App distribution differs from its independent AXF")
         package_records.append(metadata)
     if len(package_records) != len(list_value(reproduction["applications"])):
         raise ValueError("Reproduction/application receipt counts differ")
@@ -352,6 +409,7 @@ def collect(build_dir: Path, expected_runtime: str | None) -> tuple[str, dict[st
     ):
         entries[destination] = json_bytes(portable(load_object(build_dir / relative), build_dir))
     entries.update({"SDK/" + name: data for name, data in sdk_entries(version).items()})
+    entries["examples/sdk.txt"] = file_bytes(ROOT / "apps/resources/sdk.txt")
     for relative in LICENSE_FILES:
         entries["licenses/" + Path(relative).name] = file_bytes(ROOT / relative)
     entries["LICENSE"] = file_bytes(ROOT / "LICENSE")
@@ -413,7 +471,23 @@ def verify_archive(path: Path) -> dict[str, object]:
                 parse_application(archive.read(prefix + relative))
             elif relative.endswith(".axrt"):
                 parse_runtime(archive.read(prefix + relative))
-        for relative in ("LICENSE", "licenses/newlib.txt", "licenses/gcc-runtime-exception.txt"):
+            elif relative.endswith(".axapp"):
+                workspace = NativeWorkspace.parse(archive.read(prefix + relative))
+                if workspace.embedded_axf is None:
+                    raise ValueError("Complete App distribution is missing its executable")
+                companion = str(PurePosixPath(relative).with_suffix(".axf"))
+                if companion not in expected or workspace.embedded_axf != archive.read(
+                    prefix + companion
+                ):
+                    raise ValueError("App distribution differs from its independent AXF")
+        for relative in (
+            "LICENSE",
+            "licenses/LICENSE.FatFs",
+            "licenses/newlib.txt",
+            "licenses/gcc-runtime-exception.txt",
+        ):
+            if relative not in expected:
+                raise ValueError(f"A required platform license notice is missing: {relative}")
             if not archive.read(prefix + relative):
                 raise ValueError("A required platform license notice is empty")
     return {"members": len(names), "sha256": sha256(file_bytes(path)), "bytes": path.stat().st_size}

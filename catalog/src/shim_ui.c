@@ -1,5 +1,6 @@
 #include "ax_catalog.h"
 #include "aspex_boot.h"
+#include "stock_memory.h"
 
 /* These UI callbacks are permanent. Neither a widget nor an App object may
  * retain a callback or text pointer into a temporary AXRT allocation. */
@@ -7,11 +8,60 @@ static uint8_t* stock_manager(void) {
   return ax_catalog_stock_manager();
 }
 
+#define CATALOG_VIEW_BYTES 412u
+#define CATALOG_CACHE_MAGIC 0x43565841u /* AXVC */
+#define CATALOG_CACHE_UNKNOWN UINT32_MAX
+struct view_cache {
+  uint32_t magic, runtime_state;
+};
+/* The exact Apps factory allocation is extended by this small tail. The
+ * original widget owns and frees the whole block; no mutable Bootstrap
+ * global, permanent heap pointer or AXRT callback is retained. */
+void* ax_catalog_view_allocate(void) {
+  uint8_t* widget = ax_stock_allocate(CATALOG_VIEW_BYTES + sizeof(struct view_cache));
+  if (widget) {
+    struct view_cache* cache = (struct view_cache*)(widget + CATALOG_VIEW_BYTES);
+    *cache = (struct view_cache){CATALOG_CACHE_MAGIC, CATALOG_CACHE_UNKNOWN};
+  }
+  return widget;
+}
+static struct view_cache* view_cache(void* widget) {
+  /* This descriptor is referenced only by the patched Apps factory. Other
+   * original widgets keep their unmodified allocations and are never read
+   * beyond their original layout. */
+  if (!widget || *(const void**)((uint8_t*)widget + 0xB8) != (const void*)0x425728u)
+    return 0;
+  struct view_cache* cache = (struct view_cache*)((uint8_t*)widget + CATALOG_VIEW_BYTES);
+  return cache->magic == CATALOG_CACHE_MAGIC ? cache : 0;
+}
+void ax_catalog_invalidate_view(void) {
+  void* surface = ax_catalog_stock_surface();
+  void* widget = surface ? ((void* (*)(void*))0x13CEEDu)(surface) : 0;
+  struct view_cache* cache = view_cache(widget);
+  if (cache)
+    cache->runtime_state = CATALOG_CACHE_UNKNOWN;
+}
+static uint32_t runtime_state(void* widget) {
+  struct view_cache* cache = view_cache(widget);
+  if (!cache)
+    return ax_boot_catalog_state();
+  if (cache->runtime_state == CATALOG_CACHE_UNKNOWN)
+    cache->runtime_state = ax_boot_catalog_state();
+  return cache->runtime_state;
+}
+
 struct ax_catalog_body* ax_catalog_load_body(struct ax_stock_app* app) {
   if (!app || app->meta.type != AX_CATALOG_TYPE)
     return 0;
-  if (!app->meta.body)
+  if (!app->meta.body) {
+    uint32_t angle = app->meta.angle, format = app->meta.format;
+    uint32_t digits = app->meta.digits, complex_mode = app->meta.complex_mode;
     ((void (*)(struct ax_stock_app*))0x10C49Du)(app);
+    app->meta.angle = angle;
+    app->meta.format = format;
+    app->meta.digits = digits;
+    app->meta.complex_mode = complex_mode;
+  }
   struct ax_catalog_body* body = app->meta.body;
   return body && ax_catalog_body_valid(body, body->bytes) ? body : 0;
 }
@@ -48,7 +98,7 @@ void ax_catalog_message(const char* message, int32_t status) {
     return;
   /* Original message-widget constructor copies at most127 UTF-16 units
    * into its own400-byte object before returning (stock10D46E). */
-  void* widget = ((void* (*)(uint32_t))0x25389u)(400);
+  void* widget = ax_stock_allocate(400);
   if (!widget)
     return;
   uint16_t text[128];
@@ -162,7 +212,7 @@ int ax_catalog_draw_row(void* widget, uint32_t index, uintptr_t opaque2, uintptr
     n = append_ascii(label, 0, "INVALID");
   else if (!(body->state & AX_CATALOG_ENABLED))
     n = append_ascii(label, 0, "OFF");
-  else if (ax_boot_catalog_state() != AX_BOOT_ACTIVE)
+  else if (runtime_state(widget) != AX_BOOT_ACTIVE)
     n = append_ascii(label, 0, "NO RT");
   else {
     n = append_number(label, 0, body->app_version >> 16);
@@ -196,6 +246,7 @@ void ax_catalog_delete_confirm(void* dialog, uint32_t confirmed) {
     return;
   }
   int32_t status = (int32_t)ax_boot_catalog_manage(app, body->app_id, 3u);
+  ax_catalog_invalidate_view();
   /* A committed REMOVE can free app inside Catalog synchronization.
    * Do not inspect it or invoke the stock delete a second time. */
   ((void (*)(void*))0x19E89Du)(widget);
@@ -240,6 +291,7 @@ void ax_catalog_clear_confirm(void* parent, uint32_t confirmed) {
   /* Ask the registry, including GUI packages whose Catalog row is missing.
    * The module removes committed rows as it goes and preserves functions. */
   int32_t status = (int32_t)ax_boot_catalog_manage(0, 0, AX_BOOT_REMOVE_ALL_GUI);
+  ax_catalog_invalidate_view();
   if (!status) {
     ((void (*)(void*, uint32_t))0x140CA5u)(parent, confirmed);
     return;

@@ -1,0 +1,27 @@
+{
+  "schema": "aspex.curated-actual-capture.v1",
+  "environment": "original Rev19148 ARM OS under maintained EmuGII",
+  "physical_device": false,
+  "source_session": "runtime223-common-base-cold",
+  "source_file": "native-002-final-runtime-cold-files-running.png",
+  "source_sha256": "1ecfbee80d6ca4d31b338ffd725501d75aa05010a873ba16219fb8a368b41efe",
+  "runtime_version": "2.2.3",
+  "files_version": "1.0.1",
+  "cold_runtime_file_sha256": "038513129ae2c5131cb33358714c991bd12d9fe64b6e127b6c2d34707c50927c",
+  "handoff_sha256": "5f2024bac42a5445255ac2a91f5a6d965df2ddbdcc9aabfd3d6f05e183601c7b",
+  "lcd_crop_xywh": [
+    32,
+    156,
+    512,
+    256
+  ],
+  "output_pixels": [
+    1024,
+    512
+  ],
+  "scale": "nearest-neighbour",
+  "synthesized_interface_or_results": false,
+  "file": "files-main-2.2.3.png",
+  "bytes": 4234,
+  "sha256": "471494d3b7ad0bc5475990e8b4701444ce6a1bf934f87e91395d002cd86104a5"
+}

@@ -51,10 +51,28 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api* boot,
   if (!boot || !request || boot->magic != AX_BOOT_MAGIC || boot->abi_version != AX_BOOT_ABI ||
       boot->bytes < sizeof(*boot) || boot->firmware_revision != AX_REV19148 ||
       !(boot->capabilities & AX_BOOT_CAP_WORKSPACE) ||
+      !(boot->capabilities & AX_BOOT_CAP_DISTRIBUTION) ||
       ax_services.negotiate(AX_ABI_MAJOR, AX_ABI_MINOR, AX_REV19148, 0) != AX_OK)
     return request && request->op == AX_BOOT_COMMAND ? 0x3E0134u : (uintptr_t)AX_E_ABI;
   if (request->op == AX_BOOT_COMMAND)
-    return (uintptr_t)aspex_dispatch(request->kind, request->argv, request->argc);
+    return (uintptr_t)aspex_dispatch(request->kind, request->argv, request->argc,
+                                     boot->runtime_seal);
+  if (request->op == AX_BOOT_APP_RECEIVE) {
+    if (request->argc != 1 || !request->argv || !*request->argv || !request->appid ||
+        !request->kind)
+      return (uintptr_t)AX_E_ARGUMENT;
+    return (uintptr_t)ax_catalog_receive_distribution(&ax_stock_io, &ax_services, request->app,
+                                                      *request->argv, request->kind);
+  }
+  if (request->op == AX_BOOT_APP_EXPORT) {
+    if (request->argc != 1 || !request->argv || !request->app || !request->appid || request->kind)
+      return (uintptr_t)AX_E_ARGUMENT;
+    *request->argv = 0;
+    uint32_t bytes = 0;
+    ax_i32 status =
+        ax_catalog_export_message(&ax_stock_io, &ax_services, request->app, request->argv, &bytes);
+    return status ? (uintptr_t)status : bytes;
+  }
   if (request->op == AX_BOOT_APP_MANAGE && !request->argc) {
     if (request->kind == AX_BOOT_REMOVE_ALL_GUI && !request->appid) {
       struct gui_ids ids = {0};
@@ -92,6 +110,20 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api* boot,
           status = AXL_E_IO;
         return (uintptr_t)status;
       }
+      struct axl_record record;
+      uint32_t file;
+      status = axl_find(&ax_stock_io, request->appid, &record, &file);
+      if (status == AXL_E_NOTFOUND) {
+        /* An imported distribution may be deleted before its first START.
+         * A confirmed absent package has no bank transaction to perform. */
+        status = ax_catalog_remove(request->appid, &result);
+        int32_t sync_status = ax_stock_storage_sync();
+        if (!status && sync_status)
+          status = AXL_E_IO;
+        return (uintptr_t)status;
+      }
+      if (status)
+        return (uintptr_t)status;
     }
     struct axl_receipt receipt;
     ax_i32 status =
@@ -118,7 +150,14 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api* boot,
   struct axl_trace trace;
   const struct ax_call call = {0, 0, 0};
   ax_services_begin(&scope, request->appid, &api);
-  ax_i32 status = ax_catalog_select_workspace(request->app, &scope, &api);
+  scope.runtime_seal = boot->runtime_seal;
+  /* Installing the pending package does not execute it. Validate against the
+   * available platform services before selecting its particular workspace;
+   * the invocation-local API deliberately withholds workspace files until
+   * that identity is bound below. */
+  ax_i32 status = ax_catalog_prepare_launch(&ax_stock_io, &ax_services, request->app);
+  if (!status)
+    status = ax_catalog_select_workspace(request->app, &scope, &api);
   if (!status)
     status = axl_run(&ax_stock_io, &api, request->appid, &call, &result, &trace);
   if (result.kind == AX_RESULT_OBJECT) {

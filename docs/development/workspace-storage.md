@@ -1,9 +1,11 @@
 # Application files and App workspaces
 
-Aspex 2.1 adds a workspace file service to public ABI 1.5. Existing ABI 1.0–1.4
+Aspex 2.1 added a workspace file service to public ABI 1.5. Existing ABI 1.0–1.4
 applications and their filenames remain compatible. An application chooses the
 storage scope that matches its data; the Runtime does not silently reinterpret
-an existing `fopen` or slot file as workspace data.
+an existing `fopen` or slot file as workspace data. This page describes the
+original ABI 1.5 leaf service; [ABI 1.6 file services](file-services.md) also
+provide explicit shared, workspace and exchange paths with seek and append.
 
 ## Choose the owner of the data
 
@@ -32,13 +34,17 @@ keeps its data without relying on a mutable directory name. The same body is
 part of the original SEND payload. This format property is not evidence of a
 completed calculator-to-calculator transfer: live SEND/receive interoperability
 and physical-device persistence require their own acceptance tests. The receiver
-also needs a compatible Bootstrap, Runtime and independently installed AXF; an
-App workspace does not embed the executable package.
+needs a compatible Bootstrap and Runtime. Runtime 2.2 reconstructs a complete
+executable-bearing App for SEND/F8, so that receiver does not need the independent
+AXF preinstalled. Its first START installs the supplied code and preserves the
+received workspace. Older workspace-only exports require an installed AXF. See
+[native App distribution](native-app-distribution.md) for validation, retry and
+code deduplication details.
 
 ## Public ABI 1.5
 
 The first 112 bytes of the ARM service table remain the ABI 1.4 prefix. The
-following pointer is appended at offset 112, making the current 32-bit table
+following pointer is appended at offset 112, making the ABI 1.5 32-bit table
 116 bytes:
 
 ```c
@@ -50,7 +56,7 @@ A workspace-enabled manifest requests `abi: 65541`, `min_core: 65541` and
 optional workspace feature, check the table before reading its appended slot:
 
 ```c
-if (api->minor >= 5 && api->size >= sizeof(*api) &&
+if (api->minor >= 5 && api->size >= AX_API_V1_5_BYTES &&
     (api->capabilities & AX_CAP_WORKSPACE_FILES) && api->file_open_workspace) {
   /* Workspace storage is available for this invocation. */
 }
@@ -136,7 +142,7 @@ shared count on their next launch. The maintained example never silently wraps
 a counter past `UINT32_MAX`. A missing or unreadable saved record is identified
 on screen; replacing it requires an explicit F5 action.
 
-The regular platform build produces `apps/tally-1.0.1.axf` under its output
+The regular platform build produces `apps/tally-1.0.2.axf` under its output
 root. It can be installed with the same AXF Program transport as Hello World
 and GraphPad; it is never linked into Bootstrap or Runtime.
 

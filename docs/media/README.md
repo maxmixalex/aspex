@@ -5,7 +5,46 @@ running in the maintained EmuGII model. They are **not physical-calculator
 recordings**. Applications were launched from the original Apps Catalog and
 controlled through ordinary front-panel or original USB input events.
 
-## Selected captures
+## Files USB transfer and automatic disconnect, Runtime 2.2.4
+
+These captures accompany the [complete Linux-driver acceptance](../acceptance/2.2.5.md#files-101-with-runtime-224).
+They show the actual calculator LCD; the standard Linux host's commands,
+driver output and payload checksums are retained separately.
+
+| File | Actual operation and version |
+| --- | --- |
+| [files-usb-connected-2.2.4.png](files-usb-connected-2.2.4.png) | Files 1.0.1 reports an actual connected Mass Storage session, with transfer counters and the safe-eject instruction. |
+| [usb-transfer-2.2.4.mp4](usb-transfer-2.2.4.mp4) | A continuous 156-second interval from the complete 16-file Linux test, including full-volume pressure, remount, standard eject and return to Files. The largest original sampling gap is 7.805 seconds and remains visible as elapsed time. |
+| [files-usb-disconnected-2.2.4.png](files-usb-disconnected-2.2.4.png) | The automatic warning after physical VBUS/PHY disconnection while the original file-write callback was active, before any F6 input. |
+| [usb-disconnect-2.2.4.mp4](usb-disconnect-2.2.4.mp4) | Seven continuous seconds showing the automatic warning, one confirmation, the volume-check message and return to Files. The largest source sampling gap is 0.315 seconds. |
+
+All four files retain neighboring provenance records with exact source and
+output hashes. Their timing follows the original frame timestamps at 1×
+speed. No Windows or macOS file-manager view is implied.
+
+## Files and Runtime 2.2.3
+
+These captures come from the actual Files USB-copy, confirmation and cold-start
+chain described in [the 2.2.3 update chain](../acceptance/2.2.5.md#files-usb-copy-runtime-223-update-and-cold-activation). Each selected
+file has a neighboring `.provenance.json` recording its source hash, version,
+crop and output checksum.
+
+| File | Actual operation and version |
+| --- | --- |
+| [files-main-2.2.3.png](files-main-2.2.3.png) | Files 1.0.1 after a separate cold process actually loaded Runtime 2.2.3; the displayed 4 MiB exchange volume already contains the copied Inbox payloads. |
+| [files-runtime-package.png](files-runtime-package.png) | Files 1.0.1 inspects the actual 83,096-byte Runtime 2.2.3 package copied through a real Linux USB Mass Storage driver. This pre-update screen runs Runtime 2.2.2. |
+| [runtime-update-2.2.3.mp4](runtime-update-2.2.3.mp4) | A continuous 42-second selected interval: visible confirmation, actual Bootstrap installation, success, and return to Inbox. The old Runtime executes this update; the separate cold receipt establishes subsequent 2.2.3 execution. |
+| [native-first-start-2.2.3.mp4](native-first-start-2.2.3.mp4) | A continuous 53-second selection and first START of a retained complete App. Its application ID was absent from the installed registry; START commits the embedded AXF and displays the preserved private count 17. This is a retry of the original pending package without re-receiving it. |
+
+The update video uses the actual received timestamps of 2-fps source frames,
+with no cuts inside the selected interval and no time acceleration. Repeated
+output frames preserve those intervals. Host observation pauses are therefore
+visible as elapsed time; this is a functional demonstration, not a speed test.
+No computer file-manager view or physical-calculator result is implied by an
+LCD-only recording. Actual Linux driver commands, checksums and USB transfers
+have their own retained acceptance receipts.
+
+## 2.1 baseline captures
 
 All sessions below use Runtime 2.1.0. Application updates occur between sessions;
 the earlier tour and final Catalog intentionally show different GraphPad versions.

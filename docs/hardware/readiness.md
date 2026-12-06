@@ -74,11 +74,33 @@ Extraction and inspection on the PC do not require updating a calculator.
 The historical September 2012 package remains an acquisition lead, not an
 available dependency. An archived distributor page identified Kit 2012.9.4
 build 18543 and Rev 17818; its old download URL has not yielded a verified ARM
-image. An original product CD, an owner's saved installer or an existing local
-Connectivity Kit installation may contain the missing image. Inspect copies of
-those files, record their provenance and hashes, and verify the ARM revision
+image. The owner's original product CD could not be inspected because no optical
+drive was available; it supplies no verified firmware input at present. An
+existing local Connectivity Kit installation or an archived
+installer may contain the missing image. Inspect copies, record their
+provenance and hashes, and verify the ARM revision
 before adding a profile. A date in a filename, an x86 executable's version and
 another 2012 ARM sample are insufficient.
+
+A further static acquisition on 6 December 2026 downloaded
+[`hp39gii_updater_files.zip`](https://my.qzxx.com/2022/hp39gii_updater_files.zip)
+from a separately maintained archive. Its archive SHA-256 is
+`d14957f1a48087b20d761df59d8a6e98bec2208af88c06db9aa901506cb4c2d2`.
+The extracted `firmware.sb` is byte-identical to the pinned Rev 19148 input
+(`1eed3bed373d8721d7ba79aa9d217a18fe40e475dff5395ccf532e0d15b26cc5`);
+the companion updater is also identical. No executable was run, and this
+archive supplies no Rev 17818 ARM image. Keeping the observed checksum avoids
+mistaking another download location for a newly recovered older revision.
+
+The latest acquisition pass still has no complete ARM image that can be
+identified as Rev 17818 and assigned a verified checksum. HP calculator
+developer Tim Wessman's
+[28 November 2013 explanation](https://www.omnimaga.org/hp-calculator-programming-and-support/new-hp-39gii-connectivity-kit-%28nov-2013%29)
+confirms that the 39gII firmware was bundled inside Connectivity Kit, rather
+than offered as a separate firmware download. That makes an original older Kit
+or installed copy a useful source, but does not identify the firmware in an
+unexamined installer. Historical Kit build numbers and the calculator revision
+must be recorded separately.
 
 Updating the only Rev 17818 unit would remove a useful compatibility reference.
 It also lacks a verified route back to its current image. The practical next
@@ -114,6 +136,38 @@ documents a normal-OS reset with ON+F3; that must not be presented as a verified
 updater exit. Until entry and exit have been checked, updater enumeration remains
 a research proposal rather than an accepted read-only user procedure.
 
+Offline inspection of the pinned 176,992-byte `updater.sb` confirms that its
+LOAD/FILL commands target SRAM below `0x4498c`. The stream calls initialization
+at `0x168`, then loads the main updater and jumps to `0x2134`. This supports
+running the original updater from RAM. It does not prove that the executed
+initialization, media discovery or exit code leaves NAND unchanged. The model's
+successful C005/C012/C013 logical-drive reads establish the read protocol;
+they do not establish that the entire physical entry/read/exit procedure is
+read-only. The current host tools use a model/GDB transport, not a physical
+acquisition backend.
+
+An isolated Rev 19148 model run also demonstrates why that distinction matters:
+before its host completed the three-copy base preflight or sent any C1 media
+write command, the original updater had already issued NAND program/erase
+operations. The captured GPMI counters reached 66 programs and 4 erases during
+read-only host requests. This establishes an initialization/media-maintenance
+side effect for that model seed; it does not establish the affected logical
+data or the behavior of physical Rev 17818. A RAM-loaded updater and read-only
+host commands therefore cannot be advertised as a guarantee of zero media
+writes.
+
+The official Windows updater also contains HID and Player Recovery transport
+paths and embedded legacy 32-bit/64-bit recovery drivers. Their INF files list
+`066f:3410`, `066f:3500` and `066f:3600`; these are package support entries, not
+observed identities of this calculator. Neither the physical recovery driver
+binding nor the transition to the updater's MSC interface has been measured.
+An ordinary-OS HID result therefore does not justify a driver installation or
+an updater-mode request. Before offering system-copy acquisition, verify the
+startup/exit media effects and exact exit mechanism, then bind a separate
+physical reader to the observed interface with only C005/C012/C013 media
+operations. Preserve logical-system reads separately from any claim of a full
+NAND backup, which also needs the appropriate data and raw-media metadata.
+
 HP calculator developer Tim Wessman's
 [12 March 2013 support reply](https://h30434.www3.hp.com/t5/Tablets-and-Mobile-Devices-Archive-Read-Only/HP-39gII-first-impressions/m-p/5071796/highlight/true)
 described the contemporary Windows update workflow as **format and update**.
@@ -146,6 +200,27 @@ AXRT keeps the Bootstrap needed to deserialize native App objects. Removing the
 Bootstrap additionally requires migrating native Catalog objects and stored
 expressions or Programs that refer to extended commands. Pure stock restoration
 must wait for that migration and its validation.
+
+The maintained [migration implementation](../development/bootstrap-migration.md)
+now classifies original typed files, replaces native App dispatch dependencies
+with stock placeholders, unbinds extended command descriptors, and archives every
+original file with exact names and hashes. The model-only update gate checks a
+complete before/after inventory and the exact stopped medium. Neither its format
+tests nor a receipt constructed from host files establishes physical removal.
+The separately observed 6 December 2026 model experiment passed pristine-stock
+cold boot, byte-exact App/Note USB re-export, normal stock save and a second cold
+boot retaining history and workspace selection. Its extended 152-file fixture
+also preserved and ran an existing ordinary Program and plotted a stock
+Function expression. The fixture's exact
+scope is recorded in the migration document. A later independent branch from
+the populated 2.2.3 state, including the exchange container, also passed two
+pure-stock cold boots, ordinary PPL and Function plotting. Its final updater
+readback retained all 193 prepared files: 191 byte-identical and two with
+fully parsed original-OS serialization changes. Four new empty Program
+companions were preserved as observed; their creation cause is not established.
+The exchange container and separate private resources remained byte-identical.
+This remains model evidence;
+it does not provide a complete backup or recovery path for the Rev 17818 unit.
 
 ## Storage and RTC: what belongs to the model?
 

@@ -43,6 +43,27 @@ ENTRY_HOOK_PROFILE = (
         0x10C2DC,
         "native class is never a stock built-in; replay other classes' prologue",
     ),
+    (
+        0x13F412,
+        "f0b589b0071c0c1c0892",
+        "ax_catalog_send_entry",
+        0x13F41C,
+        "native SEND/F8 reconstructs code; replay original sender for other objects",
+    ),
+    (
+        0x141476,
+        "9d20ff30e3f685ff041c",
+        "ax_catalog_view_allocate_entry",
+        0x141480,
+        "Apps widget owns a trailing Runtime availability cache",
+    ),
+    (
+        0x1401A6,
+        "f0b5a2b0041c0d1c844e",
+        "ax_catalog_receive_entry",
+        0x1401B0,
+        "native F7 validates packages and preserves same-ID receiving workspaces",
+    ),
 )
 
 
@@ -79,7 +100,14 @@ def catalog_build_hooks(symbols: dict[str, int]) -> list[dict[str, object]]:
                 "virtual_address": address_,
                 "before_hex": before,
                 "after_hex": (
-                    b"\x01\x4b\x18\x47\xc0\x46" + struct.pack("<I", int(symbols[symbol]) | 1)
+                    # SEND and RECEIVE have live fourth arguments. Save R3
+                    # before using it to reach their permanent entry shims.
+                    (
+                        b"\x08\xb4\x00\x4b\x18\x47"
+                        if symbol in ("ax_catalog_send_entry", "ax_catalog_receive_entry")
+                        else b"\x01\x4b\x18\x47\xc0\x46"
+                    )
+                    + struct.pack("<I", int(symbols[symbol]) | 1)
                 ).hex(),
                 "role": role,
                 "replacement_symbol": symbol,

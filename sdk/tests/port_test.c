@@ -84,7 +84,7 @@ static void redraw(void* p) {
   (void)p;
 }
 static const struct ax_resource_backend backend = {
-    allocate, release, open_file, read_file, write_file, close_file, surface, redraw, 0};
+    allocate, release, open_file, read_file, write_file, close_file, surface, redraw, 0, 0, 0};
 void __libc_init_array(void) {}
 void axc_exit(int status) {
   axc__exit(status);

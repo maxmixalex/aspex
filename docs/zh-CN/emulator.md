@@ -4,13 +4,18 @@
 计算器画面都来自实际运行的原厂系统。浏览器面板发送普通按键和鼠标输入，不是
 另外绘制的一套计算器界面。
 
+Files 与完整 App 安装需要 Bootstrap ABI 1.2、Runtime 2.2.0 或更新版本，以及
+匹配的当前模型和构建回执。旧 2.1 评估环境仍可复现其历史结果，使用新服务前
+需要按文档更新平台。当前包的选择见[快速入门](quickstart.md)；开发候选不表示
+已宣布正式发布。
+
 ## 需要哪些内容
 
 交互会话需要：
 
 1. 维护后的 `qemu-system-arm` 程序及需要配套的主机动态库。
 2. 本地经过验证、包含兼容 Bootstrap 的 Rev 19148 镜像。
-3. 已初始化 NAND 状态；第一次体验可使用已装好 Runtime 和 GraphPad 的状态。
+3. 已初始化 NAND 状态；第一次体验可使用已装好 Runtime、Files 和 GraphPad 的状态。
 4. Aspex 面板工具与 Poetry 锁定依赖，或提供这些内容的已准备演示包。
 
 公开源码和发布包不包含 HP 固件或 NAND。原厂 `firmware.sb`、`updater.sb` 本身
@@ -46,8 +51,8 @@ ARM 编译器。请保留所有配套文件及许可证。这个私有环境包�
 
 在浏览器界面点击 **Start emulator**，等待原厂计算器画面。点击 **Apps**，选中
 **GraphPad**，再选择 **START**。[快速入门](quickstart.md#绘图保存并返回计算器)
-介绍绘图、保存和退出。应用不存在时，按下面的流程安装 AXF；打开画面本身不会
-完成安装。
+介绍绘图、保存和退出。应用不存在时通过 Files 安装；Files 尚不可用时，可用下方
+保留的安装面板流程。打开画面本身不会完成安装。
 
 ### 进阶：直接启动面板
 
@@ -73,7 +78,16 @@ poetry run python emulator/ui.py \
 
 ## 安装 Runtime 或应用
 
-在 Manager 中选择 AXF 或 AXRT 文件，先查看显示的名称、版本与兼容性要求。
+Files 已安装且模型的 USB/IP 电脑连接已配置时，使用普通 [Files 流程](files.md)：
+将完整 `.axapp` 或 AXRT 复制到 `Inbox`，安全弹出，在计算器上检查并确认。
+完整 App 携带独立 AXF、工作区、Note 与关联 Program，从原厂 Apps 启动。
+USB 仍[按电脑系统分别验收](compatibility.md#usb-电脑系统验收)。仅打开前面板网页
+不会在电脑上创建挂载磁盘。
+
+### 可选 Manager 与恢复流程
+
+Files 或 Runtime 尚不可用时，使用保留的 Program 流程。在 Manager 中选择
+AXF 或 AXRT 文件，先查看显示的名称、版本与兼容性要求。
 点击 **Install selected package**，等待操作完成。Manager 使用原厂 USB 和
 Program Catalog 流程，每次只保留一个有界 Program 载体。保留操作返回的状态，
 不能仅凭生成了文件认定安装成功。
@@ -86,7 +100,7 @@ Runtime 或固件。开始安装前，先保存当前打开的文档。
 
 ```sh
 poetry run python -m aspex_manager --model /path/to/session.json \
-  install dist/apps/hello-world-1.0.0.axf --out build/operations/hello-install
+  install dist/apps/hello-world-1.0.1.axf --out build/operations/hello-install
 ```
 
 AXRT 必须与模型配置中的 Runtime 及其构建回执一致。使用另一份 Runtime 构建时，
@@ -96,13 +110,14 @@ AXRT 必须与模型配置中的 Runtime 及其构建回执一致。使用另一
 ### 进阶：直接运行 Program 流导入器
 
 已验证模型流程通过原厂 USB 接收普通 Program，读回源码，从原厂 Program
-Catalog 运行，检查实际原生命令返回，并执行最终存储同步。较大的包使用有界
+Catalog 运行，检查实际原生命令返回，并执行最终存储同步。大小包都使用单个有界
 载体，每次只保留当前所需内容。
 
 完整平台构建会生成 `installers/imports-graphpad.stream.json`，包含 Runtime 和
 GraphPad。[安装参考](../installation.md#2-install-runtime-and-graphpad-through-ordinary-programs)
 给出完整命令，包括匹配的 Bootstrap/Runtime 回执和固件检查。输入必须已停止，
 输出目录必须新建。
+该参考随后使用单独生成的安装流安装 Files，之后普通安装即可使用交换卷。
 
 要另装一个独立应用，可从 AXF 生成安装流：
 

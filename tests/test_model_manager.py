@@ -13,8 +13,10 @@ from unittest.mock import Mock, patch
 
 from aspex_manager.model import Model, ModelConfig
 from aspex_manager.web import Desktop, make_server
+from catalog.tools.hpapp import package as app_distribution
 from emulator.program_stream import StreamObserver
 from emulator.ui import Panel
+from tests.test_distribution import executable
 
 
 def configuration(root: Path) -> ModelConfig:
@@ -34,6 +36,28 @@ def configuration(root: Path) -> ModelConfig:
 
 
 class ModelManagerBoundaries(unittest.TestCase):
+    def test_complete_app_uses_original_receive_and_does_not_claim_start(self) -> None:
+        data = app_distribution(executable()).item.message
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            model = Model(configuration(root))
+            with (
+                patch.object(
+                    model, "run_import", return_value={"app_workspace_restored": True}
+                ) as received,
+                patch.object(model, "accept_checkpoint") as saved,
+                patch("aspex_manager.model.prepare_stream_packages") as stream,
+            ):
+                result = model.install(data, lambda _message: None, output=root / "received")
+            arguments = received.call_args.args[0]
+            self.assertIn("--restore-app", arguments)
+            self.assertNotIn("--execute-stream", arguments)
+            self.assertEqual((root / "received/incoming.axapp").read_bytes(), data)
+            self.assertTrue(result["transferred"])
+            self.assertFalse(result["executed"])
+            saved.assert_called_once()
+            stream.assert_not_called()
+
     def test_importer_argument_failure_becomes_a_normal_operation_error(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -196,20 +196,97 @@ void _free_r(struct _reent* r, void* p) {
   free(p);
 }
 
+static int random_files(void) {
+  return current_api && current_api->minor >= 6 && current_api->size >= AX_API_V1_6_FILES_BYTES &&
+         (current_api->capabilities & AX_CAP_FILE_SEEK) && current_api->file_seek &&
+         current_api->file_size;
+}
+static int file_errno(ax_i32 status) {
+  switch (status) {
+  case AX_E_ARGUMENT:
+    return EINVAL;
+  case AX_E_RESOURCE:
+    return ENOMEM;
+  case AX_E_HANDLE:
+    return EBADF;
+  case AX_E_UNAVAILABLE:
+    return ENOTSUP;
+  case AX_E_BUSY:
+    return EBUSY;
+  case AX_E_RANGE:
+    return EOVERFLOW;
+  case AX_E_NOT_FOUND:
+    return ENOENT;
+  case AX_E_EXISTS:
+    return EEXIST;
+  case AX_E_NOT_DIR:
+    return ENOTDIR;
+  case AX_E_READ_ONLY:
+    return EROFS;
+  case AX_E_NO_SPACE:
+    return ENOSPC;
+  default:
+    return EIO;
+  }
+}
+static const struct ax_path_api* paths(void) {
+  if (!current_api || current_api->minor < 6 || current_api->size < AX_API_V1_6_PATH_BYTES ||
+      !(current_api->capabilities & AX_CAP_PATH_FILES) || !current_api->paths ||
+      current_api->paths->size < sizeof(struct ax_path_api))
+    return NULL;
+  return current_api->paths;
+}
+static const char* exchange_path(const char* name) {
+  return name && !strncmp(name, "exchange:", 9) ? name + 9 : NULL;
+}
+static ax_i32 path_open(const char* path, int flags) {
+  const struct ax_path_api* p = paths();
+  if (!p)
+    return AX_E_UNAVAILABLE;
+  if (flags & ~(O_ACCMODE | O_CREAT | O_EXCL | O_TRUNC | O_APPEND))
+    return AX_E_UNAVAILABLE;
+  int access = flags & O_ACCMODE;
+  ax_u32 mode = access == O_RDONLY   ? AX_PATH_READ
+                : access == O_WRONLY ? AX_PATH_WRITE
+                : access == O_RDWR   ? AX_PATH_READ | AX_PATH_WRITE
+                                     : 0;
+  if (!mode || ((flags & O_EXCL) && !(flags & O_CREAT)) ||
+      ((flags & (O_TRUNC | O_APPEND)) && !(mode & AX_PATH_WRITE)))
+    return AX_E_ARGUMENT;
+  if (flags & O_CREAT)
+    mode |= AX_PATH_CREATE;
+  if (flags & O_EXCL)
+    mode |= AX_PATH_EXCLUSIVE;
+  if (flags & O_TRUNC)
+    mode |= AX_PATH_TRUNCATE;
+  if (flags & O_APPEND)
+    mode |= AX_PATH_APPEND;
+  return p->open(current_api->context, path, mode);
+}
 int _open(const char* name, int flags, ...) {
   ax_u32 mode;
   ax_i32 token;
-  if (!current_api) {
-    errno = EBADF;
+  if (!current_api || !name) {
+    errno = current_api ? EINVAL : EBADF;
     return -1;
   }
-  /* Only these two flag sets match the verified stock r/w operations.
-   * In particular, silently accepting O_EXCL would truncate an existing
-   * file opened by C11 fopen("wx"), instead of preserving its contents. */
-  if (flags == O_RDONLY)
+  const char* external = exchange_path(name);
+  /* ABI 1.4/1.5 retain their sequential r/w contract. Never silently accept
+   * O_EXCL: the original private-file open has no exclusive-create flag. */
+  if (external)
+    mode = 0; /* The exchange filesystem supports the full path flag contract. */
+  else if (flags == O_RDONLY)
     mode = AX_FILE_READ;
   else if (flags == (O_WRONLY | O_CREAT | O_TRUNC))
     mode = AX_FILE_WRITE;
+  else if (random_files() && flags == O_RDWR)
+    mode = AX_FILE_UPDATE;
+  else if (random_files() && flags == (O_RDWR | O_CREAT | O_TRUNC))
+    mode = AX_FILE_REPLACE;
+  else if (random_files() && flags == (O_WRONLY | O_CREAT | O_APPEND))
+    mode = AX_FILE_APPEND;
+  else if (random_files() && flags == (O_RDWR | O_CREAT | O_APPEND))
+    mode = AX_FILE_APPEND_READ;
   else {
     errno = ENOTSUP;
     return -1;
@@ -217,10 +294,19 @@ int _open(const char* name, int flags, ...) {
   struct descriptor* d = malloc(sizeof(*d));
   if (!d)
     return -1;
-  token = current_api->file_open_named(current_api->context, name, mode);
+  if (external)
+    token = path_open(external, flags);
+  else if (!strncmp(name, "workspace:", 10)) {
+    if (current_api->minor < 5 || current_api->size < AX_API_V1_5_BYTES ||
+        !(current_api->capabilities & AX_CAP_WORKSPACE_FILES) || !current_api->file_open_workspace)
+      token = AX_E_UNAVAILABLE;
+    else
+      token = current_api->file_open_workspace(current_api->context, name + 10, mode);
+  } else
+    token = current_api->file_open_named(current_api->context, name, mode);
   if (token < 0) {
     free(d);
-    errno = token == AX_E_ARGUMENT ? EINVAL : token == AX_E_RESOURCE ? ENOMEM : EIO;
+    errno = file_errno(token);
     return -1;
   }
   if (token > INT_MAX - 3) {
@@ -248,7 +334,7 @@ int _close(int fd) {
   status = current_api->file_close(current_api->context, fd - 3);
   free(d);
   if (status) {
-    errno = status == AX_E_HANDLE ? EBADF : EIO;
+    errno = file_errno(status);
     return -1;
   }
   return 0;
@@ -265,7 +351,7 @@ ssize_t _read(int fd, void* data, size_t count) {
   }
   n = current_api->file_read(current_api->context, fd - 3, data, (ax_u32)count);
   if (n < 0) {
-    errno = n == AX_E_HANDLE ? EBADF : EIO;
+    errno = file_errno(n);
     return -1;
   }
   return n;
@@ -298,16 +384,32 @@ ssize_t _write(int fd, const void* data, size_t count) {
   }
   n = current_api->file_write(current_api->context, fd - 3, data, (ax_u32)count);
   if (n < 0) {
-    errno = n == AX_E_HANDLE ? EBADF : EIO;
+    errno = file_errno(n);
     return -1;
   }
   return n;
 }
 off_t _lseek(int fd, off_t offset, int whence) {
-  (void)offset;
-  (void)whence;
-  errno = descriptor(fd) ? ESPIPE : EBADF;
-  return -1;
+  if (!descriptor(fd)) {
+    errno = EBADF;
+    return -1;
+  }
+  if (!random_files()) {
+    errno = ESPIPE;
+    return -1;
+  }
+  if (offset < INT_MIN || offset > INT_MAX ||
+      (whence != SEEK_SET && whence != SEEK_CUR && whence != SEEK_END)) {
+    errno = EINVAL;
+    return -1;
+  }
+  ax_u32 origin = whence == SEEK_SET ? AX_SEEK_SET : whence == SEEK_CUR ? AX_SEEK_CUR : AX_SEEK_END;
+  ax_i32 position = current_api->file_seek(current_api->context, fd - 3, (ax_i32)offset, origin);
+  if (position < 0) {
+    errno = file_errno(position);
+    return -1;
+  }
+  return (off_t)position;
 }
 int _fstat(int fd, struct stat* st) {
   if (!st || (fd != 0 && fd != 1 && fd != 2 && !descriptor(fd))) {
@@ -316,6 +418,14 @@ int _fstat(int fd, struct stat* st) {
   }
   *st = (struct stat){0};
   st->st_mode = fd < 3 ? S_IFCHR : S_IFREG;
+  if (fd >= 3 && random_files()) {
+    ax_i32 size = current_api->file_size(current_api->context, fd - 3);
+    if (size < 0) {
+      errno = file_errno(size);
+      return -1;
+    }
+    st->st_size = size;
+  }
   return 0;
 }
 int _isatty(int fd) {
@@ -347,9 +457,12 @@ int _gettimeofday(struct timeval* tv, void* tz) {
   return -1;
 }
 int _unlink(const char* name) {
-  (void)name;
-  errno = ENOTSUP;
-  return -1;
+  const struct ax_path_api* p = paths();
+  const char* path = exchange_path(name);
+  ax_status status = p && path ? p->unlink(current_api->context, path) : AX_E_UNAVAILABLE;
+  if (status)
+    errno = file_errno(status);
+  return status ? -1 : 0;
 }
 int _link(const char* old, const char* name) {
   (void)old;
@@ -358,10 +471,102 @@ int _link(const char* old, const char* name) {
   return -1;
 }
 int _stat(const char* name, struct stat* st) {
-  (void)name;
-  (void)st;
-  errno = ENOTSUP;
-  return -1;
+  if (!name || !st) {
+    errno = EINVAL;
+    return -1;
+  }
+  const char* path = exchange_path(name);
+  if (path) {
+    const struct ax_path_api* p = paths();
+    struct ax_path_info info;
+    ax_status status = p ? p->stat(current_api->context, path, &info) : AX_E_UNAVAILABLE;
+    if (status) {
+      errno = file_errno(status);
+      return -1;
+    }
+    *st = (struct stat){0};
+    st->st_mode = info.attributes & AX_PATH_DIRECTORY ? S_IFDIR | 0555 : S_IFREG | 0444;
+    if (!(info.attributes & AX_PATH_READ_ONLY))
+      st->st_mode |= 0222;
+    st->st_size = info.bytes;
+    return 0;
+  }
+  int fd = _open(name, O_RDONLY);
+  if (fd < 0)
+    return -1;
+  int status = _fstat(fd, st);
+  int saved = errno;
+  if (_close(fd) && !status)
+    return -1;
+  if (status)
+    errno = saved;
+  return status;
+}
+int mkdir(const char* name, mode_t mode) {
+  (void)mode; /* FAT has no POSIX permission bits. */
+  const struct ax_path_api* p = paths();
+  const char* path = exchange_path(name);
+  ax_status status = p && path ? p->mkdir(current_api->context, path) : AX_E_UNAVAILABLE;
+  if (status)
+    errno = file_errno(status);
+  return status ? -1 : 0;
+}
+int rename(const char* old_name, const char* new_name) {
+  const char* old_path = exchange_path(old_name);
+  const char* new_path = exchange_path(new_name);
+  if (!old_path || !new_path) {
+    errno = old_path || new_path ? EXDEV : ENOTSUP;
+    return -1;
+  }
+  const struct ax_path_api* p = paths();
+  ax_status status = p ? p->rename(current_api->context, old_path, new_path) : AX_E_UNAVAILABLE;
+  if (status)
+    errno = file_errno(status);
+  return status ? -1 : 0;
+}
+struct aspex_directory {
+  ax_i32 token;
+};
+struct aspex_directory* aspex_opendir(const char* name) {
+  const struct ax_path_api* p = paths();
+  const char* path = exchange_path(name);
+  if (!p || !path) {
+    errno = ENOTSUP;
+    return NULL;
+  }
+  struct aspex_directory* directory = malloc(sizeof(*directory));
+  if (!directory)
+    return NULL;
+  directory->token = p->dir_open(current_api->context, path);
+  if (directory->token < 0) {
+    errno = file_errno(directory->token);
+    free(directory);
+    return NULL;
+  }
+  return directory;
+}
+int aspex_readdir(struct aspex_directory* directory, struct ax_directory_entry* entry) {
+  const struct ax_path_api* p = paths();
+  if (!p || !directory || !entry) {
+    errno = EINVAL;
+    return -1;
+  }
+  ax_i32 status = p->dir_read(current_api->context, directory->token, entry);
+  if (status < 0)
+    errno = file_errno(status);
+  return status < 0 ? -1 : status;
+}
+int aspex_closedir(struct aspex_directory* directory) {
+  const struct ax_path_api* p = paths();
+  if (!p || !directory) {
+    errno = EINVAL;
+    return -1;
+  }
+  ax_status status = p->dir_close(current_api->context, directory->token);
+  free(directory);
+  if (status)
+    errno = file_errno(status);
+  return status ? -1 : 0;
 }
 void _exit(int status) {
   exit_status = status;

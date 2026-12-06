@@ -289,6 +289,7 @@ def main() -> int:
         if stock:
             artifact_paths.append(out / "firmware/aspex-runtime-rev19148.sb")
         artifact_paths += sorted((out / "apps").glob("*.axf"))
+        artifact_paths += sorted((out / "apps").glob("*.axapp"))
         artifact_paths += sorted((out / "installers").glob("*.ppl"))
         receipt["deliverable_sha256"] = {
             str(path.relative_to(out)): digest(path) for path in artifact_paths

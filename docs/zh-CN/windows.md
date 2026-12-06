@@ -1,8 +1,13 @@
 # Windows PC Manager
 
-PC Manager 是 Aspex 的电脑端配套工具，用于检查 AXF/AXRT、准备安装 Program、
+PC Manager 是 Aspex 的可选电脑端配套工具，用于检查 AXF/AXRT、准备安装 Program、
 使用原厂 USB 接口，并备份可传输的原厂对象。这些操作不需要 Linux、Make 或
 ARM 编译器。
+
+已经兼容的平台通过 [Aspex Files](files.md)完成普通安装：把完整 `.axapp`
+复制到交换盘，安全弹出，在 Files 中确认，再从 Apps START。本篇 HID Manager
+流程与 [Windows MSC 验收](compatibility.md#usb-电脑系统验收)分别记录。
+已检查的 Windows Connectivity Kit 没有 App 文件导入入口。
 
 **Windows Python 源码工具已在 Rev 17818 实体机上完成 USB 探测及对象备份。**
 用户使用已有 Python 环境运行了提供的脚本；原生 HID 实现通过现有 Microsoft
@@ -18,16 +23,21 @@ ARM 编译器。
 见 Microsoft 的 [UCRT 部署说明](https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment?view=msvc-170)。
 
 从选定的 [Aspex 发布页面](https://github.com/maxmixalex/aspex/releases)下载 Windows
-Manager 产物及校验文件。2.1.1 的 Windows 包名为
-`aspex-manager-2.1.1-windows-x86_64.zip`。完整解压到可写文件夹，保留其中的依赖
+Manager 产物及校验文件，并匹配所选平台版本。包名格式为
+`aspex-manager-VERSION-windows-x86_64.zip`，应使用实际存在的发布产物或明确
+标识的开发构建。完整解压到可写文件夹，保留其中的依赖
 文件和许可证，运行 `AspexManager.exe`。其中包含 Python 运行环境，无需另外
 安装 Python 或 ARM 工具链。
 
-下载 `aspex-platform-2.1.1.zip` 获取随附应用和 Runtime。在其中的 `Aspex-2.1.1`
-目录内，`apps/` 保存 AXF 应用，`runtime/aspex-runtime.axrt` 是本次电脑端维护版
-保留的独立 **Runtime 2.1.0**。
-第三方开发者也可以单独提供 AXF。这些都不是固件镜像，不能交给 HP Firmware
+对应的 `aspex-platform-VERSION.zip` 提供应用和 Runtime。新的完整 App 布局中，
+`Aspex-VERSION/apps/` 保存 AXF 和 `.axapp` 消息，`runtime/aspex-runtime.axrt`
+是独立 Runtime。第三方开发者也可以单独提供包。这些都不是固件镜像，不能交给 HP Firmware
 Updater。Runtime 要求目标已有兼容 Bootstrap；GUI 应用还需要 Runtime。
+
+复现历史 2.1.1 时，原包名为 `aspex-manager-2.1.1-windows-x86_64.zip` 和
+`aspex-platform-2.1.1.zip`。该电脑端维护版保留 Runtime 2.1.0，不提供新的 Files
+或完整 App 路径。[快速入门](quickstart.md#应该下载哪些文件)标明当前开发候选，
+不将其当作已经宣布的正式发布。
 
 Manager 会在本地浏览器中显示界面，由电脑上的程序提供服务，不是在线账户或
 云端安装服务。使用完毕后点击 **Close Manager**，结束 USB 会话和本地服务。
@@ -60,7 +70,8 @@ Program 源码，例如 `AXSETUP.0001.ppl`，以及 `AXSETUP.stream.json`。所�
 会通过原厂 USB 接收和 Program Catalog 完成这些步骤。
 
 **当前实体机原生安装会在发送任何 Program 前停止。** 原厂 USB 身份不足以确认
-目标已有 Bootstrap ABI 1.1。Manager 不升级固件，也不添加 Bootstrap；原生安装
+所需 Bootstrap 或固件配置。新的完整 App 路径要求 Bootstrap ABI 1.2 与 Runtime
+2.2.0 或更新版本。Manager 不升级固件，也不添加 Bootstrap；原生安装
 请使用[模拟器流程](emulator.md#安装-runtime-或应用)。另一种多名称 Program 链因
 大型 Runtime 传输在模型中失败，仍属实验功能，不是默认安装方式。
 

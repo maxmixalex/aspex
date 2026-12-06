@@ -9,8 +9,13 @@ typedef unsigned char ax_u8;
 typedef struct ax_value ax_value;
 typedef ax_i32 ax_status;
 #define AX_ABI_MAJOR 1u
-#define AX_ABI_MINOR 5u
+#define AX_ABI_MINOR 6u
+#define AX_API_V1_3_BYTES 104u
 #define AX_API_V1_4_BYTES 112u
+#define AX_API_V1_5_BYTES 116u
+#define AX_API_V1_6_FILES_BYTES 124u
+#define AX_API_V1_6_PATH_BYTES 128u
+#define AX_API_V1_6_BYTES 132u
 #define AX_API_MAGIC 0x31505841u
 #define AX_REV19148 19148u
 #define AX_OK 0
@@ -24,6 +29,14 @@ typedef ax_i32 ax_status;
 #define AX_E_CANCELLED (-8)
 #define AX_E_RESOURCE (-9)
 #define AX_E_HANDLE (-10)
+#define AX_E_BUSY (-11)
+#define AX_E_DIRTY (-12)
+#define AX_E_RANGE (-13)
+#define AX_E_NOT_FOUND (-14)
+#define AX_E_EXISTS (-15)
+#define AX_E_NOT_DIR (-16)
+#define AX_E_READ_ONLY (-17)
+#define AX_E_NO_SPACE (-18)
 #define AX_CAP_INTEGER 1u
 #define AX_CAP_TIME_KEY 2u
 #define AX_CAP_NUMERIC_ADD 4u
@@ -38,8 +51,29 @@ typedef ax_i32 ax_status;
 #define AX_CAP_NAMED_FILES 2048u
 #define AX_CAP_REALLOC 4096u
 #define AX_CAP_WORKSPACE_FILES 8192u
+#define AX_CAP_FILE_SEEK 16384u
+#define AX_CAP_PATH_FILES 32768u
+#define AX_CAP_STORAGE_MANAGEMENT 65536u
 #define AX_FILE_READ 1u
 #define AX_FILE_WRITE 2u
+#define AX_FILE_UPDATE 3u
+#define AX_FILE_REPLACE 4u
+#define AX_FILE_APPEND 5u
+#define AX_FILE_APPEND_READ 6u
+#define AX_SEEK_SET 0u
+#define AX_SEEK_CUR 1u
+#define AX_SEEK_END 2u
+#define AX_PATH_READ 1u
+#define AX_PATH_WRITE 2u
+#define AX_PATH_CREATE 4u
+#define AX_PATH_TRUNCATE 8u
+#define AX_PATH_EXCLUSIVE 16u
+#define AX_PATH_APPEND 32u
+#define AX_PATH_DIRECTORY 1u
+#define AX_PATH_READ_ONLY 2u
+/* FAT long names contain at most 255 UTF-16 units. This UTF-8 buffer
+ * accommodates that format limit, including its terminating zero. */
+#define AX_PATH_NAME_BYTES 768u
 #define AX_FILE_SLOT_MAX 0xFFFFFFFFu
 /* Allocation succeeds according to the original OS heap, not a fixed quota. */
 #define AX_KEY_NONE 0xFFFFFFFFu
@@ -90,6 +124,83 @@ struct ax_file_sample {
   ax_i32 write_open_result, write_result, write_close_result;
   ax_u32 count, checksum;
 };
+struct ax_path_info {
+  ax_u32 bytes, attributes;
+  ax_u16 modified_date, modified_time; /* FAT packed date/time. */
+};
+struct ax_directory_entry {
+  struct ax_path_info info;
+  char name[AX_PATH_NAME_BYTES];
+};
+/* Exchange-volume paths are absolute UTF-8. The stock OS filesystem is not
+ * exposed. Handles share file_read/write/seek/size/close and scope cleanup.
+ * All operations reject host ownership; unclean volumes allow recovery
+ * reads only until a host repair and clean eject. No operation autoformats. */
+struct ax_path_api {
+  ax_u32 size;
+  ax_i32 (*open)(void*, const char*, ax_u32 flags);
+  ax_status (*stat)(void*, const char*, struct ax_path_info*);
+  ax_i32 (*dir_open)(void*, const char*);
+  ax_i32 (*dir_read)(void*, ax_i32, struct ax_directory_entry*); /* 1 entry, 0 EOF */
+  ax_status (*dir_close)(void*, ax_i32);
+  ax_status (*mkdir)(void*, const char*);
+  ax_status (*unlink)(void*, const char*);
+  ax_status (*rename)(void*, const char*, const char*);
+};
+#define AX_INSTALL_AXF 1u
+#define AX_INSTALL_AXRT 2u
+#define AX_INSTALL_HPAPP 3u
+#define AX_INSTALL_AXAPP 4u
+struct ax_install_info {
+  ax_u32 kind, app_id, version, file_bytes;
+  /* Diagnostic detail retains the loader/Bootstrap result when public status
+   * is AX_E_IO/AX_E_TYPE. Success has detail zero. No code is executed. */
+  ax_i32 detail;
+};
+#define AX_STORAGE_UNKNOWN_FREE 0xFFFFFFFFu
+struct ax_storage_status {
+  /* free_sectors is AX_STORAGE_UNKNOWN_FREE when FAT cannot be inspected. */
+  ax_u32 sectors, free_sectors, dirty, host_owned;
+};
+#define AX_PACKAGE_NAME_BYTES 128u
+/* Description is separate from the original installation receipt so an older
+ * ABI 1.6 caller still supplies the same 20-byte receipt. Text is UTF-8 and
+ * zero terminated; a long display name is shortened at a character boundary.
+ * Requirements describe the package, even when compatibility rejects it. */
+struct ax_package_info {
+  ax_u32 size;
+  struct ax_install_info package;
+  ax_u32 minimum_abi, minimum_core, required_capabilities, minimum_bootstrap;
+  ax_u32 installed_version;
+  char name[AX_PACKAGE_NAME_BYTES];
+};
+#define AX_INSTALL_CHECKING 1u
+#define AX_INSTALL_COPYING 2u
+#define AX_INSTALL_COMMITTING 3u
+#define AX_INSTALL_CATALOG 4u
+#define AX_INSTALL_COMPLETE 5u
+/* A borrowed synchronous callback. It may update its UI but must not start
+ * another install or change the source/volume. total=0 means an operation
+ * without a byte count. No callback or application pointer survives return. */
+typedef void (*ax_install_progress)(void*, ax_u32 phase, ax_u32 done, ax_u32 total);
+#define AX_STORAGE_V1_BYTES 24u
+#define AX_STORAGE_DESCRIPTION_BYTES 28u
+#define AX_STORAGE_PROGRESS_BYTES 32u
+/* Platform operations are synchronous. transfer owns the USB controller and
+ * screen until clean host eject or an explicitly confirmed interruption.
+ * Callers close every exchange file/directory first. create never reformats
+ * existing data. Installation requires an explicit caller/user decision. */
+struct ax_storage_api {
+  ax_u32 size;
+  ax_status (*status)(void*, struct ax_storage_status*);
+  ax_status (*create)(void*, ax_u32 sectors);
+  ax_status (*transfer)(void*);
+  ax_status (*inspect)(void*, const char* absolute_path, struct ax_install_info*);
+  ax_status (*install)(void*, const char* absolute_path, struct ax_install_info*);
+  ax_status (*describe)(void*, const char* absolute_path, struct ax_package_info*);
+  ax_status (*install_progress)(void*, const char* absolute_path, struct ax_install_info*,
+                                ax_install_progress, void* progress_context);
+};
 struct ax_api {
   ax_u32 magic;
   ax_u16 major, minor;
@@ -136,6 +247,15 @@ struct ax_api {
    * Application-id named files above retain their shared ABI 1.4 namespace.
    * The capability is absent for ASPEX() calls without an App workspace. */
   ax_i32 (*file_open_workspace)(void*, const char*, ax_u32 mode);
+  /* ABI 1.6. Seek returns the new position, size the file length. Negative
+   * returns are errors. Positions/counts use the stock signed 31-bit range.
+   * Seeking beyond EOF does not allocate; a later write zero-fills the gap.
+   * UPDATE opens existing data for reading/writing; REPLACE truncates and
+   * opens for both; APPEND and APPEND_READ always write at the current end. */
+  ax_i32 (*file_seek)(void*, ax_i32 handle, ax_i32 offset, ax_u32 origin);
+  ax_i32 (*file_size)(void*, ax_i32 handle);
+  const struct ax_path_api* paths;
+  const struct ax_storage_api* storage;
 };
 typedef ax_status (*ax_app_entry)(const struct ax_api*, const struct ax_call*, struct ax_result*);
 #ifdef __arm__
@@ -148,10 +268,23 @@ AX_STATIC_ASSERT(sizeof(ax_u32) == 4 && sizeof(void*) == 4, "ARM 32-bit ABI");
 AX_STATIC_ASSERT(__builtin_offsetof(struct ax_api, fixed_file_sample) == 48, "ABI 1.0 prefix");
 AX_STATIC_ASSERT(__builtin_offsetof(struct ax_api, surface) == 52, "ABI 1.1 prefix");
 AX_STATIC_ASSERT(__builtin_offsetof(struct ax_api, context) == 68, "ABI 1.2 prefix");
-AX_STATIC_ASSERT(__builtin_offsetof(struct ax_api, file_open_named) == 104, "ABI 1.3 prefix");
+AX_STATIC_ASSERT(__builtin_offsetof(struct ax_api, file_open_named) == AX_API_V1_3_BYTES,
+                 "ABI 1.3 prefix");
 AX_STATIC_ASSERT(__builtin_offsetof(struct ax_api, file_open_workspace) == AX_API_V1_4_BYTES,
                  "ABI 1.4 service table prefix");
-AX_STATIC_ASSERT(sizeof(struct ax_api) == 116, "ABI 1.5 service table");
+AX_STATIC_ASSERT(__builtin_offsetof(struct ax_api, file_seek) == AX_API_V1_5_BYTES,
+                 "ABI 1.5 service table prefix");
+AX_STATIC_ASSERT(__builtin_offsetof(struct ax_api, paths) == AX_API_V1_6_FILES_BYTES,
+                 "ABI 1.6 random-access prefix");
+AX_STATIC_ASSERT(sizeof(struct ax_api) == AX_API_V1_6_BYTES, "ABI 1.6 file services");
+AX_STATIC_ASSERT(__builtin_offsetof(struct ax_api, storage) == AX_API_V1_6_PATH_BYTES,
+                 "ABI 1.6 path prefix");
+AX_STATIC_ASSERT(sizeof(struct ax_path_info) == 12 && sizeof(struct ax_path_api) == 36,
+                 "ABI 1.6 path services");
+AX_STATIC_ASSERT(sizeof(struct ax_install_info) == 20 &&
+                     __builtin_offsetof(struct ax_storage_api, describe) == AX_STORAGE_V1_BYTES &&
+                     sizeof(struct ax_storage_api) == AX_STORAGE_PROGRESS_BYTES,
+                 "ABI 1.6 storage prefix and optional extensions");
 AX_STATIC_ASSERT(sizeof(struct ax_call) == 12 && sizeof(struct ax_result) == 8,
                  "stock call/result");
 #undef AX_STATIC_ASSERT

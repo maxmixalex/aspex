@@ -287,6 +287,9 @@ class Host:
         self.write(0x804, int.from_bytes(setup[:4], "little"))
         self.write(0x808, int.from_bytes(setup[4:], "little"))
         self.write(0x800, 0x80000000)
+        # A new bus request must reach the original device ISR before a
+        # descriptor left primed by the preceding control transfer is used.
+        self.run()
         self.wait_ready(0, True)
         response = self.staged(0, True)
         event["response_hex"] = response.hex()

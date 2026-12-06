@@ -1,9 +1,10 @@
 # Aspex 2.0.3 acceptance (historical)
 
-This page preserves the 2.0.3 build identities and observations. Current
-behavior, physical USB results and release verification are recorded in
-[Aspex 2.1.0 acceptance](acceptance/2.1.0.md). The versions, package hashes and
-model results below describe the historical environment.
+This page preserves the 2.0.3 build identities and observations. The current
+integration is tracked in [Aspex 2.2.4 acceptance](acceptance/2.2.5.md).
+[Aspex 2.1.0 acceptance](acceptance/2.1.0.md) retains the preceding native
+baseline and the 2.1.1 host-distribution history. The versions, package hashes
+and model results below describe the historical 2.0.3 environment.
 
 Aspex's execution target is the **original Rev 19148 ARM operating system in
 the maintained EmuGII model**. Host loader checks and peripheral tests are

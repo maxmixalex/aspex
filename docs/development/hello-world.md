@@ -21,8 +21,8 @@ export PATH="$PWD/toolchain/sysroot/usr/bin:$PATH"
 mkdir -p build/hello-project
 ```
 
-If you downloaded `aspex-platform-2.1.1.zip`, extract the whole package and work
-from `Aspex-2.1.1/SDK/` instead. Use `poetry sync --only main` in place of
+If you downloaded `aspex-platform-2.2.5.zip`, extract the whole package and work
+from `Aspex-2.2.5/SDK/` instead. Use `poetry sync --only main` in place of
 `poetry sync`; the remaining build commands in steps 1–4 are the same. This
 focused SDK contains the application builder, headers and examples. It does
 not contain the Manager, emulator tools or the full repository's test suite.
@@ -114,7 +114,7 @@ manifest or linked into firmware.
 | --- | --- |
 | `app_id: 1001` | Stable identity for package updates and private files; choose your own unused ID for a distributed app |
 | `app_version: 65536` | `0x00010000`, representing this example's first version; updates must increase it |
-| `abi` / `min_core: 65540` | ABI 1.4; the example uses that compatible prefix and runs on the later 1.5 table too |
+| `abi` / `min_core: 65540` | ABI 1.4; the example uses that compatible prefix on later 1.5 and 1.6 tables too |
 | `entry_kind: "gui"` | Creates an original Apps entry; no PPL arguments are required |
 | `standard_c: true` | Links the SDK's `main` adapter and actual newlib archive |
 | `capabilities: 7970` | Standard C memory/files/realloc plus keys, direct graphics and managed graphics |
@@ -124,7 +124,8 @@ manifest or linked into firmware.
 The existing bundled Hello World has ID 7. This tutorial deliberately uses a
 separate ID and artifact name so your experiment does not overwrite that sample.
 A display name is presentation metadata, not a unique identity. Add an optional
-monochrome icon using the metadata schema in [AXF format](../../runtime/FORMAT.md).
+monochrome icon using [PNG conversion](icons.md) or the existing `data_hex`
+metadata schema in [AXF format](../../runtime/FORMAT.md).
 
 ## 4. Compile and validate the independent AXF
 
@@ -135,7 +136,8 @@ poetry run python apps/build.py \
 poetry run python runtime/tools/axf.py verify dist/hello/my-hello-1.0.0.axf
 ```
 
-The products include `dist/hello/my-hello-1.0.0.axf`, its ELF in
+The products include `dist/hello/my-hello-1.0.0.axf`, a complete
+`dist/hello/my-hello-1.0.0.axapp`, its ELF in
 `build/hello-objects/`, and `build-report.json` with compiler, source, library and
 package hashes. Check that the metadata contains your ID/name, GUI entry and
 ABI, and that the build report contains `core_link_inputs: []`.
@@ -144,7 +146,22 @@ The packer validates ELF32 ARM EABI5, ARM926-compatible attributes, the entry
 point, internal relocations and exact package sizes. A successful build is not
 yet evidence that the app runs in the original OS.
 
-## 5. Prepare the installer
+## 5. Transfer one complete App
+
+With Bootstrap ABI 1.2 and Runtime 2.2 already installed, open **Aspex Files**
+from Apps, enter USB mode and copy `dist/hello/my-hello-1.0.0.axapp` into `Inbox`.
+Safely eject the disk, inspect the package in Files and confirm installation.
+The receiver does not need the AXF preinstalled. Continue directly to step 7
+and choose **My Hello** in the original Apps Catalog. See the
+[Files guide](../user/files.md) for controls and actual host acceptance.
+
+Original SEND can carry the same complete object, with installation at first
+START. The checked Connectivity Kit has no App-file import menu. To customize
+the initial workspace, Note or linked Program, use
+[the App packaging tool](native-app-distribution.md). An independent AXF can
+also be copied and installed directly through Files.
+
+### Optional compatibility installer
 
 For an extracted SDK, download the separate Linux Manager package and open a
 prepared emulator session using its standalone executable:
@@ -191,7 +208,7 @@ Do not upload all same-name sources before running them in sequence.
 
 ## 6. Advanced: install through the source observer
 
-Skip this step if Manager already installed the app. This alternative requires
+Skip this step if Files or Manager already installed the app. This alternative requires
 the full repository checkout. First complete the
 [model setup and Runtime installation](../installation.md).
 The example below uses that guide's `build/platform/` and `build/emulator/`

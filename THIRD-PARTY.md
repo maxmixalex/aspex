@@ -12,6 +12,7 @@ The existing root MIT license covers Aspex-owned Runtime, bootstrap, SDK adapter
 | ARM GCC/binutils | Compilation and linking | Pinned unmodified Debian packages in `toolchain/packages.json`; package copyright files are preserved during extraction |
 | newlib | Standard C library linked by the optional C SDK | Pinned ARM library/header packages; original notices in `sdk/licenses/` |
 | libgcc | Compiler support routines linked by the optional C SDK | GNU GPLv3 with the GCC Runtime Library Exception; texts in `sdk/licenses/` |
+| FatFs | FAT exchange filesystem linked into Runtime | [ChaN's FatFs](https://elm-chan.org/fsw/ff/), exact R0.16 patch2 files pinned in `storage/fatfs.lock.json`; permissive copyright and license notice in `storage/LICENSE.FatFs`, also included in binary platform packages |
 | ISx format/decoder adaptation | Static extraction of the separately acquired HP installer | [lifenjoiner/ISx](https://github.com/lifenjoiner/ISx), MIT; preserved copyright and license in `tools/licenses/ISx-MIT.txt` |
 | 7-Zip | External MSI/CAB extraction | Acquired separately; its distribution's licenses apply |
 | Python and development packages | Build, image observation and formatting | Dependencies and complete versions are recorded in `pyproject.toml` and `poetry.lock`; each distribution retains its own license |

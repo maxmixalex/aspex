@@ -51,7 +51,8 @@ static int32_t header(const uint8_t* b, const struct ax_api* api, struct axl_hea
     return AXL_E_FORMAT;
   if (!api || api->magic != AX_API_MAGIC || api->major != AX_ABI_MAJOR ||
       api->minor < (h->abi & 65535u) || api->size < AX_API_V1_4_BYTES ||
-      ((h->abi & 65535u) >= 5u && api->size < sizeof(struct ax_api)))
+      ((h->abi & 65535u) >= 5u && api->size < AX_API_V1_5_BYTES) ||
+      ((h->abi & 65535u) >= 6u && api->size < AX_API_V1_6_BYTES))
     return AXL_E_ABI;
   if (api->firmware_revision != AX_REV19148)
     return AXL_E_PLATFORM;
@@ -130,7 +131,7 @@ static int32_t metadata_fields(struct axl_metadata* m) {
     if (m->encoded_bytes - at < 8)
       return AXL_E_FORMAT;
     type = axl_u16(b + at);
-    if (type == AXL_METADATA_CATALOG_PRIVATE)
+    if (type == AXL_METADATA_CATALOG_PRIVATE || type == AXL_METADATA_CATALOG_PACKAGE)
       return AXL_E_FORMAT;
     flags = axl_u16(b + at + 2);
     bytes = axl_u32(b + at + 4);
@@ -264,6 +265,52 @@ int32_t axl_metadata_read(const struct axl_io* io, const struct ax_api* api, uin
   }
   return AXL_OK;
 }
+static int relocation_offset(const struct axl_header* h, uint32_t index, uint32_t previous,
+                             uint32_t offset) {
+  return !(offset & 3u) && h->image >= 4 && offset <= h->image - 4 && (!index || offset > previous);
+}
+static int relocation_target(const struct axl_header* h, uint32_t target) {
+  /* header() already checked this sum without overflow. BSS targets are valid. */
+  return target < h->image + h->bss;
+}
+int32_t axl_validate_source(const struct axl_io* io, uint32_t file, const struct ax_api* api,
+                            axl_source_read read, void* source, struct axl_metadata* metadata) {
+  if (!metadata)
+    return AXL_E_ARGUMENT;
+  axl_zero(metadata, sizeof(*metadata));
+  if (!read) {
+    return AXL_E_ARGUMENT;
+  }
+  int32_t status = axl_metadata_file(io, file, api, metadata);
+  if (status)
+    return status;
+  const struct axl_header* h = &metadata->h;
+  uint32_t image = AXL_HEADER_BYTES + h->metadata_bytes, previous = 0;
+  for (uint32_t index = 0; index < h->reloc_count; ++index) {
+    uint8_t word[4];
+    if (read(source, image + h->image + index * 4u, word, sizeof(word)) != sizeof(word)) {
+      status = AXL_E_IO;
+      break;
+    }
+    uint32_t offset = axl_u32(word);
+    if (!relocation_offset(h, index, previous, offset)) {
+      status = AXL_E_RELOC;
+      break;
+    }
+    if (read(source, image + offset, word, sizeof(word)) != sizeof(word)) {
+      status = AXL_E_IO;
+      break;
+    }
+    if (!relocation_target(h, axl_u32(word))) {
+      status = AXL_E_RELOC;
+      break;
+    }
+    previous = offset;
+  }
+  if (status)
+    axl_metadata_free(io, metadata);
+  return status;
+}
 static int guards(const struct axl_image* im) {
   return axl_u32(im->stack_bottom - 8) == GUARD_A && axl_u32(im->stack_bottom - 4) == GUARD_B &&
          axl_u32(im->stack_top + 8) == GUARD_A && axl_u32(im->stack_top + 12) == GUARD_B;
@@ -328,12 +375,12 @@ int32_t axl_load(const struct axl_io* io, uint32_t file, const struct ax_api* ap
       goto done;
     c = axl_crc(c, word, 4);
     off = axl_u32(word);
-    if ((off & 3u) || im->h.image < 4 || off > im->h.image - 4 || (i && off <= prev)) {
+    if (!relocation_offset(&im->h, i, prev, off)) {
       status = AXL_E_RELOC;
       goto done;
     }
     target = axl_u32(im->base + off);
-    if (target >= end) {
+    if (!relocation_target(&im->h, target)) {
       status = AXL_E_RELOC;
       goto done;
     }

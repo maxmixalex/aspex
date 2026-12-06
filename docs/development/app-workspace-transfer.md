@@ -1,5 +1,9 @@
 # Native App workspace transfer
 
+For executable-bearing distributions introduced with Runtime 2.2, see
+[Native App distribution](native-app-distribution.md). This page also documents
+the older workspace-only format, which remains useful for data backups.
+
 The original OS exports an App as three independent length-delimited sections:
 its typed `.hpapp` body, its Note, and its associated Program source. The F8/F7
 wire contract is described in [the USB reference](../hardware/usb-contract.md).
@@ -8,12 +12,14 @@ inventory is required before requesting an App through F8.
 
 ## Scope and data ownership
 
-A class-15 Aspex workspace body contains an `AXCA` schema-1 record followed by
+A resolved class-15 Aspex workspace body contains an `AXCA` schema-1 record followed by
 application metadata and optional Catalog-owned `WSF1` workspace records. The
 original SAVE/SEND serializer copies these bytes with the workspace. Separate
-application-level files remain outside that App export. Transferring a workspace
-therefore preserves its embedded private blobs, Note and Program, but does not
-install an AXF executable or copy every application-level file.
+application-level files remain outside that App export. A legacy workspace-only
+export therefore preserves its embedded private blobs, Note and Program, and
+requires an already installed AXF. Runtime 2.2 reconstructs an executable-bearing
+distribution for original SEND/F8, without permanently duplicating the code in
+each installed workspace. Neither format copies every application-level file.
 
 The shared [transfer parser](../../aspex_manager/app_transfer.py) validates the
 outer object, all three section extents, the original typed-file header, the
@@ -25,9 +31,12 @@ initializes the original sender's undefined header byte 9 to zero.
 ## Model restore preflight
 
 `emulator/usb_import.py --restore-app` is a model-only acceptance tool. It requires
-the exact Bootstrap build receipt, Bootstrap ABI 1.1, the current Rev 19148
-integration profile and an already installed matching native application.
-It refuses to overwrite an existing App.
+the exact Bootstrap build receipt and the current Rev 19148 integration profile.
+Legacy workspace-only inputs require Bootstrap ABI 1.1 or later and an already
+installed matching native application. Inputs carrying an AXF require Bootstrap
+ABI 1.2 and Runtime 2.2 or later, and can introduce a previously absent application
+ID. This restore command refuses to overwrite an existing App; package updates
+use the distinct same-name receive contract described in the distribution guide.
 
 Original App lookup has more aliases than the displayed name. Its matcher ignores
 one leading `&` and equates spaces with underscores; built-in Apps also match
@@ -69,7 +78,7 @@ This interface is not exposed as a physical-device restore operation. Host parse
 tests alone do not establish original-OS import, cold-load or application-specific
 data restoration; each requires actual model acceptance.
 
-## Verified original-OS transfer
+## Runtime 2.1 original-OS transfer record
 
 The Rev 19148 model with Runtime 2.1.0 exported two previously saved Tally
 workspaces through original F8. `Tally` contained a private count of 3;

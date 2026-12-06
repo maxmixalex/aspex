@@ -148,7 +148,12 @@ def inspect_bundle(path: Path, kind: str, release: Release, lock_digest: str) ->
                 or runtime.get("sha256") != hashlib.sha256(raw).hexdigest()
             ):
                 raise ValueError("Native Runtime version, binary and receipt do not agree")
-            required = ("LICENSE", "licenses/newlib.txt", "licenses/gcc-runtime-exception.txt")
+            required = (
+                "LICENSE",
+                "licenses/newlib.txt",
+                "licenses/gcc-runtime-exception.txt",
+                "licenses/LICENSE.FatFs",
+            )
         else:
             if record.get("platform") != kind or record.get("poetry_lock_sha256") != lock_digest:
                 raise ValueError("The desktop package used a different platform or dependency lock")

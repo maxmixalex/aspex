@@ -4,7 +4,8 @@
 All three complete base images are read and matched before any write. Only
 actual differing sectors are written, secondary replicas first; each complete
 target is then read back. Use a stopped NAND copy. This never opens a physical
-USB device and refuses removal of the stable shim to a stock image.
+USB device. Removing the Bootstrap requires a complete validated model migration
+receipt bound to the exact file archives, stopped NAND and image pair.
 """
 
 from __future__ import annotations
@@ -20,6 +21,8 @@ from typing import NotRequired, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from firmware.delta_image import SECTOR_BYTES, DeltaPlan, SectorRange, plan, ranges
+from migration.receipt import validate_model_receipt
+from tools.json_data import load_object, object_value
 from tools.model_checkpoint import digest
 from tools.model_install import main as install
 from tools.model_protocol import RSPProtocol
@@ -49,6 +52,58 @@ class DeltaTransfer(TypedDict):
 
 def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def validate_removal_inputs(
+    *,
+    removes_bootstrap: bool,
+    receipt: Path | None,
+    archive: Path | None,
+    before_capture: Path | None,
+    after_capture: Path | None,
+    seed: Path,
+    base: Path,
+    target: Path,
+) -> dict[str, object] | None:
+    """Fail closed unless an exact-stock model removal has all its evidence."""
+    evidence = (receipt, archive, before_capture, after_capture)
+    if not removes_bootstrap:
+        if any(path is not None for path in evidence):
+            raise ValueError("Migration evidence is only used for exact-stock Bootstrap removal")
+        return None
+    if receipt is None or archive is None or before_capture is None or after_capture is None:
+        raise ValueError(
+            "Removing the compatibility shim requires user-object migration; provide "
+            "--migration-receipt, --migration-archive, --migration-before and --migration-after "
+            "for this exact stopped --seed and image pair"
+        )
+    return validate_model_receipt(
+        receipt,
+        archive=archive,
+        before_capture=before_capture,
+        after_capture=after_capture,
+        stopped_nand=seed,
+        base_image=base,
+        target_image=target,
+    )
+
+
+def validate_copied_removal_seed(out: Path, evidence: dict[str, object]) -> None:
+    """Check the model installer's actual copy before any system-sector write.
+
+    model_install hashes its copy and checks source stability before launching
+    the original updater. Binding that record again prevents a changed source
+    between our receipt validation and its copy from using a stale receipt.
+    """
+    report = load_object(out / "run.json")
+    nand = object_value(report["nand"], "working NAND")
+    if (
+        report["seed_sha256"] != evidence["stopped_nand_sha256"]
+        or nand["before_sha256"] != evidence["stopped_nand_sha256"]
+        or nand["bytes"] != evidence["stopped_nand_bytes"]
+        or report["candidate_sha256"] != evidence["target_image_sha256"]
+    ):
+        raise ValueError("The installer's copied NAND or target differs from the migration receipt")
 
 
 def read_sectors(host: Host, drive: int, count: int) -> bytes:
@@ -183,13 +238,36 @@ def main() -> int:
     parser.add_argument("--library-path", type=Path)
     parser.add_argument("--seed", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--migration-receipt", type=Path, help="Validated model-only removal receipt"
+    )
+    parser.add_argument("--migration-archive", type=Path, help="Exact file-level recovery archive")
+    parser.add_argument("--migration-before", type=Path, help="Complete pre-migration file capture")
+    parser.add_argument("--migration-after", type=Path, help="Complete post-migration file capture")
     args = parser.parse_args()
     base, target = args.base.read_bytes(), args.target.read_bytes()
     proposed = plan(base, target)
-    if proposed["target"]["exact_original_image"] and not proposed["base"]["exact_original_image"]:
-        parser.error(
-            "Removing the compatibility shim requires user-object migration; a stock SB rollback is not Runtime uninstall"
+    try:
+        migration = validate_removal_inputs(
+            removes_bootstrap=(
+                proposed["target"]["exact_original_image"]
+                and not proposed["base"]["exact_original_image"]
+            ),
+            receipt=args.migration_receipt,
+            archive=args.migration_archive,
+            before_capture=args.migration_before,
+            after_capture=args.migration_after,
+            seed=args.seed,
+            base=args.base,
+            target=args.target,
         )
+        if migration and (
+            sha(base) != migration["base_image_sha256"]
+            or sha(target) != migration["target_image_sha256"]
+        ):
+            raise ValueError("An image changed while validating its migration receipt")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        parser.error(str(error))
     if base[20:28] != target[20:28] or base[32:96] != target[32:96]:
         parser.error(
             "Different SB policy/version/header profile; use a separately reviewed deployment path"
@@ -202,6 +280,9 @@ def main() -> int:
             raise ValueError("Delta deployment is a write operation")
         h = Host(rsp, out)
         try:
+            if migration is not None:
+                validate_copied_removal_seed(out, migration)
+                h.log["bootstrap_removal_migration"] = migration
             h.log["gdb_physical_memory_mode"] = rsp.command("Qqemu.PhyMemMode:1")
             if h.log["gdb_physical_memory_mode"] != "OK":
                 raise RuntimeError("Physical host model access unavailable")
@@ -241,7 +322,7 @@ def main() -> int:
         value = getattr(args, flag)
         if value:
             argv.extend(["--" + flag.replace("_", "-"), str(value)])
-    metadata = {
+    metadata: dict[str, object] = {
         "mode": "compatible-system-sector-delta",
         "offline_plan": proposed,
         "original_data_volume_formatted": False,
@@ -256,6 +337,12 @@ def main() -> int:
             ]
         },
     }
+    if migration is not None:
+        metadata["bootstrap_removal_migration"] = migration
+        metadata["migration_sources"] = {
+            str(path.relative_to(ROOT)): digest(path)
+            for path in sorted((ROOT / "migration").glob("*.py"))
+        }
     return install(argv, session_runner=session, report_metadata=metadata)
 
 

@@ -92,8 +92,66 @@ static void redraw(void* p) {
   assert(p == data);
   ++redraws;
 }
-static const struct ax_resource_backend backend = {
-    allocate, release, open_file, read_file, write_file, close_file, surface, redraw, sync_storage};
+static const struct ax_resource_backend backend = {allocate,     release,    open_file, read_file,
+                                                   write_file,   close_file, surface,   redraw,
+                                                   sync_storage, 0,          0};
+static ax_i32 seek_file(ax_i32 handle, ax_i32 offset, ax_u32 origin) {
+  (void)handle;
+  ax_i32 target = offset + (origin == AX_SEEK_CUR   ? (ax_i32)pos
+                            : origin == AX_SEEK_END ? (ax_i32)length
+                                                    : 0);
+  if (target < 0)
+    target = 0;
+  if ((ax_u32)target > length)
+    target = (ax_i32)length;
+  pos = (ax_u32)target;
+  return 0;
+}
+static ax_i32 size_file(ax_i32 handle) {
+  (void)handle;
+  return (ax_i32)length;
+}
+
+static void check_random_access(void) {
+  struct ax_resource_backend random = backend;
+  random.seek = seek_file;
+  random.size = size_file;
+  struct ax_service_scope s;
+  ax_resource_scope_begin(&s, 8, &random);
+  ax_i32 handle = ax_app_file_open_named(&s, "seek.dat", AX_FILE_REPLACE);
+  assert(handle > 0);
+  assert(ax_app_file_write(&s, handle, "abcdef", 6) == 6);
+  assert(ax_app_file_seek(&s, handle, -4, AX_SEEK_CUR) == 2);
+  assert(ax_app_file_write(&s, handle, "XY", 2) == 2);
+  assert(ax_app_file_size(&s, handle) == 6 && !memcmp(data, "abXYef", 6));
+  assert(ax_app_file_seek(&s, handle, 10, AX_SEEK_SET) == 10);
+  assert(ax_app_file_size(&s, handle) == 6);
+  assert(ax_app_file_write(&s, handle, "Z", 1) == 1);
+  assert(length == 11 && !memcmp(data, "abXYef\0\0\0\0Z", 11));
+  assert(ax_app_file_seek(&s, handle, -2, AX_SEEK_END) == 9);
+  unsigned char out[4] = {1, 1, 1, 1};
+  assert(ax_app_file_read(&s, handle, out, 4) == 2 && out[0] == 0 && out[1] == 'Z');
+  assert(ax_app_file_seek(&s, handle, (ax_i32)0x80000000u, AX_SEEK_CUR) == AX_E_ARGUMENT);
+  assert(ax_app_file_seek(&s, handle, 0x7FFFFFFF, AX_SEEK_SET) == 0x7FFFFFFF);
+  assert(ax_app_file_read(&s, handle, out, 1) == 0);
+  assert(ax_app_file_write(&s, handle, "no", 2) == AX_E_RESOURCE && length == 11);
+  assert(ax_app_file_seek(&s, handle, 1, AX_SEEK_CUR) == AX_E_ARGUMENT);
+  assert(ax_app_file_close(&s, handle) == AX_OK);
+  handle = ax_app_file_open_named(&s, "seek.dat", AX_FILE_APPEND_READ);
+  assert(handle > 0 && ax_app_file_seek(&s, handle, 0, AX_SEEK_SET) == 0);
+  assert(ax_app_file_write(&s, handle, "+", 1) == 1 && length == 12 && data[11] == '+');
+  assert(ax_app_file_close(&s, handle) == AX_OK);
+  handle = ax_app_file_open_named(&s, "seek.dat", AX_FILE_UPDATE);
+  assert(handle > 0 && ax_app_file_seek(&s, handle, 34, AX_SEEK_SET) == 34);
+  /* This original-file fixture can report a positive short write followed
+   * by zero progress, but has no typed ENOSPC result. Gap filling must stop
+   * with E_IO and must not report the zero-filled bytes as payload progress. */
+  assert(ax_app_file_write(&s, handle, "Z", 1) == AX_E_IO && length == sizeof(data));
+  for (unsigned i = 12; i < sizeof(data); ++i)
+    assert(!data[i]);
+  assert(ax_services_end(&s) == AX_OK);
+  assert(allocations == releases && !live_bytes && opens == closes);
+}
 
 struct workspace_fixture {
   ax_u8* data;
@@ -292,7 +350,7 @@ int main(void) {
   const ax_u16 expected[] = {'D', '1', '2', '3', '4', 'A', 'B', 'C',
                              'D', '0', 'A', '.', 'd', 'a', 't', 0};
   assert(!memcmp(opened_name, expected, sizeof(expected)));
-  assert(ax_app_file_open(&s, 0, 3) == AX_E_ARGUMENT);
+  assert(ax_app_file_open(&s, 0, 7) == AX_E_ARGUMENT);
   assert(ax_app_file_read(&s, h, data, 1) == AX_E_HANDLE);
   assert(ax_app_file_write(&s, h, "abcd", 4) == 4);
   assert(ax_app_file_close(&s, h) == 0);
@@ -343,6 +401,7 @@ int main(void) {
   assert(ax_services_end(&s) == 0 && redraws == 2);
   check_storage_failures();
   check_workspaces();
+  check_random_access();
   puts("PASS: dynamic allocation/handles, OS exhaustion, realloc, UTF-8 namespaces, stale "
        "tokens, failure cleanup, writable-close durability errors, workspace snapshots and aborts");
   return 0;

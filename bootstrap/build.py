@@ -36,6 +36,8 @@ def build(out: Path) -> None:
         "integration/support.c",
         "catalog/src/shim_class.c",
         "catalog/src/shim_ui.c",
+        "catalog/src/shim_transfer.c",
+        "catalog/src/shim_transfer.S",
     ]
     tracked = [
         *sources,
@@ -154,8 +156,8 @@ def build(out: Path) -> None:
         "elf_sha256": digest(elf),
         "applications_linked": [],
         "runtime_linked": False,
-        "abi": {"major": 1, "minor": 1, "bytes": 32},
-        "minimum_runtime": 0x20100,
+        "abi": {"major": 1, "minor": 2, "bytes": 32},
+        "minimum_runtime": 0x20200,
         "mutable_storage": "caller stack and original owned heap",
         "original_firmware_sha256": "1eed3bed373d8721d7ba79aa9d217a18fe40e475dff5395ccf532e0d15b26cc5",
     }

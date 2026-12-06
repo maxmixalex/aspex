@@ -4,37 +4,63 @@
 
 [![CI](https://github.com/maxmixalex/aspex/actions/workflows/ci.yml/badge.svg)](https://github.com/maxmixalex/aspex/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Preview 2.1.1](https://img.shields.io/badge/preview-2.1.1-blue.svg)](https://github.com/maxmixalex/aspex/releases)
+[![Development 2.2](https://img.shields.io/badge/development-2.2-blue.svg)](https://github.com/maxmixalex/aspex/releases)
 
 [简体中文](README.zh-CN.md) · [Quick start](docs/user/quickstart.md) ·
-[User manual](docs/user/manual.md) · [Windows](docs/user/windows.md) ·
+[User manual](docs/user/manual.md) · [Files](docs/user/files.md) ·
 [SDK](docs/development/hello-world.md) · [Compatibility](docs/user/compatibility.md)
 
 Aspex applications appear in the original **Apps Catalog** beside HP's built-in
-apps. Install an independent AXF, select it in Apps, and return to the calculator
-when finished. GraphPad provides a native sketch sheet with drawing, erasing,
-undo and saved pages. The SDK also supports standard C `main`, allocation and
+apps. In a compatible environment, copy a complete `.axapp` package to the
+exchange volume, confirm installation in **Aspex Files**, then select it in
+Apps. The package includes the independent AXF executable and the original App
+workspace, Note and linked Program. GraphPad provides a native sketch sheet with
+drawing, erasing, undo and saved pages. The SDK also supports standard C `main`, allocation and
 file I/O through the original system's services.
 
-**Current status:** the native platform runs in the maintained **EmuGII model
-with Rev 19148 ARM firmware**. Physical-device Bootstrap installation, recovery
-and persistent storage are still being verified. The owner's existing Python
+**Current development candidate: 2.2.5.** The source adds Files, complete original
+App distribution and SDK ABI 1.6. This identifies the current source build; it
+does not announce a completed public release. Use the artifacts and checksums
+actually attached to a selected [release](https://github.com/maxmixalex/aspex/releases).
+
+The native platform runs in the maintained **EmuGII model with Rev 19148 ARM
+firmware**. The displayed Catalog and applications execute in that original OS.
+USB mass-storage acceptance is tracked separately for Linux, Windows and macOS.
+Physical-device Bootstrap installation, recovery and persistent storage are
+still being verified. The owner's existing Python
 probe/backup backend read the identity, directory and stock objects from a
 physical Rev 17818 unit. The newly packaged Windows Manager has not yet passed
 physical USB acceptance, and the Rev 17818 native port is still incomplete.
 [See the support table](docs/user/compatibility.md)
 before using a real calculator.
 
-**Distribution 2.1.1** updates PC packaging and retains the accepted **Runtime
-2.1.0**, Bootstrap and applications. See the [maintenance release notes](docs/releases/2.1.1.md).
-
 ## See it running
+
+| Aspex Files in the original OS | Standard USB Mass Storage session |
+| --- | --- |
+| ![Aspex Files showing the exchange volume and Inbox controls in the Rev 19148 model](docs/media/files-main-2.2.3.png) | ![Aspex Files connected to the standard Linux USB storage driver](docs/media/files-usb-connected-2.2.4.png) |
+
+These actual captures use Files 1.0.1 on Runtime 2.2.3 and 2.2.4 respectively.
+The Linux driver completed real USB copies, filesystem operations, full-volume
+errors, remount verification, safe eject and original HID return. Automatic
+disconnection and repair of the same interrupted volume also passed. The
+[acceptance record](docs/acceptance/2.2.5.md) identifies each exact build and
+keeps physical-device and Windows/macOS results separate.
+
+[Complete App first START](docs/media/native-first-start-2.2.3.mp4) ·
+[Files Runtime update](docs/media/runtime-update-2.2.3.mp4) ·
+[Linux USB transfer](docs/media/usb-transfer-2.2.4.mp4) ·
+[Automatic disconnect](docs/media/usb-disconnect-2.2.4.mp4) ·
+[Recording provenance](docs/media/README.md)
+
+### Earlier Catalog and GraphPad baseline
 
 | Original Apps Catalog | GraphPad with a saved drawing |
 | --- | --- |
 | ![GraphPad and Hello World beside Function and other built-in apps in EmuGII](docs/media/apps-catalog.png) | ![GraphPad drawing interface showing a saved house sketch in EmuGII](docs/media/graphpad.png) |
 
-Captured from EmuGII running the original Rev 19148 operating system.
+Captured for the [2.1.1 baseline](docs/releases/2.1.1.md), with Runtime 2.1.0,
+from EmuGII running the original Rev 19148 operating system.
 The tour opens GraphPad from Apps, draws a house, saves it and returns to Home.
 
 ![Actual EmuGII recording: open GraphPad, draw, save and exit](docs/media/quick-tour.webp)
@@ -48,7 +74,10 @@ The tour opens GraphPad from Apps, draws a house, saves it and returns to Home.
 
 - **See the original OS in action:** [emulator guide](docs/user/emulator.md) and
   [GraphPad controls](docs/graphpad.md).
-- **Use Windows PC Manager:** download the Windows asset from
+- **Install or update in a compatible environment:** use [Aspex Files](docs/user/files.md)
+  to copy a complete App package, safely eject the exchange disk, and confirm on
+  the calculator. Check the [host acceptance table](docs/user/compatibility.md#usb-host-acceptance).
+- **Use optional Windows PC Manager:** download an available Windows asset from
   [Releases](https://github.com/maxmixalex/aspex/releases), then follow the
   [Windows guide](docs/user/windows.md). It includes Python and needs no ARM
   compiler. Package inspection, USB object backup and installation preparation
@@ -67,24 +96,35 @@ separately; they are not part of the source or public release packages.
 | Bootstrap | Stable original-system hooks, native App objects and Runtime recovery |
 | Independent AXRT Runtime | Package validation, loading, lifecycle, services and Catalog management |
 | Independent AXF applications | GUI metadata, ARM code, capabilities and application-owned resources |
-| C SDK | Graphics, keys, timing, memory, files and a newlib-backed standard C entry |
-| PC Manager | Package inspection/preparation and original USB object workflows |
+| Complete original App packages (`.axapp`) | AXF plus initial workspace, original name, Note and linked Program |
+| Aspex Files | Exchange-volume browser, Inbox, package inspection and confirmed installation |
+| C SDK, ABI 1.6 | Graphics, keys, memory, random-access files, paths and a newlib-backed standard C entry |
+| Optional PC Manager | Package inspection, original USB object workflows and recovery Program preparation |
 | Maintained EmuGII patches | Reproducible model source and original-OS acceptance tools |
 
 Runtime and application updates do not require a separate firmware build for
 each app. Disabling or removing Runtime preserves applications and personal
 files while the Bootstrap remains installed. Restoring a completely stock
-system additionally requires migration of persisted native objects; it is not
-an automatic data-preserving uninstall.
+system additionally requires [migration of persisted native objects](docs/development/bootstrap-migration.md).
+The verified model migration retains separate private files on-device and archives
+the original native workspace bodies externally before replacing them with stock
+Function placeholders. Keep that archive until native restoration is verified.
 
-The 2.1 preview requires Bootstrap ABI 1.1 as well as Runtime 2.1. Older 2.0.3
-environments need the matching Bootstrap update; existing ABI 1.0–1.4 AXF
-applications remain compatible.
+The new complete-App path requires **Bootstrap ABI 1.2 and Runtime 2.2.0 or
+later**. The current SDK is ABI **1.6**; existing ABI 1.0–1.5 AXF applications
+remain compatible under their declared requirements. These minimum versions
+are distinct from the exact candidate build accepted in a run receipt. Older
+environments need the matching Bootstrap update before using the new Runtime.
+
+The checked Windows Connectivity Kit has no App-file import entry. Use Files
+or the original App transfer path on a compatible target; do not look for a CK
+menu for `.axapp` or `.hpapp`. Bounded, same-name Program streams remain available
+for first provisioning and recovery when Files cannot run.
 
 Original Apps **SAVE** creates named workspaces; **DELETE** and package management
 keep the Catalog and installed state consistent. App-level private files and
-workspace files have distinct ownership; Tally demonstrates both. `ASPEX(id,a,b)` remains available for
-HP PPL programs. [The user manual](docs/user/manual.md) explains these operations
+workspace files have distinct ownership; Tally demonstrates both. `ASPEX(id,a,b)`
+remains available for HP PPL programs. [The user manual](docs/user/manual.md) explains these operations
 and the limits of object backups and SEND.
 
 ## Develop
@@ -106,12 +146,14 @@ ARM builds, host resource/transaction checks and Catalog regressions. The
 Makefile remains the underlying build entry point.
 
 The repository keeps maintained source in `bootstrap/`, `integration/`,
-`catalog/`, `runtime/`, `services/`, `sdk/`, `apps/` and `aspex_manager/`.
+`catalog/`, `runtime/`, `services/`, `storage/`, `migration/`, `sdk/`, `apps/` and `aspex_manager/`.
 `firmware/`, `emulator/` and `tools/` contain verified profiles, dependency recipes
 and reproducible tooling. [Contributing](CONTRIBUTING.md) and the
 [developer guides](docs/development/README.md) describe the engineering
-contracts. [2.1.0 acceptance](docs/acceptance/2.1.0.md) records the current results;
-[earlier acceptance](docs/acceptance.md) retains the established baseline.
+contracts. [Acceptance](docs/acceptance.md) and the
+[compatibility table](docs/user/compatibility.md) separate operation, model and
+hardware results; [2.1.0 acceptance](docs/acceptance/2.1.0.md) retains its exact
+historical scope.
 
 ## License and acknowledgements
 

@@ -376,12 +376,16 @@ def main(argv: list[str] | None = None, *, progress: Callable[[str], None] | Non
             bootstrap = installation_bootstrap(args.build_dir)
             receipt = load_object(args.build_dir / "build.json")
             abi = object_value(receipt["abi"], "Bootstrap ABI")
+            distribution = restored_workspace.embedded_axf is not None
+            minimum_minor = 2 if distribution else 1
+            minimum_runtime = 0x20200 if distribution else 0x20100
             if (
                 int_value(abi["major"]) != 1
-                or int_value(abi["minor"]) < 1
-                or int_value(receipt["minimum_runtime"]) < 0x20100
+                or int_value(abi["minor"]) < minimum_minor
+                or int_value(receipt["minimum_runtime"]) < minimum_runtime
             ):
-                raise ValueError("workspace restore requires Bootstrap ABI 1.1 and Runtime 2.1")
+                requirement = "1.2 and Runtime 2.2" if distribution else "1.1 and Runtime 2.1"
+                raise ValueError("App restore requires Bootstrap ABI " + requirement)
             firmware_compatibility = installation_profile(args.firmware)
         except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
             ap.error(str(error))

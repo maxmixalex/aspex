@@ -58,6 +58,7 @@ class ReleasePackages(unittest.TestCase):
                 "LICENSE": b"Aspex license",
                 "licenses/newlib.txt": b"newlib license",
                 "licenses/gcc-runtime-exception.txt": b"GCC runtime exception",
+                "licenses/LICENSE.FatFs": b"FatFs license",
             }
         else:
             prefix = "AspexManager"
@@ -143,9 +144,11 @@ class ReleasePackages(unittest.TestCase):
 
     def test_missing_license_and_wrong_platform_receipt_fail(self) -> None:
         name = "aspex-platform-2.1.1.zip"
-        self.bundle(name, "platform", extra={"licenses/newlib.txt": b""})
-        with self.assertRaisesRegex(ValueError, "empty"):
-            assemble(self.incoming, self.output, self.release, self.root)
+        for license_name in ("licenses/newlib.txt", "licenses/LICENSE.FatFs"):
+            with self.subTest(license=license_name):
+                self.bundle(name, "platform", extra={license_name: b""})
+                with self.assertRaisesRegex(ValueError, "empty"):
+                    assemble(self.incoming, self.output, self.release, self.root)
         self.bundle(name, "platform", {"includes_emulator": True})
         with self.assertRaisesRegex(ValueError, "emulator"):
             assemble(self.incoming, self.output, self.release, self.root)

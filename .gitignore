@@ -4,6 +4,7 @@
 /.cache/
 /.venv/
 /inputs/
+/external/
 /toolchain/packages/
 /toolchain/sysroot/
 __pycache__/
@@ -17,6 +18,8 @@ __pycache__/
 *.sb
 *.axf
 *.axrt
+*.axapp
+*.hpapp
 *.elf
 *.o
 *.a

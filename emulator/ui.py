@@ -73,6 +73,7 @@ class PanelArguments(argparse.Namespace):
     boot_seconds: float
     hold_ms: int
     release_ms: int
+    qtest_port: int = 0
 
 
 class BootRSP(ObservedRSP):
@@ -147,6 +148,15 @@ class Panel:
             "-drive",
             f"file={self.nand},if=none,format=raw",
         ]
+        if self.args.qtest_port:
+            cmd.extend(
+                [
+                    "-qtest",
+                    f"tcp:127.0.0.1:{self.args.qtest_port},server=on,wait=off",
+                    "-qtest-log",
+                    "/dev/null",
+                ]
+            )
         environment = os.environ.copy()
         if self.args.library_path:
             libraries = self.args.library_path.resolve()

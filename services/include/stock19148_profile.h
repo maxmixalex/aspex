@@ -5,7 +5,16 @@
  * addresses and are not a Rev17818 profile. The firmware builder must verify
  * complete stock-image identity before enabling this adapter. Thumb function
  * pointers include bit 0; fingerprint/data addresses never include that bit. */
-#define AX19148_ALLOCATE 0x000EF40Fu
+/* The C++-style wrapper at 0xEF40F invokes the original UI error unwinder on
+ * failure. Native callers must use the status-returning service underneath it.
+ * The final two arguments are the same 1, 2 used by that original wrapper. */
+#define AX19148_ALLOCATE_STATUS 0x000EF4C1u
+#define AX19148_ALLOCATION_GUARD 0x000EF3D1u
+#define AX19148_RELEASE_RAW 0x000EF50Fu
+#define AX19148_ALLOCATION_COUNT 0x0001939Cu
+/* Allocation descriptors contain a u16 count of 4096-byte pages. This is a
+ * representation bound; available RAM and fragmentation are decided by OS. */
+#define AX19148_ALLOCATION_MAX_BYTES 0x0FFFF000u
 #define AX19148_RELEASE 0x000EF3FBu
 #define AX19148_DCACHE_CLEAN_DRAIN 0x000243ECu
 #define AX19148_ICACHE_INVALIDATE 0x00024328u
@@ -23,6 +32,11 @@
 #define AX19148_FILE_READ 0x00029001u
 #define AX19148_FILE_WRITE 0x00028F77u
 #define AX19148_FILE_CLOSE 0x00028F59u
+#define AX19148_FILE_SEEK 0x00028FA5u
+#define AX19148_FILE_SIZE 0x001089D5u
+#define AX19148_FILE_FIND_FIRST 0x003B0D59u
+#define AX19148_FILE_FIND_NEXT 0x003B0BA9u
+#define AX19148_FILE_LONG_NAME 0x003B0729u
 /* DriveFlush's NAND data handler only checks initialization. The media helper
  * below actually flushes NSSMs and the mapper without shutting down drives. */
 #define AX19148_STORAGE_CACHE_FLUSH 0x00108409u

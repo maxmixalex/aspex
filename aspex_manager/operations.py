@@ -37,6 +37,10 @@ def prepare_stream_packages(
     sources = []
     for blob in packages:
         package = inspect(blob)
+        if package.kind == "AXAPP":
+            raise ValueError(
+                "Import the complete .axapp with Files or send-app; it is not a Program installation stream"
+            )
         descriptions.append(
             {
                 "kind": package.kind,
@@ -98,6 +102,10 @@ def prepare_packages(
     next_helper = first_helper
     for blob in packages:
         package = inspect(blob)
+        if package.kind == "AXAPP":
+            raise ValueError(
+                "Import the complete .axapp with Files or send-app; it is not a Program installation chain"
+            )
         chain = make_chain_sources(blob, name, package.kind == "AXRT", first_helper=next_helper)
         next_helper += len(chain["parts"])
         sources.extend(chain["parts"])

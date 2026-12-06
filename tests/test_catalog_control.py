@@ -1,4 +1,4 @@
-"""Check destructive management ordering with injected adapter failures."""
+"""Check management ordering and activation scopes with faulting adapters."""
 
 from __future__ import annotations
 

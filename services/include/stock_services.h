@@ -1,6 +1,7 @@
 #ifndef ASPEX_NATIVE_STOCK_SERVICES_H
 #define ASPEX_NATIVE_STOCK_SERVICES_H
 #include "aspex.h"
+#include <stdint.h>
 
 /* Runtime-internal raw helpers. These are never application handles. */
 extern const struct ax_api ax_services;
@@ -8,6 +9,18 @@ ax_i32 ax_stock_file_open(const ax_u16*, const char*);
 ax_i32 ax_stock_file_read(ax_i32, void*, ax_u32);
 ax_i32 ax_stock_file_write(ax_i32, const void*, ax_u32);
 ax_i32 ax_stock_file_close(ax_i32);
+/* Stock seek returns a status and clamps to the existing file length. */
+ax_i32 ax_stock_file_seek(ax_i32, ax_i32, ax_u32);
+ax_i32 ax_stock_file_size(ax_i32);
+struct ax_stock_directory_entry {
+  ax_u8 attributes, reserved0[3];
+  ax_u32 bytes, reserved1, next_index;
+  char short_name[16];
+  ax_u32 location[2];
+};
+ax_i32 ax_stock_file_find_first(struct ax_stock_directory_entry*, const char*);
+ax_i32 ax_stock_file_find_next(ax_i32, struct ax_stock_directory_entry*);
+ax_i32 ax_stock_file_long_name(ax_i32, ax_i32, ax_u16*);
 ax_value* ax_stock_result_u32(ax_u32);
 
 /* All writable service state belongs to a gateway invocation. The Core
@@ -24,6 +37,8 @@ struct ax_resource_backend {
   /* Optional internal durability barrier, called after writable closes.
    * It is not part of the public application ABI. Nonzero means I/O error. */
   ax_i32 (*sync)(void);
+  ax_i32 (*seek)(ax_i32, ax_i32, ax_u32);
+  ax_i32 (*size)(ax_i32);
 };
 struct ax_scope_file {
   struct ax_scope_file* next;
@@ -33,6 +48,30 @@ struct ax_scope_file {
   ax_u8* data;
   ax_u32 length, position, capacity;
   ax_status write_error;
+  void* external;
+};
+struct ax_scope_directory {
+  struct ax_scope_directory* next;
+  void* external;
+  ax_i32 token;
+};
+/* The storage adapter owns the mounted volume; resources.c owns every token
+ * and closes streams before releasing that volume. No FatFs type is public. */
+struct ax_path_backend {
+  ax_status (*open)(void*, const char*, ax_u32, void**);
+  ax_i32 (*read)(void*, void*, ax_u32);
+  ax_i32 (*write)(void*, const void*, ax_u32);
+  ax_i32 (*seek)(void*, ax_i32, ax_u32);
+  ax_i32 (*size)(void*);
+  ax_status (*close)(void*);
+  ax_status (*stat)(void*, const char*, struct ax_path_info*);
+  ax_status (*dir_open)(void*, const char*, void**);
+  ax_i32 (*dir_read)(void*, struct ax_directory_entry*);
+  ax_status (*dir_close)(void*);
+  ax_status (*mkdir)(void*, const char*);
+  ax_status (*unlink)(void*, const char*);
+  ax_status (*rename)(void*, const char*, const char*);
+  ax_status (*end)(void*);
 };
 /* Borrowed App identity and synchronous callbacks; never stored in an App.
  * read returns a borrowed slice that the caller copies before returning. */
@@ -54,9 +93,14 @@ struct ax_service_scope {
   void* surface;
   void* workspace;
   const struct ax_workspace_backend* workspace_backend;
+  const struct ax_path_backend* paths;
+  void* path_volume;
+  struct ax_scope_directory* directories;
+  int32_t (*runtime_seal)(uint32_t*);
 };
 
 void ax_resource_scope_begin(struct ax_service_scope*, ax_u32, const struct ax_resource_backend*);
+struct ax_service_scope* ax_resource_scope(void*);
 /* begin makes an invocation-local API copy with its own context. */
 void ax_services_begin(struct ax_service_scope*, ax_u32, struct ax_api*);
 void ax_services_workspace(struct ax_service_scope*, struct ax_api*, void*,
@@ -69,6 +113,13 @@ ax_i32 ax_app_file_open_workspace(void*, const char*, ax_u32);
 ax_i32 ax_app_file_read(void*, ax_i32, void*, ax_u32);
 ax_i32 ax_app_file_write(void*, ax_i32, const void*, ax_u32);
 ax_status ax_app_file_close(void*, ax_i32);
+ax_i32 ax_app_file_seek(void*, ax_i32, ax_i32, ax_u32);
+ax_i32 ax_app_file_size(void*, ax_i32);
+extern const struct ax_path_api ax_path_services;
+extern const struct ax_path_backend ax_exchange_resources;
+struct ax_exchange;
+ax_status ax_exchange_scope_volume(struct ax_service_scope*, struct ax_exchange**);
+extern const struct ax_storage_api ax_storage_services;
 void* ax_app_mem_alloc(void*, ax_u32);
 void* ax_app_mem_realloc(void*, void*, ax_u32);
 ax_status ax_app_mem_free(void*, void*);

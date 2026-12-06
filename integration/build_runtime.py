@@ -15,7 +15,9 @@ from collections.abc import Sequence
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from storage.fetch_fatfs import fetch as fetch_fatfs
 from tools.axrt import pack
+from tools.versions import project_versions
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -32,8 +34,18 @@ SOURCES = [
     "runtime/src/call.S",
     "services/src/stock19148.c",
     "services/src/resources.c",
+    "services/src/exchange.c",
+    "services/src/platform.c",
+    "services/src/usb_transfer.c",
+    "storage/src/exchange.c",
+    "storage/src/stock19148.c",
+    "storage/src/usb_msc19148.c",
+    "storage/src/msc_entry.S",
+    "external/fatfs/ff.c",
+    "external/fatfs/ffunicode.c",
     "catalog/src/stock_catalog.c",
     "catalog/src/runtime_catalog.c",
+    "catalog/src/distribution.c",
 ]
 
 
@@ -41,7 +53,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "build/runtime")
     parser.add_argument("--dist", type=Path, default=ROOT / "dist/runtime")
-    parser.add_argument("--version", type=lambda x: int(x, 0), default=0x20100)
+    parser.add_argument(
+        "--version", type=lambda x: int(x, 0), default=project_versions(ROOT).runtime_module
+    )
     parser.add_argument("--toolchain-prefix", default=os.getenv("CROSS_COMPILE", "arm-none-eabi-"))
     args = parser.parse_args()
     out, dist = args.out.resolve(), args.dist.resolve()
@@ -50,6 +64,12 @@ def main() -> None:
     cc = shutil.which(args.toolchain_prefix + "gcc")
     if not cc:
         parser.error("ARM compiler missing; set CROSS_COMPILE or --toolchain-prefix")
+    fetch_fatfs(ROOT / "external/fatfs")
+    compiler_root = Path(cc).resolve().parents[1]
+    newlib_include = compiler_root / "include/newlib"
+    newlib_library = compiler_root / "lib/arm-none-eabi/newlib/libc.a"
+    if not (newlib_include / "string.h").is_file() or not newlib_library.is_file():
+        parser.error("Pinned newlib headers/library missing; run toolchain/install.py")
     flags = [
         "-mcpu=arm926ej-s",
         "-marm",
@@ -72,6 +92,8 @@ def main() -> None:
         "-Wextra",
         "-Werror",
         "-DASPEX_CATALOG=1",
+        "-isystem",
+        str(newlib_include),
     ]
     includes = [
         "integration",
@@ -80,6 +102,10 @@ def main() -> None:
         "services/include",
         "catalog/include",
         "bootstrap/include",
+        "storage/include",
+        "sdk/include",
+        "storage",
+        "external/fatfs",
     ]
     tracked = {
         *SOURCES,
@@ -87,6 +113,10 @@ def main() -> None:
         "integration/build_runtime.py",
         "tools/axrt.py",
         "tools/arm_image.py",
+        "tools/versions.py",
+        "pyproject.toml",
+        "storage/fatfs.lock.json",
+        "storage/fetch_fatfs.py",
     }
     for directory in includes:
         tracked.update(str(path.relative_to(ROOT)) for path in (ROOT / directory).glob("*.h"))
@@ -145,6 +175,11 @@ def main() -> None:
                 "-Wl,-T,integration/module.ld",
                 "-Wl,-Map," + str(out / "aspex-runtime.map"),
                 *objects,
+                "-L" + str(newlib_library.parent),
+                "-Wl,--start-group",
+                "-lc",
+                "-lgcc",
+                "-Wl,--end-group",
                 "-o",
                 elf,
             ]
@@ -162,6 +197,7 @@ def main() -> None:
             schema="aspex.runtime.module-build.v1",
             compiler=run([cc, "--version"]).splitlines()[0],
             compiler_sha256=hashlib.sha256(Path(cc).read_bytes()).hexdigest(),
+            newlib_archive_sha256=hashlib.sha256(newlib_library.read_bytes()).hexdigest(),
             elf_sha256=hashlib.sha256(elf.read_bytes()).hexdigest(),
             applications_linked=[],
             commands=commands,

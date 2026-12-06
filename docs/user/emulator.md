@@ -5,13 +5,19 @@ The Apps Catalog and calculator screen in this guide come from that running OS.
 The browser panel sends normal key and mouse input; it is not a separate
 implementation of the calculator interface.
 
+Files and complete-App installation need Bootstrap ABI 1.2, Runtime 2.2.0 or
+later and a matching current model/build receipt. Older 2.1 evaluation bundles
+remain useful for their historical results, but need the documented platform
+update before using these services. Follow the [quick start](quickstart.md) for
+current package selection; a development candidate is not an announced release.
+
 ## What the environment needs
 
 An interactive session needs four things:
 
 1. The maintained `qemu-system-arm` executable and any matching host libraries.
 2. A local, validated Rev 19148 image containing the compatible Bootstrap.
-3. An initialized NAND state, preferably one with Runtime and GraphPad already
+3. An initialized NAND state, preferably one with Runtime, Files and GraphPad already
    installed for a first tour.
 4. The Aspex panel tool and its locked Python dependencies, or a prepared bundle
    that supplies them.
@@ -58,7 +64,8 @@ In the browser window, choose **Start emulator** and wait for the original
 calculator screen. Click **Apps**, select **GraphPad** and choose **START**.
 The [quick start](quickstart.md#draw-save-and-return-to-the-calculator) walks
 through drawing, saving and exiting. If an application is absent, install its
-AXF through the package panel below; opening the screen alone does not install it.
+package through Files, or use the fallback package panel below if Files is not
+available. Opening the screen alone does not install it.
 
 ### Advanced: start the panel directly
 
@@ -88,7 +95,18 @@ and the app using the next section; opening the panel does not install them.
 
 ## Install Runtime or an app
 
-In Manager, choose the desired AXF or AXRT file. Its name, version and
+With Files and the model's USB/IP host connection configured, use the normal
+[Files workflow](files.md): copy a complete `.axapp` or AXRT into `Inbox`, safely
+eject, inspect and confirm on the calculator. A complete App carries its
+independent AXF, workspace, Note and linked Program. It launches from the
+original Apps Catalog. Host USB acceptance remains
+[separate for each operating system](compatibility.md#usb-host-acceptance).
+The front-panel web page alone does not provide a mounted USB disk.
+
+### Optional Manager and recovery flow
+
+If Files or Runtime is unavailable, use the retained Program workflow. In
+Manager, choose the desired AXF or AXRT file. Its name, version and
 requirements appear before installation. Select **Install selected package**
 and wait for the operation to finish. The Manager runs the original USB and
 Program Catalog flow, keeping one bounded Program carrier at a time. Keep the
@@ -105,7 +123,7 @@ Program sources and receipt:
 
 ```sh
 poetry run python -m aspex_manager --model /path/to/session.json \
-  install dist/apps/hello-world-1.0.0.axf --out build/operations/hello-install
+  install dist/apps/hello-world-1.0.1.axf --out build/operations/hello-install
 ```
 
 An AXRT must match the Runtime and build receipt named by the model
@@ -118,7 +136,7 @@ check. Independent AXF installation uses the existing accepted Runtime.
 The verified model path transfers ordinary Program sources over the original
 USB receiver, reads them back, runs them through the original Program Catalog,
 checks the native management returns and performs the final storage sync.
-For larger packages, it keeps one bounded carrier resident at a time.
+It keeps one bounded carrier resident at a time for both small and large packages.
 
 A full platform build creates
 `installers/imports-graphpad.stream.json`, combining Runtime and GraphPad. The
@@ -126,6 +144,8 @@ complete invocation, including the matching Bootstrap/Runtime receipts and
 firmware checks, is in
 [Install Runtime and GraphPad](../installation.md#2-install-runtime-and-graphpad-through-ordinary-programs).
 Use that command with a stopped seed and a new output directory.
+The reference then installs Files using its separate generated stream, so later
+normal installations can use the exchange volume.
 
 For an additional independent application, prepare a stream from its AXF:
 

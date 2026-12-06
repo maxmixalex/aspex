@@ -2,15 +2,34 @@
 
 ## 现在可以给实体 HP 39gII 安装 Aspex 吗？
 
-原生平台已在维护后的 Rev 19148 模拟器中验收。实体机 Bootstrap 安装、恢复和
-持久化存储还需要验证。请按[兼容性表](compatibility.md)和 Windows 只读流程操作。
-原厂 Program 传输成功，不等于该设备已经支持 ARM 原生应用。
+文档中的原生应用、持久化与迁回原厂结果来自维护后的 Rev 19148 模拟器，实际
+运行原厂 ARM 操作系统。实体机 Bootstrap 安装、恢复和持久化存储还需要验证。
+实体 Rev 17818 已有原厂 USB/Program 基线，尚无通过验收的原生适配。请先核对
+[兼容性表](compatibility.md)。原厂 Program 传输成功，不等于该设备已经支持
+ARM 原生应用。
 
 ## 安装应用需要 Linux 或 ARM 编译器吗？
 
-Windows Manager 处理已经构建好的 AXF/AXRT 文件，使用原厂 USB 接口，不需要
-ARM GCC。Linux 和固定版本编译器属于目前的开发及源码构建模拟器流程。目标上
-仍必须有兼容 Bootstrap 和 Runtime。
+不需要。目标兼容且已安装 Aspex Files 时，把完整 `.axapp` 复制到交换盘的
+`Inbox`，安全弹出，再在 Files 中检查并确认安装，最后从原厂 Apps 启动。
+详见 [Files](files.md)和单独记录的[电脑系统验收](compatibility.md#usb-电脑系统验收)。
+
+PC Manager 是可选工具，可检查已构建的 AXF/AXRT，并准备或执行原厂 Program
+传输流程。Linux 和固定版本 ARM 编译器属于开发及源码构建模拟器流程。首次安装
+Bootstrap、Runtime 与 Files 是单独的初始化步骤。
+
+## Windows Connectivity Kit 能导入 App 文件吗？
+
+已检查的 Windows Connectivity Kit 没有 App 文件导入入口。其内部 `.hpapp`
+资源不能证明存在可用导入操作。兼容目标可使用 Files，或文档中的原厂 App SEND
+流程。原厂 Program 传输继续作为初始化和恢复路径；复制包文件不会安装 Bootstrap。
+
+## 为什么电脑没有出现 USB 磁盘？
+
+请在 Files 中进入 **F1 — USB TRANSFER**。原厂系统的普通 USB 模式是 HID
+对象传输接口，不是交换磁盘。Files 需要先创建交换卷，并运行于兼容 Runtime。
+[Linux、Windows、macOS 与实体设备](compatibility.md#usb-电脑系统验收)分别验收，
+不能共用一个通过结论。失败时保留错误和状态，不要通过重新格式化掩盖失败。
 
 ## 电脑显示 Program 已传输，为什么 Apps 中没有应用？
 
@@ -23,9 +42,10 @@ ARM GCC。Linux 和固定版本编译器属于目前的开发及源码构建模�
 
 ## 更新提示版本已经安装
 
-正常更新要求版本号增加。先检查活动版本：前一次操作可能已经提交包，只是在
-后续步骤失败。需要更新时使用更高版本；确实要重置安装时再显式移除并重装。
-保持 app ID 不变，才能继续使用原有私有文件命名空间。
+应用代码有变化时，更新要求版本号增加。先检查活动版本：前一次操作可能已经
+提交包，只是在 Apps 目录协调阶段失败。Files 可以重试**完全相同的文件**来
+完成协调，无须删除工作区。相同版本但内容不同的包以及降级会被拒绝。保持 app ID
+不变，才能继续使用原有私有文件命名空间；不要删除个人数据来绕过版本错误。
 
 ## GraphPad 的图画不见了
 
@@ -42,23 +62,29 @@ SAVE 复制原厂 App 工作区。已有原生命名文件服务按 app ID 隔�
 
 ## 可以把原生 App SEND 给另一台计算器吗？
 
-原厂 SEND 不会同时打包 AXF、Runtime 和所有私有文件。接收端需要兼容 Aspex 及
-对应应用包。工作区文件位于 App 对象的序列化内容中，但两台实体计算器之间的
-完整传输尚未验收。不要把向纯原厂目标发送原生 App 对象当成安装方法。个人数据应通过
-应用明确支持的导出方式迁移。
+完整原生 App SEND 路径携带独立 AXF、当前原厂工作区、Note 和关联 Program。
+接收端需要兼容的 Bootstrap ABI 1.2 与 Runtime 2.2.0 或更新版本，原厂接收后在
+首次 START 时安装嵌入代码。App 消息不包含 Runtime 本身，也不包含共享的应用
+私有文件；需要迁移这些个人数据时应另行导出。两台实体计算器间的完整传输尚未
+验收。详见[原生 App 分发](../development/native-app-distribution.md)。
 
 ## 移除 Runtime 后，原生条目为什么还在？
 
 永久 Bootstrap 仍负责已经保存的原生 App 对象。Runtime 缺失或被禁用时停止原生
-执行，同时保留恢复和数据；重新安装 Runtime 即可恢复执行路径。移除 Bootstrap
-还涉及对象迁移，不等于删除 AXRT。
+执行，同时保留恢复和数据；重新安装 Runtime 即可恢复执行路径。完全移除 Bootstrap
+需要单独的[迁回原厂流程](../development/bootstrap-migration.md)：原厂 Function
+占位 App 保留普通字段，而原始原生对象体及其中的工作区文件内容保存在已验证的
+外部恢复归档中。共享的应用私有文件仍留在数据卷。原生恢复验证完成前必须保留归档。
 
-## 旧版 Aspex 为什么不能运行 Runtime 2.1？
+## 完整 App 需要哪个 Bootstrap 和 Runtime？
 
-2.1 除了匹配 Rev 19148 固件，还需要 Bootstrap ABI 1.1，旧的 2.0.3 Bootstrap
-不足以运行它。新版 Bootstrap 也会拒绝早于 2.1 的 Runtime，包括保留的回退版本，
-以保护工作区数据。请核对[部件兼容性](compatibility.md#匹配-bootstrapruntime-与应用)，
-按文档中的模拟器流程更新 Bootstrap。
+完整 App 路径需要 Bootstrap ABI 1.2、Runtime 2.2.0 或更新版本，并匹配固件配置。
+该 Bootstrap 会在安装、选择及回退时拒绝更旧的 Runtime bank，因此已有 2.1 环境
+需要先更新匹配的 Bootstrap。此前的 2.1 平台使用 Bootstrap ABI 1.1 和 Runtime 2.1.0。
+
+这不意味着所有旧应用都必须升级 ABI。ABI 1.0–1.5 AXF 仍按其声明的 core、能力和
+固件要求保持兼容；ABI 1.6 新增文件和交换卷服务。[部件兼容性表](compatibility.md#匹配-bootstrapruntime-与应用)
+分别列出最低兼容要求和正在测试的具体候选版本。
 
 ## 模拟器提示输出目录已经存在
 
@@ -73,8 +99,8 @@ SAVE 复制原厂 App 工作区。已有原生命名文件服务按 app ID 隔�
 
 ## Windows 找不到计算器
 
-使用能传数据的 USB 线，保持原厂系统正常运行，关闭可能占用 HID 接口的其他
-电脑程序。按 [Windows 指南](windows.md)检查设备管理器。保留 Microsoft HID
+使用可选 Manager 的原厂 HID 流程时，请使用能传数据的 USB 线，保持原厂系统正常
+运行，关闭可能占用 HID 接口的其他电脑程序。按 [Windows 指南](windows.md)检查设备管理器。保留 Microsoft HID
 驱动，不需要替换 WinUSB/libusb。若仍失败，保留探测错误和硬件 ID。
 
 ## 报告问题时需要提供什么？

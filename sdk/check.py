@@ -8,10 +8,13 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from storage.fetch_fatfs import fetch as fetch_fatfs
 
 
 def main() -> None:
@@ -56,6 +59,8 @@ def main() -> None:
         "_exit",
         "_init",
         "_fini",
+        "mkdir",
+        "rename",
     ]
     rename = ["-D" + name + "=axc_" + name for name in names]
     run(
@@ -99,17 +104,45 @@ def main() -> None:
         "compile-resources",
     )
     run([out / "resources-test"], "resources-test")
+    fetch_fatfs(ROOT / "external/fatfs")
+    run(
+        [
+            cc,
+            *flags,
+            *includes,
+            "-Istorage/include",
+            "-Istorage",
+            "-Iexternal/fatfs",
+            "sdk/tests/storage_port_test.c",
+            "services/src/resources.c",
+            "services/src/exchange.c",
+            "storage/src/exchange.c",
+            "external/fatfs/ff.c",
+            "external/fatfs/ffunicode.c",
+            out / "port.o",
+            "-o",
+            out / "storage-port-test",
+        ],
+        "compile-storage-port",
+    )
+    run([out / "storage-port-test"], "storage-port-test")
     sources = [
         ROOT / name
         for name in [
             "sdk/check.py",
             "sdk/src/newlib_port.c",
             "sdk/tests/port_test.c",
+            "sdk/tests/storage_port_test.c",
             "sdk/tests/include/reent.h",
             "sdk/include/aspex_sdk.h",
             "services/include/aspex.h",
             "services/include/stock_services.h",
             "services/src/resources.c",
+            "services/src/exchange.c",
+            "storage/src/exchange.c",
+            "storage/include/ax_exchange.h",
+            "storage/ffconf.h",
+            "storage/fatfs.lock.json",
             "services/tests/resources_test.c",
         ]
     ]

@@ -2,18 +2,43 @@
 
 ## Can I install Aspex on my real HP 39gII today?
 
-The native platform is accepted in the maintained Rev 19148 emulator. Physical
-Bootstrap installation, recovery and persistent storage still need acceptance.
-Use the [compatibility table](compatibility.md) and the read-only Windows workflow
-for your calculator. A successful stock Program transfer is useful evidence, but
-does not prove that ARM applications can run on that device.
+The documented native application, persistence and stock-migration results use
+the maintained Rev 19148 emulator running the original ARM operating system.
+Physical Bootstrap installation, recovery and persistent storage still need
+acceptance. The physical Rev 17818 device has an original USB/Program baseline,
+not an accepted native port. Check the [compatibility table](compatibility.md)
+before choosing a workflow. A successful stock Program transfer does not prove
+that ARM applications can run on that device.
 
 ## Do I need Linux or an ARM compiler to install an app?
 
-The supplied Windows Manager operates on already built AXF/AXRT files and the
-original USB interface. It does not need ARM GCC. Linux and the pinned compiler
-are part of the current developer and source-built emulator workflow. A native
-package still needs a compatible Bootstrap and Runtime on its target.
+No. On a compatible target with Aspex Files installed, copy a complete `.axapp`
+into the exchange disk's `Inbox`, safely eject it, then inspect and confirm the
+package in Files. Launch the installed application from the original Apps
+Catalog. See [Files](files.md) and the separate
+[host acceptance results](compatibility.md#usb-host-acceptance).
+
+PC Manager is optional: it can inspect built AXF/AXRT files and prepare or run
+the original Program transfer workflow. Linux and the pinned ARM compiler belong
+to the developer and source-built emulator workflow. First installation of
+Bootstrap, Runtime and Files is a separate provisioning step.
+
+## Can Windows Connectivity Kit import an App file?
+
+The checked Windows Connectivity Kit has no App-file import menu. Its internal
+`.hpapp` resources do not establish a supported import action. Use Files on a
+compatible target, or the documented original App SEND path. Original Program
+transfer remains available for provisioning and recovery; copying a package file
+does not install Bootstrap.
+
+## Why does USB transfer not show a disk on my computer?
+
+Start **F1 — USB TRANSFER** in Files. Ordinary original-system USB operation is
+the HID object-transfer interface, not the exchange disk. Files must first have
+a created exchange volume and a compatible Runtime. Keep host-specific results
+separate: [Linux, Windows, macOS and physical devices](compatibility.md#usb-host-acceptance)
+do not share a single acceptance result. If a transfer fails, retain its error
+and state; do not reformat the volume to hide the failure.
 
 ## The PC says the Program was transferred. Why is the app missing?
 
@@ -29,10 +54,12 @@ a source problem. Do not interpret source verification as native execution.
 
 ## An update says the version is already installed
 
-Normal updates require a greater version number. Inspect the active package:
-the preceding attempt may have committed it before a later step reported an
-error. Use a newer package or an explicit remove/reinstall operation when that
-is your intent. Keep the application ID stable to retain its private namespace.
+Changed application code requires a greater version number. Inspect the active
+package: the preceding attempt may have committed it before Catalog coordination
+reported an error. In Files, retrying the **exact same file** can finish that
+coordination without deleting workspaces. Changed content at the same version
+and downgrades are refused. Keep the application ID stable to retain its private
+namespace; do not remove personal data to work around a version error.
 
 ## GraphPad forgot my drawing
 
@@ -53,27 +80,38 @@ GraphPad continues to share its app-private drawing files.
 
 ## Can I SEND a native App to another calculator?
 
-Original SEND does not bundle the AXF, Runtime and all private files. The other
-target needs a compatible Aspex installation and the matching package. Workspace
-file data is part of the serialized App body, but a live transfer between two
-calculators has not yet passed acceptance. Do not
-send a native App object to an unmodified stock target as an installation method.
-Use a documented application export for personal data when one is available.
+The complete native App SEND path includes the independent AXF, current original
+workspace, Note and linked Program. The receiving target needs compatible
+Bootstrap ABI 1.2 and Runtime 2.2.0 or later; original receipt installs embedded
+code at first START. Runtime itself and shared application-private files are not
+part of that App message. Export those files separately when they contain data
+you want to move. A transfer between two physical calculators has not yet passed
+acceptance. See [App distribution](../development/native-app-distribution.md).
 
 ## I removed Runtime, but native entries are still visible
 
 The permanent Bootstrap remains responsible for stored native App objects. A
 disabled or absent Runtime prevents native execution while preserving recovery
-and data. Reinstall Runtime to resume. Complete removal of the Bootstrap needs a
-separate object migration; it is not the same operation as removing AXRT.
+and data. Reinstall Runtime to resume. Complete removal of Bootstrap requires
+the separate [stock migration](../development/bootstrap-migration.md): its stock
+Function placeholders retain ordinary App fields, while each original native
+body, including native workspace-file contents, is retained in the verified
+external recovery archive. Shared application-private files remain on the data
+volume. Keep that archive until native restoration is verified.
 
-## Why is Runtime 2.1 rejected by my older Aspex environment?
+## Which Bootstrap and Runtime versions do complete Apps need?
 
-Version 2.1 requires Bootstrap ABI 1.1, as well as the correct Rev 19148 firmware
-profile. The old 2.0.3 Bootstrap is insufficient. Conversely, the new Bootstrap
-rejects Runtime versions before 2.1, including a retained rollback bank, to
-protect workspace data. Check the [component compatibility table](compatibility.md#match-bootstrap-runtime-and-applications)
-and update the Bootstrap through the documented emulator procedure.
+The complete App path requires Bootstrap ABI 1.2 and Runtime 2.2.0 or later,
+with the correct firmware profile. This Bootstrap rejects older Runtime banks
+at installation, selection and rollback. An existing 2.1 environment therefore
+needs a matching Bootstrap update before using the new path. The earlier 2.1
+platform used Bootstrap ABI 1.1 and Runtime 2.1.0.
+
+These Runtime requirements do not force every existing app to use a new ABI.
+ABI 1.0–1.5 AXFs remain compatible according to their declared core, capability
+and firmware requirements; ABI 1.6 adds the file and exchange services. The
+[component table](compatibility.md#match-bootstrap-runtime-and-applications)
+distinguishes minimum compatibility from the exact candidate being tested.
 
 ## The emulator reports that its output directory already exists
 
@@ -90,8 +128,9 @@ explains acquisition and verification.
 
 ## Windows does not find the calculator
 
-Use a data-capable USB cable, keep the calculator in its normal operating system,
-and close other PC applications that may already hold its HID interface. Check
+For optional Manager's original HID workflow, use a data-capable USB cable, keep
+the calculator in its normal operating system, and close other PC applications
+that may already hold its HID interface. Check
 Device Manager for the device described in the [Windows guide](windows.md).
 Keep the Microsoft HID driver; the Manager does not require a replacement
 WinUSB/libusb driver. Save the probe error and hardware IDs for diagnosis.

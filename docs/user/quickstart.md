@@ -8,13 +8,41 @@ the included drawing application, is a convenient first example.
 | You have… | Start with… |
 | --- | --- |
 | A prepared Rev 19148 Aspex emulator session | [Open the emulator](emulator.md#open-a-prepared-session), then follow the drawing steps below |
+| A compatible session with Aspex Files installed | Copy a complete `.axapp` package and confirm it in [Files](files.md) |
 | A physical HP 39gII | [Check compatibility](compatibility.md), then use the Windows guide for USB inspection and object backup |
-| An AXF application file | Use **Inspect** in PC Manager to check its name, identity, version and requirements |
+| A built `.axapp`, AXF or AXRT file | Inspect it in Files on a compatible target; optional PC Manager can inspect AXF/AXRT on the computer |
 | Source code you want to compile | [Developer setup](../building.md) and the [C SDK](../../sdk/README.md) |
 
 Native installation on a physical calculator has not yet passed acceptance.
 In particular, Rev 17818 cannot run the Rev 19148 Bootstrap. Keep the current
 firmware while collecting the device information described in the Windows guide.
+
+## Copy a complete App with Files
+
+This route needs Bootstrap ABI **1.2**, Runtime **2.2.0 or later**, and the
+**Aspex Files** App. It describes the new 2.2 path; check the
+[USB host acceptance table](compatibility.md#usb-host-acceptance) before using it.
+
+1. Open **Apps → Aspex Files → START**. On first use, choose **F4 — CREATE**
+   and confirm creation of the exchange volume.
+2. Choose **F1 — USB TRANSFER**. When the disk appears on the computer, copy
+   the complete `.axapp` file into `Inbox` using the normal file browser.
+3. Finish copying, then use the computer's **Eject / Safely Remove** action.
+   Wait for Files to finish committing the disk and leave USB mode.
+4. Open **F2 — INBOX**, inspect the App name, version and requirements, and
+   confirm installation. Copying alone never installs or runs a package.
+5. Return to the original **Apps Catalog**, select the installed App and choose
+   **START**.
+
+A complete App package contains its independent AXF, initial workspace, original
+name, Note and linked Program. Runtime updates use `.axrt` through the same
+confirmed Files workflow. The [Files guide](files.md) covers updates and recovery.
+PC Manager is optional. The checked Windows Connectivity Kit has no App-file
+import entry; `.axapp` and `.hpapp` are not installed through a CK File menu.
+
+If Runtime or Files is absent, first use the [provisioning and recovery
+procedure](../installation.md). It retains bounded Program streams for that
+case. An App file cannot install the permanent Bootstrap on a stock calculator.
 
 ## Draw, save and return to the calculator
 
@@ -35,32 +63,35 @@ explains how to reopen it.
 
 ## What to download
 
-Use the assets and checksums attached to the selected
-[Aspex release](https://github.com/maxmixalex/aspex/releases).
+Use only the assets and checksums actually attached to the selected
+[Aspex release](https://github.com/maxmixalex/aspex/releases). The current source
+identifies itself as **development candidate 2.2.5**. `VERSION` below stands for
+the selected distribution version; these filenames do not announce new public
+downloads.
 
 | File or package | Purpose |
 | --- | --- |
-| `aspex-manager-2.1.1-windows-x86_64.zip` | Windows Manager: inspect and prepare packages, inspect a USB device, and back up transferable stock objects; no ARM compiler is needed |
-| `aspex-manager-2.1.1-linux-x86_64.zip` | Linux Manager for a configured emulator session, including Ubuntu 24.04 under WSL2 |
-| `aspex-platform-2.1.1.zip` | Runtime, independent AXF applications and the standalone SDK; see the folders below |
+| `aspex-platform-VERSION.zip` | Runtime, complete `.axapp` distributions, independent AXFs and the standalone SDK |
+| `aspex-manager-VERSION-windows-x86_64.zip` | Optional Windows Manager for package inspection, recovery preparation and original-object backup; no ARM compiler needed |
+| `aspex-manager-VERSION-linux-x86_64.zip` | Optional Linux Manager for a configured emulator session, including Ubuntu 24.04 under WSL2 |
 | Source archive / Git checkout | SDK, build tools, maintained emulator patches and developer documentation |
 | A prepared emulator environment | Model executable plus separately obtained original-system inputs; see the emulator guide |
 
-Extract the platform ZIP to obtain `Aspex-2.1.1/runtime/aspex-runtime.axrt`,
-applications such as `Aspex-2.1.1/apps/graphpad-1.0.0.axf`, and
-`Aspex-2.1.1/SDK/`. AXRT and AXF files are inside that ZIP, not separate release
-downloads. Runtime requires an already compatible Bootstrap; applications
-require a compatible Runtime. The SDK README provides the developer setup and
+Extract the platform ZIP to obtain `Aspex-VERSION/runtime/aspex-runtime.axrt`,
+applications such as `Aspex-VERSION/apps/graphpad-1.0.0.axapp` and its `.axf`, and
+`Aspex-VERSION/SDK/`. These are paths inside the ZIP. Runtime requires an already
+compatible Bootstrap; applications require a compatible Runtime. The SDK README provides the developer setup and
 online tutorial links.
 
-The 2.1.1 distribution contains Runtime 2.1.0 and the same accepted native
-Bootstrap and applications. This maintenance release updates the PC packages;
-an environment already using Runtime 2.1.0 does not need a native update.
+Distribution, Runtime and individual App versions are separate. Use the package
+manifest and the requirements shown by Files, not the desktop ZIP version alone.
+Older ABI 1.0–1.5 AXFs remain compatible with the current ABI 1.6 service table;
+the new complete-App transport still requires the updated Bootstrap and Runtime.
 
 The GitHub source archive is not a calculator firmware installer. HP firmware,
 integrated images and NAND state are not included in public source or release
 packages. Do not rename an AXRT or AXF file to `.sb` or send it to HP's firmware
 updater.
 
-Next: [install and manage applications](manual.md#applications) or
-[set up PC Manager on Windows](windows.md).
+Next: [Files and package updates](files.md), [application management](manual.md#applications),
+or the [optional Windows Manager](windows.md).

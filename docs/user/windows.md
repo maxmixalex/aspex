@@ -1,9 +1,15 @@
 # Windows PC Manager
 
-PC Manager is the desktop companion for supplied Aspex packages. It inspects
+PC Manager is an optional desktop companion for supplied Aspex packages. It inspects
 AXF/AXRT files, prepares ordinary installer Programs, communicates with the
 original USB interface and backs up transferable stock objects. It does not need
 Linux, Make or an ARM compiler for those tasks.
+
+On an already compatible platform, ordinary installation uses
+[Aspex Files](files.md): copy a complete `.axapp` to the exchange disk, safely
+eject, confirm in Files, and START it from Apps. This HID Manager guide is
+separate from [Windows MSC acceptance](compatibility.md#usb-host-acceptance).
+The checked Windows Connectivity Kit has no App-file import menu.
 
 **The Windows Python source tools have passed USB probing and object backup on
 a physical Rev 17818 calculator.**
@@ -24,19 +30,26 @@ not bundle a separate UCRT copy. Microsoft documents this system component in
 its [UCRT deployment guidance](https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment?view=msvc-170).
 
 Download the Windows Manager asset and checksum file from the chosen
-[Aspex release](https://github.com/maxmixalex/aspex/releases). For version 2.1.1,
-the Windows asset is `aspex-manager-2.1.1-windows-x86_64.zip`. Extract the whole
+[Aspex release](https://github.com/maxmixalex/aspex/releases), matching its
+platform version. The filename pattern is
+`aspex-manager-VERSION-windows-x86_64.zip`; use an actually available asset or
+your explicitly identified development build. Extract the whole
 archive to a writable folder, keep its dependency files and notices together,
 and start `AspexManager.exe`. The package includes its Python runtime; no separate
 Python or ARM toolchain installation is needed. The source ZIP is for developers.
 
-Download `aspex-platform-2.1.1.zip` for the supplied applications and Runtime.
-Inside its `Aspex-2.1.1` folder, `apps/` contains AXF applications and
-`runtime/aspex-runtime.axrt` is the independent Runtime **2.1.0** retained by this
-host maintenance release. A third-party developer
-may also supply an AXF separately. These packages are not firmware images and
+The matching `aspex-platform-VERSION.zip` supplies applications and Runtime.
+In the new complete-App layout, `Aspex-VERSION/apps/` contains AXFs and `.axapp`
+messages, and `runtime/aspex-runtime.axrt` is the independent Runtime. A
+third-party developer may also supply a package separately. These packages are not firmware images and
 are not inputs for HP's Firmware Updater.
 The Runtime requires a compatible Bootstrap; a GUI AXF requires that Runtime.
+
+For historical 2.1.1 reproduction, the exact assets were
+`aspex-manager-2.1.1-windows-x86_64.zip` and `aspex-platform-2.1.1.zip`. That host
+maintenance release retained Runtime 2.1.0 and does not supply the new Files or
+complete-App path. The [quick start](quickstart.md#what-to-download) identifies
+the current development candidate without treating it as an announced release.
 
 The Manager presents its interface in a local browser window. Its page is served
 by the PC application; it is not a hosted account or cloud installation service.
@@ -79,8 +92,9 @@ data. The supported emulator workflow performs those steps through the original
 USB receiver and Program Catalog.
 
 **Physical native installation currently stops before sending any Program.**
-The original USB identity cannot establish that a compatible Bootstrap ABI 1.1
-is present. The Manager does not update firmware or add Bootstrap. Use
+The original USB identity cannot establish the required Bootstrap or firmware
+profile. The new complete-App path requires Bootstrap ABI 1.2 and Runtime
+2.2.0 or later. The Manager does not update firmware or add Bootstrap. Use
 [the emulator installation procedure](emulator.md#install-runtime-or-an-app) for
 native installation. The alternative multiple-name Program chain is experimental
 after a large Runtime transfer failed in the model; it is not the default.

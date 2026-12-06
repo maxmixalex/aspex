@@ -12,6 +12,7 @@
 #define AX_CATALOG_ENABLED 1u
 #define AX_CATALOG_GUI 1u
 #define AX_CATALOG_WORKSPACE_TLV 0xA501u
+#define AX_CATALOG_DISTRIBUTION_TLV 0xA502u
 
 /* These volatile slots belong to the identity-checked Rev 19148 firmware.
  * Accessing them is the original OS adapter's contract, not heap ownership. */
@@ -76,6 +77,7 @@ struct ax_catalog_body* ax_catalog_load_body(struct ax_stock_app*);
 void ax_catalog_message(const char*, int32_t);
 void ax_catalog_delete_confirm(void*, uint32_t);
 void ax_catalog_clear_confirm(void*, uint32_t);
+void ax_catalog_invalidate_view(void);
 int ax_catalog_draw_row(void*, uint32_t, uintptr_t, uintptr_t, void*, int32_t, int32_t, int32_t,
                         int32_t*, uint32_t);
 static inline int ax_catalog_body_valid(const struct ax_catalog_body* body, uint32_t bytes) {
@@ -98,6 +100,12 @@ struct ax_catalog_result {
   uint32_t app_id, version, created, updated, removed;
   int32_t status;
 };
+struct ax_catalog_parts {
+  const uint8_t* note;
+  uint32_t note_bytes;
+  const uint8_t* program;
+  uint32_t program_bytes;
+};
 enum ax_catalog_error {
   AX_CATALOG_OK = 0,
   AX_CATALOG_LAST_COPY = 1, /* no deletion: caller must uninstall the package */
@@ -105,9 +113,24 @@ enum ax_catalog_error {
   AX_CATALOG_MEMORY = -2,
   AX_CATALOG_IO = -3,
   AX_CATALOG_CONFLICT = -4,
-  AX_CATALOG_STATE = -5
+  AX_CATALOG_STATE = -5,
+  AX_CATALOG_NOT_FOUND = -6
 };
 int32_t ax_catalog_upsert(const struct ax_catalog_info*, struct ax_catalog_result*);
+/* Explicit file import never chooses a collision suffix or overwrites an
+ * unrelated original object. The Runtime validates executable bytes first. */
+int ax_catalog_name_valid(const uint16_t*);
+struct ax_stock_app* ax_catalog_find_name(const uint16_t*);
+int32_t ax_catalog_create_distribution(const uint16_t*, const struct ax_catalog_body*,
+                                       const struct ax_stock_app_meta*,
+                                       const struct ax_catalog_info*,
+                                       const struct ax_catalog_parts*);
+/* Borrow an arbitrarily aligned serialized body. Persist and verify it before
+ * registering a lazy original object; no body-sized temporary copy is made. */
+int32_t ax_catalog_create_distribution_bytes(const uint16_t*, const void*, uint32_t,
+                                             const struct ax_stock_app_meta*,
+                                             const struct ax_catalog_info*,
+                                             const struct ax_catalog_parts*);
 int32_t ax_catalog_remove(uint32_t app_id, struct ax_catalog_result*);
 int32_t ax_catalog_remove_copy(struct ax_stock_app*, uint32_t app_id, struct ax_catalog_result*);
 struct ax_stock_app* ax_catalog_find(uint32_t app_id);
@@ -122,6 +145,26 @@ int32_t ax_catalog_workspace_read(struct ax_stock_app*, const char*, const void*
 int32_t ax_catalog_workspace_replace(struct ax_stock_app*, const char*, const void*, uint32_t);
 /* Validate original directory membership before following a borrowed App. */
 uint32_t ax_catalog_workspace_id(struct ax_stock_app*);
+/* A distribution is one unchanged AXF in a Catalog-only TLV. Pending objects
+ * survive reconciliation until the independent package journal is durable.
+ * payload borrows the original object's body; 1 means present, 0 absent. */
+int32_t ax_catalog_distribution(struct ax_stock_app*, const uint8_t**, uint32_t*);
+/* Validate an aligned, explicitly bounded serialized body without directory
+ * membership. Used before the original receiver owns an incoming App. */
+int32_t ax_catalog_body_distribution(const struct ax_catalog_body*, uint32_t, const uint8_t**,
+                                     uint32_t*);
+/* Copy only the fixed header; validate and borrow the bounded byte stream. */
+int32_t ax_catalog_parse_distribution(const void*, uint32_t, struct ax_catalog_body*,
+                                      const uint8_t**, uint32_t*);
+/* After package and alias reconciliation succeeds, publish installed metadata
+ * and remove the target's distribution record in one verified, synced write.
+ * Failure retains the old executable-bearing body for a later retry. */
+int32_t ax_catalog_distribution_resolved(struct ax_stock_app*, const struct ax_catalog_info*);
+/* Remove stale projections while retaining incoming, uninstalled packages. */
+int32_t ax_catalog_remove_resolved(uint32_t app_id, struct ax_catalog_result*);
+/* Borrow current (including unsaved) original Note and Program source. */
+int32_t ax_catalog_transfer_parts(struct ax_stock_app*, const uint8_t** note, uint32_t* note_bytes,
+                                  const uint8_t** program, uint32_t* program_bytes);
 
 #if UINTPTR_MAX == UINT32_MAX
 _Static_assert(sizeof(struct ax_stock_app_class) == 64, "stock class layout");

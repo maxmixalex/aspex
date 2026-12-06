@@ -68,7 +68,11 @@ def check_model(
     require(
         vendor.get("schema") == "aspex.emulator.sources.v1"
         and vendor.get("model_revision")
-        in ("external-physical-inputs-v1", "external-physical-inputs-rtc-v2")
+        in (
+            "external-physical-inputs-v1",
+            "external-physical-inputs-rtc-v2",
+            "external-physical-inputs-usb-setup-v3",
+        )
         and vendor.get("reference_binary_sha256") == USB_QEMU,
         "the source lock is not the supported physical-input model",
     )

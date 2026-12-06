@@ -57,8 +57,8 @@ static void draw(const struct ax_api* api, void* surface, ax_u32 shared, ax_u32 
 }
 int main(void) {
   const struct ax_api* api = aspex_api();
-  if (api->minor < 5 || api->size < sizeof(*api) || !(api->capabilities & AX_CAP_WORKSPACE_FILES) ||
-      !api->file_open_workspace)
+  if (api->minor < 5 || api->size < AX_API_V1_5_BYTES ||
+      !(api->capabilities & AX_CAP_WORKSPACE_FILES) || !api->file_open_workspace)
     return 1;
   void* surface = api->managed_surface(api->context);
   if (!surface)

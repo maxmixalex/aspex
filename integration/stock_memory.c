@@ -2,9 +2,33 @@
 #include "stock19148_profile.h"
 
 void* ax_stock_allocate(ax_mem_u32 bytes) {
-  /* Success returns an owned raw block. Stock failure returns NULL after its
-   * existing cleanup path. Zero size is deliberately not forwarded. */
-  return bytes ? ((void* (*)(ax_mem_u32))AX19148_ALLOCATE)(bytes) : (void*)0;
+  void* owned = (void*)0;
+  if (!bytes || bytes > AX19148_ALLOCATION_MAX_BYTES)
+    return (void*)0;
+
+  /* Unlike 0xEF40F, this original entry returns its allocation status without
+   * posting error 43, releasing the UI reserve or unwinding the interpreter.
+   * A failed allocator may have touched its out parameter during rollback;
+   * only a successful call transfers ownership to us. */
+  if (((int (*)(void**, ax_mem_u32, ax_mem_u32, ax_mem_u32))AX19148_ALLOCATE_STATUS)(&owned, bytes,
+                                                                                     1, 2) != 0 ||
+      !owned)
+    return (void*)0;
+
+  if ((ax_mem_u32)owned > (ax_mem_u32)-1 - bytes ||
+      ((int (*)(void*, ax_mem_u32))AX19148_ALLOCATION_GUARD)(owned, bytes) != 0) {
+    /* The public release wrapper decrements the live-block counter. This
+     * rejected allocation has not entered that accounting yet. */
+    ((int (*)(void*))AX19148_RELEASE_RAW)(owned);
+    return (void*)0;
+  }
+
+  /* Keep the same allocation/release accounting as the original wrapper.
+   * This is the verified Rev19148 RAM global, not an ordinary C allocation.
+   * Calls are restricted to the main interpreter thread by our adapter. */
+  // NOLINTNEXTLINE(clang-analyzer-core.FixedAddressDereference)
+  ++*(volatile ax_mem_u32*)AX19148_ALLOCATION_COUNT;
+  return owned;
 }
 
 void ax_stock_release(void* owned_raw_block) {

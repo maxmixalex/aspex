@@ -21,11 +21,24 @@ from typing import TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from migration.check import compile_command as migration_compile_command
+from storage.check import compile_command as storage_compile_command
 from tests.test_catalog_control import compile_command
+from tests.test_platform import platform_compile_command
 from tools.json_data import list_value, load_object, object_value, str_value
 
 ROOT = Path(__file__).resolve().parents[1]
-COMPONENTS = ("apps", "bootstrap", "catalog", "integration", "runtime", "sdk", "services")
+COMPONENTS = (
+    "apps",
+    "bootstrap",
+    "catalog",
+    "integration",
+    "migration",
+    "runtime",
+    "sdk",
+    "services",
+    "storage",
+)
 RECEIPTS = (
     "bootstrap/build.json",
     "runtime-build/build.json",
@@ -108,6 +121,21 @@ def recorded_commands(output: Path) -> list[list[str]]:
             ),
         ]
     )
+    distribution = compile_command(
+        [
+            "runtime/src/loader.c",
+            "runtime/src/manager.c",
+            "catalog/src/distribution.c",
+            "catalog/tests/distribution.c",
+        ],
+        [],
+        output / "analysis-distribution",
+    )
+    distribution[1:1] = ["-I", str(ROOT / "runtime/src")]
+    result.append(distribution)
+    result.append(storage_compile_command(output / "analysis-exchange"))
+    result.append(migration_compile_command(output / "analysis-migration"))
+    result.append(platform_compile_command(output / "analysis-platform"))
     return result
 
 
@@ -166,6 +194,7 @@ def compile_entries(
             "arguments": ["clang", *flags, "-c", str((ROOT / source).resolve())],
         }
         for source in inputs
+        if not (ROOT / source).resolve().is_relative_to(ROOT / "external")
     ]
 
 
@@ -215,6 +244,7 @@ def main() -> None:
     if args.task in ("cpp-tidy", "cpp-check"):
         tidy(output, env)
     if args.task in ("cpp-test", "cpp-check"):
+        run([sys.executable, "storage/check.py", "--out", str(output / "storage-checks")], env)
         run(["make", "test-catalog", f"PYTHON={sys.executable}"], env)
         run(
             [
@@ -224,6 +254,28 @@ def main() -> None:
                 str(output / "bootstrap"),
                 "--out",
                 str(output / "bootstrap/runtime-gate.json"),
+            ],
+            env,
+        )
+        run(
+            [
+                sys.executable,
+                "catalog/tests/check_transfer_hooks.py",
+                "--build-dir",
+                str(output / "bootstrap"),
+                "--out",
+                str(output / "bootstrap/transfer-hooks.json"),
+            ],
+            env,
+        )
+        run(
+            [
+                sys.executable,
+                "integration/tests/check_memory.py",
+                "--build-dir",
+                str(output / "bootstrap"),
+                "--out",
+                str(output / "bootstrap/memory-contract.json"),
             ],
             env,
         )

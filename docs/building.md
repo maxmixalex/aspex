@@ -52,7 +52,7 @@ The exact package hashes are checked before extraction. A different compatible c
 |---|---|
 | `bootstrap/` | Bootstrap ELF, binary, symbols and hook receipt |
 | `runtime-build/`, `runtime/` | Runtime ELF and independently packaged AXRT |
-| `app-build/`, `apps/` | Application ELFs, AXF files and package metadata |
+| `app-build/`, `apps/` | Application ELFs, AXF files, complete GUI `.axapp` distributions and package metadata |
 | `installers/` | Ordinary HP PPL installer sources and byte-round-trip receipts |
 | `loader-checks/` | Loader transaction checks; these do not execute ARM applications |
 | `logs/` | Build and host-test output |

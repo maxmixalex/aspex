@@ -2,7 +2,7 @@
 static __attribute__((noinline)) ax_status require_api(const struct ax_api* api) {
   const ax_u32 caps = AX_CAP_INTEGER | AX_CAP_MEMORY | AX_CAP_APP_FILES;
   if (!api || api->magic != AX_API_MAGIC || api->major != 1 || api->minor < 3 ||
-      api->size < sizeof(*api) || !api->context || (api->capabilities & caps) != caps)
+      api->size < AX_API_V1_3_BYTES || !api->context || (api->capabilities & caps) != caps)
     return AX_E_ABI;
   return AX_OK;
 }

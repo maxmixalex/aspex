@@ -1,0 +1,655 @@
+#!/usr/bin/env python3
+"""Production ARM USB adapter boundary checks; not original-OS or device proof."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import shutil
+import struct
+import subprocess
+import sys
+import unittest
+from collections.abc import Callable
+from pathlib import Path
+from typing import ClassVar, cast
+
+from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_MEM_WRITE, UC_MODE_ARM
+from unicorn.arm_const import (
+    UC_ARM_REG_CPSR,
+    UC_ARM_REG_LR,
+    UC_ARM_REG_PC,
+    UC_ARM_REG_R0,
+    UC_ARM_REG_SP,
+)
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from catalog.tests.check_alias_sync import REGS, SAVED, ArmMachine, create_arm_machine
+
+CODE, HEAP, STACK, RETURN = 0x1000000, 0x2000000, 0x300FFF0, 0x4000000
+STATE, COMMAND, CDB, VOLUME = 0x34250, 0x34500, 0x35000, 0x36000
+PA = 0x500000
+COUNT = 0x1939C
+BOUNDARIES = {
+    "ax_exchange_get_status": 0x400100,
+    "ax_exchange_host_begin": 0x400104,
+    "ax_exchange_host_end": 0x400108,
+    "ax_exchange_host_eject": 0x40010C,
+    "ax_exchange_sync": 0x400110,
+    "ax_exchange_host_read": 0x400114,
+    "ax_exchange_host_write": 0x400118,
+}
+
+
+def words(*values: int) -> bytes:
+    return struct.pack("<" + "I" * len(values), *[v & 0xFFFFFFFF for v in values])
+
+
+class Stock:
+    def __init__(self, image: bytes, symbols: dict[str, int]) -> None:
+        self.image, self.symbols = image, symbols
+        self.uc = create_arm_machine(UC_ARCH_ARM, UC_MODE_ARM)
+        for base, size in (
+            (0, 0x401000),
+            (CODE, 0x100000),
+            (HEAP, 0x10000),
+            (0x3000000, 0x10000),
+            (RETURN, 0x1000),
+            (0x80080000, 0x1000),
+            (0x80044000, 0x1000),
+        ):
+            self.uc.mem_map(base, size)
+        self.uc.mem_write(CODE, image)
+        self.uc.mem_write(0x1ABCC, words(0x44AC))
+        self.uc.mem_write(0x1ABD0, b"\x01")
+        self.uc.mem_write(0x11488, words(2))
+        self.uc.mem_write(0x800440B0, words(2))
+        self.uc.mem_write(0x44AC + 28, words(0x4500))
+        self.uc.mem_write(0x5CF8, bytes(self.uc.mem_read(symbols["expected_table"], 152)))
+        self.uc.mem_write(COUNT, words(17))
+        self.uc.mem_write(0x1150C, words(0x4154494D, 0, 13, 100, 0x13AD49, 0, 0, 0, 0x1C000))
+        self.uc.mem_write(STATE + 8, words(3, 4))
+        self.uc.mem_write(STATE + 20, words(COMMAND))
+        self.owner = HEAP + 0x123
+        self.cpu = HEAP + 0x1000
+        self.allocate_status = 0
+        self.translate_failure: int | None = None
+        self.translation_skew: int | None = None
+        self.physical = PA
+        self.begin_status = 0
+        self.late_pending = False
+        self.late_platform = False
+        self.shutdown_pending = False
+        self.check_shutdown_dispatch = False
+        self.shutdown_dispatch_checked = False
+        self.critical: list[int] = []
+        self.timer_events: list[str] = []
+        self.queue_status = 0
+        self.wait_status = 0
+        self.end_status = 0
+        self.events: list[str] = []
+        self.translations: list[int] = []
+        self.sent: list[bytes] = []
+        self.received = bytes((i * 29 + 7) & 255 for i in range(4096))
+        self.pending_length = 0
+        self.pending_in = False
+        self.sleep_status = 0
+        self.queue_failure = False
+        self.queue_deferred = False
+        self.worker_return = 0
+        self.worker_callback = 0
+        self.stopped = False
+        self.check_busy_stop = False
+        self.busy_stop_checked = False
+        self.uc.hook_add(UC_HOOK_CODE, self.hook)
+        cast(Callable[..., int], self.uc.hook_add)(UC_HOOK_MEM_WRITE, self.write_hook)
+
+    def word(self, address: int) -> int:
+        return int.from_bytes(self.uc.mem_read(address, 4), "little")
+
+    def write_hook(
+        self, uc: ArmMachine, access: int, address: int, size: int, value: int, user: object
+    ) -> None:
+        del access, size, value, user
+        if 0x5CF8 <= address < 0x5CF8 + 152 or address in (0x1ABCC, 0x1ABD0, 0x1ABC0, 0x1ABC1):
+            assert self.critical and uc.reg_read(UC_ARM_REG_CPSR) & 0xC0 == 0xC0
+
+    def hook(self, uc: ArmMachine, address: int, size: int, user: object) -> None:
+        del size, user
+        if address == RETURN:
+            self.stopped = True
+            uc.emu_stop()
+            return
+        if CODE <= address < CODE + 0x100000:
+            return
+        a, b, c, d = [uc.reg_read(register) for register in REGS]
+        result = 0
+        if address not in (0x27DB0, 0x27DC0, 0x276E8, 0x2776C):
+            assert not self.critical, (
+                f"blocking/service boundary inside critical section: {address:x}"
+            )
+        if address == 0x26EEE:
+            assert (a, c, d) == (0, 0, 0)
+            if self.queue_failure:
+                result = 13
+            elif self.queue_deferred:
+                self.worker_callback = b
+            else:
+                self.worker_return = uc.reg_read(UC_ARM_REG_LR)
+                uc.reg_write(UC_ARM_REG_LR, 0x400120)
+                uc.reg_write(UC_ARM_REG_R0, 0)
+                uc.reg_write(UC_ARM_REG_PC, b)
+                return
+        elif address == 0x28974:
+            assert self.worker_callback
+            self.worker_return = uc.reg_read(UC_ARM_REG_LR)
+            uc.reg_write(UC_ARM_REG_LR, 0x400120)
+            uc.reg_write(UC_ARM_REG_R0, 0)
+            uc.reg_write(UC_ARM_REG_PC, self.worker_callback)
+            self.worker_callback = 0
+            return
+        elif address == 0x400120:
+            uc.reg_write(UC_ARM_REG_R0, 0)
+            uc.reg_write(UC_ARM_REG_PC, self.worker_return)
+            return
+        elif address == 0x27DB0:
+            result = uc.reg_read(UC_ARM_REG_CPSR)
+            self.critical.append(result)
+            uc.reg_write(UC_ARM_REG_CPSR, result | 0xC0)
+        elif address == 0x27DC0:
+            assert self.critical.pop() == a
+            uc.reg_write(UC_ARM_REG_CPSR, a)
+        elif address == 0x276E8:
+            assert a == 0x1150C and self.critical
+            self.timer_events.append("pause")
+            uc.mem_write(a + 32, words(0))
+        elif address == 0x2776C:
+            assert a == 0x1150C and self.critical
+            assert self.word(a + 32) == 0 and self.word(a + 8) > 0
+            self.timer_events.append("resume")
+            uc.mem_write(a + 32, words(0x1C000))
+        elif address == 0xEF4C0:
+            assert (b, c, d) == (8192, 1, 2)
+            self.events.append("allocate")
+            uc.mem_write(a, words(self.owner))
+            result = self.allocate_status
+        elif address == 0xEF3D0:
+            assert (a, b) == (self.owner, 8192)
+            self.events.append("guard")
+        elif address == 0xEF3FA:
+            assert a == self.owner and self.word(COUNT) == 18
+            self.events.append("release")
+            uc.mem_write(COUNT, words(17))
+        elif address == 0x29F9A:
+            offset = a - self.cpu
+            self.translations.append(offset)
+            result = 1 if offset == self.translate_failure else 0
+            physical = self.physical + offset + (1024 if offset == self.translation_skew else 0)
+            uc.mem_write(b, words(physical))
+        elif address == BOUNDARIES["ax_exchange_get_status"]:
+            assert a == VOLUME
+            uc.mem_write(b, words(8192, 8000, 0, 0, 2, 0, 0))
+        elif address == BOUNDARIES["ax_exchange_host_begin"]:
+            self.events.append("host-begin")
+            result = self.begin_status
+            if self.late_pending:
+                uc.mem_write(0x1ABC1, b"\x01")
+            if self.late_platform:
+                uc.mem_write(0x1ABCC, words(0x4400))
+        elif address == BOUNDARIES["ax_exchange_host_end"]:
+            self.events.append("host-end")
+            result = self.end_status
+        elif address == BOUNDARIES["ax_exchange_host_eject"]:
+            self.events.append("host-eject")
+        elif address == BOUNDARIES["ax_exchange_sync"]:
+            self.events.append("sync")
+        elif address == 0x3AB8DC:
+            self.events.append("initialize")
+            uc.mem_write(0x1ABD0, b"\x01")
+        elif address == 0x100386:
+            self.events.append("shutdown")
+            uc.mem_write(0x1ABD0, b"\x00")
+            if self.shutdown_pending:
+                uc.mem_write(0x1ABC1, b"\x01")
+            if self.check_shutdown_dispatch:
+                other = Stock(self.image, self.symbols)
+                for base, count in ((0, 0x401000), (CODE, 0x100000)):
+                    other.uc.mem_write(base, bytes(uc.mem_read(base, count)))
+                assert other.command(0x2A) == -1
+                assert not other.events
+                self.shutdown_dispatch_checked = True
+        elif address == 0x243EC:
+            assert a == self.cpu and b <= 4096
+            self.events.append("clean")
+        elif address == 0x24348:
+            assert a == self.cpu and b <= 4096
+            self.events.append("clean-invalidate")
+        elif address == 0x2C6A8:
+            assert (a, b, d) == (3, self.physical, 0x37000)
+            assert c <= 4096 and self.events[-1] == "clean"
+            self.events.append("send")
+            self.sent.append(bytes(uc.mem_read(self.cpu, c)))
+            self.pending_length = c
+            self.pending_in = True
+            result = self.queue_status
+            if self.check_busy_stop:
+                other = Stock(self.image, self.symbols)
+                for base, size in ((0, 0x401000), (CODE, 0x100000)):
+                    other.uc.mem_write(base, bytes(uc.mem_read(base, size)))
+                assert other.invoke("ax_usb_msc_stop", 1) == -11
+                assert not other.events and other.word(COUNT) == 18
+                assert bytes(other.uc.mem_read(STATE + 28, 1)) == b"\x01"
+                self.busy_stop_checked = True
+        elif address == 0x1007F8:
+            assert (a, b, c) == (0, 1 << 23, STATE)
+            self.events.append("completion")
+            result = 0x37000
+        elif address == 0x2C6B0:
+            assert (a, b, d) == (4, self.physical, 0x37000)
+            assert c <= 4096 and self.events[-1] == "clean-invalidate"
+            self.events.append("receive")
+            self.pending_length = c
+            self.pending_in = False
+            result = self.queue_status
+        elif address == 0x3B6A00:
+            assert a == STATE
+            self.events.append("wait")
+            result = self.wait_status
+        elif address == 0x27890:
+            assert a == 1
+            if not self.pending_in:
+                uc.mem_write(self.cpu, self.received[: self.pending_length])
+            uc.mem_write(STATE + 0x230, words(1))
+            result = self.sleep_status
+        elif address == 0x2E0FC:
+            assert a == STATE + 80
+            uc.mem_write(a, bytes(40))
+            uc.mem_write(a + 12, words(0x80))
+        elif address == BOUNDARIES["ax_exchange_host_read"]:
+            assert a == VOLUME and d <= 8 and c == self.cpu
+            self.events.append("read")
+            uc.mem_write(c, self.received[: d * 512])
+        elif address == BOUNDARIES["ax_exchange_host_write"]:
+            assert a == VOLUME and d <= 8 and c == self.cpu
+            assert self.events[-1] == "clean-invalidate"
+            assert bytes(uc.mem_read(c, d * 512)) == self.received[: d * 512]
+            self.events.append("write")
+        else:
+            raise AssertionError(f"unexpected original-service boundary 0x{address:x}")
+        uc.reg_write(UC_ARM_REG_R0, result & 0xFFFFFFFF)
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    def invoke(self, name: str, *arguments: int) -> int:
+        self.uc.reg_write(UC_ARM_REG_CPSR, 0x13)
+        saved = [0x12340000 + i for i in range(len(SAVED))]
+        for register, value in zip(SAVED, saved, strict=True):
+            self.uc.reg_write(register, value)
+        for register, value in zip(REGS, (*arguments, 0, 0, 0, 0), strict=False):
+            self.uc.reg_write(register, value)
+        self.uc.reg_write(UC_ARM_REG_SP, STACK)
+        self.uc.reg_write(UC_ARM_REG_LR, RETURN)
+        self.stopped = False
+        self.uc.emu_start(self.symbols[name], 0, count=200000)
+        assert self.stopped, "bounded adapter invocation did not return"
+        assert not self.critical and not self.uc.reg_read(UC_ARM_REG_CPSR) & 0xC0
+        assert self.uc.reg_read(UC_ARM_REG_SP) == STACK
+        assert [self.uc.reg_read(reg) for reg in SAVED] == saved
+        value = self.uc.reg_read(UC_ARM_REG_R0)
+        return value - 0x100000000 if value & 0x80000000 else value
+
+    def start(self) -> int:
+        return self.invoke("ax_usb_msc_start", VOLUME)
+
+    def command(self, opcode: int, count: int = 1) -> int:
+        cdb = bytearray(16)
+        cdb[0] = opcode
+        if opcode == 0x12:
+            cdb[4] = 36
+            length, incoming = 36, True
+        elif opcode == 0x1B:
+            cdb[4] = 2
+            length, incoming = 0, False
+        else:
+            cdb[7:9] = count.to_bytes(2, "big")
+            length, incoming = count * 512, opcode == 0x28
+        self.uc.mem_write(CDB, bytes(cdb))
+        self.uc.mem_write(COMMAND + 14, b"\x10")
+        self.uc.mem_write(STATE + 40, words(length, 0x80 if incoming else 0, 0))
+        return self.invoke("ax_usb_scsi_dispatch", 0, CDB)
+
+
+class DmaContract(unittest.TestCase):
+    image: ClassVar[bytes]
+    symbols: ClassVar[dict[str, int]]
+
+    def fixture(self) -> Stock:
+        return Stock(self.image, self.symbols)
+
+    def test_failed_allocation_does_not_unwind_or_start_host(self) -> None:
+        for status in (7, 0xF0303001, 0xFFFFFFFF):
+            stock = self.fixture()
+            stock.allocate_status = status
+            self.assertEqual(stock.start(), -9)
+            self.assertEqual(stock.events, ["allocate"])
+            self.assertEqual(stock.word(COUNT), 17)
+
+    def test_translation_failure_and_noncontiguous_tiny_page_release_owner_once(self) -> None:
+        for offset in (0, 1024, 2048, 3072, 4095):
+            for kind in ("translate_failure", "translation_skew"):
+                stock = self.fixture()
+                setattr(stock, kind, offset)
+                self.assertEqual(stock.start(), -3)
+                self.assertEqual(stock.events, ["allocate", "guard", "release"])
+                self.assertEqual(stock.word(COUNT), 17)
+                self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), -10)
+                self.assertEqual(stock.events.count("release"), 1)
+
+    def test_misaligned_physical_page_fails_before_host_ownership(self) -> None:
+        stock = self.fixture()
+        stock.physical += 32
+        self.assertEqual(stock.start(), -3)
+        self.assertEqual(stock.events, ["allocate", "guard", "release"])
+
+    def test_host_begin_failure_releases_original_owner_once(self) -> None:
+        stock = self.fixture()
+        stock.begin_status = -11
+        self.assertEqual(stock.start(), -11)
+        self.assertEqual(stock.translations, [0, 1024, 2048, 3072, 4095])
+        self.assertEqual(stock.events, ["allocate", "guard", "host-begin", "release"])
+        self.assertEqual(stock.word(COUNT), 17)
+
+    def test_inquiry_uses_physical_queue_and_cleans_cpu_address(self) -> None:
+        stock = self.fixture()
+        self.assertEqual(stock.start(), 0)
+        stock.events.clear()
+        stock.check_busy_stop = True
+        self.assertEqual(stock.command(0x12), 0)
+        self.assertEqual(stock.events, ["completion", "clean", "send", "wait"])
+        self.assertTrue(stock.busy_stop_checked)
+        self.assertEqual(stock.sent[0][:8], bytes.fromhex("008004021f000000"))
+        self.assertEqual(stock.sent[0][8:16], b"Aspex   ")
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+        self.assertEqual(stock.events[-4:], ["shutdown", "initialize", "host-end", "release"])
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), -10)
+        self.assertEqual(stock.events.count("release"), 1)
+
+    def test_read_and_write_are_bounded_to_one_validated_dma_page(self) -> None:
+        stock = self.fixture()
+        self.assertEqual(stock.start(), 0)
+        stock.events.clear()
+        self.assertEqual(stock.command(0x28, 9), 0)
+        self.assertEqual(stock.events, ["read", "completion", "clean", "send", "wait"] * 2)
+        self.assertEqual([len(value) for value in stock.sent], [4096, 512])
+        stock.events.clear()
+        self.assertEqual(stock.command(0x2A, 9), 0)
+        self.assertEqual(
+            stock.events,
+            ["completion", "clean-invalidate", "receive", "wait", "clean-invalidate", "write"] * 2
+            + ["sync"],
+        )
+
+    def test_failed_out_queue_or_wait_never_publishes_unreceived_bytes(self) -> None:
+        for kind in ("queue_status", "wait_status"):
+            stock = self.fixture()
+            self.assertEqual(stock.start(), 0)
+            stock.events.clear()
+            setattr(stock, kind, 7)
+            self.assertEqual(stock.command(0x2A), 0)
+            self.assertNotIn("write", stock.events)
+            self.assertNotIn("release", stock.events)
+            self.assertEqual(stock.word(STATE + 88), 1)
+            self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+            self.assertEqual(stock.events[-4:], ["shutdown", "initialize", "host-end", "release"])
+
+    def test_cold_and_inflight_connections_defer_to_original_vbus_owner(self) -> None:
+        for mode, vbus in ((0, 0), (0, 2), (2, 2)):
+            stock = self.fixture()
+            stock.uc.mem_write(0x1ABD0, b"\x00")
+            stock.uc.mem_write(0x11488, words(mode))
+            stock.uc.mem_write(0x800440B0, words(vbus))
+            self.assertEqual(stock.start(), 0)
+            self.assertNotIn("initialize", stock.events)
+            self.assertNotIn("shutdown", stock.events)
+            self.assertNotEqual(stock.word(0x1ABCC), 0x44AC)
+            self.assertEqual(stock.word(0x5CFC), stock.symbols["ax_usb_scsi_entry"])
+            stock.events.clear()
+            stock.uc.mem_write(0x800440B0, words(0))
+            self.assertEqual(stock.invoke("ax_usb_msc_stop", 0), 0)
+            self.assertEqual(stock.events, ["host-eject", "host-end", "release"])
+            self.assertEqual(stock.word(0x1ABCC), 0x44AC)
+
+    def test_unplugged_initialized_stop_rebuilds_hid_before_monitor_resumes(self) -> None:
+        stock = self.fixture()
+        self.assertEqual(stock.start(), 0)
+        stock.events.clear()
+        stock.uc.mem_write(0x800440B0, words(0))
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+        self.assertEqual(stock.events, ["shutdown", "initialize", "host-end", "release"])
+
+    def test_normal_stop_waits_for_original_bot_csw_after_callback_return(self) -> None:
+        stock = self.fixture()
+        self.assertEqual(stock.start(), 0)
+        self.assertEqual(stock.command(0x1B), 0)
+        stock.events.clear()
+        # The original worker owns this phase byte from before dispatch until
+        # its CSW wait returns. Neither endpoint-idle nor callback-idle suffices.
+        stock.uc.mem_write(STATE + 30, b"\x01")
+        stock.uc.mem_write(0x800801B8, words(1 << 4))
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 0), -11)
+        self.assertEqual(stock.events, [])
+        self.assertEqual(stock.word(COUNT), 18)
+        stock.uc.mem_write(STATE + 30, b"\x00")
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 0), 0)
+        self.assertEqual(stock.events, ["shutdown", "initialize", "host-end", "release"])
+
+    def test_cable_status_uses_original_vbus_input_not_attachment_state(self) -> None:
+        stock = self.fixture()
+        self.assertEqual(stock.start(), 0)
+        output = HEAP + 0x8000
+        for vbus in (0, 2):
+            for attached in (0, 1):
+                stock.uc.mem_write(0x800440B0, words(vbus))
+                stock.uc.mem_write(0x80080184, words(attached))
+                stock.invoke("ax_usb_msc_status", output)
+                self.assertEqual(stock.word(output), 1)
+                self.assertEqual(stock.word(output + 4), int(bool(vbus)))
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+
+    def test_connected_unused_stop_requires_confirmation_until_vbus_falls(self) -> None:
+        stock = self.fixture()
+        self.assertEqual(stock.start(), 0)
+        stock.events.clear()
+        # A powered cable still exists before CCS reports an attachment.
+        stock.uc.mem_write(0x80080184, words(0))
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 0), -11)
+        self.assertEqual(stock.events, [])
+        # Device-mode CCS may remain set after physical disconnection.
+        stock.uc.mem_write(0x80080184, words(1))
+        stock.uc.mem_write(0x800440B0, words(0))
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 0), 0)
+        self.assertEqual(
+            stock.events, ["shutdown", "initialize", "host-eject", "host-end", "release"]
+        )
+
+    def test_yielding_host_begin_cannot_erase_a_new_original_stop_or_binding(self) -> None:
+        for field, expected in (("late_pending", -11), ("late_platform", -3)):
+            stock = self.fixture()
+            setattr(stock, field, True)
+            self.assertEqual(stock.start(), expected)
+            self.assertNotIn("shutdown", stock.events)
+            self.assertNotIn("initialize", stock.events)
+            self.assertEqual(stock.events[-3:], ["host-eject", "host-end", "release"])
+            self.assertEqual(stock.timer_events, [])
+            if field == "late_pending":
+                self.assertEqual(bytes(stock.uc.mem_read(0x1ABC1, 1)), b"\x01")
+            else:
+                self.assertEqual(stock.word(0x1ABCC), 0x4400)
+
+    def test_cold_configuration_pauses_original_monitor_before_commands(self) -> None:
+        stock = self.fixture()
+        stock.uc.mem_write(0x1ABD0, b"\x00")
+        stock.uc.mem_write(0x11488, words(0))
+        stock.uc.mem_write(0x800440B0, words(0))
+        self.assertEqual(stock.start(), 0)
+        self.assertEqual(stock.timer_events, ["pause", "resume"])
+        self.assertEqual(stock.invoke("task_init", 0), 0)
+        self.assertEqual(stock.timer_events, ["pause", "resume", "pause"])
+        self.assertEqual(stock.word(0x1150C + 32), 0)
+        stock.uc.mem_write(0x1ABD0, b"\x01")
+        stock.check_shutdown_dispatch = True
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+        self.assertTrue(stock.shutdown_dispatch_checked)
+        self.assertEqual(stock.timer_events, ["pause", "resume", "pause", "resume"])
+        self.assertEqual(stock.word(0x1ABCC), 0x44AC)
+
+    def test_pending_stop_after_shutdown_retains_owner_until_callback_finishes(self) -> None:
+        stock = self.fixture()
+        self.assertEqual(stock.start(), 0)
+        stock.events.clear()
+        stock.shutdown_pending = True
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), -11)
+        self.assertNotIn("release", stock.events)
+        self.assertEqual(stock.word(COUNT), 18)
+        stock.uc.mem_write(0x1ABC1, b"\x00")
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+        self.assertEqual(stock.events.count("release"), 1)
+        self.assertEqual(stock.word(0x1150C + 32), 0x1C000)
+
+    def test_queue_full_before_start_rolls_back_but_stop_retains_dma_for_retry(self) -> None:
+        stock = self.fixture()
+        stock.queue_failure = True
+        self.assertEqual(stock.start(), -11)
+        self.assertNotIn("shutdown", stock.events)
+        self.assertEqual(stock.events[-3:], ["host-eject", "host-end", "release"])
+        self.assertEqual(stock.timer_events, ["pause", "resume"])
+        stock = self.fixture()
+        stock.queue_deferred = True
+        self.assertEqual(stock.start(), 0)
+        stock.events.clear()
+        stock.queue_failure = True
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), -11)
+        self.assertNotIn("release", stock.events)
+        self.assertEqual(stock.word(COUNT), 18)
+        stock.queue_failure = False
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+        self.assertEqual(stock.events.count("release"), 1)
+
+    def test_in_wait_failure_returns_and_zero_length_skips_dma(self) -> None:
+        stock = self.fixture()
+        self.assertEqual(stock.start(), 0)
+        stock.events.clear()
+        stock.wait_status = 11
+        self.assertEqual(stock.command(0x12), 11)
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+        self.assertEqual(stock.events.count("release"), 1)
+        stock = self.fixture()
+        self.assertEqual(stock.start(), 0)
+        stock.events.clear()
+        self.assertEqual(stock.invoke("send_bytes", 0, 0), 0)
+        self.assertEqual(stock.events, [])
+        self.assertEqual(stock.word(STATE + 80), 0)
+        self.assertEqual(stock.word(STATE + 92), 0x80)
+
+    def test_dma_sleep_context_error_and_physical_disconnect_return_without_write(self) -> None:
+        for kind in ("sleep-error", "unplug"):
+            stock = self.fixture()
+            self.assertEqual(stock.start(), 0)
+            stock.events.clear()
+            if kind == "sleep-error":
+                stock.sleep_status = 19
+            else:
+                stock.uc.mem_write(0x800440B0, words(0))
+            self.assertEqual(stock.command(0x2A), 0)
+            self.assertNotIn("write", stock.events)
+            self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+            self.assertEqual(stock.events.count("release"), 1)
+
+    def test_host_end_error_still_releases_after_shutdown_exactly_once(self) -> None:
+        stock = self.fixture()
+        self.assertEqual(stock.start(), 0)
+        stock.events.clear()
+        stock.end_status = -8
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), -8)
+        self.assertEqual(stock.events, ["shutdown", "initialize", "host-end", "release"])
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), -10)
+        self.assertEqual(stock.events.count("release"), 1)
+
+
+def check(output: Path, compiler: str) -> None:
+    output.mkdir(parents=True, exist_ok=True)
+    sources = [
+        ROOT / name
+        for name in (
+            "storage/src/usb_msc19148.c",
+            "storage/src/msc_entry.S",
+            "integration/stock_memory.c",
+            "integration/support.c",
+        )
+    ]
+    elf, binary = output / "usb-dma.elf", output / "usb-dma.bin"
+    command = [
+        compiler,
+        "-std=c11",
+        "-Os",
+        "-marm",
+        "-mcpu=arm926ej-s",
+        "-ffreestanding",
+        "-fno-builtin",
+        "-fno-unwind-tables",
+        "-fno-asynchronous-unwind-tables",
+        "-nostdlib",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ]
+    for directory in ("storage/include", "services/include", "integration"):
+        command.extend(["-I", str(ROOT / directory)])
+    command.extend(map(str, sources))
+    command.append("-Wl,-Ttext=0x1000000,-e,ax_usb_msc_start,-z,noexecstack")
+    command.extend(f"-Wl,--defsym,{name}={address:#x}" for name, address in BOUNDARIES.items())
+    command.extend(["-o", str(elf)])
+    subprocess.run(command, check=True)
+    prefix = compiler.removesuffix("gcc")
+    subprocess.run([prefix + "objcopy", "-O", "binary", str(elf), str(binary)], check=True)
+    listing = subprocess.check_output([prefix + "nm", "-n", str(elf)], text=True)
+    DmaContract.symbols = {
+        fields[2]: int(fields[0], 16)
+        for line in listing.splitlines()
+        if len(fields := line.split()) == 3
+    }
+    DmaContract.image = binary.read_bytes()
+    result = unittest.TextTestRunner(verbosity=2).run(
+        unittest.defaultTestLoader.loadTestsFromTestCase(DmaContract)
+    )
+    report = {
+        "schema": "aspex.usb-dma.contract.v1",
+        "scope": __doc__,
+        "original_os_acceptance": False,
+        "device_acceptance": False,
+        "binary_sha256": hashlib.sha256(DmaContract.image).hexdigest(),
+        "source_sha256": {
+            str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sources
+        },
+        "tests": result.testsRun,
+        "errors": len(result.errors),
+        "failures": len(result.failures),
+        "success": result.wasSuccessful(),
+    }
+    (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+    if not result.wasSuccessful():
+        raise SystemExit(1)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, default=ROOT / "build/storage-usb-checks")
+    parser.add_argument("--cc", default=shutil.which("arm-none-eabi-gcc"))
+    args = parser.parse_args()
+    compiler = args.cc or str(ROOT / "toolchain/sysroot/usr/bin/arm-none-eabi-gcc")
+    check(args.out.resolve(), compiler)
+
+
+if __name__ == "__main__":
+    main()

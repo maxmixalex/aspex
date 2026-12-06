@@ -70,7 +70,7 @@ def parser() -> argparse.ArgumentParser:
     )
     commands = argument_parser.add_subparsers(dest="command")
     inspect_parser = commands.add_parser(
-        "inspect", help="validate an independent AXF or AXRT package"
+        "inspect", help="validate an AXF, AXRT or complete AXAPP distribution"
     )
     inspect_parser.add_argument("package", type=Path)
     prepare_parser = commands.add_parser(
@@ -98,6 +98,12 @@ def parser() -> argparse.ArgumentParser:
     install_parser.add_argument(
         "--out", type=Path, required=True, help="save transferred sources and receipt"
     )
+    send_parser = commands.add_parser(
+        "send-app", help="receive a complete .axapp as a new original App workspace in the model"
+    )
+    send_parser.add_argument("package", type=Path)
+    send_parser.add_argument("--out", type=Path, required=True)
+    send_parser.add_argument("--name", help="new original App name; existing names are refused")
     manage_parser = commands.add_parser(
         "manage", help="manage a model installation or prepare a physical management Program"
     )
@@ -115,13 +121,21 @@ def main(argv: list[str] | None = None) -> int:
             from aspex_manager.web import serve
 
             return serve(args.model, open_browser=not args.no_browser)
-        if args.model and args.command in ("install", "manage"):
+        if args.command == "send-app" and not args.model:
+            raise ValueError(
+                "send-app currently requires --model; Files imports complete Apps on the calculator"
+            )
+        if args.model and args.command in ("install", "send-app", "manage"):
             from aspex_manager.model import Model, ModelConfig
 
             model = Model(ModelConfig.load(args.model))
             try:
                 if args.command == "install":
                     result = model.install(args.package.read_bytes(), print, output=args.out)
+                elif args.command == "send-app":
+                    result = model.send_app(
+                        args.package.read_bytes(), print, output=args.out, name=args.name
+                    )
                 else:
                     result = model.manage(
                         args.action, args.app_id, print, output=args.out, name=args.name

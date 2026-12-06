@@ -7,9 +7,11 @@
 #define AXRT_FORMAT 1u
 #define AXRT_HEADER_BYTES 64u
 #define AX_BOOT_MAGIC 0x31544241u
-#define AX_BOOT_ABI 0x00010001u
+#define AX_BOOT_ABI 0x00010002u
 #define AX_BOOT_CAP_WORKSPACE 1u
-#define AX_BOOT_MIN_RUNTIME 0x00020100u
+#define AX_BOOT_CAP_DISTRIBUTION 2u
+#define AX_BOOT_CAP_RUNTIME_UPDATE 4u
+#define AX_BOOT_MIN_RUNTIME 0x00020200u
 #define AX_BOOT_REVISION 19148u
 #define AX_BOOT_CHUNK_BYTES 256u
 
@@ -24,7 +26,13 @@ struct axrt_header {
   uint32_t reserved[4];
 };
 
-enum ax_boot_request_op { AX_BOOT_COMMAND = 1, AX_BOOT_APP_ACTIVATE = 2, AX_BOOT_APP_MANAGE = 3 };
+enum ax_boot_request_op {
+  AX_BOOT_COMMAND = 1,
+  AX_BOOT_APP_ACTIVATE = 2,
+  AX_BOOT_APP_MANAGE = 3,
+  AX_BOOT_APP_EXPORT = 4,
+  AX_BOOT_APP_RECEIVE = 5
+};
 enum ax_boot_command_kind { AX_BOOT_RUN = 1, AX_BOOT_CONTROL = 2, AX_BOOT_PUT = 3 };
 enum ax_boot_manage_kind {
   /* APP_MANAGE with appid=0, argc=0: remove every registered GUI package.
@@ -41,7 +49,16 @@ struct ax_boot_request {
 struct ax_boot_api {
   uint32_t magic, abi_version, bytes, firmware_revision;
   const void* catalog_class;
-  uint32_t capabilities, reserved[2];
+  uint32_t capabilities;
+  /* After the caller finishes and closes AXRTSTG.bin, validate and publish it
+   * through the permanent journal. The current invocation retains its code;
+   * the replacement is loaded on the next invocation. Validation/copy use
+   * bounded buffers, not a replacement execution image. This synchronous
+   * callback protects the journal actually selected for the caller; repeated
+   * updates in one invocation retain that same recovery bank. The caller may
+   * write staging, but must not modify banks/journals or retain the callback. */
+  int32_t (*runtime_seal)(uint32_t* version);
+  uint32_t reserved;
 };
 typedef uintptr_t (*ax_runtime_dispatch_fn)(const struct ax_boot_api*,
                                             const struct ax_boot_request*);
@@ -93,6 +110,13 @@ enum ax_boot_status {
  * proxies present failures through original-OS message widgets. */
 uintptr_t ax_boot_catalog_activate(void* app, uint32_t app_id);
 uintptr_t ax_boot_catalog_manage(void* app, uint32_t app_id, uint32_t op);
+/* Export returns an owned stock-heap message and its positive byte count.
+ * The permanent caller releases the message after the synchronous SEND. */
+uintptr_t ax_boot_catalog_export(void* app, uint32_t app_id, void** output);
+/* RECEIVE borrows one bounded original typed App body. Existing workspaces
+ * are updated in place without replacing their private data or attachments. */
+uintptr_t ax_boot_catalog_receive(void* existing, uint32_t app_id, const void* typed_body,
+                                  uint32_t bytes);
 uint32_t ax_boot_catalog_state(void);
 
 #if UINTPTR_MAX == UINT32_MAX

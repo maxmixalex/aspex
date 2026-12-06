@@ -3,11 +3,11 @@
 #include <stdint.h>
 #include "aspex.h"
 
-#define AXL_ABI 0x00010005u
+#define AXL_ABI 0x00010006u
 #define AXL_PLATFORM 0x36435841u /* AXC6; actual Rev19148 Core adapter */
-#define AXL_CORE_VERSION 0x00010005u
+#define AXL_CORE_VERSION 0x00010006u
 #define AXL_HEADER_BYTES 128u
-#define AXL_CAPS 16383u
+#define AXL_CAPS 131071u
 #define AXL_STAGE_FILE 1u /* Legacy staging bank, retained for existing installs. */
 #define AXL_STAGE_BANK1 0xFFFFFFF1u
 #define AXL_STAGE_JOURNAL0 0xFFFFFFF2u
@@ -23,6 +23,7 @@
 #define AXL_METADATA_DESCRIPTION 2u
 #define AXL_METADATA_ICON 3u
 #define AXL_METADATA_CATALOG_PRIVATE 0xA501u
+#define AXL_METADATA_CATALOG_PACKAGE 0xA502u
 #define AXL_ICON_MONO1 1u
 #define AXL_RECORD_ACTIVE 1u
 #define AXL_RECORD_REMOVED 2u
@@ -142,6 +143,19 @@ int32_t axl_unload(const struct axl_io*, struct axl_image*);
  * A nonmatching offset is STATE. A failed bank write leaves the committed
  * stage unchanged; query STAGE_SIZE after an uncertain journal close. */
 int32_t axl_put_bytes(const struct axl_io*, uint32_t offset, const void*, uint32_t count);
+/* Replace a staging bank from a durable seekable source in one transaction.
+ * The reader returns exactly the requested bytes, or a negative error. The
+ * previous stage remains selected until the complete copy is read back and
+ * synchronized. Memory use is bounded independently of package size. */
+typedef int32_t (*axl_source_read)(void*, uint32_t offset, void*, uint32_t count);
+/* Read-only package validation, including every relocation offset and target.
+ * Both adapters must address the same stable source. Allocates metadata only,
+ * never an executable image/BSS/stack, and never publishes or invokes code.
+ * On success the caller owns metadata until axl_metadata_free; errors clear it.
+ * A later SEAL/START still loads and validates the actual execution allocation. */
+int32_t axl_validate_source(const struct axl_io*, uint32_t file, const struct ax_api*,
+                            axl_source_read, void* source, struct axl_metadata*);
+int32_t axl_stage_source(const struct axl_io*, axl_source_read, void*, uint32_t bytes);
 int32_t axl_put(const struct axl_io*, uint32_t offset, uint32_t u16value);
 int32_t axl_control(const struct axl_io*, const struct ax_api*, uint32_t op, uint32_t arg,
                     struct axl_receipt*);

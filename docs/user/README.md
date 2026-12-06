@@ -14,6 +14,7 @@ native applications.
 | --- | --- |
 | [Quick start](quickstart.md) | Choose the right path and try GraphPad |
 | [User manual](manual.md) | Applications, updates, workspaces, data and recovery |
+| [Aspex Files](files.md) | USB exchange, Inbox, complete App packages and Runtime updates |
 | [Windows guide](windows.md) | PC Manager, downloads, USB detection and backups |
 | [Emulator guide](emulator.md) | Open the original OS, use applications and retain changes |
 | [Compatibility](compatibility.md) | Supported models and firmware identities |

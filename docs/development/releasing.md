@@ -18,6 +18,14 @@ and receipt. Add `docs/releases/MAJOR.MINOR.PATCH.md` with actual changes,
 upgrade requirements, support boundaries and links to acceptance evidence.
 Run the documented clean-checkout checks before choosing the release commit.
 
+`apps/published.json` retains the executable identities from published platform
+packages. The platform builder rejects different bytes for an already published
+application ID/version, including changes introduced by relinking an unchanged
+application against a newer SDK. Raise that application's version instead.
+Append later published identities from their verified release assets; keep
+existing records unchanged. The original 2.1.1 asset hash and source commit are
+recorded with the initial entries.
+
 There are two entry points:
 
 - Push an annotated `vMAJOR.MINOR.PATCH` tag on that commit. This starts the
@@ -52,8 +60,25 @@ interface, checks the LCD PPM-to-PNG conversion and preserved pixels, inspects a
 synthetic AXF container and closes the server. It repeats
 those checks after extracting the distributed ZIP into a separate directory.
 The synthetic parser fixture is not an ARM execution test. The platform bundler
-checks native build receipts and includes the standalone application SDK.
+checks native build receipts, verifies each complete `.axapp` against its
+independently built AXF, and includes the standalone application SDK. Both the
+bundler and final release assembler require the original FatFs notice in
+`licenses/LICENSE.FatFs`, alongside the newlib and GCC runtime notices.
 Original-OS and physical-device acceptance must still be described separately.
+
+For a native 2.2 release, bind the acceptance record to the exact Bootstrap,
+AXRT, AXF and model hashes. Record original Catalog import, first START, update,
+workspace preservation and re-export separately from parser and ARM seam tests.
+Record standard-host USB enumeration, FAT mount, actual file transfers, safe
+eject, reconnect and return to stock HID separately from controller tests.
+USB/IP may carry the real host driver's transactions; host edits to a disk
+image do not establish mass-storage acceptance. Keep physical hardware and
+each host operating system in their own result rows.
+
+An AXRT used to establish the previous-version test environment is a development
+input. A changed final AXRT needs a higher module version, followed by an actual
+update through Files and a cold boot. Do not bypass the Bootstrap's rejection of
+different contents with the same installed version to make a test pass.
 
 The build jobs have read-only repository access. Only the publishing job has
 `contents: write`. Actions transfers contain the final ZIPs, expire after one
@@ -111,22 +136,24 @@ different host Python builds.
 
 ## Public assets
 
-For version 2.1.1, the release contains:
+For distribution version `MAJOR.MINOR.PATCH`, the release contains:
 
-- `aspex-platform-2.1.1.zip`: independent AXRT and AXF files, Aspex Bootstrap
+- `aspex-platform-MAJOR.MINOR.PATCH.zip`: independent AXRT and AXF files,
+  complete original App packages including Aspex Files, Aspex Bootstrap
   objects, symbols, SDK, source receipts and required license notices.
-- `aspex-manager-2.1.1-windows-x86_64.zip`: Windows desktop application, Python
+- `aspex-manager-MAJOR.MINOR.PATCH-windows-x86_64.zip`: optional Windows desktop application, Python
   runtime, dependencies and notices.
-- `aspex-manager-2.1.1-linux-x86_64.zip`: Linux desktop application and its host
+- `aspex-manager-MAJOR.MINOR.PATCH-linux-x86_64.zip`: optional Linux desktop application and its host
   dependencies, suitable for use beside the separately prepared emulator.
 - `release.json`: source/tag/version, dependency-lock hash and package identities.
 - `SHA256SUMS`: SHA-256 values for the three ZIPs and `release.json`.
 
-Distribution 2.1.1 retains Runtime 2.1.0 (`module_version = 0x00020100`),
-Bootstrap ABI 1.1 and all eleven accepted native product byte sequences.
 The platform receipt and combined release manifest name the Runtime version
-separately from the distribution tag. Future Runtime changes require their own
-native build and original-OS acceptance, even when the host package changes too.
+separately from the distribution tag. For example, the historical distribution
+2.1.1 retained Runtime 2.1.0 (`module_version = 0x00020100`) and Bootstrap ABI 1.1.
+Native 2.2 uses Bootstrap ABI 1.2 and application service ABI 1.6. Runtime changes
+require their own native build and original-OS acceptance, even when the host
+package changes too. Existing release notes retain their historical results.
 
 The public packages contain no HP firmware, integrated firmware image, NAND,
 ARM compiler, emulator binary, model source checkout or development cache.
@@ -145,11 +172,13 @@ different download source.
 
 ## Reproduce package creation locally
 
-From a clean checkout of the chosen tag on Linux:
+From a clean checkout of the chosen tag on Linux, set `ASPEX_TAG` to that
+published tag (replace the version placeholder below):
 
 ```sh
 poetry sync --with bundle
-poetry run python tools/release.py check --tag v2.1.1
+ASPEX_TAG=vMAJOR.MINOR.PATCH
+poetry run python tools/release.py check --tag "$ASPEX_TAG"
 poetry run poe python-check
 poetry run python toolchain/install.py --download
 poetry run python tools/project.py cpp-check --out build/release
@@ -165,7 +194,7 @@ To assemble assets without publishing, put only the three final ZIPs under a
 new, ignored directory such as `dist/incoming`, then run:
 
 ```sh
-poetry run python tools/release.py assemble --tag v2.1.1 \
+poetry run python tools/release.py assemble --tag "$ASPEX_TAG" \
   --incoming dist/incoming --out dist/release
 ```
 

@@ -5,7 +5,8 @@
 #define CAPS                                                                                       \
   (AX_CAP_INTEGER | AX_CAP_TIME_KEY | AX_CAP_NUMERIC_ADD | AX_CAP_DIRECT_GRAPHICS |                \
    AX_CAP_MEMORY | AX_CAP_APP_FILES | AX_CAP_MANAGED_GRAPHICS | AX_CAP_NAMED_FILES |               \
-   AX_CAP_REALLOC | AX_CAP_WORKSPACE_FILES)
+   AX_CAP_REALLOC | AX_CAP_WORKSPACE_FILES | AX_CAP_FILE_SEEK | AX_CAP_PATH_FILES |                \
+   AX_CAP_STORAGE_MANAGEMENT)
 
 static ax_status negotiate(ax_u32 major, ax_u32 minor, ax_u32 revision, ax_u32 caps) {
   if (major != AX_ABI_MAJOR || minor > AX_ABI_MINOR)
@@ -73,6 +74,24 @@ ax_i32 ax_stock_file_write(ax_i32 handle, const void* buffer, ax_u32 count) {
 ax_i32 ax_stock_file_close(ax_i32 handle) {
   return ((ax_i32 (*)(ax_i32))AX19148_FILE_CLOSE)(handle);
 }
+ax_i32 ax_stock_file_seek(ax_i32 handle, ax_i32 offset, ax_u32 origin) {
+  return ((ax_i32 (*)(ax_i32, ax_i32, ax_u32))AX19148_FILE_SEEK)(handle, offset, origin);
+}
+ax_i32 ax_stock_file_size(ax_i32 handle) {
+  return ((ax_i32 (*)(ax_i32))AX19148_FILE_SIZE)(handle);
+}
+ax_i32 ax_stock_file_find_first(struct ax_stock_directory_entry* entry, const char* pattern) {
+  return ((ax_i32 (*)(struct ax_stock_directory_entry*, const char*))AX19148_FILE_FIND_FIRST)(
+      entry, pattern);
+}
+ax_i32 ax_stock_file_find_next(ax_i32 handle, struct ax_stock_directory_entry* entry) {
+  return ((ax_i32 (*)(ax_i32, struct ax_stock_directory_entry*))AX19148_FILE_FIND_NEXT)(handle,
+                                                                                        entry);
+}
+ax_i32 ax_stock_file_long_name(ax_i32 handle, ax_i32 index, ax_u16* name) {
+  return ((ax_i32 (*)(ax_i32, ax_i32, ax_u16*))AX19148_FILE_LONG_NAME)(handle, index, name);
+}
+_Static_assert(sizeof(struct ax_stock_directory_entry) == 40, "original directory entry layout");
 static void* graphics_surface(void) {
   /* Borrow the original G0 slot in the checked Rev 19148 address space. */
   // NOLINTNEXTLINE(clang-analyzer-core.FixedAddressDereference)
@@ -128,16 +147,21 @@ const struct ax_api ax_services = {AX_API_MAGIC,
                                    ax_app_managed_redraw,
                                    ax_app_file_open_named,
                                    ax_app_mem_realloc,
-                                   ax_app_file_open_workspace};
+                                   ax_app_file_open_workspace,
+                                   ax_app_file_seek,
+                                   ax_app_file_size,
+                                   &ax_path_services,
+                                   &ax_storage_services};
 static ax_i32 storage_sync(void) {
   return (ax_i32)ax_stock_storage_sync();
 }
 static const struct ax_resource_backend stock_backend = {
-    ax_stock_allocate,  ax_stock_release,    ax_stock_file_open,
-    ax_stock_file_read, ax_stock_file_write, ax_stock_file_close,
-    graphics_surface,   graphics_redraw,     storage_sync};
+    ax_stock_allocate,   ax_stock_release,    ax_stock_file_open, ax_stock_file_read,
+    ax_stock_file_write, ax_stock_file_close, graphics_surface,   graphics_redraw,
+    storage_sync,        ax_stock_file_seek,  ax_stock_file_size};
 void ax_services_begin(struct ax_service_scope* scope, ax_u32 app_id, struct ax_api* api) {
   ax_resource_scope_begin(scope, app_id, &stock_backend);
+  scope->paths = &ax_exchange_resources;
   *api = ax_services;
   api->context = scope;
   api->capabilities &= ~AX_CAP_WORKSPACE_FILES;
