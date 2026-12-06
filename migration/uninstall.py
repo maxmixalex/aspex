@@ -15,6 +15,7 @@ from pathlib import Path
 
 from firmware.compatibility import load_profile
 from migration.archive import read_archive
+from migration.maintenance import MAINTENANCE_NAMES, inspect_maintenance_files
 from migration.receipt import TEMPLATE_SHA256, create_model_receipt, digest, validate_model_receipt
 from migration.typed import PLATFORM_APP_NAME, is_platform_entry
 from tools.json_data import bool_value, int_value, load_object
@@ -32,6 +33,7 @@ STORAGE_ROLES = {
 
 def removal_plan(archive: Path) -> dict[str, object]:
     plan, capture = read_archive(archive)
+    maintenance = inspect_maintenance_files(tuple(item.original for item in plan.files))
     blockers = list(plan.blockers)
     if plan.mode != "uninstall":
         blockers.append("A legacy upgrade archive cannot authorize full uninstallation")
@@ -85,6 +87,7 @@ def removal_plan(archive: Path) -> dict[str, object]:
             for item in plan.files
             if item.original.name in STORAGE_ROLES
         ],
+        "maintenance_storage": list(maintenance.values()),
         "blockers": blockers,
         "file_transformations_available": not blockers,
         "device_writes_performed": False,
@@ -146,6 +149,7 @@ def cleanup_selection(archive: Path, names: list[str]) -> dict[str, object]:
     if not names or len(names) > 64 or len(names) != len(set(names)):
         raise ValueError("Select between 1 and 64 distinct exact filenames")
     files = {row.original.name: row for row in plan.files}
+    maintenance = inspect_maintenance_files(tuple(row.original for row in plan.files))
     selected = []
     for name in names:
         row = files.get(name)
@@ -158,6 +162,8 @@ def cleanup_selection(archive: Path, names: list[str]) -> dict[str, object]:
             )
         ):
             raise ValueError(f"Cannot remove an absent, typed or protected file: {name!r}")
+        if name in MAINTENANCE_NAMES and not maintenance[name]["eligible_for_explicit_cleanup"]:
+            raise ValueError(f"Cannot identify the exact maintenance file: {name!r}")
         selected.append(
             {
                 "name": name,
@@ -165,6 +171,7 @@ def cleanup_selection(archive: Path, names: list[str]) -> dict[str, object]:
                 "bytes": len(row.original.data),
                 "sha256": row.original.sha256,
                 "attributes": row.original.attributes,
+                **({"maintenance_ownership": maintenance[name]} if name in maintenance else {}),
             }
         )
     return {
