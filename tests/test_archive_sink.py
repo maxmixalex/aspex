@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 from migration.msc_format import decode_begin, decode_complete, scan_native
+from storage.fetch_fatfs import fetch
 from tests.test_catalog_control import ROOT, compile_command
 
 
@@ -34,11 +35,20 @@ def archive_compile_command(binary: Path) -> list[str]:
 
 
 class NativeArchiveSink(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        # This suite can run first, or alone, in a clean checkout. Verify its
+        # own dependency cache before compiling the production FatFs writer.
+        fetch(ROOT / "external/fatfs")
+
     def test_native_writer_failures_and_independent_host_parser(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aspex-archive-sink-") as temporary:
             root = Path(temporary)
             executable = root / "sink"
-            subprocess.run(archive_compile_command(executable), check=True, capture_output=True)
+            compiled = subprocess.run(
+                archive_compile_command(executable), check=False, capture_output=True, text=True
+            )
+            self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
             stream, complete = root / "native.axs", root / "complete.axc"
             checked = subprocess.run(
                 [str(executable), str(stream), str(complete)],
