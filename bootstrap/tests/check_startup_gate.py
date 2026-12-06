@@ -73,8 +73,11 @@ class StartupStock(Stock):
     def __init__(self, image: bytes, symbols: dict[str, int]) -> None:
         super().__init__(image, symbols)
         self.uc.mem_map(0x13A000, 0x2000)
-        self.uc.mem_map(0x1A7000, 0x1000)
+        self.uc.mem_map(0x1A7000, 0x2000)
         self.uc.mem_write(0x91A4, words(MANAGER, SURFACE, QUEUE, SURFACE + 256))
+        self.uc.mem_write(MANAGER + 32, words(0x109F19))
+        self.uc.mem_write(0x13B216, bytes.fromhex("684a"))
+        self.uc.mem_write(0x13B3B8, words(0x91B0))
         self.source = helper()
         self.source_limit: int | None = None
         self.source_requests: list[tuple[int, int]] = []
@@ -83,6 +86,10 @@ class StartupStock(Stock):
         self.contexts: list[bytes] = []
         self.helper_result = 0
         self.continued = False
+        self.run_scheduler_loop = False
+        self.scheduler_entries = 0
+        self.scheduler_calls: list[int] = []
+        self.scheduler_delays: list[tuple[int, int]] = []
         self.stop_in_runtime = False
         self.cancel_in_source = False
         self.gate_stack_alignments: list[int] = []
@@ -102,7 +109,12 @@ class StartupStock(Stock):
         }
 
     def hook(self, uc: ArmMachine, address: int, size: int, user: object) -> None:
-        if 0x13B20E <= address < 0x13B218:
+        if address == 0x13B216:
+            self.scheduler_entries += 1
+            return
+        if 0x13B20C <= address < 0x13B216 or (
+            self.run_scheduler_loop and 0x13B218 <= address < 0x13B230
+        ):
             return
         if address == self.symbols["ax_boot_startup_gate"]:
             self.gate_stack_alignments.append(uc.reg_read(UC_ARM_REG_SP) & 7)
@@ -140,7 +152,17 @@ class StartupStock(Stock):
             assert not self.handles and not self.live
             self.queue_calls.append((a, b))
             result = 1
-        elif address == 0x13B218:
+        elif address == 0x1A85AC:
+            self.scheduler_calls.append(a)
+            result = 0
+        elif address == 0x1A8606:
+            self.scheduler_delays.append((a, b))
+            uc.mem_write(a + 80, words(0))
+            # The original back edge must reload the scheduler global after
+            # a call clobbers R2; a jump into the old patch literal cannot.
+            uc.reg_write(REGS[2], 0xA5A5A5A5)
+            result = 0
+        elif address in (0x13B218, 0x13B230):
             self.continued = True
             uc.emu_stop()
             return
@@ -418,22 +440,22 @@ class StartupGate(unittest.TestCase):
         self,
     ) -> None:
         patch = next(
-            row for row in catalog_build_hooks(self.symbols) if row["virtual_address"] == 0x13B20E
+            row for row in catalog_build_hooks(self.symbols) if row["virtual_address"] == 0x13B20C
         )
         for stack in (STACK, STACK - 4):
             with self.subTest(incoming_alignment=stack & 7):
                 stock = StartupStock(self.image, self.symbols)
-                stock.uc.mem_write(0x13B20E, bytes.fromhex(str(patch["after_hex"])))
+                stock.uc.mem_write(0x13B20C, bytes.fromhex(str(patch["after_hex"])))
                 stock.uc.reg_write(UC_ARM_REG_CPSR, 0x13)
                 expected = [0x12340000 + index for index in range(len(SAVED))]
                 expected[1] = MANAGER  # Saved starts at r4; original startup holds manager in r5.
                 for register, value in zip(SAVED, expected, strict=True):
                     stock.uc.reg_write(register, value)
-                stock.uc.reg_write(REGS[1], 0x109F19)
+                stock.uc.reg_write(REGS[1], 0xBAD00001)
                 stock.uc.reg_write(UC_ARM_REG_SP, stack)
                 stock.uc.reg_write(UC_ARM_REG_LR, RETURN)
                 stock.uc.mem_write(stack + 12, words(1))
-                stock.uc.emu_start(0x13B20F, 0, count=1000000)
+                stock.uc.emu_start(0x13B20D, 0, count=1000000)
                 self.assertTrue(stock.continued)
                 self.assertEqual(stock.uc.reg_read(UC_ARM_REG_SP), stack)
                 self.assertEqual([stock.uc.reg_read(register) for register in SAVED], expected)
@@ -441,6 +463,37 @@ class StartupGate(unittest.TestCase):
                 self.assertEqual(stock.queue_calls, [(QUEUE, 0x109F19)])
                 self.assertEqual(stock.gate_stack_alignments, [0])
                 self.assertFalse(stock.handles or stock.live)
+
+    def test_original_negative_scheduler_deadline_reenters_unpatched_load(self) -> None:
+        patch = next(
+            row for row in catalog_build_hooks(self.symbols) if row["virtual_address"] == 0x13B20C
+        )
+        for stack in (STACK, STACK - 4):
+            with self.subTest(incoming_alignment=stack & 7):
+                stock = StartupStock(self.image, self.symbols)
+                stock.run_scheduler_loop = True
+                # Execute the exact original LDR/BL/deadline-test/NEG/BL/back
+                # edge at 0x13B216..0x13B22E; only scheduler services are mocks.
+                stock.uc.mem_write(
+                    0x13B216,
+                    bytes.fromhex("684a10686df0c7f9664a1068016d002903da49426df0ecf9f2e7"),
+                )
+                stock.uc.mem_write(0x13B20C, bytes.fromhex(str(patch["after_hex"])))
+                scheduler = SURFACE + 256
+                stock.uc.mem_write(scheduler + 80, words(0xFFFFFFF9))
+                stock.uc.reg_write(UC_ARM_REG_CPSR, 0x13)
+                stock.uc.reg_write(SAVED[1], MANAGER)
+                stock.uc.reg_write(UC_ARM_REG_SP, stack)
+                stock.uc.reg_write(UC_ARM_REG_LR, RETURN)
+                stock.uc.mem_write(stack + 12, words(1))
+                stock.uc.emu_start(0x13B20D, 0, count=1000000)
+                self.assertTrue(stock.continued)
+                self.assertEqual(stock.scheduler_entries, 2)
+                self.assertEqual(stock.scheduler_calls, [scheduler, scheduler])
+                self.assertEqual(stock.scheduler_delays, [(scheduler, 7)])
+                self.assertEqual(stock.queue_calls, [(QUEUE, 0x109F19)])
+                self.assertEqual(stock.uc.reg_read(UC_ARM_REG_SP), stack)
+                self.assertFalse(stock.handles or stock.live or stock.contexts)
 
 
 def main() -> None:

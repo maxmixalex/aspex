@@ -25,17 +25,20 @@ checks that identity and every displaced byte before producing firmware patches.
 | `0x13B15C` | Calls the original filesystem initialization wrapper |
 | `0x13B196` | Calls complete manager/settings/object restoration `0x10A8FD` |
 | `0x13B1FC` | Invokes the optional saved-view restore callback |
-| `0x13B20E` | New gate, after restoration and before the first event dispatch |
+| `0x13B20C` | New gate, after restoration and before the first event dispatch |
 | `0x13B212` | Displaced original call to event-queue dispatcher `0x1A79AF` |
 | `0x13B260` | First explicit startup `key_wait(0)` call; this is later than event dispatch |
 | `0x13B2C2` | Enters the primary main event loop |
 
-The ten displaced bytes at `0x13B20E` are `6b4a10686cf0ccfb684a`.
+The ten displaced bytes at `0x13B20C` are `296a6b4a10686cf0ccfb`.
 The Thumb veneer preserves the original frame and callee-saved registers,
-passes the restored manager in R5, the final handler in R1, and the stock retry
+passes the restored manager in R5, loads its final handler into R1, and takes the stock retry
 value from `[SP+12]`. It resolves the queue through `0x91AC`. After the gate
-calls the original dispatcher exactly once, the veneer restores R2 to `0x91B0`
-and continues at `0x13B218`. It does not patch the key driver or call SAVE.
+calls the original dispatcher exactly once, the veneer continues at the original
+scheduler-pointer load at `0x13B216`. That instruction must remain unpatched:
+the scheduler wait loop at `0x13B22E` branches back to it when its deadline is
+negative. The ARM regression executes that original back edge, including a
+clobbered R2 after the wait callback. It does not patch the key driver or call SAVE.
 An independently started original-OS model observed SP `0x1142C` here, aligned
 to four bytes. The veneer dynamically aligns the new C call to eight bytes and
 then restores the exact original SP; the ARM test covers both incoming alignments.

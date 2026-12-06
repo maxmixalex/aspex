@@ -35,10 +35,10 @@ KEY_CALLBACK_HOOK_PROFILE = (
 )
 ENTRY_HOOK_PROFILE = (
     (
-        0x13B20E,
-        "6b4a10686cf0ccfb684a",
+        0x13B20C,
+        "296a6b4a10686cf0ccfb",
         "ax_boot_startup_entry",
-        0x13B218,
+        0x13B216,
         "primary restore before its first event dispatch; archive diagnostics only",
     ),
     (
@@ -84,22 +84,23 @@ def catalog_build_hooks(symbols: dict[str, int]) -> list[dict[str, object]]:
             }
         )
     for address_, before, symbol, resume, role in ENTRY_HOOK_PROFILE:
-        if address_ & 3 != 2 or len(bytes.fromhex(before)) != 10:
+        if address_ & 1 or len(bytes.fromhex(before)) != 10:
             raise ValueError("unexpected Thumb entry veneer layout")
+        target = struct.pack("<I", int(symbols[symbol]) | 1)
+        if address_ & 3 == 0:
+            # Keep the following original instruction available to other
+            # branches, including the primary startup scheduler back edge.
+            replacement = b"\x00\x4b\x18\x47" + target + b"\xc0\x46"
+        elif symbol in ("ax_catalog_send_entry", "ax_catalog_receive_entry"):
+            # Historical SEND/RECEIVE shims preserve their live fourth argument.
+            replacement = b"\x08\xb4\x00\x4b\x18\x47" + target
+        else:
+            replacement = b"\x01\x4b\x18\x47\xc0\x46" + target
         patches.append(
             {
                 "virtual_address": address_,
                 "before_hex": before,
-                "after_hex": (
-                    # SEND and RECEIVE have live fourth arguments. Save R3
-                    # before using it to reach their permanent entry shims.
-                    (
-                        b"\x08\xb4\x00\x4b\x18\x47"
-                        if symbol in ("ax_catalog_send_entry", "ax_catalog_receive_entry")
-                        else b"\x01\x4b\x18\x47\xc0\x46"
-                    )
-                    + struct.pack("<I", int(symbols[symbol]) | 1)
-                ).hex(),
+                "after_hex": replacement.hex(),
                 "role": role,
                 "replacement_symbol": symbol,
                 "replacement_thumb": True,
