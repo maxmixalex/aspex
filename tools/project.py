@@ -26,6 +26,7 @@ from hardware.reader.check_target import compile_command as reader_target_compil
 from migration.build_helper import compile_command as helper_compile_command
 from migration.check import compile_command as migration_compile_command
 from migration.check import environment_compile_command, native_compile_command
+from migration.check_removal import compile_command as removal_compile_command
 from storage.check import compile_command as storage_compile_command
 from tests.test_archive_sink import archive_compile_command
 from tests.test_catalog_control import compile_command
@@ -166,6 +167,7 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(migration_compile_command(output / "analysis-migration"))
     result.append(environment_compile_command(output / "analysis-environment"))
     result.append(native_compile_command(output / "analysis-native-migration"))
+    result.append(removal_compile_command(output / "analysis-removal-protocol"))
     result.append(platform_compile_command(output / "analysis-platform"))
     result.append(archive_compile_command(output / "analysis-archive"))
     result.append(msc_tree_compile_command(output / "analysis-msc-tree"))
