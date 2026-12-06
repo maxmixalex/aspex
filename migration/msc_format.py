@@ -117,6 +117,10 @@ class Begin:
     backing_bank: int
 
     @property
+    def format(self) -> int:
+        return int(struct.unpack_from("<I", self.raw, 8)[0])
+
+    @property
     def directory(self) -> str:
         return f"{int(str(self.context['sequence'])):08x}-{self.context['nonce_hex']}"
 
@@ -126,9 +130,11 @@ def decode_begin(data: bytes) -> Begin:
         raise ValueError("Truncated MSC archive begin")
     fields = struct.unpack_from("<14I", data, 8)
     name_bytes = fields[12]
+    version = fields[0]
     if (
-        data[:8] != b"AXMSCAP1"
-        or fields[:6] != (1, 256, 560, 4096, 1, 19148)
+        version not in (1, 2)
+        or data[:8] != (b"AXMSCAP1" if version == 1 else b"AXMSCAP2")
+        or fields[:6] != (version, 256, 560, 4096, 1, 19148)
         or fields[10] > 1
         or fields[11] != 1
         or not 0 < name_bytes <= 64
@@ -151,9 +157,12 @@ def decode_begin(data: bytes) -> Begin:
     units = struct.unpack("<" + "H" * (name_bytes // 2), name)
     if 0 in units or 0xFFFF in units or name != ACTIVE_NAMES[fields[10]].encode("utf-16le"):
         raise ValueError("Active container name does not match its selected bank")
+    context = context_record(data[64:160])
+    if version == 2 and context["helper_version"] != 0x30001:
+        raise ValueError("Archive v2 requires its explicitly supported helper version")
     return Begin(
         data,
-        context_record(data[64:160]),
+        context,
         name,
         backing_bytes,
         sectors,
@@ -173,16 +182,23 @@ class Complete:
     sequence: int
     nonce_hex: str
 
+    @property
+    def format(self) -> int:
+        return int(struct.unpack_from("<I", self.raw, 8)[0])
+
 
 def decode_complete(data: bytes) -> Complete:
     if len(data) != COMPLETE_BYTES:
         raise ValueError("Missing or truncated MSC completion record")
     fields = struct.unpack_from("<6I", data, 8)
+    version = fields[0]
+    minimum_frames = 4 if version == 1 else 7
     if (
-        data[:8] != b"AXMSEND1"
-        or fields[:2] != (1, 96)
-        or not BEGIN_BYTES + 4 * FRAME_BYTES <= fields[2] <= MAX_BYTES
-        or not 4 <= fields[3] <= (fields[2] - BEGIN_BYTES) // FRAME_BYTES
+        version not in (1, 2)
+        or data[:8] != (b"AXMSEND1" if version == 1 else b"AXMSEND2")
+        or fields[:2] != (version, 96)
+        or not BEGIN_BYTES + minimum_frames * FRAME_BYTES <= fields[2] <= MAX_BYTES
+        or not minimum_frames <= fields[3] <= (fields[2] - BEGIN_BYTES) // FRAME_BYTES
         or not 1 <= fields[4] <= MAX_FILES
         or fields[5] != 1
         or not any(data[32:64])
@@ -242,8 +258,16 @@ def scan_native(
     A completion record is only producer evidence. The complete stream and all
     created payloads are independently hashed; no mutable authorization results.
     """
+    if complete.format == 2:
+        from migration.msc_v2 import scan_native_v2
+
+        return scan_native_v2(
+            stream, complete, destination=destination, verify_payloads=verify_payloads
+        )
     reader = Reader(stream, complete.stream_bytes)
     begin = decode_begin(reader.take(BEGIN_BYTES))
+    if begin.format != 1 or complete.format != 1:
+        raise ValueError("Mixed native archive disk formats")
     if (
         complete.sequence != begin.context["sequence"]
         or complete.nonce_hex != begin.context["nonce_hex"]
