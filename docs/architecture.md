@@ -4,6 +4,12 @@ Aspex 3.0 creates a resident native session inside the original Rev 19148 ARM
 OS. One permanent original App entry and ALPHA+APPS reach the same Runtime
 Shell. Applications are ordinary FAT AXF files loaded from the selected path.
 
+Both entry routes first use the original OS's normal navigation service to
+leave the current view for Home. Exiting the Aspex session redraws that Home
+view; it does not resume a retained editor widget or Symbolic View. Shell state
+is preserved across AXF calls within the session. These are separate lifetimes:
+the original view's widgets are not kept alive by the application resource scope.
+
 ```mermaid
 flowchart TB
     OS["Original OS entry / ALPHA+APPS"] --> Boot["Permanent Bootstrap"]
