@@ -24,4 +24,4 @@ Primary references:
 
 - [GCC COPYING.RUNTIME](https://gcc.gnu.org/git/?p=gcc.git;a=blob_plain;f=COPYING.RUNTIME;hb=releases/gcc-14.2.0)
 - [GCC runtime exception text](https://gcc.gnu.org/onlinedocs/libstdc++/manual/license.html)
-- [Pinned package manifest](../../toolchain/packages.json)
+- [Pinned package manifest](https://github.com/maxmixalex/aspex/blob/main/toolchain/packages.json)

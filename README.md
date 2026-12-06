@@ -27,14 +27,16 @@ before using a real calculator.
 
 | Original Apps Catalog | GraphPad with a saved drawing |
 | --- | --- |
-| ![GraphPad, Hello World and Tally beside built-in apps in EmuGII](docs/media/apps-catalog.png) | ![GraphPad drawing interface showing a saved house sketch in EmuGII](docs/media/graphpad.png) |
+| ![GraphPad and Hello World beside Function and other built-in apps in EmuGII](docs/media/apps-catalog.png) | ![GraphPad drawing interface showing a saved house sketch in EmuGII](docs/media/graphpad.png) |
 
 Captured from EmuGII running the original Rev 19148 operating system.
 The tour opens GraphPad from Apps, draws a house, saves it and returns to Home.
 
 ![Actual EmuGII recording: open GraphPad, draw, save and exit](docs/media/quick-tour.webp)
 
-[Watch the MP4 recording](docs/media/quick-tour.mp4) ·
+[Quick tour](docs/media/quick-tour.mp4) ·
+[Install an app](docs/media/installation.mp4) ·
+[Save and restart](docs/media/persistence.mp4) ·
 [2.1.0 acceptance results](docs/acceptance/2.1.0.md)
 
 ## Try it

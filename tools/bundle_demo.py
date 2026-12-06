@@ -138,6 +138,7 @@ exec "$ASPEX_DEMO_DIR/Manager/bin/AspexManager" --model "$ASPEX_DEMO_DIR/demo/se
 
 def manager_sources() -> set[str]:
     expected = {"tools/" + name for name in MODEL_TOOLS}
+    expected.add("runtime/tools/axf.py")
     for directory in ("aspex_manager", "emulator", "firmware", "catalog/tools"):
         for path in (ROOT / directory).rglob("*"):
             if (
@@ -390,11 +391,16 @@ def readme(version: str, companion: dict[str, object], *, chinese: bool = False)
 1. 在 Ubuntu 24.04 x86-64（包括 WSL2 中的 Ubuntu 24.04）解压整个目录。
 2. 在 `Aspex-Demo` 目录运行 `sh Start-Aspex.sh`。无需安装 Python 或 ARM 编译器。
 3. 浏览器打开 Aspex Manager。若未自动打开，复制终端显示的 `http://127.0.0.1:...` 地址。
-4. 点击 Start calculator，然后使用计算器面板的 Apps 打开原厂应用目录。
-5. 如需安装应用，在 Manager 选择 `apps/` 内的 AXF，再点击安装；完成后从 Apps 启动。
+4. 点击 Start emulator，然后使用计算器面板的 Apps 打开原厂应用目录。
+5. 先体验已经安装的应用。如需安装其他应用，在 Manager 选择 AXF，再点击安装；完成后从 Apps 启动。
 
 GraphPad 用于绘图与保存，Hello World 是最小图形示例，Tally 演示共享数据与工作区数据。
-先在应用内保存，再通过 Manager 的 Save and stop 或 Close Manager 让原厂系统保存。
+本轮准备的 2.1.0 演示种子已安装 GraphPad 1.0.1、Hello World 1.0.0 和 Tally 1.0.1。
+GraphPad 保留已保存的房屋画布；Tally 和 TALLYCOPY 分别保留共享/工作区计数 3/3 与 3/2。
+`apps/graphpad-1.0.0.axf` 是平台基准示例，不要用它降级种子中已安装的 1.0.1。
+独立的 1.0.1 更新示例与此演示包分别交付；其来源是仓库中的 `apps/graphpad-update.json`。
+若使用其他自备种子，已安装应用和数据以该种子为准。
+先在应用内保存，再通过 Manager 的 Power off 或 Close Manager 让原厂系统保存。
 关闭后可以搬移整个 `Aspex-Demo` 目录；配置与后续会话路径保持相对关系。
 不要只搬移 `demo/session.json`，也不要删除希望保留的 `demo/sessions/` 数据。
 
@@ -423,12 +429,21 @@ Ubuntu 24.04 缺少库时可安装 `libglib2.0-0t64 libpixman-1-0 zlib1g libatom
 1. Extract the complete folder on Ubuntu 24.04 x86-64, including Ubuntu 24.04 under WSL2.
 2. From `Aspex-Demo`, run `sh Start-Aspex.sh`. Python and an ARM compiler are not required.
 3. Aspex Manager opens in your browser. If it does not, open the `http://127.0.0.1:...` address printed in the terminal.
-4. Select Start calculator, then press Apps on the calculator panel to open the original Apps Catalog.
-5. To install an application, select its AXF from `apps/` in Manager and install it; launch it from Apps afterward.
+4. Select Start emulator, then press Apps on the calculator panel to open the original Apps Catalog.
+5. Try the installed applications first. To install another application, select its AXF in Manager and install it; launch it from Apps afterward.
 
 GraphPad provides drawing and saving, Hello World is a minimal graphical example,
-and Tally demonstrates shared and workspace storage. Save in the application
-first, then use Save and stop or Close Manager so the original OS saves its state.
+and Tally demonstrates shared and workspace storage. The prepared 2.1.0 demo seed
+contains GraphPad 1.0.1, Hello World 1.0.0 and Tally 1.0.1. GraphPad retains its
+saved house drawing. Tally and TALLYCOPY retain shared/workspace counts of 3/3
+and 3/2 respectively. `apps/graphpad-1.0.0.axf` is the platform baseline example;
+do not use it to downgrade the installed 1.0.1. The independent 1.0.1 update
+example is delivered beside this demo and comes from the maintained
+`apps/graphpad-update.json` manifest. Other owner-supplied seeds may contain
+different installed applications and data.
+
+Save in the application first, then use Power off or Close Manager so the original
+OS saves its state.
 After closing, you can move the complete `Aspex-Demo` directory. The configuration
 and later sessions retain relative paths. Do not move `demo/session.json` alone
 or delete `demo/sessions/` when you need its saved data.

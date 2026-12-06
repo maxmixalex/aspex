@@ -75,7 +75,7 @@ must be chosen for the program's call depth and library functions. It is not a
 Runtime-imposed maximum. Source paths are relative to this manifest.
 
 ```sh
-python apps/build.py --manifest /path/to/my-app/manifest.json \
+poetry run python apps/build.py --manifest /path/to/my-app/manifest.json \
   --out build/my-app --dist dist/my-app
 ```
 
@@ -190,8 +190,8 @@ this SDK. Retain the relevant notices with distributed linked applications.
 ## Checks and execution evidence
 
 ```sh
-python sdk/check.py --out build/sdk-checks
-python runtime/build.py --apps dist/apps --out build/loader-checks
+poetry run python sdk/check.py --out build/sdk-checks
+poetry run python runtime/build.py --apps dist/apps --out build/loader-checks
 ```
 
 The first command checks scoped resource failure paths and the C adapters with

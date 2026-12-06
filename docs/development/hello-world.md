@@ -21,6 +21,13 @@ export PATH="$PWD/toolchain/sysroot/usr/bin:$PATH"
 mkdir -p build/hello-project
 ```
 
+If you downloaded `aspex-platform-2.1.0.zip`, extract the whole package and work
+from `Aspex-2.1.0/SDK/` instead. Use `poetry sync --only main` in place of
+`poetry sync`; the remaining build commands in steps 1–4 are the same. This
+focused SDK contains the application builder, headers and examples. It does
+not contain the Manager, emulator tools or the full repository's test suite.
+Its README links to this online tutorial; no local `docs/` directory is required.
+
 The application does not link Bootstrap, Runtime or HP firmware. Its build only
 needs the SDK, compiler and application source. Installing it later requires an
 already prepared, compatible Aspex target.
@@ -139,7 +146,23 @@ yet evidence that the app runs in the original OS.
 
 ## 5. Prepare the installer
 
-PC Manager can inspect the file and prepare its ordinary Program installer:
+For an extracted SDK, download the separate Linux Manager package and open a
+prepared emulator session using its standalone executable:
+
+```sh
+/path/to/AspexManager/AspexManager --model /path/to/session.json
+```
+
+Choose `dist/hello/my-hello-1.0.0.axf`, inspect its metadata, and select
+**Install selected package**. Manager runs each bounded Program transfer,
+verifies the original OS save and starts the saved calculator environment.
+Continue to step 7 in that same panel. The application starts from the original
+Apps Catalog; Manager handles installation. See the
+[emulator guide](../user/emulator.md#open-a-prepared-session) for the required
+session configuration.
+
+The following source commands require the full repository checkout, which
+includes `aspex_manager`. They prepare an installer without transferring it:
 
 ```sh
 poetry run python -m aspex_manager inspect dist/hello/my-hello-1.0.0.axf
@@ -166,9 +189,11 @@ This produces `prepared/hello-stream/my-hello-1.0.0.stream.json`. It describes
 bounded same-name carriers, their checksums and the expected management results.
 Do not upload all same-name sources before running them in sequence.
 
-## 6. Install in the original OS
+## 6. Advanced: install through the source observer
 
-First complete the [model setup and Runtime installation](../installation.md).
+Skip this step if Manager already installed the app. This alternative requires
+the full repository checkout. First complete the
+[model setup and Runtime installation](../installation.md).
 The example below uses that guide's `build/platform/` and `build/emulator/`
 outputs and a stopped state whose Bootstrap and Runtime match those receipts.
 Replace `checkpoints/current/nand.bin.gz` with your latest compatible stopped
@@ -184,7 +209,7 @@ poetry run python emulator/usb_import.py \
   --binary build/emulator/qemu-system-arm \
   --binary-receipt build/emulator/build-receipt.json \
   --imports prepared/hello-stream/my-hello-1.0.0.stream.json \
-  --execute-stream --out runs/hello-install
+  --execute-stream --usb-ui --out runs/hello-install
 ```
 
 The runner transfers through the original USB receiver, verifies source, uses
@@ -193,6 +218,10 @@ completed installation and final storage sync without an error. A failed run
 may still retain a diagnostic NAND checkpoint.
 
 ## 7. Launch, exit and check persistence
+
+For a Manager installation, use the calculator panel already running in that
+window. For the advanced observer workflow, open its saved state with the
+following command after the importer has exited:
 
 ```sh
 poetry run python emulator/ui.py \
@@ -207,8 +236,10 @@ Open the printed local URL. Press **Apps**, select **My Hello**, and choose
 confirm the original Home interface is usable. A successful run needs all of
 those observations, not just an AXF checksum or a host test result.
 
-Use normal **Shift → ON/C** power-off before stopping the model. Reopen from
-`runs/hello-use/nand-working.bin` in a new session and confirm the Apps entry
+In Manager, use **Power off** and then **Start emulator** to verify a new
+process resumes the saved environment. For a direct panel, use normal
+**Shift → ON/C** power-off before stopping the model, then reopen
+`runs/hello-use/nand-working.bin` in a new session. Confirm the Apps entry
 still launches. The Hello example does not write personal files; GraphPad and
 the standard-C example cover that separate persistence contract.
 

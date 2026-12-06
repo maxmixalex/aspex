@@ -23,14 +23,16 @@ AXF 后，从 Apps 选择并启动，退出后返回计算器。GraphPad 提供�
 
 | 原厂 Apps Catalog | GraphPad 保存后的画布 |
 | --- | --- |
-| ![EmuGII 原厂目录中与系统应用并列的 GraphPad、Hello World 和 Tally](docs/media/apps-catalog.png) | ![EmuGII 中 GraphPad 已保存的房屋草图和绘图界面](docs/media/graphpad.png) |
+| ![EmuGII 原厂目录中与 Function 等系统应用并列的 GraphPad 和 Hello World](docs/media/apps-catalog.png) | ![EmuGII 中 GraphPad 已保存的房屋草图和绘图界面](docs/media/graphpad.png) |
 
 画面来自运行原厂 Rev 19148 操作系统的 EmuGII。录像完整展示从 Apps 打开
 GraphPad、画出房屋、保存并返回 Home。
 
 ![EmuGII 实际录屏：打开 GraphPad、绘图、保存及退出](docs/media/quick-tour.webp)
 
-[观看 MP4 录像](docs/media/quick-tour.mp4) ·
+[快速体验录像](docs/media/quick-tour.mp4) ·
+[安装应用](docs/media/installation.mp4) ·
+[保存与重启](docs/media/persistence.mp4) ·
 [2.1.0 验收结果](docs/acceptance/2.1.0.md)
 
 ## 开始使用

@@ -19,6 +19,12 @@ export PATH="$PWD/toolchain/sysroot/usr/bin:$PATH"
 mkdir -p build/hello-project
 ```
 
+如果下载的是 `aspex-platform-2.1.0.zip`，请完整解压后进入
+`Aspex-2.1.0/SDK/`。把上面的 `poetry sync` 换成 `poetry sync --only main`；
+步骤 1–4 的其他构建命令相同。这个独立 SDK 包含应用构建器、头文件和示例，
+不包含 Manager、模拟器工具或完整仓库测试。SDK 内的 README 链接到本在线
+教程，不需要本地 `docs/` 目录。
+
 构建应用只需要 SDK、编译器和应用源码，不会链接 Bootstrap、Runtime 或 HP
 固件。后续安装则需要一个已经准备好的兼容 Aspex 目标。
 
@@ -130,7 +136,20 @@ poetry run python runtime/tools/axf.py verify dist/hello/my-hello-1.0.0.axf
 
 ## 5. 准备安装文件
 
-PC Manager 可以检查 AXF 并生成普通 Program 安装文件：
+使用独立 SDK 时，请另行下载 Linux Manager，用其中的可执行文件打开一个
+已配置好的模拟器会话：
+
+```sh
+/path/to/AspexManager/AspexManager --model /path/to/session.json
+```
+
+选择 `dist/hello/my-hello-1.0.0.axf`，检查元数据后点击
+**Install selected package**。Manager 会逐段传输和执行 Program，验证原厂系统
+保存，并启动保存后的计算器环境。随后直接在同一面板继续步骤 7。应用的启动
+入口仍是原厂 Apps Catalog；Manager 负责安装。所需会话配置见
+[模拟器指南](emulator.md#打开已准备好的环境)。
+
+以下源码命令需要包含 `aspex_manager` 的完整仓库，仅准备安装文件，不进行传输：
 
 ```sh
 poetry run python -m aspex_manager inspect dist/hello/my-hello-1.0.0.axf
@@ -153,8 +172,9 @@ poetry run python apps/tools/make_installer.py dist/hello/my-hello-1.0.0.axf \
 生成的 `prepared/hello-stream/my-hello-1.0.0.stream.json` 描述有界同名分段、源码
 校验值和预期管理结果。不要在顺序执行前一次上传全部同名源码。
 
-## 6. 安装到原厂系统
+## 6. 进阶：通过源码观察器安装
 
+如果 Manager 已经安装应用，请跳过此步骤。此替代流程需要完整源码仓库。
 先完成[模型准备和 Runtime 安装](../installation.md)。下面沿用该指南的
 `build/platform/`、`build/emulator/` 输出，并要求停止状态中的 Bootstrap 和
 Runtime 与回执匹配。`checkpoints/current/nand.bin.gz` 必须替换为自己的最新兼容
@@ -170,7 +190,7 @@ poetry run python emulator/usb_import.py \
   --binary build/emulator/qemu-system-arm \
   --binary-receipt build/emulator/build-receipt.json \
   --imports prepared/hello-stream/my-hello-1.0.0.stream.json \
-  --execute-stream --out runs/hello-install
+  --execute-stream --usb-ui --out runs/hello-install
 ```
 
 导入器使用原厂 USB 接收、源码验证和 Program Catalog，观察实际返回结果。报告
@@ -178,6 +198,9 @@ poetry run python emulator/usb_import.py \
 因此不能仅凭文件生成判断安装成功。
 
 ## 7. 启动、退出与重启检查
+
+通过 Manager 安装时，使用窗口中已经运行的计算器面板。通过源码观察器安装时，
+等导入器退出后，再用以下命令打开保存的状态：
 
 ```sh
 poetry run python emulator/ui.py \
@@ -191,8 +214,10 @@ poetry run python emulator/ui.py \
 HELLO WORLD。按 **F6** 或 **ON/C** 退出，并确认原厂 Home 仍可使用。这些观察
 共同构成运行验收，不能用 AXF 校验或主机测试替代。
 
-结束前用原厂 **Shift → ON/C** 正常关机，然后停止模型。从
-`runs/hello-use/nand-working.bin` 启动新会话，确认 Apps 条目仍能打开。Hello
+在 Manager 中点击 **Power off**，再点 **Start emulator**，验证新进程能够
+恢复已保存环境。直接使用面板时，先用原厂 **Shift → ON/C** 正常关机，然后
+停止模型，从 `runs/hello-use/nand-working.bin` 启动新会话。
+确认 Apps 条目仍能打开。Hello
 本身不写个人文件；GraphPad 和标准 C 示例覆盖独立的文件持久化契约。
 
 ## 8. 更新应用

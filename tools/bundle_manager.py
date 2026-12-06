@@ -244,6 +244,17 @@ def verify_archive(archive: Path, target_os: str) -> dict[str, object]:
         names = bundle.namelist()
         if len(names) != len(set(names)):
             raise ValueError("Duplicate desktop archive member")
+        # App restore records these exact sources before starting the model.
+        # Frozen Python modules alone do not satisfy that on-disk contract.
+        for relative in (
+            "aspex_manager/app_transfer.py",
+            "aspex_manager/protocol.py",
+            "runtime/tools/axf.py",
+            "emulator/app_restore.py",
+        ):
+            member = "AspexManager/_internal/" + relative
+            if member not in names or bundle.read(member) != (ROOT / relative).read_bytes():
+                raise ValueError(f"Missing or changed App restore source: {relative}")
         for item in bundle.infolist():
             path = Path(item.filename)
             if path.is_absolute() or ".." in path.parts or path.parts[0] != "AspexManager":
@@ -271,6 +282,7 @@ def verify_archive(archive: Path, target_os: str) -> dict[str, object]:
         "independent_unpacked_smoke": result,
         "license_files": len([name for name in names if "/licenses/" in name]),
         "omits_emulator_tests": True,
+        "app_restore_sources_verified": True,
     }
 
 
@@ -323,6 +335,8 @@ def build(output: Path) -> Path:
                 )
             ):
                 arguments.extend(["--add-data", f"{source}:{source.parent.relative_to(ROOT)}"])
+    # The restore observer hashes the AXF metadata validator as raw source.
+    arguments.extend(["--add-data", f"{ROOT / 'runtime/tools/axf.py'}:runtime/tools"])
     arguments.append(str(entry))
     subprocess.run(arguments, cwd=ROOT, check=True)
     folder = work / "dist" / "AspexManager"

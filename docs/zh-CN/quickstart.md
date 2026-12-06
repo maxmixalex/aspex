@@ -37,11 +37,17 @@ GraphPad 退出时不会自动保存。结束整个模拟器会话时，还要�
 
 | 文件或软件包 | 用途 |
 | --- | --- |
-| Windows PC Manager 压缩包 | 检查和准备应用包、检查 USB 设备、备份可传输的原厂对象；不需要 ARM 编译器 |
-| `aspex-runtime.axrt` | 可独立替换的 Runtime；目标必须已经有兼容 Bootstrap |
-| `graphpad-1.0.0.axf` 或其他 `.axf` | 一个独立的原生应用；需要兼容 Runtime |
+| `aspex-manager-2.1.0-windows-x86_64.zip` | Windows Manager：检查和准备应用包、检查 USB 设备、备份可传输的原厂对象；不需要 ARM 编译器 |
+| `aspex-manager-2.1.0-linux-x86_64.zip` | 用于已配置模拟器环境的 Linux Manager，也适用于 WSL2 中的 Ubuntu 24.04 |
+| `aspex-platform-2.1.0.zip` | Runtime、独立 AXF 应用和 SDK，目录位置见下文 |
 | 源码压缩包或 Git 检出 | SDK、构建工具、模拟器补丁及开发文档 |
 | 已准备好的模拟器环境 | 模型程序及另行取得的原厂系统输入，见模拟器指南 |
+
+完整解压平台 ZIP 后，Runtime 位于 `Aspex-2.1.0/runtime/aspex-runtime.axrt`，
+应用例如 `Aspex-2.1.0/apps/graphpad-1.0.0.axf`，SDK 位于
+`Aspex-2.1.0/SDK/`。AXRT 和 AXF 在该 ZIP 内，不是单独的发布下载项。
+Runtime 要求目标已有兼容 Bootstrap，应用要求已有兼容 Runtime。SDK 中的
+README 提供开发环境说明和在线教程链接。
 
 GitHub 源码压缩包不是计算器固件安装器。公开源码和发布包不包含 HP 固件、集成
 镜像或 NAND 状态。不要把 AXRT/AXF 改名为 `.sb`，也不要交给 HP Firmware Updater。
