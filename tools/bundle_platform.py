@@ -33,7 +33,7 @@ from tools.json_data import (
     object_value,
     str_value,
 )
-from tools.versions import project_versions
+from tools.versions import VERSION_PATTERN, project_versions
 
 ROOT = Path(__file__).resolve().parents[1]
 SDK_FILES = (
@@ -128,6 +128,16 @@ def check_sources(record: dict[str, object], key: str) -> None:
         verified(source, digest)
 
 
+def validate_target_newlib_report(data: bytes) -> None:
+    report = decode_object(data, "target newlib report")
+    if (
+        report.get("status") != "PASS"
+        or report.get("arm_newlib_execution") is not True
+        or report.get("original_os_execution") is not False
+    ):
+        raise ValueError("The target-newlib report differs from its contract receipt")
+
+
 def target_newlib_contracts(
     build_dir: Path, reproduction: dict[str, object]
 ) -> tuple[dict[str, object], bytes]:
@@ -139,13 +149,7 @@ def target_newlib_contracts(
     ):
         raise ValueError("The build has no passing target-newlib contract receipt")
     data = file_bytes(build_dir / "sdk-checks/newlib-modes.json")
-    report = decode_object(data, "target newlib report")
-    if (
-        report.get("status") != "PASS"
-        or report.get("arm_newlib_execution") is not True
-        or report.get("original_os_execution") is not False
-    ):
-        raise ValueError("The target-newlib report differs from its contract receipt")
+    validate_target_newlib_report(data)
     return {
         **contract,
         "report": "receipts/target-newlib.json",
@@ -478,6 +482,34 @@ def collect(build_dir: Path, expected_runtime: str | None) -> tuple[str, dict[st
     return version, entries
 
 
+def verify_archived_newlib(archive: zipfile.ZipFile, prefix: str, expected: dict[str, str]) -> None:
+    report_name = "receipts/target-newlib.json"
+    record = (
+        decode_object(archive.read(prefix + "build.json"), "platform build receipt")
+        if "build.json" in expected
+        else {}
+    )
+    version = record.get("version")
+    required = (
+        isinstance(version, str)
+        and re.fullmatch(VERSION_PATTERN, version) is not None
+        and tuple(int(part) for part in version.split(".")) >= (2, 2, 5)
+    )
+    if not (required or report_name in expected or "target_newlib_contracts" in record):
+        return
+    if report_name not in expected or "target_newlib_contracts" not in record:
+        raise ValueError("The platform is missing its target-newlib evidence or receipt")
+    contract = object_value(record["target_newlib_contracts"], "target newlib contracts")
+    if (
+        contract.get("result") != "pass"
+        or contract.get("original_os_execution") is not False
+        or contract.get("report") != report_name
+        or contract.get("sha256") != expected[report_name]
+    ):
+        raise ValueError("The archived target-newlib report differs from its build receipt")
+    validate_target_newlib_report(archive.read(prefix + report_name))
+
+
 def verify_archive(path: Path) -> dict[str, object]:
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
@@ -516,6 +548,7 @@ def verify_archive(path: Path) -> dict[str, object]:
                     prefix + companion
                 ):
                     raise ValueError("App distribution differs from its independent AXF")
+        verify_archived_newlib(archive, prefix, expected)
         for relative in (
             "LICENSE",
             "licenses/LICENSE.FatFs",

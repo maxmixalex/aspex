@@ -45,12 +45,14 @@ def checksums(entries: dict[str, bytes]) -> bytes:
     return "".join(f"{sha256(data)}  {name}\n" for name, data in sorted(entries.items())).encode()
 
 
-def archive_at(path: Path, entries: dict[str, bytes], checksum: bytes | None = None) -> None:
+def archive_at(
+    path: Path, entries: dict[str, bytes], checksum: bytes | None = None, *, version: str = "2.1.0"
+) -> None:
     with zipfile.ZipFile(path, "w") as archive:
         for name, data in entries.items():
-            archive.writestr("Aspex-2.1.0/" + name, data)
+            archive.writestr(f"Aspex-{version}/" + name, data)
         archive.writestr(
-            "Aspex-2.1.0/SHA256SUMS", checksums(entries) if checksum is None else checksum
+            f"Aspex-{version}/SHA256SUMS", checksums(entries) if checksum is None else checksum
         )
 
 
@@ -111,6 +113,78 @@ class PlatformDistribution(unittest.TestCase):
                     target_newlib_contracts(
                         root, {"target_newlib_contracts": {**contract, key: value}}
                     )
+
+    def test_archive_requires_matching_target_newlib_evidence_for_current_packages(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "platform.zip"
+            name = "receipts/target-newlib.json"
+            report: dict[str, object] = {
+                "status": "PASS",
+                "arm_newlib_execution": True,
+                "original_os_execution": False,
+            }
+            data = json.dumps(report).encode()
+            contract: dict[str, object] = {
+                "result": "pass",
+                "original_os_execution": False,
+                "report": name,
+                "sha256": sha256(data),
+            }
+            record: dict[str, object] = {"version": "2.2.5", "target_newlib_contracts": contract}
+            entries = members()
+            entries["build.json"] = json.dumps(record).encode()
+            entries[name] = data
+            archive_at(path, entries, version="2.2.5")
+            verify_archive(path)
+
+            missing = dict(entries)
+            del missing[name]
+            archive_at(path, missing, version="2.2.5")
+            with self.assertRaisesRegex(ValueError, "missing its target-newlib"):
+                verify_archive(path)
+            missing["build.json"] = b'{"version":"2.2.5"}'
+            archive_at(path, missing, version="2.2.5")
+            with self.assertRaisesRegex(ValueError, "missing its target-newlib"):
+                verify_archive(path)
+            missing[name] = data
+            archive_at(path, missing, version="2.2.5")
+            with self.assertRaisesRegex(ValueError, "missing its target-newlib"):
+                verify_archive(path)
+
+            # Recomputed archive checksums do not repair an inconsistent build receipt.
+            for key, value in (
+                ("result", "fail"),
+                ("original_os_execution", True),
+                ("report", "receipts/unrelated.json"),
+                ("sha256", "0" * 64),
+            ):
+                changed = {**record, "target_newlib_contracts": {**contract, key: value}}
+                entries["build.json"] = json.dumps(changed).encode()
+                archive_at(path, entries, version="2.2.5")
+                with (
+                    self.subTest(receipt_field=key),
+                    self.assertRaisesRegex(ValueError, "target-newlib report differs"),
+                ):
+                    verify_archive(path)
+
+            for key, value in (
+                ("status", "FAIL"),
+                ("arm_newlib_execution", False),
+                ("original_os_execution", True),
+            ):
+                changed_data = json.dumps({**report, key: value}).encode()
+                entries[name] = changed_data
+                changed = {
+                    **record,
+                    "target_newlib_contracts": {**contract, "sha256": sha256(changed_data)},
+                }
+                entries["build.json"] = json.dumps(changed).encode()
+                archive_at(path, entries, version="2.2.5")
+                with (
+                    self.subTest(report_field=key),
+                    self.assertRaisesRegex(ValueError, "target-newlib report differs"),
+                ):
+                    verify_archive(path)
 
     def test_receipts_normalize_the_known_external_toolchain_only(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
