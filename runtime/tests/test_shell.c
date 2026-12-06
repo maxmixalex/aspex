@@ -35,8 +35,11 @@ static unsigned char screens[2][127][256];
 static unsigned screen_index, surface_calls, launch_count, install_count, describe_count;
 static unsigned transfer_count, resize_count;
 static unsigned migration_count, migration_failures;
+static unsigned create_count, space_count;
+static ax_u32 create_sectors;
 static unsigned prepare_count;
 static ax_status inspect_status, prepare_status;
+static ax_status disk_result, create_result, migration_result;
 static ax_u32 installed_kind = AX_INSTALL_AXF, inspected_app_id = 7;
 static const ax_u32* keys;
 static size_t key_count, key_index;
@@ -283,13 +286,21 @@ static ax_u32 mock_key(ax_u32 timeout) {
 }
 static ax_status mock_status(void* context, struct ax_storage_status* out) {
   (void)context;
+  if (disk_result)
+    return disk_result;
   *out = (struct ax_storage_status){65536, 48000, 0, 0};
   return AX_OK;
 }
 static ax_status mock_create(void* context, ax_u32 sectors) {
   (void)context;
-  (void)sectors;
-  return AX_E_EXISTS;
+  assert(!live_handles);
+  ++create_count;
+  create_sectors = sectors;
+  if (!create_result) {
+    disk_result = AX_OK;
+    migration_result = AX_OK;
+  }
+  return create_result;
 }
 static ax_status mock_transfer(void* context) {
   (void)context;
@@ -341,6 +352,7 @@ static ax_status mock_resize(void* context, ax_u32 sectors) {
 }
 static ax_status mock_space(void* context, struct ax_storage_space* out) {
   (void)context;
+  ++space_count;
   *out = (struct ax_storage_space){128u << 20, 60u << 20, 4096};
   return AX_OK;
 }
@@ -362,7 +374,7 @@ static ax_status mock_migrate(void* context) {
     --migration_failures;
     return AX_E_NO_SPACE;
   }
-  return AX_OK;
+  return migration_result;
 }
 static ax_status mock_arm_diagnostic(void* context, const char* path) {
   (void)context;
@@ -421,6 +433,9 @@ static void setup(const char* parent, const char* name) {
   write_budget = -1;
   directory_budget = -1;
   prepare_count = migration_count = migration_failures = 0;
+  create_count = create_sectors = space_count = 0;
+  disk_result = migration_result = AX_OK;
+  create_result = AX_E_EXISTS;
   inspect_status = prepare_status = AX_OK;
   installed_kind = AX_INSTALL_AXF;
   inspected_app_id = 7;
@@ -650,6 +665,99 @@ static void migration_gate_test(const char* directory) {
   assert(migration_count == previous + 1 && s->migration_status == AX_OK);
   shell_free(s);
 }
+static void first_capacity_test(const char* directory) {
+  struct ax_shell_ops migrating = {
+      .size = sizeof(migrating), .launch = mock_launch, .migrate = mock_migrate};
+  static const ax_u32 capacities[] = {32, 16, 64, 20};
+  for (unsigned i = 0; i < 4; ++i) {
+    char fixture[32];
+    fixture_format(fixture, sizeof(fixture), "first-capacity-%u", i);
+    setup(directory, fixture);
+    file_data("/Apps/ALPHA.AXF", "a", 1);
+    disk_result = AX_E_NOT_FOUND;
+    migration_result = AX_MIGRATION_NEEDS_VOLUME;
+    create_result = AX_OK;
+    ax_u32 sequence[20];
+    unsigned n = 0;
+    for (unsigned j = 0; j < i; ++j)
+      sequence[n++] = AX_KEY_DOWN;
+    sequence[n++] = AX_KEY_F1;
+    if (i == 3) {
+      sequence[n++] = AX_KEY_F4; /* Clear the custom default "32". */
+      sequence[n++] = 43;        /* Physical digit 2. */
+      sequence[n++] = 47;        /* Physical digit 0. */
+      sequence[n++] = KEY_ENTER;
+    }
+    sequence[n++] = AX_KEY_F1; /* Confirm explicit creation. */
+    sequence[n++] = AX_KEY_F1; /* RUN only after the second migration succeeds. */
+    sequence[n++] = AX_KEY_ON_C;
+    key_sequence(sequence, n);
+    assert(ax_shell_run(&api, &migrating) == AX_OK);
+    assert(key_index == key_count && create_count == 1 && migration_count == 2);
+    assert(create_sectors == capacities[i] * 2048u && launch_count == 1 && space_count == 1);
+    assert(!live_allocations && !live_handles);
+  }
+  setup(directory, "first-cancel");
+  file_data("/Apps/ALPHA.AXF", "a", 1);
+  disk_result = AX_E_NOT_FOUND;
+  migration_result = AX_MIGRATION_NEEDS_VOLUME;
+  create_result = AX_OK;
+  KEYS(AX_KEY_F6, AX_KEY_F1, AX_KEY_F6, AX_KEY_ON_C);
+  assert(ax_shell_run(&api, &migrating) == AX_OK);
+  END_KEYS;
+  assert(!create_count && !launch_count && migration_count == 1);
+  struct shell* s = shell_new();
+  s->ops = &migrating;
+  s->migration_status = AX_MIGRATION_NEEDS_VOLUME;
+  /* Cancelling the confirmation also preserves the first-volume gate. */
+  KEYS(AX_KEY_F1, AX_KEY_F6);
+  migrate_data(s, 0);
+  END_KEYS;
+  assert(s->migration_status == AX_MIGRATION_NEEDS_VOLUME && !create_count);
+  /* File/disk tools remain available; explicit CREATE retries the selection. */
+  KEYS(AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_F1, AX_KEY_DOWN, AX_KEY_F1, AX_KEY_F1);
+  disk_menu(s);
+  END_KEYS;
+  assert(s->migration_status == AX_OK && create_count == 1 && create_sectors == 32768);
+  shell_free(s);
+  setup(directory, "first-recovery");
+  disk_result = AX_E_NOT_FOUND;
+  migration_result = AX_E_DIRTY;
+  create_result = AX_OK;
+  KEYS(AX_KEY_F6, AX_KEY_ON_C);
+  assert(ax_shell_run(&api, &migrating) == AX_OK);
+  END_KEYS;
+  assert(!create_count && !space_count && migration_count == 1);
+  s = shell_new();
+  s->ops = &migrating;
+  s->migration_status = AX_E_DIRTY;
+  KEYS(AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_F1, AX_KEY_F6);
+  disk_menu(s);
+  END_KEYS;
+  assert(!create_count && !space_count); /* Lost-volume recovery cannot use CREATE. */
+  /* An unknown read error remains retryable without becoming fresh by default. */
+  migration_result = AX_E_IO;
+  KEYS(AX_KEY_F6);
+  migrate_data(s, 0);
+  END_KEYS;
+  assert(s->migration_status == AX_E_IO && !create_count);
+  migration_result = AX_MIGRATION_NEEDS_VOLUME;
+  create_result = AX_E_NO_SPACE;
+  KEYS(AX_KEY_F1, AX_KEY_F1, AX_KEY_F6);
+  migrate_data(s, 0);
+  END_KEYS;
+  assert(s->migration_status == AX_E_NO_SPACE && create_count == 1 && !launch_count);
+  create_result = AX_OK;
+  KEYS(AX_KEY_DOWN, AX_KEY_F1, AX_KEY_F1);
+  migrate_data(s, 0);
+  END_KEYS;
+  assert(s->migration_status == AX_OK && create_count == 2 && create_sectors == 32768);
+  /* An existing volume never opens the capacity selector during migration. */
+  unsigned previous_space = space_count;
+  migrate_data(s, 0);
+  assert(space_count == previous_space && create_count == 2);
+  shell_free(s);
+}
 static void directory_failure_test(const char* directory) {
   setup(directory, "directory-errors");
   file_data("/Apps/A.TXT", "a", 1);
@@ -742,6 +850,7 @@ int main(int argc, char** argv) {
   update_and_disk_test(argv[1]);
   preview_test(argv[1]);
   migration_gate_test(argv[1]);
+  first_capacity_test(argv[1]);
   directory_failure_test(argv[1]);
   maintenance_test(argv[1]);
   assert(opened == closed && !live_handles && !live_allocations);

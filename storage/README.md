@@ -45,7 +45,15 @@ written by a PC remain readable.
 
 The default primary payload is 32 MiB (65,536 sectors). Explicit 16 MiB, 64 MiB
 and custom sector counts are supported after checking the actual original
-allocator. Apps are ordinary AXF files anywhere in FAT; `/Apps` is the suggested
+allocator. On a genuine first launch, Shell offers 32 MiB by default, 16 MiB,
+64 MiB or a custom whole MiB size before creating anything. Cancelling leaves
+file/disk tools available and keeps application RUN blocked until creation and
+migration succeed. Existing volumes do not show this prompt. Both migration and
+the CREATE service require exact absence of `ASPEXUSB.DAT`, `ASPEXALT.DAT`,
+`AX3MIG0.DAT`, `AX3MIG1.DAT`, `AX3RET0.DAT` and `AX3RET1.DAT`; an empty, damaged
+or unreadable record is recovery evidence, never permission to create a replacement.
+Restoring a missing READY/DONE volume and retrying migration preserves its journal.
+Apps are ordinary AXF files anywhere in FAT; `/Apps` is the suggested
 location. The initial layout also includes `/Data`, `/Resources`, `/Documents`,
 `/System`, and `/System/Updates`. Shell startup checks this layout on existing
 volumes as well, including completed migrations. It creates only missing
@@ -58,6 +66,11 @@ use `/Data/<8-digit-app-id>/`; the legacy workspace file API aliases this FAT na
 `Documents`、`System/Updates`。此检查只创建缺少的目录，保留已有文件内容及
 历史根目录下的 `Updates`；同名普通文件会明确报错，不会被覆盖。应用仍可放在
 任何目录运行，目录初始化也不会把需要恢复的卷变为可写或重新格式化。
+
+真正首次缺盘时，Shell 提供默认 32 MiB、16 MiB、64 MiB 与自定义整数 MiB，
+显示原厂剩余空间，确认后才创建。取消后仍能使用文件／磁盘工具，但 RUN 保持
+禁用。主副容器或任何迁移／清理记录尚存、损坏或读取失败时，首次提示与 CREATE
+均不能创建空卷替代原数据；应恢复原卷并重试迁移。已有卷不弹容量选择。
 
 This default is an allocation size, not an
 application-size or physical-device-capacity limit. Creating a different size

@@ -1,6 +1,7 @@
 #ifndef ASPEX_RUNTIME_SHELL_H
 #define ASPEX_RUNTIME_SHELL_H
 #include "aspex.h"
+#include "ax_migration_status.h"
 
 #define AX_MAINTENANCE_APP_ID 0x4158554eu
 #define AX_DIAGNOSTIC_APP_ID 0x41584447u

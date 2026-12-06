@@ -3,6 +3,7 @@
 #include "ax_environment.h"
 #include "ax_loader.h"
 #include "ax_catalog.h"
+#include "ax_migration_status.h"
 
 /* Original-OS bindings stay in the identity-checked integration adapter.
  * The migration engine never starts an application or rewrites a source. */

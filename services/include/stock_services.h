@@ -108,6 +108,10 @@ struct ax_service_scope* ax_resource_scope(void*);
 /* begin makes an invocation-local API copy with its own context. */
 void ax_services_begin(struct ax_service_scope*, ax_u32, struct ax_api*);
 ax_status ax_services_share_volume(struct ax_service_scope*, struct ax_service_scope*);
+/* Read-only first-volume gate. Only exact absence of both containers and all
+ * migration/retirement records permits creation; existing bytes require
+ * recovery. Raw original-file errors never count as absence. */
+ax_status ax_services_volume_creation_check(struct ax_service_scope*);
 void ax_services_workspace(struct ax_service_scope*, struct ax_api*, void*,
                            const struct ax_workspace_backend*);
 /* end is idempotent; a close error is returned after every cleanup is tried. */

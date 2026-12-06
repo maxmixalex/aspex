@@ -59,11 +59,15 @@ reopens older user data.
 
 ## Enter and populate the native environment
 
-Open the single original **Aspex** entry or press **ALPHA + APPS**. Native
-preparation creates a default 32 MiB FAT volume when needed and migrates legacy
-data through the native adapter. Existing data is retained. If migration fails,
+Open the single original **Aspex** entry or press **ALPHA + APPS**. A genuine
+first launch offers 32 MiB by default, 16 MiB, 64 MiB or a custom whole MiB size;
+creation starts only after confirmation and checks actual original free space.
+Cancelling leaves file/disk tools available while RUN stays blocked. Existing
+volumes skip this choice. A missing volume with any remaining migration or
+retirement record requires recovery; CREATE cannot replace it with an empty disk.
+Native preparation migrates legacy data through the adapter. If migration fails,
 RUN remains blocked and the Shell reports the error while file/disk tools stay
-available. Inspect space, grow/create as appropriate, then use **DISK → RETRY
+available. Restore a missing volume or inspect space and grow as needed, then use **DISK → RETRY
 DATA MIGRATION**. Successful create/grow also retries preparation.
 
 Use **DISK → USB TRANSFER** to copy ordinary AXFs into `/Apps` and external

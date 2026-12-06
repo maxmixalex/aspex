@@ -2,6 +2,7 @@
 #include "ax_exchange.h"
 #include "stock_services.h"
 #include "aspex_boot.h"
+#include "ax_transfer.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -10,6 +11,11 @@
 static ax_u8* disk_bytes;
 static const ax_u32 disk_size = AX_EXCHANGE_HEADER_BYTES + 8192u * 512u;
 static unsigned live;
+static int missing_disk, raw_close_failure;
+static unsigned created_disks;
+static ax_u32 created_sectors;
+static const char* raw_failure_name;
+static ax_i32 raw_open_error;
 static void* allocate(ax_u32 bytes) {
   void* p = malloc(bytes);
   if (p)
@@ -50,7 +56,16 @@ static ax_u32 disk_length(void* ctx) {
 static const struct ax_exchange_backend disk = {0,           disk_read, disk_write, disk_sync,
                                                 disk_length, allocate,  release};
 ax_status ax_exchange_stock_open(ax_u32 sectors, struct ax_exchange** volume) {
-  assert(!sectors);
+  if (sectors) {
+    assert(missing_disk);
+    missing_disk = 0;
+    ++created_disks;
+    created_sectors = sectors;
+    /* Keep this fault fixture at 4 MiB; capacity/format geometry has separate
+     * real FatFs tests. This seam records the exact requested allocation. */
+  }
+  if (missing_disk)
+    return AX_E_NOT_FOUND;
   return ax_exchange_open(&disk, volume);
 }
 ax_status ax_exchange_stock_close(struct ax_exchange* volume) {
@@ -126,6 +141,8 @@ static ax_i32 raw_open(const ax_u16* name, const char* mode) {
     return -7;
   char ascii[80];
   name_ascii(name, ascii);
+  if (raw_failure_name && !strcmp(ascii, raw_failure_name))
+    return raw_open_error;
   if (deny_companion_once && !strcmp(ascii, "Legacy A.hpappnote")) {
     deny_companion_once = 0;
     return (ax_i32)0xf030500c;
@@ -194,7 +211,7 @@ static ax_i32 raw_close(ax_i32 handle) {
     return 0;
   assert(handle >= 0 && handle < 20 && handles[handle].open);
   handles[handle].open = 0;
-  return 0;
+  return raw_close_failure ? -1 : 0;
 }
 static ax_i32 raw_seek(ax_i32 handle, ax_i32 at, ax_u32 origin) {
   assert(!origin && at >= 0 && (ax_u32)at <= files[handles[handle].file].bytes);
@@ -227,12 +244,16 @@ static ax_i32 raw_sync(void) {
   pending_grant = 0;
   return 0;
 }
+static void* no_surface(void) {
+  return 0;
+}
 static const struct ax_resource_backend resources = {.allocate = allocate,
                                                      .release = release,
                                                      .open = raw_open,
                                                      .read = raw_read,
                                                      .write = raw_write,
                                                      .close = raw_close,
+                                                     .surface = no_surface,
                                                      .sync = raw_sync,
                                                      .seek = raw_seek,
                                                      .size = raw_size};
@@ -266,19 +287,8 @@ ax_i32 ax_stock_file_long_name(ax_i32 handle, ax_i32 index, ax_u16* name) {
   }
   return 0;
 }
-static ax_status disk_status(void* context, struct ax_storage_status* out) {
-  struct ax_exchange* volume;
-  ax_status status = ax_exchange_scope_volume(context, &volume);
-  if (!status)
-    *out = (struct ax_storage_status){8192, 0, 0, 0};
-  return status;
-}
-static ax_status create_disk(void* context, ax_u32 sectors) {
-  (void)context;
-  (void)sectors;
-  abort();
-}
-const struct ax_storage_api ax_storage_services = {.status = disk_status, .create = create_disk};
+const struct ax_storage_api ax_storage_services = {.status = ax_storage_status,
+                                                   .create = ax_storage_create};
 const struct ax_api ax_services = {0};
 static int32_t bank_open(void* context, uint32_t id, int writing) {
   (void)context;
@@ -570,6 +580,10 @@ static void begin_case(struct ax_service_scope* scope) {
   fail_unlink_at = fail_after_unlink = 0;
   sync_denials = retained_remove_calls = 0;
   pending_grant = retain_catalog = 0;
+  missing_disk = raw_close_failure = 0;
+  created_disks = created_sectors = 0;
+  raw_failure_name = 0;
+  raw_open_error = 0;
   recreate_companions = 1;
   disk_bytes = calloc(1, disk_size);
   assert(disk_bytes && ax_exchange_format(&disk, 8192) == AX_OK);
@@ -817,6 +831,72 @@ static void primary_layout_test(void) {
   expect_prepare(&scope, AX_OK, "layout retry follows explicit clean host handoff");
   end_case(&scope);
 }
+static void first_volume_test(void) {
+  static const char* const protected_names[] = {"ASPEXUSB.DAT", "ASPEXALT.DAT", "AX3MIG0.DAT",
+                                                "AX3MIG1.DAT",  "AX3RET0.DAT",  "AX3RET1.DAT"};
+  struct ax_service_scope scope;
+  begin_case(&scope);
+  missing_disk = 1;
+  unsigned originals = file_count;
+  expect_prepare(&scope, AX_MIGRATION_NEEDS_VOLUME, "genuine first installation requests a size");
+  assert(!created_disks && !removed && file_count == originals);
+  expect_prepare(&scope, AX_MIGRATION_NEEDS_VOLUME, "cancellation never creates a volume");
+  assert(!created_disks && !removed && file_count == originals);
+  assert(ax_storage_create(&scope, 16u * 2048u) == AX_OK);
+  assert(created_disks == 1 && created_sectors == 16u * 2048u);
+  expect_prepare(&scope, AX_OK, "explicit creation precedes migration");
+  assert(removed == 2);
+  end_case(&scope);
+  for (unsigned i = 0; i < sizeof(protected_names) / sizeof(protected_names[0]); ++i) {
+    begin_case(&scope);
+    missing_disk = 1;
+    add_file(protected_names[i], "", 0);
+    originals = file_count;
+    expect_prepare(&scope, AX_E_DIRTY, "even empty protected evidence requires recovery");
+    assert(ax_storage_create(&scope, 65536) == AX_E_DIRTY);
+    assert(!created_disks && !removed && file_count == originals);
+    raw_close_failure = 1;
+    expect_prepare(&scope, AX_E_IO, "a failed close is not proof of absence");
+    assert(ax_storage_create(&scope, 65536) == AX_E_IO);
+    raw_close_failure = 0;
+    end_case(&scope);
+  }
+  static const ax_i32 failures[] = {-1, -7, (ax_i32)0xf030500du};
+  for (unsigned i = 0; i < sizeof(protected_names) / sizeof(protected_names[0]); ++i) {
+    begin_case(&scope);
+    missing_disk = 1;
+    raw_failure_name = protected_names[i];
+    for (unsigned j = 0; j < sizeof(failures) / sizeof(failures[0]); ++j) {
+      raw_open_error = failures[j];
+      expect_prepare(&scope, AX_E_IO, "every unknown original-file result blocks creation");
+      assert(ax_storage_create(&scope, 65536) == AX_E_IO);
+      assert(!created_disks && !removed);
+    }
+    raw_open_error = (ax_i32)0xf030500cu;
+    expect_prepare(&scope, AX_MIGRATION_NEEDS_VOLUME, "an exact missing result permits retry");
+    raw_failure_name = 0;
+    end_case(&scope);
+  }
+  begin_case(&scope);
+  fail_after_first_remove = 1;
+  expect_prepare(&scope, AX_E_IO, "interrupt after READY and the first retirement");
+  assert(removed == 1 && file_exists("AX3MIG0.DAT"));
+  reopen_case(&scope);
+  missing_disk = 1;
+  expect_prepare(&scope, AX_E_DIRTY, "a lost READY volume cannot become a new disk");
+  assert(ax_storage_create(&scope, 65536) == AX_E_DIRTY && !created_disks && removed == 1);
+  missing_disk = 0;
+  expect_prepare(&scope, AX_OK, "restored READY volume resumes normally");
+  reopen_case(&scope);
+  missing_disk = 1;
+  expect_prepare(&scope, AX_E_DIRTY, "a lost DONE volume cannot become a new disk");
+  assert(ax_storage_create(&scope, 65536) == AX_E_DIRTY && !created_disks && removed == 2);
+  missing_disk = 0;
+  expect_prepare(&scope, AX_OK, "restored DONE volume remains usable");
+  end_case(&scope);
+  puts("first volume: explicit capacity, six exact-missing checks, direct CREATE guard, "
+       "unknown/close failures and lost READY/DONE recovery passed");
+}
 int main(void) {
   assert(original_inventory_test() == 0);
   rewrite_and_resume_test();
@@ -827,6 +907,7 @@ int main(void) {
   cached_ledger_test();
   catalog_detach_test();
   primary_layout_test();
+  first_volume_test();
   puts("native retirement: destructor rewrites, persistent names, source changes, torn ledger, "
        "flush/unlink boundaries, exact final backups, corrupt receipts and ledger fallback passed");
   return 0;

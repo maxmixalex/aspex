@@ -9,6 +9,29 @@ static struct ax_service_scope* scope(void* context) {
 struct ax_service_scope* ax_resource_scope(void* context) {
   return scope(context);
 }
+ax_status ax_services_volume_creation_check(struct ax_service_scope* s) {
+  if (!scope(s) || !s->backend || !s->backend->open || !s->backend->close)
+    return AX_E_ARGUMENT;
+  if (s->path_parent || s->child_scopes || s->files || s->directories)
+    return AX_E_BUSY;
+  if (s->path_volume)
+    return AX_E_EXISTS;
+  static const char* const protected_names[] = {"ASPEXUSB.DAT", "ASPEXALT.DAT", "AX3MIG0.DAT",
+                                                "AX3MIG1.DAT",  "AX3RET0.DAT",  "AX3RET1.DAT"};
+  for (ax_u32 i = 0; i < sizeof(protected_names) / sizeof(protected_names[0]); ++i) {
+    ax_u16 name[16];
+    ax_u32 n = 0;
+    do {
+      name[n] = (ax_u8)protected_names[i][n];
+    } while (name[n++]);
+    ax_i32 handle = s->backend->open(name, "r");
+    if (handle >= 0)
+      return s->backend->close(handle) ? AX_E_IO : AX_E_DIRTY;
+    if ((ax_u32)handle != 0xf030500cu)
+      return AX_E_IO;
+  }
+  return AX_OK;
+}
 void ax_resource_scope_begin(struct ax_service_scope* s, ax_u32 app_id,
                              const struct ax_resource_backend* backend) {
   ax_u8* p = (ax_u8*)s;

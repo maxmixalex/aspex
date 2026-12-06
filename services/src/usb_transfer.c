@@ -84,6 +84,9 @@ ax_status ax_storage_create(void* context, ax_u32 sectors) {
     return AX_E_EXISTS;
   if (existing != AX_EXCHANGE_E_NOT_FOUND)
     return existing;
+  ax_status permitted = ax_services_volume_creation_check(scope);
+  if (permitted != AX_OK)
+    return permitted;
   void* surface = ax_app_managed_surface(scope);
   if (surface) {
     clear_surface(surface);

@@ -1423,8 +1423,14 @@ ax_status ax_native_environment_prepare(struct ax_service_scope* scope, const st
   struct ax_storage_status disk;
   if (!status) {
     status = ax_storage_services.status(scope, &disk);
-    if (status == AX_E_NOT_FOUND && !journal.state)
-      status = ax_storage_services.create(scope, 32u * 2048u);
+    if (status == AX_E_NOT_FOUND) {
+      /* A missing mount is not proof of first installation: the selected
+       * alternate, a torn journal or a completed migration may still exist.
+       * Never replace that evidence with an empty volume. */
+      status = ax_services_volume_creation_check(scope);
+      if (!status)
+        status = AX_MIGRATION_NEEDS_VOLUME;
+    }
   }
   if (!status) {
     /* Existing exchange volumes also become primary filesystems. Complete
