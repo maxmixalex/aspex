@@ -69,6 +69,25 @@ LICENSE_FILES = (
     "sdk/licenses/gcc-debian-packaging.txt",
     "sdk/licenses/README.md",
 )
+ARCHIVE_HOST_FILES = (
+    "migration/__init__.py",
+    "migration/msc_archive.py",
+    "migration/msc_format.py",
+    "migration/snapshot.py",
+    "tools/json_data.py",
+)
+ARCHIVE_HELPER_SOURCES = (
+    "migration/src/stock19148.c",
+    "apps/app.ld",
+    "bootstrap/include/aspex_boot.h",
+    "migration/include/ax_migration.h",
+    "migration/include/ax_msc_archive.h",
+    "migration/include/ax_uninstall.h",
+    "runtime/include/ax_diagnostic.h",
+    "services/include/aspex.h",
+    "sdk/include/aspex_text.h",
+)
+ARCHIVE_FEATURES = ["archive-only-v1", "startup-diagnostic-v1", "fat-archive-sink-v1"]
 
 
 def sha256(data: bytes) -> str:
@@ -342,6 +361,8 @@ A resident ARM application environment inside the original HP 39gII OS.
   content and seek checks; copy it to `ASPEX:/Resources/sdk-large.dat`.
 - `symbols/`: exact application ELF files. The Runtime ELF is in `runtime/`.
 - `SDK/`: standalone source/build kit with locked dependencies and licenses.
+- `maintenance/`: the read-only AXDG archive helper, its build receipt, and a
+  Python standard-library host tool for verified external MSC backups.
 - `receipts/`: build and host/ARM contract evidence, with execution scope stated.
 - `SHA256SUMS`: hashes of every other archive member.
 
@@ -365,6 +386,12 @@ The validated inactive bank is committed transactionally. Exit and reopen
 Aspex to activate it. Bootstrap retains immutable recovery code if mutable
 Runtime selection is unavailable. Updating an application or Runtime does not
 require rebuilding the firmware for each app.
+
+For original-system data archives, follow `maintenance/README.md`. The dedicated
+AXDG is staged from Shell for controlled startup after normal OFF. Its host tool
+reads the mounted USB volume and writes a new backup to another filesystem;
+Python is needed only for this optional archival operation. Ordinary AXF use
+and standard USB file transfers require no PC Manager or special host driver.
 
 The raw `bootstrap/addon.bin` is not a firmware-updater input. Initial Bootstrap
 installation and recovery use the revision-specific deployment workflow and
@@ -413,6 +440,83 @@ def sdk_entries(version: str) -> dict[str, bytes]:
     entries = {member_name(relative): file_bytes(ROOT / relative) for relative in sorted(sources)}
     entries["README.md"] = sdk_readme(version)
     return entries
+
+
+def validate_archive_helper(data: bytes, report: dict[str, object]) -> None:
+    parsed = parse_application(data).metadata
+    if (
+        report.get("schema") != "aspex.native-migration-helper.v1"
+        or report.get("mode") != "archive"
+        or report.get("features") != ARCHIVE_FEATURES
+        or report.get("artifact") != "aspex-original-archive.axf"
+        or report.get("physical_device_acceptance") is not False
+        or report.get("original_os_execution_in_this_build") is not False
+        or report.get("artifact_sha256") != sha256(data)
+        or parsed["app_id"] != 0x41584447
+        or parsed["app_version"] < 0x30000
+        or parsed["abi"] != 0x10004
+        or parsed["min_core"] != 0x10004
+        or parsed["capabilities"] != 1058
+        or parsed["entry_kind"] != 1
+    ):
+        raise ValueError("The platform requires the exact read-only startup archive helper")
+    package = object_value(report.get("package"), "archive helper package")
+    if (
+        package.get("sha256") != sha256(data)
+        or package.get("elf_sha256") != report.get("elf_sha256")
+        or any(package.get(key) != value for key, value in parsed.items())
+    ):
+        raise ValueError("The archive helper metadata differs from its build receipt")
+    sources = object_value(report.get("source_sha256"), "archive helper sources")
+    if set(sources) != set(ARCHIVE_HELPER_SOURCES) or any(
+        not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None
+        for value in sources.values()
+    ):
+        raise ValueError("The archive helper source closure is incomplete")
+
+
+def maintenance_entries(
+    build_dir: Path, reproduction: dict[str, object]
+) -> tuple[dict[str, object], dict[str, bytes]]:
+    contract = object_value(reproduction.get("archive_helper"), "archive helper reproduction")
+    report = load_object(build_dir / "archive-helper/build.json")
+    if (
+        contract.get("mode") != "archive"
+        or contract.get("report") != "archive-helper/build.json"
+        or contract.get("artifact_sha256") != report.get("artifact_sha256")
+        or contract.get("original_os_execution_in_this_build") is not False
+    ):
+        raise ValueError("The reproduced archive helper differs from its component receipt")
+    hashes = object_value(reproduction["deliverable_sha256"], "deliverable checksums")
+    entries: dict[str, bytes] = {}
+    for extension, key, destination in (
+        ("axf", "artifact_sha256", "maintenance/aspex-original-archive.axf"),
+        ("elf", "elf_sha256", "symbols/aspex-original-archive.elf"),
+    ):
+        relative = "archive-helper/aspex-original-archive." + extension
+        if hashes.get(relative) != report.get(key):
+            raise ValueError("The archive helper artifact differs from its reproduction receipt")
+        entries[destination] = verified(build_dir / relative, report[key])
+    validate_archive_helper(entries["maintenance/aspex-original-archive.axf"], report)
+    if object_value(report["package"]).get("elf_bytes") != len(
+        entries["symbols/aspex-original-archive.elf"]
+    ):
+        raise ValueError("The archive helper symbol size differs from its build receipt")
+    check_sources(report, "source_sha256")
+    entries["maintenance/build.json"] = json_bytes(portable(report, build_dir))
+    entries["maintenance/README.md"] = file_bytes(ROOT / "migration/ARCHIVE_USER.md")
+    entries["maintenance/PROTOCOL.md"] = file_bytes(ROOT / "migration/MSC_ARCHIVE.md")
+    host = {"maintenance/host/" + name: file_bytes(ROOT / name) for name in ARCHIVE_HOST_FILES}
+    entries.update(host)
+    return {
+        "schema": "aspex.archive-tools.v1",
+        "helper": "maintenance/aspex-original-archive.axf",
+        "helper_report": "maintenance/build.json",
+        "helper_sha256": report["artifact_sha256"],
+        "host_source_sha256": {name: sha256(data) for name, data in host.items()},
+        "conversion_authorized": False,
+        "packaging_executes_original_os": False,
+    }, entries
 
 
 def collect(build_dir: Path, expected_runtime: str | None) -> tuple[str, dict[str, bytes]]:
@@ -530,6 +634,10 @@ def collect(build_dir: Path, expected_runtime: str | None) -> tuple[str, dict[st
         entries["Resources/sdk-large.dat"], entries["receipts/target-newlib.json"]
     )
     host_shell, entries["receipts/shell.json"] = shell_contracts(build_dir, reproduction)
+    archive_tools, maintenance = maintenance_entries(build_dir, reproduction)
+    if entries.keys() & maintenance.keys():
+        raise ValueError("Duplicate maintenance package member")
+    entries.update(maintenance)
     entries["build.json"] = json_bytes(
         {
             "schema": "aspex.platform-distribution.v1",
@@ -545,6 +653,7 @@ def collect(build_dir: Path, expected_runtime: str | None) -> tuple[str, dict[st
             "host_sdk_contracts": {"result": "pass"},
             "target_newlib_contracts": newlib_contracts,
             "host_shell_contracts": host_shell,
+            "archive_tools": archive_tools,
             "packaging_executes_original_os": False,
             "includes_firmware": False,
             "includes_arm_toolchain": False,
@@ -639,6 +748,53 @@ def verify_archived_native(archive: zipfile.ZipFile, prefix: str, expected: dict
     validate_shell_report(decode_object(archive.read(prefix + name), "resident Shell report"))
 
 
+def verify_archived_maintenance(
+    archive: zipfile.ZipFile, prefix: str, expected: dict[str, str]
+) -> None:
+    record = (
+        decode_object(archive.read(prefix + "build.json"), "platform receipt")
+        if "build.json" in expected
+        else {}
+    )
+    present = {name for name in expected if name.startswith("maintenance/")}
+    symbol = "symbols/aspex-original-archive.elf"
+    if not present and "archive_tools" not in record and symbol not in expected:
+        return
+    host_names = {"maintenance/host/" + name for name in ARCHIVE_HOST_FILES}
+    required = host_names | {
+        "maintenance/aspex-original-archive.axf",
+        "maintenance/build.json",
+        "maintenance/README.md",
+        "maintenance/PROTOCOL.md",
+    }
+    if present != required or symbol not in expected:
+        raise ValueError("The maintenance package differs from its complete source allowlist")
+    contract = object_value(record.get("archive_tools"), "archive tools receipt")
+    if (
+        contract.get("schema") != "aspex.archive-tools.v1"
+        or contract.get("helper") != "maintenance/aspex-original-archive.axf"
+        or contract.get("helper_report") != "maintenance/build.json"
+        or contract.get("conversion_authorized") is not False
+        or contract.get("packaging_executes_original_os") is not False
+    ):
+        raise ValueError("The archive tools receipt changes its read-only execution scope")
+    host_hashes = object_value(contract.get("host_source_sha256"), "archive host source hashes")
+    if set(host_hashes) != host_names or any(
+        host_hashes[name] != expected[name] for name in host_names
+    ):
+        raise ValueError("The standalone archive host sources differ from their receipt")
+    data = archive.read(prefix + "maintenance/aspex-original-archive.axf")
+    report = decode_object(archive.read(prefix + "maintenance/build.json"), "archive helper")
+    if (
+        contract.get("helper_sha256") != sha256(data)
+        or report.get("elf_sha256") != expected[symbol]
+    ):
+        raise ValueError("The archive helper differs from its artifact receipt")
+    validate_archive_helper(data, report)
+    if object_value(report["package"]).get("elf_bytes") != len(archive.read(prefix + symbol)):
+        raise ValueError("The archived helper symbol size differs from its build receipt")
+
+
 def verify_archive(path: Path) -> dict[str, object]:
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
@@ -676,6 +832,7 @@ def verify_archive(path: Path) -> dict[str, object]:
                 )
         verify_archived_newlib(archive, prefix, expected)
         verify_archived_native(archive, prefix, expected)
+        verify_archived_maintenance(archive, prefix, expected)
         for relative in (
             "LICENSE",
             "licenses/LICENSE.FatFs",

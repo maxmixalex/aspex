@@ -612,6 +612,7 @@ class PlatformDistribution(unittest.TestCase):
             with (
                 patch("tools.bundle_platform.release_version", return_value=("3.0.0", 0x30000)),
                 patch("tools.bundle_platform.sdk_entries", return_value={}),
+                patch("tools.bundle_platform.maintenance_entries", return_value=({}, {})),
             ):
                 version, collected = collect(directory, None)
                 self.assertEqual(version, "3.0.0")

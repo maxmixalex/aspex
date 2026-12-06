@@ -180,6 +180,26 @@ def main() -> int:
             "--toolchain-prefix",
             "arm-none-eabi-",
         )
+        run_command(
+            "archive-helper",
+            [
+                sys.executable,
+                "-m",
+                "migration",
+                "build-helper",
+                "--mode",
+                "archive",
+                "--output",
+                out / "archive-helper",
+            ],
+        )
+        archive_helper = load_object(out / "archive-helper/build.json")
+        receipt["archive_helper"] = {
+            "mode": "archive",
+            "report": "archive-helper/build.json",
+            "artifact_sha256": archive_helper["artifact_sha256"],
+            "original_os_execution_in_this_build": False,
+        }
         core = load_object(out / "runtime-build/build.json")
         applications = load_object(out / "app-build/build-report.json")
         receipt["independent_build_check"] = check_independent_links(
@@ -287,6 +307,8 @@ def main() -> int:
             out / "bootstrap/addon.elf",
             out / "runtime-build/aspex-runtime.elf",
             out / "runtime/aspex-runtime.axrt",
+            out / "archive-helper/aspex-original-archive.axf",
+            out / "archive-helper/aspex-original-archive.elf",
         ]
         if stock:
             artifact_paths.append(out / "firmware/aspex-runtime-rev19148.sb")

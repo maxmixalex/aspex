@@ -33,6 +33,9 @@ class Reproduction(unittest.TestCase):
             del kwargs
             commands.append(command)
             script = command[1]
+            is_archive = command[1:4] == ["-m", "migration", "build-helper"]
+            if failure == "archive-helper" and is_archive:
+                return subprocess.CompletedProcess(command, 9)
             if failure and script.endswith(failure):
                 return subprocess.CompletedProcess(command, 9)
             if script.endswith("integration/build_runtime.py"):
@@ -95,6 +98,11 @@ class Reproduction(unittest.TestCase):
                         },
                     },
                 )
+            elif is_archive:
+                self.assertEqual(command[command.index("--mode") + 1], "archive")
+                artifact("archive-helper/aspex-original-archive.axf")
+                artifact("archive-helper/aspex-original-archive.elf")
+                write("archive-helper/build.json", {"artifact_sha256": "archive fixture hash"})
             else:
                 self.assertEqual(command[1:], ["-m", "unittest", "tests.test_shell", "-v"])
             return subprocess.CompletedProcess(command, 0)
@@ -126,6 +134,13 @@ class Reproduction(unittest.TestCase):
             self.assertEqual(receipt["test_fixture_applications"], ["fixture"])
             rows = [object_value(row) for row in list_value(receipt["applications"])]
             self.assertEqual([row["artifact"] for row in rows], ["normal"])
+            archive = object_value(receipt["archive_helper"])
+            self.assertEqual(archive["mode"], "archive")
+            self.assertFalse(archive["original_os_execution_in_this_build"])
+            self.assertIn(
+                "archive-helper/aspex-original-archive.axf",
+                object_value(receipt["deliverable_sha256"]),
+            )
             shell = load_object(output / "shell-checks.json")
             self.assertFalse(shell["arm_execution"])
             self.assertFalse(shell["original_os_execution"])
@@ -165,6 +180,17 @@ class Reproduction(unittest.TestCase):
             core["commands"] = [["gcc", "-nostdlib", str(output / "unrecorded.o")]]
             with self.assertRaisesRegex(ValueError, "independently compiled"):
                 reproduce.check_independent_links(core, apps, output)
+
+    def test_failed_archive_build_cannot_publish_platform_artifact_receipt(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "build"
+            status, _commands = self.run_fixture(output, "archive-helper")
+            self.assertEqual(status, 1)
+            receipt = load_object(output / "reproduce.json")
+            self.assertEqual(receipt["status"], "failed")
+            self.assertNotIn("archive_helper", receipt)
+            self.assertNotIn("deliverable_sha256", receipt)
+            self.assertTrue((output / "logs/archive-helper.log").is_file())
 
 
 if __name__ == "__main__":
