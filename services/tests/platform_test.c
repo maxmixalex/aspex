@@ -3,6 +3,7 @@
 #include "internal.h"
 #include "aspex_boot.h"
 #include "ax_catalog_runtime.h"
+#include "ax_platform.h"
 #include "ax_exchange.h"
 #include "ax_transfer.h"
 #include "private.h"
@@ -132,7 +133,7 @@ const struct axl_io ax_stock_io = {0,         opened,   reading,   writing, clos
                                    allocated, released, published, synced};
 const struct ax_api ax_services = {.magic = AX_API_MAGIC,
                                    .major = 1,
-                                   .minor = 6,
+                                   .minor = AX_ABI_MINOR,
                                    .size = sizeof(struct ax_api),
                                    .firmware_revision = AX_REV19148,
                                    .capabilities = AXL_CAPS};
@@ -316,7 +317,7 @@ static void load(const char* path) {
   FILE* file = fopen(path, "rb");
   assert(file && fseek(file, 0, SEEK_END) == 0);
   long length = ftell(file);
-  assert(length >= AXL_HEADER_BYTES && length < 100000);
+  assert(length >= AXRT_HEADER_BYTES && length < 100000);
   input.bytes = (uint32_t)length;
   input.data = malloc(input.bytes);
   assert(input.data && fseek(file, 0, SEEK_SET) == 0 &&
@@ -327,85 +328,57 @@ int main(int argc, char** argv) {
   load(argv[2]);
   struct ax_package_info description = {.size = sizeof(description)};
   state.allocation_limit = 1024;
-  assert(ax_storage_services.describe(&state.scope, "/Inbox/large.axf", &description) == AX_OK);
-  assert(state.maximum_allocation <= 1024 && description.package.app_id == 9 &&
-         description.minimum_abi == 0x10006 && description.minimum_core == 0x10006);
+  assert(ax_storage_services.describe(&state.scope, "/Apps/large.axf", &description) == AX_OK);
+  assert(state.maximum_allocation <= 1024 && description.package.app_id == 9);
   struct ax_install_info info;
-  assert(ax_storage_services.install(&state.scope, "/Inbox/large.axf", &info) == AX_E_RESOURCE);
-  struct axl_record record;
-  uint32_t file;
-  assert(axl_find(&ax_stock_io, 9, &record, &file) == AXL_E_NOTFOUND && !state.live);
+  assert(ax_storage_services.install(&state.scope, "/Apps/large.axf", &info) == AX_E_ARGUMENT);
+  struct axl_image image = {0};
+  assert(ax_platform_load(&state.scope, "/Apps/large.axf", &ax_services, &image) == AXL_E_RESOURCE);
+  assert(!image.allocation && !state.live && !input.opened && !state.writes);
   state.allocation_limit = 0;
   load(argv[1]);
-  state.projection_failure = AXL_E_IO;
-  assert(ax_storage_services.install_progress(&state.scope, "/Inbox/app.axf", &info, progress,
-                                              &state) == AX_E_IO);
-  assert(axl_find(&ax_stock_io, 9, &record, &file) == AXL_OK && record.version == 0x10000);
-  uint32_t sequence = record.sequence;
-  assert(!(state.phases & (1u << AX_INSTALL_COMPLETE)));
-  assert(ax_storage_services.install(&state.scope, "/Inbox/app.axf", &info) == AX_E_IO);
-  state.projection_failure = AXL_E_CONFLICT;
-  unsigned committed_writes = state.writes;
-  assert(ax_storage_services.install(&state.scope, "/Inbox/app.axf", &info) == AX_E_EXISTS &&
-         info.detail == AXL_E_CONFLICT && state.writes == committed_writes);
-  state.projection_failure = 0;
-  unsigned writes = state.writes;
-  assert(ax_storage_services.install_progress(&state.scope, "/Inbox/app.axf", &info, progress,
-                                              &state) == AX_OK);
-  assert(state.writes == writes && state.phases & (1u << AX_INSTALL_COMPLETE));
-  assert(axl_find(&ax_stock_io, 9, &record, &file) == AXL_OK && record.sequence == sequence);
-  axl_w32(input.data + 32, 0xFF00);
+  assert(ax_platform_load(&state.scope, "/anywhere/renamed.axf", &ax_services, &image) == AXL_OK);
+  assert(image.allocation && state.live == 1 && !input.opened && !state.writes);
+  assert(axl_unload(&ax_stock_io, &image) == AXL_OK && !state.live);
+  /* A current caller receives an icon extension; an old caller is bounded by
+   * its explicit capacity and retains its trailing canary. */
+  union {
+    struct ax_package_info alignment;
+    uint8_t bytes[sizeof(struct ax_package_info) + 16];
+  } old;
+  for (unsigned i = 0; i < sizeof(old.bytes); ++i)
+    old.bytes[i] = 0xA5;
+  struct ax_package_info* legacy = (struct ax_package_info*)old.bytes;
+  legacy->size = AX_PACKAGE_V1_6_BYTES;
+  assert(ax_storage_services.describe(&state.scope, "/Apps/app.axf", legacy) == AX_OK);
+  for (unsigned i = AX_PACKAGE_V1_6_BYTES; i < sizeof(old.bytes); ++i)
+    assert(old.bytes[i] == 0xA5);
+  axl_w32(input.data + 16, 0x10008);
   axl_w32(input.data + 84, 0);
   axl_w32(input.data + 84, ~axl_crc(~0u, input.data, input.bytes));
-  assert(ax_storage_services.install(&state.scope, "/Inbox/older.axf", &info) == AX_E_EXISTS &&
-         info.detail == AXL_E_VERSION && state.writes == writes);
+  assert(ax_storage_services.describe(&state.scope, "/Apps/future.axf", &description) == AX_E_ABI);
+  assert(description.minimum_abi == 0x10008 && !state.live && !state.writes);
   load(argv[1]);
-  axl_w32(input.data + 16, 0x10007);
-  axl_w32(input.data + 84, 0);
-  axl_w32(input.data + 84, ~axl_crc(~0u, input.data, input.bytes));
-  assert(ax_storage_services.describe(&state.scope, "/Inbox/future.axf", &description) ==
-             AX_E_ABI &&
-         description.minimum_abi == 0x10007 && !state.live && state.writes == writes);
-  load(argv[1]);
-  input.data[88] ^= 1; /* Change one printable internal-name byte. */
-  axl_w32(input.data + 84, 0);
-  axl_w32(input.data + 84, ~axl_crc(~0u, input.data, input.bytes));
-  assert(ax_storage_services.install(&state.scope, "/Inbox/conflict.axf", &info) == AX_E_EXISTS);
-  assert(state.writes == writes);
   input.data[88] ^= 1;
-  assert(ax_storage_services.inspect(&state.scope, "/Inbox/corrupt.axf", &info) == AX_E_TYPE &&
-         info.detail == AXL_E_CRC && state.writes == writes);
+  assert(ax_storage_services.inspect(&state.scope, "/Apps/corrupt.axf", &info) == AX_E_TYPE &&
+         info.detail == AXL_E_CRC && !state.writes);
+  assert(ax_platform_load(&state.scope, "/Apps/corrupt.axf", &ax_services, &image) == AXL_E_CRC);
+  assert(!image.allocation && !state.live && !input.opened);
   state.read_failure = 1;
-  assert(ax_storage_services.inspect(&state.scope, "/Inbox/read-error.axf", &info) == AX_E_IO);
+  assert(ax_storage_services.inspect(&state.scope, "/Apps/read-error.axf", &info) == AX_E_IO);
   assert(!input.opened && !state.live);
   state.read_failure = 0;
-  state.container_mode = 1;
-  state.maximum_live = 1;
+  assert(ax_storage_services.install_progress(&state.scope, "/Apps/corrupt.axf", &info,
+                                              progress, &state) == AX_E_TYPE);
+  assert(!(state.phases & (1u << AX_INSTALL_COMPLETE)) && !state.writes);
   free(input.data);
-  input.bytes = 64;
-  input.data = calloc(1, input.bytes);
-  assert(input.data);
-  input.data[0] = 0xF7;
-  input.data[1] = 1;
-  static const uint16_t name[] = {'T', 'e', 's', 't', 0};
-  axl_copy(input.data + 8, name, sizeof(name));
-  assert(ax_storage_services.install(&state.scope, "/Inbox/Test.axapp", &info) == AX_OK &&
-         info.kind == AX_INSTALL_AXAPP && state.prepare_calls == 1 && !state.live && !input.opened);
-  state.prepare_failure = AXL_E_RESOURCE;
-  assert(ax_storage_services.install(&state.scope, "/Inbox/Test.axapp", &info) == AX_E_RESOURCE &&
-         info.detail == AXL_E_RESOURCE && !state.live && !input.opened);
-  state.prepare_failure = 0;
-  assert(ax_storage_services.install(&state.scope, "/Inbox/Test.axapp", &info) == AX_OK &&
-         state.prepare_calls == 3 && !state.live && !input.opened);
-  state.import_failure = AXL_E_IO;
-  assert(ax_storage_services.install(&state.scope, "/Inbox/Test.axapp", &info) == AX_E_IO &&
-         state.prepare_calls == 3 && !state.live && !input.opened);
-  for (unsigned i = 1; i < 8; ++i)
-    assert(!state.handles[i].file);
-  for (unsigned i = 0; i < 24; ++i)
-    free(state.files[i].data);
-  free(input.data);
-  puts("PASS: bounded package inspection, allocation failure, committed Catalog retry, exact "
-       "duplicate, conflict and read cleanup");
+  puts("PASS: direct FAT loader, bounded metadata, old ABI bounds, OOM, CRC and read cleanup");
   return 0;
+}
+
+ax_status ax_storage_resize(void* context, ax_u32 sectors) {
+  (void)context; (void)sectors; return AX_E_UNAVAILABLE;
+}
+ax_status ax_storage_original_space(void* context, struct ax_storage_space* space) {
+  (void)context; (void)space; return AX_E_UNAVAILABLE;
 }

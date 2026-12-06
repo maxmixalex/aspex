@@ -78,6 +78,7 @@ void ax_catalog_message(const char*, int32_t);
 void ax_catalog_delete_confirm(void*, uint32_t);
 void ax_catalog_clear_confirm(void*, uint32_t);
 void ax_catalog_invalidate_view(void);
+int32_t ax_platform_entry_ensure(void);
 int ax_catalog_draw_row(void*, uint32_t, uintptr_t, uintptr_t, void*, int32_t, int32_t, int32_t,
                         int32_t*, uint32_t);
 static inline int ax_catalog_body_valid(const struct ax_catalog_body* body, uint32_t bytes) {

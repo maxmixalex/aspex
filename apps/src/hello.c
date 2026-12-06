@@ -16,7 +16,7 @@ int main(void) {
   api->line(surface, 229, 34, 229, 88, 7);
   aspex_draw_text(api, surface, 95, 49, "HELLO WORLD", 7);
   aspex_draw_text(api, surface, 74, 66, "NATIVE C ON HP 39GII", 7);
-  aspex_draw_text(api, surface, 80, 108, "F6 OR ON TO EXIT", 7);
+  aspex_draw_text(api, surface, 80, 108, "F6 OR ON TO SHELL", 7);
 
   for (;;) {
     ax_u32 key = api->key_wait(100);

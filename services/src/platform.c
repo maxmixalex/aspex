@@ -1,20 +1,15 @@
 #include "internal.h"
 #include "aspex_boot.h"
-#include "ax_catalog_runtime.h"
+#include "ax_platform.h"
 #include "ax_exchange.h"
 #include "ax_transfer.h"
 #include "private.h"
 #include "stock_storage.h"
 
-/* Seekable exchange sources feed the unchanged AXF validator and persistent
- * bank manager. The reader owns one FatFs handle; no whole-package copy is
- * held alongside the loader's checked image allocation. */
+/* Seekable FAT sources feed the AXF validator/execution loader and AXRT
+ * transaction. The reader owns one handle and bounded working buffers. */
 struct source {
   struct ax_exchange_file* file;
-  const uint8_t* memory;
-  const char* path;
-  void* container;
-  struct ax_catalog_distribution_view distribution;
   ax_u32 bytes;
   ax_u32 position;
   int open;
@@ -36,9 +31,7 @@ static int32_t read_source(void* context, uint32_t offset, void* data, uint32_t 
   struct source* source = context;
   if (offset > source->bytes || bytes > source->bytes - offset)
     return AXL_E_IO;
-  if (source->memory)
-    axl_copy(data, source->memory + offset, bytes);
-  else {
+  {
     ax_u32 position = 0, count = 0;
     if (ax_exchange_file_seek(source->file, (int32_t)offset, AX_SEEK_SET, &position) ||
         position != offset || ax_exchange_file_read(source->file, data, bytes, &count) ||
@@ -91,9 +84,7 @@ static void source_release(void* context, void* data) {
 }
 static int32_t source_publish(void* context, void* data, uint32_t bytes) {
   (void)context;
-  (void)data;
-  (void)bytes;
-  return AXL_OK; /* Validation only: this temporary image is never invoked. */
+  return ax_stock_io.publish(ax_stock_io.user, data, bytes);
 }
 static struct axl_io source_io(struct source* source) {
   const struct axl_io io = {source,         source_open,    source_read,
@@ -130,8 +121,32 @@ static int32_t inspect_app(struct source* source, struct ax_install_info* info,
     return status;
   info->app_id = metadata.h.app_id;
   info->version = metadata.h.version;
-  if (description)
+  if (description) {
     text_copy(description->name, metadata.display_name, metadata.display_name_bytes);
+    if (metadata.icon && metadata.icon_width && metadata.icon_height) {
+      uint32_t width = metadata.icon_width, height = metadata.icon_height;
+      uint32_t scale = width > height ? width : height;
+      description->icon_width = width > 16u ? 16u : width;
+      description->icon_height = height > 16u ? 16u : height;
+      if (scale > 16u) {
+        description->icon_width = (width * 16u) / scale;
+        description->icon_height = (height * 16u) / scale;
+        if (!description->icon_width)
+          description->icon_width = 1;
+        if (!description->icon_height)
+          description->icon_height = 1;
+      }
+      uint32_t source_stride = (width + 7u) / 8u;
+      uint32_t target_stride = (description->icon_width + 7u) / 8u;
+      for (uint32_t y = 0; y < description->icon_height; ++y)
+        for (uint32_t x = 0; x < description->icon_width; ++x) {
+          uint32_t sx = x * width / description->icon_width;
+          uint32_t sy = y * height / description->icon_height;
+          if (metadata.icon[sy * source_stride + sx / 8u] & (1u << (sx & 7u)))
+            description->icon[y * target_stride + x / 8u] |= (uint8_t)(1u << (x & 7u));
+        }
+    }
+  }
   /* The common validator checks header, metadata, CRC and every relocation
    * with bounded reads. Showing package details does not allocate execution
    * image, BSS or stack; the installation transaction retains that check. */
@@ -191,37 +206,6 @@ static int32_t inspect_runtime(struct source* source, struct ax_install_info* in
   info->version = header.module_version;
   return AX_OK;
 }
-static int32_t inspect_container(struct source* source, struct ax_install_info* info,
-                                 struct ax_package_info* description) {
-  source->container = source_allocate(source, source->bytes);
-  if (!source->container)
-    return AXL_E_RESOURCE;
-  for (uint32_t offset = 0; offset < source->bytes;) {
-    uint32_t count = source->bytes - offset;
-    if (count > 512u)
-      count = 512u;
-    if (read_source(source, offset, (uint8_t*)source->container + offset, count) != (int32_t)count)
-      return AXL_E_IO;
-    offset += count;
-  }
-  int32_t status = ax_catalog_inspect_distribution(&ax_stock_io, &ax_services, source->container,
-                                                   source->bytes, &source->distribution);
-  if (status)
-    return status;
-  const struct ax_catalog_distribution_view* view = &source->distribution;
-  info->kind = view->wire ? AX_INSTALL_AXAPP : AX_INSTALL_HPAPP;
-  info->app_id = view->header.app_id;
-  info->version = view->header.version;
-  if (description) {
-    text_copy(description->name, view->display_name, view->display_name_bytes);
-    description->minimum_bootstrap = AX_BOOT_ABI;
-    description->minimum_abi = view->header.abi;
-    description->required_capabilities = view->header.caps;
-    if (view->package && view->package_bytes >= AXL_HEADER_BYTES)
-      description->minimum_core = axl_u32(view->package + 24);
-  }
-  return AXL_OK;
-}
 static ax_status package_status(const struct ax_install_info* info) {
   if (!info->detail)
     return AX_OK;
@@ -263,9 +247,6 @@ static ax_status inspect_source(struct source* source, struct ax_install_info* i
       text_copy(description->name, "Aspex Runtime", 13);
       description->minimum_bootstrap = AX_BOOT_ABI;
     }
-  } else if (axl_u32(magic) == AX_CATALOG_TYPE || (magic[0] == 0xF7u && magic[1] == 1u)) {
-    info->kind = magic[0] == 0xF7u ? AX_INSTALL_AXAPP : AX_INSTALL_HPAPP;
-    info->detail = inspect_container(source, info, description);
   } else {
     info->kind = AX_INSTALL_AXF;
     info->detail = inspect_app(source, info, description);
@@ -277,7 +258,6 @@ static ax_status open_source(void* context, const char* path, struct source* sou
   if (!scope || !path)
     return AX_E_ARGUMENT;
   *source = (struct source){0};
-  source->path = path;
   struct ax_exchange* volume;
   ax_status status = ax_exchange_scope_volume(scope, &volume);
   if (!status)
@@ -293,10 +273,6 @@ static ax_status open_source(void* context, const char* path, struct source* sou
   return status;
 }
 static ax_status close_source(struct source* source) {
-  if (source->container) {
-    source_release(source, source->container);
-    source->container = 0;
-  }
   return ax_exchange_file_close(source->file);
 }
 static ax_status inspect(void* context, const char* path, struct ax_install_info* info) {
@@ -310,72 +286,6 @@ static ax_status inspect(void* context, const char* path, struct ax_install_info
   status = inspect_source(&source, info, 0);
   ax_status closed = close_source(&source);
   return status ? status : closed;
-}
-static int32_t same_package(struct source* source, uint32_t file) {
-  int32_t fd = ax_stock_io.open(ax_stock_io.user, file, 0);
-  if (fd < 0)
-    return AXL_E_IO;
-  uint8_t first[512], second[512];
-  int32_t status = AXL_OK;
-  for (uint32_t offset = 0; offset < source->bytes && !status;) {
-    uint32_t count = source->bytes - offset;
-    if (count > sizeof(first))
-      count = sizeof(first);
-    if (read_source(source, offset, first, count) != (int32_t)count ||
-        axl_exact(&ax_stock_io, fd, second, count))
-      status = AXL_E_IO;
-    else
-      for (uint32_t index = 0; index < count; ++index)
-        if (first[index] != second[index]) {
-          status = AXL_E_EXISTS;
-          break;
-        }
-    offset += count;
-  }
-  if (!status && ax_stock_io.read(ax_stock_io.user, fd, first, 1) != 0)
-    status = AXL_E_EXISTS;
-  if (ax_stock_io.close(ax_stock_io.user, fd) && !status)
-    status = AXL_E_IO;
-  return status;
-}
-static int32_t install_app(struct source* source, struct ax_install_info* info) {
-  struct axl_record record;
-  uint32_t file;
-  int32_t status = axl_find(&ax_stock_io, info->app_id, &record, &file);
-  if (!status && record.version >= info->version) {
-    if (record.version != info->version || record.file_bytes != source->bytes)
-      return AXL_E_VERSION;
-    status = same_package(source, file);
-    if (!status) {
-      report(source, AX_INSTALL_CATALOG, 0, 0);
-      int32_t catalog = ax_catalog_sync_one(&ax_stock_io, &ax_services, info->app_id);
-      if (!catalog)
-        catalog = ax_catalog_sync(&ax_stock_io, &ax_services);
-      if (catalog)
-        status = catalog;
-    }
-    int32_t synchronized = ax_stock_storage_sync();
-    return status ? status : synchronized ? AXL_E_IO : AXL_OK;
-  }
-  if (status && status != AXL_E_NOTFOUND)
-    return status;
-  report(source, AX_INSTALL_COPYING, 0, source->bytes);
-  status = axl_stage_source(&ax_stock_io, read_source, source, source->bytes);
-  struct axl_receipt receipt = {0};
-  if (!status) {
-    report(source, AX_INSTALL_COMMITTING, 0, 0);
-    status = axl_control(&ax_stock_io, &ax_services, AXL_SEAL, 0, &receipt);
-  }
-  if (receipt.committed) {
-    report(source, AX_INSTALL_CATALOG, 0, 0);
-    int32_t catalog = ax_catalog_sync_one(&ax_stock_io, &ax_services, receipt.app_id);
-    if (!catalog)
-      catalog = ax_catalog_sync(&ax_stock_io, &ax_services);
-    if (!status && catalog)
-      status = catalog;
-  }
-  int32_t synchronized = ax_stock_storage_sync();
-  return status ? status : synchronized ? AXL_E_IO : AXL_OK;
 }
 static int32_t install_runtime(struct ax_service_scope* scope, struct source* source,
                                struct ax_install_info* info) {
@@ -409,40 +319,6 @@ static int32_t install_runtime(struct ax_service_scope* scope, struct source* so
     ax_stock_storage_sync();
   return status;
 }
-static int32_t install_container(struct source* source) {
-  report(source, AX_INSTALL_COMMITTING, 0, 0);
-  uint16_t converted[32] = {0};
-  if (!source->distribution.wire) {
-    /* A typed original file has no stored Catalog name. Use its UTF-8 basename;
-     * full .axapp transfers retain the original name, Note and Program. */
-    const char* name = source->path;
-    const char* last_dot = 0;
-    uint32_t bytes = 0;
-    for (const char* at = source->path; *at; ++at) {
-      if (*at == '/') {
-        name = at + 1;
-        last_dot = 0;
-      } else if (*at == '.')
-        last_dot = at;
-    }
-    if (last_dot)
-      bytes = (uint32_t)(last_dot - name);
-    else
-      while (name[bytes])
-        ++bytes;
-    if (!ax_catalog_name_utf16(converted, name, bytes))
-      return AXL_E_ARGUMENT;
-  }
-  /* The Catalog writes and verifies a new pending original object before
-   * staging its AXF, then releases this owned container before the real SEAL
-   * execution allocation. It never needs a second complete body in RAM here.
-   * Failure retains the exchange source and any durable pending retry marker. */
-  int32_t status = ax_catalog_install_distribution(&ax_stock_io, &ax_services, &source->container,
-                                                   source->bytes, converted);
-  if (!status)
-    report(source, AX_INSTALL_CATALOG, 0, 0);
-  return status;
-}
 static ax_status install_progress(void* context, const char* path, struct ax_install_info* info,
                                   ax_install_progress progress, void* progress_context) {
   struct ax_service_scope* scope = ax_resource_scope(context);
@@ -458,13 +334,14 @@ static ax_status install_progress(void* context, const char* path, struct ax_ins
   report(&source, AX_INSTALL_CHECKING, 0, source.bytes);
   status = inspect_source(&source, info, 0);
   if (!status) {
-    if (info->kind == AX_INSTALL_AXF)
-      info->detail = install_app(&source, info);
-    else if (info->kind == AX_INSTALL_AXRT)
+    if (info->kind == AX_INSTALL_AXRT) {
       info->detail = install_runtime(scope, &source, info);
-    else
-      info->detail = install_container(&source);
-    status = package_status(info);
+      status = package_status(info);
+    } else {
+      /* AXFs already are applications in the primary filesystem. They have
+       * no installation transaction or original Catalog projection. */
+      status = AX_E_ARGUMENT;
+    }
   }
   ax_status closed = close_source(&source);
   if (!status && !closed)
@@ -474,23 +351,42 @@ static ax_status install_progress(void* context, const char* path, struct ax_ins
 static ax_status install(void* context, const char* path, struct ax_install_info* info) {
   return install_progress(context, path, info, 0, 0);
 }
-static ax_status describe(void* context, const char* path, struct ax_package_info* info) {
-  if (!info || info->size < sizeof(*info))
+static ax_status describe(void* context, const char* path, struct ax_package_info* output) {
+  if (!output || output->size < AX_PACKAGE_V1_6_BYTES)
     return AX_E_ARGUMENT;
-  *info = (struct ax_package_info){.size = sizeof(*info)};
+  uint32_t capacity = output->size;
+  struct ax_package_info info = {.size = capacity};
+  struct source source;
+  ax_status status = open_source(context, path, &source);
+  if (!status) {
+    status = inspect_source(&source, &info.package, &info);
+    ax_status closed = close_source(&source);
+    if (!status)
+      status = closed;
+  }
+  axl_copy(output, &info, capacity < sizeof(info) ? capacity : sizeof(info));
+  return status;
+}
+/* The file is closed before the caller invokes application code. Both the
+ * streaming validator and the execution loader consume the original FAT file;
+ * no package bank, original App object or temporary full-file copy exists. */
+int32_t ax_platform_load(void* context, const char* path, const struct ax_api* api,
+                         struct axl_image* image) {
+  if (!image || image->allocation || image->loaded)
+    return AXL_E_ARGUMENT;
   struct source source;
   ax_status status = open_source(context, path, &source);
   if (status)
-    return status;
-  status = inspect_source(&source, &info->package, info);
-  if (!status && info->package.app_id) {
-    struct axl_record record;
-    uint32_t file;
-    if (!axl_find(&ax_stock_io, info->package.app_id, &record, &file))
-      info->installed_version = record.version;
-  }
+    return status == AX_E_RESOURCE ? AXL_E_RESOURCE
+           : status == AX_E_NOT_FOUND ? AXL_E_NOFILE : AXL_E_IO;
+  const struct axl_io io = source_io(&source);
+  int32_t loaded = axl_load(&io, 0, api, image);
   ax_status closed = close_source(&source);
-  return status ? status : closed;
+  if (loaded || closed) {
+    axl_unload(&ax_stock_io, image);
+    return loaded ? loaded : AXL_E_IO;
+  }
+  return AXL_OK;
 }
 const struct ax_storage_api ax_storage_services = {sizeof(struct ax_storage_api),
                                                    ax_storage_status,
@@ -499,4 +395,6 @@ const struct ax_storage_api ax_storage_services = {sizeof(struct ax_storage_api)
                                                    inspect,
                                                    install,
                                                    describe,
-                                                   install_progress};
+                                                   install_progress,
+                                                   ax_storage_resize,
+                                                   ax_storage_original_space};

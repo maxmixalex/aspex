@@ -432,7 +432,7 @@ finished:
   ax_stock_release(copy_buffer);
   return status;
 }
-static int32_t seal(struct journals* j, uint32_t* result, int executing) {
+static int32_t seal(struct journals* j, uint32_t* result, int executing, int builtin) {
   struct axrt_header staged;
   int32_t s = inspect_module(0, &staged);
   if (s)
@@ -442,7 +442,7 @@ static int32_t seal(struct journals* j, uint32_t* result, int executing) {
     if ((j->valid & (1u << i)) && j->record[i].bank < 2 &&
         (latest < 0 || j->record[i].sequence > j->record[latest].sequence))
       latest = (int)i;
-  if (latest >= 0 && staged.module_version <= j->record[latest].version) {
+  if (!builtin && latest >= 0 && staged.module_version <= j->record[latest].version) {
     int exact_reinstall = j->newest >= 0 && j->record[j->newest].bank == DISABLED_BANK &&
                           staged.module_version == j->record[latest].version &&
                           staged.crc32 == j->record[latest].crc &&
@@ -531,7 +531,7 @@ static int32_t runtime_seal(uint32_t* version, int executing) {
   struct journals journals;
   int32_t status = read_journals(&journals);
   if (!status)
-    status = seal(&journals, version, executing);
+    status = seal(&journals, version, executing, 0);
   /* Failed publication may still have written an inactive bank. Preserve
    * the original error while committing any completed file operations. */
   int32_t synchronized = ax_stock_storage_sync();
@@ -611,7 +611,7 @@ __attribute__((noinline)) int32_t ax_boot_manage(uint32_t op, uint32_t offset,
   if (offset)
     return AX_BOOT_E_ARGUMENT;
   if (op == AX_RT_SEAL)
-    return seal(&j, result, -1);
+    return seal(&j, result, -1, 0);
   if (op == AX_RT_ROLLBACK)
     return rollback(&j, result);
   if (op == AX_RT_REMOVE || op == AX_RT_PURGE) {
@@ -636,6 +636,39 @@ __attribute__((noinline)) int32_t ax_boot_manage(uint32_t op, uint32_t offset,
   }
   return AX_BOOT_E_ARGUMENT;
 }
+/* Recovery payload is immutable Aspex code embedded by the platform builder.
+ * It is copied through the same staged readback, inactive bank and journal
+ * transaction as an ordinary update. It never resides in the public FAT. */
+extern const uint8_t ax_boot_recovery_start[], ax_boot_recovery_end[];
+int32_t ax_boot_restore_builtin(uint32_t* version) {
+  if (!version)
+    return AX_BOOT_E_ARGUMENT;
+  *version = 0;
+  uint32_t bytes = (uint32_t)(ax_boot_recovery_end - ax_boot_recovery_start);
+  if (bytes < AXRT_HEADER_BYTES)
+    return AX_BOOT_E_ABSENT;
+  struct journals journals;
+  int32_t status = read_journals(&journals);
+  if (!status)
+    status = replace(0, ax_boot_recovery_start, bytes);
+  if (!status)
+    status = seal(&journals, version, -1, 1);
+  int32_t synced = ax_stock_storage_sync();
+  ax_catalog_invalidate_view();
+  return status ? status : synced ? AX_BOOT_E_IO : AX_BOOT_OK;
+}
+int32_t ax_boot_rollback(uint32_t* version) {
+  if (!version)
+    return AX_BOOT_E_ARGUMENT;
+  *version = 0;
+  struct journals journals;
+  int32_t status = read_journals(&journals);
+  if (!status)
+    status = rollback(&journals, version);
+  int32_t synced = ax_stock_storage_sync();
+  ax_catalog_invalidate_view();
+  return status ? status : synced ? AX_BOOT_E_IO : AX_BOOT_OK;
+}
 __attribute__((noinline)) uintptr_t ax_boot_dispatch(const struct ax_boot_request* request) {
   struct journals j;
   struct module m;
@@ -656,8 +689,7 @@ __attribute__((noinline)) uintptr_t ax_boot_dispatch(const struct ax_boot_reques
                                   sizeof(api),
                                   AX_BOOT_REVISION,
                                   &ax_catalog_class,
-                                  AX_BOOT_CAP_WORKSPACE | AX_BOOT_CAP_DISTRIBUTION |
-                                      AX_BOOT_CAP_RUNTIME_UPDATE,
+                                  AX_BOOT_CAP_ENVIRONMENT | AX_BOOT_CAP_RUNTIME_UPDATE,
                                   selected == 0 ? runtime_seal0 : runtime_seal1,
                                   0};
   uintptr_t result = ax_boot_call((uintptr_t)base + m.header.entry_offset, &api, request);

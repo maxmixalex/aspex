@@ -21,3 +21,29 @@ def compile_command(output: Path) -> list[str]:
         "-o",
         str(output),
     ]
+
+
+def environment_compile_command(output: Path) -> list[str]:
+    """Real FatFs/native migration writer contract, without original OS mocks."""
+    return [
+        os.environ.get("CC", "cc"),
+        "-std=c11",
+        "-O1",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-Imigration/include",
+        "-Istorage/include",
+        "-Istorage",
+        "-Iservices/include",
+        "-Iexternal/fatfs",
+        "services/src/resources.c",
+        "services/src/exchange.c",
+        "storage/src/exchange.c",
+        "external/fatfs/ff.c",
+        "external/fatfs/ffunicode.c",
+        "migration/src/environment.c",
+        "migration/tests/environment_test.c",
+        "-o",
+        str(output),
+    ]

@@ -12,9 +12,10 @@ const struct ax_api* aspex_api(void);
  * With no sink, standard streams report ENOSYS instead of pretending to print. */
 typedef int (*aspex_output)(int stream, const void* data, size_t bytes);
 void aspex_set_output(aspex_output);
-/* fopen/read/write/seek use app-private names by default. "workspace:name"
- * selects this saved App's data; "exchange:/path" selects the shared USB
- * exchange filesystem. Directory iteration uses caller-owned output storage. */
+/* Relative leaves use /Data/<application-id>/ and survive AXF moves/renames.
+ * "ASPEX:/path", "aspex:/path" and "/path" select the shared FAT volume.
+ * Legacy "exchange:/path" remains an alias; "workspace:name" aliases private
+ * application data. Directory iteration uses caller-owned output storage. */
 struct aspex_directory;
 struct aspex_directory* aspex_opendir(const char* path);
 /* One entry: 1; end: 0; error: -1 with errno. */

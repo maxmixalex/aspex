@@ -1,7 +1,7 @@
-# Exchange storage
+# Primary FAT storage
 
-This component provides a FAT exchange filesystem inside one ordinary original-OS
-file, `ASPEXUSB.DAT`. The original OS remains responsible for its data volume,
+This component provides the main Aspex FAT filesystem inside an ordinary original-OS
+file, initially `ASPEXUSB.DAT`. The original OS remains responsible for its data volume,
 NAND mapper, bad-block handling, and physical flash allocation. USB hosts see only
 the exchange file's FAT sectors. They cannot address the original filesystem,
 system drives, recovery regions, or the exchange integrity headers.
@@ -33,25 +33,63 @@ The maintained configuration enables UTF-8 long filenames, 512-byte sectors,
 FAT12/16/32 reading, FAT12/16 formatting, directories, and random access. It does
 not enable exFAT. The long-name buffers cover the maximum 255 UTF-16 filename
 units. Open files consume heap memory rather than entries in a fixed stream
-array. One Runtime owns the mounted volume and serializes operations. The
+array. One Runtime session owns the mounted volume and serializes operations. Child
+application scopes borrow that mount, close their own handles, and share the
+session token sequence; a parent cannot end while a child remains live. The
+second FatFs logical drive exists only while copying a legacy volume. The
 calculator's unverified RTC binding is not used: calculator-side modifications
 currently carry the explicit fixed FAT date configured in `ffconf.h`; timestamps
 written by a PC remain readable.
 
 ## Capacity and allocation
 
-The default exchange payload is 4 MiB. It is a default allocation size, not an
+The default primary payload is 32 MiB (65,536 sectors). Explicit 16 MiB, 64 MiB
+and custom sector counts are supported after checking the actual original
+allocator. Apps are ordinary AXF files anywhere in FAT; `/Apps` is the suggested
+location. The initial layout also includes `/Data`, `/Resources`, `/Documents`,
+`/System`, and `/Updates`. Stable private files use `/Data/<8-digit-app-id>/`;
+the legacy workspace file API aliases this FAT namespace.
+
+This default is an allocation size, not an
 application-size or physical-device-capacity limit. Creating a different size
 requires complete successful allocation in the original filesystem. The backing
 file contains an additional 4096-byte integrity area. The signed 32-bit original
 seek interface is checked before every offset calculation.
 
-Creation uses the stock `a+` mode, verifies the file is empty, allocates every byte,
-closes and commits it, reopens with `r+`, and then formats the newly allocated
-payload. A failed `r+` lookup never authorizes a truncating `w+`. Existing files
-are opened and validated; a partial allocation or damaged existing header is
-not silently reformatted. A failed new allocation remains an identifiable
-incomplete reserved file for recovery.
+Creation first snapshots the original free-cluster count and checks the entire
+requested container, including 4096 integrity bytes and cluster rounding. It
+uses stock `a+`, confirms that the file is empty, zero-allocates every byte,
+closes and commits, and reopens with `r+`. An existing nonempty or damaged file
+never authorizes truncation. Allocation/write/flush failure leaves it available
+for explicit recovery; creation does not silently format a partial file.
+
+New 16–128 MiB volumes reserve FAT16 table entries for 128 MiB while allocating
+only their requested capacity. FatFs creates the metadata with fixed four-sector
+clusters; the committed BPB exposes the requested sectors. Growing 32 to 64 MiB
+therefore needs only another 32 MiB of original free space, plus any allocation
+rounding, rather than a second 64 MiB container. No data cluster moves.
+
+An in-place grow first stores two CRC-checked copies of the old BPB and commits
+an intent in both integrity headers. It appends backing storage with a 4096-byte
+buffer, clears newly addressable FAT entries, flushes, updates the BPB, flushes,
+and publishes the new capacity. A pending transaction found on cold open
+restores the old BPB before mounting. Partly allocated tail bytes remain outside
+the old filesystem and can be reused by a later equal-or-larger retry. A flush
+failure may leave either complete capacity committed; the caller remounts to
+resolve that durable state and never assumes failure means no bytes changed.
+
+A legacy 4 MiB FAT12 or incompatible FAT geometry instead uses a complete,
+streamed and byte-verified copy to `ASPEXALT.DAT`. Two CRC/generation records in
+the original container's integrity area select it only after successful flush.
+The original container remains the selector anchor and a backup. Copy preserves
+FAT filenames, file contents, directories, attributes and FAT modification times;
+working allocations stay below 16 KiB independently of volume/file size. This
+path requires the complete new container in addition to the old one. A prior
+alternate or uncertain failed stage is never silently overwritten: the operation
+returns an error and retains both original files for explicit recovery. Only one
+copied transition is currently automated; normal subsequent 16/32/64 MiB growth
+uses the in-place path. Incompatible further geometry needs an explicit verified
+backup/restore workflow rather than reclamation of a potentially needed backup.
 
 The 128 MiB physical NAND specification is not a free-space measurement. In the
 Rev19148 model, the original filesystem reported 98,500,608 free bytes before
@@ -71,7 +109,10 @@ existing file contents after exhaustion.
 ## Ownership and durable state
 
 Two CRC32-protected, generation-numbered headers live at original-file offsets
-0 and 2048. Their geometry must agree with the exact backing-file length. The
+0 and 2048. Version 1 retains its exact-length contract. Version 2 records the
+committed capacity and a bounded allocation tail for interrupted growth.
+Rollback BPBs occupy offsets 512 and 2560; copied-volume selectors occupy
+offsets 1024 and 3072. The
 USB sector range starts at offset 4096. Header CRCs detect damaged records; they
 are not cryptographic authentication or a substitute for filesystem repair.
 
@@ -183,3 +224,15 @@ useful controller and architecture references, but ExistOS owns the entire
 storage stack as a replacement OS. This component does not import its GPL system
 sources, its NAND map, or a second USB-controller driver. The current production
 code dependency is the independently licensed FatFs module described above.
+
+## Verification limits
+
+`storage/check.py` exercises the production FatFs implementation at 16/32/64 MiB
+and a custom 20 MiB capacity, in-place growth through 64 MiB, rollback after a
+partial-sector allocation, every tested growth write/flush boundary, byte-verified
+legacy copy, stable private data, parent/child lifetime and USB ownership. These
+are deterministic host and ARM service-boundary tests. They do not establish
+physical NAND power-loss atomicity, prove an original-OS allocator write cannot
+fail internally, or substitute for cold-restart and standard USB-driver tests on
+the exact firmware/device. Source code retains the original mapper and flush
+barriers; no second FTL or arbitrary raw NAND allocation is introduced.

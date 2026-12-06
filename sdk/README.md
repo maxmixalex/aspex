@@ -9,14 +9,14 @@ The target is ARM926EJ-S, little-endian ARM EABI5, software floating point.
 ## Start here
 
 The [Hello World tutorial](../docs/development/hello-world.md) builds a standalone
-graphical C application, produces an independent AXF and complete App package,
-installs it through Files and launches it from Apps. A [Simplified Chinese edition](../docs/zh-CN/hello-world.md)
+graphical C application, produces an independent AXF, copies it into the Aspex
+FAT volume and runs it from the resident Shell. A [Simplified Chinese edition](../docs/zh-CN/hello-world.md)
 is also available. Continue below for the full service and C-library contract.
 
-ABI 1.6 adds [random-access files, exchange paths and storage management](../docs/development/file-services.md).
-The ABI 1.4 and 1.5 prefixes remain compatible. The graphical Tally example
-demonstrates app-shared and [workspace files](../docs/development/workspace-storage.md),
-including original App SAVE behavior. [PNG icons](../docs/development/icons.md)
+Aspex 3.0 exposes ABI 1.7, preserving the existing API prefixes while adding
+storage capacity services and file metadata thumbnails. Standard C applications
+use ordinary FAT files for private data and shared resources. Tally demonstrates
+private data under a stable application ID and a public Documents file. [PNG icons](../docs/development/icons.md)
 are converted by the package builder into the existing monochrome metadata.
 
 Validate the API prefix for the ABI declared by the application: use
@@ -53,19 +53,19 @@ supplies `axf_app_entry`, initializes newlib's C init arrays, calls main, execut
 normal C exit processing, flushes streams and closes any remaining descriptors
 before returning to Aspex. The complete example is
 [`apps/src/standard_c.c`](../apps/src/standard_c.c). It sorts an allocated array,
-formats text and checks private text I/O. Version 1.1.1 also exercises update,
-append, random access and zero-filled gaps in shared and workspace files, keeps
+formats text and checks private text I/O. Version 3.0.0 also exercises update,
+append, random access and zero-filled gaps in private and public FAT files, keeps
 separate run counters, and verifies allocation-failure recovery. Its display
 reports each result; **F1** repeats the checks and **F6** exits through C `exit`.
-For its exchange-resource row, copy [`apps/resources/sdk.txt`](../apps/resources/sdk.txt)
-unchanged to `Inbox` through USB. The example discovers and reads that file
+For its external-resource row, copy [`apps/resources/sdk.txt`](../apps/resources/sdk.txt)
+unchanged to `ASPEX:/Resources/` through USB. The example discovers and reads that file
 through public directory and stdio APIs. See the
 [example instructions](../apps/README.md#examples) for exact contents and results.
 
-The newlib adapter accepts binary stdio modes such as `rb` and `w+b` in shared,
-workspace and exchange files. It removes newlib's `O_BINARY` flag before
+The newlib adapter accepts binary stdio modes such as `rb` and `w+b` in private
+and public FAT files. It removes newlib's `O_BINARY` flag before
 validating and mapping the remaining open flags; unsupported flags still fail.
-Standard C 1.1.1 accepts FAT-preserved ASCII case variants of `sdk.txt` while
+Standard C 3.0.0 accepts FAT-preserved ASCII case variants of `sdk.txt` while
 checking the resource's exact contents and length.
 
 Example manifest:
@@ -102,12 +102,12 @@ poetry run python apps/build.py --manifest /path/to/my-app/manifest.json \
   --out build/my-app --dist dist/my-app
 ```
 
-See [`apps/README.md`](../apps/README.md) for toolchain setup and metadata,
-and [native App distribution](../docs/development/native-app-distribution.md)
-for the AXF-bearing original App envelope. The Program carrier workflow remains
-available for compatibility and initial transitions. Its explicit USB stream
-mode uses ordinary front-panel Program execution and checks management returns.
-After installation, launch a GUI application from the original Apps Catalog.
+See [`apps/README.md`](../apps/README.md) for toolchain setup and metadata.
+Copy the resulting `.axf` to `ASPEX:/Apps/` through USB, safely eject the volume,
+open the single original **Aspex** entry, select the file and press **RUN**.
+The Runtime loads that file directly and returns to the same Shell directory
+and selection after `main` exits. Moving or renaming the AXF does not move its
+private data: the stable application ID selects its data directory.
 
 ## Public services from C
 
@@ -142,10 +142,10 @@ host operating-system file descriptors.
 | Read mode `r`/`rb` | Open an existing file |
 | Write mode `w`/`wb` | Replace or create a file |
 | `r+`, `w+`, `a`, `a+` and binary equivalents | Available with ABI 1.6 and `AX_CAP_FILE_SEEK`; older Runtimes reject unsupported modes before opening a file |
-| Exclusive creation | Supported for `exchange:` paths; private-file opens reject `O_EXCL` with `ENOTSUP` |
+| Exclusive creation | Supported for `ASPEX:/` and absolute FAT paths; private-file opens reject `O_EXCL` with `ENOTSUP` |
 | `fseek`, `ftell`, `lseek`, `fstat` | Actual position and size with ABI 1.6; legacy sequential services report `ESPIPE` for seek |
-| `mkdir`, `rename`, `remove` / `unlink`, `stat` | Exchange paths; cross-namespace rename is rejected |
-| `aspex_opendir`, `aspex_readdir`, `aspex_closedir` | Invocation-owned iteration over exchange directories |
+| `mkdir`, `rename`, `remove` / `unlink`, `stat` | Absolute FAT paths; a rename to a private leaf is rejected |
+| `aspex_opendir`, `aspex_readdir`, `aspex_closedir` | Invocation-owned iteration over FAT directories |
 | `snprintf`, `sprintf`, string functions, `qsort`, numeric conversions | Supplied by linked newlib; normal C buffer-size rules apply |
 | `exit`, `atexit`, normal main return | C exit processing followed by synchronous return through the SDK entry |
 | Standard input | No terminal input descriptor; use the key API |
@@ -157,16 +157,19 @@ and stderr. It can render text using the graphics API or copy it to another
 owned destination. The callback must report the accepted byte count. The SDK
 does not silently claim that text appeared on a display when no sink is set.
 
-An unprefixed filename is a UTF-8 **leaf** inside the application's private
-namespace. Paths and traversal are rejected in that namespace. The names are
-prefixed with the stable app ID and converted to the original filesystem's
-UTF-16 representation. A package update preserves these files; package removal
-preserves them for reinstall or recovery. `workspace:document.bin` selects the
-current App's private workspace. `exchange:/Resources/book.txt` selects a path
-on the FAT exchange volume. These scopes are explicit; see the
-[file service contract](../docs/development/file-services.md) for ownership,
-directory APIs and host/device access rules. Stock open errors without a
-verified public classification are reported as `EIO`.
+An unprefixed filename is a UTF-8 **leaf** in `/Data/<application-id>/`, where
+the ID is eight uppercase hexadecimal digits. For app ID 8, `tally.dat` resolves
+to `/Data/00000008/tally.dat`. Updates, AXF moves and AXF renames retain this path.
+Directory separators and traversal are rejected in private leaves.
+
+`ASPEX:/Documents/note.txt`, `aspex:/Documents/note.txt` and
+`/Documents/note.txt` name the same shared FAT file. These paths support normal
+stdio, stat, directory iteration, exclusive creation, rename and deletion.
+`workspace:name` remains a compatibility alias for private application data;
+`exchange:/path` remains a compatibility alias for an absolute FAT path.
+Neither introduces an additional storage volume. See the
+[file service contract](../docs/development/file-services.md) for ownership and
+host/device access rules. Unclassified storage failures report `EIO`.
 
 Since Runtime 2.0.3, closing a writable file requests the original storage
 barrier after the underlying file close. `fclose` reports a failed close/barrier
@@ -231,7 +234,9 @@ contracts; target builds always use actual newlib headers and archives. The
 second validates application loading and file transactions with an aborting
 ARM-entry stub. Neither command claims original-OS execution.
 
-The separate integration acceptance must import/check the ordinary installer,
-install the AXF, launch it through the original Apps UI, observe the native
-return and verify the original UI still works. The standard-C example's expected
-native result is 21; build success alone is not recorded as that acceptance.
+Separate integration acceptance must copy an ordinary AXF through USB, enter
+the built-in Shell through the original Aspex entry, run the file, observe the
+native return and confirm the same Shell directory and selection. Standard C
+3.0.0 returns zero when all displayed checks pass. The suite also verifies
+private/public persistence across cold boots and application file renames;
+build success alone does not establish those results.

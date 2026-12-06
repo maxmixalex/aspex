@@ -95,6 +95,10 @@ struct ax_service_scope {
   const struct ax_workspace_backend* workspace_backend;
   const struct ax_path_backend* paths;
   void* path_volume;
+  /* A child borrows the session mount and monotonic token sequence. */
+  struct ax_service_scope* path_parent;
+  ax_u32* session_tokens;
+  ax_u32 child_scopes;
   struct ax_scope_directory* directories;
   int32_t (*runtime_seal)(uint32_t*);
 };
@@ -103,6 +107,7 @@ void ax_resource_scope_begin(struct ax_service_scope*, ax_u32, const struct ax_r
 struct ax_service_scope* ax_resource_scope(void*);
 /* begin makes an invocation-local API copy with its own context. */
 void ax_services_begin(struct ax_service_scope*, ax_u32, struct ax_api*);
+ax_status ax_services_share_volume(struct ax_service_scope*, struct ax_service_scope*);
 void ax_services_workspace(struct ax_service_scope*, struct ax_api*, void*,
                            const struct ax_workspace_backend*);
 /* end is idempotent; a close error is returned after every cleanup is tried. */

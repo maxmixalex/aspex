@@ -9,6 +9,11 @@ struct stock_exchange {
 };
 static struct stock_exchange stock = {-1, 0};
 static struct ax_exchange* stock_volume;
+static ax_u32 selected_bank;
+static ax_u32 selection_generation;
+static ax_u32 selection_record;
+static const ax_u16 alternate_name[] = {'A', 'S', 'P', 'E', 'X', 'A', 'L',
+                                        'T', '.', 'D', 'A', 'T', 0};
 static const ax_u16 backing_name[] = {'A', 'S', 'P', 'E', 'X', 'U', 'S',
                                       'B', '.', 'D', 'A', 'T', 0};
 
@@ -77,62 +82,161 @@ static ax_status sync_storage(void* context) {
 static ax_u32 backing_size(void* context) {
   return ((struct stock_exchange*)context)->length;
 }
-static ax_status close_descriptor(void) {
-  ax_i32 closed = ax_stock_file_close(stock.descriptor);
-  stock.descriptor = -1;
-  stock.length = 0;
+static struct ax_exchange_backend backend_for(struct stock_exchange* context) {
+  return (struct ax_exchange_backend){context, read_at, write_at, sync_storage, backing_size,
+                                      ax_stock_allocate, ax_stock_release};
+}
+static ax_status close_backing(struct stock_exchange* file) {
+  if (file->descriptor < 0)
+    return AX_OK;
+  ax_i32 closed = ax_stock_file_close(file->descriptor);
+  file->descriptor = -1;
+  file->length = 0;
   ax_status synced = sync_storage(0);
   return closed == 0 ? synced : AX_E_IO;
 }
-static ax_status allocate_backing(ax_u32 sectors, int* created) {
-  *created = 0;
-  if (sectors < 128 || sectors > (0x7fffffffu - AX_EXCHANGE_HEADER_BYTES) / 512u)
-    return AX_E_ARGUMENT;
-  /* a+ creates a missing file without truncating an existing one. The stock
-   * fopen lookup folds I/O failures into its missing-file result, so an r+
-   * failure is never used as permission to overwrite with w+. */
-  stock.descriptor = ax_stock_file_open(backing_name, "a+");
-  if (stock.descriptor < 0)
+static ax_u32 get32(const ax_u8* p) {
+  return (ax_u32)p[0] | ((ax_u32)p[1] << 8) | ((ax_u32)p[2] << 16) | ((ax_u32)p[3] << 24);
+}
+static void put32(ax_u8* p, ax_u32 value) {
+  for (ax_u32 i = 0; i < 4; ++i)
+    p[i] = (ax_u8)(value >> (i * 8));
+}
+static ax_u32 record_crc(const ax_u8* data) {
+  ax_u32 value = 0xffffffffu;
+  for (ax_u32 i = 0; i < 508; ++i) {
+    value ^= data[i];
+    for (ax_u32 bit = 0; bit < 8; ++bit)
+      value = (value >> 1) ^ (0xedb88320u & (0u - (value & 1u)));
+  }
+  return ~value;
+}
+/* The original container permanently anchors two selector records in unused
+ * integrity-area sectors. It is retained after a copied migration. No stock
+ * rename/delete primitive or third control file is assumed. */
+static ax_status publish_selection(struct stock_exchange*, ax_u32);
+static ax_status read_selection(struct stock_exchange* anchor) {
+  ax_u8 records[2][512];
+  int valid[2] = {0, 0}, nonzero[2] = {0, 0};
+  for (ax_u32 i = 0; i < 2; ++i) {
+    ax_status result = read_at(anchor, 1024u + i * 2048u, records[i], 512);
+    if (result)
+      return result;
+    for (ax_u32 j = 0; j < 512; ++j)
+      nonzero[i] |= records[i][j];
+    valid[i] = get32(records[i]) == 0x33534c41u && get32(records[i] + 4) == 1 &&
+               get32(records[i] + 12) <= 1 && record_crc(records[i]) == get32(records[i] + 508);
+  }
+  selected_bank = selection_generation = selection_record = 0;
+  if (!valid[0] && !valid[1]) {
+    /* A still-zero slot proves no complete two-record publication occurred.
+     * This covers a torn very first selector while retaining the old bank. */
+    if (!nonzero[0] || !nonzero[1])
+      return (!nonzero[0] && !nonzero[1]) ? AX_OK : publish_selection(anchor, 0);
     return AX_E_IO;
-  ax_i32 size = ax_stock_file_size(stock.descriptor);
+  }
+  ax_u32 slot = !valid[0] || (valid[1] &&
+      (ax_i32)(get32(records[1] + 8) - get32(records[0] + 8)) > 0) ? 1 : 0;
+  selected_bank = get32(records[slot] + 12);
+  selection_generation = get32(records[slot] + 8);
+  selection_record = slot;
+  /* Do not expose a newly selected bank until both records agree. Therefore
+   * a later torn selector cannot revive a pre-migration bank after user writes. */
+  if (!valid[0] || !valid[1] || get32(records[0] + 12) != get32(records[1] + 12))
+    return publish_selection(anchor, selected_bank);
+  return AX_OK;
+}
+static ax_status publish_selection(struct stock_exchange* anchor, ax_u32 bank) {
+  for (ax_u32 copy = 0; copy < 2; ++copy) {
+    ax_u8 record[512] = {0};
+    put32(record, 0x33534c41u);
+    put32(record + 4, 1);
+    put32(record + 8, selection_generation + 1u);
+    put32(record + 12, bank);
+    put32(record + 508, record_crc(record));
+    ax_u32 slot = selection_record ^ 1u;
+    ax_status result = write_at(anchor, 1024u + slot * 2048u, record, 512);
+    if (!result)
+      result = sync_storage(anchor);
+    if (result)
+      return result;
+    selection_record = slot;
+    selection_generation++;
+    selected_bank = bank;
+  }
+  return AX_OK;
+}
+static ax_status open_backing(struct stock_exchange* file, const ax_u16* name) {
+  file->descriptor = ax_stock_file_open(name, "r+");
+  if (file->descriptor < 0)
+    return AX_EXCHANGE_E_NOT_FOUND;
+  ax_i32 size = ax_stock_file_size(file->descriptor);
   if (size < 0) {
-    close_descriptor();
+    close_backing(file);
     return AX_E_IO;
   }
-  if (size != 0)
-    return close_descriptor(); /* Existing volume: reopen and validate below. */
+  file->length = (ax_u32)size;
+  return AX_OK;
+}
+static ax_status check_allocation(ax_u32 existing, ax_u32 required) {
   struct ax_exchange_stock_space space;
-  ax_status available = ax_exchange_stock_space(&space);
-  if (available != AX_OK || space.free_bytes < AX_EXCHANGE_HEADER_BYTES + sectors * 512u) {
-    close_descriptor();
-    return available == AX_OK ? AX_EXCHANGE_E_NO_SPACE : available;
-  }
+  ax_status result = ax_exchange_stock_space(&space);
+  if (result)
+    return result;
+  ax_u32 cluster = space.bytes_per_sector * space.sectors_per_cluster;
+  ax_u32 before = existing / cluster + (existing % cluster != 0);
+  ax_u32 after = required / cluster + (required % cluster != 0);
+  return after >= before && after - before <= space.free_clusters ? AX_OK : AX_EXCHANGE_E_NO_SPACE;
+}
+static ax_status append_allocation(struct stock_exchange* file, ax_u32 length) {
+  if (file->length > length || ax_stock_file_seek(file->descriptor, (ax_i32)file->length, 0))
+    return AX_E_IO;
   ax_u8* zeros = ax_stock_allocate(4096);
-  if (!zeros) {
-    close_descriptor();
+  if (!zeros)
     return AX_E_RESOURCE;
-  }
   for (ax_u32 i = 0; i < 4096; ++i)
     zeros[i] = 0;
-  ax_u32 remaining = AX_EXCHANGE_HEADER_BYTES + sectors * 512u;
   ax_status result = AX_OK;
-  while (remaining) {
-    ax_u32 bytes = remaining < 4096 ? remaining : 4096;
-    ax_i32 written = ax_stock_file_write(stock.descriptor, zeros, bytes);
+  while (file->length < length) {
+    ax_u32 bytes = length - file->length;
+    if (bytes > 4096)
+      bytes = 4096;
+    ax_i32 written = ax_stock_file_write(file->descriptor, zeros, bytes);
+    if (written > 0)
+      file->length += (ax_u32)written;
     if (written < 0 || (ax_u32)written != bytes) {
       result = written < 0 ? AX_E_IO : AX_EXCHANGE_E_NO_SPACE;
       break;
     }
-    remaining -= bytes;
   }
   ax_stock_release(zeros);
-  ax_status closed = close_descriptor();
-  if (result == AX_OK)
+  ax_status synced = sync_storage(file);
+  return result ? result : synced;
+}
+static ax_status allocate_new(const ax_u16* name, ax_u32 sectors, struct stock_exchange* file) {
+  if (sectors < 128 || sectors > (0x7fffffffu - AX_EXCHANGE_HEADER_BYTES) / 512u)
+    return AX_E_RANGE;
+  ax_u32 length = AX_EXCHANGE_HEADER_BYTES + sectors * 512u;
+  /* Query real original free clusters before creating the file. Allocation
+   * still checks every write because another original task may use space. */
+  ax_status result = check_allocation(0, length);
+  if (result)
+    return result;
+  file->descriptor = ax_stock_file_open(name, "a+");
+  if (file->descriptor < 0)
+    return AX_E_IO;
+  ax_i32 current = ax_stock_file_size(file->descriptor);
+  if (current != 0) {
+    close_backing(file);
+    return current < 0 ? AX_E_IO : AX_EXCHANGE_E_EXISTS;
+  }
+  file->length = 0;
+  result = append_allocation(file, length);
+  ax_status closed = close_backing(file);
+  if (!result)
     result = closed;
-  /* On failure, keep the explicitly named incomplete file. Never delete or
-   * reuse an uncertain original object, and never touch another stock path. */
-  if (result == AX_OK)
-    *created = 1;
+  if (!result)
+    result = open_backing(file, name);
   return result;
 }
 ax_status ax_exchange_stock_open(ax_u32 create_sectors, struct ax_exchange** output) {
@@ -142,45 +246,30 @@ ax_status ax_exchange_stock_open(ax_u32 create_sectors, struct ax_exchange** out
   if (stock_volume || stock.descriptor >= 0)
     return AX_EXCHANGE_E_BUSY;
   int created = 0;
-  if (create_sectors) {
-    ax_status result = allocate_backing(create_sectors, &created);
-    if (result != AX_OK)
-      return result;
+  ax_status result = open_backing(&stock, backing_name);
+  if (result == AX_EXCHANGE_E_NOT_FOUND && create_sectors) {
+    result = allocate_new(backing_name, create_sectors, &stock);
+    created = result == AX_OK;
   }
-  stock.descriptor = ax_stock_file_open(backing_name, "r+");
-  if (stock.descriptor < 0)
-    return AX_EXCHANGE_E_NOT_FOUND;
-  ax_i32 size = ax_stock_file_size(stock.descriptor);
-  if (size < 0) {
-    close_descriptor();
+  if (result)
+    return result;
+  if (stock.length < AX_EXCHANGE_HEADER_BYTES) {
+    close_backing(&stock);
     return AX_E_IO;
   }
-  stock.length = (ax_u32)size;
-  struct ax_exchange_backend backend = {
-      &stock, read_at, write_at, sync_storage, backing_size, ax_stock_allocate, ax_stock_release};
-  ax_status result = ax_exchange_open(&backend, output);
-  if (result != AX_OK && created &&
-      stock.length == AX_EXCHANGE_HEADER_BYTES + create_sectors * 512u) {
-    /* Only all-zero header sectors from an explicit fresh allocation allow
-     * formatting. Nonzero/corrupt headers require recovery, never reformat. */
-    ax_u8 header[512];
-    for (ax_u32 slot = 0; slot < 2 && created; ++slot) {
-      if (read_at(&stock, slot * 2048u, header, sizeof header) != AX_OK) {
-        created = 0;
-        break;
-      }
-      for (ax_u32 i = 0; i < sizeof header; ++i)
-        if (header[i])
-          created = 0;
-    }
-    if (created) {
-      result = ax_exchange_format(&backend, create_sectors);
-      if (result == AX_OK)
-        result = ax_exchange_open(&backend, output);
-    }
+  result = read_selection(&stock);
+  if (!result && selected_bank) {
+    result = close_backing(&stock);
+    if (!result)
+      result = open_backing(&stock, alternate_name);
   }
-  if (result != AX_OK) {
-    close_descriptor();
+  struct ax_exchange_backend backend = backend_for(&stock);
+  if (!result && created)
+    result = ax_exchange_format(&backend, create_sectors);
+  if (!result)
+    result = ax_exchange_open(&backend, output);
+  if (result) {
+    close_backing(&stock);
     return result;
   }
   stock_volume = *output;
@@ -193,6 +282,59 @@ ax_status ax_exchange_stock_close(struct ax_exchange* volume) {
   if (result == AX_EXCHANGE_E_BUSY)
     return result;
   stock_volume = 0;
-  ax_status closed = close_descriptor();
+  ax_status closed = close_backing(&stock);
   return result == AX_OK ? closed : result;
+}
+static ax_status reopen_selected(struct ax_exchange** volume, ax_status operation) {
+  ax_status closed = ax_exchange_stock_close(*volume);
+  *volume = 0;
+  ax_status opened = ax_exchange_stock_open(0, volume);
+  return operation ? operation : closed ? closed : opened;
+}
+ax_status ax_exchange_stock_resize(struct ax_exchange** volume, ax_u32 sectors) {
+  if (!volume || !*volume || *volume != stock_volume)
+    return AX_E_HANDLE;
+  struct ax_exchange_status state;
+  ax_status result = ax_exchange_get_status(*volume, &state);
+  if (result)
+    return result;
+  if (state.open_files || state.open_directories || state.owner == AX_EXCHANGE_OWNER_HOST ||
+      state.owner == AX_EXCHANGE_OWNER_EJECTED)
+    return AX_EXCHANGE_E_BUSY;
+  if (state.owner != AX_EXCHANGE_OWNER_DEVICE || state.dirty)
+    return AX_EXCHANGE_E_DIRTY;
+  if (sectors <= state.sector_count || sectors > (0x7fffffffu - AX_EXCHANGE_HEADER_BYTES) / 512u)
+    return AX_EXCHANGE_E_RANGE;
+  ax_u32 length = AX_EXCHANGE_HEADER_BYTES + sectors * 512u;
+  result = check_allocation(stock.length, length);
+  if (result)
+    return result;
+  result = ax_exchange_resize_prepare(*volume, sectors);
+  if (result == AX_E_UNAVAILABLE) {
+    /* Legacy FAT12 and incompatible external FAT geometries need a verified
+     * full copy. The anchor remains as a backup; only one such migration is
+     * needed for legacy4MiB -> primary16/32/64MiB. Subsequent supported growth
+     * is in place. Never overwrite a prior alternate or an uncertain file. */
+    if (selected_bank)
+      return AX_E_UNAVAILABLE;
+    struct stock_exchange candidate = {-1, 0};
+    result = allocate_new(alternate_name, sectors, &candidate);
+    if (result)
+      return result;
+    struct ax_exchange_backend backend = backend_for(&candidate);
+    result = ax_exchange_copy(*volume, &backend, sectors);
+    ax_status closed = close_backing(&candidate);
+    if (!result)
+      result = closed;
+    if (result)
+      return result;
+    result = publish_selection(&stock, 1);
+    return reopen_selected(volume, result);
+  }
+  if (result)
+    return reopen_selected(volume, result);
+  result = append_allocation(&stock, length);
+  if (!result)
+    result = ax_exchange_resize_commit(*volume);
+  return reopen_selected(volume, result);
 }

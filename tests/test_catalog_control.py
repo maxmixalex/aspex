@@ -1,4 +1,4 @@
-"""Check management ordering and activation scopes with faulting adapters."""
+"""Check resident session and retained legacy migration contracts."""
 
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ class CatalogManagement(unittest.TestCase):
             )
             self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
 
-    def test_committed_projection_and_read_only_preflight(self) -> None:
+    def test_resident_session_recovers_each_child_scope(self) -> None:
         self.check_sources(["integration/module.c", "integration/tests/catalog_control.c"])
 
     def test_command_commit_projection_and_barrier_order(self) -> None:

@@ -85,11 +85,11 @@ int axc_main(void) {
   struct stat status;
   char buffer[32] = {0};
   if (!phase) {
-    assert(axc_mkdir("exchange:/Resources", 0777) == 0);
-    assert(axc_mkdir("exchange:/Resources", 0777) == -1 && errno == EEXIST);
-    assert(_open("exchange:/Resources/missing", O_RDONLY) == -1 && errno == ENOENT);
-    assert(_open("exchange:/../stock", O_WRONLY | O_CREAT | O_TRUNC) == -1 && errno == EINVAL);
-    int fd = _open("exchange:/Resources/阅读.txt", O_RDWR | O_CREAT | O_EXCL);
+    assert(axc_mkdir("ASPEX:/Resources", 0777) == 0);
+    assert(axc_mkdir("ASPEX:/Resources", 0777) == -1 && errno == EEXIST);
+    assert(_open("ASPEX:/Resources/missing", O_RDONLY) == -1 && errno == ENOENT);
+    assert(_open("ASPEX:/../stock", O_WRONLY | O_CREAT | O_TRUNC) == -1 && errno == EINVAL);
+    int fd = _open("ASPEX:/Resources/阅读.txt", O_RDWR | O_CREAT | O_EXCL);
     assert(fd >= 4);
     assert(_write(fd, "abcdef", 6) == 6);
     assert(_lseek(fd, -4, SEEK_END) == 2);
@@ -100,26 +100,48 @@ int axc_main(void) {
     assert(_write(fd, "Z", 1) == 1);
     assert(_fstat(fd, &status) == 0 && status.st_size == 9);
     assert(_close(fd) == 0);
-    assert(_open("exchange:/Resources/阅读.txt", O_WRONLY | O_CREAT | O_EXCL) == -1 &&
+    assert(_open("ASPEX:/Resources/阅读.txt", O_WRONLY | O_CREAT | O_EXCL) == -1 &&
            errno == EEXIST);
-    assert(axc_rename("exchange:/Resources/阅读.txt", "exchange:/Resources/note.txt") == 0);
-    assert(axc_rename("exchange:/Resources/note.txt", "note.txt") == -1 && errno == EXDEV);
-    fd = _open("exchange:/Resources/note.txt", O_RDWR | O_CREAT | O_APPEND);
+    assert(axc_rename("ASPEX:/Resources/阅读.txt", "ASPEX:/Resources/note.txt") == 0);
+    assert(axc_rename("ASPEX:/Resources/note.txt", "note.txt") == -1 && errno == EXDEV);
+    fd = _open("aspex:/Resources/note.txt", O_RDWR | O_CREAT | O_APPEND);
     assert(fd > 0 && _lseek(fd, 0, SEEK_SET) == 0 && _write(fd, "!", 1) == 1);
     assert(_close(fd) == 0);
-    struct aspex_directory* directory = aspex_opendir("exchange:/Resources");
+    struct aspex_directory* directory = aspex_opendir("/Resources");
     assert(directory);
     struct ax_directory_entry entry;
     assert(aspex_readdir(directory, &entry) == 1 && !strcmp(entry.name, "note.txt") &&
            entry.info.bytes == 10);
     assert(aspex_readdir(directory, &entry) == 0);
     assert(aspex_closedir(directory) == 0);
-    assert(_stat("exchange:/Resources", &status) == 0 && S_ISDIR(status.st_mode));
+    assert(_stat("ASPEX:/Resources", &status) == 0 && S_ISDIR(status.st_mode));
+    assert(_stat("/Resources/note.txt", &status) == 0 && status.st_size == 10);
     assert(_stat("exchange:/Resources/note.txt", &status) == 0 && status.st_size == 10);
+    assert(_stat("ASPEX:", &status) == 0 && S_ISDIR(status.st_mode));
+    /* A 1 MiB external resource exceeds every example image. Write, close,
+     * remount via the normal resource API, and verify it in constant memory. */
+    int large = _open("ASPEX:/Resources/large.bin", O_WRONLY | O_CREAT | O_EXCL);
+    assert(large > 0);
+    unsigned char payload[1024];
+    for (unsigned chunk = 0; chunk < 1024; ++chunk) {
+      for (unsigned i = 0; i < sizeof(payload); ++i)
+        payload[i] = (unsigned char)(chunk * 13u + i * 17u);
+      assert(_write(large, payload, sizeof(payload)) == sizeof(payload));
+    }
+    assert(_close(large) == 0);
+    large = _open("/Resources/large.bin", O_RDONLY);
+    assert(large > 0 && _fstat(large, &status) == 0 && status.st_size == 1024 * 1024);
+    for (unsigned chunk = 0; chunk < 1024; ++chunk) {
+      assert(_read(large, payload, sizeof(payload)) == sizeof(payload));
+      for (unsigned i = 0; i < sizeof(payload); ++i)
+        assert(payload[i] == (unsigned char)(chunk * 13u + i * 17u));
+    }
+    assert(_read(large, payload, 1) == 0 && _close(large) == 0);
+    assert(_unlink("aspex:/Resources/large.bin") == 0);
     /* Exercise newlib's syscall boundary against real FAT exhaustion. A short
      * write must report its committed byte count; only the next zero-progress
      * write reports ENOSPC. Existing resource contents survive both calls. */
-    int full = _open("exchange:/full.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    int full = _open("ASPEX:/full.bin", O_WRONLY | O_CREAT | O_TRUNC);
     assert(full > 0);
     unsigned char block[8192] = {0};
     size_t written = 0;
@@ -137,18 +159,18 @@ int axc_main(void) {
     assert(_write(full, "Z", 1) == -1 && errno == ENOSPC);
     assert(_fstat(full, &status) == 0 && (size_t)status.st_size == written);
     assert(_close(full) == 0);
-    assert(_unlink("exchange:/full.bin") == 0);
+    assert(_unlink("ASPEX:/full.bin") == 0);
     /* Scope cleanup must close both handle classes before the volume. */
-    assert(aspex_opendir("exchange:/Resources"));
-    assert(_open("exchange:/Resources/note.txt", O_RDONLY) > 0);
+    assert(aspex_opendir("/Resources"));
+    assert(_open("ASPEX:/Resources/note.txt", O_RDONLY) > 0);
   } else {
     int fd = _open("exchange:/Resources/note.txt", O_RDONLY);
     assert(fd > 0 && _read(fd, buffer, sizeof(buffer)) == 10);
     assert(!memcmp(buffer, "abXYef\0\0Z!", 10));
     assert(_close(fd) == 0);
-    assert(_unlink("exchange:/Resources/note.txt") == 0);
-    assert(_unlink("exchange:/Resources") == 0);
-    assert(_stat("exchange:/Resources/note.txt", &status) == -1 && errno == ENOENT);
+    assert(_unlink("ASPEX:/Resources/note.txt") == 0);
+    assert(_unlink("ASPEX:/Resources") == 0);
+    assert(_stat("ASPEX:/Resources/note.txt", &status) == -1 && errno == ENOENT);
   }
   return 23;
 }
@@ -184,7 +206,8 @@ int main(void) {
     assert(!scope.path_volume && !scope.directories && !scope.blocks && !live);
   }
   free(medium);
-  puts("PASS: ABI1.6 C paths, random access, sparse writes, append, Unicode, directories, cold "
+  puts("PASS: ABI1.7 ASPEX/absolute paths and legacy alias, 1 MiB resource, random access, sparse "
+       "writes, append, Unicode, directories, cold "
        "remount and cleanup");
   return 0;
 }

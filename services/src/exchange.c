@@ -4,6 +4,15 @@
 ax_status ax_exchange_scope_volume(struct ax_service_scope* scope, struct ax_exchange** out) {
   if (!ax_resource_scope(scope) || !out)
     return AX_E_UNAVAILABLE;
+  if (scope->path_parent) {
+    struct ax_service_scope* parent = ax_resource_scope(scope->path_parent);
+    if (!parent)
+      return AX_E_UNAVAILABLE;
+    ax_status result = ax_exchange_scope_volume(parent, out);
+    if (!result)
+      scope->path_volume = *out;
+    return result;
+  }
   if (!scope->path_volume) {
     struct ax_exchange* opened = 0;
     ax_status status = ax_exchange_stock_open(0, &opened);
@@ -108,8 +117,13 @@ static ax_status end(void* context) {
   struct ax_service_scope* scope = context;
   if (!scope->path_volume)
     return AX_OK;
+  if (scope->path_parent) {
+    scope->path_volume = 0;
+    return AX_OK;
+  }
   ax_status status = ax_exchange_stock_close(scope->path_volume);
-  scope->path_volume = 0;
+  if (status != AX_EXCHANGE_E_BUSY)
+    scope->path_volume = 0;
   return status;
 }
 const struct ax_path_backend ax_exchange_resources = {open_file,      read_file,

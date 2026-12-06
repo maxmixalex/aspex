@@ -16,7 +16,7 @@ extern int _open(const char*, int, ...);
 extern ax_status axf_app_entry(const struct ax_api*, const struct ax_call*, struct ax_result*);
 _Static_assert(O_BINARY == 0x10000, "Pinned ARM newlib binary flag");
 
-static unsigned char memory[131072];
+static unsigned char memory[262144];
 static ax_u32 used, opened, closed, last_mode, last_namespace, position, directory_position;
 static const char* resource_case = "SDK.TXT";
 static const char* resource_data = "Aspex standard C external resource\n";
@@ -105,7 +105,7 @@ static ax_i32 test_seek(void* context, ax_i32 handle, ax_i32 offset, ax_u32 orig
 }
 static ax_i32 directory_open(void* context, const char* path) {
   (void)context;
-  if (strcmp(path, "/Inbox"))
+  if (strcmp(path, "/Resources"))
     return AX_E_NOT_FOUND;
   directory_position = 0;
   return 2;
@@ -130,7 +130,8 @@ static ax_status directory_close(void* context, ax_i32 handle) {
 }
 
 int main(void) {
-  static const char* const names[] = {"note", "workspace:note", "exchange:/note"};
+  static const char* const names[] = {"note",        "workspace:note", "ASPEX:/note",
+                                      "aspex:/note", "/note",          "exchange:/note"};
   static const struct {
     const char* mode;
     ax_u32 named, exchange;
@@ -149,13 +150,13 @@ int main(void) {
       {"a+", AX_FILE_APPEND_READ, AX_PATH_READ | AX_PATH_WRITE | AX_PATH_CREATE | AX_PATH_APPEND},
       {"ab+", AX_FILE_APPEND_READ, AX_PATH_READ | AX_PATH_WRITE | AX_PATH_CREATE | AX_PATH_APPEND},
   };
-  for (ax_u32 space = 0; space < 3; ++space) {
+  for (ax_u32 space = 0; space < sizeof(names) / sizeof(names[0]); ++space) {
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
       FILE* file = fopen(names[space], cases[i].mode);
       if (!file)
         return 100 + (int)(space * 20 + i);
-      int matched =
-          last_namespace == space && last_mode == (space == 2 ? cases[i].exchange : cases[i].named);
+      int matched = last_namespace == (space < 2 ? space : 2) &&
+                    last_mode == (space >= 2 ? cases[i].exchange : cases[i].named);
       int close_status = fclose(file);
       if (!matched)
         return 200 + (int)(space * 20 + i);

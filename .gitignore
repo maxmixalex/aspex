@@ -1,12 +1,12 @@
 # Generated builds and local dependencies
-/build/
+/build
 /dist/
 /.cache/
-/.venv/
+/.venv
 /inputs/
 /external/
 /toolchain/packages/
-/toolchain/sysroot/
+/toolchain/sysroot
 __pycache__/
 *.py[cod]
 .ruff_cache/

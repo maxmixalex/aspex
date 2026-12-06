@@ -28,6 +28,27 @@ void ax_services_workspace(struct ax_service_scope* s, struct ax_api* api, void*
   s->workspace_backend = backend;
   api->capabilities |= AX_CAP_WORKSPACE_FILES;
 }
+ax_status ax_services_share_volume(struct ax_service_scope* child, struct ax_service_scope* parent) {
+  if (!scope(child) || !scope(parent) || child == parent || child->path_volume || child->path_parent ||
+      child->files || child->directories || !parent->paths)
+    return AX_E_ARGUMENT;
+  /* Synchronous nesting only; a session outlives all its children. */
+  for (struct ax_service_scope* at = parent; at; at = at->path_parent)
+    if (at == child)
+      return AX_E_ARGUMENT;
+  if (parent->child_scopes == 0xffffffffu)
+    return AX_E_RESOURCE;
+  parent->child_scopes++;
+  child->paths = parent->paths;
+  child->path_parent = parent;
+  child->session_tokens = parent->session_tokens ? parent->session_tokens : &parent->next_token;
+  return AX_OK;
+}
+static ax_u32* tokens(struct ax_service_scope* s) {
+  return s->session_tokens ? s->session_tokens : &s->next_token;
+}
+static ax_i32 path_open(void*, const char*, ax_u32);
+static ax_i32 private_open(struct ax_service_scope*, const char*, ax_u32);
 static struct ax_scope_file* file(struct ax_service_scope* s, ax_i32 token) {
   if (!s || token <= 0)
     return (void*)0;
@@ -78,12 +99,12 @@ static ax_i32 open_named(struct ax_service_scope* s, const ax_u16* name, ax_u32 
   if (mode > AX_FILE_WRITE && (!s->backend->seek || !s->backend->size))
     return AX_E_UNAVAILABLE;
   /* Tokens are never reused within a scope, including failed opens. */
-  if (s->next_token > 0x7FFFFFFFu)
+  if (*tokens(s) > 0x7FFFFFFFu)
     return AX_E_RESOURCE;
   struct ax_scope_file* f = s->backend->allocate((ax_u32)sizeof(*f));
   if (!f)
     return AX_E_RESOURCE;
-  *f = (struct ax_scope_file){.token = (ax_i32)s->next_token++};
+  *f = (struct ax_scope_file){.token = (ax_i32)(*tokens(s))++};
   f->raw = s->backend->open(name, modes[mode - 1]);
   if (f->raw < 0) {
     s->backend->release(f);
@@ -115,6 +136,12 @@ ax_i32 ax_app_file_open(void* context, ax_u32 slot, ax_u32 mode) {
   static const char hex[] = "0123456789ABCDEF";
   if (!s)
     return AX_E_UNAVAILABLE;
+  if (s->paths) {
+    char leaf[] = "slot-00000000.dat";
+    for (ax_u32 i = 0; i < 8; ++i)
+      leaf[5 + i] = hex[(slot >> (28 - i * 4)) & 15u];
+    return private_open(s, leaf, mode);
+  }
   name[0] = 'D';
   hex8(name + 1, s->app_id);
   if (slot <= 255u) {
@@ -188,6 +215,61 @@ static ax_status utf8_leaf(const char* text, ax_u16* out, ax_u32* units) {
   *units = n;
   return AX_OK;
 }
+/* All normal Runtime private streams are ordinary FAT files under one stable
+ * app ID, independent of the AXF path or a former original-OS workspace. */
+static ax_status ensure_private_directory(struct ax_service_scope* s, const char* path) {
+  struct ax_path_info info;
+  ax_status status = s->paths->stat(s, path, &info);
+  if (status == AX_E_NOT_FOUND)
+    return s->paths->mkdir(s, path);
+  if (status)
+    return status;
+  return info.attributes & AX_PATH_DIRECTORY ? AX_OK : AX_E_NOT_DIR;
+}
+static ax_i32 private_open(struct ax_service_scope* s, const char* leaf, ax_u32 mode) {
+  if (!s->app_id || !s->paths)
+    return AX_E_UNAVAILABLE;
+  if (mode < AX_FILE_READ || mode > AX_FILE_APPEND_READ)
+    return AX_E_ARGUMENT;
+  ax_u32 units = 0, bytes = 0;
+  ax_status status = utf8_leaf(leaf, 0, &units);
+  if (status)
+    return status;
+  if (units > 255u)
+    return AX_E_RANGE;
+  while (leaf[bytes])
+    ++bytes;
+  char* path = s->backend->allocate(bytes + 17u);
+  if (!path)
+    return AX_E_RESOURCE;
+  static const char prefix[] = "/Data/";
+  static const char digits[] = "0123456789ABCDEF";
+  for (ax_u32 i = 0; i < 6; ++i)
+    path[i] = prefix[i];
+  for (ax_u32 i = 0; i < 8; ++i)
+    path[6 + i] = digits[(s->app_id >> (28 - i * 4)) & 15u];
+  path[14] = 0;
+  if (writable(mode)) {
+    status = ensure_private_directory(s, "/Data");
+    if (!status)
+      status = ensure_private_directory(s, path);
+  }
+  if (!status) {
+    path[14] = '/';
+    for (ax_u32 i = 0; i <= bytes; ++i)
+      path[15 + i] = leaf[i];
+    static const ax_u32 flags[] = {
+        AX_PATH_READ,
+        AX_PATH_WRITE | AX_PATH_CREATE | AX_PATH_TRUNCATE,
+        AX_PATH_READ | AX_PATH_WRITE,
+        AX_PATH_READ | AX_PATH_WRITE | AX_PATH_CREATE | AX_PATH_TRUNCATE,
+        AX_PATH_WRITE | AX_PATH_CREATE | AX_PATH_APPEND,
+        AX_PATH_READ | AX_PATH_WRITE | AX_PATH_CREATE | AX_PATH_APPEND};
+    status = path_open(s, path, flags[mode - 1]);
+  }
+  s->backend->release(path);
+  return status;
+}
 ax_i32 ax_app_file_open_named(void* context, const char* leaf, ax_u32 mode) {
   struct ax_service_scope* s = scope(context);
   ax_u32 n;
@@ -196,6 +278,8 @@ ax_i32 ax_app_file_open_named(void* context, const char* leaf, ax_u32 mode) {
     return AX_E_UNAVAILABLE;
   if (mode < AX_FILE_READ || mode > AX_FILE_APPEND_READ)
     return AX_E_ARGUMENT;
+  if (s->paths)
+    return private_open(s, leaf, mode);
   rc = utf8_leaf(leaf, 0, &n);
   if (rc)
     return rc;
@@ -215,6 +299,8 @@ ax_i32 ax_app_file_open_named(void* context, const char* leaf, ax_u32 mode) {
 }
 ax_i32 ax_app_file_open_workspace(void* context, const char* leaf, ax_u32 mode) {
   struct ax_service_scope* s = scope(context);
+  if (s && s->paths)
+    return private_open(s, leaf, mode);
   if (!s || !s->workspace || !s->workspace_backend)
     return AX_E_UNAVAILABLE;
   if (mode < AX_FILE_READ || mode > AX_FILE_APPEND_READ)
@@ -228,12 +314,12 @@ ax_i32 ax_app_file_open_workspace(void* context, const char* leaf, ax_u32 mode) 
       return AX_E_RESOURCE;
     ++name_bytes;
   }
-  if (s->next_token > 0x7FFFFFFFu)
+  if (*tokens(s) > 0x7FFFFFFFu)
     return AX_E_RESOURCE;
   struct ax_scope_file* f = s->backend->allocate((ax_u32)sizeof(*f));
   if (!f)
     return AX_E_RESOURCE;
-  *f = (struct ax_scope_file){.token = (ax_i32)s->next_token++, .mode = mode};
+  *f = (struct ax_scope_file){.token = (ax_i32)(*tokens(s))++, .mode = mode};
   f->workspace_name = s->backend->allocate(name_bytes + 1);
   if (!f->workspace_name) {
     s->backend->release(f);
@@ -477,12 +563,12 @@ static ax_i32 path_open(void* context, const char* path, ax_u32 flags) {
     return AX_E_UNAVAILABLE;
   if (!path || !*path || !(flags & (AX_PATH_READ | AX_PATH_WRITE)) || (flags & ~63u))
     return AX_E_ARGUMENT;
-  if (s->next_token > 0x7FFFFFFFu)
+  if (*tokens(s) > 0x7FFFFFFFu)
     return AX_E_RESOURCE;
   struct ax_scope_file* f = s->backend->allocate(sizeof(*f));
   if (!f)
     return AX_E_RESOURCE;
-  *f = (struct ax_scope_file){.token = (ax_i32)s->next_token++};
+  *f = (struct ax_scope_file){.token = (ax_i32)(*tokens(s))++};
   ax_status status = s->paths->open(s, path, flags, &f->external);
   if (status) {
     s->backend->release(f);
@@ -517,12 +603,12 @@ static ax_i32 directory_open(void* context, const char* path) {
     return AX_E_UNAVAILABLE;
   if (!path)
     return AX_E_ARGUMENT;
-  if (s->next_token > 0x7FFFFFFFu)
+  if (*tokens(s) > 0x7FFFFFFFu)
     return AX_E_RESOURCE;
   struct ax_scope_directory* d = s->backend->allocate(sizeof(*d));
   if (!d)
     return AX_E_RESOURCE;
-  *d = (struct ax_scope_directory){.token = (ax_i32)s->next_token++};
+  *d = (struct ax_scope_directory){.token = (ax_i32)(*tokens(s))++};
   ax_status status = s->paths->dir_open(s, path, &d->external);
   if (status) {
     s->backend->release(d);
@@ -667,6 +753,8 @@ ax_status ax_services_end(struct ax_service_scope* s) {
   ax_status result = AX_OK;
   if (!scope(s))
     return AX_OK;
+  if (s->child_scopes)
+    return AX_E_BUSY;
   ax_app_managed_redraw(s);
   while (s->files)
     if (ax_app_file_close(s, s->files->token) != AX_OK)
@@ -674,10 +762,17 @@ ax_status ax_services_end(struct ax_service_scope* s) {
   while (s->directories)
     if (directory_close(s, s->directories->token) != AX_OK)
       result = AX_E_IO;
-  if (s->paths && s->paths->end(s) != AX_OK)
-    result = AX_E_IO;
+  if (s->paths) {
+    ax_status ended = s->paths->end(s);
+    if (ended == AX_E_BUSY)
+      return ended; /* Retain the scope and owner until a later safe retry. */
+    if (ended != AX_OK)
+      result = AX_E_IO;
+  }
   while (s->blocks)
     ax_app_mem_free(s, s->blocks->data);
+  if (s->path_parent && scope(s->path_parent) && s->path_parent->child_scopes)
+    s->path_parent->child_scopes--;
   s->magic = 0;
   return result;
 }

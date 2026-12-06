@@ -28,7 +28,7 @@ static void draw_status(void* surface, const struct ax_usb_msc_status* status, a
        status->ejected     ? "FINISHING SAFE EJECT"
        : status->connected ? "CONNECTED TO COMPUTER"
                            : "CONNECT A USB CABLE");
-  text(surface, 10, 49, "COPY FILES TO THE INBOX FOLDER");
+  text(surface, 10, 49, "COPY AXF FILES TO ANY FOLDER");
   text(surface, 10, 66, "READ KB");
   number(surface, 112, 66, status->read_sectors / 2u);
   text(surface, 10, 81, "WRITTEN KB");
@@ -72,6 +72,10 @@ ax_status ax_storage_create(void* context, ax_u32 sectors) {
   struct ax_service_scope* scope = ax_resource_scope(context);
   if (!scope)
     return AX_E_ARGUMENT;
+  if (scope->path_parent)
+    return AX_E_BUSY;
+  if (!sectors)
+    sectors = AX_EXCHANGE_DEFAULT_SECTORS;
   if (sectors < 128 || sectors > (0x7fffffffu - AX_EXCHANGE_HEADER_BYTES) / 512u)
     return AX_E_RANGE;
   struct ax_exchange* volume;
@@ -83,7 +87,7 @@ ax_status ax_storage_create(void* context, ax_u32 sectors) {
   void* surface = ax_app_managed_surface(scope);
   if (surface) {
     clear_surface(surface);
-    text(surface, 40, 32, "PREPARING EXCHANGE VOLUME");
+    text(surface, 40, 32, "PREPARING ASPEX FILESYSTEM");
     text(surface, 40, 57, "KEEP THE CALCULATOR ON");
     text(surface, 40, 82, "ALLOCATING KB");
     number(surface, 160, 82, sectors / 2u);
@@ -91,9 +95,7 @@ ax_status ax_storage_create(void* context, ax_u32 sectors) {
   ax_status result = ax_exchange_stock_open(sectors, &volume);
   if (result == AX_OK) {
     scope->path_volume = volume;
-    result = ax_exchange_mkdir(volume, "/Inbox");
-    if (result == AX_OK)
-      result = ax_exchange_mkdir(volume, "/Resources");
+    result = ax_exchange_prepare_primary(volume);
   }
   ax_app_managed_redraw(scope);
   return result;
@@ -192,4 +194,34 @@ ax_status ax_storage_transfer(void* context) {
   if (result != AX_OK)
     return result;
   return volume_status.dirty ? AX_E_DIRTY : AX_OK;
+}
+
+ax_status ax_storage_resize(void* context, ax_u32 sectors) {
+  struct ax_service_scope* scope = ax_resource_scope(context);
+  if (!scope)
+    return AX_E_ARGUMENT;
+  if (scope->path_parent)
+    return AX_E_BUSY;
+  struct ax_exchange* volume;
+  ax_status result = ax_exchange_scope_volume(scope, &volume);
+  if (result)
+    return result;
+  result = ax_exchange_stock_resize(&volume, sectors);
+  scope->path_volume = volume;
+  return result;
+}
+ax_status ax_storage_original_space(void* context, struct ax_storage_space* output) {
+  if (!ax_resource_scope(context) || !output)
+    return AX_E_ARGUMENT;
+  *output = (struct ax_storage_space){0};
+  struct ax_exchange_stock_space space;
+  ax_status result = ax_exchange_stock_space(&space);
+  if (result)
+    return result;
+  if (space.total_sectors > 0xffffffffu / space.bytes_per_sector)
+    return AX_E_RANGE;
+  output->total_bytes = space.total_sectors * space.bytes_per_sector;
+  output->free_bytes = space.free_bytes;
+  output->allocation_unit = space.bytes_per_sector * space.sectors_per_cluster;
+  return AX_OK;
 }

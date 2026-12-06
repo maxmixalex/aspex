@@ -13,9 +13,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from storage.tests.check_usb_dma import check as check_usb_dma
+from migration.check import environment_compile_command
 
 
-def compile_command(output: Path) -> list[str]:
+def compile_command(output: Path, test: str = "exchange") -> list[str]:
     return [
         os.environ.get("CC", "cc"),
         "-std=c11",
@@ -30,7 +31,7 @@ def compile_command(output: Path) -> list[str]:
         "storage/src/exchange.c",
         "external/fatfs/ff.c",
         "external/fatfs/ffunicode.c",
-        "storage/tests/exchange_test.c",
+        f"storage/tests/{test}_test.c",
         "-o",
         str(output),
     ]
@@ -38,9 +39,16 @@ def compile_command(output: Path) -> list[str]:
 
 def check(output: Path) -> None:
     output.mkdir(parents=True, exist_ok=True)
-    executable = output / "exchange-test"
-    subprocess.run(compile_command(executable), cwd=ROOT, check=True)
-    subprocess.run([str(executable)], cwd=ROOT, check=True)
+    for test in ("exchange", "capacity", "scope_storage"):
+        executable = output / (test + "-test")
+        command = compile_command(executable, test)
+        if test == "scope_storage":
+            command[1:1] = ["services/src/resources.c", "services/src/exchange.c"]
+        subprocess.run(command, cwd=ROOT, check=True)
+        subprocess.run([str(executable)], cwd=ROOT, check=True)
+    migration = output / "environment-test"
+    subprocess.run(environment_compile_command(migration), cwd=ROOT, check=True)
+    subprocess.run([str(migration)], cwd=ROOT, check=True)
     compiler = shutil.which("arm-none-eabi-gcc") or str(
         ROOT / "toolchain/sysroot/usr/bin/arm-none-eabi-gcc"
     )

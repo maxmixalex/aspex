@@ -7,11 +7,13 @@
 #define AXRT_FORMAT 1u
 #define AXRT_HEADER_BYTES 64u
 #define AX_BOOT_MAGIC 0x31544241u
-#define AX_BOOT_ABI 0x00010002u
+#define AX_BOOT_ABI 0x00010003u
 #define AX_BOOT_CAP_WORKSPACE 1u
 #define AX_BOOT_CAP_DISTRIBUTION 2u
 #define AX_BOOT_CAP_RUNTIME_UPDATE 4u
-#define AX_BOOT_MIN_RUNTIME 0x00020200u
+#define AX_BOOT_CAP_ENVIRONMENT 8u
+#define AX_PLATFORM_APP_ID 0x41535058u
+#define AX_BOOT_MIN_RUNTIME 0x00030000u
 #define AX_BOOT_REVISION 19148u
 #define AX_BOOT_CHUNK_BYTES 256u
 
@@ -31,7 +33,8 @@ enum ax_boot_request_op {
   AX_BOOT_APP_ACTIVATE = 2,
   AX_BOOT_APP_MANAGE = 3,
   AX_BOOT_APP_EXPORT = 4,
-  AX_BOOT_APP_RECEIVE = 5
+  AX_BOOT_APP_RECEIVE = 5,
+  AX_BOOT_SHELL = 6
 };
 enum ax_boot_command_kind { AX_BOOT_RUN = 1, AX_BOOT_CONTROL = 2, AX_BOOT_PUT = 3 };
 enum ax_boot_manage_kind {
@@ -118,6 +121,9 @@ uintptr_t ax_boot_catalog_export(void* app, uint32_t app_id, void** output);
 uintptr_t ax_boot_catalog_receive(void* existing, uint32_t app_id, const void* typed_body,
                                   uint32_t bytes);
 uint32_t ax_boot_catalog_state(void);
+void ax_boot_open_shell(void);
+int32_t ax_boot_restore_builtin(uint32_t*);
+int32_t ax_boot_rollback(uint32_t*);
 
 #if UINTPTR_MAX == UINT32_MAX
 _Static_assert(sizeof(struct axrt_header) == 64, "AXRT header");

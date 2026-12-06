@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the permanent Rev19148 bootstrap; external Runtime is not linked."""
+"""Build the permanent Bootstrap and optional immutable recovery AXRT."""
 
 from __future__ import annotations
 
@@ -23,20 +23,22 @@ def digest(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-def build(out: Path) -> None:
+def build(out: Path, recovery_runtime: Path | None = None) -> None:
     out.mkdir(parents=True, exist_ok=False)
     sources = [
         "integration/entry.S",
         "bootstrap/src/call.S",
         "bootstrap/src/gateway.c",
         "bootstrap/src/runtime.c",
+        "bootstrap/src/recovery.c",
+        "catalog/src/platform_entry.c",
+        "catalog/src/shortcut.c",
         "integration/stock_memory.c",
         "integration/stock_storage.c",
         "integration/stock_value.c",
         "integration/support.c",
         "catalog/src/shim_class.c",
         "catalog/src/shim_ui.c",
-        "catalog/src/shim_transfer.c",
         "catalog/src/shim_transfer.S",
     ]
     tracked = [
@@ -52,6 +54,7 @@ def build(out: Path) -> None:
         "services/include/stock19148_profile.h",
         "catalog/include/ax_catalog.h",
         "catalog/tools/build_hooks.py",
+        "sdk/include/aspex_text.h",
     ]
     for rel in tracked:
         dest = out / "source-snapshot" / rel
@@ -96,6 +99,7 @@ def build(out: Path) -> None:
         "catalog/include",
         "services/include",
         "integration",
+        "sdk/include",
     ]
     objects = []
     for i, source in enumerate(sources):
@@ -113,6 +117,26 @@ def build(out: Path) -> None:
                 str(obj),
             ]
         )
+    recovery_bytes = b""
+    if recovery_runtime is not None:
+        from tools.axrt import parse
+
+        recovery_bytes = recovery_runtime.read_bytes()
+        recovery_header = parse(recovery_bytes)
+        if int(recovery_header["module_version"]) < 0x30000:
+            raise ValueError("Recovery Runtime must support the 3.0 environment")
+    recovery_copy = out / "recovery-runtime.axrt"
+    recovery_copy.write_bytes(recovery_bytes)
+    assembly = out / "recovery-runtime.S"
+    assembly.write_text(
+        '.section .rodata.ax_boot_recovery,"a",%progbits\n.balign 4\n'
+        ".global ax_boot_recovery_start, ax_boot_recovery_end\nax_boot_recovery_start:\n"
+        + (".incbin " + json.dumps(str(recovery_copy)) + "\n" if recovery_bytes else "")
+        + "ax_boot_recovery_end:\n.section .note.GNU-stack,\"\",%progbits\n"
+    )
+    recovery_object = out / "recovery-runtime.o"
+    run(["arm-none-eabi-gcc", *flags, "-c", str(assembly), "-o", str(recovery_object)])
+    objects.append(str(recovery_object))
     elf, binary = out / "addon.elf", out / "addon.bin"
     run(
         [
@@ -156,8 +180,13 @@ def build(out: Path) -> None:
         "elf_sha256": digest(elf),
         "applications_linked": [],
         "runtime_linked": False,
-        "abi": {"major": 1, "minor": 2, "bytes": 32},
-        "minimum_runtime": 0x20200,
+        "recovery_runtime": {
+            "bytes": len(recovery_bytes),
+            "sha256": hashlib.sha256(recovery_bytes).hexdigest(),
+            "immutable": True,
+        },
+        "abi": {"major": 1, "minor": 3, "bytes": 32},
+        "minimum_runtime": 0x30000,
         "mutable_storage": "caller stack and original owned heap",
         "original_firmware_sha256": "1eed3bed373d8721d7ba79aa9d217a18fe40e475dff5395ccf532e0d15b26cc5",
     }
@@ -175,4 +204,6 @@ def build(out: Path) -> None:
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--out", type=Path, required=True)
-    build(p.parse_args().out.resolve())
+    p.add_argument("--recovery-runtime", type=Path)
+    args = p.parse_args()
+    build(args.out.resolve(), args.recovery_runtime)

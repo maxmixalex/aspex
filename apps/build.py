@@ -16,8 +16,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from catalog.tools.hpapp import package as app_distribution
-from runtime.tools.axf import pack_elf, parse
+from runtime.tools.axf import pack_elf
 from runtime.tools.icons import icon_source
 from tools.json_data import bool_value, list_value, load_object, object_value, str_value
 
@@ -32,6 +31,11 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--out", type=Path, default=ROOT / "build/apps")
     p.add_argument("--dist", type=Path, default=ROOT / "dist/apps")
+    p.add_argument(
+        "--include-test-fixtures",
+        action="store_true",
+        help="also build legacy numeric/ownership fixtures used by loader tests",
+    )
     p.add_argument("--manifest", type=Path, default=ROOT / "apps/manifest.json")
     p.add_argument("--toolchain-prefix", default=os.getenv("CROSS_COMPILE", "arm-none-eabi-"))
     p.add_argument(
@@ -66,9 +70,6 @@ def main() -> None:
         ROOT / "services/include/aspex.h",
         ROOT / "runtime/tools/axf.py",
         ROOT / "runtime/tools/icons.py",
-        ROOT / "catalog/tools/hpapp.py",
-        ROOT / "aspex_manager/app_transfer.py",
-        ROOT / "aspex_manager/protocol.py",
         ROOT / "tools/arm_image.py",
     }
     source_paths.update((ROOT / "sdk/include").glob("*.h"))
@@ -127,6 +128,9 @@ def main() -> None:
         version = run([compiler, "--version"]).splitlines()[0]
         for entry in list_value(manifest["apps"], "apps"):
             row = object_value(entry, "application manifest")
+            test_only = bool_value(row.get("test_only", False), "test_only")
+            if test_only and not args.include_test_fixtures:
+                continue
             name = str_value(row["artifact"], "artifact")
             # Manifest paths are relative to the manifest, so users may build
             # applications from another directory with the same SDK.
@@ -202,21 +206,9 @@ def main() -> None:
             record = pack_elf(
                 elf, dist / (name + ".axf"), package_manifest, base_dir=manifest_path.parent
             )
-            axf = (dist / (name + ".axf")).read_bytes()
-            application = parse(axf)
-            if application.metadata["entry_kind"] == 1:
-                distribution = app_distribution(axf)
-                complete = dist / (name + ".axapp")
-                complete.write_bytes(distribution.item.message)
-                record["distribution"] = {
-                    "file": complete.name,
-                    "format": "original-f7-app",
-                    "sha256": digest(complete),
-                    "file_bytes": complete.stat().st_size,
-                    "workspace_name": distribution.item.name,
-                }
             record.update(
                 artifact=name,
+                test_only=test_only,
                 sources=[os.path.relpath(source, manifest_path.parent) for source in sources],
                 source_sha256={os.path.relpath(source, ROOT): digest(source) for source in sources},
                 object_sha256={obj.name: digest(obj) for obj in objects},

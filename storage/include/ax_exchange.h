@@ -8,7 +8,7 @@
  * PC sees only 512-byte sectors inside that file while host ownership is set. */
 #define AX_EXCHANGE_SECTOR_BYTES 512u
 #define AX_EXCHANGE_HEADER_BYTES 4096u
-#define AX_EXCHANGE_DEFAULT_SECTORS 8192u
+#define AX_EXCHANGE_DEFAULT_SECTORS 65536u
 #define AX_EXCHANGE_NAME_BYTES 768u
 #define AX_EXCHANGE_E_BUSY (-11)
 #define AX_EXCHANGE_E_DIRTY (-12)
@@ -84,6 +84,20 @@ ax_status ax_exchange_open(const struct ax_exchange_backend*, struct ax_exchange
 ax_status ax_exchange_close(struct ax_exchange*);
 ax_status ax_exchange_get_status(struct ax_exchange*, struct ax_exchange_status*);
 ax_status ax_exchange_sync(struct ax_exchange*);
+/* Idempotently create the primary filesystem directories. Never replaces a
+ * conflicting file and never clears recovery ownership. */
+ax_status ax_exchange_prepare_primary(struct ax_exchange*);
+/* Internal growth transaction. prepare persists a rollback BPB before the
+ * adapter appends storage; commit publishes capacity only after allocation.
+ * abort and cold open restore the old geometry from CRC-checked backups.
+ * AX_E_UNAVAILABLE means this geometry requires a copied migration. */
+ax_status ax_exchange_resize_prepare(struct ax_exchange*, ax_u32 sectors);
+ax_status ax_exchange_resize_commit(struct ax_exchange*);
+ax_status ax_exchange_resize_abort(struct ax_exchange*);
+/* Copy and verify a whole clean volume into an allocated fresh backend with
+ * bounded working memory. The source remains mounted and unchanged. */
+ax_status ax_exchange_copy(struct ax_exchange*, const struct ax_exchange_backend*, ax_u32);
+
 
 /* Host entry fails while any device-side file or directory is open. It
  * unmounts FatFs, commits the dirty marker and backing file, then grants USB
@@ -122,6 +136,10 @@ ax_status ax_exchange_rename(struct ax_exchange*, const char*, const char*);
  * adapter owns its stock file descriptor and closes it on stock_close. */
 ax_status ax_exchange_stock_open(ax_u32 create_sectors, struct ax_exchange**);
 ax_status ax_exchange_stock_close(struct ax_exchange*);
+/* Only larger capacities; no open file/directory handles or host owner.
+ * The output may change after a copied migration. A failed publication never
+ * permits deleting the old container. Caller must retain the returned mount. */
+ax_status ax_exchange_stock_resize(struct ax_exchange**, ax_u32 sectors);
 /* Snapshot the original allocator's current free-cluster count under its
  * filesystem mutex. This does not scan NAND or reserve space for a caller. */
 ax_status ax_exchange_stock_space(struct ax_exchange_stock_space*);

@@ -1,13 +1,9 @@
 #include "internal.h"
 
-static const uint16_t run_name[] = {'A', 'S', 'P', 'E', 'X', 0};
-static const uint16_t ctl_name[] = {'A', 'S', 'P', 'E', 'X', 'C', 'T', 'L', 0};
-static const uint16_t put_name[] = {'A', 'S', 'P', 'E', 'X', 'P', 'U', 'T', 0};
+/* Kept only as a diagnostic/recovery command for existing owner tools.
+ * Ordinary deployment, launch and application files never use PPL. */
 static const uint16_t rt_name[] = {'A', 'S', 'P', 'E', 'X', 'R', 'T', 0};
 static const struct ax_boot_gateway gateways[] = {
-    {{run_name, aspex_command_entry, 0, 0x70303, 0, 1, 0, 0, 0x6000B}, AX_BOOT_RUN},
-    {{ctl_name, aspex_command_entry, 0, 0x30202, 0, 1, 0, 0, 0x6000B}, AX_BOOT_CONTROL},
-    {{put_name, aspex_command_entry, 0, 0x30202, 0, 1, 0, 0, 0x6000B}, AX_BOOT_PUT},
     {{rt_name, aspex_command_entry, 0, 0x70303, 0, 1, 0, 0, 0x6000B}, 4}};
 static const struct ax_boot_descriptor* lookup(const uint16_t* s) {
   for (uint32_t j = 0; j < sizeof(gateways) / sizeof(gateways[0]); j++) {
@@ -50,28 +46,4 @@ __attribute__((noinline)) void* aspex_command(const struct ax_boot_descriptor* s
    * according to request.kind; this command path returns the stock object. */
   // NOLINTNEXTLINE(performance-no-int-to-ptr)
   return (void*)ax_boot_dispatch(&request);
-}
-uintptr_t ax_boot_catalog_activate(void* app, uint32_t app_id) {
-  const struct ax_boot_request request = {AX_BOOT_APP_ACTIVATE, 0, 0, app_id, 0, app, 0, 0};
-  return ax_boot_dispatch(&request);
-}
-uintptr_t ax_boot_catalog_manage(void* app, uint32_t app_id, uint32_t op) {
-  const struct ax_boot_request request = {AX_BOOT_APP_MANAGE, op, 0, app_id, 0, app, 0, 0};
-  return ax_boot_dispatch(&request);
-}
-uintptr_t ax_boot_catalog_export(void* app, uint32_t app_id, void** output) {
-  if (!output)
-    return (uintptr_t)AX_BOOT_E_ARGUMENT;
-  *output = 0;
-  const struct ax_boot_request request = {AX_BOOT_APP_EXPORT, 0, 1, app_id, output, app, 0, 0};
-  return ax_boot_dispatch(&request);
-}
-uintptr_t ax_boot_catalog_receive(void* existing, uint32_t app_id, const void* typed_body,
-                                  uint32_t bytes) {
-  if (!typed_body || !bytes || !app_id)
-    return (uintptr_t)AX_BOOT_E_ARGUMENT;
-  void* borrowed = (void*)typed_body;
-  const struct ax_boot_request request = {AX_BOOT_APP_RECEIVE, bytes,    1, app_id,
-                                          &borrowed,           existing, 0, 0};
-  return ax_boot_dispatch(&request);
 }

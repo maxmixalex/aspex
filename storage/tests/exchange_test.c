@@ -128,6 +128,8 @@ int main(void) {
   assert(ax_exchange_host_write(volume, sector, block, 1) == AX_OK);
   assert(ax_exchange_sync(volume) == AX_OK);
   assert(ax_exchange_host_eject(volume) == AX_OK);
+  assert(ax_exchange_close(volume) == AX_EXCHANGE_E_BUSY);
+  assert(ax_exchange_host_begin(volume) == AX_EXCHANGE_E_BUSY);
   assert(ax_exchange_host_read(volume, sector, block, 1) == AX_EXCHANGE_E_BUSY);
   assert(ax_exchange_host_end(volume) == AX_OK);
   assert(ax_exchange_close(volume) == AX_OK);

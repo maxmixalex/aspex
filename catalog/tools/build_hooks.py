@@ -17,23 +17,15 @@ CATALOG_HOOK_PROFILE = (
 )
 UI_CALLBACK_HOOK_PROFILE = (
     (
-        0x140EA8,
-        "1f0c1400",
-        "ax_catalog_delete_confirm",
-        "original Apps Delete confirmation callback",
-    ),
-    (
-        0x140EB4,
-        "a50c1400",
-        "ax_catalog_clear_confirm",
-        "original Apps Clear All confirmation callback",
-    ),
-    (
         0x425768,
         "25121400",
         "ax_catalog_draw_row",
-        "original Apps native metadata row drawing callback",
+        "original Apps platform metadata row drawing callback",
     ),
+)
+KEY_CALLBACK_HOOK_PROFILE = (
+    (0x10ABE8, "d79c1000", "ax_platform_preprocess", "original UI modifier preprocessor"),
+    (0x10A878, "199f1000", "ax_platform_event", "original UI final event handler"),
 )
 ENTRY_HOOK_PROFILE = (
     (
@@ -41,28 +33,14 @@ ENTRY_HOOK_PROFILE = (
         "10b5041ca36e58680302",
         "ax_catalog_is_builtin",
         0x10C2DC,
-        "native class is never a stock built-in; replay other classes' prologue",
-    ),
-    (
-        0x13F412,
-        "f0b589b0071c0c1c0892",
-        "ax_catalog_send_entry",
-        0x13F41C,
-        "native SEND/F8 reconstructs code; replay original sender for other objects",
+        "platform class is distinct from stock built-ins; replay other classes",
     ),
     (
         0x141476,
         "9d20ff30e3f685ff041c",
         "ax_catalog_view_allocate_entry",
         0x141480,
-        "Apps widget owns a trailing Runtime availability cache",
-    ),
-    (
-        0x1401A6,
-        "f0b5a2b0041c0d1c844e",
-        "ax_catalog_receive_entry",
-        0x1401B0,
-        "native F7 validates packages and preserves same-ID receiving workspaces",
+        "Apps factory ensures the single platform entry and availability cache",
     ),
 )
 
@@ -81,7 +59,7 @@ def catalog_build_hooks(symbols: dict[str, int]) -> list[dict[str, object]]:
         )
         for address_, before, after, role in CATALOG_HOOK_PROFILE
     ]
-    for address_, before, symbol, role in UI_CALLBACK_HOOK_PROFILE:
+    for address_, before, symbol, role in (*UI_CALLBACK_HOOK_PROFILE, *KEY_CALLBACK_HOOK_PROFILE):
         patches.append(
             {
                 "virtual_address": address_,
@@ -123,7 +101,7 @@ def verify_catalog_profile(hvmi: bytes, base: int = 0xE8000) -> None:
         expected = bytes.fromhex(before)
         if hvmi[address - base : address - base + len(expected)] != expected:
             raise ValueError(f"stock instruction mismatch at {address:#x}: {role}")
-    for address, before, _, role in UI_CALLBACK_HOOK_PROFILE:
+    for address, before, _, role in (*UI_CALLBACK_HOOK_PROFILE, *KEY_CALLBACK_HOOK_PROFILE):
         expected = bytes.fromhex(before)
         if hvmi[address - base : address - base + len(expected)] != expected:
             raise ValueError(f"stock UI callback mismatch at {address:#x}: {role}")

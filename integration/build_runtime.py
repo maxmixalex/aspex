@@ -23,7 +23,6 @@ ROOT = Path(__file__).resolve().parents[1]
 
 SOURCES = [
     "integration/module.c",
-    "integration/command.c",
     "integration/stock_value.c",
     "integration/io.c",
     "integration/stock_memory.c",
@@ -32,6 +31,7 @@ SOURCES = [
     "runtime/src/loader.c",
     "runtime/src/manager.c",
     "runtime/src/call.S",
+    "runtime/src/shell.c",
     "services/src/stock19148.c",
     "services/src/resources.c",
     "services/src/exchange.c",
@@ -43,9 +43,6 @@ SOURCES = [
     "storage/src/msc_entry.S",
     "external/fatfs/ff.c",
     "external/fatfs/ffunicode.c",
-    "catalog/src/stock_catalog.c",
-    "catalog/src/runtime_catalog.c",
-    "catalog/src/distribution.c",
 ]
 
 
@@ -171,7 +168,7 @@ def main() -> None:
                 cc,
                 *flags,
                 "-nostdlib",
-                "-Wl,--emit-relocs,--build-id=none,--no-undefined",
+                "-Wl,--emit-relocs,--build-id=none,--no-undefined,--gc-sections",
                 "-Wl,-T,integration/module.ld",
                 "-Wl,-Map," + str(out / "aspex-runtime.map"),
                 *objects,

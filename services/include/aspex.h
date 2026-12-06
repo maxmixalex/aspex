@@ -9,7 +9,7 @@ typedef unsigned char ax_u8;
 typedef struct ax_value ax_value;
 typedef ax_i32 ax_status;
 #define AX_ABI_MAJOR 1u
-#define AX_ABI_MINOR 6u
+#define AX_ABI_MINOR 7u
 #define AX_API_V1_3_BYTES 104u
 #define AX_API_V1_4_BYTES 112u
 #define AX_API_V1_5_BYTES 116u
@@ -158,11 +158,17 @@ struct ax_install_info {
   ax_i32 detail;
 };
 #define AX_STORAGE_UNKNOWN_FREE 0xFFFFFFFFu
+/* Original allocator space is independent of free space inside the FAT
+ * container. Sizes include the original allocation unit, not physical NAND. */
+struct ax_storage_space {
+  ax_u32 total_bytes, free_bytes, allocation_unit;
+};
 struct ax_storage_status {
   /* free_sectors is AX_STORAGE_UNKNOWN_FREE when FAT cannot be inspected. */
   ax_u32 sectors, free_sectors, dirty, host_owned;
 };
 #define AX_PACKAGE_NAME_BYTES 128u
+#define AX_PACKAGE_V1_6_BYTES 172u
 /* Description is separate from the original installation receipt so an older
  * ABI 1.6 caller still supplies the same 20-byte receipt. Text is UTF-8 and
  * zero terminated; a long display name is shortened at a character boundary.
@@ -173,6 +179,9 @@ struct ax_package_info {
   ax_u32 minimum_abi, minimum_core, required_capabilities, minimum_bootstrap;
   ax_u32 installed_version;
   char name[AX_PACKAGE_NAME_BYTES];
+  /* Optional ABI 1.7 thumbnail, row-major LSB-first monochrome. */
+  ax_u32 icon_width, icon_height;
+  ax_u8 icon[32];
 };
 #define AX_INSTALL_CHECKING 1u
 #define AX_INSTALL_COPYING 2u
@@ -186,6 +195,7 @@ typedef void (*ax_install_progress)(void*, ax_u32 phase, ax_u32 done, ax_u32 tot
 #define AX_STORAGE_V1_BYTES 24u
 #define AX_STORAGE_DESCRIPTION_BYTES 28u
 #define AX_STORAGE_PROGRESS_BYTES 32u
+#define AX_STORAGE_CAPACITY_BYTES 40u
 /* Platform operations are synchronous. transfer owns the USB controller and
  * screen until clean host eject or an explicitly confirmed interruption.
  * Callers close every exchange file/directory first. create never reformats
@@ -200,6 +210,11 @@ struct ax_storage_api {
   ax_status (*describe)(void*, const char* absolute_path, struct ax_package_info*);
   ax_status (*install_progress)(void*, const char* absolute_path, struct ax_install_info*,
                                 ax_install_progress, void* progress_context);
+  /* ABI 1.7 extensions; check size before using these appended entries.
+   * Resize grows a clean volume, preserves its files, and requires all
+   * application streams and directory iterators to be closed. */
+  ax_status (*resize)(void*, ax_u32 sectors);
+  ax_status (*original_space)(void*, struct ax_storage_space*);
 };
 struct ax_api {
   ax_u32 magic;
@@ -283,8 +298,9 @@ AX_STATIC_ASSERT(sizeof(struct ax_path_info) == 12 && sizeof(struct ax_path_api)
                  "ABI 1.6 path services");
 AX_STATIC_ASSERT(sizeof(struct ax_install_info) == 20 &&
                      __builtin_offsetof(struct ax_storage_api, describe) == AX_STORAGE_V1_BYTES &&
-                     sizeof(struct ax_storage_api) == AX_STORAGE_PROGRESS_BYTES,
-                 "ABI 1.6 storage prefix and optional extensions");
+                     __builtin_offsetof(struct ax_storage_api, resize) == AX_STORAGE_PROGRESS_BYTES &&
+                     sizeof(struct ax_storage_api) == AX_STORAGE_CAPACITY_BYTES,
+                 "ABI storage prefixes and capacity extensions");
 AX_STATIC_ASSERT(sizeof(struct ax_call) == 12 && sizeof(struct ax_result) == 8,
                  "stock call/result");
 #undef AX_STATIC_ASSERT

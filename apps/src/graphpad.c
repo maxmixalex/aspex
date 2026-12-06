@@ -103,7 +103,7 @@ static void paint(const struct ax_api* api, void* surface, const struct state* s
   text(api, surface, 89, 119, "UNDO");
   text(api, surface, 130, 119, "CLEAR");
   text(api, surface, 176, 119, "SAVE");
-  text(api, surface, 219, 119, "EXIT");
+  text(api, surface, 219, 119, "BACK");
 }
 static int read_page(const struct ax_api* api, ax_u32 bank, struct page* p) {
   ax_i32 h = api->file_open_named(api->context, bank ? "page1.dat" : "page0.dat", AX_FILE_READ);

@@ -18,6 +18,9 @@ struct view_cache {
  * original widget owns and frees the whole block; no mutable Bootstrap
  * global, permanent heap pointer or AXRT callback is retained. */
 void* ax_catalog_view_allocate(void) {
+  /* Run before the Apps widget snapshots its directory. No Runtime is
+   * needed to create or recover the single permanent platform entry. */
+  (void)ax_platform_entry_ensure();
   uint8_t* widget = ax_stock_allocate(CATALOG_VIEW_BYTES + sizeof(struct view_cache));
   if (widget) {
     struct view_cache* cache = (struct view_cache*)(widget + CATALOG_VIEW_BYTES);
@@ -123,10 +126,6 @@ static struct ax_stock_app* app_at(uint32_t index) {
       *(struct ax_stock_app***)(manager + (*(uint32_t*)(manager + 0x374) ? 0x178 : 0x1c));
   return apps ? apps[index] : 0;
 }
-static struct ax_stock_app* selected_app(void* widget) {
-  return widget ? app_at(*(uint32_t*)((uint8_t*)widget + 0x64)) : 0;
-}
-
 static const uint8_t* icon_field(const struct ax_catalog_body* body, uint32_t* width,
                                  uint32_t* height) {
   if (!body)
@@ -226,80 +225,4 @@ int ax_catalog_draw_row(void* widget, uint32_t index, uintptr_t opaque2, uintptr
   ((int (*)(void*, const uint16_t*, int32_t, int32_t, uint32_t, uint32_t))0x1A5C4Bu)(
       surface, label, width, y, 0x41100232u + ((foreground & 6u) << 9), 0);
   return 1;
-}
-
-void ax_catalog_delete_confirm(void* dialog, uint32_t confirmed) {
-  if (!confirmed) {
-    ((void (*)(void*, uint32_t))0x140C1Fu)(dialog, confirmed);
-    return;
-  }
-  void* surface = ax_catalog_stock_surface();
-  void* widget = surface ? ((void* (*)(void*))0x13CEEDu)(surface) : 0;
-  struct ax_stock_app* app = selected_app(widget);
-  if (!app || app->meta.type != AX_CATALOG_TYPE) {
-    ((void (*)(void*, uint32_t))0x140C1Fu)(dialog, confirmed);
-    return;
-  }
-  struct ax_catalog_body* body = ax_catalog_load_body(app);
-  if (!body || !body->app_id) {
-    ax_catalog_message("Invalid Aspex app metadata.", 0);
-    return;
-  }
-  int32_t status = (int32_t)ax_boot_catalog_manage(app, body->app_id, 3u);
-  ax_catalog_invalidate_view();
-  /* A committed REMOVE can free app inside Catalog synchronization.
-   * Do not inspect it or invoke the stock delete a second time. */
-  ((void (*)(void*))0x19E89Du)(widget);
-  ((void (*)(void))0x1409F5u)();
-  if (status) {
-    if (ax_boot_catalog_state() != AX_BOOT_ACTIVE)
-      ax_catalog_message("Aspex Runtime unavailable.\nInstall or restore the Runtime.", status);
-    else
-      ax_catalog_message("The app could not be removed.", status);
-  }
-}
-
-void ax_catalog_clear_confirm(void* parent, uint32_t confirmed) {
-  if (!confirmed) {
-    ((void (*)(void*, uint32_t))0x140CA5u)(parent, confirmed);
-    return;
-  }
-  /* The original confirmation dispatcher has already destroyed its dialog.
-   * Keep the live Apps widget; module management never switches its view. */
-  void* surface = ax_catalog_stock_surface();
-  void* widget = surface ? ((void* (*)(void*))0x13CEEDu)(surface) : 0;
-  uint8_t* manager = stock_manager();
-  if (!widget || !manager)
-    return;
-  uint32_t count = *(uint32_t*)(manager + 0x370);
-  struct ax_stock_app** apps = *(struct ax_stock_app***)(manager + 0x1c);
-  if (count && !apps) {
-    ax_catalog_message("Invalid original Apps catalog.", 0);
-    return;
-  }
-  uint32_t native_rows = 0;
-  for (uint32_t i = 0; i < count; ++i)
-    if (apps[i] && apps[i]->meta.type == AX_CATALOG_TYPE)
-      ++native_rows;
-  if (ax_boot_catalog_state() != AX_BOOT_ACTIVE) {
-    if (native_rows)
-      ax_catalog_message("Aspex Runtime unavailable.\nRestore it before clearing native apps.", 0);
-    else
-      ((void (*)(void*, uint32_t))0x140CA5u)(parent, confirmed);
-    return;
-  }
-  /* Ask the registry, including GUI packages whose Catalog row is missing.
-   * The module removes committed rows as it goes and preserves functions. */
-  int32_t status = (int32_t)ax_boot_catalog_manage(0, 0, AX_BOOT_REMOVE_ALL_GUI);
-  ax_catalog_invalidate_view();
-  if (!status) {
-    ((void (*)(void*, uint32_t))0x140CA5u)(parent, confirmed);
-    return;
-  }
-  /* A partial package removal may have compacted the original App array.
-   * Rebuild its sorted view before presenting the failure. */
-  ((void (*)(void*))0x19E89Du)(widget);
-  ((void (*)(void))0x1409F5u)();
-  ax_catalog_message("Native apps could not all be removed.\nOriginal apps were not cleared.",
-                     status);
 }

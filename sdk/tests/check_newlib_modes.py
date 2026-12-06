@@ -55,7 +55,7 @@ def check(path: Path) -> dict[str, object]:
         "arm_newlib_execution": True,
         "original_os_execution": False,
         "stdio_modes_per_namespace": 13,
-        "namespaces": ["named", "workspace", "exchange"],
+        "namespaces": ["named", "workspace-alias", "ASPEX", "aspex", "absolute", "exchange-alias"],
         "resource_case_variants": 5,
         "unrecognized_flags_rejected": True,
         "resource_content_and_length_checked": True,

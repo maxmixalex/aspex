@@ -236,8 +236,15 @@ static const struct ax_path_api* paths(void) {
     return NULL;
   return current_api->paths;
 }
-static const char* exchange_path(const char* name) {
-  return name && !strncmp(name, "exchange:", 9) ? name + 9 : NULL;
+static const char* volume_path(const char* name) {
+  if (!name)
+    return NULL;
+  if (*name == '/')
+    return name;
+  if (!strncmp(name, "ASPEX:", 6) || !strncmp(name, "aspex:", 6))
+    return name[6] ? name + 6 : "/";
+  /* Compatibility alias for applications built before Aspex 3.0. */
+  return !strncmp(name, "exchange:", 9) ? name + 9 : NULL;
 }
 static ax_i32 path_open(const char* path, int flags) {
   const struct ax_path_api* p = paths();
@@ -275,11 +282,11 @@ int _open(const char* name, int flags, ...) {
    * ARM newlib's fopen adds O_BINARY for b modes before this syscall. */
   flags &= ~O_BINARY;
 #endif
-  const char* external = exchange_path(name);
+  const char* external = volume_path(name);
   /* ABI 1.4/1.5 retain their sequential r/w contract. Never silently accept
    * O_EXCL: the original private-file open has no exclusive-create flag. */
   if (external)
-    mode = 0; /* The exchange filesystem supports the full path flag contract. */
+    mode = 0; /* Absolute FAT paths support the full path flag contract. */
   else if (flags == O_RDONLY)
     mode = AX_FILE_READ;
   else if (flags == (O_WRONLY | O_CREAT | O_TRUNC))
@@ -463,7 +470,7 @@ int _gettimeofday(struct timeval* tv, void* tz) {
 }
 int _unlink(const char* name) {
   const struct ax_path_api* p = paths();
-  const char* path = exchange_path(name);
+  const char* path = volume_path(name);
   ax_status status = p && path ? p->unlink(current_api->context, path) : AX_E_UNAVAILABLE;
   if (status)
     errno = file_errno(status);
@@ -480,7 +487,7 @@ int _stat(const char* name, struct stat* st) {
     errno = EINVAL;
     return -1;
   }
-  const char* path = exchange_path(name);
+  const char* path = volume_path(name);
   if (path) {
     const struct ax_path_api* p = paths();
     struct ax_path_info info;
@@ -510,15 +517,15 @@ int _stat(const char* name, struct stat* st) {
 int mkdir(const char* name, mode_t mode) {
   (void)mode; /* FAT has no POSIX permission bits. */
   const struct ax_path_api* p = paths();
-  const char* path = exchange_path(name);
+  const char* path = volume_path(name);
   ax_status status = p && path ? p->mkdir(current_api->context, path) : AX_E_UNAVAILABLE;
   if (status)
     errno = file_errno(status);
   return status ? -1 : 0;
 }
 int rename(const char* old_name, const char* new_name) {
-  const char* old_path = exchange_path(old_name);
-  const char* new_path = exchange_path(new_name);
+  const char* old_path = volume_path(old_name);
+  const char* new_path = volume_path(new_name);
   if (!old_path || !new_path) {
     errno = old_path || new_path ? EXDEV : ENOTSUP;
     return -1;
@@ -534,7 +541,7 @@ struct aspex_directory {
 };
 struct aspex_directory* aspex_opendir(const char* name) {
   const struct ax_path_api* p = paths();
-  const char* path = exchange_path(name);
+  const char* path = volume_path(name);
   if (!p || !path) {
     errno = ENOTSUP;
     return NULL;

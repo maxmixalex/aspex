@@ -149,7 +149,7 @@ static int resource_filename(const char* name) {
 
 static int external_resource(void) {
   static const char expected[] = "Aspex standard C external resource\n";
-  struct aspex_directory* directory = aspex_opendir("exchange:/Inbox");
+  struct aspex_directory* directory = aspex_opendir("ASPEX:/Resources");
   if (!directory)
     return 0;
   struct ax_directory_entry entry;
@@ -162,7 +162,7 @@ static int external_resource(void) {
   int closed = aspex_closedir(directory);
   if (status != 0 || closed || !found)
     return 0;
-  FILE* file = fopen("exchange:/Inbox/sdk.txt", "rb");
+  FILE* file = fopen("ASPEX:/Resources/sdk.txt", "rb");
   if (!file)
     return 0;
   char actual[sizeof(expected)];
@@ -186,32 +186,33 @@ static void result_line(const struct ax_api* api, void* surface, ax_i32 y, const
 
 int main(void) {
   const struct ax_api* api = aspex_api();
-  if (api->minor < 6 || api->size < AX_API_V1_6_BYTES)
+  if (!api || api->minor < 7 || api->size < AX_API_V1_6_BYTES)
     return 1;
   void* surface = api->managed_surface(api->context);
   if (!surface)
     return 2;
   unsigned failed;
   for (;;) {
-    ax_u32 shared_runs = 0, workspace_runs = 0;
+    ax_u32 private_runs = 0, public_runs = 0;
     int memory = allocation_failure();
     int basic = basic_example();
-    int shared = random_access("stdio-seek.txt") && next_run("stdio-runs.dat", &shared_runs);
-    int workspace = random_access("workspace:stdio-seek.txt") &&
-                    next_run("workspace:stdio-runs.dat", &workspace_runs);
+    int private_files =
+        random_access("stdio-seek.txt") && next_run("stdio-runs.dat", &private_runs);
+    int public_files = random_access("ASPEX:/Documents/stdio-seek.txt") &&
+                       next_run("/Documents/stdio-runs.dat", &public_runs);
     int external = external_resource();
-    failed = (basic ? 0u : 1u) | (shared ? 0u : 2u) | (workspace ? 0u : 4u) | (memory ? 0u : 8u) |
-             (external ? 0u : 16u);
+    failed = (basic ? 0u : 1u) | (private_files ? 0u : 2u) | (public_files ? 0u : 4u) |
+             (memory ? 0u : 8u) | (external ? 0u : 16u);
     for (ax_i32 y = 0; y < 127; ++y)
       api->line(surface, 0, y, 255, y, 0);
     aspex_draw_text(api, surface, 65, 5, "STANDARD C FILES", 7);
     result_line(api, surface, 23, "C LIBRARY", basic, 21);
-    result_line(api, surface, 39, "SHARED RUN", shared, shared_runs);
-    result_line(api, surface, 55, "WORKSPACE RUN", workspace, workspace_runs);
+    result_line(api, surface, 39, "PRIVATE RUN", private_files, private_runs);
+    result_line(api, surface, 55, "PUBLIC RUN", public_files, public_runs);
     aspex_draw_text(api, surface, 8, 71, memory ? "OOM RECOVERY PASS" : "OOM RECOVERY FAIL", 7);
-    aspex_draw_text(api, surface, 8, 87,
-                    external ? "EXCHANGE RESOURCE PASS" : "NEED INBOX/SDK.TXT RESOURCE", 7);
-    aspex_draw_text(api, surface, 8, 110, "F1 RUN AGAIN    F6 EXIT", 7);
+    aspex_draw_text(api, surface, 8, 87, external ? "RESOURCE FILE PASS" : "NEED RESOURCES/SDK.TXT",
+                    7);
+    aspex_draw_text(api, surface, 8, 110, "F1 RUN AGAIN    F6 SHELL", 7);
     for (;;) {
       ax_u32 key = api->key_wait(100);
       if (key == AX_KEY_F6 || key == AX_KEY_ON_C) {

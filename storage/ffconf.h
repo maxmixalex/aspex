@@ -12,7 +12,7 @@
 #define FF_USE_MKFS 1
 #define FF_USE_FASTSEEK 0
 #define FF_USE_EXPAND 0
-#define FF_USE_CHMOD 0
+#define FF_USE_CHMOD 1
 #define FF_USE_LABEL 1
 #define FF_USE_FORWARD 0
 #define FF_USE_STRFUNC 0
@@ -27,7 +27,7 @@
 #define FF_SFN_BUF 36
 #define FF_FS_RPATH 0
 #define FF_PATH_DEPTH 10
-#define FF_VOLUMES 1
+#define FF_VOLUMES 2
 #define FF_STR_VOLUME_ID 0
 #define FF_VOLUME_STRS "RAM", "NAND", "CF", "SD", "SD2", "USB", "USB2", "USB3"
 #define FF_MULTI_PARTITION 0

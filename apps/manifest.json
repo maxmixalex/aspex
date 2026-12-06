@@ -13,7 +13,8 @@
       "stack_bytes": 2048,
       "heap_bytes": 0,
       "entry_kind": "legacy",
-      "display_name": "Numeric example"
+      "display_name": "Numeric example",
+      "test_only": true
     },
     {
       "artifact": "aspexnum-1.1.0",
@@ -25,7 +26,8 @@
       "stack_bytes": 2048,
       "heap_bytes": 0,
       "entry_kind": "legacy",
-      "display_name": "Numeric example"
+      "display_name": "Numeric example",
+      "test_only": true
     },
     {
       "artifact": "aspexgfx-1.0.0",
@@ -37,7 +39,8 @@
       "stack_bytes": 8192,
       "heap_bytes": 0,
       "entry_kind": "legacy",
-      "display_name": "Graphics example"
+      "display_name": "Graphics example",
+      "test_only": true
     },
     {
       "artifact": "aspexstore-1.0.1",
@@ -51,7 +54,8 @@
       "abi": 65539,
       "min_core": 65540,
       "entry_kind": "legacy",
-      "display_name": "Storage example"
+      "display_name": "Storage example",
+      "test_only": true
     },
     {
       "artifact": "aspexclean-1.0.1",
@@ -65,21 +69,22 @@
       "abi": 65539,
       "min_core": 65540,
       "entry_kind": "legacy",
-      "display_name": "Cleanup example"
+      "display_name": "Cleanup example",
+      "test_only": true
     },
     {
-      "artifact": "graphpad-1.0.0",
+      "artifact": "graphpad-3.0.0",
       "source": "src/graphpad.c",
       "name": "GRAPHPAD",
       "display_name": "GraphPad",
       "description": "Persistent pixel sketch sheet. Move, draw, erase, undo, and save.",
       "app_id": 5,
-      "app_version": 65536,
+      "app_version": 196608,
       "capabilities": 3874,
       "stack_bytes": 8192,
       "heap_bytes": 0,
-      "abi": 65540,
-      "min_core": 65540,
+      "abi": 65543,
+      "min_core": 65543,
       "entry_kind": "gui",
       "icon": {
         "width": 16,
@@ -89,73 +94,51 @@
       }
     },
     {
-      "artifact": "standard-c-1.1.1",
+      "artifact": "standard-c-3.0.0",
       "source": "src/standard_c.c",
       "name": "STANDARD_C",
       "display_name": "Standard C files",
-      "description": "Standard C random access, shared and workspace persistence, external resources and allocation recovery.",
+      "description": "Standard C random access, private and public FAT files, external resources and allocation recovery.",
       "app_id": 6,
-      "app_version": 65793,
-      "capabilities": 65314,
+      "app_version": 196608,
+      "capabilities": 57122,
       "stack_bytes": 16384,
       "heap_bytes": 0,
-      "abi": 65542,
-      "min_core": 65542,
+      "abi": 65543,
+      "min_core": 65543,
       "entry_kind": "gui",
       "standard_c": true
     },
     {
-      "artifact": "hello-world-1.0.1",
+      "artifact": "hello-world-3.0.0",
       "source": "src/hello.c",
       "name": "HELLO_WORLD",
       "display_name": "Hello World",
-      "description": "A standalone standard C graphical application. F6 or ON exits.",
+      "description": "A standalone standard C ARM application. F6 or ON returns to Aspex Shell.",
       "app_id": 7,
-      "app_version": 65537,
+      "app_version": 196608,
       "capabilities": 7970,
       "stack_bytes": 16384,
       "heap_bytes": 0,
-      "abi": 65540,
-      "min_core": 65540,
+      "abi": 65543,
+      "min_core": 65543,
       "entry_kind": "gui",
       "standard_c": true
     },
     {
-      "artifact": "tally-1.0.2",
+      "artifact": "tally-3.0.0",
       "source": "src/tally.c",
       "name": "ASPEX_TALLY",
       "display_name": "Tally",
-      "description": "Count shared totals and workspace totals. F1/F2 add, F5 saves, F6 exits.",
+      "description": "Private app counter and public Documents/tally.dat counter. F1/F2 add, F5 saves, F6 returns to Shell.",
       "app_id": 8,
-      "app_version": 65538,
-      "capabilities": 16162,
+      "app_version": 196608,
+      "capabilities": 40738,
       "stack_bytes": 16384,
       "heap_bytes": 0,
-      "abi": 65541,
-      "min_core": 65541,
+      "abi": 65543,
+      "min_core": 65543,
       "entry_kind": "gui",
-      "standard_c": true
-    },
-    {
-      "artifact": "aspex-files-1.0.2",
-      "source": "src/files.c",
-      "name": "ASPEX_FILES",
-      "display_name": "Aspex Files",
-      "description": "Browse files, exchange them over standard USB storage, and install applications or Runtime updates.",
-      "app_id": 9,
-      "app_version": 65538,
-      "capabilities": 122658,
-      "stack_bytes": 8192,
-      "heap_bytes": 0,
-      "abi": 65542,
-      "min_core": 65542,
-      "entry_kind": "gui",
-      "icon": {
-        "width": 16,
-        "height": 16,
-        "format": 1,
-        "data_hex": "0000003c00420042807f40a040a040a040a040a040a040a0c07f000000000000"
-      },
       "standard_c": true
     }
   ]

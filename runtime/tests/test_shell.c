@@ -1,0 +1,577 @@
+#define _POSIX_C_SOURCE 200809L
+#include <assert.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+/* Exercise the production UI and its bounded traversal against real host
+ * files, with the same close-before-mutation rule as the FAT backend. */
+#include "../src/shell.c"
+
+struct allocation {
+  max_align_t alignment;
+  size_t bytes;
+};
+struct handle {
+  FILE* file;
+  DIR* directory;
+  char path[4096];
+};
+static struct handle handles[32];
+static char root[4096];
+static size_t live_bytes, peak_bytes, live_allocations;
+static int allocation_budget = -1;
+static unsigned live_handles, opened, closed;
+static int write_budget = -1, read_limit = 83, write_limit = 17;
+static unsigned char screens[2][127][256];
+static unsigned screen_index, surface_calls, launch_count, install_count, describe_count;
+static unsigned transfer_count, resize_count;
+static ax_u32 installed_kind = AX_INSTALL_AXRT;
+static const ax_u32* keys;
+static size_t key_count, key_index;
+static int check_after_launch;
+static char launched[4096];
+
+static ax_status error_status(void) {
+  return errno == ENOENT    ? AX_E_NOT_FOUND
+         : errno == EEXIST  ? AX_E_EXISTS
+         : errno == ENOTDIR ? AX_E_NOT_DIR
+                            : AX_E_IO;
+}
+static void full_path(char out[4096], const char* path) {
+  int n = snprintf(out, 4096, "%s%s", root, path);
+  assert(n > 0 && n < 4096);
+}
+static void* mock_alloc(void* context, ax_u32 bytes) {
+  (void)context;
+  if (!allocation_budget)
+    return 0;
+  if (allocation_budget > 0)
+    --allocation_budget;
+  struct allocation* p = malloc(sizeof(*p) + bytes);
+  assert(p);
+  p->bytes = bytes;
+  live_bytes += bytes;
+  ++live_allocations;
+  if (live_bytes > peak_bytes)
+    peak_bytes = live_bytes;
+  return p + 1;
+}
+static ax_status mock_free(void* context, void* p) {
+  (void)context;
+  assert(p);
+  struct allocation* a = (struct allocation*)p - 1;
+  assert(live_bytes >= a->bytes && live_allocations);
+  live_bytes -= a->bytes;
+  --live_allocations;
+  free(a);
+  return AX_OK;
+}
+static unsigned free_handle(void) {
+  for (unsigned i = 1; i < 32; ++i)
+    if (!handles[i].file && !handles[i].directory)
+      return i;
+  assert(0);
+  return 0;
+}
+static ax_i32 mock_open(void* context, const char* path, ax_u32 flags) {
+  (void)context;
+  char host[4096];
+  full_path(host, path);
+  int mode = flags & AX_PATH_WRITE ? O_WRONLY : O_RDONLY;
+  if (flags & AX_PATH_CREATE)
+    mode |= O_CREAT;
+  if (flags & AX_PATH_EXCLUSIVE)
+    mode |= O_EXCL;
+  if (flags & AX_PATH_TRUNCATE)
+    mode |= O_TRUNC;
+  int fd = open(host, mode, 0600);
+  if (fd < 0)
+    return error_status();
+  unsigned h = free_handle();
+  handles[h].file = fdopen(fd, flags & AX_PATH_WRITE ? "wb" : "rb");
+  assert(handles[h].file);
+  ++opened;
+  ++live_handles;
+  return (ax_i32)h;
+}
+static ax_i32 mock_read(void* context, ax_i32 fd, void* data, ax_u32 count) {
+  (void)context;
+  assert(fd > 0 && fd < 32 && handles[fd].file);
+  if (read_limit > 0 && count > (ax_u32)read_limit)
+    count = (ax_u32)read_limit;
+  size_t n = fread(data, 1, count, handles[fd].file);
+  return ferror(handles[fd].file) ? AX_E_IO : (ax_i32)n;
+}
+static ax_i32 mock_write(void* context, ax_i32 fd, const void* data, ax_u32 count) {
+  (void)context;
+  assert(fd > 0 && fd < 32 && handles[fd].file);
+  if (write_limit > 0 && count > (ax_u32)write_limit)
+    count = (ax_u32)write_limit;
+  if (write_budget >= 0 && count > (ax_u32)write_budget)
+    count = (ax_u32)write_budget;
+  size_t n = fwrite(data, 1, count, handles[fd].file);
+  if (write_budget >= 0)
+    write_budget -= (int)n;
+  return ferror(handles[fd].file) ? AX_E_IO : (ax_i32)n;
+}
+static ax_status mock_close(void* context, ax_i32 fd) {
+  (void)context;
+  assert(fd > 0 && fd < 32 && handles[fd].file && live_handles);
+  int status = fclose(handles[fd].file);
+  handles[fd].file = 0;
+  --live_handles;
+  ++closed;
+  return status ? AX_E_IO : AX_OK;
+}
+static ax_i32 mock_seek(void* context, ax_i32 fd, ax_i32 offset, ax_u32 origin) {
+  (void)context;
+  assert(origin == AX_SEEK_SET);
+  return fseek(handles[fd].file, offset, SEEK_SET) ? AX_E_IO : offset;
+}
+static ax_i32 mock_size(void* context, ax_i32 fd) {
+  (void)context;
+  struct stat st;
+  return fstat(fileno(handles[fd].file), &st) ? AX_E_IO : (ax_i32)st.st_size;
+}
+static void path_info(struct ax_path_info* out, const struct stat* st) {
+  *out = (struct ax_path_info){.bytes = (ax_u32)st->st_size,
+                               .attributes = S_ISDIR(st->st_mode) ? AX_PATH_DIRECTORY : 0,
+                               .modified_date = (46u << 9) | (12u << 5) | 6u,
+                               .modified_time = 9u << 11};
+}
+static ax_status mock_stat(void* context, const char* path, struct ax_path_info* out) {
+  (void)context;
+  char host[4096];
+  full_path(host, path);
+  struct stat st;
+  if (stat(host, &st))
+    return error_status();
+  path_info(out, &st);
+  return AX_OK;
+}
+static ax_i32 mock_dir_open(void* context, const char* path) {
+  (void)context;
+  char host[4096];
+  full_path(host, path);
+  DIR* d = opendir(host);
+  if (!d)
+    return error_status();
+  unsigned h = free_handle();
+  handles[h].directory = d;
+  memcpy(handles[h].path, host, strlen(host) + 1);
+  ++live_handles;
+  ++opened;
+  return (ax_i32)h;
+}
+static ax_i32 mock_dir_read(void* context, ax_i32 fd, struct ax_directory_entry* out) {
+  (void)context;
+  assert(fd > 0 && fd < 32 && handles[fd].directory);
+  struct dirent* e = readdir(handles[fd].directory);
+  if (!e)
+    return 0;
+  struct stat st;
+  assert(!fstatat(dirfd(handles[fd].directory), e->d_name, &st, 0));
+  path_info(&out->info, &st);
+  assert(strlen(e->d_name) < sizeof(out->name));
+  strcpy(out->name, e->d_name);
+  return 1;
+}
+static ax_status mock_dir_close(void* context, ax_i32 fd) {
+  (void)context;
+  assert(fd > 0 && fd < 32 && handles[fd].directory && live_handles);
+  int status = closedir(handles[fd].directory);
+  handles[fd].directory = 0;
+  --live_handles;
+  ++closed;
+  return status ? AX_E_IO : AX_OK;
+}
+static ax_status mock_mkdir(void* context, const char* path) {
+  (void)context;
+  char host[4096];
+  full_path(host, path);
+  return mkdir(host, 0700) ? error_status() : AX_OK;
+}
+static ax_status mock_unlink(void* context, const char* path) {
+  (void)context;
+  assert(!live_handles);
+  char host[4096];
+  full_path(host, path);
+  return remove(host) ? error_status() : AX_OK;
+}
+static ax_status mock_rename(void* context, const char* source, const char* target) {
+  (void)context;
+  assert(!live_handles);
+  char from[4096], to[4096];
+  full_path(from, source);
+  full_path(to, target);
+  struct stat st;
+  if (!stat(to, &st))
+    return AX_E_EXISTS;
+  return rename(from, to) ? error_status() : AX_OK;
+}
+static void* mock_surface(void* context) {
+  (void)context;
+  ++surface_calls;
+  return screens[screen_index];
+}
+static void mock_pixel(void* surface, ax_i32 x, ax_i32 y, ax_u32 shade) {
+  assert(x >= 0 && x < 256 && y >= 0 && y < 127 && shade <= 7);
+  unsigned char (*pixels)[256] = surface;
+  pixels[y][x] = (unsigned char)shade;
+}
+static void mock_line(void* surface, ax_i32 x1, ax_i32 y1, ax_i32 x2, ax_i32 y2, ax_u32 shade) {
+  assert(x1 == x2 || y1 == y2);
+  while (1) {
+    mock_pixel(surface, x1, y1, shade);
+    if (x1 == x2 && y1 == y2)
+      break;
+    x1 += (x2 > x1) - (x2 < x1);
+    y1 += (y2 > y1) - (y2 < y1);
+  }
+}
+static ax_u32 mock_key(ax_u32 timeout) {
+  assert(timeout == 100);
+  if (check_after_launch && launch_count) {
+    assert(screens[screen_index][46][100] == 7); /* selected second row */
+    assert(screens[screen_index][37][100] == 0);
+    check_after_launch = 0;
+  }
+  assert(key_index < key_count);
+  return keys[key_index++];
+}
+static ax_status mock_status(void* context, struct ax_storage_status* out) {
+  (void)context;
+  *out = (struct ax_storage_status){65536, 48000, 0, 0};
+  return AX_OK;
+}
+static ax_status mock_create(void* context, ax_u32 sectors) {
+  (void)context;
+  (void)sectors;
+  return AX_E_EXISTS;
+}
+static ax_status mock_transfer(void* context) {
+  (void)context;
+  assert(!live_handles);
+  ++transfer_count;
+  screen_index ^= 1u;
+  return AX_OK;
+}
+static ax_status mock_inspect(void* context, const char* path, struct ax_install_info* out) {
+  (void)context;
+  (void)path;
+  assert(!live_handles);
+  *out = (struct ax_install_info){.kind = installed_kind, .version = 0x30000};
+  return AX_OK;
+}
+static ax_status mock_install(void* context, const char* path, struct ax_install_info* out) {
+  (void)context;
+  (void)path;
+  (void)out;
+  assert(!live_handles);
+  ++install_count;
+  return AX_OK;
+}
+static ax_status mock_describe(void* context, const char* path, struct ax_package_info* out) {
+  (void)context;
+  (void)path;
+  ++describe_count;
+  assert(!live_handles && out->size == sizeof(*out));
+  out->package.version = 0x30000;
+  strcpy(out->name, "Test application");
+  out->icon_width = out->icon_height = 16;
+  memset(out->icon, 255, sizeof(out->icon));
+  return AX_OK;
+}
+static ax_status mock_install_progress(void* context, const char* path, struct ax_install_info* out,
+                                       ax_install_progress progress, void* progress_context) {
+  progress(progress_context, AX_INSTALL_COPYING, 1, 2);
+  progress(progress_context, AX_INSTALL_COMMITTING, 0, 0);
+  return mock_install(context, path, out);
+}
+static ax_status mock_resize(void* context, ax_u32 sectors) {
+  (void)context;
+  assert(!live_handles && sectors == 131072u);
+  ++resize_count;
+  return AX_OK;
+}
+static ax_status mock_space(void* context, struct ax_storage_space* out) {
+  (void)context;
+  *out = (struct ax_storage_space){128u << 20, 60u << 20, 4096};
+  return AX_OK;
+}
+static ax_status mock_launch(void* context, const char* path, ax_i32* result) {
+  (void)context;
+  assert(!live_handles);
+  assert(strlen(path) < sizeof(launched));
+  strcpy(launched, path);
+  ++launch_count;
+  screen_index ^= 1u;
+  memset(screens[screen_index], 4, sizeof(screens[screen_index]));
+  *result = 0;
+  return AX_OK;
+}
+static const struct ax_path_api paths = {sizeof(paths), mock_open,     mock_stat,
+                                         mock_dir_open, mock_dir_read, mock_dir_close,
+                                         mock_mkdir,    mock_unlink,   mock_rename};
+static const struct ax_storage_api storage = {
+    sizeof(storage), mock_status,   mock_create,           mock_transfer, mock_inspect,
+    mock_install,    mock_describe, mock_install_progress, mock_resize,   mock_space};
+static const struct ax_api api = {.major = AX_ABI_MAJOR,
+                                  .minor = AX_ABI_MINOR,
+                                  .size = sizeof(api),
+                                  .key_wait = mock_key,
+                                  .pixel = mock_pixel,
+                                  .line = mock_line,
+                                  .file_read = mock_read,
+                                  .file_write = mock_write,
+                                  .file_close = mock_close,
+                                  .mem_alloc = mock_alloc,
+                                  .mem_free = mock_free,
+                                  .managed_surface = mock_surface,
+                                  .file_seek = mock_seek,
+                                  .file_size = mock_size,
+                                  .paths = &paths,
+                                  .storage = &storage};
+static const struct ax_shell_ops ops = {sizeof(ops), 0, mock_launch};
+
+static void key_sequence(const ax_u32* sequence, size_t n) {
+  keys = sequence;
+  key_count = n;
+  key_index = 0;
+}
+#define KEYS(...)                                                                                  \
+  do {                                                                                             \
+    const ax_u32 sequence[] = {__VA_ARGS__};                                                       \
+    key_sequence(sequence, sizeof(sequence) / sizeof(sequence[0]));
+#define END_KEYS                                                                                   \
+  assert(key_index == key_count);                                                                  \
+  }                                                                                                \
+  while (0)
+
+static void setup(const char* parent, const char* name) {
+  assert(!live_handles && !live_allocations && !live_bytes);
+  assert(snprintf(root, sizeof(root), "%s/%s", parent, name) < (int)sizeof(root));
+  assert(!mkdir(root, 0700));
+  assert(!mock_mkdir(0, "/Apps"));
+  peak_bytes = 0;
+  launch_count = install_count = describe_count = 0;
+  read_limit = 83;
+  write_limit = 17;
+  write_budget = -1;
+}
+static void file_data(const char* path, const void* data, size_t size) {
+  char host[4096];
+  full_path(host, path);
+  FILE* file = fopen(host, "wb");
+  assert(file && fwrite(data, 1, size, file) == size && !fclose(file));
+}
+static int exists(const char* path) {
+  struct ax_path_info info;
+  return mock_stat(0, path, &info) == AX_OK;
+}
+static struct shell* shell_new(void) {
+  struct shell* s = mock_alloc(0, sizeof(*s));
+  memset(s, 0, sizeof(*s));
+  s->api = &api;
+  s->ops = &ops;
+  s->path = duplicate(s, "/Apps");
+  assert(s->path);
+  refresh(s, 0, 0);
+  return s;
+}
+static void shell_free(struct shell* s) {
+  free_names(s, &s->marks);
+  free_names(s, &s->clipboard);
+  release(s, s->icon_path);
+  release(s, s->path);
+  release(s, s);
+  assert(!live_handles && !live_allocations && !live_bytes && opened == closed);
+}
+static void paging_test(const char* directory) {
+  setup(directory, "paging");
+  char name[64], bytes[160];
+  memset(bytes, 'x', sizeof(bytes));
+  for (unsigned i = 0; i < 113; ++i) {
+    unsigned n = i * 47u % 113u;
+    snprintf(name, sizeof(name), "/Apps/ITEM%03u.TXT", n);
+    file_data(name, bytes, 113u - n);
+  }
+  assert(!mock_mkdir(0, "/Apps/ZZZ"));
+  assert(!mock_mkdir(0, "/Apps/AAA"));
+  struct shell* s = shell_new();
+  assert(s->count == 115 && s->rows == ROWS && !strcmp(s->entries[0].name, "AAA"));
+  assert(!strcmp(s->entries[1].name, "ZZZ"));
+  unsigned seen = 0;
+  char previous[AX_PATH_NAME_BYTES] = "";
+  while (1) {
+    assert(!live_handles);
+    for (unsigned i = 0; i < s->rows; ++i) {
+      if (seen >= 2) {
+        snprintf(name, sizeof(name), "ITEM%03u.TXT", seen - 2u);
+        assert(!strcmp(s->entries[i].name, name));
+        assert(!previous[0] || compare_text(previous, name) < 0);
+        strcpy(previous, name);
+      }
+      ++seen;
+    }
+    if (s->first + s->rows == s->count)
+      break;
+    page(s, 1, 0);
+  }
+  assert(seen == 115);
+  while (s->first)
+    page(s, 0, 0);
+  assert(!strcmp(s->entries[0].name, "AAA"));
+  s->sort = 2;
+  refresh(s, 0, 0);
+  assert(!strcmp(s->entries[2].name, "ITEM112.TXT"));
+  /* Removing every entry from the last viewed page still restores a valid
+   * previous page, instead of leaving a stale selection/empty screen. */
+  while (s->first + s->rows < s->count)
+    page(s, 1, 0);
+  for (unsigned i = 0; i < s->rows; ++i) {
+    snprintf(name, sizeof(name), "/Apps/%s", s->entries[i].name);
+    assert(!mock_unlink(0, name));
+  }
+  refresh(s, 1, 0);
+  assert(s->rows && s->selected < s->rows && s->first + s->rows == s->count);
+  assert(peak_bytes < 12288);
+  shell_free(s);
+}
+static void file_operations_test(const char* directory) {
+  setup(directory, "operations");
+  assert(!mock_mkdir(0, "/Apps/SOURCE"));
+  assert(!mock_mkdir(0, "/Apps/SOURCE/DEEP"));
+  unsigned char data[3073];
+  for (unsigned i = 0; i < sizeof(data); ++i)
+    data[i] = (unsigned char)(i * 29u);
+  file_data("/Apps/SOURCE/DEEP/DATA.BIN", data, sizeof(data));
+  struct shell* s = shell_new();
+  assert(!walk(s, "/Apps/SOURCE", "/Apps/TARGET"));
+  char host[4096];
+  full_path(host, "/Apps/TARGET/DEEP/DATA.BIN");
+  FILE* check = fopen(host, "rb");
+  unsigned char readback[sizeof(data)];
+  assert(check && fread(readback, 1, sizeof(readback), check) == sizeof(readback));
+  assert(!memcmp(data, readback, sizeof(data)) && !fclose(check));
+  assert(walk(s, "/Apps/SOURCE", "/Apps/TARGET") == AX_E_EXISTS);
+  assert(walk(s, "/Apps/SOURCE", "/Apps/SOURCE/LOOP") == AX_E_ARGUMENT);
+  assert(!exists("/Apps/SOURCE/LOOP"));
+  write_budget = 101;
+  assert(walk(s, "/Apps/SOURCE/DEEP/DATA.BIN", "/Apps/PARTIAL.BIN") == AX_E_NO_SPACE);
+  assert(!exists("/Apps/PARTIAL.BIN") && exists("/Apps/SOURCE/DEEP/DATA.BIN"));
+  write_budget = -1;
+  assert(!mock_rename(0, "/Apps/TARGET", "/Apps/MOVED"));
+  assert(!walk(s, "/Apps/MOVED", 0));
+  assert(!exists("/Apps/MOVED") && exists("/Apps/SOURCE/DEEP/DATA.BIN"));
+  /* No C recursion: a deep path allocates one frame per level then releases
+   * everything, including on allocation failure. */
+  allocation_budget = 0;
+  assert(walk(s, "/Apps/SOURCE", "/Apps/NO-MEMORY") == AX_E_RESOURCE);
+  allocation_budget = -1;
+  assert(!exists("/Apps/NO-MEMORY"));
+  shell_free(s);
+}
+static void ui_test(const char* directory) {
+  setup(directory, "ui");
+  file_data("/Apps/ALPHA.AXF", "a", 1);
+  file_data("/Apps/BETA.AXF", "b", 1);
+  check_after_launch = 1;
+  KEYS(AX_KEY_DOWN, AX_KEY_F1, AX_KEY_ON_C);
+  assert(ax_shell_run(&api, &ops) == AX_OK);
+  END_KEYS;
+  assert(launch_count == 1 && !strcmp(launched, "/Apps/BETA.AXF"));
+  assert(!check_after_launch && !live_allocations && !live_handles);
+  /* Real ALPHA+letter input makes a directory, then softkey rename edits
+   * its name. Every interaction is driven by the actual production loop. */
+  KEYS(KEY_SHIFT, AX_KEY_F4, KEY_ALPHA, 16, KEY_ALPHA, 17, 42, KEY_ENTER, AX_KEY_F2, AX_KEY_F4,
+       KEY_ALPHA, 18, KEY_ENTER, AX_KEY_ON_C);
+  assert(ax_shell_run(&api, &ops) == AX_OK);
+  END_KEYS;
+  assert(exists("/Apps/C") && !exists("/Apps/AB1"));
+  assert(!live_allocations && !live_handles);
+  /* Multiselect captures only marked paths. Navigate to a target through
+   * the tree, paste, move one item back, and recursively delete the target. */
+  struct shell* s = shell_new();
+  s->selected = 1; /* ALPHA.AXF after C directory */
+  mark(s);
+  ++s->selected;
+  mark(s);
+  assert(s->marked == 2);
+  capture(s, 0);
+  change_path(s, duplicate(s, "/Apps/C"), 0);
+  paste(s);
+  assert(exists("/Apps/C/ALPHA.AXF") && exists("/Apps/C/BETA.AXF"));
+  assert(s->count == 2);
+  /* Existing destination is reported, never truncated. */
+  KEYS(AX_KEY_F6);
+  paste(s);
+  END_KEYS;
+  assert(exists("/Apps/ALPHA.AXF") && exists("/Apps/C/ALPHA.AXF"));
+  KEYS(AX_KEY_F2, AX_KEY_F6);
+  directory_tree(s);
+  END_KEYS;
+  assert(!strcmp(s->path, "/Apps"));
+  shell_free(s);
+}
+static void update_and_disk_test(const char* directory) {
+  setup(directory, "update");
+  file_data("/Apps/UPDATE.AXRT", "runtime", 7);
+  struct shell* s = shell_new();
+  KEYS(AX_KEY_F6);
+  update_runtime(s, "/Apps/UPDATE.AXRT");
+  END_KEYS;
+  assert(!install_count);
+  KEYS(AX_KEY_F1, AX_KEY_F6);
+  update_runtime(s, "/Apps/UPDATE.AXRT");
+  END_KEYS;
+  assert(install_count == 1);
+  installed_kind = AX_INSTALL_AXF;
+  KEYS(AX_KEY_F6);
+  update_runtime(s, "/Apps/UPDATE.AXRT");
+  END_KEYS;
+  assert(install_count == 1);
+  installed_kind = AX_INSTALL_AXRT;
+  KEYS(AX_KEY_F1);
+  disk_menu(s);
+  END_KEYS;
+  assert(transfer_count == 1);
+  KEYS(AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_F1, AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_F1,
+       AX_KEY_F1);
+  disk_menu(s);
+  END_KEYS;
+  assert(resize_count == 1);
+  shell_free(s);
+}
+static void preview_test(const char* directory) {
+  setup(directory, "preview");
+  char data[2000];
+  for (unsigned i = 0; i < sizeof(data); ++i)
+    data[i] = i % 11 == 10 ? '\n' : (char)('A' + i % 26);
+  file_data("/Apps/TEXT.TXT", data, sizeof(data));
+  struct shell* s = shell_new();
+  KEYS(AX_KEY_F2, AX_KEY_F2, AX_KEY_F1, AX_KEY_F3, AX_KEY_F6);
+  preview(s, "/Apps/TEXT.TXT");
+  END_KEYS;
+  assert(!live_handles);
+  shell_free(s);
+}
+int main(int argc, char** argv) {
+  assert(argc == 2);
+  paging_test(argv[1]);
+  file_operations_test(argv[1]);
+  ui_test(argv[1]);
+  update_and_disk_test(argv[1]);
+  preview_test(argv[1]);
+  assert(opened == closed && !live_handles && !live_allocations);
+  printf("Shell paging, file operations, physical keys, resident return, update and USB: PASS\n");
+  return 0;
+}

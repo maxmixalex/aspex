@@ -25,11 +25,6 @@ static ax_status negotiate(ax_u32 major, ax_u32 minor, ax_u32 revision, ax_u32 c
   // NOLINTEND(clang-analyzer-core.FixedAddressDereference)
   return AX_OK;
 }
-static ax_status negotiate_without_workspace(ax_u32 major, ax_u32 minor, ax_u32 revision,
-                                             ax_u32 caps) {
-  ax_status status = negotiate(major, minor, revision, caps);
-  return !status && (caps & AX_CAP_WORKSPACE_FILES) ? AX_E_CAPABILITY : status;
-}
 static ax_u32 type(const ax_value* v) {
   return *(const ax_u8*)v;
 }
@@ -164,6 +159,4 @@ void ax_services_begin(struct ax_service_scope* scope, ax_u32 app_id, struct ax_
   scope->paths = &ax_exchange_resources;
   *api = ax_services;
   api->context = scope;
-  api->capabilities &= ~AX_CAP_WORKSPACE_FILES;
-  api->negotiate = negotiate_without_workspace;
 }

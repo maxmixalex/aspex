@@ -1,4 +1,4 @@
-"""Run production file installation with recoverable original-service failures."""
+"""Verify direct FAT executable loading and bounded package inspection."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ def platform_compile_command(binary: Path) -> list[str]:
 
 
 class FileInstallation(unittest.TestCase):
-    def test_stream_validation_and_committed_catalog_recovery(self) -> None:
+    def test_direct_file_loading_and_inspection_failures(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aspex-file-install-") as temporary:
             directory = Path(temporary)
             binary = directory / "platform"

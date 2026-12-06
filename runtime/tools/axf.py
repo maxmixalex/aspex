@@ -23,7 +23,7 @@ MAGIC = b"AXF5APP\0"
 FORMAT = 2
 HEADER_BYTES = 128
 ARCH = 0x00050926
-ABI = CORE = 0x00010006
+ABI = CORE = 0x00010007
 PLATFORM = 0x36435841
 CAPS = 131071
 # This is the signed byte-count representation exposed by the stock OS and

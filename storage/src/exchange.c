@@ -4,7 +4,9 @@
 #include "diskio.h"
 
 #define HEADER_MAGIC 0x32535841u
-#define HEADER_VERSION 1u
+#define HEADER_VERSION 2u
+#define HEADER_GROWING 2u
+#define RESERVED_FAT_SECTORS (128u * 2048u)
 #define HEADER_DIRTY 1u
 #define HEADER_STRIDE 2048u
 #define UNKNOWN_FREE 0xffffffffu
@@ -28,6 +30,10 @@ struct ax_exchange {
   struct ax_exchange_file* files;
   struct ax_exchange_dir* directories;
   ax_u32 sectors;
+  ax_u32 allocation_limit;
+  ax_u32 grow_target;
+  ax_u32 boot_crc;
+  ax_u32 format_sectors;
   ax_u32 generation;
   ax_u32 header_slot;
   ax_u32 dirty;
@@ -39,6 +45,8 @@ struct ax_exchange {
 /* FatFs exposes one disk callback namespace. A Runtime owns exactly one
  * exchange context; a second mount fails rather than redirecting live I/O. */
 static struct ax_exchange* active;
+/* Drive 1 exists only during a bounded, synchronous copied migration. */
+static struct ax_exchange* staging;
 
 static ax_u32 load32(const ax_u8* p) {
   return (ax_u32)p[0] | ((ax_u32)p[1] << 8) | ((ax_u32)p[2] << 16) | ((ax_u32)p[3] << 24);
@@ -93,9 +101,20 @@ static int valid_geometry(ax_u32 sectors, ax_u32 size) {
          size == AX_EXCHANGE_HEADER_BYTES + sectors * 512u;
 }
 static int valid_header(ax_u8* bytes, ax_u32 size) {
-  return load32(bytes) == HEADER_MAGIC && load32(bytes + 4) == HEADER_VERSION &&
-         load32(bytes + 8) == 32 && !(load32(bytes + 20) & ~HEADER_DIRTY) &&
-         valid_geometry(load32(bytes + 16), size) && crc32(bytes, 508) == load32(bytes + 508);
+  ax_u32 version = load32(bytes + 4), sectors = load32(bytes + 16);
+  ax_u32 flags = load32(bytes + 20), limit = load32(bytes + 24);
+  if (load32(bytes) != HEADER_MAGIC || (version != 1 && version != HEADER_VERSION) ||
+      load32(bytes + 8) != 32 || crc32(bytes, 508) != load32(bytes + 508))
+    return 0;
+  if (version == 1)
+    return !(flags & ~HEADER_DIRTY) && valid_geometry(sectors, size);
+  if ((flags & ~(HEADER_DIRTY | HEADER_GROWING)) || limit < sectors ||
+      !valid_geometry(sectors, AX_EXCHANGE_HEADER_BYTES + sectors * 512u) ||
+      !valid_geometry(limit, AX_EXCHANGE_HEADER_BYTES + limit * 512u) ||
+      size < AX_EXCHANGE_HEADER_BYTES + sectors * 512u ||
+      size > AX_EXCHANGE_HEADER_BYTES + limit * 512u)
+    return 0;
+  return !(flags & HEADER_GROWING) || (!(flags & HEADER_DIRTY) && limit > sectors);
 }
 static ax_status write_header(struct ax_exchange* volume, ax_u32 dirty) {
   ax_u8 bytes[512] = {0};
@@ -104,7 +123,9 @@ static ax_status write_header(struct ax_exchange* volume, ax_u32 dirty) {
   store32(bytes + 8, 32);
   store32(bytes + 12, volume->generation + 1);
   store32(bytes + 16, volume->sectors);
-  store32(bytes + 20, dirty ? HEADER_DIRTY : 0);
+  store32(bytes + 20, (dirty ? HEADER_DIRTY : 0) | (volume->grow_target ? HEADER_GROWING : 0));
+  store32(bytes + 24, volume->allocation_limit ? volume->allocation_limit : volume->sectors);
+  store32(bytes + 28, volume->boot_crc);
   store32(bytes + 508, crc32(bytes, 508));
   ax_u32 slot = volume->header_slot ^ 1u;
   ax_status result =
@@ -125,7 +146,8 @@ static ax_status write_header(struct ax_exchange* volume, ax_u32 dirty) {
 static ax_status device_access(struct ax_exchange* volume, int writing) {
   if (!volume || volume != active)
     return AX_E_HANDLE;
-  if (volume->owner == AX_EXCHANGE_OWNER_HOST || volume->owner == AX_EXCHANGE_OWNER_EJECTED)
+  if (volume->owner == AX_EXCHANGE_OWNER_HOST || volume->owner == AX_EXCHANGE_OWNER_EJECTED ||
+      volume->grow_target)
     return AX_EXCHANGE_E_BUSY;
   if (writing && volume->owner == AX_EXCHANGE_OWNER_RECOVERY)
     return AX_EXCHANGE_E_DIRTY;
@@ -215,24 +237,29 @@ void ff_memfree(void* memory) {
 DSTATUS disk_initialize(BYTE drive) {
   return disk_status(drive);
 }
+static struct ax_exchange* disk_volume(BYTE drive) {
+  return drive == 0 ? active : drive == 1 ? staging : 0;
+}
 DSTATUS disk_status(BYTE drive) {
-  if (drive || !active || active->owner == AX_EXCHANGE_OWNER_HOST ||
-      active->owner == AX_EXCHANGE_OWNER_EJECTED)
+  struct ax_exchange* volume = disk_volume(drive);
+  if (!volume || volume->owner == AX_EXCHANGE_OWNER_HOST ||
+      volume->owner == AX_EXCHANGE_OWNER_EJECTED)
     return STA_NOINIT;
-  return active->owner == AX_EXCHANGE_OWNER_RECOVERY ? STA_PROTECT : 0;
+  return volume->owner == AX_EXCHANGE_OWNER_RECOVERY ? STA_PROTECT : 0;
 }
 static DRESULT sectors_io(int writing, BYTE drive, void* buffer, LBA_t lba, UINT count) {
-  if (drive || !active || !count || !buffer || lba > active->sectors ||
-      count > active->sectors - lba)
+  struct ax_exchange* volume = disk_volume(drive);
+  if (!volume || !count || !buffer || lba > volume->sectors || count > volume->sectors - lba)
     return RES_PARERR;
   if (disk_status(drive) & STA_NOINIT)
     return RES_NOTRDY;
   if (writing && (disk_status(drive) & STA_PROTECT))
     return RES_WRPRT;
   ax_u32 offset = AX_EXCHANGE_HEADER_BYTES + lba * 512u;
-  ax_status result =
-      writing ? active->backend.write_at(active->backend.context, offset, buffer, count * 512u)
-              : active->backend.read_at(active->backend.context, offset, buffer, count * 512u);
+  ax_status result = writing ? volume->backend.write_at(volume->backend.context, offset, buffer,
+                                                       count * 512u)
+                            : volume->backend.read_at(volume->backend.context, offset, buffer,
+                                                      count * 512u);
   return result == AX_OK ? RES_OK : RES_ERROR;
 }
 DRESULT disk_read(BYTE drive, BYTE* buffer, LBA_t lba, UINT count) {
@@ -242,15 +269,16 @@ DRESULT disk_write(BYTE drive, const BYTE* buffer, LBA_t lba, UINT count) {
   return sectors_io(1, drive, (void*)buffer, lba, count);
 }
 DRESULT disk_ioctl(BYTE drive, BYTE command, void* output) {
-  if (drive || !active || (disk_status(drive) & STA_NOINIT))
+  struct ax_exchange* volume = disk_volume(drive);
+  if (!volume || (disk_status(drive) & STA_NOINIT))
     return RES_NOTRDY;
   if (command == CTRL_SYNC)
-    return active->backend.sync(active->backend.context) == AX_OK ? RES_OK : RES_ERROR;
+    return volume->backend.sync(volume->backend.context) == AX_OK ? RES_OK : RES_ERROR;
   if (!output)
     return RES_PARERR;
   switch (command) {
   case GET_SECTOR_COUNT:
-    *(LBA_t*)output = active->sectors;
+    *(LBA_t*)output = volume->format_sectors ? volume->format_sectors : volume->sectors;
     return RES_OK;
   case GET_SECTOR_SIZE:
     *(WORD*)output = 512;
@@ -263,6 +291,42 @@ DRESULT disk_ioctl(BYTE drive, BYTE command, void* output) {
   }
 }
 
+static void boot_sectors(ax_u8* boot, ax_u32 sectors) {
+  boot[19] = sectors < 65536u ? (ax_u8)sectors : 0;
+  boot[20] = sectors < 65536u ? (ax_u8)(sectors >> 8) : 0;
+  store32(boot + 32, sectors < 65536u ? 0 : sectors);
+}
+static ax_status format_volume(struct ax_exchange* volume, const char* drive) {
+  const struct ax_exchange_backend* backend = &volume->backend;
+  void* work = backend->allocate(4096);
+  if (!work)
+    return AX_E_RESOURCE;
+  /* Reserve FAT16 entries for future in-place growth to 128 MiB. Only
+   * metadata is written at this size; physical I/O remains bounded by the
+   * allocated file. Data clusters always begin at the same offset. */
+  int reserve = volume->sectors >= 16u * 2048u && volume->sectors <= RESERVED_FAT_SECTORS;
+  volume->format_sectors = reserve ? RESERVED_FAT_SECTORS : 0;
+  MKFS_PARM parameters = {
+      .fmt = FM_FAT | FM_SFD, .n_fat = 2, .align = 1, .n_root = 512,
+      .au_size = reserve ? 2048 : 0};
+  ax_status result = convert(f_mkfs(drive, &parameters, work, 4096));
+  volume->format_sectors = 0;
+  if (result == AX_OK && reserve) {
+    result = backend->read_at(backend->context, AX_EXCHANGE_HEADER_BYTES, work, 512);
+    if (!result) {
+      boot_sectors(work, volume->sectors);
+      result = backend->write_at(backend->context, AX_EXCHANGE_HEADER_BYTES, work, 512);
+    }
+  }
+  backend->release(work);
+  if (result == AX_OK)
+    result = backend->sync(backend->context);
+  if (result == AX_OK)
+    result = write_header(volume, 0);
+  if (result == AX_OK)
+    result = write_header(volume, 0);
+  return result;
+}
 ax_status ax_exchange_format(const struct ax_exchange_backend* backend, ax_u32 sectors) {
   if (!valid_backend(backend) || !valid_geometry(sectors, backend->size(backend->context)))
     return AX_E_ARGUMENT;
@@ -270,27 +334,10 @@ ax_status ax_exchange_format(const struct ax_exchange_backend* backend, ax_u32 s
     return AX_EXCHANGE_E_BUSY;
   struct ax_exchange volume = {0};
   volume.backend = *backend;
-  volume.sectors = sectors;
+  volume.sectors = volume.allocation_limit = sectors;
   volume.header_slot = 1;
   active = &volume;
-  void* work = backend->allocate(4096);
-  if (!work) {
-    active = 0;
-    return AX_E_RESOURCE;
-  }
-  /* A superfloppy FAT12/16 volume avoids an unnecessary nested partition
-   * table. Windows/Linux/macOS support this removable-media layout. */
-  MKFS_PARM parameters = {
-      .fmt = FM_FAT | FM_SFD, .n_fat = 2, .align = 1, .n_root = 512, .au_size = 0};
-  FRESULT formatted = f_mkfs("0:", &parameters, work, 4096);
-  ax_status result = convert(formatted);
-  backend->release(work);
-  if (result == AX_OK)
-    result = backend->sync(backend->context);
-  if (result == AX_OK)
-    result = write_header(&volume, 0);
-  if (result == AX_OK)
-    result = write_header(&volume, 0);
+  ax_status result = format_volume(&volume, "0:");
   active = 0;
   return result;
 }
@@ -320,11 +367,24 @@ ax_status ax_exchange_open(const struct ax_exchange_backend* backend, struct ax_
   *volume = (struct ax_exchange){0};
   volume->backend = *backend;
   volume->sectors = load32(headers[slot] + 16);
+  volume->allocation_limit = load32(headers[slot] + 4) == 1 ? volume->sectors
+                                                           : load32(headers[slot] + 24);
+  volume->grow_target = (load32(headers[slot] + 20) & HEADER_GROWING)
+                            ? volume->allocation_limit : 0;
+  volume->boot_crc = load32(headers[slot] + 28);
   volume->generation = load32(headers[slot] + 12);
   volume->header_slot = slot;
-  volume->dirty = !valid[0] || !valid[1] || load32(headers[slot] + 20);
+  volume->dirty = !valid[0] || !valid[1] || (load32(headers[slot] + 20) & HEADER_DIRTY);
   volume->owner = volume->dirty ? AX_EXCHANGE_OWNER_RECOVERY : AX_EXCHANGE_OWNER_DEVICE;
   active = volume;
+  if (volume->grow_target) {
+    ax_status recovered = ax_exchange_resize_abort(volume);
+    if (recovered != AX_OK) {
+      active = 0;
+      backend->release(volume);
+      return recovered;
+    }
+  }
   /* Defer mounting: a damaged FAT must still be exportable for host repair. */
   *output = volume;
   return AX_OK;
@@ -332,7 +392,8 @@ ax_status ax_exchange_open(const struct ax_exchange_backend* backend, struct ax_
 ax_status ax_exchange_close(struct ax_exchange* volume) {
   if (!volume || volume != active)
     return AX_E_HANDLE;
-  if (volume->files || volume->directories || volume->owner == AX_EXCHANGE_OWNER_HOST)
+  if (volume->files || volume->directories || volume->owner == AX_EXCHANGE_OWNER_HOST ||
+      volume->owner == AX_EXCHANGE_OWNER_EJECTED)
     return AX_EXCHANGE_E_BUSY;
   ax_status result = volume->backend.sync(volume->backend.context);
   if (volume->registered) {
@@ -386,7 +447,8 @@ ax_status ax_exchange_sync(struct ax_exchange* volume) {
 ax_status ax_exchange_host_begin(struct ax_exchange* volume) {
   if (!volume || volume != active)
     return AX_E_HANDLE;
-  if (volume->files || volume->directories || volume->owner == AX_EXCHANGE_OWNER_HOST)
+  if (volume->files || volume->directories || volume->owner == AX_EXCHANGE_OWNER_HOST ||
+      volume->owner == AX_EXCHANGE_OWNER_EJECTED || volume->grow_target)
     return AX_EXCHANGE_E_BUSY;
   if (volume->registered) {
     ax_status result = convert(f_mount(0, "0:", 0));
@@ -708,4 +770,387 @@ ax_status ax_exchange_rename(struct ax_exchange* volume, const char* source,
     return AX_EXCHANGE_E_BUSY;
   result = mutation_begin(volume);
   return result == AX_OK ? mutation_end(volume, f_rename(source, destination)) : result;
+}
+
+ax_status ax_exchange_prepare_primary(struct ax_exchange* volume) {
+  static const char* const paths[] = {
+      "/Apps", "/Data", "/Resources", "/Documents", "/System", "/Updates"};
+  ax_status result = device_access(volume, 1);
+  if (result)
+    return result;
+  for (ax_u32 i = 0; i < sizeof paths / sizeof paths[0]; ++i) {
+    struct ax_exchange_info info;
+    result = ax_exchange_stat(volume, paths[i], &info);
+    if (result == AX_EXCHANGE_E_NOT_FOUND)
+      result = ax_exchange_mkdir(volume, paths[i]);
+    else if (!result && !(info.attributes & AX_EXCHANGE_ATTRIBUTE_DIRECTORY))
+      result = AX_EXCHANGE_E_NOT_DIR;
+    if (result)
+      return result;
+  }
+  return AX_OK;
+}
+static ax_u32 load16(const ax_u8* bytes) {
+  return (ax_u32)bytes[0] | ((ax_u32)bytes[1] << 8);
+}
+static ax_status resize_geometry(const ax_u8* boot, ax_u32 previous, ax_u32 next) {
+  ax_u32 total = load16(boot + 19);
+  if (!total)
+    total = load32(boot + 32);
+  ax_u32 cluster = boot[13], fat = load16(boot + 22);
+  ax_u32 root = load16(boot + 17), reserved = load16(boot + 14), copies = boot[16];
+  if (boot[510] != 0x55 || boot[511] != 0xaa || load16(boot + 11) != 512 ||
+      !cluster || (cluster & (cluster - 1u)) || !fat || !root || !reserved || copies != 2 ||
+      total != previous)
+    return AX_E_UNAVAILABLE;
+  ax_u32 data = reserved + copies * fat + (root * 32u + 511u) / 512u;
+  if (data >= previous || next <= data)
+    return AX_E_UNAVAILABLE;
+  ax_u32 old_clusters = (previous - data) / cluster;
+  ax_u32 new_clusters = (next - data) / cluster;
+  /* The FAT type must remain FAT16, and existing reserved tables must cover
+   * every newly addressable cluster. FAT12/32 use a copied migration. */
+  return old_clusters >= 4085u && old_clusters < 65525u && new_clusters < 65525u &&
+                 new_clusters + 2u <= fat * 256u
+             ? AX_OK : AX_E_UNAVAILABLE;
+}
+static ax_status unmount_for_resize(struct ax_exchange* volume) {
+  if (!volume->registered)
+    return AX_OK;
+  ax_status result = convert(f_mount(0, "0:", 0));
+  if (!result)
+    volume->registered = volume->mounted = 0;
+  return result;
+}
+ax_status ax_exchange_resize_prepare(struct ax_exchange* volume, ax_u32 sectors) {
+  ax_status result = device_access(volume, 1);
+  if (result)
+    return result;
+  if (volume->files || volume->directories || volume->grow_target || staging)
+    return AX_EXCHANGE_E_BUSY;
+  if (sectors <= volume->sectors ||
+      !valid_geometry(sectors, AX_EXCHANGE_HEADER_BYTES + sectors * 512u) ||
+      volume->backend.size(volume->backend.context) > AX_EXCHANGE_HEADER_BYTES + sectors * 512u)
+    return AX_EXCHANGE_E_RANGE;
+  ax_u8 boot[512];
+  result = volume->backend.read_at(volume->backend.context, AX_EXCHANGE_HEADER_BYTES,
+                                    boot, sizeof boot);
+  if (!result)
+    result = resize_geometry(boot, volume->sectors, sectors);
+  if (!result)
+    result = unmount_for_resize(volume);
+  /* Both rollback copies precede the intent record. A failed backup leaves
+   * the mounted geometry untouched; a torn intent has the previous header. */
+  for (ax_u32 copy = 0; !result && copy < 2; ++copy)
+    result = volume->backend.write_at(volume->backend.context, 512u + copy * HEADER_STRIDE,
+                                     boot, sizeof boot);
+  if (!result)
+    result = volume->backend.sync(volume->backend.context);
+  if (result)
+    return result;
+  volume->allocation_limit = sectors;
+  volume->grow_target = sectors;
+  volume->boot_crc = crc32(boot, sizeof boot);
+  result = write_header(volume, 0);
+  if (!result)
+    result = write_header(volume, 0);
+  return result;
+}
+static ax_status rollback_boot(struct ax_exchange* volume, ax_u8* boot) {
+  for (ax_u32 copy = 0; copy < 2; ++copy) {
+    ax_status result = volume->backend.read_at(volume->backend.context,
+                                               512u + copy * HEADER_STRIDE, boot, 512);
+    if (!result && crc32(boot, 512) == volume->boot_crc &&
+        resize_geometry(boot, volume->sectors, volume->grow_target) == AX_OK)
+      return AX_OK;
+  }
+  return AX_E_IO;
+}
+ax_status ax_exchange_resize_abort(struct ax_exchange* volume) {
+  if (!volume || volume != active || !volume->grow_target || volume->files || volume->directories)
+    return AX_E_ARGUMENT;
+  ax_u8 boot[512];
+  ax_status result = rollback_boot(volume, boot);
+  if (!result)
+    result = volume->backend.write_at(volume->backend.context, AX_EXCHANGE_HEADER_BYTES, boot, 512);
+  if (!result)
+    result = volume->backend.sync(volume->backend.context);
+  if (result)
+    return result;
+  volume->grow_target = volume->boot_crc = 0;
+  volume->dirty = 0;
+  volume->owner = AX_EXCHANGE_OWNER_DEVICE;
+  result = write_header(volume, 0);
+  if (!result)
+    result = write_header(volume, 0);
+  return result;
+}
+static ax_status clear_new_fat_entries(struct ax_exchange* volume, const ax_u8* boot,
+                                        ax_u32 target) {
+  ax_u32 fat = load16(boot + 22), reserved = load16(boot + 14);
+  ax_u32 data = reserved + 2u * fat + (load16(boot + 17) * 32u + 511u) / 512u;
+  ax_u32 begin = ((volume->sectors - data) / boot[13] + 2u) * 2u;
+  ax_u32 end = ((target - data) / boot[13] + 2u) * 2u;
+  ax_u8 sector[512];
+  for (ax_u32 copy = 0; copy < 2; ++copy)
+    for (ax_u32 at = begin; at < end;) {
+      ax_u32 within = at % 512u;
+      ax_u32 bytes = 512u - within;
+      if (bytes > end - at)
+        bytes = end - at;
+      ax_u32 offset = AX_EXCHANGE_HEADER_BYTES +
+                      (reserved + copy * fat + at / 512u) * 512u;
+      ax_status result = volume->backend.read_at(volume->backend.context, offset, sector, 512);
+      if (result)
+        return result;
+      for (ax_u32 i = 0; i < bytes; ++i)
+        sector[within + i] = 0;
+      result = volume->backend.write_at(volume->backend.context, offset, sector, 512);
+      if (result)
+        return result;
+      at += bytes;
+    }
+  return AX_OK;
+}
+ax_status ax_exchange_resize_commit(struct ax_exchange* volume) {
+  if (!volume || volume != active || !volume->grow_target || volume->files || volume->directories)
+    return AX_E_ARGUMENT;
+  ax_u32 target = volume->grow_target;
+  if (volume->backend.size(volume->backend.context) != AX_EXCHANGE_HEADER_BYTES + target * 512u)
+    return AX_EXCHANGE_E_NO_SPACE;
+  ax_u8 boot[512];
+  ax_status result = rollback_boot(volume, boot);
+  if (!result)
+    result = clear_new_fat_entries(volume, boot, target);
+  if (!result)
+    result = volume->backend.sync(volume->backend.context);
+  if (!result) {
+    boot_sectors(boot, target);
+    result = volume->backend.write_at(volume->backend.context, AX_EXCHANGE_HEADER_BYTES, boot, 512);
+  }
+  if (!result)
+    result = volume->backend.sync(volume->backend.context);
+  if (result)
+    return result;
+  /* No new cluster is accessible until this record is durable. Older valid
+   * intent records can always roll back the BPB if publication was torn. */
+  volume->sectors = target;
+  volume->grow_target = volume->boot_crc = 0;
+  result = write_header(volume, 0);
+  if (!result)
+    result = write_header(volume, 0);
+  return result;
+}
+
+struct copy_frame {
+  struct copy_frame* parent;
+  DIR directory;
+  FILINFO metadata;
+  char* path;
+};
+struct copy_work {
+  FIL input, output;
+  FILINFO entry;
+  ax_u8 source[4096], destination[4096];
+};
+static char* joined_path(struct ax_exchange* source, const char* parent, const char* leaf) {
+  ax_u32 a = 0, b = 0;
+  while (parent[a])
+    ++a;
+  while (leaf[b])
+    ++b;
+  if (a > 0x7fffffffu - b - 2u)
+    return 0;
+  char* path = source->backend.allocate(a + b + 2u);
+  if (!path)
+    return 0;
+  for (ax_u32 i = 0; i < a; ++i)
+    path[i] = parent[i];
+  path[a] = '/';
+  for (ax_u32 i = 0; i <= b; ++i)
+    path[a + i + 1] = leaf[i];
+  return path;
+}
+static FRESULT copy_metadata(char* path, const FILINFO* info) {
+  path[0] = '1';
+  FRESULT result = f_utime(path, info);
+  if (result == FR_OK)
+    result = f_chmod(path, info->fattrib, AM_RDO | AM_HID | AM_SYS | AM_ARC);
+  path[0] = '0';
+  return result;
+}
+static FRESULT copy_one_file(struct copy_work* work, char* path) {
+  FRESULT result = f_open(&work->input, path, FA_READ);
+  if (result != FR_OK)
+    return result;
+  path[0] = '1';
+  result = f_open(&work->output, path, FA_CREATE_NEW | FA_WRITE);
+  path[0] = '0';
+  if (result != FR_OK) {
+    f_close(&work->input);
+    return result;
+  }
+  while (result == FR_OK) {
+    UINT read = 0, written = 0;
+    result = f_read(&work->input, work->source, sizeof work->source, &read);
+    if (result != FR_OK || !read)
+      break;
+    result = f_write(&work->output, work->source, read, &written);
+    if (result == FR_OK && written != read)
+      result = FR_DENIED;
+  }
+  FRESULT closed = f_close(&work->output);
+  if (result == FR_OK)
+    result = closed;
+  if (result == FR_OK)
+    result = f_lseek(&work->input, 0);
+  if (result == FR_OK) {
+    path[0] = '1';
+    result = f_open(&work->output, path, FA_READ);
+    path[0] = '0';
+    if (result == FR_OK) {
+      if (f_size(&work->input) != f_size(&work->output))
+        result = FR_DISK_ERR;
+      while (result == FR_OK) {
+        UINT read = 0, verified = 0;
+        result = f_read(&work->input, work->source, sizeof work->source, &read);
+        if (result != FR_OK || !read)
+          break;
+        result = f_read(&work->output, work->destination, read, &verified);
+        if (result == FR_OK && verified != read)
+          result = FR_DISK_ERR;
+        for (UINT i = 0; result == FR_OK && i < read; ++i)
+          if (work->source[i] != work->destination[i])
+            result = FR_DISK_ERR;
+      }
+      closed = f_close(&work->output);
+      if (result == FR_OK)
+        result = closed;
+    }
+  }
+  closed = f_close(&work->input);
+  return result == FR_OK ? closed : result;
+}
+ax_status ax_exchange_copy(struct ax_exchange* source,
+                            const struct ax_exchange_backend* backend, ax_u32 sectors) {
+  ax_status result = device_access(source, 1);
+  if (result)
+    return result;
+  if (source->files || source->directories || staging)
+    return AX_EXCHANGE_E_BUSY;
+  if (!valid_backend(backend) || !valid_geometry(sectors, backend->size(backend->context)) ||
+      sectors <= source->sectors || backend->context == source->backend.context)
+    return AX_E_ARGUMENT;
+  result = mount_volume(source);
+  if (result)
+    return result;
+  struct ax_exchange* target = source->backend.allocate(sizeof *target);
+  struct copy_work* work = source->backend.allocate(sizeof *work);
+  if (!target || !work) {
+    if (target)
+      source->backend.release(target);
+    if (work)
+      source->backend.release(work);
+    return AX_E_RESOURCE;
+  }
+  *target = (struct ax_exchange){.backend = *backend, .sectors = sectors,
+                                 .allocation_limit = sectors, .header_slot = 1};
+  staging = target;
+  result = format_volume(target, "1:");
+  if (!result)
+    result = write_header(target, 1);
+  int registered = 0;
+  if (!result) {
+    registered = 1;
+    result = convert(f_mount(&target->fs, "1:", 1));
+  }
+  struct copy_frame* frame = 0;
+  if (!result) {
+    frame = source->backend.allocate(sizeof *frame);
+    if (!frame)
+      result = AX_E_RESOURCE;
+    else {
+      *frame = (struct copy_frame){0};
+      frame->path = source->backend.allocate(3);
+      if (!frame->path)
+        result = AX_E_RESOURCE;
+      else {
+        frame->path[0] = '0';
+        frame->path[1] = ':';
+        frame->path[2] = 0;
+        result = convert(f_opendir(&frame->directory, "0:/"));
+      }
+    }
+  }
+  while (!result && frame) {
+    FRESULT operation = f_readdir(&frame->directory, &work->entry);
+    if (operation != FR_OK) {
+      result = convert(operation);
+      break;
+    }
+    if (!work->entry.fname[0]) {
+      operation = f_closedir(&frame->directory);
+      if (operation == FR_OK && frame->parent)
+        operation = copy_metadata(frame->path, &frame->metadata);
+      result = convert(operation);
+      struct copy_frame* previous = frame;
+      frame = frame->parent;
+      source->backend.release(previous->path);
+      source->backend.release(previous);
+      continue;
+    }
+    char* path = joined_path(source, frame->path, work->entry.fname);
+    if (!path) {
+      result = AX_E_RESOURCE;
+      break;
+    }
+    if (work->entry.fattrib & AM_DIR) {
+      path[0] = '1';
+      operation = f_mkdir(path);
+      path[0] = '0';
+      struct copy_frame* child = operation == FR_OK ? source->backend.allocate(sizeof *child) : 0;
+      if (!child) {
+        source->backend.release(path);
+        result = operation == FR_OK ? AX_E_RESOURCE : convert(operation);
+        break;
+      }
+      *child = (struct copy_frame){.parent = frame, .path = path, .metadata = work->entry};
+      operation = f_opendir(&child->directory, path);
+      if (operation == FR_OK)
+        frame = child;
+      else {
+        source->backend.release(path);
+        source->backend.release(child);
+        result = convert(operation);
+      }
+    } else {
+      operation = copy_one_file(work, path);
+      if (operation == FR_OK)
+        operation = copy_metadata(path, &work->entry);
+      source->backend.release(path);
+      result = convert(operation);
+    }
+  }
+  while (frame) {
+    f_closedir(&frame->directory);
+    struct copy_frame* previous = frame;
+    frame = frame->parent;
+    source->backend.release(previous->path);
+    source->backend.release(previous);
+  }
+  if (registered) {
+    ax_status unmounted = convert(f_mount(0, "1:", 0));
+    if (!result)
+      result = unmounted;
+  }
+  if (!result)
+    result = backend->sync(backend->context);
+  if (!result)
+    result = write_header(target, 0);
+  if (!result)
+    result = write_header(target, 0);
+  staging = 0;
+  source->backend.release(work);
+  source->backend.release(target);
+  return result;
 }
