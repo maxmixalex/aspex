@@ -19,6 +19,14 @@ int32_t ax_boot_read_u31(const void*, uint32_t*);
 int32_t ax_boot_manage(uint32_t, uint32_t, const ax_value*, uint32_t*);
 uintptr_t ax_boot_dispatch(const struct ax_boot_request*);
 int32_t ax_boot_dispatch_maintenance(const struct ax_boot_cold_context*, int32_t*);
-void ax_boot_startup_gate(void*, int (*)(void*), uint32_t, void*);
+struct ax_boot_startup_frame {
+  uint32_t stack, saved_r4;
+  void* manager;
+  void* queue;
+  int (*handler)(void*);
+  uint32_t reason;
+};
+uintptr_t ax_boot_startup_prepare(const struct ax_boot_startup_frame*);
+uint32_t ax_boot_startup_enter(uint32_t, uint32_t);
 uintptr_t ax_boot_call(uintptr_t, const struct ax_boot_api*, const struct ax_boot_request*);
 #endif

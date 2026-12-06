@@ -2,6 +2,7 @@
 #include "ax_catalog.h"
 #include "ax_sha256.h"
 #include "stock19148_profile.h"
+#include "stock_memory.h"
 #include "stock_storage.h"
 
 #define INTENT_MAGIC 0x31494D41u /* AMI1 */
@@ -23,6 +24,17 @@ struct intents {
   int newest;
 };
 _Static_assert(sizeof(struct intent) == INTENT_BYTES, "maintenance intent");
+#define STARTUP_TAG 0x80000000u
+#define STARTUP_MAGIC 0x31505341u /* ASP1, volatile ownership only */
+struct startup_pending {
+  uint32_t magic, bytes;
+  struct ax_boot_startup_frame frame;
+  struct intent expected;
+  uint32_t checksum;
+};
+_Static_assert(sizeof(struct ax_boot_startup_frame) == 24, "startup assembly frame");
+_Static_assert(offsetof(struct ax_boot_startup_frame, reason) == 20, "startup retry slot");
+_Static_assert(sizeof(struct startup_pending) == 196, "bounded startup ownership");
 
 static void clear(void* p, uint32_t bytes) {
   uint8_t* out = p;
@@ -48,15 +60,18 @@ static int nonzero(const uint8_t* p, uint32_t bytes) {
     value |= *p++;
   return value != 0;
 }
-static uint32_t checksum(const struct intent* record) {
-  const uint8_t* p = (const uint8_t*)record;
+static uint32_t crc32(const void* data, uint32_t bytes) {
+  const uint8_t* p = data;
   uint32_t crc = ~0u;
-  for (uint32_t i = 0; i < offsetof(struct intent, checksum); ++i) {
+  for (uint32_t i = 0; i < bytes; ++i) {
     crc ^= p[i];
     for (uint32_t bit = 0; bit < 8; ++bit)
       crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
   }
   return ~crc;
+}
+static uint32_t checksum(const struct intent* record) {
+  return crc32(record, offsetof(struct intent, checksum));
 }
 static int32_t open_file(uint32_t index, int write) {
   uint16_t name[16];
@@ -349,27 +364,98 @@ int32_t ax_boot_maintenance_read(const struct ax_boot_cold_context* c, uint32_t 
     status = AX_BOOT_E_IO;
   return status ? AX_BOOT_E_IO : (int32_t)bytes;
 }
-static void maintenance(uint32_t reason) {
+static uint32_t stock_word(uint32_t address) {
+  /* Identity-checked Rev19148 globals, not an application-supplied address. */
+  // NOLINTNEXTLINE(clang-analyzer-core.FixedAddressDereference,performance-no-int-to-ptr)
+  return *(volatile uint32_t*)(uintptr_t)address;
+}
+static void* stock_pointer(uint32_t address) {
+  /* Same fixed globals, retaining pointer provenance for their stored value. */
+  // NOLINTNEXTLINE(clang-analyzer-core.FixedAddressDereference,performance-no-int-to-ptr)
+  return *(void* volatile*)(uintptr_t)address;
+}
+static void stock_dispatch(void* queue, int (*handler)(void*)) {
+  ((void (*)(void*, int (*)(void*)))0x1A79AFu)(queue, handler);
+}
+static int startup_frame_valid(const struct ax_boot_startup_frame* frame) {
+  return frame && frame->stack && !(frame->stack & 3u) && !(frame->saved_r4 & STARTUP_TAG) &&
+         frame->queue && (uint32_t)frame->queue == stock_word(0x91ACu) && frame->manager &&
+         frame->manager == ax_catalog_stock_manager() && ax_catalog_stock_surface() &&
+         frame->handler == *(int (**)(void*))((uint8_t*)frame->manager + 32) && stock_word(0x91B0u);
+}
+static int startup_usb_ready(void) {
+  /* Original worker 0 exists before the primary thread, but OTG_DET is
+   * constructed only between our two entries. Do not bypass the MSC guard. */
+  uint32_t workers = stock_word(0x1C3ACu);
+  return workers && workers <= 3 && stock_word(0x1C3B0u) && stock_word(0x1ABCCu) == 0x44ACu &&
+         !(stock_word(0x1ABC0u) & 0xFF00u) && stock_word(0x1150Cu) == 0x4154494Du &&
+         stock_word(0x11518u) == 100 && stock_word(0x1151Cu) == 0x13AD49u && stock_word(0x11514u) &&
+         stock_word(0x1152Cu);
+}
+static struct startup_pending* prepare(const struct ax_boot_startup_frame* frame) {
   struct intents j;
   int32_t status = read_intents(&j);
   if (!status && j.newest < 0)
-    return;
+    return 0;
   if (status || j.damaged) {
     ax_catalog_message("Maintenance intent is damaged.\nNo diagnostic tool was started.",
                        status ? status : AX_BOOT_E_FORMAT);
-    return;
+    return 0;
   }
   struct intent next = j.record[j.newest];
   if (next.phase == AX_BOOT_MAINTENANCE_CANCELLED || next.phase == AX_BOOT_MAINTENANCE_COMPLETE)
-    return;
+    return 0;
   if (next.phase != AX_BOOT_MAINTENANCE_ARMED) {
     ax_catalog_message("Previous maintenance was interrupted.\nRe-arm diagnostics in Aspex.",
                        next.status);
-    return;
+    return 0;
   }
   status = verify_helper(&next);
   if (status) {
     ax_catalog_message("Diagnostic tool is absent or damaged.\nOriginal data was retained.",
+                       status);
+    return 0;
+  }
+  struct startup_pending* pending = ax_stock_allocate(sizeof(*pending));
+  if (!pending || ((uint32_t)pending & (STARTUP_TAG | 3u))) {
+    if (pending)
+      ax_stock_release(pending);
+    ax_catalog_message("Maintenance needs more memory.\nOriginal data was retained.",
+                       AX_BOOT_E_MEMORY);
+    return 0;
+  }
+  pending->magic = STARTUP_MAGIC;
+  pending->bytes = sizeof(*pending);
+  pending->frame = *frame;
+  pending->expected = next;
+  pending->checksum = crc32(pending, offsetof(struct startup_pending, checksum));
+  return pending;
+}
+uintptr_t ax_boot_startup_prepare(const struct ax_boot_startup_frame* frame) {
+  if (!frame)
+    return 0;
+  struct startup_pending* pending = startup_frame_valid(frame) ? prepare(frame) : 0;
+  if (!pending)
+    stock_dispatch(frame->queue, frame->handler);
+  return (uintptr_t)pending;
+}
+static void maintenance(const struct startup_pending* pending) {
+  struct intents j;
+  int32_t status = read_intents(&j);
+  if (status || j.damaged || j.newest < 0 ||
+      !equal(&pending->expected, &j.record[j.newest], sizeof(pending->expected))) {
+    ax_catalog_message("Maintenance request changed.\nNo diagnostic tool was started.",
+                       status ? status : AX_BOOT_E_STATE);
+    return;
+  }
+  if (!startup_usb_ready()) {
+    ax_catalog_message("USB startup is not ready.\nOriginal data was retained.", AX_BOOT_E_STATE);
+    return;
+  }
+  struct intent next = j.record[j.newest];
+  status = verify_helper(&next);
+  if (status) {
+    ax_catalog_message("Diagnostic tool changed during startup.\nOriginal data was retained.",
                        status);
     return;
   }
@@ -387,7 +473,7 @@ static void maintenance(uint32_t reason) {
   context.format = 1;
   context.origin = AX_BOOT_ORIGIN_PRIMARY_RESTORE;
   context.mode = AX_BOOT_MAINTENANCE_ARCHIVE_ONLY;
-  context.restore_reason = reason;
+  context.restore_reason = pending->frame.reason;
   context.sequence = next.sequence;
   context.helper_bank = next.helper_bank;
   context.helper_bytes = next.helper_bytes;
@@ -409,13 +495,65 @@ static void maintenance(uint32_t reason) {
                        : status ? status
                                 : result);
 }
-void ax_boot_startup_gate(void* queue, int (*handler)(void*), uint32_t reason, void* manager) {
-  /* The only firmware patch calling this function is the primary restore
-   * continuation. A warm Shell dispatch never carries this capability. */
-  // NOLINTNEXTLINE(clang-analyzer-core.FixedAddressDereference)
-  void* expected_queue = *(void* volatile*)0x91ACu;
-  if (queue && queue == expected_queue && manager && manager == ax_catalog_stock_manager() &&
-      ax_catalog_stock_surface())
-    maintenance(reason);
-  ((void (*)(void*, int (*)(void*)))0x1A79AFu)(queue, handler);
+static void deferred_dispatch(void* queue, int (*handler)(void*)) {
+  stock_dispatch(queue, handler);
+  /* Replay only the deferred dispatch/drain, never timer creation a second
+   * time. This mirrors stock 0x13B216..0x13B22E, including its global reload. */
+  for (;;) {
+    void* scheduler = stock_pointer(0x91B0u);
+    ((void (*)(void*))0x1A85ADu)(scheduler);
+    scheduler = stock_pointer(0x91B0u);
+    int32_t deadline = *(int32_t*)((uint8_t*)scheduler + 80);
+    if (deadline >= 0)
+      return;
+    ((void (*)(void*, uint32_t))0x1A8607u)(scheduler, 0u - (uint32_t)deadline);
+  }
+}
+uint32_t ax_boot_startup_enter(uint32_t tagged, uint32_t stack) {
+  if (!stack || (stack & 3u) || stack > UINT32_MAX - 16u)
+    return 0;
+  uint32_t address = tagged & ~STARTUP_TAG;
+  /* The assembly veneer passes the original aligned stock SP by value. */
+  // NOLINTNEXTLINE(performance-no-int-to-ptr)
+  uint32_t* guard = (uint32_t*)(uintptr_t)(stack + 12u);
+  uint32_t restored_r4 = 0;
+  void* queue = stock_pointer(0x91ACu);
+  void* manager = ax_catalog_stock_manager();
+  int (*handler)(void*) = manager ? *(int (**)(void*))((uint8_t*)manager + 32) : 0;
+  /* Only stage A writes this otherwise untouched stock stack slot. Compare
+   * that independent owner before dereferencing a tagged register value. */
+  if (!(tagged & STARTUP_TAG) || !address || (address & 3u) || *guard != address) {
+    *guard = 0;
+    ax_catalog_message("Maintenance startup ownership failed.\nNo diagnostic tool was started.",
+                       AX_BOOT_E_STATE);
+  } else {
+    /* Reconstruct only after the independent stack owner matched the tag. */
+    // NOLINTNEXTLINE(performance-no-int-to-ptr)
+    struct startup_pending* pending = (struct startup_pending*)(uintptr_t)address;
+    int valid_owner =
+        pending->magic == STARTUP_MAGIC && pending->bytes == sizeof(*pending) &&
+        pending->checksum == crc32(pending, offsetof(struct startup_pending, checksum)) &&
+        pending->frame.stack == stack && startup_frame_valid(&pending->frame);
+    if (valid_owner) {
+      restored_r4 = pending->frame.saved_r4;
+      *guard = pending->frame.reason;
+      queue = pending->frame.queue;
+      handler = pending->frame.handler;
+      maintenance(pending);
+    } else {
+      *guard = 0;
+      ax_catalog_message("Maintenance startup state changed.\nNo diagnostic tool was started.",
+                         AX_BOOT_E_STATE);
+    }
+    /* The independent stack owner matched even if its contents were damaged.
+     * No tag or released pointer is returned to the original continuation. */
+    clear(pending, sizeof(*pending));
+    ax_stock_release(pending);
+  }
+  /* After this boundary, stock takes the address of SP+12 for ioctl 44 and
+   * 43 before reading it. Their fixed valid RTC descriptors always overwrite
+   * the output, so zero is safe only on the invalid-ownership fallback. */
+  if (queue && manager && handler)
+    deferred_dispatch(queue, handler);
+  return restored_r4;
 }

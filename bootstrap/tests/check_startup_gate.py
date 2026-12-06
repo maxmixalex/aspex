@@ -72,12 +72,15 @@ def record(*, sequence: int = 1, phase: int = 1, bank: int = 0, blob: bytes | No
 class StartupStock(Stock):
     def __init__(self, image: bytes, symbols: dict[str, int]) -> None:
         super().__init__(image, symbols)
+        self.uc.mem_map(0x10000, 0x10000)
+        self.uc.mem_map(0xF3000, 0x3000)
         self.uc.mem_map(0x13A000, 0x2000)
         self.uc.mem_map(0x1A7000, 0x2000)
         self.uc.mem_write(0x91A4, words(MANAGER, SURFACE, QUEUE, SURFACE + 256))
         self.uc.mem_write(MANAGER + 32, words(0x109F19))
         self.uc.mem_write(0x13B216, bytes.fromhex("684a"))
         self.uc.mem_write(0x13B3B8, words(0x91B0))
+        self.usb_ready()
         self.source = helper()
         self.source_limit: int | None = None
         self.source_requests: list[tuple[int, int]] = []
@@ -87,9 +90,16 @@ class StartupStock(Stock):
         self.helper_result = 0
         self.continued = False
         self.run_scheduler_loop = False
+        self.full_startup = False
+        self.startup_mode = 0
+        self.key_result = 46
+        self.timer_error = 0
+        self.continuation_address = 0
+        self.events: list[str] = []
         self.scheduler_entries = 0
         self.scheduler_calls: list[int] = []
         self.scheduler_delays: list[tuple[int, int]] = []
+        self.allow_unclaimed_owner = False
         self.stop_in_runtime = False
         self.cancel_in_source = False
         self.gate_stack_alignments: list[int] = []
@@ -112,11 +122,16 @@ class StartupStock(Stock):
         if address == 0x13B216:
             self.scheduler_entries += 1
             return
-        if 0x13B20C <= address < 0x13B216 or (
-            self.run_scheduler_loop and 0x13B218 <= address < 0x13B230
+        if (
+            0x13B20C <= address < 0x13B216
+            or (self.run_scheduler_loop and 0x13B218 <= address < 0x13B230)
+            or (self.full_startup and 0x13B218 <= address < 0x13B268)
         ):
             return
-        if address == self.symbols["ax_boot_startup_gate"]:
+        if address in (
+            self.symbols["ax_boot_startup_prepare"],
+            self.symbols["ax_boot_startup_enter"],
+        ):
             self.gate_stack_alignments.append(uc.reg_read(UC_ARM_REG_SP) & 7)
             return
         if 0x600000 <= address < 0x700000 and address not in self.boundaries:
@@ -149,21 +164,41 @@ class StartupStock(Stock):
                 self.files[name][offset] ^= 1
             result = -1 if self.persistent_sync_failure or self.syncs == self.fail_sync_on else 0
         elif address == 0x1A79AE:
-            assert not self.handles and not self.live
+            assert not self.handles and (not self.live or self.allow_unclaimed_owner)
             self.queue_calls.append((a, b))
+            self.events.append("dispatch")
             result = 1
         elif address == 0x1A85AC:
+            self.events.append("scheduler")
             self.scheduler_calls.append(a)
             result = 0
         elif address == 0x1A8606:
+            self.events.append("delay")
             self.scheduler_delays.append((a, b))
             uc.mem_write(a + 80, words(0))
             # The original back edge must reload the scheduler global after
             # a call clobbers R2; a jump into the old patch literal cannot.
             uc.reg_write(REGS[2], 0xA5A5A5A5)
             result = 0
-        elif address in (0x13B218, 0x13B230):
+        elif address == 0xF3F1A:
+            self.events.append("mode")
+            result = self.startup_mode
+        elif address == 0x27788:
+            self.events.append("timer")
+            assert (a, b, c, d) == (0x1150C, 0x13B3E0, 0x13AD49, 0)
+            assert bytes(uc.mem_read(uc.reg_read(UC_ARM_REG_SP), 12)) == words(13, 100, 1)
+            if not self.timer_error:
+                self.usb_ready()
+            result = self.timer_error
+        elif address == 0xF5EDA:
+            result = 0
+        elif address == 0x13A7BE:
+            assert a == 0
+            self.events.append("key")
+            result = self.key_result
+        elif address in (0x13B218, 0x13B230, 0x13B268, 0x13B26E):
             self.continued = True
+            self.continuation_address = address
             uc.emu_stop()
             return
         elif address == self.symbols["ax_boot_call"] and self.word(c) == 7:
@@ -180,6 +215,7 @@ class StartupStock(Stock):
             newest = self.newest()
             assert newest[3] == values[6] and newest[4] == 3
             self.contexts.append(context)
+            self.events.append("helper")
             if self.stop_in_runtime:
                 self.stopped = True
                 uc.emu_stop()
@@ -209,8 +245,44 @@ class StartupStock(Stock):
                 records.append(struct.unpack("<40I", item))
         return max(records, key=lambda row: row[3])
 
-    def enter(self, reason: int = 1) -> None:
-        self.invoke("ax_boot_startup_gate", QUEUE, 0x109F19, reason, MANAGER)
+    def usb_ready(self) -> None:
+        self.uc.mem_write(0x1C3AC, words(1, 0x189FC, 0, 0))
+        self.uc.mem_write(0x1ABCC, words(0x44AC, 0))
+        self.uc.mem_write(0x1150C, words(0x4154494D, 0, 13, 100, 0x13AD49, 0, 0, 0, 0x1C000))
+
+    def invoke_owned(self, name: str, *args: int) -> int:
+        """Only prepare may transfer one bounded allocation between A and B."""
+        self.uc.reg_write(UC_ARM_REG_CPSR, 0x13)
+        saved = [0x12340000 + index for index in range(len(SAVED))]
+        for register, value in zip(SAVED, saved, strict=True):
+            self.uc.reg_write(register, value)
+        for register, value in zip(REGS, args, strict=False):
+            self.uc.reg_write(register, value)
+        self.uc.reg_write(UC_ARM_REG_SP, STACK)
+        self.uc.reg_write(UC_ARM_REG_LR, RETURN)
+        self.stopped = False
+        self.uc.emu_start(self.symbols[name] | 1, 0, count=20000000)
+        assert self.stopped and not self.handles
+        assert self.uc.reg_read(UC_ARM_REG_SP) == STACK
+        assert [self.uc.reg_read(register) for register in SAVED] == saved
+        value = self.uc.reg_read(UC_ARM_REG_R0)
+        if name == "ax_boot_startup_prepare" and value:
+            assert self.live == {value: 196}
+        elif not self.allow_unclaimed_owner:
+            assert not self.live
+        return value
+
+    def prepare(self, reason: int = 1, manager: int = MANAGER, saved_r4: int = 0x1A000) -> int:
+        self.uc.mem_write(SCRATCH + 768, words(STACK, saved_r4, manager, QUEUE, 0x109F19, reason))
+        owner = self.invoke_owned("ax_boot_startup_prepare", SCRATCH + 768)
+        if owner:
+            self.uc.mem_write(STACK + 12, words(owner))
+        return owner
+
+    def enter(self, reason: int = 1, manager: int = MANAGER) -> None:
+        owner = self.prepare(reason, manager)
+        if owner:
+            self.invoke_owned("ax_boot_startup_enter", owner | 0x80000000, STACK)
 
 
 class StartupGate(unittest.TestCase):
@@ -417,7 +489,7 @@ class StartupGate(unittest.TestCase):
         stock = self.stock
         self.assertEqual(stock.arm(), 0)
         before = stock.snapshot()
-        stock.invoke("ax_boot_startup_gate", QUEUE, 0x109F19, 1, MANAGER + 4)
+        stock.enter(manager=MANAGER + 4)
         self.assertFalse(stock.contexts or stock.messages)
         self.assertEqual(stock.snapshot(), before)
         self.assertEqual(stock.queue_calls, [(QUEUE, 0x109F19)])
@@ -494,6 +566,188 @@ class StartupGate(unittest.TestCase):
                 self.assertEqual(stock.queue_calls, [(QUEUE, 0x109F19)])
                 self.assertEqual(stock.uc.reg_read(UC_ARM_REG_SP), stack)
                 self.assertFalse(stock.handles or stock.live or stock.contexts)
+
+    def test_prepare_defers_dispatch_until_usb_ready_and_restores_frame(self) -> None:
+        stock = self.stock
+        stock.install(SUPPORTED, bank=0, slot=0, sequence=1)
+        self.assertEqual(stock.arm(), 0)
+        stock.uc.mem_write(0x1150C, bytes(40))
+        owner = stock.prepare(reason=4)
+        self.assertTrue(owner)
+        self.assertEqual(stock.newest()[4], 1)
+        self.assertFalse(stock.queue_calls or stock.contexts)
+        stock.usb_ready()
+        stock.uc.mem_write(SURFACE + 256 + 80, words(0xFFFFFFF9))
+        restored = stock.invoke_owned("ax_boot_startup_enter", owner | 0x80000000, STACK)
+        self.assertEqual(restored, 0x1A000)
+        self.assertEqual(stock.word(STACK + 12), 4)
+        self.assertEqual(stock.events, ["helper", "dispatch", "scheduler", "delay", "scheduler"])
+        self.assertEqual(stock.scheduler_delays, [(SURFACE + 256, 7)])
+        self.assertFalse(stock.live or stock.handles)
+
+    def test_stage_gap_revalidates_cancel_helper_and_durable_record(self) -> None:
+        for fault in ("cancel", "helper", "barrier"):
+            with self.subTest(fault=fault):
+                stock = StartupStock(self.image, self.symbols)
+                stock.install(SUPPORTED, bank=0, slot=0, sequence=1)
+                self.assertEqual(stock.arm(), 0)
+                owner = stock.prepare()
+                if fault == "cancel":
+                    stock.files["AXMI0.dat"] = bytearray(record(sequence=50, phase=2))
+                elif fault == "helper":
+                    stock.files["AXMH0.axf"][-1] ^= 1
+                else:
+                    stock.persistent_sync_failure = True
+                before = stock.snapshot()
+                self.assertEqual(
+                    stock.invoke_owned("ax_boot_startup_enter", owner | 0x80000000, STACK),
+                    0x1A000,
+                )
+                self.assertEqual(stock.snapshot(), before)
+                self.assertFalse(stock.contexts or stock.live or stock.handles)
+                self.assertEqual(stock.events, ["dispatch", "scheduler"])
+
+    def test_missing_usb_prerequisites_never_consume_or_bypass_monitor_guard(self) -> None:
+        for address, value in (
+            (0x1150C, 0),
+            (0x11514, 0),
+            (0x11518, 99),
+            (0x1151C, 0x13AD4B),
+            (0x1152C, 0),
+            (0x1C3AC, 0),
+            (0x1C3B0, 0),
+            (0x1ABCC, 0x11460),
+            (0x1ABC0, 0x100),
+        ):
+            with self.subTest(address=hex(address)):
+                stock = StartupStock(self.image, self.symbols)
+                self.assertEqual(stock.arm(), 0)
+                owner = stock.prepare()
+                stock.uc.mem_write(address, words(value))
+                before = stock.snapshot()
+                stock.invoke_owned("ax_boot_startup_enter", owner | 0x80000000, STACK)
+                self.assertEqual(stock.snapshot(), before)
+                self.assertEqual(stock.newest()[4], 1)
+                self.assertFalse(stock.contexts or stock.live or stock.handles)
+
+    def test_prepare_oom_and_runtime_oom_have_distinct_consumption_boundaries(self) -> None:
+        for stage in ("prepare", "runtime"):
+            with self.subTest(stage=stage):
+                stock = StartupStock(self.image, self.symbols)
+                stock.install(SUPPORTED, bank=0, slot=0, sequence=1)
+                self.assertEqual(stock.arm(), 0)
+                if stage == "prepare":
+                    stock.fail_allocations = True
+                    stock.enter()
+                    self.assertEqual(stock.newest()[4], 1)
+                else:
+                    owner = stock.prepare()
+                    stock.fail_allocations = True
+                    stock.invoke_owned("ax_boot_startup_enter", owner | 0x80000000, STACK)
+                    self.assertEqual(stock.newest()[4], 5)
+                self.assertFalse(stock.contexts or stock.live or stock.handles)
+                self.assertEqual(stock.queue_calls, [(QUEUE, 0x109F19)])
+
+    def test_corrupt_owned_context_is_freed_without_leaking_tag_to_stock(self) -> None:
+        stock = self.stock
+        self.assertEqual(stock.arm(), 0)
+        owner = stock.prepare()
+        stock.uc.mem_write(owner + 12, words(0xBAD00000))
+        self.assertEqual(stock.invoke_owned("ax_boot_startup_enter", owner | 0x80000000, STACK), 0)
+        self.assertEqual(stock.word(STACK + 12), 0)
+        self.assertFalse(stock.contexts or stock.live or stock.handles)
+        self.assertEqual(stock.newest()[4], 1)
+
+    def test_mismatched_register_owner_is_not_dereferenced_or_freed(self) -> None:
+        stock = self.stock
+        self.assertEqual(stock.arm(), 0)
+        owner = stock.prepare()
+        stock.allow_unclaimed_owner = True
+        self.assertEqual(stock.invoke_owned("ax_boot_startup_enter", 0xFFFFFFFC, STACK), 0)
+        self.assertEqual(stock.live, {owner: 196})
+        self.assertEqual(stock.word(STACK + 12), 0)
+        self.assertFalse(stock.contexts or stock.handles)
+        self.assertEqual(stock.newest()[4], 1)
+
+    def test_two_real_veneers_preserve_no_intent_order_and_hold_pending_events(self) -> None:
+        patches = [
+            row
+            for row in catalog_build_hooks(self.symbols)
+            if row.get("replacement_symbol")
+            in ("ax_boot_startup_entry", "ax_boot_startup_ready_entry")
+        ]
+        for pending in (False, True):
+            for stack in (STACK, STACK - 4):
+                for key in (46, -1):
+                    for mode, timer_error in ((0, 0), (5, 0), (0, 1)):
+                        with self.subTest(
+                            pending=pending,
+                            alignment=stack & 7,
+                            key=key,
+                            mode=mode,
+                            timer_error=timer_error,
+                        ):
+                            stock = StartupStock(self.image, self.symbols)
+                            stock.full_startup = True
+                            stock.key_result = key
+                            stock.startup_mode, stock.timer_error = mode, timer_error
+                            stock.uc.mem_write(0x1150C, bytes(40))
+                            stock.uc.mem_write(
+                                0x13B216,
+                                bytes.fromhex(
+                                    "684a10686df0c7f9664a1068016d002903da49426df0ecf9f2e7"
+                                ),
+                            )
+                            stock.uc.mem_write(
+                                0x13B230,
+                                bytes.fromhex(
+                                    "b8f773fe052812d001230293642001900d200090654a66a167480023"
+                                    "ecf69cfa002804d065a13e20ff30baf73efe"
+                                ),
+                            )
+                            stock.uc.mem_write(0x13B3DC, words(0x13AD49))
+                            stock.uc.mem_write(0x13B3E8, words(0x1150C))
+                            for patch in patches:
+                                stock.uc.mem_write(
+                                    int(str(patch["virtual_address"])),
+                                    bytes.fromhex(str(patch["after_hex"])),
+                                )
+                            if pending:
+                                stock.install(SUPPORTED, bank=0, slot=0, sequence=1)
+                                self.assertEqual(stock.arm(), 0)
+                            saved = [0x12340000 + index for index in range(len(SAVED))]
+                            saved[0], saved[1] = 0x3DC60, MANAGER
+                            stock.uc.reg_write(UC_ARM_REG_CPSR, 0x13)
+                            for register, value in zip(SAVED, saved, strict=True):
+                                stock.uc.reg_write(register, value)
+                            stock.uc.reg_write(UC_ARM_REG_SP, stack)
+                            stock.uc.reg_write(UC_ARM_REG_LR, RETURN)
+                            stock.uc.mem_write(stack + 12, words(4))
+                            stock.uc.emu_start(0x13B20D, 0, count=20000000)
+                            self.assertTrue(stock.continued)
+                            self.assertEqual(
+                                stock.continuation_address, 0x13B26E if key == 46 else 0x13B268
+                            )
+                            self.assertEqual(stock.uc.reg_read(UC_ARM_REG_SP), stack)
+                            self.assertEqual([stock.uc.reg_read(r) for r in SAVED], saved)
+                            self.assertEqual(stock.word(stack + 12), 4)
+                            usb_events = ["mode"] + (["timer"] if mode != 5 else [])
+                            run_helper = pending and mode != 5 and not timer_error
+                            self.assertEqual(
+                                stock.events,
+                                usb_events
+                                + (["helper"] if run_helper else [])
+                                + ["dispatch", "scheduler", "key"]
+                                if pending
+                                else ["dispatch", "scheduler", *usb_events, "key"],
+                            )
+                            self.assertEqual(bool(stock.contexts), run_helper)
+                            if pending:
+                                self.assertEqual(stock.newest()[4], 4 if run_helper else 1)
+                            self.assertEqual(
+                                stock.gate_stack_alignments, [0, 0] if pending else [0]
+                            )
+                            self.assertFalse(stock.handles or stock.live)
 
 
 def main() -> None:

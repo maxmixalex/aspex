@@ -25,23 +25,64 @@ checks that identity and every displaced byte before producing firmware patches.
 | `0x13B15C` | Calls the original filesystem initialization wrapper |
 | `0x13B196` | Calls complete manager/settings/object restoration `0x10A8FD` |
 | `0x13B1FC` | Invokes the optional saved-view restore callback |
-| `0x13B20C` | New gate, after restoration and before the first event dispatch |
+| `0x13B20C` | Stage A, after restoration and before the first event dispatch |
 | `0x13B212` | Displaced original call to event-queue dispatcher `0x1A79AF` |
+| `0x13B24C` | Original creation of the `OTG_DET` USB monitor timer |
+| `0x13B25E` | Stage B, after USB monitor creation and before initial `key_wait` |
 | `0x13B260` | First explicit startup `key_wait(0)` call; this is later than event dispatch |
 | `0x13B2C2` | Enters the primary main event loop |
 
-The ten displaced bytes at `0x13B20C` are `296a6b4a10686cf0ccfb`.
-The Thumb veneer preserves the original frame and callee-saved registers,
-passes the restored manager in R5, loads its final handler into R1, and takes the stock retry
-value from `[SP+12]`. It resolves the queue through `0x91AC`. After the gate
-calls the original dispatcher exactly once, the veneer continues at the original
-scheduler-pointer load at `0x13B216`. That instruction must remain unpatched:
-the scheduler wait loop at `0x13B22E` branches back to it when its deadline is
-negative. The ARM regression executes that original back edge, including a
-clobbered R2 after the wait callback. It does not patch the key driver or call SAVE.
-An independently started original-OS model observed SP `0x1142C` here, aligned
-to four bytes. The veneer dynamically aligns the new C call to eight bytes and
-then restores the exact original SP; the ARM test covers both incoming alignments.
+The ten displaced bytes at stage A are `296a6b4a10686cf0ccfb`; at stage B
+they are `0020fff7adfa2e2802d0`. Both Thumb veneers preserve the original
+frame and callee-saved registers. With no actionable intent, A calls the
+original dispatcher exactly once and continues at the original scheduler-pointer
+load `0x13B216`; B only replays `key_wait(0)`, its comparison, and the matching
+ESC/non-ESC continuation. The scheduler wait loop at `0x13B22E` branches back
+to `0x13B216`, which must remain unpatched. The ARM regression executes this
+back edge, including a clobbered R2 after the wait callback. No key driver or
+SAVE call is replaced. An independent original-OS startup observed SP `0x1142C`,
+aligned to four bytes. Both veneers dynamically align their new C calls to
+eight bytes and restore the exact incoming SP.
+
+A valid ARMED request is held in one 196-byte status-returning allocation at A.
+No intent is consumed yet. The allocation saves the original R4, manager,
+queue, handler, retry value and exact intent, with a CRC. A skips the initial
+queue dispatch and scheduler drain but executes the original USB monitor setup
+once. R4 carries a tagged allocation pointer; the otherwise untouched stock
+`SP+12` slot independently carries its untagged owner. Before dereferencing it,
+B checks both values, then the complete context, globals and original frame.
+B requires worker 0, the original USB platform, no pending shutdown and the
+exact active `OTG_DET` timer. It reopens the journal and helper, verifies them
+again, and only then consumes ENTERED and invokes diagnostics. After the tool
+returns, B frees the context, restores R4 and the retry slot, performs the
+deferred original queue dispatch and scheduler drain, and calls the original
+initial key wait. Ordinary no-intent call order is unchanged.
+
+The tag check relies on this identified firmware's ordinary RAM/heap addresses
+having their high bit clear. Stock's last R4 definition is the saved-view pointer
+load at `0x13B1A4`, with no later R4 write before B. Manager construction initializes
+that slot to zero; the typed Settings reader supplies an allocated payload pointer
+through `0x165798` and callback `0x10A529`, which stores it at `0x10A600`. It is not
+a pointer copied directly from serialized data or an error status. A nonzero
+value has already been dereferenced by stock before A. This is a profile-specific
+normal-state premise, not a guarantee after arbitrary memory corruption.
+
+Mode 5, failed timer creation, allocation failure, changed intent/helper or
+failed durable synchronization refuse diagnostics without inventing USB
+initialization. Damaged context contents with a matching independent owner
+are cleared and freed. A mismatched tag/owner is never dereferenced or freed;
+the gate clears the tag, diagnoses the failure and retains any unprovable
+196-byte allocation until OS restart. This avoids freeing an unrelated object.
+On that exceptional path R4 and the retry slot become zero. The subsequent
+original ioctl 44/43 getters overwrite the retry slot before its next read;
+their fixed RTC descriptors and stores were checked in the identified image.
+
+两阶段分别承担“暂停首个队列分发”和“等待原厂 USB 定时器完成初始化”。无待执行
+意向时保持原分发、调度、定时器和按键调用顺序。有意向时，在第二阶段重新校验完整
+记录与工具后才消费请求；定时器失败、内存不足或状态变化都不会绕过 USB 保护。
+独立指针所有权不匹配时不释放未知地址，也不把带标记的 R4 交回原厂代码。
+无意向路径中的 R4 来源已追至原厂 Settings 类型读取器分配的保存视图缓冲或零值；
+最高位标记依赖已识别固件的正常 RAM/堆地址范围，不承诺任意内存损坏后的恢复。
 
 `0x10A475` is only builtin App normalization in the middle of restoration.
 It is not a safe replacement for this boundary. `0x13B212` already dispatches
@@ -135,7 +176,10 @@ silently treating them as future authorization.
 
 [`check_startup_gate.py`](tests/check_startup_gate.py) executes the production
 ARM code and the exact replacement Thumb veneer with bounded service fixtures.
-It checks preservation/continuation, no-intent behavior, SHA-256 padding and
+It checks both real veneers, their original intervening timer instructions,
+ESC/non-ESC continuations, both incoming stack alignments, original scheduler
+back edges, no-intent call order, USB failure branches, ownership faults,
+allocation failures, SHA-256 padding and
 streaming, bounded inactive-bank copying, short reads/writes, close/sync errors,
 record ambiguity, helper changes, one-shot consumption, interruption, cancellation
 and rejection of ordinary dispatch pretending to be startup dispatch.
@@ -144,8 +188,11 @@ An independent original-OS model startup also observed all four registration,
 restore, pre-dispatch and initial-key-wait points. The expected manager/queue/
 handler register relations matched; the pre-dispatch surface had the expected
 256×127 geometry, 86-byte stride and original vtable, and the scheduler was
-empty. This observes the original boundary; it does not establish successful
-execution of the new gate and archive helper in the original OS. Warm OFF→ON,
+empty. A later independent startup also observed worker 0 and the default USB
+platform at both boundaries, an absent monitor before the first dispatch and
+the correctly initialized active monitor before the initial key wait. This
+observes the original boundaries; it does not establish successful execution
+of the new two-stage gate and archive helper in the original OS. Warm OFF→ON,
 independent physical cold boot, original SAVE durability and physical power-loss
 tolerance remain separate acceptance gates. Private firmware bytes and traces
 are not part of the public source/package.

@@ -42,6 +42,13 @@ ENTRY_HOOK_PROFILE = (
         "primary restore before its first event dispatch; archive diagnostics only",
     ),
     (
+        0x13B25E,
+        "0020fff7adfa2e2802d0",
+        "ax_boot_startup_ready_entry",
+        0x13B268,
+        "resume held startup maintenance after original OTG timer creation",
+    ),
+    (
         0x10C2D2,
         "10b5041ca36e58680302",
         "ax_catalog_is_builtin",
