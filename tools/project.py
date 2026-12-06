@@ -29,6 +29,7 @@ from migration.check import environment_compile_command, native_compile_command
 from storage.check import compile_command as storage_compile_command
 from tests.test_archive_sink import archive_compile_command
 from tests.test_catalog_control import compile_command
+from tests.test_msc_tree_native import compile_command as msc_tree_compile_command
 from tests.test_platform import platform_compile_command
 from tests.test_shell import shell_compile_command
 from tools.json_data import list_value, load_object, object_value, str_value
@@ -167,6 +168,7 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(native_compile_command(output / "analysis-native-migration"))
     result.append(platform_compile_command(output / "analysis-platform"))
     result.append(archive_compile_command(output / "analysis-archive"))
+    result.append(msc_tree_compile_command(output / "analysis-msc-tree"))
     result.append(shell_compile_command(output / "analysis-shell"))
     result.append(reader_compile_command(output / "analysis-reader.so"))
     result.append(reader_target_compile_command(output / "analysis-reader-driver"))

@@ -39,6 +39,11 @@ struct ax_exchange {
   ax_u32 dirty;
   ax_u32 mounted;
   ax_u32 registered;
+  ax_u16* read_lfn;
+  const struct ax_exchange_read_access* read_owner;
+  ax_u32 read_lease;
+  ax_u32 read_lfn_borrowed;
+  ax_u32 read_sectors;
   enum ax_exchange_owner owner;
 };
 
@@ -146,8 +151,8 @@ static ax_status write_header(struct ax_exchange* volume, ax_u32 dirty) {
 static ax_status device_access(struct ax_exchange* volume, int writing) {
   if (!volume || volume != active)
     return AX_E_HANDLE;
-  if (volume->owner == AX_EXCHANGE_OWNER_HOST || volume->owner == AX_EXCHANGE_OWNER_EJECTED ||
-      volume->grow_target)
+  if (volume->read_lease || volume->owner == AX_EXCHANGE_OWNER_HOST ||
+      volume->owner == AX_EXCHANGE_OWNER_EJECTED || volume->grow_target)
     return AX_EXCHANGE_E_BUSY;
   if (writing && volume->owner == AX_EXCHANGE_OWNER_RECOVERY)
     return AX_EXCHANGE_E_DIRTY;
@@ -228,9 +233,22 @@ static void copy_info(struct ax_exchange_info* output, const FILINFO* input) {
 }
 
 void* ff_memalloc(UINT bytes) {
+  if (active && active->read_lease) {
+    if (bytes != (FF_MAX_LFN + 1u) * sizeof(WCHAR) || !active->read_lfn ||
+        active->read_lfn_borrowed)
+      return 0;
+    active->read_lfn_borrowed = 1;
+    for (ax_u32 i = 0; i <= FF_MAX_LFN; ++i)
+      active->read_lfn[i] = 0;
+    return active->read_lfn;
+  }
   return active ? active->backend.allocate(bytes) : 0;
 }
 void ff_memfree(void* memory) {
+  if (active && active->read_lease && memory == active->read_lfn) {
+    active->read_lfn_borrowed = 0;
+    return;
+  }
   if (active)
     active->backend.release(memory);
 }
@@ -245,7 +263,7 @@ DSTATUS disk_status(BYTE drive) {
   if (!volume || volume->owner == AX_EXCHANGE_OWNER_HOST ||
       volume->owner == AX_EXCHANGE_OWNER_EJECTED)
     return STA_NOINIT;
-  return volume->owner == AX_EXCHANGE_OWNER_RECOVERY ? STA_PROTECT : 0;
+  return volume->read_lease || volume->owner == AX_EXCHANGE_OWNER_RECOVERY ? STA_PROTECT : 0;
 }
 static DRESULT sectors_io(int writing, BYTE drive, void* buffer, LBA_t lba, UINT count) {
   struct ax_exchange* volume = disk_volume(drive);
@@ -255,6 +273,11 @@ static DRESULT sectors_io(int writing, BYTE drive, void* buffer, LBA_t lba, UINT
     return RES_NOTRDY;
   if (writing && (disk_status(drive) & STA_PROTECT))
     return RES_WRPRT;
+  if (!writing && volume->read_lease) {
+    if (count > AX_EXCHANGE_READ_SECTOR_LIMIT - volume->read_sectors)
+      return RES_ERROR;
+    volume->read_sectors += count;
+  }
   ax_u32 offset = AX_EXCHANGE_HEADER_BYTES + lba * 512u;
   ax_status result =
       writing ? volume->backend.write_at(volume->backend.context, offset, buffer, count * 512u)
@@ -271,6 +294,8 @@ DRESULT disk_ioctl(BYTE drive, BYTE command, void* output) {
   struct ax_exchange* volume = disk_volume(drive);
   if (!volume || (disk_status(drive) & STA_NOINIT))
     return RES_NOTRDY;
+  if (command == CTRL_SYNC && volume->read_lease)
+    return RES_WRPRT;
   if (command == CTRL_SYNC)
     return volume->backend.sync(volume->backend.context) == AX_OK ? RES_OK : RES_ERROR;
   if (!output)
@@ -390,8 +415,8 @@ ax_status ax_exchange_open(const struct ax_exchange_backend* backend, struct ax_
 ax_status ax_exchange_close(struct ax_exchange* volume) {
   if (!volume || volume != active)
     return AX_E_HANDLE;
-  if (volume->files || volume->directories || volume->owner == AX_EXCHANGE_OWNER_HOST ||
-      volume->owner == AX_EXCHANGE_OWNER_EJECTED)
+  if (volume->read_lease || volume->files || volume->directories ||
+      volume->owner == AX_EXCHANGE_OWNER_HOST || volume->owner == AX_EXCHANGE_OWNER_EJECTED)
     return AX_EXCHANGE_E_BUSY;
   ax_status result = volume->backend.sync(volume->backend.context);
   if (volume->registered) {
@@ -431,6 +456,8 @@ ax_status ax_exchange_get_status(struct ax_exchange* volume, struct ax_exchange_
 ax_status ax_exchange_sync(struct ax_exchange* volume) {
   if (!volume || volume != active)
     return AX_E_HANDLE;
+  if (volume->read_lease)
+    return AX_E_BUSY;
   if (volume->owner == AX_EXCHANGE_OWNER_DEVICE) {
     for (struct ax_exchange_file* file = volume->files; file; file = file->next) {
       FRESULT result = f_sync(&file->file);
@@ -442,11 +469,71 @@ ax_status ax_exchange_sync(struct ax_exchange* volume) {
   }
   return volume->backend.sync(volume->backend.context);
 }
+ax_status ax_exchange_read_begin(struct ax_exchange* volume,
+                                 struct ax_exchange_read_access* access) {
+  if (!volume || volume != active || !access)
+    return AX_E_ARGUMENT;
+  if (volume->read_lease || volume->files || volume->directories || volume->grow_target ||
+      staging || volume->owner == AX_EXCHANGE_OWNER_HOST ||
+      volume->owner == AX_EXCHANGE_OWNER_EJECTED)
+    return AX_E_BUSY;
+  if (volume->dirty || volume->owner == AX_EXCHANGE_OWNER_RECOVERY)
+    return AX_E_DIRTY;
+  *access = (struct ax_exchange_read_access){0};
+  volume->read_lease = 1;
+  volume->read_owner = access;
+  volume->read_sectors = 0;
+  volume->read_lfn = volume->backend.allocate((FF_MAX_LFN + 1u) * sizeof(WCHAR));
+  ax_status result =
+      volume->read_lfn ? volume->backend.sync(volume->backend.context) : AX_E_RESOURCE;
+  if (result == AX_OK && !volume->mounted) {
+    FRESULT mounted = f_mount(&volume->fs, "0:", 1);
+    volume->registered = 1;
+    if (mounted == FR_OK)
+      volume->mounted = 1;
+    else if (mounted == FR_NO_FILESYSTEM || mounted == FR_DISK_ERR) {
+      volume->dirty = 1;
+      volume->owner = AX_EXCHANGE_OWNER_RECOVERY;
+    }
+    result = convert(mounted);
+  }
+  if (result != AX_OK) {
+    if (volume->read_lfn)
+      volume->backend.release(volume->read_lfn);
+    volume->read_lfn = 0;
+    volume->read_owner = 0;
+    volume->fs.lfnbuf = 0;
+    volume->read_lease = volume->read_lfn_borrowed = 0;
+    return result;
+  }
+  access->allocate = volume->backend.allocate;
+  access->release = volume->backend.release;
+  access->lfn = volume->read_lfn;
+  access->sector_reads = &volume->read_sectors;
+  access->sectors = volume->sectors;
+  return AX_OK;
+}
+ax_status ax_exchange_read_end(struct ax_exchange* volume,
+                               const struct ax_exchange_read_access* access) {
+  if (!volume || volume != active || !volume->read_lease)
+    return AX_E_HANDLE;
+  if (!access || access != volume->read_owner || !access->allocate ||
+      access->lfn != volume->read_lfn || volume->read_lfn_borrowed)
+    return AX_E_BUSY;
+  volume->read_owner = 0;
+  ax_status result = volume->backend.sync(volume->backend.context);
+  volume->backend.release(volume->read_lfn);
+  volume->read_lfn = 0;
+  volume->fs.lfnbuf = 0;
+  volume->read_lease = 0;
+  return result;
+}
 ax_status ax_exchange_host_begin(struct ax_exchange* volume) {
   if (!volume || volume != active)
     return AX_E_HANDLE;
-  if (volume->files || volume->directories || volume->owner == AX_EXCHANGE_OWNER_HOST ||
-      volume->owner == AX_EXCHANGE_OWNER_EJECTED || volume->grow_target)
+  if (volume->read_lease || volume->files || volume->directories ||
+      volume->owner == AX_EXCHANGE_OWNER_HOST || volume->owner == AX_EXCHANGE_OWNER_EJECTED ||
+      volume->grow_target)
     return AX_EXCHANGE_E_BUSY;
   if (volume->registered) {
     ax_status result = convert(f_mount(0, "0:", 0));
@@ -872,6 +959,8 @@ static ax_status rollback_boot(struct ax_exchange* volume, ax_u8* boot) {
   return AX_E_IO;
 }
 ax_status ax_exchange_resize_abort(struct ax_exchange* volume) {
+  if (volume && volume == active && volume->read_lease)
+    return AX_E_BUSY;
   if (!volume || volume != active || !volume->grow_target || volume->files || volume->directories)
     return AX_E_ARGUMENT;
   ax_u8 boot[512];
@@ -917,6 +1006,8 @@ static ax_status clear_new_fat_entries(struct ax_exchange* volume, const ax_u8* 
   return AX_OK;
 }
 ax_status ax_exchange_resize_commit(struct ax_exchange* volume) {
+  if (volume && volume == active && volume->read_lease)
+    return AX_E_BUSY;
   if (!volume || volume != active || !volume->grow_target || volume->files || volume->directories)
     return AX_E_ARGUMENT;
   ax_u32 target = volume->grow_target;

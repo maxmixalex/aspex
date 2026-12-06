@@ -91,6 +91,23 @@ ax_status ax_exchange_open(const struct ax_exchange_backend*, struct ax_exchange
 ax_status ax_exchange_close(struct ax_exchange*);
 ax_status ax_exchange_get_status(struct ax_exchange*, struct ax_exchange_status*);
 ax_status ax_exchange_sync(struct ax_exchange*);
+/* Internal synchronous read lease for semantic-tree verification. The caller
+ * closes every direct FatFs handle before end. While leased all normal path,
+ * sync, ownership and capacity operations are blocked; status is memory-only.
+ * No backend write_at is permitted, even on mount failure. The borrowed LFN
+ * buffer remains readable after f_readdir until the next FatFs operation.
+ * The same access object must remain alive and be passed to end; a reentrant
+ * caller cannot release another call's lease with a copied descriptor. */
+struct ax_exchange_read_access {
+  void* (*allocate)(ax_u32);
+  void (*release)(void*);
+  const ax_u16* lfn;
+  const ax_u32* sector_reads;
+  ax_u32 sectors;
+};
+#define AX_EXCHANGE_READ_SECTOR_LIMIT 16777216u
+ax_status ax_exchange_read_begin(struct ax_exchange*, struct ax_exchange_read_access*);
+ax_status ax_exchange_read_end(struct ax_exchange*, const struct ax_exchange_read_access*);
 /* Idempotently create the primary filesystem directories. Never replaces a
  * conflicting file and never clears recovery ownership. */
 ax_status ax_exchange_prepare_primary(struct ax_exchange*);
