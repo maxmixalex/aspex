@@ -19,6 +19,9 @@ GraphPad 提供原生绘图、擦除、撤销和页面保存；SDK 还支持标�
 **当前开发候选版本：2.2.5。** 源码增加 Files、完整原厂 App 分发和 SDK ABI 1.6。
 该版本号标识当前源码构建，并不表示已经完成公开发布。下载时以选定
 [发布页面](https://github.com/maxmixalex/aspex/releases)实际附带的产物和校验值为准。
+Runtime 2.2.5 已通过 Files 1.0.1 更新及独立冷启动；当前 Files 1.0.2 与
+Standard C 1.1.1 尚待最终原厂系统验收。此前长序列原生运行中的内存异常尚未解决，
+详见[当前验收记录](docs/acceptance/2.2.5.md)。
 
 原生平台已在维护后的 **EmuGII + Rev 19148 ARM 固件**中运行，屏幕上的目录与应用
 由这个原厂系统实际执行。USB 大容量存储分别记录 Linux、Windows 和 macOS 的验收。

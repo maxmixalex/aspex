@@ -22,6 +22,10 @@ file I/O through the original system's services.
 App distribution and SDK ABI 1.6. This identifies the current source build; it
 does not announce a completed public release. Use the artifacts and checksums
 actually attached to a selected [release](https://github.com/maxmixalex/aspex/releases).
+The 2.2.5 Runtime update and a separate cold launch passed with Files 1.0.1;
+the current Files 1.0.2 and Standard C 1.1.1 still require final original-OS
+acceptance. The earlier long-run native memory failure remains unresolved.
+See the [current acceptance record](docs/acceptance/2.2.5.md).
 
 The native platform runs in the maintained **EmuGII model with Rev 19148 ARM
 firmware**. The displayed Catalog and applications execute in that original OS.
