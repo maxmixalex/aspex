@@ -17,7 +17,7 @@ AXF 不会改变其数据目录。SDK 提供标准 C `main`、newlib、动态内
 按键和随机访问文件接口。
 
 **3.0.0 当前是开发候选版本。** 已实现功能、主机测试和 ARM 合约测试，
-与完整的原厂系统验收分开记录。[3.0 验收记录](docs/acceptance/3.0.0.md)
+与完整的原厂系统验收分开记录。[3.0 验收记录](docs/zh-CN/acceptance-3.0.0.md)
 标明具体模型版本和未完成项目。本候选版本不宣称真机部署、Rev 17818 原生支持，
 也不宣称已经完成 Windows/macOS USB 大容量存储验收。
 
@@ -25,10 +25,10 @@ AXF 不会改变其数据目录。SDK 提供标准 C `main`、newlib、动态内
 
 | 组件 | 职责 |
 |---|---|
-| 常驻 Bootstrap，ABI 1.3 | 原厂入口和快捷键、Runtime 选择、不可变恢复 Runtime |
+| 常驻 Bootstrap，ABI 1.4 | 原厂入口和快捷键、Runtime 选择、不可变恢复 Runtime、暂存启动诊断 |
 | 独立 AXRT Runtime 3.0 | 常驻 Shell、AXF 校验与加载、应用资源作用域、FAT 和 USB 服务 |
 | 普通 AXF 应用 | 独立链接的 ARM 程序、显示元数据和所需 API 声明 |
-| FAT 卷 | `/Apps`、`/Data`、`/Resources`、`/Documents`、`/System`、`/Updates` |
+| FAT 卷 | `/Apps`、`/Data`、`/Resources`、`/Documents`、`/System/Updates` |
 | C SDK，ABI 1.7 | newlib 标准 C、图形、按键、私有/公共文件及目录操作 |
 | 模型与主机工具 | 可复现构建、只读检查、检查点和逐项验收 |
 
@@ -53,6 +53,7 @@ Shell 提供单选/多选、翻页、目录选择、复制、移动、重命名�
 Runtime 更新仍是独立 `.axrt` 文件。在 Shell 中选中并确认 **UPDATE**，
 系统验证并提交非活动存储槽；退出并重新进入 Aspex 后使用新 Runtime。
 首次安装 Bootstrap 属于特定固件版本的系统部署，参见[部署说明](docs/zh-CN/deployment.md)。
+普通 Runtime 会话仍兼容 Bootstrap ABI 1.3 前缀；暂存启动诊断需要包内的 ABI 1.4。
 
 ## 构建与开发
 

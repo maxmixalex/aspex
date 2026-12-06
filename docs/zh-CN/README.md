@@ -15,6 +15,7 @@ Aspex 在 HP 39gII 原厂系统中提供常驻 ARM 环境。打开唯一的 **As
 | [文件服务](file-services.md) | API 1.7、私有与共享路径 |
 | [应用分发](native-app-distribution.md) | 普通 AXF 与资源文件 |
 | [兼容性](compatibility.md) | 当前目标与待验收项目 |
+| [3.0 验收记录](acceptance-3.0.0.md) | 精确候选、已完成操作和剩余验证 |
 | [常见问题](faq.md) | 数据、容量与迁移 |
 
 当前原生目标是维护后的 Rev 19148 ARM 模型。完整 3.0 集成验收单独记录；实体机

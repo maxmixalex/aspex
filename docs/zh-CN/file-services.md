@@ -17,7 +17,7 @@ ID 为 8 的 Tally 将私有计数保存在 `/Data/00000008/tally.dat`，共享�
 `/Documents/tally.dat`。移动或重命名 AXF 不改变私有目录。相同 ID 的 AXF 共享私有
 数据；应用自己负责文件格式升级。私有名不允许目录分隔符和路径穿越。
 
-默认目录为 `/Apps`、`/Data`、`/Resources`、`/Documents`、`/System`、`/Updates`。
+默认目录为 `/Apps`、`/Data`、`/Resources`、`/Documents`、`/System/Updates`。
 应用可直接运行任一支持目录内的 AXF。读取元数据及缩略图不会隐式安装或运行文件。
 
 实际 newlib 提供 `r/w/a/r+/w+/a+` 及二进制 stdio 模式。读写可能部分完成，应循环

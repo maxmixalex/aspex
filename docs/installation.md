@@ -5,10 +5,12 @@ model**. This procedure describes model deployment, not an accepted physical
 calculator installation. [Compatibility](user/compatibility.md) and
 [3.0 acceptance](acceptance/3.0.0.md) keep those results separate.
 
-Bootstrap ABI 1.3 provides the permanent Aspex entry, ALPHA+APPS path and
+The bundled Bootstrap ABI 1.4 provides the permanent Aspex entry, ALPHA+APPS path and
 immutable recovery Runtime. The native build creates Runtime first and embeds
 those exact AXRT bytes in Bootstrap. No PPL carrier is required to provision
 normal 3.0 applications or to make the built-in Shell available.
+Ordinary sessions retain the ABI 1.3 prefix compatibility; startup archive
+diagnostics require ABI 1.4 and have separate acceptance requirements.
 
 ## Build without proprietary inputs
 
@@ -66,7 +68,8 @@ DATA MIGRATION**. Successful create/grow also retries preparation.
 
 Use **DISK → USB TRANSFER** to copy ordinary AXFs into `/Apps` and external
 resources into `/Resources`. Safely eject before returning to Shell file access.
-The normal four-example distribution includes `Resources/sdk.txt` for Standard C.
+The normal four-example distribution includes `Resources/sdk.txt` and
+`Resources/sdk-large.dat` for Standard C; copy both ordinary files unchanged.
 An application can run directly from any accessible directory and returns to
 the same resident Shell.
 

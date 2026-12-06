@@ -10,7 +10,7 @@ AXF 是 FAT 普通文件；复制或查看不执行代码，RUN 也不创建逐�
 | `/Resources` | 外部资源 |
 | `/Documents` | 公共文档 |
 | `/System` | 原生环境状态 |
-| `/Updates` | AXRT 更新 |
+| `/System/Updates` | AXRT 更新默认位置；其他目录也可更新 |
 
 `ASPEX:/Documents/file.txt`、`aspex:/Documents/file.txt` 和
 `/Documents/file.txt` 表示同一个文件。相对叶名称如 `note.txt` 表示当前应用的私有文件。

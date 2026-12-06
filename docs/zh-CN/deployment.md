@@ -4,9 +4,10 @@
 以下是模型部署流程，不是已经验收的真机安装教程。
 [兼容性](compatibility.md)和 [3.0 验收](../acceptance/3.0.0.md)分别记录各类结果。
 
-Bootstrap ABI 1.3 提供永久 Aspex 入口、ALPHA+APPS 和不可变恢复 Runtime。
+包内 Bootstrap ABI 1.4 提供永久 Aspex 入口、ALPHA+APPS 和不可变恢复 Runtime。
 构建先生成独立 Runtime，再将完全相同的 AXRT 字节作为恢复数据嵌入 Bootstrap。
 正常 3.0 应用分发和内置 Shell 启用不需要 PPL 安装载体。
+普通会话仍兼容 ABI 1.3 前缀；启动归档诊断需要 ABI 1.4，并独立验收。
 
 ## 无 HP 输入的构建
 
@@ -57,7 +58,8 @@ poetry run python tools/audit_model_update.py runs/aspex-3.0-install \
 **DISK → RETRY DATA MIGRATION**；成功新建/扩容也会自动重试。
 
 通过 **DISK → USB TRANSFER** 把 AXF 放入 `/Apps`，资源放入 `/Resources`，
-电脑端安全弹出后再继续设备侧文件访问。Standard C 使用包内的 `Resources/sdk.txt`。
+电脑端安全弹出后再继续设备侧文件访问。Standard C 使用包内的 `Resources/sdk.txt`
+和 `Resources/sdk-large.dat`，请完整复制这两个普通文件。
 AXF 可从任意可访问目录直接运行，退出后返回同一个 Shell 会话。
 
 ## 更新与恢复

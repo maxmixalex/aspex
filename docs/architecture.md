@@ -17,12 +17,15 @@ flowchart TB
 
 ## Independent components and lifetime
 
-Bootstrap ABI 1.3 owns permanent hooks, the single stock Aspex entry, mutable
+Bootstrap ABI 1.4 owns permanent hooks, the single stock Aspex entry, mutable
 Runtime-bank selection and recovery. The build first links the independent
 Runtime, then embeds its exact AXRT container as immutable recovery **data**
 in Bootstrap. Bootstrap does not link Runtime implementation objects into its
 own executable. Its receipt binds the payload size and hash; the platform
 packager also checks that those exact bytes are present in the binary.
+Ordinary Runtime sessions still accept the ABI 1.3 prefix. The 1.4 tail adds
+transactional staging and cancellation for a dedicated startup diagnostics
+image; it is not a general application-launch service.
 
 Bootstrap loads and relocates Runtime once for a Shell session. Runtime owns
 the Shell, services and FAT adapter until that session returns to the original
@@ -51,13 +54,16 @@ cleanup, not an MMU security sandbox or a separate operating-system process.
 | `/Resources` | Shared external assets, independent of executable size |
 | `/Documents` | User-visible public documents |
 | `/System` | Runtime-owned native environment data |
-| `/Updates` | Convenient location for AXRT update files |
+| `/System/Updates` | Default location for AXRT update files; other folders work too |
 
 The FAT volume is backed by the original OS filesystem. It defaults to 32 MiB
 and grows explicitly according to real available space. New geometry reserves
 metadata for supported in-place growth. Legacy geometry can require a verified
 replacement copy, so required temporary space may exceed the size increase.
 Neither opening a missing volume nor reading a damaged one silently reformats it.
+Preparation creates missing standard directories on existing and already-migrated
+volumes too. Existing files are retained; a regular file occupying a required
+directory reports a conflict. A historical `/Updates` directory is left intact.
 
 Applications use relative private leaves or explicit `ASPEX:/`, `aspex:/` and
 absolute FAT paths. `exchange:` and `workspace:` remain compatibility aliases.
@@ -86,6 +92,17 @@ prepares the volume and preserves legacy data. Failure leaves the Shell's disk
 and file tools available, reports that originals remain, and blocks RUN.
 DISK provides an explicit retry; successful create/grow retries preparation.
 This avoids running applications while their legacy data migration is incomplete.
+
+Startup diagnostics use a separate protected image and alternating intent records.
+The Shell stages a verified diagnostic AXF, releases its session and asks for
+normal OFF followed by ON. Bootstrap consumes the intent at the primary restore
+boundary before dispatching the dedicated archive-only operation. The recorded
+origin identifies the call path; it does not prove a physical cold boot or that
+every edit made before OFF was saved. Historical `AXUN` uninstall binaries cannot
+run through the 3.0 Shell. The current `AXDG` diagnostic path is archive-only;
+ordinary applications cannot request it. Hardware backup transport and complete
+conversion/removal remain separate acceptance work, described in
+[uninstall development](development/uninstall-3.0.md).
 
 ## Evidence boundaries
 

@@ -27,10 +27,10 @@ Windows/macOS MSC acceptance are not established by this candidate.
 
 | Component | Role |
 |---|---|
-| Permanent Bootstrap, ABI 1.3 | Original-OS entry and hotkey hooks, Runtime selection, immutable recovery Runtime |
+| Permanent Bootstrap, ABI 1.4 | Original-OS entry and hotkey hooks, Runtime selection, immutable recovery Runtime and staged startup diagnostics |
 | Independent AXRT Runtime 3.0 | Resident Shell, AXF validation/loading, application resource scopes, FAT and USB services |
 | Ordinary AXF applications | Independently linked ARM code with display metadata and declared API requirements |
-| FAT volume | `/Apps`, `/Data`, `/Resources`, `/Documents`, `/System`, `/Updates` |
+| FAT volume | `/Apps`, `/Data`, `/Resources`, `/Documents`, `/System/Updates` |
 | C SDK, ABI 1.7 | Newlib-backed standard C, graphics, keys, private/public files and directory operations |
 | Model and host tools | Reproducible builds, read-only inspection, checkpoints and operation-level acceptance |
 
@@ -58,6 +58,8 @@ Runtime updates remain separate `.axrt` files. Select one in the Shell and
 confirm **UPDATE**; a verified inactive bank is committed, and the new Runtime
 activates after leaving and reopening Aspex. Initial Bootstrap deployment is a
 revision-specific system operation described in [deployment](docs/installation.md).
+Ordinary Runtime sessions retain compatibility with the Bootstrap ABI 1.3 prefix;
+staged startup diagnostics require the bundled ABI 1.4.
 
 ## Build and develop
 

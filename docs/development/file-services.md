@@ -24,7 +24,7 @@ applications and USB access. The aliases do not introduce additional volumes or
 per-Catalog-copy storage in 3.0.
 
 Default directories are `/Apps`, `/Data`, `/Resources`, `/Documents`, `/System`
-and `/Updates`. Direct execution accepts an ordinary AXF at any supported FAT
+and `/System/Updates`. Direct execution accepts an ordinary AXF at any supported FAT
 path; `/Apps` is the initial browsing convention. Metadata describes the selected
 AXF directly and can return a bounded monochrome thumbnail. It does not install
 or launch the file while inspecting it.

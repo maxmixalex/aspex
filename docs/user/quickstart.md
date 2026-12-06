@@ -1,7 +1,8 @@
 # Start with Aspex 3.0
 
-Aspex 3.0 requires the matching Bootstrap ABI 1.3 on the supported original
-Rev 19148 ARM environment. The public archive is not a flashable firmware
+Install the matching bundled Bootstrap ABI 1.4 on the supported original
+Rev 19148 ARM environment. Ordinary sessions also support its ABI 1.3 prefix;
+startup archive diagnostics require 1.4. The public archive is not a flashable firmware
 image. Check [compatibility](compatibility.md) and [deployment](../installation.md)
 for initial setup and the current acceptance boundary.
 
@@ -11,7 +12,7 @@ for initial setup and the current acceptance boundary.
    reports an error, originals remain and RUN stays blocked; use DISK to inspect
    space, grow the volume or retry migration.
 3. Press **MORE** twice, then **DISK → USB TRANSFER**. Copy the four distributed
-   AXFs into `Apps` and `Resources/sdk.txt` into `Resources` on the mounted disk.
+   AXFs into `Apps` and both `sdk.txt` and `sdk-large.dat` into `Resources` on the mounted disk.
 4. Safely eject the USB volume on the computer. Wait for the Shell to regain
    ownership before accessing the files on the calculator.
 5. Select an AXF in `/Apps` and press **RUN** or ENTER. F6 or ON in the supplied
@@ -23,7 +24,7 @@ Applications are ordinary files. Moving or renaming an AXF retains private data
 under its stable app ID in `/Data`. Copy shared resources and documents into
 `/Resources` and `/Documents`; there is no per-app original App installation.
 
-For Runtime updates, place an `.axrt` in `/Updates`, select it, confirm UPDATE,
+For Runtime updates, place an `.axrt` in `/System/Updates`, select it, confirm UPDATE,
 then exit and reopen Aspex. This updates the external Runtime, not Bootstrap.
 See the [Shell manual](manual.md) for controls and [files](files.md) for capacity,
 copy/move and recovery behavior.

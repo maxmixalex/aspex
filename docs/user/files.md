@@ -11,7 +11,7 @@ execute it, and RUN does not register a per-application original App object.
 | `/Resources` | External application assets |
 | `/Documents` | Shared documents and public example data |
 | `/System` | Native environment state |
-| `/Updates` | AXRT Runtime update files |
+| `/System/Updates` | Default AXRT Runtime update location; other folders work too |
 
 The SDK accepts `ASPEX:/Documents/file.txt`, `aspex:/Documents/file.txt` and
 `/Documents/file.txt` as the same path. A relative leaf such as `note.txt` uses
