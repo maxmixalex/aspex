@@ -15,6 +15,7 @@ struct parser {
   uint32_t bytes, cursor, used, capacity, bindings;
   uint8_t* output;
   struct task_block* stack;
+  uint32_t command_mask;
 };
 
 static uint32_t word(const uint8_t* p) {
@@ -69,9 +70,11 @@ static int terminated(const struct parser* p, uint32_t start, uint32_t* end) {
   }
   return -1;
 }
-static int native_name(const uint8_t* text, uint32_t bytes) {
+static int native_name(const uint8_t* text, uint32_t bytes, uint32_t mask) {
   static const char* const names[] = {"ASPEX", "ASPEXCTL", "ASPEXPUT", "ASPEXRT"};
   for (uint32_t i = 0; i < 4; ++i) {
+    if (!(mask & (1u << i)))
+      continue;
     uint32_t n = 0;
     while (names[i][n])
       ++n;
@@ -103,7 +106,7 @@ static int command(struct parser* p, struct task task) {
       return -1;
     }
   }
-  if (native_name(p->source + p->cursor, count)) {
+  if (native_name(p->source + p->cursor, count, p->command_mask)) {
     if (task.callee || task.value > p->used || p->used - task.value < 12)
       return -1;
     put_word(p->output + task.value + 4, 1);
@@ -165,11 +168,17 @@ static int native_app_valid(const uint8_t* data, uint32_t bytes) {
   return 1;
 }
 
-int ax_migration_file(const struct ax_migration_memory* memory, enum ax_migration_file_kind kind,
-                      const uint8_t* source, uint32_t bytes, const uint8_t* function_template,
-                      struct ax_migration_result* result) {
+int ax_migration_file_select(const struct ax_migration_memory* memory,
+                             enum ax_migration_file_kind kind, const uint8_t* source,
+                             uint32_t bytes, const uint8_t* function_template,
+                             struct ax_migration_result* result, uint32_t command_mask) {
+  if (!result)
+    return -1;
+  *result = (struct ax_migration_result){0};
+  if (command_mask & ~AX_MIGRATION_ALL_COMMANDS)
+    return -1;
   if (kind == AX_MIGRATION_VALUE)
-    return ax_migration_value(memory, source, bytes, result);
+    return ax_migration_value_select(memory, source, bytes, result, command_mask);
   if (!result)
     return -1;
   *result = (struct ax_migration_result){0};
@@ -180,7 +189,7 @@ int ax_migration_file(const struct ax_migration_memory* memory, enum ax_migratio
   if (kind == AX_MIGRATION_APP) {
     if (!function_template || !native_app_valid(source, bytes))
       return -1;
-    struct parser p = {memory, source, bytes, 0, 0, 472, 0, NULL, NULL};
+    struct parser p = {memory, source, bytes, 0, 0, 472, 0, NULL, NULL, command_mask};
     p.output = memory->allocate(memory->context, p.capacity);
     if (!p.output)
       return -2;
@@ -216,7 +225,8 @@ int ax_migration_file(const struct ax_migration_memory* memory, enum ax_migratio
   } else {
     return -1;
   }
-  struct parser p = {memory, source, bytes, fixed, 0, bytes + (bytes / 24) * 8, 0, NULL, NULL};
+  struct parser p = {memory, source, bytes, fixed,       0, bytes + (bytes / 24) * 8,
+                     0,      NULL,   NULL,  command_mask};
   p.output = memory->allocate(memory->context, p.capacity);
   if (!p.output)
     return -2;
@@ -256,7 +266,7 @@ int ax_migration_file(const struct ax_migration_memory* memory, enum ax_migratio
       break;
     struct ax_migration_result value = {0};
     if (compiled) {
-      status = ax_migration_value(memory, record, length, &value);
+      status = ax_migration_value_select(memory, record, length, &value, command_mask);
       if (status)
         break;
       record = value.data;
@@ -381,8 +391,14 @@ static int value(struct parser* p) {
   return 0;
 }
 
-int ax_migration_value(const struct ax_migration_memory* memory, const uint8_t* source,
-                       uint32_t bytes, struct ax_migration_result* result) {
+int ax_migration_value_select(const struct ax_migration_memory* memory, const uint8_t* source,
+                              uint32_t bytes, struct ax_migration_result* result,
+                              uint32_t command_mask) {
+  if (!result)
+    return -1;
+  *result = (struct ax_migration_result){0};
+  if (command_mask & ~AX_MIGRATION_ALL_COMMANDS)
+    return -1;
   if (!result)
     return -1;
   *result = (struct ax_migration_result){0};
@@ -391,7 +407,8 @@ int ax_migration_value(const struct ax_migration_memory* memory, const uint8_t* 
     return -1;
   /* A shortest native descriptor call occupies 24 bytes; replacing its name
    * by an identifier adds exactly eight bytes. Allocate the upper bound once. */
-  struct parser p = {memory, source, bytes, 0, 0, bytes + (bytes / 24) * 8, 0, NULL, NULL};
+  struct parser p = {memory, source, bytes, 0,           0, bytes + (bytes / 24) * 8,
+                     0,      NULL,   NULL,  command_mask};
   p.output = memory->allocate(memory->context, p.capacity);
   if (!p.output)
     return -2;
@@ -417,4 +434,15 @@ int ax_migration_value(const struct ax_migration_memory* memory, const uint8_t* 
   }
   *result = (struct ax_migration_result){p.output, p.used, p.bindings};
   return 0;
+}
+
+int ax_migration_value(const struct ax_migration_memory* memory, const uint8_t* source,
+                       uint32_t bytes, struct ax_migration_result* result) {
+  return ax_migration_value_select(memory, source, bytes, result, AX_MIGRATION_ALL_COMMANDS);
+}
+int ax_migration_file(const struct ax_migration_memory* memory, enum ax_migration_file_kind kind,
+                      const uint8_t* source, uint32_t bytes, const uint8_t* function_template,
+                      struct ax_migration_result* result) {
+  return ax_migration_file_select(memory, kind, source, bytes, function_template, result,
+                                  AX_MIGRATION_ALL_COMMANDS);
 }

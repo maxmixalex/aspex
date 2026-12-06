@@ -2,6 +2,8 @@
 #define ASPEX_MIGRATION_H
 
 #include <stdint.h>
+#define AX_MIGRATION_LEGACY_COMMANDS 7u
+#define AX_MIGRATION_ALL_COMMANDS 15u
 
 /* Internal recovery format operations. The caller owns both the source and
  * result. Allocation failure leaves the original untouched. */
@@ -34,4 +36,12 @@ int ax_migration_file(const struct ax_migration_memory*, enum ax_migration_file_
                       const uint8_t*, uint32_t, const uint8_t* function_template,
                       struct ax_migration_result*);
 
+/* Selective command unbinding for a controlled upgrade checkpoint. Bits map
+ * to ASPEX, ASPEXCTL, ASPEXPUT, ASPEXRT. It does not refresh live stock objects;
+ * the caller must prevent ordinary SAVE and cold-reload after file changes. */
+int ax_migration_value_select(const struct ax_migration_memory*, const uint8_t*, uint32_t,
+                              struct ax_migration_result*, uint32_t command_mask);
+int ax_migration_file_select(const struct ax_migration_memory*, enum ax_migration_file_kind,
+                             const uint8_t*, uint32_t, const uint8_t* function_template,
+                             struct ax_migration_result*, uint32_t command_mask);
 #endif

@@ -11,7 +11,8 @@ poetry run poe check
 
 This runs the Python lint, format, strict type and unittest checks, followed by
 C formatting, static analysis, the independent ARM builds, host C contracts and
-Catalog and Bootstrap Runtime-gate regressions. Python tests still use `unittest`.
+the current Aspex entry/hotkey hooks and Bootstrap Runtime-gate regressions.
+Python tests still use `unittest`.
 
 ## Individual tasks
 
@@ -26,7 +27,7 @@ Catalog and Bootstrap Runtime-gate regressions. Python tests still use `unittest
 | `cpp-test` | Independent ARM build, host C contracts, Catalog and Bootstrap regressions |
 | `static-check` | Python lint, formatting and type checks |
 | `python-check` / `cpp-check` | Complete Python / C checks |
-| `build` | Independent Bootstrap, Runtime, applications and Program streams |
+| `build` | Independent Runtime, Bootstrap with embedded recovery, and ordinary AXFs |
 | `check` | Complete Python and C checks |
 
 Run a task with `poetry run poe <task>`. The Makefile remains the lower-level
@@ -76,9 +77,9 @@ toolchains and third-party emulator patches are excluded. Do not add blanket
 
 `cpp-tidy` first invokes `make build`. It reads the successful compiler command
 receipts emitted by the existing Bootstrap, Runtime, application, loader and
-SDK builders. The two integration fault-injection harnesses share their exact
-command construction with their unittest driver. There is no second set of
-production C compiler flags to keep in sync.
+SDK builders. Integration, Shell, native migration and storage fault-injection
+harnesses share their exact command construction with their test drivers. There
+is no second set of production C compiler flags to keep in sync.
 
 The generated `<output>/clang/compile_commands.json` preserves the original
 CPU, ARM/Thumb mode, soft-float ABI, freestanding setting, definitions and
@@ -86,8 +87,19 @@ include paths. ARM commands additionally specify `--target=arm-none-eabi` and
 the installed newlib and GCC ARM EHABI headers. In particular, `__arm__` stays
 defined and the public ABI's 32-bit pointer and structure-layout assertions run.
 Host harnesses retain their host ABI and test-specific symbol substitutions.
-Every maintained C source must appear in the database; adding an unbuilt source
-fails the coverage check instead of silently skipping it.
+Every current production/test C source must appear in the database; adding an
+unbuilt source fails the coverage check instead of silently skipping it. The
+explicit `HISTORICAL_C_SOURCES` list retains the retired Files AXF and original App
+distribution adapters for historical analysis. These stay
+formatted but are not 3.0 product inputs. The old Catalog adapter has a separate
+legacy regression. Current Bootstrap checks use `check_environment_hooks.py`;
+the historical SEND/RECEIVE hook fixture is not run against the 3.0 Bootstrap.
+The active preparation/removal helper remains covered using its own shared ARM
+compile-command builder in both modes.
+The read-only hardware reader's decoder also participates in formatting and
+analysis, with its shared host compile command. `cpp-test`/`cpp-check` runs its
+malformed/forbidden-request contract; this does not start a reader model or
+establish physical readout readiness.
 
 The adapter removes output and linker-only arguments and GCC's
 `-mthumb-interwork` code-generation switch, which Clang does not accept. It

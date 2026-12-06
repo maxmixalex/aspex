@@ -17,10 +17,14 @@ struct view_cache {
 /* The exact Apps factory allocation is extended by this small tail. The
  * original widget owns and frees the whole block; no mutable Bootstrap
  * global, permanent heap pointer or AXRT callback is retained. */
-void* ax_catalog_view_allocate(void) {
-  /* Run before the Apps widget snapshots its directory. No Runtime is
-   * needed to create or recover the single permanent platform entry. */
+uintptr_t ax_catalog_view_factory(void) {
+  /* The original factory builds its sorted directory before allocating the
+   * widget. Registering in the allocation veneer would leave that directory
+   * one element shorter than the original manager's count. */
   (void)ax_platform_entry_ensure();
+  return ((uintptr_t (*)(void))0x14145Du)();
+}
+void* ax_catalog_view_allocate(void) {
   uint8_t* widget = ax_stock_allocate(CATALOG_VIEW_BYTES + sizeof(struct view_cache));
   if (widget) {
     struct view_cache* cache = (struct view_cache*)(widget + CATALOG_VIEW_BYTES);
@@ -211,7 +215,7 @@ int ax_catalog_draw_row(void* widget, uint32_t index, uintptr_t opaque2, uintptr
     n = append_ascii(label, 0, "INVALID");
   else if (!(body->state & AX_CATALOG_ENABLED))
     n = append_ascii(label, 0, "OFF");
-  else if (runtime_state(widget) != AX_BOOT_ACTIVE)
+  else if (body->app_id != AX_PLATFORM_APP_ID && runtime_state(widget) != AX_BOOT_ACTIVE)
     n = append_ascii(label, 0, "NO RT");
   else {
     n = append_number(label, 0, body->app_version >> 16);

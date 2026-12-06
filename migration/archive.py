@@ -66,6 +66,8 @@ def write_archive(path: Path, plan: MigrationPlan, capture_receipt: dict[str, ob
         "summary": plan.summary(),
         "files": rows,
     }
+    if plan.mode != "uninstall":
+        manifest["migration_mode"] = plan.mode
     blobs[_digest(template)] = template
     descriptor, temporary = tempfile.mkstemp(prefix=".aspex-migration-", dir=path.parent)
     os.close(descriptor)
@@ -129,7 +131,11 @@ def read_archive(path: Path) -> tuple[MigrationPlan, dict[str, object]]:
             replacements.append(
                 blob(row["after_sha256"], int_value(row["after_bytes"], "replacement bytes"))
             )
-        plan = make_plan(tuple(files), original_profile)
+        plan = make_plan(
+            tuple(files),
+            original_profile,
+            str_value(manifest.get("migration_mode", "uninstall"), "migration mode"),
+        )
         if len(archive.namelist()) != len(expected) or set(archive.namelist()) != expected:
             raise ValueError("Unexpected or duplicate migration archive members")
         if plan.summary() != manifest["summary"]:

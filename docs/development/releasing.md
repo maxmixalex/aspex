@@ -60,15 +60,20 @@ interface, checks the LCD PPM-to-PNG conversion and preserved pixels, inspects a
 synthetic AXF container and closes the server. It repeats
 those checks after extracting the distributed ZIP into a separate directory.
 The synthetic parser fixture is not an ARM execution test. The platform bundler
-checks native build receipts, verifies each complete `.axapp` against its
-independently built AXF, and includes the standalone application SDK. Both the
+checks native build receipts, verifies the exact recovery AXRT embedded in
+Bootstrap, excludes test-only applications and binds the four normal AXFs to
+their reproduction records. It includes the standalone application SDK and
+separate host Shell and ARM newlib evidence. Normal App/PPL wrappers are rejected. Both the
 bundler and final release assembler require the original FatFs notice in
 `licenses/LICENSE.FatFs`, alongside the newlib and GCC runtime notices.
 Original-OS and physical-device acceptance must still be described separately.
 
-For a native 2.2 release, bind the acceptance record to the exact Bootstrap,
-AXRT, AXF and model hashes. Record original Catalog import, first START, update,
-workspace preservation and re-export separately from parser and ARM seam tests.
+For a native 3.0 release, bind the acceptance record to the exact Bootstrap,
+AXRT, AXF and model hashes. Record the single Aspex entry, ALPHA+APPS, direct
+file launch, return to the same resident Shell, migration and data preservation,
+Runtime update/recovery and cold persistence separately from parser and ARM
+boundary tests. The [development record](../acceptance/3.0.0.md) must not be
+promoted to accepted solely because the build or an earlier candidate passed.
 Record standard-host USB enumeration, FAT mount, actual file transfers, safe
 eject, reconnect and return to stock HID separately from controller tests.
 USB/IP may carry the real host driver's transactions; host edits to a disk
@@ -77,7 +82,7 @@ each host operating system in their own result rows.
 
 An AXRT used to establish the previous-version test environment is a development
 input. A changed final AXRT needs a higher module version, followed by an actual
-update through Files and a cold boot. Do not bypass the Bootstrap's rejection of
+update through the built-in Shell and a cold boot. Do not bypass the Bootstrap's rejection of
 different contents with the same installed version to make a test pass.
 
 The build jobs have read-only repository access. Only the publishing job has
@@ -138,9 +143,9 @@ different host Python builds.
 
 For distribution version `MAJOR.MINOR.PATCH`, the release contains:
 
-- `aspex-platform-MAJOR.MINOR.PATCH.zip`: independent AXRT and AXF files,
-  complete original App packages including Aspex Files, Aspex Bootstrap
-  objects, symbols, SDK, source receipts and required license notices.
+- `aspex-platform-MAJOR.MINOR.PATCH.zip`: independent AXRT and four normal AXF
+  files, Aspex Bootstrap with immutable recovery Runtime, symbols, standalone
+  SDK, external example resource, scoped receipts and required license notices.
 - `aspex-manager-MAJOR.MINOR.PATCH-windows-x86_64.zip`: optional Windows desktop application, Python
   runtime, dependencies and notices.
 - `aspex-manager-MAJOR.MINOR.PATCH-linux-x86_64.zip`: optional Linux desktop application and its host
@@ -151,7 +156,7 @@ For distribution version `MAJOR.MINOR.PATCH`, the release contains:
 The platform receipt and combined release manifest name the Runtime version
 separately from the distribution tag. For example, the historical distribution
 2.1.1 retained Runtime 2.1.0 (`module_version = 0x00020100`) and Bootstrap ABI 1.1.
-Native 2.2 uses Bootstrap ABI 1.2 and application service ABI 1.6. Runtime changes
+Native 3.0 uses Bootstrap ABI 1.3 and application service ABI 1.7. Runtime changes
 require their own native build and original-OS acceptance, even when the host
 package changes too. Existing release notes retain their historical results.
 

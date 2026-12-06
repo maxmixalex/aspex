@@ -30,7 +30,7 @@ struct shell {
   char* icon_path;
   struct ax_storage_status disk;
   ax_u32 rows, first, count, selected, menu, sort, moving, marked;
-  ax_status directory_status, disk_status;
+  ax_status directory_status, disk_status, migration_status;
   char notice[43];
   ax_u8 transfer_buffer[512];
 };
@@ -1031,6 +1031,17 @@ static void busy(struct shell* s, const char* heading, const char* path) {
   text(s, 4, 42, line, 7);
   text(s, 4, 77, "PLEASE KEEP THE CALCULATOR ON", 7);
 }
+static void migrate_data(struct shell* s, int announce_success) {
+  if (!s->ops || !s->ops->migrate)
+    return;
+  busy(s, "MIGRATING LEGACY DATA", "PREPARING ASPEX FILES");
+  s->migration_status = s->ops->migrate(s->ops->context);
+  s->screen = s->api->managed_surface(s->api->context);
+  if (s->migration_status)
+    message(s, "DATA MIGRATION INCOMPLETE", "ORIGINAL FILES RETAINED", s->migration_status);
+  else if (announce_success)
+    notice(s, "DATA MIGRATION COMPLETE");
+}
 static void paste(struct shell* s) {
   if (!s->clipboard) {
     notice(s, "CLIPBOARD IS EMPTY");
@@ -1239,6 +1250,10 @@ static void update_runtime(struct shell* s, const char* path) {
     message(s, "UPDATE COMMITTED", "EXIT AND REOPEN ASPEX TO ACTIVATE", AX_OK);
 }
 static void run_application(struct shell* s, const char* path) {
+  if (s->migration_status) {
+    message(s, "DATA MIGRATION REQUIRED", "DISK: GROW OR RETRY MIGRATION", s->migration_status);
+    return;
+  }
   if (!s->ops || !s->ops->launch) {
     message(s, "RUN", "APPLICATION LOADER UNAVAILABLE", AX_E_UNAVAILABLE);
     return;
@@ -1455,10 +1470,19 @@ static ax_u32 disk_size_choice(struct shell* s, int grow) {
   return mib * 2048u;
 }
 static void disk_menu(struct shell* s) {
-  static const char* const items[] = {"USB TRANSFER", "DISK INFORMATION", "CREATE ASPEX DISK",
-                                      "GROW ASPEX DISK"};
+  const char* items[5] = {"USB TRANSFER", "DISK INFORMATION", "CREATE ASPEX DISK", 0, 0};
   int capacity = s->api->storage->size >= AX_STORAGE_CAPACITY_BYTES;
-  int selected = choice(s, "ASPEX DISK", items, capacity && s->api->storage->resize ? 4u : 3u);
+  int grow_choice = -1, migration_choice = -1;
+  ax_u32 count = 3;
+  if (capacity && s->api->storage->resize) {
+    grow_choice = (int)count;
+    items[count++] = "GROW ASPEX DISK";
+  }
+  if (s->ops && s->ops->migrate) {
+    migration_choice = (int)count;
+    items[count++] = "RETRY DATA MIGRATION";
+  }
+  int selected = choice(s, "ASPEX DISK", items, count);
   ax_status status;
   if (selected == 0) {
     status = s->api->storage->transfer(s->api->context);
@@ -1498,27 +1522,31 @@ static void disk_menu(struct shell* s) {
     do {
       k = key(s);
     } while (k != AX_KEY_F6 && k != AX_KEY_ON_C && k != KEY_ENTER);
-  } else if (selected == 2 || selected == 3) {
-    ax_u32 sectors = disk_size_choice(s, selected == 3);
+  } else if (selected >= 0 && selected == migration_choice) {
+    migrate_data(s, 1);
+    refresh(s, 1, 0);
+  } else if (selected == 2 || (selected >= 0 && selected == grow_choice)) {
+    int growing = selected == grow_choice;
+    ax_u32 sectors = disk_size_choice(s, growing);
     if (!sectors)
       return;
     char description[43];
     append(number(append(description, "CAPACITY "), sectors / 2048u), " MIB");
-    if (!confirm(s, selected == 3 ? "GROW ASPEX DISK?" : "CREATE ASPEX DISK?", description,
-                 selected == 3 ? "EXISTING FILES WILL BE RETAINED"
-                               : "EXISTING DISK WILL BE RETAINED"))
+    if (!confirm(s, growing ? "GROW ASPEX DISK?" : "CREATE ASPEX DISK?", description,
+                 growing ? "EXISTING FILES WILL BE RETAINED" : "EXISTING DISK WILL BE RETAINED"))
       return;
-    busy(s, selected == 3 ? "GROWING ASPEX DISK" : "CREATING ASPEX DISK", description);
-    status = selected == 3 ? s->api->storage->resize(s->api->context, sectors)
-                           : s->api->storage->create(s->api->context, sectors);
+    busy(s, growing ? "GROWING ASPEX DISK" : "CREATING ASPEX DISK", description);
+    status = growing ? s->api->storage->resize(s->api->context, sectors)
+                     : s->api->storage->create(s->api->context, sectors);
     if (status)
-      message(s, selected == 3 ? "GROW DISK" : "CREATE DISK", description, status);
+      message(s, growing ? "GROW DISK" : "CREATE DISK", description, status);
     else {
-      notice(s, selected == 3 ? "DISK GROWN - FILES RETAINED" : "ASPEX DISK READY");
+      notice(s, growing ? "DISK GROWN - FILES RETAINED" : "ASPEX DISK READY");
       if (selected == 2)
         change_path(s, duplicate(s, "/Apps"), 0);
+      migrate_data(s, 0);
     }
-    refresh(s, selected == 3, 0);
+    refresh(s, growing, 0);
   }
 }
 static void context_menu(struct shell* s) {
@@ -1601,6 +1629,7 @@ ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops)
     release(s, s);
     return AX_E_RESOURCE;
   }
+  migrate_data(s, 0);
   refresh(s, 0, 0);
   if (s->directory_status == AX_E_NOT_FOUND && !s->disk_status)
     change_path(s, duplicate(s, "/"), 0);

@@ -33,6 +33,7 @@ static int write_budget = -1, read_limit = 83, write_limit = 17;
 static unsigned char screens[2][127][256];
 static unsigned screen_index, surface_calls, launch_count, install_count, describe_count;
 static unsigned transfer_count, resize_count;
+static unsigned migration_count, migration_failures;
 static ax_u32 installed_kind = AX_INSTALL_AXRT;
 static const ax_u32* keys;
 static size_t key_count, key_index;
@@ -318,6 +319,16 @@ static ax_status mock_launch(void* context, const char* path, ax_i32* result) {
   *result = 0;
   return AX_OK;
 }
+static ax_status mock_migrate(void* context) {
+  (void)context;
+  assert(!live_handles);
+  ++migration_count;
+  if (migration_failures) {
+    --migration_failures;
+    return AX_E_NO_SPACE;
+  }
+  return AX_OK;
+}
 static const struct ax_path_api paths = {sizeof(paths), mock_open,     mock_stat,
                                          mock_dir_open, mock_dir_read, mock_dir_close,
                                          mock_mkdir,    mock_unlink,   mock_rename};
@@ -340,7 +351,7 @@ static const struct ax_api api = {.major = AX_ABI_MAJOR,
                                   .file_size = mock_size,
                                   .paths = &paths,
                                   .storage = &storage};
-static const struct ax_shell_ops ops = {sizeof(ops), 0, mock_launch};
+static const struct ax_shell_ops ops = {.size = sizeof(ops), .context = 0, .launch = mock_launch};
 
 static void key_sequence(const ax_u32* sequence, size_t n) {
   keys = sequence;
@@ -564,6 +575,32 @@ static void preview_test(const char* directory) {
   assert(!live_handles);
   shell_free(s);
 }
+static void migration_gate_test(const char* directory) {
+  setup(directory, "migration");
+  file_data("/Apps/ALPHA.AXF", "a", 1);
+  struct ax_shell_ops migrating = {
+      .size = sizeof(migrating), .launch = mock_launch, .migrate = mock_migrate};
+  migration_failures = 1;
+  migration_count = 0;
+  /* Startup failure is visible. RUN remains blocked until the user reaches
+   * DISK / RETRY DATA MIGRATION and that callback succeeds. */
+  KEYS(AX_KEY_F6, AX_KEY_F1, AX_KEY_F6, AX_KEY_F6, AX_KEY_F6, AX_KEY_F4, AX_KEY_DOWN, AX_KEY_DOWN,
+       AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_F1, AX_KEY_F6, AX_KEY_F1, AX_KEY_ON_C);
+  assert(ax_shell_run(&api, &migrating) == AX_OK);
+  END_KEYS;
+  assert(migration_count == 2 && launch_count == 1);
+  assert(!live_allocations && !live_handles);
+  struct shell* s = shell_new();
+  s->ops = &migrating;
+  s->migration_status = AX_E_NO_SPACE;
+  unsigned previous = migration_count;
+  KEYS(AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_F1, AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_F1,
+       AX_KEY_F1);
+  disk_menu(s);
+  END_KEYS;
+  assert(migration_count == previous + 1 && s->migration_status == AX_OK);
+  shell_free(s);
+}
 int main(int argc, char** argv) {
   assert(argc == 2);
   paging_test(argv[1]);
@@ -571,6 +608,7 @@ int main(int argc, char** argv) {
   ui_test(argv[1]);
   update_and_disk_test(argv[1]);
   preview_test(argv[1]);
+  migration_gate_test(argv[1]);
   assert(opened == closed && !live_handles && !live_allocations);
   printf("Shell paging, file operations, physical keys, resident return, update and USB: PASS\n");
   return 0;

@@ -1,4 +1,9 @@
-# Building from a fresh checkout
+# Building Aspex 3.0 from a fresh checkout
+
+The native build produces a resident Runtime with built-in Shell, a permanent
+Bootstrap containing that exact immutable recovery AXRT, and four independent
+application AXFs. The current target is the Rev 19148 original-OS ARM model;
+building is separate from [integrated acceptance](acceptance/3.0.0.md).
 
 ## Host requirements
 
@@ -50,15 +55,32 @@ The exact package hashes are checked before extraction. A different compatible c
 
 | Directory under `OUT` | Contents |
 |---|---|
-| `bootstrap/` | Bootstrap ELF, binary, symbols and hook receipt |
+| `bootstrap/` | Bootstrap ELF, binary, symbols, hook receipt and embedded recovery AXRT identity |
 | `runtime-build/`, `runtime/` | Runtime ELF and independently packaged AXRT |
-| `app-build/`, `apps/` | Application ELFs, AXF files, complete GUI `.axapp` distributions and package metadata |
-| `installers/` | Ordinary HP PPL installer sources and byte-round-trip receipts |
+| `app-build/`, `apps/` | Independent application ELFs, ordinary AXFs and package metadata; reproduction also retains test-only loader fixtures |
 | `loader-checks/` | Loader transaction checks; these do not execute ARM applications |
+| `sdk-checks/` | Host resource/FAT contracts and target ARM newlib mode/path checks |
+| `shell-checks.json` | Resident Shell host-contract receipt with exact source hashes |
 | `logs/` | Build and host-test output |
 | `firmware/` | Optional local HP-based image, only when `--stock` is supplied |
 
-The orchestration verifies that application objects are absent from the Runtime link, and Runtime objects are absent from the application links. Resource and transaction tests use ASan/UBSan on the host. Original-OS execution is a separate acceptance workflow.
+Runtime is built first, then its exact AXRT bytes are embedded as immutable
+Bootstrap recovery data. The orchestration verifies that application objects are
+absent from the Runtime link, and Runtime objects are absent from application
+links. Resource, Shell and transaction tests use ASan/UBSan on the host; target
+newlib executes in a separate ARM fixture. Original-OS execution remains a
+separate acceptance workflow. No normal App envelope or PPL installer is built.
+
+Package a completed output with:
+
+```sh
+poetry run python tools/bundle_platform.py --build-dir build/platform --out dist/platform
+```
+
+The allowlist includes Bootstrap, Runtime, four normal AXFs, the standalone SDK,
+licenses and scoped receipts. It excludes test-only AXFs, proprietary firmware,
+NAND, emulator binaries and compiler packages. Verification binds the actual
+embedded recovery bytes to the Runtime and checks artifact and source hashes.
 
 `make test-catalog` compiles the production Catalog adapter as ARM code and runs
 bounded copy/update/delete and I/O-failure checks with Unicorn and stubbed stock
@@ -68,10 +90,13 @@ execution. CI runs this check separately from the host tests and platform build.
 Individual entry points:
 
 ```sh
-poetry run python bootstrap/build.py --out build/bootstrap
 poetry run python integration/build_runtime.py --out build/runtime --dist dist/runtime
+poetry run python bootstrap/build.py --out build/bootstrap \
+  --recovery-runtime dist/runtime/aspex-runtime.axrt
 poetry run python apps/build.py --out build/apps --dist dist/apps
-poetry run python runtime/build.py --out build/loader --apps dist/apps
+poetry run python apps/build.py --include-test-fixtures \
+  --out build/test-apps --dist dist/test-apps
+poetry run python runtime/build.py --out build/loader --apps dist/test-apps
 poetry run python tools/axrt.py inspect dist/runtime/aspex-runtime.axrt
 ```
 
@@ -94,7 +119,7 @@ original-system NAND input. The separate acceptance bundle includes the retained
 stock model checkpoint identified in `firmware/inputs.lock.json`; it is not in
 Git and is not required to compile or run host tests. The public model installer
 does not reconstruct blank data volumes from SB files alone. See the explicit
-input boundary in [Installation](installation.md#1-build-and-install-the-bootstrap).
+input boundary in [Deployment](installation.md#build-a-local-model-image).
 
 ## EmuGII
 

@@ -62,7 +62,6 @@ class ReleasePackages(unittest.TestCase):
             members = {
                 "runtime/aspex-runtime.axrt": runtime,
                 "apps/example.axf": application,
-                "apps/example.axapp": app_distribution(application).item.message,
                 "LICENSE": b"Aspex license",
                 "licenses/newlib.txt": b"newlib license",
                 "licenses/gcc-runtime-exception.txt": b"GCC runtime exception",
@@ -289,13 +288,13 @@ assemble(Path(sys.argv[1]), Path(sys.argv[2]), Release(**json.loads(sys.argv[4])
                     assemble(self.incoming, output, self.release, self.root)
                 self.assertFalse(output.exists())
 
-    def test_mismatched_app_and_executable_fail_even_with_valid_checksums(self) -> None:
+    def test_legacy_app_wrapper_fails_even_with_valid_checksums(self) -> None:
         self.bundle(
             "aspex-platform-2.1.1.zip",
             "platform",
-            extra={"apps/example.axf": executable(0x10001)},
+            extra={"apps/example.axapp": app_distribution(executable()).item.message},
         )
-        with self.assertRaisesRegex(ValueError, "differs from its independent AXF"):
+        with self.assertRaisesRegex(ValueError, "Legacy original-App/PPL"):
             assemble(self.incoming, self.output, self.release, self.root)
         self.assertFalse(self.output.exists())
 

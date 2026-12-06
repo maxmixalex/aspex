@@ -53,11 +53,14 @@ def verify_transformed_inventory(
                     "after_sha256": observed.sha256,
                 }
             )
-    verified = make_plan(after, plan.profile)
+    verified = make_plan(after, plan.profile, plan.mode)
     if (
         not verified.transformable
         or any(item.changed for item in verified.files)
-        or any(item.references or item.native_app_id is not None for item in verified.files)
+        or any(
+            item.references or (plan.mode == "uninstall" and item.native_app_id is not None)
+            for item in verified.files
+        )
     ):
         raise ValueError("A native dispatch dependency remains in the migrated inventory")
     return changed
@@ -83,6 +86,8 @@ def create_model_receipt(
     if stopped_nand.stat().st_size != NAND_BYTES:
         raise ValueError("A closed raw NAND with the exact supported model geometry is required")
     plan, _ = read_archive(archive)
+    if plan.mode != "uninstall":
+        raise ValueError("Legacy upgrade preparation cannot authorize stock firmware restoration")
     profile = load_profile()
     if (
         plan.profile.image_sha256 != profile["original_sb_sha256"]

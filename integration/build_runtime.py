@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 SOURCES = [
     "integration/module.c",
+    "integration/legacy.c",
     "integration/stock_value.c",
     "integration/io.c",
     "integration/stock_memory.c",
@@ -32,6 +33,8 @@ SOURCES = [
     "runtime/src/manager.c",
     "runtime/src/call.S",
     "runtime/src/shell.c",
+    "migration/src/environment.c",
+    "migration/src/native.c",
     "services/src/stock19148.c",
     "services/src/resources.c",
     "services/src/exchange.c",
@@ -101,6 +104,7 @@ def main() -> None:
         "bootstrap/include",
         "storage/include",
         "sdk/include",
+        "migration/include",
         "storage",
         "external/fatfs",
     ]

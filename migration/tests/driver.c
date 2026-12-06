@@ -21,7 +21,7 @@ static void release(void* context, void* data) {
 }
 
 int main(int argc, char** argv) {
-  if (argc != 3)
+  if (argc != 3 && argc != 4)
     return 90;
   unsigned kind = (unsigned)strtoul(argv[1], NULL, 10);
   fail_at = (unsigned)strtoul(argv[2], NULL, 10);
@@ -55,8 +55,9 @@ int main(int argc, char** argv) {
   struct ax_migration_memory memory = {NULL, allocate, release};
   struct ax_migration_result result;
   uint8_t template[400] = {0};
-  int status = ax_migration_file(&memory, (enum ax_migration_file_kind)kind, input, bytes, template,
-                                 &result);
+  uint32_t mask = argc == 4 ? (uint32_t)strtoul(argv[3], NULL, 10) : AX_MIGRATION_ALL_COMMANDS;
+  int status = ax_migration_file_select(&memory, (enum ax_migration_file_kind)kind, input, bytes,
+                                        template, &result, mask);
   int io_failed = 0;
   if (!status)
     io_failed = fwrite(result.data, 1, result.bytes, stdout) != result.bytes;

@@ -21,10 +21,14 @@ from typing import TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from hardware.reader.check_protocol import compile_command as reader_compile_command
+from migration.build_helper import compile_command as helper_compile_command
 from migration.check import compile_command as migration_compile_command
+from migration.check import environment_compile_command, native_compile_command
 from storage.check import compile_command as storage_compile_command
 from tests.test_catalog_control import compile_command
 from tests.test_platform import platform_compile_command
+from tests.test_shell import shell_compile_command
 from tools.json_data import list_value, load_object, object_value, str_value
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,12 +36,25 @@ COMPONENTS = (
     "apps",
     "bootstrap",
     "catalog",
+    "hardware",
     "integration",
     "migration",
     "runtime",
     "sdk",
     "services",
     "storage",
+)
+# Kept for historical format/recovery analysis; none belongs to the 3.0 product
+# link. They remain formatting targets. stock_catalog has a separate retained
+# legacy ARM regression, not a normal application distribution path.
+HISTORICAL_C_SOURCES = frozenset(
+    ROOT / relative
+    for relative in (
+        "apps/src/files.c",
+        "catalog/src/runtime_catalog.c",
+        "catalog/src/stock_catalog.c",
+        "catalog/src/shim_transfer.c",
+    )
 )
 RECEIPTS = (
     "bootstrap/build.json",
@@ -133,9 +150,20 @@ def recorded_commands(output: Path) -> list[list[str]]:
     )
     distribution[1:1] = ["-I", str(ROOT / "runtime/src")]
     result.append(distribution)
-    result.append(storage_compile_command(output / "analysis-exchange"))
+    for test in ("exchange", "capacity", "scope_storage"):
+        command = storage_compile_command(output / ("analysis-" + test), test)
+        if test == "scope_storage":
+            command[1:1] = ["services/src/resources.c", "services/src/exchange.c"]
+        result.append(command)
     result.append(migration_compile_command(output / "analysis-migration"))
+    result.append(environment_compile_command(output / "analysis-environment"))
+    result.append(native_compile_command(output / "analysis-native-migration"))
     result.append(platform_compile_command(output / "analysis-platform"))
+    result.append(shell_compile_command(output / "analysis-shell"))
+    result.append(reader_compile_command(output / "analysis-reader.so"))
+    compiler = next(command[0] for command in result if "-mcpu=arm926ej-s" in command)
+    for mode in ("legacy", "uninstall"):
+        result.append(helper_compile_command(output / ("analysis-helper-" + mode), mode, compiler))
     return result
 
 
@@ -173,7 +201,7 @@ def compile_entries(
         elif (
             argument in inputs
             or argument.endswith((".o", ".a"))
-            or argument in ("-c", "-no-pie", "-nostdlib")
+            or argument in ("-c", "-no-pie", "-nostdlib", "-shared")
             or argument.startswith(("-Wl,", "-l"))
         ):
             continue
@@ -209,7 +237,7 @@ def tidy(output: Path, env: dict[str, str]) -> None:
             if key not in seen:
                 entries.append(entry)
                 seen.add(key)
-    expected = set(sources((".c",)))
+    expected = set(sources((".c",))) - HISTORICAL_C_SOURCES
     covered = {Path(entry["file"]) for entry in entries}
     if expected != covered:
         missing = sorted(str(path.relative_to(ROOT)) for path in expected - covered)
@@ -244,6 +272,7 @@ def main() -> None:
     if args.task in ("cpp-tidy", "cpp-check"):
         tidy(output, env)
     if args.task in ("cpp-test", "cpp-check"):
+        run([sys.executable, "hardware/reader/check_protocol.py"], env)
         run([sys.executable, "storage/check.py", "--out", str(output / "storage-checks")], env)
         run(["make", "test-catalog", f"PYTHON={sys.executable}"], env)
         run(
@@ -260,11 +289,11 @@ def main() -> None:
         run(
             [
                 sys.executable,
-                "catalog/tests/check_transfer_hooks.py",
+                "catalog/tests/check_environment_hooks.py",
                 "--build-dir",
                 str(output / "bootstrap"),
                 "--out",
-                str(output / "bootstrap/transfer-hooks.json"),
+                str(output / "bootstrap/environment-hooks.json"),
             ],
             env,
         )

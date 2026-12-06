@@ -3,6 +3,7 @@
 #include "aspex_boot.h"
 #include "ax_platform.h"
 #include "ax_shell.h"
+#include "ax_native_migration.h"
 
 /* One AXRT allocation owns this complete synchronous environment session.
  * App allocations and services are children; no callback escapes to stock. */
@@ -10,6 +11,12 @@ struct environment {
   struct ax_service_scope* shell;
   uint32_t running;
 };
+static ax_status migrate(void* context) {
+  struct environment* environment = context;
+  if (!environment || !environment->shell || environment->running)
+    return AX_E_BUSY;
+  return ax_stock_environment_prepare(environment->shell);
+}
 
 static ax_status loader_status(int32_t status) {
   if (!status)
@@ -42,7 +49,8 @@ static ax_status launch(void* context, const char* path, ax_i32* app_result) {
   struct ax_result result = {AX_RESULT_U32, {.number = 0}};
   struct axl_trace trace = {0};
   const struct ax_call call = {0, 0, 0};
-  ax_status status = loader_status(ax_platform_load(environment->shell, path, &ax_services, &image));
+  ax_status status =
+      loader_status(ax_platform_load(environment->shell, path, &ax_services, &image));
   if (!status) {
     ax_services_begin(&child, image.h.app_id, &api);
     status = ax_services_share_volume(&child, environment->shell);
@@ -74,10 +82,11 @@ static ax_status launch(void* context, const char* path, ax_i32* app_result) {
 
 uintptr_t ax_runtime_dispatch(const struct ax_boot_api* boot,
                               const struct ax_boot_request* request) {
-  if (!boot || !request || boot->magic != AX_BOOT_MAGIC ||
-      (boot->abi_version >> 16) != 1 || boot->abi_version < 0x00010002u ||
-      boot->bytes < sizeof(*boot) || boot->firmware_revision != AX_REV19148 ||
-      !(boot->capabilities & AX_BOOT_CAP_RUNTIME_UPDATE) ||
+  if (!boot || !request || boot->magic != AX_BOOT_MAGIC || (boot->abi_version >> 16) != 1 ||
+      boot->abi_version < 0x00010003u || boot->bytes < sizeof(*boot) ||
+      boot->firmware_revision != AX_REV19148 ||
+      (boot->capabilities & (AX_BOOT_CAP_RUNTIME_UPDATE | AX_BOOT_CAP_ENVIRONMENT)) !=
+          (AX_BOOT_CAP_RUNTIME_UPDATE | AX_BOOT_CAP_ENVIRONMENT) ||
       ax_services.negotiate(AX_ABI_MAJOR, AX_ABI_MINOR, AX_REV19148, 0) != AX_OK)
     return (uintptr_t)AX_E_ABI;
   if (request->op != AX_BOOT_SHELL || request->argc || request->argv)
@@ -87,7 +96,8 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api* boot,
   ax_services_begin(&scope, AX_PLATFORM_APP_ID, &api);
   scope.runtime_seal = boot->runtime_seal;
   struct environment environment = {&scope, 0};
-  const struct ax_shell_ops operations = {sizeof(operations), &environment, launch};
+  const struct ax_shell_ops operations = {
+      .size = sizeof(operations), .context = &environment, .launch = launch, .migrate = migrate};
   ax_status status = ax_shell_run(&api, &operations);
   ax_status cleaned = ax_services_end(&scope);
   int32_t synced = ax_stock_storage_sync();

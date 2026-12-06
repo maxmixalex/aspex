@@ -40,10 +40,5 @@ __attribute__((noinline)) void* aspex_command(const struct ax_boot_descriptor* s
       return (void*)0x3E0134u;
     return ((void* (*)(uint32_t, uint32_t))0x1360BBu)(result, 0);
   }
-  const struct ax_boot_request request = {
-      AX_BOOT_COMMAND, gateway->kind, argc, 0, argv, 0, self, 0};
-  /* The versioned bridge returns either an object address or an integer status
-   * according to request.kind; this command path returns the stock object. */
-  // NOLINTNEXTLINE(performance-no-int-to-ptr)
-  return (void*)ax_boot_dispatch(&request);
+  return (void*)0x3E0134u;
 }

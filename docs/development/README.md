@@ -1,28 +1,30 @@
 # Developer documentation
 
-Start with the [Hello World tutorial](hello-world.md) to build an independent
-graphical C application. The [SDK reference](../../sdk/README.md) describes the
-public entry point and services; [building](../building.md) covers a clean
-checkout and the locked host/ARM toolchains.
+Start with [Hello World](hello-world.md), then the [C SDK](../../sdk/README.md).
+Aspex 3.0 builds independent ARM AXFs for a resident Shell on the original OS.
 
 | Topic | Guide |
-| --- | --- |
-| Platform components and ownership | [Architecture](../architecture.md) |
-| App-private and selected-workspace files | [Workspace storage and ABI 1.5](workspace-storage.md) |
-| Original App serialization, copying and USB transfer | [App workspace transfer](app-workspace-transfer.md) |
-| Complete independent App packages and receiver-owned updates | [Native App distribution](native-app-distribution.md) |
-| Random access, standard C files, exchange paths and installation | [File services and ABI 1.6](file-services.md) |
-| Real Linux USB Mass Storage testing through the model | [Linux USB host](linux-usb-host.md) |
-| Developer PNG icons and monochrome metadata | [Icon conversion](icons.md) |
-| Allocation failures without original-system unwinding | [Original memory adapter](original-memory-adapter.md) |
-| Native object archival and pure-stock restoration | [Bootstrap migration](bootstrap-migration.md) |
-| Runtime and application management through original Programs | [Management commands](management-commands.md) |
-| Lint, typing, C analysis and test tasks | [Code quality](code-quality.md) |
-| Final package creation and publication | [Releasing](releasing.md) |
-| Experimental multiple-name Program chains and their limit | [Program chains](program-chains.md) |
+|---|---|
+| Independent components and resource ownership | [Architecture](../architecture.md) |
+| Toolchains and reproducible products | [Building](../building.md) |
+| Model deployment and recovery boundary | [Deployment](../installation.md) |
+| Direct AXF distribution | [Application distribution](native-app-distribution.md) |
+| API 1.7, FAT paths and standard C | [File services](file-services.md) |
+| Stable-ID application data | [Private data](workspace-storage.md) |
+| PNG metadata icons | [Icon conversion](icons.md) |
+| Formatting, typing and C analysis | [Code quality](code-quality.md) |
+| Packaging and publication | [Releasing](releasing.md) |
+| Final integrated validation scope | [3.0 acceptance](../acceptance/3.0.0.md) |
 
-The [user guides](../user/README.md) cover ordinary use. Firmware research and
-physical-device limitations belong in [hardware readiness](../hardware/readiness.md)
-and the [firmware compatibility analysis](../compatibility.md). A host contract
-test, original-OS emulator run and physical-device observation are different
-forms of evidence; keep those boundaries explicit when changing an interface.
+The older [App transfer](app-workspace-transfer.md),
+[2.x distributions](native-app-distribution-2.x.md),
+[workspace serialization](workspace-storage-2.x.md),
+[Program commands](management-commands.md) and
+[Bootstrap migration](bootstrap-migration.md) are historical or migration
+references. They do not describe normal 3.0 application installation.
+[Original allocation boundaries](original-memory-adapter.md) and
+[Linux USB model testing](linux-usb-host.md) retain their narrower technical scope.
+
+Host contracts, ARM library fixtures, original-OS model runs and physical-device
+observations are separate evidence. See [compatibility](../user/compatibility.md)
+and [hardware readiness](../hardware/readiness.md) before making deployment claims.

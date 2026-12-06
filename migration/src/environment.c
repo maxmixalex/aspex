@@ -78,7 +78,7 @@ static ax_status ensure_directory(struct migration_work* work, const char* path)
 }
 static ax_status ensure_parents(struct migration_work* work, const char* path) {
   ax_u32 bytes = text_bytes(path);
-  if (!bytes || path[0] != '/' || path[bytes - 1] == '/')
+  if (!bytes || bytes >= AX_ENVIRONMENT_PATH_BYTES || path[0] != '/' || path[bytes - 1] == '/')
     return AX_E_ARGUMENT;
   char* copy = work->scope->backend->allocate(bytes + 1);
   if (!copy)
@@ -96,17 +96,17 @@ static ax_status ensure_parents(struct migration_work* work, const char* path) {
   return status;
 }
 static ax_status source_read(struct migration_work* work, const struct ax_environment_item* item,
-                               ax_u32 offset, ax_u32 bytes) {
+                             ax_u32 offset, ax_u32 bytes) {
   ax_u32 count = 0;
-  ax_status status = work->source->read(work->source->context, item->source_id, offset,
-                                        work->input, bytes, &count);
+  ax_status status = work->source->read(work->source->context, item->source_id, offset, work->input,
+                                        bytes, &count);
   return status ? status : count == bytes ? AX_OK : AX_E_IO;
 }
 static ax_status compare_source(struct migration_work* work, const struct ax_environment_item* item,
-                                 const char* path, ax_u32* crc) {
+                                const char* path, ax_u32* crc) {
   struct ax_exchange_file* file = 0;
-  ax_status status = path ? ax_exchange_file_open(work->volume, path, AX_EXCHANGE_OPEN_READ, &file)
-                         : AX_OK;
+  ax_status status =
+      path ? ax_exchange_file_open(work->volume, path, AX_EXCHANGE_OPEN_READ, &file) : AX_OK;
   if (status)
     return status;
   ax_u32 size = 0, digest = 0xffffffffu;
@@ -131,8 +131,8 @@ static ax_status compare_source(struct migration_work* work, const struct ax_env
   /* Check the claimed end, including a zero-byte source. */
   if (!status) {
     ax_u32 count = 0;
-    status = work->source->read(work->source->context, item->source_id, item->bytes,
-                                  work->input, 1, &count);
+    status = work->source->read(work->source->context, item->source_id, item->bytes, work->input, 1,
+                                &count);
     if (!status && count)
       status = AX_E_IO;
   }
@@ -158,7 +158,7 @@ static void internal_path(char* path, const char* prefix, ax_u32 id, const char*
   }
 }
 static ax_status ensure_claim(struct migration_work* work, const struct ax_environment_item* item,
-                               ax_u32 crc, const char* path) {
+                              ax_u32 crc, const char* path) {
   ax_u32 bytes = text_bytes(item->path);
   ax_u8 header[24] = {0};
   put32(header, CLAIM_MAGIC);
@@ -170,7 +170,8 @@ static ax_status ensure_claim(struct migration_work* work, const struct ax_envir
   struct ax_exchange_file* file;
   ax_status status = ax_exchange_file_open(work->volume, path, AX_EXCHANGE_OPEN_READ, &file);
   if (status == AX_E_NOT_FOUND) {
-    status = ax_exchange_file_open(work->volume, path,
+    status = ax_exchange_file_open(
+        work->volume, path,
         AX_EXCHANGE_OPEN_WRITE | AX_EXCHANGE_OPEN_CREATE | AX_EXCHANGE_OPEN_EXCLUSIVE, &file);
     if (status)
       return status;
@@ -201,8 +202,9 @@ static ax_status ensure_claim(struct migration_work* work, const struct ax_envir
   return close_result(file, status);
 }
 static ax_status copy_item(struct migration_work* work, const struct ax_environment_item* item,
-                            struct ax_environment_report* report) {
-  if (!item->path || item->path[0] != '/' || !item->path[1])
+                           struct ax_environment_report* report) {
+  if (!item->path || item->path[0] != '/' || !item->path[1] ||
+      text_bytes(item->path) >= AX_ENVIRONMENT_PATH_BYTES)
     return AX_E_ARGUMENT;
   ax_u32 crc;
   ax_status status = compare_source(work, item, item->path, &crc);
@@ -226,7 +228,8 @@ static ax_status copy_item(struct migration_work* work, const struct ax_environm
   /* A verified claim binds this internal stage to exact source bytes/path.
    * Restart may replace a partial stage; existing published targets never are. */
   struct ax_exchange_file* file;
-  status = ax_exchange_file_open(work->volume, stage,
+  status = ax_exchange_file_open(
+      work->volume, stage,
       AX_EXCHANGE_OPEN_WRITE | AX_EXCHANGE_OPEN_CREATE | AX_EXCHANGE_OPEN_TRUNCATE, &file);
   if (status)
     return status;
@@ -256,7 +259,7 @@ static ax_status copy_item(struct migration_work* work, const struct ax_environm
   return status;
 }
 static ax_status manifest_bytes(struct ax_exchange_file* file, struct migration_work* work,
-                                 const void* bytes, ax_u32 count, int writing) {
+                                const void* bytes, ax_u32 count, int writing) {
   if (writing)
     return write_all(file, bytes, count);
   const ax_u8* expected = bytes;
@@ -273,10 +276,11 @@ static ax_status manifest_bytes(struct ax_exchange_file* file, struct migration_
   return AX_OK;
 }
 static ax_status manifest(struct migration_work* work, const char* path, int writing,
-                            struct ax_environment_report* report) {
+                          struct ax_environment_report* report) {
   struct ax_exchange_file* file;
-  ax_u32 flags = writing ? AX_EXCHANGE_OPEN_WRITE | AX_EXCHANGE_OPEN_CREATE |
-                              AX_EXCHANGE_OPEN_TRUNCATE : AX_EXCHANGE_OPEN_READ;
+  ax_u32 flags = writing
+                     ? AX_EXCHANGE_OPEN_WRITE | AX_EXCHANGE_OPEN_CREATE | AX_EXCHANGE_OPEN_TRUNCATE
+                     : AX_EXCHANGE_OPEN_READ;
   ax_status status = ax_exchange_file_open(work->volume, path, flags, &file);
   if (status)
     return status;
@@ -294,7 +298,7 @@ static ax_status manifest(struct migration_work* work, const char* path, int wri
     }
     report->failed_index = index;
     ax_u32 crc, length = text_bytes(item.path);
-    if (!length || item.bytes > 0xffffffffu - total)
+    if (!length || length >= AX_ENVIRONMENT_PATH_BYTES || item.bytes > 0xffffffffu - total)
       status = AX_E_RANGE;
     if (!status)
       status = compare_source(work, &item, item.path, &crc);
@@ -343,9 +347,9 @@ static ax_status manifest(struct migration_work* work, const char* path, int wri
   return status;
 }
 static struct migration_work* begin(struct ax_service_scope* scope,
-                                     const struct ax_environment_source* source,
-                                     struct ax_environment_report* report, ax_status* status) {
-  if (!ax_resource_scope(scope) || !source || !source->next || !source->read || !report) {
+                                    const struct ax_environment_source* source,
+                                    struct ax_environment_report* report, ax_status* status) {
+  if (!ax_resource_scope(scope) || (source && (!source->next || !source->read)) || !report) {
     *status = AX_E_ARGUMENT;
     return 0;
   }
@@ -357,7 +361,7 @@ static struct migration_work* begin(struct ax_service_scope* scope,
   struct ax_exchange_status state;
   *status = ax_exchange_get_status(volume, &state);
   if (!*status && (state.open_files || state.open_directories ||
-                  state.owner != AX_EXCHANGE_OWNER_DEVICE || state.dirty))
+                   state.owner != AX_EXCHANGE_OWNER_DEVICE || state.dirty))
     *status = state.dirty ? AX_E_DIRTY : AX_E_BUSY;
   if (*status)
     return 0;
@@ -372,8 +376,10 @@ static struct migration_work* begin(struct ax_service_scope* scope,
   return work;
 }
 ax_status ax_environment_verify(struct ax_service_scope* scope,
-                                 const struct ax_environment_source* source,
-                                 struct ax_environment_report* report) {
+                                const struct ax_environment_source* source,
+                                struct ax_environment_report* report) {
+  if (!source)
+    return AX_E_ARGUMENT;
   ax_status status;
   struct migration_work* work = begin(scope, source, report, &status);
   if (!work)
@@ -383,8 +389,10 @@ ax_status ax_environment_verify(struct ax_service_scope* scope,
   return status;
 }
 ax_status ax_environment_migrate(struct ax_service_scope* scope,
-                                  const struct ax_environment_source* source,
-                                  struct ax_environment_report* report) {
+                                 const struct ax_environment_source* source,
+                                 struct ax_environment_report* report) {
+  if (!source)
+    return AX_E_ARGUMENT;
   ax_status status;
   struct migration_work* work = begin(scope, source, report, &status);
   if (!work)
@@ -425,6 +433,105 @@ ax_status ax_environment_migrate(struct ax_service_scope* scope,
   }
   if (!status)
     status = manifest(work, AX_ENVIRONMENT_RECEIPT, 0, report);
+  scope->backend->release(work);
+  return status;
+}
+
+static ax_u32 get32(const ax_u8* bytes) {
+  return (ax_u32)bytes[0] | ((ax_u32)bytes[1] << 8) | ((ax_u32)bytes[2] << 16) |
+         ((ax_u32)bytes[3] << 24);
+}
+ax_status ax_environment_verify_receipt(struct ax_service_scope* scope,
+                                        struct ax_environment_report* report) {
+  ax_status status;
+  struct migration_work* work = begin(scope, 0, report, &status);
+  if (!work)
+    return status;
+  struct ax_exchange_file* file = 0;
+  status =
+      ax_exchange_file_open(work->volume, AX_ENVIRONMENT_RECEIPT, AX_EXCHANGE_OPEN_READ, &file);
+  ax_u32 remaining = 0, index = 0, total = 0, digest = 0xffffffffu;
+  ax_u8 record[20];
+  if (!status)
+    status = ax_exchange_file_size(file, &remaining);
+  if (!status && remaining < 32)
+    status = AX_E_IO;
+  if (!status)
+    status = read_exact(file, record, 16);
+  if (!status && (get32(record) != MANIFEST_MAGIC || get32(record + 4) != 1 || get32(record + 8) ||
+                  get32(record + 12)))
+    status = AX_E_IO;
+  if (!status)
+    remaining -= 16;
+  while (!status && remaining > 16) {
+    report->failed_index = index;
+    if (remaining < sizeof record + 17u) {
+      status = AX_E_IO;
+      break;
+    }
+    status = read_exact(file, record, sizeof record);
+    if (status)
+      break;
+    remaining -= sizeof record;
+    ax_u32 bytes = get32(record + 4), path_bytes = get32(record + 8);
+    if (!path_bytes || path_bytes >= AX_ENVIRONMENT_PATH_BYTES || path_bytes > remaining - 16u ||
+        bytes > 0xffffffffu - total) {
+      status = AX_E_IO;
+      break;
+    }
+    char* path = scope->backend->allocate(path_bytes + 1);
+    if (!path) {
+      status = AX_E_RESOURCE;
+      break;
+    }
+    status = read_exact(file, path, path_bytes);
+    path[path_bytes] = 0;
+    if (!status && (path[0] != '/' || text_bytes(path) != path_bytes ||
+                    ~crc_update(0xffffffffu, path, path_bytes) != get32(record + 16)))
+      status = AX_E_IO;
+    struct ax_exchange_file* target = 0;
+    if (!status)
+      status = ax_exchange_file_open(work->volume, path, AX_EXCHANGE_OPEN_READ, &target);
+    ax_u32 size = 0, content = 0xffffffffu;
+    if (!status)
+      status = ax_exchange_file_size(target, &size);
+    if (!status && size != bytes)
+      status = AX_E_IO;
+    for (ax_u32 offset = 0; !status && offset < bytes;) {
+      ax_u32 chunk = bytes - offset;
+      if (chunk > sizeof work->input)
+        chunk = sizeof work->input;
+      status = read_exact(target, work->input, chunk);
+      if (!status)
+        content = crc_update(content, work->input, chunk);
+      offset += chunk;
+    }
+    if (!status && ~content != get32(record + 12))
+      status = AX_E_IO;
+    if (target)
+      status = close_result(target, status);
+    if (!status) {
+      digest = crc_update(digest, record, sizeof record);
+      digest = crc_update(digest, path, path_bytes);
+      total += bytes;
+      index++;
+      remaining -= path_bytes;
+    }
+    scope->backend->release(path);
+  }
+  if (!status)
+    status = read_exact(file, record, 16);
+  if (!status && (remaining != 16 || get32(record) != FOOTER_MAGIC || get32(record + 4) != index ||
+                  get32(record + 8) != total || get32(record + 12) != ~digest))
+    status = AX_E_IO;
+  if (file)
+    status = close_result(file, status);
+  if (!status) {
+    report->matched = index;
+    report->bytes = total;
+    report->receipt_crc = ~digest;
+    report->failed_index = 0xffffffffu;
+  }
   scope->backend->release(work);
   return status;
 }

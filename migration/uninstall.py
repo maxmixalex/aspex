@@ -1,0 +1,183 @@
+"""Reviewable complete-removal plan and evidence-bound original-image restore CLI.
+
+This module never writes a calculator, deletes a user file, or supplies firmware.
+The original updater remains the only system-image writer in the existing model
+workflow. Physical-device removal still requires its own acceptance evidence.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import tempfile
+from pathlib import Path
+
+from firmware.compatibility import load_profile
+from migration.archive import read_archive
+from migration.receipt import TEMPLATE_SHA256, create_model_receipt, digest, validate_model_receipt
+from tools.json_data import bool_value, int_value, load_object
+
+
+def removal_plan(archive: Path) -> dict[str, object]:
+    plan, capture = read_archive(archive)
+    blockers = list(plan.blockers)
+    if plan.mode != "uninstall":
+        blockers.append("A legacy upgrade archive cannot authorize full uninstallation")
+    original = load_profile()["original_sb_sha256"]
+    if (
+        plan.profile.image_sha256 != original
+        or hashlib.sha256(plan.profile.function_template).hexdigest() != TEMPLATE_SHA256
+        or plan.profile.configuration_tag != b"\x3c\0\0\0"
+    ):
+        blockers.append("The archive does not contain the pinned original Rev19148 profile")
+    changes = []
+    retained = []
+    for item in plan.files:
+        row = {
+            "name": item.original.name,
+            "name_utf16_hex": item.original.name_utf16.hex(),
+            "attributes": item.original.attributes,
+            "bytes": len(item.original.data),
+            "before_sha256": item.original.sha256,
+        }
+        if item.changed:
+            changes.append(
+                {
+                    **row,
+                    "classification": item.classification,
+                    "after_bytes": len(item.replacement),
+                    "after_sha256": hashlib.sha256(item.replacement).hexdigest(),
+                    "native_app_id": item.native_app_id,
+                    "command_bindings": list(item.references),
+                }
+            )
+        else:
+            retained.append(row)
+    return {
+        "schema": "aspex.complete-uninstall-plan.v1",
+        "archive_sha256": digest(archive),
+        "original_target_sha256": original,
+        "files": len(plan.files),
+        "typed_transformations": changes,
+        "retained_files": retained,
+        "blockers": blockers,
+        "file_transformations_available": not blockers,
+        "device_writes_performed": False,
+        "physical_device_acceptance": False,
+        "capture_receipt": capture,
+        "policy": {
+            "preserve_all_original_bytes_in_archive": True,
+            "preserve_fat_containers_and_private_data": True,
+            "delete_by_filename_prefix": False,
+            "replace_native_apps_with_original_function_placeholders": True,
+            "unbind_native_calls_in_programs_history_and_ans": True,
+            "preserve_program_source_and_symbols": True,
+            "normal_save_after_transformation": False,
+        },
+        "steps": [
+            {
+                "id": "archive",
+                "require": "Reopen and verify this exact recovery archive before mutation",
+            },
+            {
+                "id": "inventory",
+                "require": "Current complete original inventory must equal archived originals",
+            },
+            {
+                "id": "transform",
+                "require": "Apply only the listed typed replacements through original file APIs",
+            },
+            {
+                "id": "verify",
+                "require": "Recapture all files; require exact planned bytes/attributes and zero native dependencies",
+            },
+            {"id": "flush", "require": "Observe zero original cache and NAND-media flush statuses"},
+            {
+                "id": "stop",
+                "require": "Close the model without any intervening ordinary SAVE of old live state",
+            },
+            {
+                "id": "receipt",
+                "require": "Bind archive, before/after captures, closed NAND, base and pinned original target hashes",
+            },
+            {
+                "id": "restore",
+                "require": "Run the original system-only updater with the verified removal receipt",
+            },
+            {
+                "id": "cold_boot",
+                "require": "Boot pristine stock, validate ordinary user content, save, and cold boot again",
+            },
+        ],
+    }
+
+
+def write_json_new(path: Path, value: dict[str, object]) -> None:
+    """Publish durable JSON without replacing an earlier recovery/evidence file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        raise FileExistsError("Choose a new output filename; existing evidence is never replaced")
+    descriptor, temporary = tempfile.mkstemp(prefix=".aspex-uninstall-", dir=path.parent)
+    staging = Path(temporary)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump(value, stream, ensure_ascii=True, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(staging, path)
+    finally:
+        staging.unlink(missing_ok=True)
+
+
+def removal_receipt(
+    *,
+    archive: Path,
+    before: Path,
+    after: Path,
+    nand: Path,
+    base_image: Path,
+    stock_image: Path,
+    observations: Path,
+) -> dict[str, object]:
+    observed = load_object(observations)
+    if observed.get("schema") != "aspex.uninstall-observations.v1":
+        raise ValueError("Expected an explicit uninstall observations record")
+    # These are observed original-model lifecycle facts, not defaults inferred
+    # from the existence of an output file or a matching image checksum.
+    return create_model_receipt(
+        archive=archive,
+        before_capture=before,
+        after_capture=after,
+        stopped_nand=nand,
+        base_image=base_image,
+        target_image=stock_image,
+        cache_flush_status=int_value(observed["cache_flush_status"], "cache flush status"),
+        media_flush_status=int_value(observed["media_flush_status"], "media flush status"),
+        model_stopped=bool_value(observed["model_stopped"], "model stopped"),
+        normal_save_after_migration=bool_value(
+            observed["normal_save_after_migration"], "normal save after migration"
+        ),
+    )
+
+
+def check_removal_receipt(
+    receipt: Path,
+    *,
+    archive: Path,
+    before: Path,
+    after: Path,
+    nand: Path,
+    base_image: Path,
+    stock_image: Path,
+) -> dict[str, object]:
+    return validate_model_receipt(
+        receipt,
+        archive=archive,
+        before_capture=before,
+        after_capture=after,
+        stopped_nand=nand,
+        base_image=base_image,
+        target_image=stock_image,
+    )

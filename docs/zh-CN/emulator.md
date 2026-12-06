@@ -1,3 +1,5 @@
+> 本页保留 2.x 历史工具流程，其中完整 App 封装与 Program 安装步骤不适用于 3.0。当前使用请参阅[快速入门](quickstart.md)和[3.0 部署](deployment.md)；旧 USB/对象备份结果不代表实体机原生支持。
+
 # 在模拟器中体验 Aspex
 
 维护后的 EmuGII 运行原厂 Rev 19148 ARM 操作系统。本指南中的 Apps Catalog 与

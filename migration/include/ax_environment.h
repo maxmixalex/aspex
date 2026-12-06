@@ -2,6 +2,7 @@
 #define ASPEX_ENVIRONMENT_MIGRATION_H
 #include "aspex.h"
 struct ax_service_scope;
+#define AX_ENVIRONMENT_PATH_BYTES 4096u
 /* next is repeatable from index zero and must keep the inventory stable until
  * migration/verification returns. The borrowed UTF-8 target path remains valid
  * until the next next call. The adapter assigns unique stable source IDs and
@@ -32,4 +33,9 @@ ax_status ax_environment_migrate(struct ax_service_scope*, const struct ax_envir
  * checks; source/target identity is established by exact byte comparison. */
 ax_status ax_environment_verify(struct ax_service_scope*, const struct ax_environment_source*,
                                 struct ax_environment_report*);
+/* Read-only validation after some originals have already been retired.
+ * Validates the entire receipt and every current FAT target's length/CRC.
+ * Caller must compare report.receipt_crc with its durably recorded READY
+ * receipt identity; this is not a replacement for first-time exact verification. */
+ax_status ax_environment_verify_receipt(struct ax_service_scope*, struct ax_environment_report*);
 #endif

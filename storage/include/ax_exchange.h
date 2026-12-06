@@ -98,7 +98,6 @@ ax_status ax_exchange_resize_abort(struct ax_exchange*);
  * bounded working memory. The source remains mounted and unchanged. */
 ax_status ax_exchange_copy(struct ax_exchange*, const struct ax_exchange_backend*, ax_u32);
 
-
 /* Host entry fails while any device-side file or directory is open. It
  * unmounts FatFs, commits the dirty marker and backing file, then grants USB
  * access. Only a successful eject publishes a clean header. Interrupted

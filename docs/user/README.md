@@ -1,24 +1,23 @@
-# Aspex user guides
+# Aspex 3.0 user guides
 
-Aspex adds independently installable ARM applications to the HP 39gII's original
-operating system. Applications appear in the original **Apps Catalog**, alongside
-Function, Geometry and the other HP applications.
+Aspex adds a resident ARM environment to the HP 39gII original OS. Open the
+single **Aspex** entry or use **ALPHA + APPS** to reach its built-in Shell.
+Applications are ordinary `.axf` files in the FAT volume. They return to Shell
+when they finish; ON exits Shell back to the original OS.
 
-The working native platform currently targets **Rev 19148 in the maintained
-EmuGII emulator**. Physical calculators are still undergoing compatibility and
-recovery work. The Windows PC tool can inspect packages and work with the original
-USB object protocol; this does not make an unmodified calculator ready to run
-native applications.
+| Guide | Contents |
+|---|---|
+| [Quick start](quickstart.md) | Enter Shell and run the four examples |
+| [Manual](manual.md) | Keys, menus, application lifecycle and recovery |
+| [Files](files.md) | Navigation, file tools, USB and Runtime updates |
+| [Compatibility](compatibility.md) | Development target and separate acceptance boundaries |
+| [FAQ](faq.md) | Files, private data, capacity and migration |
+| [Model deployment](../installation.md) | Reproducible build and original-updater model workflow |
 
-| Start here | What it covers |
-| --- | --- |
-| [Quick start](quickstart.md) | Choose the right path and try GraphPad |
-| [User manual](manual.md) | Applications, updates, workspaces, data and recovery |
-| [Aspex Files](files.md) | USB exchange, Inbox, complete App packages and Runtime updates |
-| [Windows guide](windows.md) | PC Manager, downloads, USB detection and backups |
-| [Emulator guide](emulator.md) | Open the original OS, use applications and retain changes |
-| [Compatibility](compatibility.md) | Supported models and firmware identities |
-| [FAQ](faq.md) | Common setup, installation and application problems |
+The current native target is the maintained Rev 19148 ARM model. Final 3.0
+acceptance is tracked separately; physical native deployment is not accepted.
+The older [Windows Manager](windows.md) and [emulator bundle](emulator.md) guides
+retain historical tooling details and do not define the 3.0 installation route.
 
-[简体中文](../zh-CN/README.md) · [Developer documentation](../development/README.md) ·
-[C SDK](../../sdk/README.md) · [Hardware research](../hardware/readiness.md)
+[简体中文](../zh-CN/README.md) · [Developers](../development/README.md) ·
+[C SDK](../../sdk/README.md)

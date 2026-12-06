@@ -1,0 +1,115 @@
+"""Build a standalone AXF for verified legacy upgrade or full removal."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+from elftools.elf.elffile import ELFFile
+from elftools.elf.sections import SymbolTableSection
+
+from runtime.tools.axf import pack_elf
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCES = [ROOT / "migration/src/stock19148.c", ROOT / "migration/src/values.c"]
+
+
+def compile_command(output: Path, mode: str, compiler: str) -> list[str]:
+    """Return the exact standalone helper command, also used by static checks."""
+    if mode not in ("legacy", "uninstall"):
+        raise ValueError("Unknown migration mode")
+    return [
+        compiler,
+        "-mcpu=arm926ej-s",
+        "-marm",
+        "-mfloat-abi=soft",
+        "-Os",
+        "-g0",
+        "-std=c11",
+        "-ffreestanding",
+        "-fno-builtin",
+        "-fno-common",
+        "-fno-unwind-tables",
+        "-fno-asynchronous-unwind-tables",
+        "-fno-stack-protector",
+        "-ffunction-sections",
+        "-fdata-sections",
+        "-fno-pic",
+        "-fno-pie",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-Imigration/include",
+        "-Iservices/include",
+        "-Isdk/include",
+        "-DAX_UNINSTALL_LEGACY_ONLY=" + str(int(mode == "legacy")),
+        *map(str, SOURCES),
+        "-nostdlib",
+        "-Wl,--emit-relocs,--build-id=none,--no-undefined,--fatal-warnings,-z,max-page-size=4",
+        "-Wl,-T," + str(ROOT / "apps/app.ld"),
+        "-o",
+        str(output),
+    ]
+
+
+def build_helper(output: Path, mode: str, compiler: str | None = None) -> dict[str, object]:
+    if mode not in ("legacy", "uninstall"):
+        raise ValueError("Unknown migration mode")
+    cc = compiler or shutil.which("arm-none-eabi-gcc")
+    if not cc:
+        raise FileNotFoundError("Install or explicitly select the ARM GCC toolchain")
+    output.mkdir(parents=True, exist_ok=False)
+    name = "aspex-upgrade-preparation" if mode == "legacy" else "aspex-uninstall"
+    elf, axf = output / (name + ".elf"), output / (name + ".axf")
+    command = compile_command(elf, mode, cc)
+    result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True, check=False)
+    (output / "compile.log").write_text(result.stdout + result.stderr)
+    if result.returncode:
+        raise RuntimeError(result.stderr)
+    package = pack_elf(
+        elf,
+        axf,
+        {
+            "abi": 0x10004,
+            "min_core": 0x10004,
+            "app_id": 0x4158554E,
+            "app_version": 0x30000,
+            "name": "AXPREP" if mode == "legacy" else "AXREMOVE",
+            "display_name": "Prepare Aspex 3 upgrade"
+            if mode == "legacy"
+            else "Aspex removal preparation",
+            "description": "Verified external backup required; stop without SAVE after migration.",
+            "capabilities": 1058,
+            "stack_bytes": 16384,
+            "heap_bytes": 0,
+            "entry_kind": "gui",
+        },
+        base_dir=ROOT,
+    )
+    with elf.open("rb") as stream:
+        table = ELFFile(stream).get_section_by_name(".symtab")
+        if not isinstance(table, SymbolTableSection):
+            raise TypeError("No helper symbol table")
+        symbols = {symbol.name: int(symbol["st_value"]) for symbol in table.iter_symbols()}
+    offsets = {
+        name: symbols[name] for name in ("ax_uninstall_chunk", "ax_uninstall_directory_return")
+    }
+    report = {
+        "schema": "aspex.native-migration-helper.v1",
+        "mode": mode,
+        "physical_device_acceptance": False,
+        "original_os_execution_in_this_build": False,
+        "artifact": axf.name,
+        "artifact_sha256": hashlib.sha256(axf.read_bytes()).hexdigest(),
+        "elf_sha256": hashlib.sha256(elf.read_bytes()).hexdigest(),
+        "offsets": offsets,
+        "source_sha256": {
+            str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in SOURCES
+        },
+        "package": package,
+    }
+    (output / "build.json").write_text(json.dumps(report, indent=2) + "\n")
+    return report

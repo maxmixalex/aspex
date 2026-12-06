@@ -35,10 +35,16 @@ static ax_status write_at(void* context, ax_u32 offset, const void* bytes, ax_u3
   memcpy(data + offset, bytes, length);
   return AX_OK;
 }
-static ax_status sync_at(void* context) { (void)context; return AX_OK; }
-static ax_u32 size_at(void* context) { (void)context; return size; }
-static const struct ax_exchange_backend disk = {
-    0, read_at, write_at, sync_at, size_at, allocate, release};
+static ax_status sync_at(void* context) {
+  (void)context;
+  return AX_OK;
+}
+static ax_u32 size_at(void* context) {
+  (void)context;
+  return size;
+}
+static const struct ax_exchange_backend disk = {0,       read_at,  write_at, sync_at,
+                                                size_at, allocate, release};
 ax_status ax_exchange_stock_open(ax_u32 sectors, struct ax_exchange** volume) {
   assert(!sectors);
   mounts++;
@@ -80,8 +86,10 @@ int main(void) {
   assert(current > 0 && ax_app_file_write(&child, current, "slot", 4) == 4);
   assert(ax_app_file_close(&child, current) == AX_OK);
   struct ax_path_info info;
-  assert(ax_path_services.stat(&parent, "/Data/0000002A/私有.bin", &info) == AX_OK && info.bytes == 10);
-  assert(ax_path_services.stat(&parent, "/Data/0000002A/slot-00000100.dat", &info) == AX_OK && info.bytes == 4);
+  assert(ax_path_services.stat(&parent, "/Data/0000002A/私有.bin", &info) == AX_OK &&
+         info.bytes == 10);
+  assert(ax_path_services.stat(&parent, "/Data/0000002A/slot-00000100.dat", &info) == AX_OK &&
+         info.bytes == 4);
   assert(ax_app_file_open_named(&parent, "私有.bin", AX_FILE_READ) == AX_E_NOT_FOUND);
   assert(ax_app_file_open_named(&child, "../escape", AX_FILE_WRITE) == AX_E_ARGUMENT);
   assert(ax_services_end(&child) == AX_OK);

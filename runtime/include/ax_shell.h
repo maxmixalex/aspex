@@ -11,6 +11,9 @@ struct ax_shell_ops {
   ax_u32 size;
   void* context;
   ax_status (*launch)(void*, const char* absolute_path, ax_i32* app_result);
+  /* Optional idempotent preparation/migration. Failure keeps file/disk tools
+   * available, but blocks AXF execution until a successful retry. */
+  ax_status (*migrate)(void*);
 };
 
 ax_status ax_shell_run(const struct ax_api*, const struct ax_shell_ops*);

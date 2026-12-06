@@ -36,10 +36,16 @@ static ax_status write_at(void* context, ax_u32 offset, const void* bytes, ax_u3
   memcpy(data + offset, bytes, length);
   return AX_OK;
 }
-static ax_status sync_at(void* context) { (void)context; return AX_OK; }
-static ax_u32 size_at(void* context) { (void)context; return size; }
-static const struct ax_exchange_backend disk = {
-    0, read_at, write_at, sync_at, size_at, allocate, release};
+static ax_status sync_at(void* context) {
+  (void)context;
+  return AX_OK;
+}
+static ax_u32 size_at(void* context) {
+  (void)context;
+  return size;
+}
+static const struct ax_exchange_backend disk = {0,       read_at,  write_at, sync_at,
+                                                size_at, allocate, release};
 ax_status ax_exchange_stock_open(ax_u32 sectors, struct ax_exchange** volume) {
   assert(!sectors);
   mounts++;
@@ -65,8 +71,8 @@ static ax_i32 next_item(void* context, ax_u32 index, struct ax_environment_item*
   *item = items[index];
   return 1;
 }
-static ax_status source_read(void* context, ax_u32 id, ax_u32 offset, void* output,
-                              ax_u32 bytes, ax_u32* count) {
+static ax_status source_read(void* context, ax_u32 id, ax_u32 offset, void* output, ax_u32 bytes,
+                             ax_u32* count) {
   (void)context;
   assert(id >= 100 && id < 103);
   ax_u32 length = items[id - 100].bytes;
@@ -94,12 +100,13 @@ int main(void) {
   struct ax_exchange* volume;
   assert(ax_exchange_scope_volume(&scope, &volume) == AX_OK);
   struct ax_exchange_file* filler;
-  assert(ax_exchange_file_open(volume, "/filler.bin", AX_EXCHANGE_OPEN_CREATE |
-                              AX_EXCHANGE_OPEN_WRITE, &filler) == AX_OK);
+  assert(ax_exchange_file_open(volume, "/filler.bin",
+                               AX_EXCHANGE_OPEN_CREATE | AX_EXCHANGE_OPEN_WRITE, &filler) == AX_OK);
   ax_u8 block[4096] = {0};
   for (unsigned i = 0; i < 512; ++i) {
     ax_u32 count;
-    assert(ax_exchange_file_write(filler, block, sizeof block, &count) == AX_OK && count == sizeof block);
+    assert(ax_exchange_file_write(filler, block, sizeof block, &count) == AX_OK &&
+           count == sizeof block);
   }
   assert(ax_exchange_file_close(filler) == AX_OK);
   const struct ax_environment_source source = {0, next_item, source_read, finish_item};
@@ -115,8 +122,12 @@ int main(void) {
   assert(report.failed_index == 0xffffffffu);
   ax_u32 receipt = report.receipt_crc;
   assert(ax_environment_verify(&scope, &source, &report) == AX_OK && report.receipt_crc == receipt);
-  assert(ax_environment_migrate(&scope, &source, &report) == AX_OK && report.matched == 3 && !report.copied);
+  assert(ax_environment_migrate(&scope, &source, &report) == AX_OK && report.matched == 3 &&
+         !report.copied);
+  assert(ax_environment_verify_receipt(&scope, &report) == AX_OK && report.receipt_crc == receipt &&
+         report.matched == 3);
   changed_source = 1;
+  assert(ax_environment_verify_receipt(&scope, &report) == AX_OK);
   assert(ax_environment_verify(&scope, &source, &report) == AX_E_EXISTS);
   changed_source = 0;
   assert(ax_environment_verify(&scope, &source, &report) == AX_OK);
@@ -126,10 +137,12 @@ int main(void) {
   assert(ax_exchange_file_write(changed, "X", 1, &count) == AX_OK && count == 1);
   assert(ax_exchange_file_close(changed) == AX_OK);
   assert(ax_environment_migrate(&scope, &source, &report) == AX_E_EXISTS);
+  assert(ax_environment_verify_receipt(&scope, &report) == AX_E_IO);
   assert(ax_exchange_stat(volume, items[2].path, &info) == AX_OK && info.size == items[2].bytes);
   assert(ax_services_end(&scope) == AX_OK && !live);
   free(data);
-  puts("environment migration: bounded streaming, full-volume pause/retry, empty and UTF-8 files, "
-       "idempotence, source+target revalidation, durable manifest and conflict preservation passed");
+  puts(
+      "environment migration: bounded streaming, full-volume pause/retry, empty and UTF-8 files, "
+      "idempotence, source+target revalidation, durable manifest and conflict preservation passed");
   return 0;
 }

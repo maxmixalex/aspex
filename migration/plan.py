@@ -12,6 +12,7 @@ from firmware.compatibility import load_profile
 from firmware.sb_gate import GateReport, inspect
 from migration.snapshot import FileRecord, validate_inventory
 from migration.typed import Transformation, migrate_file
+from migration.values import EXTENDED_COMMANDS
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,7 @@ class MigrationPlan:
     profile: StockProfile
     files: tuple[PlannedFile, ...]
     blockers: tuple[str, ...]
+    mode: str = "uninstall"
 
     @property
     def transformable(self) -> bool:
@@ -88,7 +90,12 @@ class MigrationPlan:
         }
 
 
-def make_plan(files: tuple[FileRecord, ...], profile: StockProfile) -> MigrationPlan:
+def make_plan(
+    files: tuple[FileRecord, ...], profile: StockProfile, mode: str = "uninstall"
+) -> MigrationPlan:
+    if mode not in ("uninstall", "legacy"):
+        raise ValueError("Unknown migration mode")
+    commands = EXTENDED_COMMANDS if mode == "uninstall" else EXTENDED_COMMANDS - {"ASPEXRT"}
     validate_inventory(files)
     planned: list[PlannedFile] = []
     blockers: list[str] = []
@@ -105,7 +112,12 @@ def make_plan(files: tuple[FileRecord, ...], profile: StockProfile) -> Migration
         failure: str | None = None
         try:
             result = migrate_file(
-                item.name, item.data, profile.function_template, profile.configuration_tag
+                item.name,
+                item.data,
+                profile.function_template,
+                profile.configuration_tag,
+                commands,
+                preserve_native=mode == "legacy",
             )
         except (ValueError, ProtocolError, IndexError, struct.error) as error:
             failure = str(error)
@@ -138,4 +150,4 @@ def make_plan(files: tuple[FileRecord, ...], profile: StockProfile) -> Migration
         for name in catalog_names:
             if original_name_key(name) not in app_files:
                 blockers.append(f"Catalog App {name!r} has no matching archived .hpapp file")
-    return MigrationPlan(profile, tuple(planned), tuple(blockers))
+    return MigrationPlan(profile, tuple(planned), tuple(blockers), mode)

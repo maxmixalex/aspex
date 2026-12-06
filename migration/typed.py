@@ -12,7 +12,7 @@ import struct
 from dataclasses import dataclass
 
 from aspex_manager.app_transfer import NativeWorkspace
-from migration.values import CommandReference, unbind_native_calls
+from migration.values import EXTENDED_COMMANDS, CommandReference, unbind_native_calls
 
 APP_HEADER = struct.Struct("<6I")
 SETTINGS_BYTES = 0x470
@@ -88,12 +88,17 @@ def utf16(data: bytes, *, empty: bool = False) -> str:
     return text
 
 
-def _unbind_record(records: list[bytes], index: int, references: list[BoundReference]) -> None:
-    records[index], found = unbind_native_calls(records[index])
+def _unbind_record(
+    records: list[bytes],
+    index: int,
+    references: list[BoundReference],
+    commands: frozenset[str] = EXTENDED_COMMANDS,
+) -> None:
+    records[index], found = unbind_native_calls(records[index], commands)
     references.extend(BoundReference(index, item) for item in found)
 
 
-def migrate_program(data: bytes) -> Transformation:
+def migrate_program(data: bytes, commands: frozenset[str] = EXTENDED_COMMANDS) -> Transformation:
     """Retain Program source and symbols, unbinding only native call nodes."""
     records = read_records(data)
     if not records or len(records[0]) < 12:
@@ -105,7 +110,7 @@ def migrate_program(data: bytes) -> Transformation:
     utf16(records[-1])
     references: list[BoundReference] = []
     for index in range(1, functions + 2):
-        _unbind_record(records, index, references)
+        _unbind_record(records, index, references, commands)
     return Transformation(write_records(records), "stock-program", tuple(references))
 
 
@@ -118,13 +123,17 @@ def _native_workspace(name: str, data: bytes) -> NativeWorkspace:
     return NativeWorkspace.parse(b"\xf7\x01" + struct.pack(">I", len(payload)) + payload)
 
 
-def migrate_app(name: str, data: bytes, function_template: bytes) -> Transformation:
+def migrate_app(
+    name: str, data: bytes, function_template: bytes, preserve_native: bool = False
+) -> Transformation:
     if len(data) < APP_HEADER.size:
         raise ValueError("App fixed header is truncated")
     kind, schema, angle, number_format, digits, complex_mode = APP_HEADER.unpack_from(data)
     records = read_records(data, APP_HEADER.size)
     if kind == 15:
         workspace = _native_workspace(name, data)
+        if preserve_native:
+            return Transformation(data, "native-app-preserved", native_app_id=workspace.app_id)
         if len(function_template) != 400:
             raise ValueError("The verified original Function template must contain 400 bytes")
         placeholder = APP_HEADER.pack(0, 26, angle, number_format, digits, complex_mode)
@@ -151,7 +160,9 @@ def migrate_app(name: str, data: bytes, function_template: bytes) -> Transformat
     return Transformation(data, f"stock-app-{kind}")
 
 
-def migrate_settings(data: bytes, configuration_tag: bytes) -> Transformation:
+def migrate_settings(
+    data: bytes, configuration_tag: bytes, commands: frozenset[str] = EXTENDED_COMMANDS
+) -> Transformation:
     """Migrate history and Ans; preserve names, real/complex values and UI state.
 
     The caller must leave the calculator in a supported original view before
@@ -171,12 +182,12 @@ def migrate_settings(data: bytes, configuration_tag: bytes) -> Transformation:
         raise ValueError("calc.settings has empty or duplicate App names")
     references: list[BoundReference] = []
     for index in range(apps, base):
-        _unbind_record(records, index, references)
+        _unbind_record(records, index, references, commands)
     if records[base] not in (b"", EMPTY_SAVED_VIEW) or records[base + 6]:
         raise ValueError("Unclassified saved view/editor state; use Home and close editors first")
     for record in records[base + 1 : base + 6]:
         utf16(record, empty=True)
-    _unbind_record(records, base + 7, references)
+    _unbind_record(records, base + 7, references, commands)
     for record in records[base + 8 :]:
         if record:
             if len(record) % 2 or record[-2:] != b"\0\0":
@@ -191,17 +202,22 @@ def migrate_settings(data: bytes, configuration_tag: bytes) -> Transformation:
 
 
 def migrate_file(
-    name: str, data: bytes, function_template: bytes, configuration_tag: bytes
+    name: str,
+    data: bytes,
+    function_template: bytes,
+    configuration_tag: bytes,
+    commands: frozenset[str] = EXTENDED_COMMANDS,
+    preserve_native: bool = False,
 ) -> Transformation:
     lowered = name.casefold()
     if lowered == "calc.settings":
-        return migrate_settings(data, configuration_tag)
+        return migrate_settings(data, configuration_tag, commands)
     if lowered.endswith((".hpprgm", ".hpappprgm")):
-        return migrate_program(data)
+        return migrate_program(data, commands)
     if lowered.endswith(".hpapp"):
-        return migrate_app(name[:-6], data, function_template)
+        return migrate_app(name[:-6], data, function_template, preserve_native)
     if lowered.endswith((".hplist", ".hpmat")):
-        result, references = unbind_native_calls(data)
+        result, references = unbind_native_calls(data, commands)
         return Transformation(
             result,
             "stock-value",

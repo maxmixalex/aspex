@@ -6,14 +6,13 @@ static const uint16_t platform_name[] = {'A', 's', 'p', 'e', 'x', 0};
 static const struct {
   uint32_t head[7];
   struct ax_catalog_body body;
-} platform_file = {
-    {AX_CATALOG_TYPE, AX_CATALOG_SCHEMA, 0, 0, 4, 0, sizeof(struct ax_catalog_body)},
-    {AX_CATALOG_MAGIC, AX_CATALOG_SCHEMA, sizeof(struct ax_catalog_body), AX_PLATFORM_APP_ID,
-     0x00030000u, AX_CATALOG_ENABLED, AX_CATALOG_GUI, 0}};
+} platform_file = {{AX_CATALOG_TYPE, AX_CATALOG_SCHEMA, 0, 0, 4, 0, sizeof(struct ax_catalog_body)},
+                   {AX_CATALOG_MAGIC, AX_CATALOG_SCHEMA, sizeof(struct ax_catalog_body),
+                    AX_PLATFORM_APP_ID, 0x00030000u, AX_CATALOG_ENABLED, AX_CATALOG_GUI, 0}};
 
 static int typed_open(uint32_t kind, int32_t* handle, int write) {
-  return ((int (*)(uint32_t, const uint16_t*, int32_t*, int))0x165711u)(
-      kind, platform_name, handle, write);
+  return ((int (*)(uint32_t, const uint16_t*, int32_t*, int))0x165711u)(kind, platform_name, handle,
+                                                                        write);
 }
 static int close_file(int32_t handle) {
   return ((int (*)(int32_t))0x28F59u)(handle);
@@ -44,7 +43,7 @@ int32_t ax_platform_entry_ensure(void) {
   if (!manager)
     return AX_BOOT_E_STATE;
   struct ax_stock_app* app =
-      ((struct ax_stock_app* (*)(void*, const uint16_t*))0x10B64Fu)(manager, platform_name);
+      ((struct ax_stock_app * (*)(void*, const uint16_t*))0x10B64Fu)(manager, platform_name);
   if (app) {
     struct ax_catalog_body* body = ax_catalog_load_body(app);
     return body && body->app_id == AX_PLATFORM_APP_ID ? AX_BOOT_OK : AX_BOOT_E_STATE;
@@ -77,7 +76,7 @@ int32_t ax_platform_entry_ensure(void) {
       return AX_BOOT_E_IO;
   }
   ((int (*)(const uint16_t*))0x10A3DFu)(platform_name);
-  app = ((struct ax_stock_app* (*)(void*, const uint16_t*))0x10B64Fu)(manager, platform_name);
+  app = ((struct ax_stock_app * (*)(void*, const uint16_t*))0x10B64Fu)(manager, platform_name);
   struct ax_catalog_body* body = app ? ax_catalog_load_body(app) : 0;
   return body && body->app_id == AX_PLATFORM_APP_ID ? AX_BOOT_OK : AX_BOOT_E_STATE;
 }

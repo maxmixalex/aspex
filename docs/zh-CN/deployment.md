@@ -1,0 +1,72 @@
+# Aspex 3.0 部署
+
+当前原生地址配置面向维护版 EmuGII 模型中的 **Rev 19148 原厂 ARM OS**。
+以下是模型部署流程，不是已经验收的真机安装教程。
+[兼容性](compatibility.md)和 [3.0 验收](../acceptance/3.0.0.md)分别记录各类结果。
+
+Bootstrap ABI 1.3 提供永久 Aspex 入口、ALPHA+APPS 和不可变恢复 Runtime。
+构建先生成独立 Runtime，再将完全相同的 AXRT 字节作为恢复数据嵌入 Bootstrap。
+正常 3.0 应用分发和内置 Shell 启用不需要 PPL 安装载体。
+
+## 无 HP 输入的构建
+
+```sh
+poetry sync
+poetry run python toolchain/install.py --download
+export PATH="$PWD/toolchain/sysroot/usr/bin:$PATH"
+poetry run python reproduce.py --out build/aspex-3.0
+poetry run python tools/bundle_platform.py --build-dir build/aspex-3.0 --out dist/platform
+```
+
+每次使用新输出目录。流水线独立构建组件，运行主机加载器/Shell/资源/FAT 测试及
+真实 ARM newlib 合约，并记录精确哈希。公开包不含旧版测试样例、HP 固件、NAND、
+工具链归档或模拟器。`bootstrap/addon.bin` 是 Aspex 组件，不是可以直接交给
+固件更新器的镜像。
+
+## 本地模型镜像
+
+按原始许可另行取得受支持的原厂固件和 updater。`--stock` 仅接受锁定的 Rev 19148
+固件，SHA-256 为
+`1eed3bed373d8721d7ba79aa9d217a18fe40e475dff5395ccf532e0d15b26cc5`。
+完成原厂首次初始化并正常关机的模型 NAND 是另一份独立输入；只有两个 SB 文件
+不等于已经准备好的用户数据介质。
+
+```sh
+poetry run python reproduce.py --out build/aspex-3.0-model --stock inputs/firmware.sb
+poetry run python tools/model_checkpoint.py snapshot \
+  --input inputs/stock-nand.bin.gz --out checkpoints/before-aspex-3.0
+poetry run python tools/model_install.py \
+  --firmware build/aspex-3.0-model/firmware/aspex-runtime-rev19148.sb \
+  --updater inputs/updater.sb \
+  --binary build/emulator/qemu-system-arm \
+  --binary-receipt build/emulator/build-receipt.json \
+  --seed checkpoints/before-aspex-3.0/nand.bin.gz --out runs/aspex-3.0-install
+poetry run python tools/audit_model_update.py runs/aspex-3.0-install \
+  --out runs/aspex-3.0-install/audit.json
+```
+
+模型安装器复制已停止的输入并调用原厂 updater。保留原检查点、回读和审计记录。
+通过原厂 OFF 保存并关闭模型后，再从工作 NAND 建立下一次使用的检查点。
+恢复旧检查点也会恢复旧用户数据。
+
+## 进入与传输
+
+从原厂单一 **Aspex** 入口或 **ALPHA + APPS** 进入。原生准备在必要时创建
+默认 32 MiB FAT 卷，并通过原生适配器迁移旧数据。迁移失败时原件保留、RUN
+被阻止，Shell 文件/磁盘工具继续可用。检查空间，按需新建/扩容，或选择
+**DISK → RETRY DATA MIGRATION**；成功新建/扩容也会自动重试。
+
+通过 **DISK → USB TRANSFER** 把 AXF 放入 `/Apps`，资源放入 `/Resources`，
+电脑端安全弹出后再继续设备侧文件访问。Standard C 使用包内的 `Resources/sdk.txt`。
+AXF 可从任意可访问目录直接运行，退出后返回同一个 Shell 会话。
+
+## 更新与恢复
+
+在 Shell 中审阅 `.axrt` 并确认 UPDATE，验证、写非活动槽、回读与提交选择记录
+完成后才发布新版本；退出再进入 Aspex 后激活。Bootstrap 的不可变恢复 Runtime
+独立于公共 FAT 文件和可变 Runtime 槽保留。
+
+Bootstrap 变更仍是特定固件版本的系统部署。USB 身份匹配或原厂对象备份成功，
+不能证明原生安装安全或兼容。Rev 17818、Rev 19148 真机原生部署都需要独立完成
+数据保全、安装和恢复验收。旧格式只读工具及历史 Program 工作流可供分析/迁移，
+不是 3.0 正常启动或更新路径。

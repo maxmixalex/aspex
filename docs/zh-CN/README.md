@@ -1,21 +1,25 @@
-# Aspex 用户指南
+# Aspex 3.0 用户与开发指南
 
-Aspex 为 HP 39gII 原厂操作系统增加独立安装的 ARM 原生应用。安装后的图形应用会
-出现在原厂 **Apps Catalog** 中，与 Function、Geometry 等应用并列。
+Aspex 在 HP 39gII 原厂系统中提供常驻 ARM 环境。打开唯一的 **Aspex** 入口，或按
+**ALPHA + APPS**，即可进入 Runtime 内置 Shell。应用是 FAT 卷上的普通 `.axf`
+文件；应用结束后返回同一 Shell，按 ON 退出 Shell 后返回原厂界面。
 
-目前已经运行验证的原生平台是维护后的 **EmuGII + Rev 19148 ARM 固件**。实体机的
-安装、恢复及存储持久性仍在验证。Windows PC 工具可以检查应用包，并使用原厂
-USB 对象传输协议；这不等于未经修改的计算器已经能运行原生应用。
+| 指南 | 内容 |
+|---|---|
+| [快速入门](quickstart.md) | 进入 Shell，运行四个示例 |
+| [用户手册](manual.md) | 按键、菜单、应用生命周期与恢复 |
+| [文件操作](files.md) | 导航、文件管理、USB 与 Runtime 更新 |
+| [架构](architecture.md) | 常驻 Runtime、独立应用与资源归属 |
+| [构建与部署](deployment.md) | 模型部署与验证边界 |
+| [Hello World](hello-world.md) | 编译独立 C 应用 |
+| [文件服务](file-services.md) | API 1.7、私有与共享路径 |
+| [应用分发](native-app-distribution.md) | 普通 AXF 与资源文件 |
+| [兼容性](compatibility.md) | 当前目标与待验收项目 |
+| [常见问题](faq.md) | 数据、容量与迁移 |
 
-| 从这里开始 | 内容 |
-| --- | --- |
-| [快速入门](quickstart.md) | 选择适合你的使用路径，体验 GraphPad |
-| [用户手册](manual.md) | 应用、更新、工作区、个人数据及恢复 |
-| [Aspex Files](files.md) | USB 文件交换、Inbox、完整 App 包及 Runtime 更新 |
-| [Windows 指南](windows.md) | PC Manager、下载、USB 检测与对象备份 |
-| [模拟器体验](emulator.md) | 打开原厂系统、运行应用、保留修改 |
-| [兼容性](compatibility.md) | 支持的设备与固件 |
-| [常见问题](faq.md) | 安装、启动与保存问题 |
+当前原生目标是维护后的 Rev 19148 ARM 模型。完整 3.0 集成验收单独记录；实体机
+原生部署尚未验收。[Windows 工具](windows.md)与[旧模拟器体验包](emulator.md)页面
+保留历史工具细节，不作为 3.0 常规安装步骤。
 
-[English](../user/README.md) · [开发环境](../building.md) ·
-[C SDK](../../sdk/README.md) · [硬件研究](../hardware/readiness.md)
+[English](../user/README.md) · [开发文档](../development/README.md) ·
+[C SDK](../../sdk/README.md)

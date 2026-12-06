@@ -132,7 +132,7 @@ def build(out: Path, recovery_runtime: Path | None = None) -> None:
         '.section .rodata.ax_boot_recovery,"a",%progbits\n.balign 4\n'
         ".global ax_boot_recovery_start, ax_boot_recovery_end\nax_boot_recovery_start:\n"
         + (".incbin " + json.dumps(str(recovery_copy)) + "\n" if recovery_bytes else "")
-        + "ax_boot_recovery_end:\n.section .note.GNU-stack,\"\",%progbits\n"
+        + 'ax_boot_recovery_end:\n.section .note.GNU-stack,"",%progbits\n'
     )
     recovery_object = out / "recovery-runtime.o"
     run(["arm-none-eabi-gcc", *flags, "-c", str(assembly), "-o", str(recovery_object)])

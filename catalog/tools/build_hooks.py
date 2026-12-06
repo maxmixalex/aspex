@@ -17,6 +17,12 @@ CATALOG_HOOK_PROFILE = (
 )
 UI_CALLBACK_HOOK_PROFILE = (
     (
+        0x453C68,
+        "5d141400",
+        "ax_catalog_view_factory",
+        "original Apps factory ensures platform entry before sorting",
+    ),
+    (
         0x425768,
         "25121400",
         "ax_catalog_draw_row",
@@ -40,7 +46,7 @@ ENTRY_HOOK_PROFILE = (
         "9d20ff30e3f685ff041c",
         "ax_catalog_view_allocate_entry",
         0x141480,
-        "Apps factory ensures the single platform entry and availability cache",
+        "Apps factory allocates the platform availability cache",
     ),
 )
 

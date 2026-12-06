@@ -298,7 +298,8 @@ AX_STATIC_ASSERT(sizeof(struct ax_path_info) == 12 && sizeof(struct ax_path_api)
                  "ABI 1.6 path services");
 AX_STATIC_ASSERT(sizeof(struct ax_install_info) == 20 &&
                      __builtin_offsetof(struct ax_storage_api, describe) == AX_STORAGE_V1_BYTES &&
-                     __builtin_offsetof(struct ax_storage_api, resize) == AX_STORAGE_PROGRESS_BYTES &&
+                     __builtin_offsetof(struct ax_storage_api, resize) ==
+                         AX_STORAGE_PROGRESS_BYTES &&
                      sizeof(struct ax_storage_api) == AX_STORAGE_CAPACITY_BYTES,
                  "ABI storage prefixes and capacity extensions");
 AX_STATIC_ASSERT(sizeof(struct ax_call) == 12 && sizeof(struct ax_result) == 8,

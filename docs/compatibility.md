@@ -1,3 +1,6 @@
+> This page retains technical evidence for historical profiles. Current Aspex 3.0
+> support and acceptance are listed in [the current compatibility table](user/compatibility.md).
+
 # Firmware compatibility and real-device acceptance
 
 The executable integration target is the **Rev 19148 ARM firmware in the pinned EmuGII model**. The repository does not claim that a modified image has booted on a physical HP 39gII, or that the owner's Rev 17818 device is binary-compatible.

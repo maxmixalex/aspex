@@ -256,10 +256,9 @@ static DRESULT sectors_io(int writing, BYTE drive, void* buffer, LBA_t lba, UINT
   if (writing && (disk_status(drive) & STA_PROTECT))
     return RES_WRPRT;
   ax_u32 offset = AX_EXCHANGE_HEADER_BYTES + lba * 512u;
-  ax_status result = writing ? volume->backend.write_at(volume->backend.context, offset, buffer,
-                                                       count * 512u)
-                            : volume->backend.read_at(volume->backend.context, offset, buffer,
-                                                      count * 512u);
+  ax_status result =
+      writing ? volume->backend.write_at(volume->backend.context, offset, buffer, count * 512u)
+              : volume->backend.read_at(volume->backend.context, offset, buffer, count * 512u);
   return result == AX_OK ? RES_OK : RES_ERROR;
 }
 DRESULT disk_read(BYTE drive, BYTE* buffer, LBA_t lba, UINT count) {
@@ -307,8 +306,7 @@ static ax_status format_volume(struct ax_exchange* volume, const char* drive) {
   int reserve = volume->sectors >= 16u * 2048u && volume->sectors <= RESERVED_FAT_SECTORS;
   volume->format_sectors = reserve ? RESERVED_FAT_SECTORS : 0;
   MKFS_PARM parameters = {
-      .fmt = FM_FAT | FM_SFD, .n_fat = 2, .align = 1, .n_root = 512,
-      .au_size = reserve ? 2048 : 0};
+      .fmt = FM_FAT | FM_SFD, .n_fat = 2, .align = 1, .n_root = 512, .au_size = reserve ? 2048 : 0};
   ax_status result = convert(f_mkfs(drive, &parameters, work, 4096));
   volume->format_sectors = 0;
   if (result == AX_OK && reserve) {
@@ -367,10 +365,10 @@ ax_status ax_exchange_open(const struct ax_exchange_backend* backend, struct ax_
   *volume = (struct ax_exchange){0};
   volume->backend = *backend;
   volume->sectors = load32(headers[slot] + 16);
-  volume->allocation_limit = load32(headers[slot] + 4) == 1 ? volume->sectors
-                                                           : load32(headers[slot] + 24);
-  volume->grow_target = (load32(headers[slot] + 20) & HEADER_GROWING)
-                            ? volume->allocation_limit : 0;
+  volume->allocation_limit =
+      load32(headers[slot] + 4) == 1 ? volume->sectors : load32(headers[slot] + 24);
+  volume->grow_target =
+      (load32(headers[slot] + 20) & HEADER_GROWING) ? volume->allocation_limit : 0;
   volume->boot_crc = load32(headers[slot] + 28);
   volume->generation = load32(headers[slot] + 12);
   volume->header_slot = slot;
@@ -773,8 +771,8 @@ ax_status ax_exchange_rename(struct ax_exchange* volume, const char* source,
 }
 
 ax_status ax_exchange_prepare_primary(struct ax_exchange* volume) {
-  static const char* const paths[] = {
-      "/Apps", "/Data", "/Resources", "/Documents", "/System", "/Updates"};
+  static const char* const paths[] = {"/Apps",      "/Data",   "/Resources",
+                                      "/Documents", "/System", "/Updates"};
   ax_status result = device_access(volume, 1);
   if (result)
     return result;
@@ -799,9 +797,8 @@ static ax_status resize_geometry(const ax_u8* boot, ax_u32 previous, ax_u32 next
     total = load32(boot + 32);
   ax_u32 cluster = boot[13], fat = load16(boot + 22);
   ax_u32 root = load16(boot + 17), reserved = load16(boot + 14), copies = boot[16];
-  if (boot[510] != 0x55 || boot[511] != 0xaa || load16(boot + 11) != 512 ||
-      !cluster || (cluster & (cluster - 1u)) || !fat || !root || !reserved || copies != 2 ||
-      total != previous)
+  if (boot[510] != 0x55 || boot[511] != 0xaa || load16(boot + 11) != 512 || !cluster ||
+      (cluster & (cluster - 1u)) || !fat || !root || !reserved || copies != 2 || total != previous)
     return AX_E_UNAVAILABLE;
   ax_u32 data = reserved + copies * fat + (root * 32u + 511u) / 512u;
   if (data >= previous || next <= data)
@@ -812,7 +809,8 @@ static ax_status resize_geometry(const ax_u8* boot, ax_u32 previous, ax_u32 next
    * every newly addressable cluster. FAT12/32 use a copied migration. */
   return old_clusters >= 4085u && old_clusters < 65525u && new_clusters < 65525u &&
                  new_clusters + 2u <= fat * 256u
-             ? AX_OK : AX_E_UNAVAILABLE;
+             ? AX_OK
+             : AX_E_UNAVAILABLE;
 }
 static ax_status unmount_for_resize(struct ax_exchange* volume) {
   if (!volume->registered)
@@ -833,8 +831,8 @@ ax_status ax_exchange_resize_prepare(struct ax_exchange* volume, ax_u32 sectors)
       volume->backend.size(volume->backend.context) > AX_EXCHANGE_HEADER_BYTES + sectors * 512u)
     return AX_EXCHANGE_E_RANGE;
   ax_u8 boot[512];
-  result = volume->backend.read_at(volume->backend.context, AX_EXCHANGE_HEADER_BYTES,
-                                    boot, sizeof boot);
+  result =
+      volume->backend.read_at(volume->backend.context, AX_EXCHANGE_HEADER_BYTES, boot, sizeof boot);
   if (!result)
     result = resize_geometry(boot, volume->sectors, sectors);
   if (!result)
@@ -842,8 +840,8 @@ ax_status ax_exchange_resize_prepare(struct ax_exchange* volume, ax_u32 sectors)
   /* Both rollback copies precede the intent record. A failed backup leaves
    * the mounted geometry untouched; a torn intent has the previous header. */
   for (ax_u32 copy = 0; !result && copy < 2; ++copy)
-    result = volume->backend.write_at(volume->backend.context, 512u + copy * HEADER_STRIDE,
-                                     boot, sizeof boot);
+    result = volume->backend.write_at(volume->backend.context, 512u + copy * HEADER_STRIDE, boot,
+                                      sizeof boot);
   if (!result)
     result = volume->backend.sync(volume->backend.context);
   if (result)
@@ -858,8 +856,8 @@ ax_status ax_exchange_resize_prepare(struct ax_exchange* volume, ax_u32 sectors)
 }
 static ax_status rollback_boot(struct ax_exchange* volume, ax_u8* boot) {
   for (ax_u32 copy = 0; copy < 2; ++copy) {
-    ax_status result = volume->backend.read_at(volume->backend.context,
-                                               512u + copy * HEADER_STRIDE, boot, 512);
+    ax_status result =
+        volume->backend.read_at(volume->backend.context, 512u + copy * HEADER_STRIDE, boot, 512);
     if (!result && crc32(boot, 512) == volume->boot_crc &&
         resize_geometry(boot, volume->sectors, volume->grow_target) == AX_OK)
       return AX_OK;
@@ -886,7 +884,7 @@ ax_status ax_exchange_resize_abort(struct ax_exchange* volume) {
   return result;
 }
 static ax_status clear_new_fat_entries(struct ax_exchange* volume, const ax_u8* boot,
-                                        ax_u32 target) {
+                                       ax_u32 target) {
   ax_u32 fat = load16(boot + 22), reserved = load16(boot + 14);
   ax_u32 data = reserved + 2u * fat + (load16(boot + 17) * 32u + 511u) / 512u;
   ax_u32 begin = ((volume->sectors - data) / boot[13] + 2u) * 2u;
@@ -898,8 +896,7 @@ static ax_status clear_new_fat_entries(struct ax_exchange* volume, const ax_u8* 
       ax_u32 bytes = 512u - within;
       if (bytes > end - at)
         bytes = end - at;
-      ax_u32 offset = AX_EXCHANGE_HEADER_BYTES +
-                      (reserved + copy * fat + at / 512u) * 512u;
+      ax_u32 offset = AX_EXCHANGE_HEADER_BYTES + (reserved + copy * fat + at / 512u) * 512u;
       ax_status result = volume->backend.read_at(volume->backend.context, offset, sector, 512);
       if (result)
         return result;
@@ -1031,8 +1028,8 @@ static FRESULT copy_one_file(struct copy_work* work, char* path) {
   closed = f_close(&work->input);
   return result == FR_OK ? closed : result;
 }
-ax_status ax_exchange_copy(struct ax_exchange* source,
-                            const struct ax_exchange_backend* backend, ax_u32 sectors) {
+ax_status ax_exchange_copy(struct ax_exchange* source, const struct ax_exchange_backend* backend,
+                           ax_u32 sectors) {
   ax_status result = device_access(source, 1);
   if (result)
     return result;
@@ -1053,8 +1050,8 @@ ax_status ax_exchange_copy(struct ax_exchange* source,
       source->backend.release(work);
     return AX_E_RESOURCE;
   }
-  *target = (struct ax_exchange){.backend = *backend, .sectors = sectors,
-                                 .allocation_limit = sectors, .header_slot = 1};
+  *target = (struct ax_exchange){
+      .backend = *backend, .sectors = sectors, .allocation_limit = sectors, .header_slot = 1};
   staging = target;
   result = format_volume(target, "1:");
   if (!result)

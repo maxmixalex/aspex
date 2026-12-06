@@ -47,3 +47,18 @@ def environment_compile_command(output: Path) -> list[str]:
         "-o",
         str(output),
     ]
+
+
+def native_compile_command(output: Path) -> list[str]:
+    """Native legacy inventory and interrupted retirement over real FatFs."""
+    command = environment_compile_command(output)
+    command.remove("migration/tests/environment_test.c")
+    return [
+        *command[:-2],
+        "-Iruntime/include",
+        "-Icatalog/include",
+        "-Ibootstrap/include",
+        "migration/src/native.c",
+        "migration/tests/native_test.c",
+        *command[-2:],
+    ]

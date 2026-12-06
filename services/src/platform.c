@@ -377,8 +377,9 @@ int32_t ax_platform_load(void* context, const char* path, const struct ax_api* a
   struct source source;
   ax_status status = open_source(context, path, &source);
   if (status)
-    return status == AX_E_RESOURCE ? AXL_E_RESOURCE
-           : status == AX_E_NOT_FOUND ? AXL_E_NOFILE : AXL_E_IO;
+    return status == AX_E_RESOURCE    ? AXL_E_RESOURCE
+           : status == AX_E_NOT_FOUND ? AXL_E_NOFILE
+                                      : AXL_E_IO;
   const struct axl_io io = source_io(&source);
   int32_t loaded = axl_load(&io, 0, api, image);
   ax_status closed = close_source(&source);

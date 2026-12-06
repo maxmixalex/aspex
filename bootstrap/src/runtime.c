@@ -78,8 +78,23 @@ static int32_t replace(uint32_t file, const void* p, uint32_t n) {
   int32_t h = open_file(file, 1);
   if (h < 0)
     return AX_BOOT_E_IO;
-  int32_t wrote = n ? write_file(h, p, n) : 0, closed = close_file(h);
-  return wrote == (int32_t)n && !closed ? AX_BOOT_OK : AX_BOOT_E_IO;
+  const uint8_t* bytes = p;
+  uint32_t done = 0;
+  int32_t status = AX_BOOT_OK;
+  while (done < n) {
+    uint32_t chunk = n - done;
+    if (chunk > 512u)
+      chunk = 512u;
+    int32_t wrote = write_file(h, bytes + done, chunk);
+    if (wrote <= 0 || (uint32_t)wrote > chunk) {
+      status = AX_BOOT_E_IO;
+      break;
+    }
+    done += (uint32_t)wrote;
+  }
+  if (close_file(h))
+    status = AX_BOOT_E_IO;
+  return status;
 }
 static void unload(struct module* m) {
   if (m->allocation) {
@@ -97,8 +112,8 @@ static int32_t header_check(const struct axrt_header* h, uint32_t* allocation) {
     return AX_BOOT_E_FORMAT;
   if (h->firmware_revision != AX_BOOT_REVISION)
     return AX_BOOT_E_FIRMWARE;
-  /* Earlier Runtimes replace Catalog metadata without preserving workspace
-   * blobs. Apply this gate to staging, active banks and every fallback. */
+  /* Environment Bootstrap requires the resident Shell dispatch contract.
+   * Apply this gate to staging, active banks and every fallback. */
   if (h->module_version < AX_BOOT_MIN_RUNTIME)
     return AX_BOOT_E_VERSION;
   if (h->image_bytes > UINT32_MAX - 64 || h->bss_bytes > UINT32_MAX - 64 - h->image_bytes ||

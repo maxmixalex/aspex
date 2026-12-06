@@ -83,8 +83,8 @@ static ax_u32 backing_size(void* context) {
   return ((struct stock_exchange*)context)->length;
 }
 static struct ax_exchange_backend backend_for(struct stock_exchange* context) {
-  return (struct ax_exchange_backend){context, read_at, write_at, sync_storage, backing_size,
-                                      ax_stock_allocate, ax_stock_release};
+  return (struct ax_exchange_backend){
+      context, read_at, write_at, sync_storage, backing_size, ax_stock_allocate, ax_stock_release};
 }
 static ax_status close_backing(struct stock_exchange* file) {
   if (file->descriptor < 0)
@@ -135,8 +135,9 @@ static ax_status read_selection(struct stock_exchange* anchor) {
       return (!nonzero[0] && !nonzero[1]) ? AX_OK : publish_selection(anchor, 0);
     return AX_E_IO;
   }
-  ax_u32 slot = !valid[0] || (valid[1] &&
-      (ax_i32)(get32(records[1] + 8) - get32(records[0] + 8)) > 0) ? 1 : 0;
+  ax_u32 slot =
+      !valid[0] || (valid[1] && (ax_i32)(get32(records[1] + 8) - get32(records[0] + 8)) > 0) ? 1
+                                                                                             : 0;
   selected_bank = get32(records[slot] + 12);
   selection_generation = get32(records[slot] + 8);
   selection_record = slot;
@@ -169,7 +170,7 @@ static ax_status publish_selection(struct stock_exchange* anchor, ax_u32 bank) {
 static ax_status open_backing(struct stock_exchange* file, const ax_u16* name) {
   file->descriptor = ax_stock_file_open(name, "r+");
   if (file->descriptor < 0)
-    return AX_EXCHANGE_E_NOT_FOUND;
+    return (ax_u32)file->descriptor == 0xF030500Cu ? AX_EXCHANGE_E_NOT_FOUND : AX_E_IO;
   ax_i32 size = ax_stock_file_size(file->descriptor);
   if (size < 0) {
     close_backing(file);

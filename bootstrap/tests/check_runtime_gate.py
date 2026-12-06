@@ -42,8 +42,8 @@ STACK = SCRATCH + 0xFFF0
 RETURN = 0x4000000
 RUNTIME_RETURN = RETURN + 4
 MISSING = 0xF030500C
-SUPPORTED = 0x20200
-OLD = 0x20100
+SUPPORTED = 0x30000
+OLD = 0x20205
 VERSION_ERROR = -8
 
 
@@ -241,18 +241,18 @@ class Stock:
             api = struct.unpack("<8I", uc.mem_read(b, 32))
             assert api[:6] == (
                 0x31544241,
-                0x10002,
+                0x10003,
                 32,
                 19148,
                 self.symbols["ax_catalog_class"],
-                7,
+                12,
             )
             assert api[7] == 0
             callbacks = [self.symbols[name] | 1 for name in ("runtime_seal0", "runtime_seal1")]
             assert api[6] in callbacks
             slot = callbacks.index(api[6])
             self.callback_slots.append(slot)
-            assert c == SCRATCH + 32 and self.word(c) == 2
+            assert c == SCRATCH + 32 and self.word(c) == 6
             base = a & ~1
             version = self.word(base - 64 + 16)
             assert version >= SUPPORTED
@@ -306,7 +306,7 @@ class Stock:
         return status, self.word(SCRATCH + 16)
 
     def dispatch(self) -> int:
-        self.uc.mem_write(SCRATCH + 32, words(2, 0, 0, 7, 0, 0, 0, 0))
+        self.uc.mem_write(SCRATCH + 32, words(6, 0, 0, 0x41535058, 0, 0, 0, 0))
         return self.invoke("ax_boot_dispatch", SCRATCH + 32)
 
     def install(self, version: int, *, bank: int, slot: int, sequence: int) -> None:
@@ -390,11 +390,11 @@ class RuntimeGate(unittest.TestCase):
         self.assertEqual(stock.manage(3), (0, SUPPORTED))
         self.assertEqual(stock.writes, ["AXRT0.bin", "AXRJ0.dat"])
         self.assertEqual(stock.syncs, 2)
-        self.assertEqual(stock.manage(0, 6), (0, 0x10002))
+        self.assertEqual(stock.manage(0, 6), (0, 0x10003))
         self.assertEqual(stock.manage(0, 0), (0, SUPPORTED))
         self.assertEqual(stock.dispatch(), 42)
         self.assertEqual(
-            stock.dispatched, [{"version": SUPPORTED, "abi": 0x10002, "capabilities": 7}]
+            stock.dispatched, [{"version": SUPPORTED, "abi": 0x10003, "capabilities": 12}]
         )
 
     def test_rollback_to_supported_previous_bank_still_works(self) -> None:
@@ -634,7 +634,7 @@ class RuntimeGate(unittest.TestCase):
                 elif fault == "barrier":
                     stock.fail_sync_on = 1
                 else:
-                    stock.write_limits["AXRJ1.dat"] = 31
+                    stock.write_limits["AXRJ1.dat"] = 0
                 status = stock.invoke("runtime_seal0", SCRATCH + 16)
                 self.assertIn(status, (-5, -6))
                 self.assertEqual(stock.word(SCRATCH + 16), 0)

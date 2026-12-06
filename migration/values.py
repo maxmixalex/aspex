@@ -203,7 +203,9 @@ def parse_value(data: bytes) -> ValueTree:
     )
 
 
-def unbind_native_calls(data: bytes) -> tuple[bytes, tuple[CommandReference, ...]]:
+def unbind_native_calls(
+    data: bytes, commands: frozenset[str] = EXTENDED_COMMANDS
+) -> tuple[bytes, tuple[CommandReference, ...]]:
     """Replace extended descriptor bindings with ordinary unresolved name calls.
 
     The call's argument count, argument values and surrounding object graph
@@ -216,12 +218,14 @@ def unbind_native_calls(data: bytes) -> tuple[bytes, tuple[CommandReference, ...
     call shape and is rejected instead of discarding either dependency.
     """
     tree = parse_value(data)
-    references = tree.references
+    if not commands <= EXTENDED_COMMANDS:
+        raise ValueFormatError("Unknown selected native command")
+    references = tuple(item for item in tree.references if item.name in commands)
     if not references:
         return data, references
     edits: list[tuple[int, int, bytes]] = []
     for node in tree.nodes:
-        if node.command is None or node.command not in EXTENDED_COMMANDS:
+        if node.command is None or node.command not in commands:
             continue
         if node.has_callee or node.command_start is None:
             raise ValueFormatError("Extended command has an additional callee; migration blocked")
@@ -244,6 +248,6 @@ def unbind_native_calls(data: bytes) -> tuple[bytes, tuple[CommandReference, ...
         cursor = end
     out.extend(data[cursor:])
     result = bytes(out)
-    if parse_value(result).references:
+    if any(item.name in commands for item in parse_value(result).references):
         raise ValueFormatError("Migration left an extended descriptor binding")
     return result, references

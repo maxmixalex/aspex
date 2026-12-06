@@ -20,8 +20,12 @@ static ax_status negotiate(ax_u32 major, ax_u32 minor, ax_u32 revision, ax_u32 c
   return AX_OK;
 }
 const struct ax_api ax_services = {.negotiate = negotiate,
-                                  .capabilities = AX_CAP_STORAGE_MANAGEMENT | AX_CAP_PATH_FILES};
+                                   .capabilities = AX_CAP_STORAGE_MANAGEMENT | AX_CAP_PATH_FILES};
 const struct axl_io ax_stock_io = {0};
+ax_status ax_stock_environment_prepare(struct ax_service_scope* scope) {
+  assert(scope == fixture.parent && !fixture.live);
+  return AX_OK;
+}
 void ax_services_begin(struct ax_service_scope* scope, ax_u32 id, struct ax_api* api) {
   memset(scope, 0, sizeof(*scope));
   scope->app_id = id;
@@ -34,7 +38,8 @@ void ax_services_begin(struct ax_service_scope* scope, ax_u32 id, struct ax_api*
     assert(id == 7);
   ++fixture.begins;
 }
-ax_status ax_services_share_volume(struct ax_service_scope* child, struct ax_service_scope* parent) {
+ax_status ax_services_share_volume(struct ax_service_scope* child,
+                                   struct ax_service_scope* parent) {
   assert(parent == fixture.parent && child != parent && fixture.live == 1);
   ++fixture.shares;
   return fixture.share_error;
@@ -70,7 +75,8 @@ int32_t ax_platform_load(void* context, const char* path, const struct ax_api* a
 int32_t axl_invoke(struct axl_image* image, const struct ax_api* api, const struct ax_call* call,
                    struct ax_result* result, struct axl_trace* trace) {
   assert(image->allocation && fixture.live == 1 && !call->argc && !call->argv);
-  assert(api->context != fixture.parent && !api->storage && !(api->capabilities & AX_CAP_STORAGE_MANAGEMENT));
+  assert(api->context != fixture.parent && !api->storage &&
+         !(api->capabilities & AX_CAP_STORAGE_MANAGEMENT));
   ++fixture.invoked;
   trace->app_status = fixture.invoke_error ? -123 : 0;
   *result = (struct ax_result){AX_RESULT_U32, {.number = 42}};
@@ -89,6 +95,7 @@ int32_t axl_unload(const struct axl_io* io, struct axl_image* image) {
 }
 ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops) {
   assert(api->context == fixture.parent && ops->size == sizeof(*ops));
+  assert(ops->migrate && ops->migrate(ops->context) == AX_OK);
   ++fixture.runs;
   for (unsigned index = 0; index < 200; ++index) {
     fixture.load_error = index % 11 == 0 ? AXL_E_RESOURCE : 0;
@@ -113,9 +120,11 @@ ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops)
   return AX_OK;
 }
 int main(void) {
-  struct ax_boot_api boot = {.magic = AX_BOOT_MAGIC, .abi_version = AX_BOOT_ABI,
-                            .bytes = sizeof(boot), .firmware_revision = AX_REV19148,
-                            .capabilities = AX_BOOT_CAP_ENVIRONMENT | AX_BOOT_CAP_RUNTIME_UPDATE};
+  struct ax_boot_api boot = {.magic = AX_BOOT_MAGIC,
+                             .abi_version = AX_BOOT_ABI,
+                             .bytes = sizeof(boot),
+                             .firmware_revision = AX_REV19148,
+                             .capabilities = AX_BOOT_CAP_ENVIRONMENT | AX_BOOT_CAP_RUNTIME_UPDATE};
   struct ax_boot_request request = {.op = AX_BOOT_SHELL};
   assert(ax_runtime_dispatch(&boot, &request) == 0);
   assert(fixture.runs == 1 && fixture.begins == fixture.ends && fixture.syncs == 1);

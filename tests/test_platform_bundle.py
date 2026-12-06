@@ -5,6 +5,9 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -20,6 +23,7 @@ from tools.bundle_platform import (
     build,
     check_published_application,
     check_sources,
+    collect,
     portable,
     public_member,
     release_runtime,
@@ -27,6 +31,7 @@ from tools.bundle_platform import (
     sdk_entries,
     sha256,
     target_newlib_contracts,
+    validate_recovery,
     verify_archive,
 )
 
@@ -45,6 +50,56 @@ def checksums(entries: dict[str, bytes]) -> bytes:
     return "".join(f"{sha256(data)}  {name}\n" for name, data in sorted(entries.items())).encode()
 
 
+def native_members() -> dict[str, bytes]:
+    entries = members()
+    runtime = bytes(package(module_version=0x30000))
+    binary = b"permanent bootstrap fixture" + runtime
+    bootstrap: dict[str, object] = {
+        "abi": {"major": 1, "minor": 3, "bytes": 32},
+        "minimum_runtime": 0x30000,
+        "binary_sha256": sha256(binary),
+        "recovery_runtime": {"bytes": len(runtime), "sha256": sha256(runtime), "immutable": True},
+    }
+    shell = json.dumps(
+        {
+            "schema": "aspex.shell.contract-checks.v1",
+            "result": "pass",
+            "arm_execution": False,
+            "original_os_execution": False,
+        }
+    ).encode()
+    newlib = json.dumps(
+        {"status": "PASS", "arm_newlib_execution": True, "original_os_execution": False}
+    ).encode()
+    receipt = {
+        "version": "3.0.0",
+        "bootstrap_abi": bootstrap["abi"],
+        "recovery_runtime": bootstrap["recovery_runtime"],
+        "host_shell_contracts": {
+            "result": "pass",
+            "report": "receipts/shell.json",
+            "sha256": sha256(shell),
+        },
+        "target_newlib_contracts": {
+            "result": "pass",
+            "report": "receipts/target-newlib.json",
+            "sha256": sha256(newlib),
+            "original_os_execution": False,
+        },
+    }
+    entries.update(
+        {
+            "runtime/aspex-runtime.axrt": runtime,
+            "bootstrap/addon.bin": binary,
+            "bootstrap/build.json": json.dumps(bootstrap).encode(),
+            "receipts/shell.json": shell,
+            "receipts/target-newlib.json": newlib,
+            "build.json": json.dumps(receipt).encode(),
+        }
+    )
+    return entries
+
+
 def archive_at(
     path: Path, entries: dict[str, bytes], checksum: bytes | None = None, *, version: str = "2.1.0"
 ) -> None:
@@ -57,6 +112,15 @@ def archive_at(
 
 
 class PlatformDistribution(unittest.TestCase):
+    def test_native_receipt_cannot_bypass_recovery_checks_with_old_directory_name(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "platform.zip"
+            entries = native_members()
+            del entries["receipts/shell.json"]
+            archive_at(path, entries, version="2.2.5")
+            with self.assertRaisesRegex(ValueError, "version differs"):
+                verify_archive(path)
+
     def test_target_newlib_report_retains_execution_scope_and_exact_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -235,18 +299,80 @@ class PlatformDistribution(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "newer app version"):
             check_published_application(executable(code=0xE3A00000), history)
 
-    def test_complete_app_distribution_matches_the_independent_executable(self) -> None:
+    def test_original_app_and_program_wrappers_cannot_enter_the_platform(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "platform.zip"
             entries = members()
             entries["apps/example.axf"] = executable()
-            entries["apps/example.axapp"] = app_distribution(executable()).item.message
-            archive_at(path, entries)
-            self.assertEqual(verify_archive(path)["members"], 8)
-            entries["apps/example.axf"] = executable(0x10001)
-            archive_at(path, entries)
-            with self.assertRaisesRegex(ValueError, "differs from its independent AXF"):
+            for suffix in (".axapp", ".hpapp", ".ppl", ".PPL", ".hpprgm"):
+                wrapped = {
+                    **entries,
+                    "apps/example" + suffix: app_distribution(executable()).item.message,
+                }
+                archive_at(path, wrapped)
+                with (
+                    self.subTest(suffix=suffix),
+                    self.assertRaisesRegex(ValueError, "Legacy original-App/PPL"),
+                ):
+                    verify_archive(path)
+
+    def test_native_archive_binds_the_embedded_recovery_and_shell_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "platform.zip"
+            entries = native_members()
+            archive_at(path, entries, version="3.0.0")
+            verify_archive(path)
+            for name in ("bootstrap/addon.bin", "bootstrap/build.json", "receipts/shell.json"):
+                changed = dict(entries)
+                del changed[name]
+                archive_at(path, changed, version="3.0.0")
+                with (
+                    self.subTest(missing=name),
+                    self.assertRaisesRegex(ValueError, "missing resident"),
+                ):
+                    verify_archive(path)
+            # Even a coherently rehashed receipt cannot claim a nonexistent
+            # recovery image is embedded in the permanent Bootstrap bytes.
+            changed = dict(entries)
+            changed["bootstrap/addon.bin"] = b"bootstrap without recovery"
+            bootstrap = json.loads(changed["bootstrap/build.json"])
+            bootstrap["binary_sha256"] = sha256(changed["bootstrap/addon.bin"])
+            changed["bootstrap/build.json"] = json.dumps(bootstrap).encode()
+            archive_at(path, changed, version="3.0.0")
+            with self.assertRaisesRegex(ValueError, "recovery payload differs"):
                 verify_archive(path)
+            changed = dict(entries)
+            shell = json.loads(changed["receipts/shell.json"])
+            shell["original_os_execution"] = True
+            changed["receipts/shell.json"] = json.dumps(shell).encode()
+            receipt = json.loads(changed["build.json"])
+            receipt["host_shell_contracts"]["sha256"] = sha256(changed["receipts/shell.json"])
+            changed["build.json"] = json.dumps(receipt).encode()
+            archive_at(path, changed, version="3.0.0")
+            with self.assertRaisesRegex(ValueError, "execution scope"):
+                verify_archive(path)
+
+    def test_recovery_requires_the_runtime_floor_and_immutable_exact_bytes(self) -> None:
+        entries = native_members()
+        bootstrap = json.loads(entries["bootstrap/build.json"])
+        binary, runtime = entries["bootstrap/addon.bin"], entries["runtime/aspex-runtime.axrt"]
+        validate_recovery(bootstrap, binary, runtime)
+        for key, value in (("bytes", 1), ("sha256", "0" * 64), ("immutable", False)):
+            changed = {
+                **bootstrap,
+                "recovery_runtime": {**bootstrap["recovery_runtime"], key: value},
+            }
+            with (
+                self.subTest(field=key),
+                self.assertRaisesRegex(ValueError, "recovery payload differs"),
+            ):
+                validate_recovery(changed, binary, runtime)
+        for changed in (
+            {**bootstrap, "abi": {"major": 1, "minor": 2}},
+            {**bootstrap, "minimum_runtime": 0x20205},
+        ):
+            with self.assertRaisesRegex(ValueError, "ABI 1.3"):
+                validate_recovery(changed, binary, runtime)
 
     def test_host_maintenance_version_keeps_the_explicit_native_runtime(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -332,7 +458,7 @@ class PlatformDistribution(unittest.TestCase):
                 verify_archive(path)
 
     def test_sdk_contains_its_build_sources_and_complete_license_inputs(self) -> None:
-        entries = sdk_entries("2.1.0")
+        entries = sdk_entries("3.0.0")
         self.assertTrue(set(SDK_FILES).issubset(entries))
         self.assertTrue(set(LICENSE_FILES).issubset(entries))
         for name in (
@@ -347,6 +473,136 @@ class PlatformDistribution(unittest.TestCase):
         for name in entries:
             public_member("SDK/" + name)
         self.assertGreater(len(entries["sdk/licenses/newlib.txt"]), 1000)
+        self.assertNotIn("apps/src/files.c", entries)
+
+    def test_extracted_sdk_commands_import_without_the_repository(self) -> None:
+        entries = sdk_entries("3.0.0")
+        with tempfile.TemporaryDirectory() as temporary:
+            kit = Path(temporary) / "SDK"
+            for name, data in entries.items():
+                path = kit / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            for script in (
+                "apps/build.py",
+                "runtime/tools/axf.py",
+                "tools/axrt.py",
+                "toolchain/install.py",
+            ):
+                completed = subprocess.run(
+                    [sys.executable, "-I", str(kit / script), "--help"],
+                    cwd=temporary,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env=dict(os.environ, PYTHONPATH="", PYTHONDONTWRITEBYTECODE="1"),
+                )
+                self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+            manifest = json.loads(entries["apps/manifest.json"])
+            for row in manifest["apps"]:
+                for source in row.get("sources", [row.get("source")]):
+                    self.assertTrue((kit / "apps" / source).is_file(), source)
+
+    def test_collection_excludes_fixtures_and_checks_exact_application_receipts(self) -> None:
+        entries = native_members()
+        application = executable()
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            artifacts = {
+                "bootstrap/addon.bin": entries["bootstrap/addon.bin"],
+                "bootstrap/addon.elf": b"bootstrap symbol ELF fixture",
+                "runtime/aspex-runtime.axrt": entries["runtime/aspex-runtime.axrt"],
+                "runtime-build/aspex-runtime.elf": b"Runtime symbol ELF fixture",
+                "apps/example.axf": application,
+            }
+            for name, data in artifacts.items():
+                path = directory / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            for name in (
+                "bootstrap/symbols.txt",
+                "runtime-build/symbols.txt",
+                "app-build/example.elf",
+            ):
+                path = directory / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"exact symbols fixture")
+            bootstrap = json.loads(entries["bootstrap/build.json"])
+            bootstrap.update(
+                sources={},
+                runtime_linked=False,
+                applications_linked=[],
+                elf_sha256=sha256(artifacts["bootstrap/addon.elf"]),
+            )
+            runtime = {
+                "sources": {},
+                "applications_linked": [],
+                "sha256": sha256(artifacts["runtime/aspex-runtime.axrt"]),
+                "elf_sha256": sha256(artifacts["runtime-build/aspex-runtime.elf"]),
+            }
+            record = {
+                "artifact": "example",
+                "app_id": 9,
+                "app_version": 0x10000,
+                "sha256": sha256(application),
+                "file_bytes": len(application),
+                "elf_sha256": sha256(b"exact symbols fixture"),
+                "core_link_inputs": [],
+                "test_only": False,
+            }
+            apps = {
+                "source_sha256": {},
+                "core_link_inputs": [],
+                "applications": [
+                    record,
+                    {"artifact": "fixture-not-distributed", "test_only": True},
+                ],
+            }
+            reproduced = {
+                "schema": "aspex.reproducible-build.v1",
+                "status": "built-and-host-contracts-passed",
+                "deliverable_sha256": {name: sha256(data) for name, data in artifacts.items()},
+                "applications": [record],
+                "independent_build_check": {},
+                "host_loader_contracts": {},
+                "host_shell_contracts": {"result": "pass", "report": "shell-checks.json"},
+                "target_newlib_contracts": {
+                    "result": "pass",
+                    "original_os_execution": False,
+                    "report": "sdk-checks/newlib-modes.json",
+                },
+            }
+            shell = json.loads(entries["receipts/shell.json"])
+            shell["source_sha256"] = {}
+            files = {
+                "bootstrap/build.json": bootstrap,
+                "runtime-build/build.json": runtime,
+                "app-build/build-report.json": apps,
+                "reproduce.json": reproduced,
+                "shell-checks.json": shell,
+                "sdk-checks/newlib-modes.json": json.loads(entries["receipts/target-newlib.json"]),
+            }
+            for name, value in files.items():
+                path = directory / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(value))
+            with (
+                patch("tools.bundle_platform.release_version", return_value=("3.0.0", 0x30000)),
+                patch("tools.bundle_platform.sdk_entries", return_value={}),
+            ):
+                version, collected = collect(directory, None)
+                self.assertEqual(version, "3.0.0")
+                self.assertIn("apps/example.axf", collected)
+                self.assertNotIn("apps/fixture-not-distributed.axf", collected)
+                self.assertIn("Resources/sdk.txt", collected)
+                self.assertIn("receipts/shell.json", collected)
+                self.assertFalse(
+                    any(name.lower().endswith((".axapp", ".hpapp", ".ppl")) for name in collected)
+                )
+                reproduced["applications"] = [{**record, "app_version": 0x10001}]
+                (directory / "reproduce.json").write_text(json.dumps(reproduced))
+                with self.assertRaisesRegex(ValueError, "identity/link independence"):
+                    collect(directory, None)
 
     def test_stale_compiled_source_is_rejected_before_release(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

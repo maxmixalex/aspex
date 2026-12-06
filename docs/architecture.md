@@ -1,233 +1,96 @@
-# Architecture
+# Aspex 3.0 architecture
 
-Aspex extends the original HP 39gII operating system. It does not replace the
-system scheduler, file store, App manager or graphical environment. Native code
-executes synchronously in the original address space and returns through the
-original call boundary.
+Aspex 3.0 creates a resident native session inside the original Rev 19148 ARM
+OS. One permanent original App entry and ALPHA+APPS reach the same Runtime
+Shell. Applications are ordinary FAT AXF files loaded from the selected path.
 
-## Three independently built layers
+```mermaid
+flowchart TB
+    OS["Original OS entry / ALPHA+APPS"] --> Boot["Permanent Bootstrap"]
+    Boot --> Runtime["Resident AXRT Runtime"]
+    Runtime --> Shell["Built-in Shell"]
+    Shell --> App["Independent AXF"]
+    App -->|return and cleanup| Shell
+    Shell --> FAT["Aspex FAT volume"]
+    App --> FAT
+```
 
-The permanent bootstrap keeps only the functionality that saved original-system
-objects must be able to find after a reboot: extended command descriptors, the
-native App class and stable proxy callbacks. It also validates, relocates and
-calls an external AXRT module. The initial bootstrap installation changes the
-system image; a Runtime or application update does not.
+## Independent components and lifetime
 
-Bootstrap ABI 1.2 supplies the permanent workspace, complete-App transfer and
-Runtime-update callbacks used by this development branch. It requires Runtime
-2.2.0 or later and checks that floor during installation, active selection and
-rollback. This is a Runtime compatibility floor, not a requirement that every
-installed AXF be rebuilt for the newest SDK ABI.
+Bootstrap ABI 1.3 owns permanent hooks, the single stock Aspex entry, mutable
+Runtime-bank selection and recovery. The build first links the independent
+Runtime, then embeds its exact AXRT container as immutable recovery **data**
+in Bootstrap. Bootstrap does not link Runtime implementation objects into its
+own executable. Its receipt binds the payload size and hash; the platform
+packager also checks that those exact bytes are present in the binary.
 
-The Runtime implements AXF validation and relocation, package transactions,
-Catalog reconciliation, original-service adaptation and resource scopes. Its
-image is linked at zero, copied to an original heap allocation and relocated
-for each synchronous entry. It has no linked application code. The bootstrap
-scrubs and releases that allocation after return.
+Bootstrap loads and relocates Runtime once for a Shell session. Runtime owns
+the Shell, services and FAT adapter until that session returns to the original
+OS. Launching an application does not recurse through Bootstrap or create a
+second Runtime. A launch uses a child resource scope, validated AXF image,
+declared BSS and a private ARM stack. On return, the loader verifies its return
+boundary, closes child handles, frees child allocations and image memory,
+then restores the Shell scope and managed graphics.
 
-Applications link against the public ABI, their own implementation and optional
-standard C support. They contain no Runtime implementation objects. The Runtime
-allocates the declared image, BSS and stack, validates the package against the
-available ABI and capabilities, publishes executable bytes through the original
-cache-maintenance service and calls the package entry. It releases the image and
-all resources owned by that invocation afterward.
+The Shell's path, selected name, sorting, clipboard and menu state survive
+ordinary application calls. A child can change directory contents, so the
+Shell rescans before drawing. The seven-row cache is independent of directory
+size; sorted next/previous pages scan the directory without an entry ceiling.
+Recursive copy/delete uses heap frames rather than recursive ARM call frames.
 
-Neither module may persist a pointer into its temporary image in a saved App or
-file, or leave a callback behind after unloading. Persistent native App objects
-retain only the permanent class pointer and serialized package identity and
-metadata. During an active Files USB session the Runtime remains resident while
-the original USB task invokes its adapter. The adapter must stop that task,
-quiesce the endpoints and restore original USB ownership before releasing its
-buffers or returning through the Runtime unload boundary.
+No pointer into a temporary application image is retained after return. Native
+code still shares the original address space; resource scoping is ownership and
+cleanup, not an MMU security sandbox or a separate operating-system process.
 
-## Original App objects and views
+## Files and ownership
 
-The compatibility profile extends the original class dispatch table with native
-type 15. Original built-in initialization loops retain their original extent;
-the existing Function, Geometry and Statistics classes are not replaced.
-Native App files use the original `.hpapp` typed file path and App registration
-mechanism. Their body contains scalar identity, version and state fields plus
-bounded metadata, without process-specific pointers.
+| Path | Meaning |
+|---|---|
+| `/Apps` | Ordinary executable AXFs; other folders can contain runnable AXFs too |
+| `/Data/XXXXXXXX` | Private file namespace for the stable hexadecimal app ID |
+| `/Resources` | Shared external assets, independent of executable size |
+| `/Documents` | User-visible public documents |
+| `/System` | Runtime-owned native environment data |
+| `/Updates` | Convenient location for AXRT update files |
 
-A complete `.axapp` is an original App message containing its name, typed App
-body, Note, linked Program and an independently validated AXF. It adds a bounded
-distribution envelope to the native body; it does not introduce another
-executable format or link application code into Runtime. A `.hpapp` file alone
-contains only the typed body, with no outer name, Note or Program message fields.
+The FAT volume is backed by the original OS filesystem. It defaults to 32 MiB
+and grows explicitly according to real available space. New geometry reserves
+metadata for supported in-place growth. Legacy geometry can require a verified
+replacement copy, so required temporary space may exceed the size increase.
+Neither opening a missing volume nor reading a damaged one silently reformats it.
 
-Files inspects that complete message and commits the package only after user
-confirmation. The original SEND/receive path retains embedded code for the
-receiving App's first START. A same-name update keeps the receiver's workspace
-and personal fields; a new App name can create a separate workspace sharing the
-installed package. Original SEND reconstructs the message from the verified
-installed AXF and current workspace, Note and Program. A permanent Bootstrap
-allocation owns the outgoing message after temporary Runtime code returns.
-Runtime itself and shared application-private files are outside that message.
+Applications use relative private leaves or explicit `ASPEX:/`, `aspex:/` and
+absolute FAT paths. `exchange:` and `workspace:` remain compatibility aliases.
+Moving an AXF does not change its application ID or private data path.
+The original stock filesystem is not exposed as a general public file namespace.
 
-Installation reconciles the committed package directory with these original
-App objects. A Catalog activation reaches an ordinary original App class
-callback. The permanent proxy first selects the original Home view, then asks
-the independently loaded Runtime to run the selected application. Returning to
-Home before calling temporary code also establishes a valid view when Runtime
-is absent or disabled. The application owns a managed graphical surface during
-its invocation; cleanup releases it and redraws the original view.
+During USB transfer, the host owns the FAT volume and normal device-side access
+is blocked. Shell file/directory handles close before ownership transfer.
+USB teardown stops active callbacks and endpoints before Runtime can return.
+A dirty/disconnected volume remains a recovery case requiring explicit repair.
 
-`ASPEX(id,a,b)` remains the separate native-function interface for HP PPL.
-Graphical Catalog entries use zero-argument GUI entry semantics. Original
-numeric-object returns have their original dispatcher ownership rules; a GUI
-activation cannot transfer an unrooted expression object to a nonexistent
-expression caller.
+## Update and migration
 
-## Transactions and persistence
+AXF copy/move/delete is ordinary file management. There is no new per-app
+original Catalog object, installed package bank or PPL wrapper in the normal
+3.0 path. Legacy format readers and test fixtures remain for migration and
+regression coverage.
 
-Runtime and application packages use independent two-bank publication protocols.
-A transfer first builds staging state. SEAL validates the complete container,
-writes a bank that is not the currently usable version, verifies its contents
-and commits it through the original cache and NAND-mapping services before
-publishing a checksummed journal. A failure before publication leaves the
-previous installed version selected. Recovery validates actual bank contents;
-it does not assume that the newest journal necessarily references usable code.
+AXRT update uses the permanent Bootstrap transaction service: validate, write
+the inactive bank, read back and verify, then publish a checksummed journal.
+The running image stays resident; activation occurs on a later Aspex session.
+The immutable recovery Runtime remains available independently of mutable banks.
 
-Disabling Runtime publishes a tombstone, so automatic fallback cannot silently
-reactivate it. Purging truncates only the owned Runtime payload and staging
-files. The permanent compatibility class, ordinary user data, installed AXF
-packages and application-private data remain available for a later reinstall.
-Full NAND rollback is a separate disaster-recovery operation with an older data
-timestamp; it is not the Runtime uninstall path.
+Before normal AXF execution, an optional native preparation/migration callback
+prepares the volume and preserves legacy data. Failure leaves the Shell's disk
+and file tools available, reports that originals remain, and blocks RUN.
+DISK provides an explicit retry; successful create/grow retries preparation.
+This avoids running applications while their legacy data migration is incomplete.
 
-Application removal commits its directory state before reconciling the original
-Catalog. A later bank-cleanup error does not undo the committed removal. Private
-application data is associated with the stable application identifier, allowing
-reinstallation to recover its own files. Applications must not reuse another
-publisher's identifiers.
+## Evidence boundaries
 
-Original SAVE copies are separate named App objects with the same package ID.
-Each owns its metadata body and its original note, Program and settings. Runtime
-reconciliation updates all copies without renaming them or replacing user
-content. Catalog Delete removes only the selected copy while another exists;
-the last copy triggers package removal. Explicit PPL package removal and
-original Clear All remove all relevant copies. Named private SDK files remain
-scoped to the package ID. Workspace files are serialized inside each original
-App body: SAVE copies their current bytes and subsequent changes remain
-independent. The application chooses which scope owns its data.
-
-Full Bootstrap removal requires transforming the saved native class and command
-references before booting stock firmware. The migration creates ordinary
-Function placeholders and retains shared private files on the data volume.
-Exact replaced native App bodies, including their workspace-file records, are
-held in the verified external recovery archive. A stock Function cannot execute
-the former native program or recover those records by itself. Archive integrity
-is checked before applying changes; keep it until restoration of the native
-objects and their resources is verified. See
-[persistent-object migration](development/bootstrap-migration.md).
-
-Rev 19148's data-drive `DriveFlush` handler does not commit its NAND mapping.
-An ordinary OFF can therefore complete the original save path while a later
-cold file lookup still resolves older physical pages. Bootstrap and Runtime
-share an adapter that first flushes the original filesystem/cache and then
-calls the original non-destructive NSSM/mapper flush routine. The two phases
-leave drives initialized; the adapter never calls filesystem shutdown.
-
-The integration image also corrects the original empty zone-map constructor's
-starting block. In the observed system-first NAND layout, that constructor
-otherwise selects unused space in a system region, which the mapper later
-rejects when retiring the old map. An exact two-byte Thumb substitution uses
-the data/hidden-region map reserve already computed by the original initializer.
-It leaves the original scan, metadata, erase/write and error checks in place.
-The builder checks the original instruction and surrounding code before making
-this change; the installation runner requires the repaired image. This does
-not change the NAND partition layout or format the data volume.
-
-The bank is committed before its journal is published. A final barrier follows
-the journal and Catalog reconciliation, and write-mode SDK file close also
-runs that barrier. Scope cleanup uses the same close path. The controlled USB
-stream receipt executes bootstrap operation `ASPEXRT(7,0,0)` to commit the
-ordinary Program source transferred after the last SEAL. This operation remains
-available even when Runtime is absent or its journals are unreadable.
-
-The adapter preserves the first exposed nonzero original status. A management
-failure after publication does not imply rollback: callers must inspect the
-committed package state before retrying. The original NSSM helper itself does
-not propagate every internal merge error, and a zero status is not a guarantee
-against arbitrary media failures. Cold file recovery and physical flash
-durability remain separate from an observed successful call. See the
-version-bound results in [Acceptance](acceptance.md).
-
-## Files and the exchange volume
-
-Aspex Files is an ordinary independent AXF using the public service table. It
-provides file browsing, package inspection and explicit install confirmation;
-applications continue to launch from the original Apps Catalog. PC Manager and
-bounded original Program streams remain optional provisioning, diagnostic and
-recovery tools. The checked Windows Connectivity Kit has no App-file import UI.
-
-The exchange volume is a FAT image stored in an owned file in the original
-filesystem. Files initially offers a 4 MiB volume. It neither reformats nor
-exports raw NAND, and the calculator's physical flash capacity is not a claim
-about available exchange capacity. Application-private files, original-workspace
-files and exchange paths remain separate API scopes. Exchange resources are
-addressed through explicit paths and capabilities.
-
-USB mode temporarily gives the host exclusive access to that volume through
-standard Mass Storage and the original USB controller and BOT task. Calculator
-exchange operations are blocked while the host owns it. The adapter presents
-file-backed sectors; it does not install a second USB controller or expose the
-original vendor NAND/updater commands. Owned DMA storage keeps CPU virtual
-addresses distinct from controller physical addresses, checks the translated
-page extent and performs the required directional cache maintenance. The
-original controller driver retains ownership of transfer descriptors.
-
-Safe eject commits the exchange data and completes the command's original USB
-status phase before normal shutdown restores the original HID interface. An
-unexpected disconnect leaves a recovery state and blocks calculator-side
-writes. Reconnection permits copying out data and checking FAT before a clean
-eject; no failure path silently formats the volume. An observed filesystem or
-USB success does not by itself guarantee survival of arbitrary power loss.
-
-## ABI, resources and limits
-
-The versioned service table begins with a stable prefix. Applications declare
-their required major/minor ABI and capabilities; the loader rejects an
-incompatible requirement before entry. ABI 1.4 added named private files and
-realloc; ABI 1.5 added original-workspace files; ABI 1.6 adds random access,
-path-based operations and exchange-volume services. Each retains the preceding
-table prefix. Existing ABI 1.0–1.5 applications still use their declared minimum
-Core, firmware and capability requirements.
-
-Memory allocations and file handles are tracked in an invocation-owned linked
-resource set. The dynamic package directory, streaming staging copy and actual
-file/allocator contracts replace the earlier four-application, eight-kilobyte
-package and fixed resource-array limits. Arithmetic overflow, malformed metadata,
-relocation bounds and the original signed I/O count remain checked. Available
-calculator memory and original file-store capacity still bound usable workloads.
-
-Capabilities describe API availability; they do not isolate native code.
-Applications execute in the OS address space with the same cooperative failure
-model as other native extensions. Returning normally allows deterministic
-resource cleanup. Arbitrary memory corruption, a nonreturning application or an
-unhandled CPU exception cannot be recovered as if it were a protected process.
-
-## Version profiles and evidence
-
-Original function addresses and structure layouts belong to the Rev 19148
-adapter. Firmware preparation requires an exact stock image hash, then verifies
-the affected original instructions, descriptors, class table and pager bounds.
-An unknown displayed revision does not select a guessed address map.
-
-Host tests validate container and transaction contracts. Original-OS acceptance
-uses the pinned EmuGII model, the original updater, ordinary USB transfers and
-front-panel events. After functional ROM boot, observers prohibit guest register,
-code and forced-resume mutations. Dynamic evidence binds relocated Runtime and
-AXF bytes to their independently built containers. Those distinctions are
-essential to interpreting [acceptance](acceptance.md) and
-[physical-device compatibility](compatibility.md).
-
-For MSC, USB/IP connects the maintained controller model to a real host kernel;
-the calculator still executes the original ARM USB task and storage services.
-Record successful copy, safe eject, reconnect and calculator-side readback with
-their exact model, firmware, Runtime and application identities. A Linux result
-does not establish Windows, macOS or physical-controller acceptance. The known
-Rev 17818 device's original HID backup is a separate baseline, and its native
-address profile remains unaccepted. See the
-[host and device table](user/compatibility.md#usb-host-acceptance) for current
-results rather than inferring them from the protocol design.
+Host tests verify resource cleanup, FAT operations, migration failure behavior,
+Shell navigation and update protocols. ARM newlib tests execute real target
+library code with controlled service fixtures. Original-OS emulator operations,
+USB-host behavior and physical durability require separate exact-build receipts.
+See [3.0 acceptance](acceptance/3.0.0.md) and [compatibility](user/compatibility.md).

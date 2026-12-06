@@ -229,10 +229,13 @@ poetry run python runtime/build.py --apps dist/apps --out build/loader-checks
 ```
 
 The first command checks scoped resource failure paths and the C adapters with
-ASan/UBSan on the host. Its tiny host `reent.h` fixture is used only for adapter
+ASan/UBSan on the host, then executes the pinned ARM newlib stdio contracts in
+an ARM fixture. Its tiny host `reent.h` fixture is used only for host adapter
 contracts; target builds always use actual newlib headers and archives. The
 second validates application loading and file transactions with an aborting
-ARM-entry stub. Neither command claims original-OS execution.
+ARM-entry stub and requires application test fixtures from
+`apps/build.py --include-test-fixtures`. Neither command claims original-OS
+execution.
 
 Separate integration acceptance must copy an ordinary AXF through USB, enter
 the built-in Shell through the original Aspex entry, run the file, observe the

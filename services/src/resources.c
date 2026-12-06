@@ -28,9 +28,10 @@ void ax_services_workspace(struct ax_service_scope* s, struct ax_api* api, void*
   s->workspace_backend = backend;
   api->capabilities |= AX_CAP_WORKSPACE_FILES;
 }
-ax_status ax_services_share_volume(struct ax_service_scope* child, struct ax_service_scope* parent) {
-  if (!scope(child) || !scope(parent) || child == parent || child->path_volume || child->path_parent ||
-      child->files || child->directories || !parent->paths)
+ax_status ax_services_share_volume(struct ax_service_scope* child,
+                                   struct ax_service_scope* parent) {
+  if (!scope(child) || !scope(parent) || child == parent || child->path_volume ||
+      child->path_parent || child->files || child->directories || !parent->paths)
     return AX_E_ARGUMENT;
   /* Synchronous nesting only; a session outlives all its children. */
   for (struct ax_service_scope* at = parent; at; at = at->path_parent)
@@ -258,13 +259,12 @@ static ax_i32 private_open(struct ax_service_scope* s, const char* leaf, ax_u32 
     path[14] = '/';
     for (ax_u32 i = 0; i <= bytes; ++i)
       path[15 + i] = leaf[i];
-    static const ax_u32 flags[] = {
-        AX_PATH_READ,
-        AX_PATH_WRITE | AX_PATH_CREATE | AX_PATH_TRUNCATE,
-        AX_PATH_READ | AX_PATH_WRITE,
-        AX_PATH_READ | AX_PATH_WRITE | AX_PATH_CREATE | AX_PATH_TRUNCATE,
-        AX_PATH_WRITE | AX_PATH_CREATE | AX_PATH_APPEND,
-        AX_PATH_READ | AX_PATH_WRITE | AX_PATH_CREATE | AX_PATH_APPEND};
+    static const ax_u32 flags[] = {AX_PATH_READ,
+                                   AX_PATH_WRITE | AX_PATH_CREATE | AX_PATH_TRUNCATE,
+                                   AX_PATH_READ | AX_PATH_WRITE,
+                                   AX_PATH_READ | AX_PATH_WRITE | AX_PATH_CREATE | AX_PATH_TRUNCATE,
+                                   AX_PATH_WRITE | AX_PATH_CREATE | AX_PATH_APPEND,
+                                   AX_PATH_READ | AX_PATH_WRITE | AX_PATH_CREATE | AX_PATH_APPEND};
     status = path_open(s, path, flags[mode - 1]);
   }
   s->backend->release(path);

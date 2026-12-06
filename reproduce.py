@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Build bootstrap, external Runtime, apps and installers; optionally patch a local OS image.
+"""Build bootstrap, resident Runtime and independent AXFs; optionally patch a local OS image.
 
-This command runs the loader's host transaction checks. Original-OS execution
-is recorded separately by the emulator workflow; building does not run apps.
+This command runs host loader/Shell/resource checks and ARM newlib contracts.
+Original-OS execution is recorded separately by the emulator workflow.
 """
 
 from __future__ import annotations
@@ -153,7 +153,6 @@ def main() -> int:
 
     save()
     try:
-        run("bootstrap", "bootstrap/build.py", "--out", out / "bootstrap")
         run(
             "runtime-module",
             "integration/build_runtime.py",
@@ -163,8 +162,17 @@ def main() -> int:
             out / "runtime",
         )
         run(
+            "bootstrap",
+            "bootstrap/build.py",
+            "--out",
+            out / "bootstrap",
+            "--recovery-runtime",
+            out / "runtime/aspex-runtime.axrt",
+        )
+        run(
             "applications",
             "apps/build.py",
+            "--include-test-fixtures",
             "--out",
             out / "app-build",
             "--dist",
@@ -219,65 +227,38 @@ def main() -> int:
             "exit_code": 0,
             "log": "sdk-checks/resources-test.log",
         }
-        installers: list[dict[str, object]] = []
-        app_records = [
+        run_command(
+            "runtime-shell-contracts",
+            [sys.executable, "-m", "unittest", "tests.test_shell", "-v"],
+        )
+        shell_report = {
+            "schema": "aspex.shell.contract-checks.v1",
+            "result": "pass",
+            "arm_execution": False,
+            "original_os_execution": False,
+            "source_sha256": {
+                name: digest(ROOT / name)
+                for name in (
+                    "runtime/src/shell.c",
+                    "runtime/include/ax_shell.h",
+                    "runtime/tests/test_shell.c",
+                    "tests/test_shell.py",
+                    "services/include/aspex.h",
+                    "sdk/include/aspex_text.h",
+                )
+            },
+        }
+        (out / "shell-checks.json").write_text(json.dumps(shell_report, indent=2) + "\n")
+        receipt["host_shell_contracts"] = {"result": "pass", "report": "shell-checks.json"}
+        all_app_records = [
             object_value(value, "application")
             for value in list_value(applications["applications"], "applications")
         ]
-        for app in app_records:
-            artifact = str_value(app["artifact"], "artifact")
-            run(
-                "stream-" + artifact,
-                "apps/tools/make_installer.py",
-                out / "apps" / (artifact + ".axf"),
-                "--name",
-                "AXCHUNK",
-                "--stream",
-                "--out",
-                out / "installers",
-            )
-            generated = load_object(out / "installers" / (artifact + ".stream.json"))
-            if (
-                object_value(list_value(generated["packages"], "packages")[0], "package")["sha256"]
-                != app["sha256"]
-            ):
-                raise ValueError("Installer does not reproduce its full independent AXF")
-            installers.append(
-                {
-                    "artifact": artifact,
-                    "program_name": "AXCHUNK",
-                    "manifest": artifact + ".stream.json",
-                    "app_id": app["app_id"],
-                    "version": app["app_version"],
-                }
-            )
-        run(
-            "runtime-stream",
-            "apps/tools/make_installer.py",
-            out / "runtime/aspex-runtime.axrt",
-            "--name",
-            "AXCHUNK",
-            "--stream",
-            "--out",
-            out / "installers",
-        )
-        stream_packages: list[object] = []
-        stream_parts: list[object] = []
-        primary_stream = {
-            "schema": "aspex.program-stream.v1",
-            "program_name": "AXCHUNK",
-            "packages": stream_packages,
-            "parts": stream_parts,
-        }
-        for stem in ("aspex-runtime", "graphpad-1.0.0"):
-            generated_stream = load_object(out / "installers" / (stem + ".stream.json"))
-            stream_packages.extend(list_value(generated_stream["packages"], "packages"))
-            stream_parts.extend(list_value(generated_stream["parts"], "parts"))
-        (out / "installers/imports-graphpad.stream.json").write_text(
-            json.dumps(primary_stream, indent=2) + "\n"
-        )
-        receipt["primary_stream_manifest"] = "installers/imports-graphpad.stream.json"
-        receipt["installers"] = installers
+        app_records = [app for app in all_app_records if not app.get("test_only", False)]
+        receipt["test_fixture_applications"] = [
+            app["artifact"] for app in all_app_records if app.get("test_only", False)
+        ]
+        receipt["deployment"] = "Bootstrap with immutable recovery Runtime; ordinary FAT AXFs"
         receipt["runtime_sha256"] = core["sha256"]
         receipt["runtime_elf_sha256"] = core["elf_sha256"]
         receipt["firmware_sha256"] = None
@@ -310,8 +291,6 @@ def main() -> int:
         if stock:
             artifact_paths.append(out / "firmware/aspex-runtime-rev19148.sb")
         artifact_paths += sorted((out / "apps").glob("*.axf"))
-        artifact_paths += sorted((out / "apps").glob("*.axapp"))
-        artifact_paths += sorted((out / "installers").glob("*.ppl"))
         receipt["deliverable_sha256"] = {
             str(path.relative_to(out)): digest(path) for path in artifact_paths
         }

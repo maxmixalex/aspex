@@ -1,3 +1,5 @@
+> Historical 2.x tooling guide. Its complete-App and Program installation steps do not apply to Aspex 3.0. Use the [current quick start](quickstart.md) and [3.0 deployment guide](../installation.md); physical native support is not established by the old USB/object-backup results.
+
 # Windows PC Manager
 
 PC Manager is an optional desktop companion for supplied Aspex packages. It inspects

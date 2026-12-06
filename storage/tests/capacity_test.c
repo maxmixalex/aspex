@@ -49,9 +49,12 @@ static ax_status sync_at(void* opaque) {
   medium->syncs++;
   return medium->syncs == medium->fail_sync ? AX_E_IO : AX_OK;
 }
-static ax_u32 size_at(void* opaque) { return ((struct medium*)opaque)->size; }
+static ax_u32 size_at(void* opaque) {
+  return ((struct medium*)opaque)->size;
+}
 static struct ax_exchange_backend backend(struct medium* medium) {
-  return (struct ax_exchange_backend){medium, read_at, write_at, sync_at, size_at, allocate, release};
+  return (struct ax_exchange_backend){medium,  read_at,  write_at, sync_at,
+                                      size_at, allocate, release};
 }
 static void init(struct medium* medium, ax_u32 sectors, ax_u32 maximum) {
   *medium = (struct medium){.size = AX_EXCHANGE_HEADER_BYTES + sectors * 512u,
@@ -61,13 +64,14 @@ static void init(struct medium* medium, ax_u32 sectors, ax_u32 maximum) {
 }
 static void seed(struct ax_exchange* volume) {
   ax_status prepared = ax_exchange_prepare_primary(volume);
-  if (prepared) fprintf(stderr, "prepare status %d\n", prepared);
+  if (prepared)
+    fprintf(stderr, "prepare status %d\n", prepared);
   assert(prepared == AX_OK);
   assert(ax_exchange_prepare_primary(volume) == AX_OK);
   assert(ax_exchange_mkdir(volume, "/Documents/测试") == AX_OK);
   struct ax_exchange_file* file;
   assert(ax_exchange_file_open(volume, "/Documents/测试/retained.bin",
-         AX_EXCHANGE_OPEN_WRITE | AX_EXCHANGE_OPEN_CREATE, &file) == AX_OK);
+                               AX_EXCHANGE_OPEN_WRITE | AX_EXCHANGE_OPEN_CREATE, &file) == AX_OK);
   ax_u8 chunk[1024];
   for (ax_u32 i = 0; i < sizeof chunk; ++i)
     chunk[i] = (ax_u8)(i * 31u + 11u);
@@ -79,15 +83,15 @@ static void seed(struct ax_exchange* volume) {
   assert(ax_exchange_file_close(file) == AX_OK);
 }
 static void verify(struct ax_exchange* volume) {
-  static const char* const directories[] = {
-      "/Apps", "/Data", "/Resources", "/Documents", "/System", "/Updates"};
+  static const char* const directories[] = {"/Apps",      "/Data",   "/Resources",
+                                            "/Documents", "/System", "/Updates"};
   struct ax_exchange_info info;
   for (unsigned i = 0; i < sizeof directories / sizeof directories[0]; ++i)
     assert(ax_exchange_stat(volume, directories[i], &info) == AX_OK &&
            (info.attributes & AX_EXCHANGE_ATTRIBUTE_DIRECTORY));
   struct ax_exchange_file* file;
   assert(ax_exchange_file_open(volume, "/Documents/测试/retained.bin", AX_EXCHANGE_OPEN_READ,
-                              &file) == AX_OK);
+                               &file) == AX_OK);
   ax_u8 chunk[1024];
   for (ax_u32 i = 0; i < 7; ++i) {
     ax_u32 read;

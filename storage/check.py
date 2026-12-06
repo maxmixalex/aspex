@@ -12,8 +12,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from storage.tests.check_usb_dma import check as check_usb_dma
 from migration.check import environment_compile_command
+from storage.tests.check_stock_backing import check as check_stock_backing
+from storage.tests.check_usb_dma import check as check_usb_dma
 
 
 def compile_command(output: Path, test: str = "exchange") -> list[str]:
@@ -53,6 +54,7 @@ def check(output: Path) -> None:
         ROOT / "toolchain/sysroot/usr/bin/arm-none-eabi-gcc"
     )
     check_usb_dma(output / "usb-dma", compiler)
+    check_stock_backing(output / "stock-backing", compiler)
 
 
 def main() -> None:

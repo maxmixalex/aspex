@@ -14,8 +14,8 @@ static void line(void* surface, int32_t x1, int32_t y1, int32_t x2, int32_t y2, 
   uint32_t* words = surface;
   uint32_t child = words[6];
   words[6] = 0;
-  ((void (*)(void*, int32_t, int32_t, int32_t, int32_t, uint32_t))AX19148_LINE)(
-      surface, x1, y1, x2, y2, shade);
+  ((void (*)(void*, int32_t, int32_t, int32_t, int32_t, uint32_t))AX19148_LINE)(surface, x1, y1, x2,
+                                                                                y2, shade);
   words[6] = child;
 }
 static void* surface(void) {
@@ -66,7 +66,8 @@ void ax_boot_open_shell(void) {
   int32_t status = ax_platform_entry_ensure();
   ((int (*)(void*, const void*))0x10B5AFu)(manager, 0);
   if (status) {
-    ax_catalog_message("Aspex entry conflicts with existing data.\nRename the original Aspex object.", status);
+    ax_catalog_message(
+        "Aspex entry conflicts with existing data.\nRename the original Aspex object.", status);
     return;
   }
   status = enter();
@@ -112,5 +113,8 @@ void ax_boot_open_shell(void) {
   }
   void* screen = surface();
   if (screen)
-    ((void (*)(void*, uint32_t))AX19148_REDRAW)(screen, 0);
+    /* The editor can leave the original surface marked already painted.
+     * Its normal conditional refresh then retains the Shell's pixels. The
+     * original redraw service's second argument requests a full repaint. */
+    ((void (*)(void*, uint32_t))AX19148_REDRAW)(screen, 1);
 }

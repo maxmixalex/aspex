@@ -368,8 +368,8 @@ int main(int argc, char** argv) {
   assert(ax_storage_services.inspect(&state.scope, "/Apps/read-error.axf", &info) == AX_E_IO);
   assert(!input.opened && !state.live);
   state.read_failure = 0;
-  assert(ax_storage_services.install_progress(&state.scope, "/Apps/corrupt.axf", &info,
-                                              progress, &state) == AX_E_TYPE);
+  assert(ax_storage_services.install_progress(&state.scope, "/Apps/corrupt.axf", &info, progress,
+                                              &state) == AX_E_TYPE);
   assert(!(state.phases & (1u << AX_INSTALL_COMPLETE)) && !state.writes);
   free(input.data);
   puts("PASS: direct FAT loader, bounded metadata, old ABI bounds, OOM, CRC and read cleanup");
@@ -377,8 +377,12 @@ int main(int argc, char** argv) {
 }
 
 ax_status ax_storage_resize(void* context, ax_u32 sectors) {
-  (void)context; (void)sectors; return AX_E_UNAVAILABLE;
+  (void)context;
+  (void)sectors;
+  return AX_E_UNAVAILABLE;
 }
 ax_status ax_storage_original_space(void* context, struct ax_storage_space* space) {
-  (void)context; (void)space; return AX_E_UNAVAILABLE;
+  (void)context;
+  (void)space;
+  return AX_E_UNAVAILABLE;
 }
