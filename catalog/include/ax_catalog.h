@@ -12,45 +12,41 @@
 #define AX_CATALOG_ENABLED 1u
 #define AX_CATALOG_GUI 1u
 
-struct ax_catalog_body
-{
-    uint32_t magic, schema, bytes, app_id;
-    uint32_t app_version, state, entry_kind, metadata_bytes;
-    /* Unmodified AXF v2 metadata TLVs follow. The body owns no pointers. */
+struct ax_catalog_body {
+  uint32_t magic, schema, bytes, app_id;
+  uint32_t app_version, state, entry_kind, metadata_bytes;
+  /* Unmodified AXF v2 metadata TLVs follow. The body owns no pointers. */
 };
 struct ax_stock_app;
 struct ax_stock_app_meta;
-struct ax_stock_app_class
-{
-    uint32_t type, localized_name, icon;
-    int (*activate)(struct ax_stock_app *);
-    void (*leave)(struct ax_stock_app *);
-    int (*read)(uint32_t, void *, uint32_t, struct ax_stock_app_meta *);
-    int (*write)(uint32_t *, void **, uint32_t, struct ax_stock_app_meta *);
-    uint32_t view_count;
-    const void *views;
-    uint32_t command_count;
-    const void *commands;
-    uint32_t secondary_count;
-    const void *secondary;
-    void (*cleanup)(struct ax_stock_app *);
-    uint32_t workspace;
-    const void *name_resolver;
+struct ax_stock_app_class {
+  uint32_t type, localized_name, icon;
+  int (*activate)(struct ax_stock_app*);
+  void (*leave)(struct ax_stock_app*);
+  int (*read)(uint32_t, void*, uint32_t, struct ax_stock_app_meta*);
+  int (*write)(uint32_t*, void**, uint32_t, struct ax_stock_app_meta*);
+  uint32_t view_count;
+  const void* views;
+  uint32_t command_count;
+  const void* commands;
+  uint32_t secondary_count;
+  const void* secondary;
+  void (*cleanup)(struct ax_stock_app*);
+  uint32_t workspace;
+  const void* name_resolver;
 };
-struct ax_stock_app_meta
-{
-    uint32_t type, version, angle, format, digits, complex_mode;
-    struct ax_catalog_body *body;
-    void *note;
-    const struct ax_stock_app_class *class_descriptor;
+struct ax_stock_app_meta {
+  uint32_t type, version, angle, format, digits, complex_mode;
+  struct ax_catalog_body* body;
+  void* note;
+  const struct ax_stock_app_class* class_descriptor;
 };
-struct ax_stock_app
-{
-    uint16_t name[32];
-    uint32_t flags;
-    int32_t cached_size;
-    struct ax_stock_app_meta meta;
-    uint8_t program[96];
+struct ax_stock_app {
+  uint16_t name[32];
+  uint32_t flags;
+  int32_t cached_size;
+  struct ax_stock_app_meta meta;
+  uint8_t program[96];
 };
 
 /* These symbols and their callbacks belong to the permanent shim. The builder
@@ -59,58 +55,54 @@ struct ax_stock_app
  * still creates exactly 15 built-in apps. */
 extern const struct ax_stock_app_class ax_catalog_class;
 extern const struct ax_stock_app_meta ax_catalog_template;
-extern const struct ax_stock_app_meta *const ax_catalog_templates[16];
-int ax_catalog_class_activate(struct ax_stock_app *);
-int ax_catalog_class_read(uint32_t, void *, uint32_t, struct ax_stock_app_meta *);
-int ax_catalog_class_write(uint32_t *, void **, uint32_t, struct ax_stock_app_meta *);
-struct ax_catalog_body *ax_catalog_load_body(struct ax_stock_app *);
-void ax_catalog_message(const char *, int32_t);
-void ax_catalog_delete_confirm(void *, uint32_t);
-void ax_catalog_clear_confirm(void *, uint32_t);
-int ax_catalog_draw_row(void *, uint32_t, uintptr_t, uintptr_t, void *, int32_t, int32_t, int32_t,
-                        int32_t *, uint32_t);
-static inline int ax_catalog_body_valid(const struct ax_catalog_body *body, uint32_t bytes)
-{
-    return body && bytes >= sizeof(*body) && body->magic == AX_CATALOG_MAGIC &&
-           body->schema == AX_CATALOG_SCHEMA && body->bytes == bytes &&
-           body->metadata_bytes == bytes - sizeof(*body) && body->entry_kind <= AX_CATALOG_GUI;
+extern const struct ax_stock_app_meta* const ax_catalog_templates[16];
+int ax_catalog_class_activate(struct ax_stock_app*);
+int ax_catalog_class_read(uint32_t, void*, uint32_t, struct ax_stock_app_meta*);
+int ax_catalog_class_write(uint32_t*, void**, uint32_t, struct ax_stock_app_meta*);
+struct ax_catalog_body* ax_catalog_load_body(struct ax_stock_app*);
+void ax_catalog_message(const char*, int32_t);
+void ax_catalog_delete_confirm(void*, uint32_t);
+void ax_catalog_clear_confirm(void*, uint32_t);
+int ax_catalog_draw_row(void*, uint32_t, uintptr_t, uintptr_t, void*, int32_t, int32_t, int32_t,
+                        int32_t*, uint32_t);
+static inline int ax_catalog_body_valid(const struct ax_catalog_body* body, uint32_t bytes) {
+  return body && bytes >= sizeof(*body) && body->magic == AX_CATALOG_MAGIC &&
+         body->schema == AX_CATALOG_SCHEMA && body->bytes == bytes &&
+         body->metadata_bytes == bytes - sizeof(*body) && body->entry_kind <= AX_CATALOG_GUI;
 }
 
 /* External Runtime code: copy borrowed metadata, serialize .hpapp through
  * the original typed-file API, verify its bytes, then register the original
  * App object. Names use the same 31 UTF-16-unit bound as stock Save As. */
-struct ax_catalog_info
-{
-    uint32_t app_id, version, state, entry_kind;
-    const char *display_name;
-    uint32_t display_name_bytes;
-    const uint8_t *metadata;
-    uint32_t metadata_bytes;
+struct ax_catalog_info {
+  uint32_t app_id, version, state, entry_kind;
+  const char* display_name;
+  uint32_t display_name_bytes;
+  const uint8_t* metadata;
+  uint32_t metadata_bytes;
 };
-struct ax_catalog_result
-{
-    uint32_t app_id, version, created, updated, removed;
-    int32_t status;
+struct ax_catalog_result {
+  uint32_t app_id, version, created, updated, removed;
+  int32_t status;
 };
-enum ax_catalog_error
-{
-    AX_CATALOG_OK = 0,
-    AX_CATALOG_LAST_COPY = 1, /* no deletion: caller must uninstall the package */
-    AX_CATALOG_ARGUMENT = -1,
-    AX_CATALOG_MEMORY = -2,
-    AX_CATALOG_IO = -3,
-    AX_CATALOG_CONFLICT = -4,
-    AX_CATALOG_STATE = -5
+enum ax_catalog_error {
+  AX_CATALOG_OK = 0,
+  AX_CATALOG_LAST_COPY = 1, /* no deletion: caller must uninstall the package */
+  AX_CATALOG_ARGUMENT = -1,
+  AX_CATALOG_MEMORY = -2,
+  AX_CATALOG_IO = -3,
+  AX_CATALOG_CONFLICT = -4,
+  AX_CATALOG_STATE = -5
 };
-int32_t ax_catalog_upsert(const struct ax_catalog_info *, struct ax_catalog_result *);
-int32_t ax_catalog_remove(uint32_t app_id, struct ax_catalog_result *);
-int32_t ax_catalog_remove_copy(struct ax_stock_app *, uint32_t app_id, struct ax_catalog_result *);
-struct ax_stock_app *ax_catalog_find(uint32_t app_id);
+int32_t ax_catalog_upsert(const struct ax_catalog_info*, struct ax_catalog_result*);
+int32_t ax_catalog_remove(uint32_t app_id, struct ax_catalog_result*);
+int32_t ax_catalog_remove_copy(struct ax_stock_app*, uint32_t app_id, struct ax_catalog_result*);
+struct ax_stock_app* ax_catalog_find(uint32_t app_id);
 uint32_t ax_catalog_native_count(void);
 uint32_t ax_catalog_stock_count(void);
-struct ax_stock_app *ax_catalog_stock_at(uint32_t);
-uint32_t ax_catalog_stock_id(struct ax_stock_app *);
-uint32_t ax_catalog_name_utf16(uint16_t out[32], const char *, uint32_t);
+struct ax_stock_app* ax_catalog_stock_at(uint32_t);
+uint32_t ax_catalog_stock_id(struct ax_stock_app*);
+uint32_t ax_catalog_name_utf16(uint16_t out[32], const char*, uint32_t);
 
 #if UINTPTR_MAX == UINT32_MAX
 _Static_assert(sizeof(struct ax_stock_app_class) == 64, "stock class layout");

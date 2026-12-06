@@ -62,85 +62,79 @@ typedef ax_i32 ax_status;
 
 /* All input objects and the original argv[argc] context are borrowed for this
  * invocation. Apps never retain, mutate, cache, dispose or release them. */
-struct ax_call
-{
-    ax_u32 argc;
-    const ax_value *const *argv;
-    const void *context;
+struct ax_call {
+  ax_u32 argc;
+  const ax_value* const* argv;
+  const void* context;
 };
 /* A successful OBJECT is immediately handed to the stock dispatcher by Core:
  * either a fresh count-zero original object or a non-owned stock constant.
  * After receiving an OBJECT, an app must return AX_OK without another failure
  * branch. Never release a count-zero result or raw-free an object pool slot. */
-struct ax_result
-{
-    ax_u32 kind;
-    union
-    {
-        ax_u32 number;
-        ax_value *object;
-    } value;
+struct ax_result {
+  ax_u32 kind;
+  union {
+    ax_u32 number;
+    ax_value* object;
+  } value;
 };
 /* Preserved ABI 1.1 type/slot; this minimal Core exports it as NULL without
  * FILE_READ or FIXED_FILE_TEST capability. Original slot semantics were:
  * IDs 0 ASPEXFS.hpprgm, 1 ASPEXNO.hpprgm absent, 2 ASPEXTST.dat read,
  * 3 ASPEXTST.dat fixed replacement/read. limit<=64; successful opens close
  * exactly once. Raw signed results are preserved; uncalled operations=-6. */
-struct ax_file_sample
-{
-    ax_i32 open_result, read_result, tail_result, close_result;
-    ax_i32 write_open_result, write_result, write_close_result;
-    ax_u32 count, checksum;
+struct ax_file_sample {
+  ax_i32 open_result, read_result, tail_result, close_result;
+  ax_i32 write_open_result, write_result, write_close_result;
+  ax_u32 count, checksum;
 };
-struct ax_api
-{
-    ax_u32 magic;
-    ax_u16 major, minor;
-    ax_u32 size, firmware_revision, capabilities;
-    ax_status (*negotiate)(ax_u32, ax_u32, ax_u32, ax_u32);
-    ax_u32 (*type)(const ax_value *);
-    ax_status (*read_u31)(const ax_value *, ax_u32 *);
-    ax_u32 (*time_now)(void);   /* firmware units, not calibrated milliseconds */
-    ax_u32 (*key_wait)(ax_u32); /* finite 0..30000, D2 internal event possible */
-    ax_status (*numeric_add)(const struct ax_call *, struct ax_result *);
-    ax_status (*stock_modal)(const struct ax_call *, struct ax_result *);    /* NULL here */
-    ax_status (*fixed_file_sample)(ax_u32, ax_u32, struct ax_file_sample *); /* NULL here */
-    /* ABI 1.2: borrowed validated G0 only. Do not free or retain surface.
-     * Drawing restores the original child-layer field before returning.
-     * redraw invokes original UI restoration, not a framebuffer flush. */
-    void *(*surface)(void);
-    void (*pixel)(void *, ax_i32, ax_i32, ax_u32);
-    void (*line)(void *, ax_i32, ax_i32, ax_i32, ax_i32, ax_u32);
-    void (*redraw)(void *);
-    /* ABI 1.3. Context is borrowed for this one synchronous invocation.
-     * File slots map to private app-id names. READ opens existing data;
-     * WRITE replaces it. Handles, buffers and surfaces cannot outlive the
-     * call. Core cleans up resources on return, including app errors. */
-    void *context;
-    ax_i32 (*file_open)(void *, ax_u32 slot, ax_u32 mode);
-    ax_i32 (*file_read)(void *, ax_i32 handle, void *, ax_u32 count);
-    ax_i32 (*file_write)(void *, ax_i32 handle, const void *, ax_u32 count);
-    ax_status (*file_close)(void *, ax_i32 handle);
-    void *(*mem_alloc)(void *, ax_u32 bytes);
-    ax_status (*mem_free)(void *, void *);
-    void *(*managed_surface)(void *);
-    ax_status (*managed_redraw)(void *);
-    /* ABI 1.4. Names are UTF-8 leaves in the app's private namespace.
-     * Slots 0..255 preserve ABI 1.3 filenames; all u32 slots are accepted.
-     * Counts and allocation sizes are representation-checked, then the
-     * original filesystem/allocator decides available resources. */
-    ax_i32 (*file_open_named)(void *, const char *, ax_u32 mode);
-    void *(*mem_realloc)(void *, void *, ax_u32 bytes);
+struct ax_api {
+  ax_u32 magic;
+  ax_u16 major, minor;
+  ax_u32 size, firmware_revision, capabilities;
+  ax_status (*negotiate)(ax_u32, ax_u32, ax_u32, ax_u32);
+  ax_u32 (*type)(const ax_value*);
+  ax_status (*read_u31)(const ax_value*, ax_u32*);
+  ax_u32 (*time_now)(void);   /* firmware units, not calibrated milliseconds */
+  ax_u32 (*key_wait)(ax_u32); /* finite 0..30000, D2 internal event possible */
+  ax_status (*numeric_add)(const struct ax_call*, struct ax_result*);
+  ax_status (*stock_modal)(const struct ax_call*, struct ax_result*);     /* NULL here */
+  ax_status (*fixed_file_sample)(ax_u32, ax_u32, struct ax_file_sample*); /* NULL here */
+  /* ABI 1.2: borrowed validated G0 only. Do not free or retain surface.
+   * Drawing restores the original child-layer field before returning.
+   * redraw invokes original UI restoration, not a framebuffer flush. */
+  void* (*surface)(void);
+  void (*pixel)(void*, ax_i32, ax_i32, ax_u32);
+  void (*line)(void*, ax_i32, ax_i32, ax_i32, ax_i32, ax_u32);
+  void (*redraw)(void*);
+  /* ABI 1.3. Context is borrowed for this one synchronous invocation.
+   * File slots map to private app-id names. READ opens existing data;
+   * WRITE replaces it. Handles, buffers and surfaces cannot outlive the
+   * call. Core cleans up resources on return, including app errors. */
+  void* context;
+  ax_i32 (*file_open)(void*, ax_u32 slot, ax_u32 mode);
+  ax_i32 (*file_read)(void*, ax_i32 handle, void*, ax_u32 count);
+  ax_i32 (*file_write)(void*, ax_i32 handle, const void*, ax_u32 count);
+  ax_status (*file_close)(void*, ax_i32 handle);
+  void* (*mem_alloc)(void*, ax_u32 bytes);
+  ax_status (*mem_free)(void*, void*);
+  void* (*managed_surface)(void*);
+  ax_status (*managed_redraw)(void*);
+  /* ABI 1.4. Names are UTF-8 leaves in the app's private namespace.
+   * Slots 0..255 preserve ABI 1.3 filenames; all u32 slots are accepted.
+   * Counts and allocation sizes are representation-checked, then the
+   * original filesystem/allocator decides available resources. */
+  ax_i32 (*file_open_named)(void*, const char*, ax_u32 mode);
+  void* (*mem_realloc)(void*, void*, ax_u32 bytes);
 };
-typedef ax_status (*ax_app_entry)(const struct ax_api *, const struct ax_call *,
-                                  struct ax_result *);
+typedef ax_status (*ax_app_entry)(const struct ax_api*, const struct ax_call*, struct ax_result*);
 #ifdef __arm__
 #if defined(__cplusplus)
 #define AX_STATIC_ASSERT static_assert
 #else
 #define AX_STATIC_ASSERT _Static_assert
 #endif
-AX_STATIC_ASSERT(sizeof(ax_u32) == 4 && sizeof(void *) == 4, "ARM 32-bit ABI");
+AX_STATIC_ASSERT(sizeof(ax_u32) == 4 && sizeof(void*) == 4, "ARM 32-bit ABI");
 AX_STATIC_ASSERT(__builtin_offsetof(struct ax_api, fixed_file_sample) == 48, "ABI 1.0 prefix");
 AX_STATIC_ASSERT(__builtin_offsetof(struct ax_api, surface) == 52, "ABI 1.1 prefix");
 AX_STATIC_ASSERT(__builtin_offsetof(struct ax_api, context) == 68, "ABI 1.2 prefix");

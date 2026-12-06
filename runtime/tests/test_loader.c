@@ -6,166 +6,148 @@
 #include "ax_loader.h"
 #define TEST_FILE_BYTES 131072u
 #define TEST_FILES 64u
-struct file
-{
-    unsigned char data[TEST_FILE_BYTES];
-    unsigned n, present;
+struct file {
+  unsigned char data[TEST_FILE_BYTES];
+  unsigned n, present;
 };
-struct fd
-{
-    unsigned used, file, pos, write;
+struct fd {
+  unsigned used, file, pos, write;
 };
-struct fixture
-{
-    struct file files[TEST_FILES];
-    struct fd fds[16];
-    unsigned allocs, opens, closes, publishes, fail_file, fail_after, partial, fail_alloc,
-        fail_close, fail_publish, syncs, fail_sync;
-    unsigned truncate_opens, allocation_limit;
-    unsigned long long fail_open_mask, fail_read_mask, fail_close_mask;
+struct fixture {
+  struct file files[TEST_FILES];
+  struct fd fds[16];
+  unsigned allocs, opens, closes, publishes, fail_file, fail_after, partial, fail_alloc, fail_close,
+      fail_publish, syncs, fail_sync;
+  unsigned truncate_opens, allocation_limit;
+  unsigned long long fail_open_mask, fail_read_mask, fail_close_mask;
 };
 static unsigned assertions;
 #define CHECK(x)                                                                                   \
-    do                                                                                             \
-    {                                                                                              \
-        ++assertions;                                                                              \
-        if (!(x))                                                                                  \
-        {                                                                                          \
-            fprintf(stderr, "FAIL line %u: %s\n", __LINE__, #x);                                   \
-            exit(1);                                                                               \
-        }                                                                                          \
-    } while (0)
-static unsigned index_of(uint32_t id)
-{
-    if (id == AXL_STAGE_BANK1)
-        return 59;
-    if (id == AXL_STAGE_JOURNAL0)
-        return 60;
-    if (id == AXL_STAGE_JOURNAL1)
-        return 61;
-    if (id == AXL_DIRECTORY0)
-        return 62;
-    if (id == AXL_DIRECTORY1)
-        return 63;
-    CHECK(id < 59);
-    return id;
+  do {                                                                                             \
+    ++assertions;                                                                                  \
+    if (!(x)) {                                                                                    \
+      fprintf(stderr, "FAIL line %u: %s\n", __LINE__, #x);                                         \
+      exit(1);                                                                                     \
+    }                                                                                              \
+  } while (0)
+static unsigned index_of(uint32_t id) {
+  if (id == AXL_STAGE_BANK1)
+    return 59;
+  if (id == AXL_STAGE_JOURNAL0)
+    return 60;
+  if (id == AXL_STAGE_JOURNAL1)
+    return 61;
+  if (id == AXL_DIRECTORY0)
+    return 62;
+  if (id == AXL_DIRECTORY1)
+    return 63;
+  CHECK(id < 59);
+  return id;
 }
-static int32_t opened(void *p, uint32_t id, int write)
-{
-    struct fixture *f = p;
-    unsigned file = index_of(id), h;
-    if (!write && (f->fail_open_mask & (1ull << file)))
-        return -77;
-    if (!write && !f->files[file].present)
-        return AXL_E_NOFILE;
-    for (h = 1; h < 16; h++)
-        if (!f->fds[h].used)
-            break;
-    CHECK(h < 16);
-    f->fds[h] = (struct fd){1, file, 0, (unsigned)write};
-    if (write)
-    {
-        f->files[file].present = 1;
-        f->files[file].n = 0;
-        f->truncate_opens++;
-    }
-    f->opens++;
-    return (int32_t)h;
+static int32_t opened(void* p, uint32_t id, int write) {
+  struct fixture* f = p;
+  unsigned file = index_of(id), h;
+  if (!write && (f->fail_open_mask & (1ull << file)))
+    return -77;
+  if (!write && !f->files[file].present)
+    return AXL_E_NOFILE;
+  for (h = 1; h < 16; h++)
+    if (!f->fds[h].used)
+      break;
+  CHECK(h < 16);
+  f->fds[h] = (struct fd){1, file, 0, (unsigned)write};
+  if (write) {
+    f->files[file].present = 1;
+    f->files[file].n = 0;
+    f->truncate_opens++;
+  }
+  f->opens++;
+  return (int32_t)h;
 }
-static int32_t reading(void *p, int32_t fd, void *buffer, uint32_t n)
-{
-    struct fixture *f = p;
-    struct fd *d = &f->fds[fd];
-    struct file *file = &f->files[d->file];
-    CHECK(d->used && !d->write);
-    if (f->fail_read_mask & (1ull << d->file))
-        return -77;
-    if (n > file->n - d->pos)
-        n = file->n - d->pos;
-    if (f->partial && n > f->partial)
-        n = f->partial;
-    memcpy(buffer, file->data + d->pos, n);
-    d->pos += n;
-    return (int32_t)n;
+static int32_t reading(void* p, int32_t fd, void* buffer, uint32_t n) {
+  struct fixture* f = p;
+  struct fd* d = &f->fds[fd];
+  struct file* file = &f->files[d->file];
+  CHECK(d->used && !d->write);
+  if (f->fail_read_mask & (1ull << d->file))
+    return -77;
+  if (n > file->n - d->pos)
+    n = file->n - d->pos;
+  if (f->partial && n > f->partial)
+    n = f->partial;
+  memcpy(buffer, file->data + d->pos, n);
+  d->pos += n;
+  return (int32_t)n;
 }
-static int32_t writing(void *p, int32_t fd, const void *buffer, uint32_t n)
-{
-    struct fixture *f = p;
-    struct fd *d = &f->fds[fd];
-    struct file *file = &f->files[d->file];
-    CHECK(d->used && d->write);
-    if (d->file == f->fail_file)
-    {
-        if (d->pos >= f->fail_after)
-            return -1;
-        if (n > f->fail_after - d->pos)
-            n = f->fail_after - d->pos;
-    }
-    if (f->partial && n > f->partial)
-        n = f->partial;
-    if (d->pos + n > sizeof(file->data))
-        return -1;
-    memcpy(file->data + d->pos, buffer, n);
-    d->pos += n;
-    file->n = d->pos;
-    return (int32_t)n;
+static int32_t writing(void* p, int32_t fd, const void* buffer, uint32_t n) {
+  struct fixture* f = p;
+  struct fd* d = &f->fds[fd];
+  struct file* file = &f->files[d->file];
+  CHECK(d->used && d->write);
+  if (d->file == f->fail_file) {
+    if (d->pos >= f->fail_after)
+      return -1;
+    if (n > f->fail_after - d->pos)
+      n = f->fail_after - d->pos;
+  }
+  if (f->partial && n > f->partial)
+    n = f->partial;
+  if (d->pos + n > sizeof(file->data))
+    return -1;
+  memcpy(file->data + d->pos, buffer, n);
+  d->pos += n;
+  file->n = d->pos;
+  return (int32_t)n;
 }
-static int32_t closed(void *p, int32_t fd)
-{
-    struct fixture *f = p;
-    unsigned file = f->fds[fd].file;
-    CHECK(f->fds[fd].used);
-    f->fds[fd].used = 0;
-    f->closes++;
-    return (f->fail_close || (f->fail_close_mask & (1ull << file))) ? -1 : 0;
+static int32_t closed(void* p, int32_t fd) {
+  struct fixture* f = p;
+  unsigned file = f->fds[fd].file;
+  CHECK(f->fds[fd].used);
+  f->fds[fd].used = 0;
+  f->closes++;
+  return (f->fail_close || (f->fail_close_mask & (1ull << file))) ? -1 : 0;
 }
-static void *allocated(void *p, uint32_t n)
-{
-    struct fixture *f = p;
-    if (f->fail_alloc || (f->allocation_limit && n > f->allocation_limit))
-        return 0;
-    void *v = malloc(n);
-    if (v)
-        f->allocs++;
-    return v;
+static void* allocated(void* p, uint32_t n) {
+  struct fixture* f = p;
+  if (f->fail_alloc || (f->allocation_limit && n > f->allocation_limit))
+    return 0;
+  void* v = malloc(n);
+  if (v)
+    f->allocs++;
+  return v;
 }
-static void released(void *p, void *v)
-{
-    struct fixture *f = p;
-    CHECK(f->allocs > 0);
-    f->allocs--;
-    free(v);
+static void released(void* p, void* v) {
+  struct fixture* f = p;
+  CHECK(f->allocs > 0);
+  f->allocs--;
+  free(v);
 }
-static int32_t published(void *p, void *v, uint32_t n)
-{
-    struct fixture *f = p;
-    CHECK(v && n);
-    f->publishes++;
-    return f->fail_publish ? AXL_E_RESOURCE : 0;
+static int32_t published(void* p, void* v, uint32_t n) {
+  struct fixture* f = p;
+  CHECK(v && n);
+  f->publishes++;
+  return f->fail_publish ? AXL_E_RESOURCE : 0;
 }
-static int32_t storage_synced(void *p)
-{
-    struct fixture *f = p;
-    /* A barrier must not precede the write/validation handles' closes. */
-    for (unsigned h = 1; h < 16; ++h)
-        CHECK(!f->fds[h].used);
-    ++f->syncs;
-    return f->fail_sync ? -77 : 0;
+static int32_t storage_synced(void* p) {
+  struct fixture* f = p;
+  /* A barrier must not precede the write/validation handles' closes. */
+  for (unsigned h = 1; h < 16; ++h)
+    CHECK(!f->fds[h].used);
+  ++f->syncs;
+  return f->fail_sync ? -77 : 0;
 }
-static int32_t negotiate(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
-{
-    return a == 1 && b <= AX_ABI_MINOR && c == 19148 && !(d & ~AXL_CAPS) ? 0 : -1;
+static int32_t negotiate(uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+  return a == 1 && b <= AX_ABI_MINOR && c == 19148 && !(d & ~AXL_CAPS) ? 0 : -1;
 }
-int32_t axl_native_call(uintptr_t a, const struct ax_api *b, const struct ax_call *c,
-                        struct ax_result *d, uintptr_t e, struct axl_trace *f)
-{
-    (void)a;
-    (void)b;
-    (void)c;
-    (void)d;
-    (void)e;
-    (void)f;
-    abort();
+int32_t axl_native_call(uintptr_t a, const struct ax_api* b, const struct ax_call* c,
+                        struct ax_result* d, uintptr_t e, struct axl_trace* f) {
+  (void)a;
+  (void)b;
+  (void)c;
+  (void)d;
+  (void)e;
+  (void)f;
+  abort();
 }
 static struct ax_api api = {.magic = AX_API_MAGIC,
                             .major = 1,
@@ -174,394 +156,375 @@ static struct ax_api api = {.magic = AX_API_MAGIC,
                             .firmware_revision = 19148,
                             .capabilities = AXL_CAPS,
                             .negotiate = negotiate};
-static uint32_t get(const unsigned char *p)
-{
-    return p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+static uint32_t get(const unsigned char* p) {
+  return p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
-static void put(unsigned char *p, uint32_t v)
-{
-    p[0] = (unsigned char)v;
-    p[1] = (unsigned char)(v >> 8);
-    p[2] = (unsigned char)(v >> 16);
-    p[3] = (unsigned char)(v >> 24);
+static void put(unsigned char* p, uint32_t v) {
+  p[0] = (unsigned char)v;
+  p[1] = (unsigned char)(v >> 8);
+  p[2] = (unsigned char)(v >> 16);
+  p[3] = (unsigned char)(v >> 24);
 }
-static uint32_t crc(const struct file *p)
-{
-    uint32_t c = ~0u, i, j;
-    for (i = 0; i < p->n; i++)
-    {
-        c ^= p->data[i];
-        for (j = 0; j < 8; j++)
-            c = (c >> 1) ^ ((0u - (c & 1u)) & 0xEDB88320u);
-    }
-    return ~c;
+static uint32_t crc(const struct file* p) {
+  uint32_t c = ~0u, i, j;
+  for (i = 0; i < p->n; i++) {
+    c ^= p->data[i];
+    for (j = 0; j < 8; j++)
+      c = (c >> 1) ^ ((0u - (c & 1u)) & 0xEDB88320u);
+  }
+  return ~c;
 }
-static void rechecksum(struct file *p)
-{
-    put(p->data + 84, 0);
-    put(p->data + 84, crc(p));
+static void rechecksum(struct file* p) {
+  put(p->data + 84, 0);
+  put(p->data + 84, crc(p));
 }
-static void record_checksum(struct file *p)
-{
-    put(p->data + 36, 0);
-    put(p->data + 36, crc(p));
+static void record_checksum(struct file* p) {
+  put(p->data + 36, 0);
+  put(p->data + 36, crc(p));
 }
-static struct file fixture_app(void)
-{
-    struct file f = {.n = 152, .present = 1};
-    unsigned char *p = f.data;
-    memcpy(p, "AXF5APP", 7);
-    p[8] = 1;
-    p[10] = 128;
-    put(p + 12, 0x50926);
-    put(p + 16, 0x10003);
-    put(p + 20, AXL_PLATFORM);
-    put(p + 24, 0x10003);
-    put(p + 28, 3);
-    put(p + 32, 0x10000);
-    put(p + 36, 1);
-    put(p + 40, 16);
-    put(p + 44, 4);
-    put(p + 48, 4);
-    put(p + 52, 8);
-    put(p + 56, 8);
-    put(p + 64, 2);
-    put(p + 68, 1024);
-    put(p + 76, 1048);
-    put(p + 80, 1);
-    memcpy(p + 88, "RelocationFixture", 17);
-    put(p + 128, 0xe12fff1e);
-    put(p + 132, 0x31415926);
-    put(p + 136, 4);
-    put(p + 140, 16);
-    put(p + 144, 8);
-    put(p + 148, 12);
-    rechecksum(&f);
-    return f;
+static struct file fixture_app(void) {
+  struct file f = {.n = 152, .present = 1};
+  unsigned char* p = f.data;
+  memcpy(p, "AXF5APP", 7);
+  p[8] = 1;
+  p[10] = 128;
+  put(p + 12, 0x50926);
+  put(p + 16, 0x10003);
+  put(p + 20, AXL_PLATFORM);
+  put(p + 24, 0x10003);
+  put(p + 28, 3);
+  put(p + 32, 0x10000);
+  put(p + 36, 1);
+  put(p + 40, 16);
+  put(p + 44, 4);
+  put(p + 48, 4);
+  put(p + 52, 8);
+  put(p + 56, 8);
+  put(p + 64, 2);
+  put(p + 68, 1024);
+  put(p + 76, 1048);
+  put(p + 80, 1);
+  memcpy(p + 88, "RelocationFixture", 17);
+  put(p + 128, 0xe12fff1e);
+  put(p + 132, 0x31415926);
+  put(p + 136, 4);
+  put(p + 140, 16);
+  put(p + 144, 8);
+  put(p + 148, 12);
+  rechecksum(&f);
+  return f;
 }
-static struct file disk_file(const char *path)
-{
-    struct file f = {.present = 1};
-    FILE *s = fopen(path, "rb");
-    CHECK(s);
-    f.n = (unsigned)fread(f.data, 1, sizeof(f.data), s);
-    CHECK(feof(s));
-    CHECK(fclose(s) == 0);
-    return f;
+static struct file disk_file(const char* path) {
+  struct file f = {.present = 1};
+  FILE* s = fopen(path, "rb");
+  CHECK(s);
+  f.n = (unsigned)fread(f.data, 1, sizeof(f.data), s);
+  CHECK(feof(s));
+  CHECK(fclose(s) == 0);
+  return f;
 }
-static void clean(struct fixture *f)
-{
-    CHECK(f->allocs == 0);
-    CHECK(f->opens == f->closes);
+static void clean(struct fixture* f) {
+  CHECK(f->allocs == 0);
+  CHECK(f->opens == f->closes);
 }
-static void rejection(struct fixture *f, const struct axl_io *io, const struct file *b,
-                      int expected)
-{
-    struct axl_image im = {0};
-    unsigned previous = f->publishes;
-    f->files[1] = *b;
-    CHECK(axl_load(io, 1, &api, &im) == expected);
-    CHECK(!im.allocation && !im.loaded);
-    CHECK(f->publishes == previous);
-    clean(f);
+static void rejection(struct fixture* f, const struct axl_io* io, const struct file* b,
+                      int expected) {
+  struct axl_image im = {0};
+  unsigned previous = f->publishes;
+  f->files[1] = *b;
+  CHECK(axl_load(io, 1, &api, &im) == expected);
+  CHECK(!im.allocation && !im.loaded);
+  CHECK(f->publishes == previous);
+  clean(f);
 }
-static unsigned staged_index(struct fixture *f)
-{
-    unsigned j = get(f->files[60].data + 8) > get(f->files[61].data + 8) ? 60 : 61;
-    return get(f->files[j].data + 12) ? 59 : 1;
+static unsigned staged_index(struct fixture* f) {
+  unsigned j = get(f->files[60].data + 8) > get(f->files[61].data + 8) ? 60 : 61;
+  return get(f->files[j].data + 12) ? 59 : 1;
 }
-static void stage(struct fixture *f, const struct axl_io *io, const struct file *b)
-{
-    unsigned i, n;
-    struct axl_receipt r;
-    CHECK(axl_control(io, &api, AXL_BEGIN, 0, &r) == 0);
-    CHECK(axl_put(io, 0, (unsigned)b->data[0] | ((unsigned)b->data[1] << 8)) == 0);
-    for (i = 2; i < b->n; i += n)
-    {
-        n = b->n - i;
-        if (n > 256)
-            n = 256;
-        CHECK(axl_put_bytes(io, i, b->data + i, n) == 0);
-    }
-    unsigned index = staged_index(f);
-    CHECK(f->files[index].n == b->n);
-    CHECK(!memcmp(f->files[index].data, b->data, b->n));
-    clean(f);
+static void stage(struct fixture* f, const struct axl_io* io, const struct file* b) {
+  unsigned i, n;
+  struct axl_receipt r;
+  CHECK(axl_control(io, &api, AXL_BEGIN, 0, &r) == 0);
+  CHECK(axl_put(io, 0, (unsigned)b->data[0] | ((unsigned)b->data[1] << 8)) == 0);
+  for (i = 2; i < b->n; i += n) {
+    n = b->n - i;
+    if (n > 256)
+      n = 256;
+    CHECK(axl_put_bytes(io, i, b->data + i, n) == 0);
+  }
+  unsigned index = staged_index(f);
+  CHECK(f->files[index].n == b->n);
+  CHECK(!memcmp(f->files[index].data, b->data, b->n));
+  clean(f);
 }
-static void journal_failure(struct fixture *f, const struct axl_io *io, unsigned file,
-                            unsigned kind)
-{
-    struct axl_receipt reply;
-    struct axl_record record, before;
-    uint32_t id;
-    CHECK(axl_find(io, 1, &before, &id) == 0);
-    unsigned truncates = f->truncate_opens, publishes = f->publishes;
-    if (kind == 0)
-        f->fail_open_mask = 1ull << file;
-    else if (kind == 1)
-        f->fail_read_mask = 1ull << file;
-    else
-        f->fail_close_mask = 1ull << file;
-    CHECK(axl_find(io, 1, &record, &id) == AXL_E_IO);
-    CHECK(axl_control(io, &api, AXL_SEAL, 0, &reply) == AXL_E_IO);
-    CHECK(f->truncate_opens == truncates && f->publishes == publishes);
-    f->fail_open_mask = f->fail_read_mask = f->fail_close_mask = 0;
-    CHECK(axl_find(io, 1, &record, &id) == 0 && record.version == before.version &&
-          record.sequence == before.sequence && record.bank == before.bank);
-    clean(f);
+static void journal_failure(struct fixture* f, const struct axl_io* io, unsigned file,
+                            unsigned kind) {
+  struct axl_receipt reply;
+  struct axl_record record, before;
+  uint32_t id;
+  CHECK(axl_find(io, 1, &before, &id) == 0);
+  unsigned truncates = f->truncate_opens, publishes = f->publishes;
+  if (kind == 0)
+    f->fail_open_mask = 1ull << file;
+  else if (kind == 1)
+    f->fail_read_mask = 1ull << file;
+  else
+    f->fail_close_mask = 1ull << file;
+  CHECK(axl_find(io, 1, &record, &id) == AXL_E_IO);
+  CHECK(axl_control(io, &api, AXL_SEAL, 0, &reply) == AXL_E_IO);
+  CHECK(f->truncate_opens == truncates && f->publishes == publishes);
+  f->fail_open_mask = f->fail_read_mask = f->fail_close_mask = 0;
+  CHECK(axl_find(io, 1, &record, &id) == 0 && record.version == before.version &&
+        record.sequence == before.sequence && record.bank == before.bank);
+  clean(f);
 }
-static int32_t visit(void *context, const struct axl_catalog_entry *entry)
-{
-    unsigned *count = context;
-    CHECK(entry->metadata.h.app_id == entry->record.app_id);
-    CHECK(entry->metadata.display_name_bytes > 0);
-    if (entry->metadata.h.format == 2)
-        CHECK(entry->metadata.encoded && entry->metadata.encoded_bytes > 0);
-    ++*count;
-    return 0;
+static int32_t visit(void* context, const struct axl_catalog_entry* entry) {
+  unsigned* count = context;
+  CHECK(entry->metadata.h.app_id == entry->record.app_id);
+  CHECK(entry->metadata.display_name_bytes > 0);
+  if (entry->metadata.h.format == 2)
+    CHECK(entry->metadata.encoded && entry->metadata.encoded_bytes > 0);
+  ++*count;
+  return 0;
 }
-int main(int argc, char **argv)
-{
-    static struct fixture f;
-    struct axl_io io = {&f,        opened,   reading,   writing,       closed,
-                        allocated, released, published, storage_synced};
-    struct file app = fixture_app(), bad, a, b, g;
-    struct axl_image im = {0};
-    struct axl_receipt r;
-    struct axl_record rec;
-    unsigned file, active_bank, active_sequence, count;
-    struct ax_call call = {0};
-    struct ax_result result;
-    struct axl_trace trace;
-    CHECK(argc == 4);
-    a = disk_file(argv[1]);
-    b = disk_file(argv[2]);
-    g = disk_file(argv[3]);
-    f.files[1] = app;
-    f.partial = 7;
-    CHECK(axl_load(&io, 1, &api, &im) == 0);
-    CHECK(im.h.reloc_count == 2 && im.h.format == 1);
-    CHECK(get(im.base + 8) == (uint32_t)((uintptr_t)im.base + 4));
-    CHECK(get(im.base + 12) == (uint32_t)((uintptr_t)im.base + 16));
-    CHECK(get(im.base + 16) == 0 && get(im.base + 20) == 0);
-    CHECK(((uintptr_t)im.stack_top & 7u) == 0);
-    CHECK(axl_load(&io, 1, &api, &im) == AXL_E_BUSY);
-    im.busy = 1;
-    CHECK(axl_unload(&io, &im) == AXL_E_BUSY);
-    im.busy = 0;
-    CHECK(axl_unload(&io, &im) == 0);
-    clean(&f);
-    f.fail_open_mask = 1ull << 1;
-    rejection(&f, &io, &app, AXL_E_IO);
-    f.fail_open_mask = 0;
-    f.fail_alloc = 1;
-    rejection(&f, &io, &app, AXL_E_RESOURCE);
-    f.fail_alloc = 0;
-    f.fail_close = 1;
-    rejection(&f, &io, &app, AXL_E_IO);
-    f.fail_close = 0;
-    f.fail_publish = 1;
-    f.files[1] = app;
-    CHECK(axl_load(&io, 1, &api, &im) == AXL_E_RESOURCE);
-    CHECK(!im.allocation);
-    f.fail_publish = 0;
-    clean(&f);
-    bad = app;
-    bad.data[0] ^= 1;
-    rejection(&f, &io, &bad, AXL_E_FORMAT);
-    bad = app;
-    put(bad.data + 16, 0x20000);
-    rejection(&f, &io, &bad, AXL_E_ABI);
-    bad = app;
-    put(bad.data + 20, 0x35525841);
-    rejection(&f, &io, &bad, AXL_E_PLATFORM);
-    bad = app;
-    put(bad.data + 24, AXL_CORE_VERSION + 1);
-    rejection(&f, &io, &bad, AXL_E_REVISION);
-    bad = app;
-    put(bad.data + 36, 8192);
-    rejection(&f, &io, &bad, AXL_E_CAP);
-    bad = app;
-    put(bad.data + 44, 0xfffffffc);
-    rejection(&f, &io, &bad, AXL_E_FORMAT);
-    bad = app;
-    put(bad.data + 60, 4);
-    rejection(&f, &io, &bad, AXL_E_ENTRY);
-    bad = app;
-    put(bad.data + 56, 0xfffffffc);
-    rejection(&f, &io, &bad, AXL_E_RESOURCE);
-    bad = app;
-    put(bad.data + 72, 8);
-    rejection(&f, &io, &bad, AXL_E_RESOURCE);
-    bad = app;
-    bad.data[132] ^= 1;
-    rejection(&f, &io, &bad, AXL_E_CRC);
-    bad = app;
-    bad.n--;
-    rejection(&f, &io, &bad, AXL_E_IO);
-    bad = app;
-    bad.n++;
-    rejection(&f, &io, &bad, AXL_E_FORMAT);
-    bad = app;
-    put(bad.data + 148, 8);
+int main(int argc, char** argv) {
+  static struct fixture f;
+  struct axl_io io = {&f,        opened,   reading,   writing,       closed,
+                      allocated, released, published, storage_synced};
+  struct file app = fixture_app(), bad, a, b, g;
+  struct axl_image im = {0};
+  struct axl_receipt r;
+  struct axl_record rec;
+  unsigned file, active_bank, active_sequence, count;
+  struct ax_call call = {0};
+  struct ax_result result;
+  struct axl_trace trace;
+  CHECK(argc == 4);
+  a = disk_file(argv[1]);
+  b = disk_file(argv[2]);
+  g = disk_file(argv[3]);
+  f.files[1] = app;
+  f.partial = 7;
+  CHECK(axl_load(&io, 1, &api, &im) == 0);
+  CHECK(im.h.reloc_count == 2 && im.h.format == 1);
+  CHECK(get(im.base + 8) == (uint32_t)((uintptr_t)im.base + 4));
+  CHECK(get(im.base + 12) == (uint32_t)((uintptr_t)im.base + 16));
+  CHECK(get(im.base + 16) == 0 && get(im.base + 20) == 0);
+  CHECK(((uintptr_t)im.stack_top & 7u) == 0);
+  CHECK(axl_load(&io, 1, &api, &im) == AXL_E_BUSY);
+  im.busy = 1;
+  CHECK(axl_unload(&io, &im) == AXL_E_BUSY);
+  im.busy = 0;
+  CHECK(axl_unload(&io, &im) == 0);
+  clean(&f);
+  f.fail_open_mask = 1ull << 1;
+  rejection(&f, &io, &app, AXL_E_IO);
+  f.fail_open_mask = 0;
+  f.fail_alloc = 1;
+  rejection(&f, &io, &app, AXL_E_RESOURCE);
+  f.fail_alloc = 0;
+  f.fail_close = 1;
+  rejection(&f, &io, &app, AXL_E_IO);
+  f.fail_close = 0;
+  f.fail_publish = 1;
+  f.files[1] = app;
+  CHECK(axl_load(&io, 1, &api, &im) == AXL_E_RESOURCE);
+  CHECK(!im.allocation);
+  f.fail_publish = 0;
+  clean(&f);
+  bad = app;
+  bad.data[0] ^= 1;
+  rejection(&f, &io, &bad, AXL_E_FORMAT);
+  bad = app;
+  put(bad.data + 16, 0x20000);
+  rejection(&f, &io, &bad, AXL_E_ABI);
+  bad = app;
+  put(bad.data + 20, 0x35525841);
+  rejection(&f, &io, &bad, AXL_E_PLATFORM);
+  bad = app;
+  put(bad.data + 24, AXL_CORE_VERSION + 1);
+  rejection(&f, &io, &bad, AXL_E_REVISION);
+  bad = app;
+  put(bad.data + 36, 8192);
+  rejection(&f, &io, &bad, AXL_E_CAP);
+  bad = app;
+  put(bad.data + 44, 0xfffffffc);
+  rejection(&f, &io, &bad, AXL_E_FORMAT);
+  bad = app;
+  put(bad.data + 60, 4);
+  rejection(&f, &io, &bad, AXL_E_ENTRY);
+  bad = app;
+  put(bad.data + 56, 0xfffffffc);
+  rejection(&f, &io, &bad, AXL_E_RESOURCE);
+  bad = app;
+  put(bad.data + 72, 8);
+  rejection(&f, &io, &bad, AXL_E_RESOURCE);
+  bad = app;
+  bad.data[132] ^= 1;
+  rejection(&f, &io, &bad, AXL_E_CRC);
+  bad = app;
+  bad.n--;
+  rejection(&f, &io, &bad, AXL_E_IO);
+  bad = app;
+  bad.n++;
+  rejection(&f, &io, &bad, AXL_E_FORMAT);
+  bad = app;
+  put(bad.data + 148, 8);
+  rechecksum(&bad);
+  rejection(&f, &io, &bad, AXL_E_RELOC);
+  bad = app;
+  put(bad.data + 144, 9);
+  rechecksum(&bad);
+  rejection(&f, &io, &bad, AXL_E_RELOC);
+  bad = app;
+  put(bad.data + 136, 24);
+  rechecksum(&bad);
+  rejection(&f, &io, &bad, AXL_E_RELOC);
+  bad = app;
+  put(bad.data + 144, 16);
+  rechecksum(&bad);
+  rejection(&f, &io, &bad, AXL_E_RELOC);
+  f.partial = 0;
+  /* A package larger than the former file/image/stack limits is decided by
+   * the backend heap, not a replacement arbitrary quota. */
+  bad = app;
+  bad.n = 128 + 65536;
+  memset(bad.data + 128, 0, 65536);
+  put(bad.data + 128, 0xe12fff1e);
+  put(bad.data + 28, 12);
+  put(bad.data + 40, 65536);
+  put(bad.data + 48, 65532);
+  put(bad.data + 52, 0);
+  put(bad.data + 56, 32768);
+  put(bad.data + 64, 0);
+  put(bad.data + 68, 16384);
+  put(bad.data + 76, 114688);
+  rechecksum(&bad);
+  f.files[1] = bad;
+  CHECK(axl_load(&io, 1, &api, &im) == 0);
+  CHECK(im.h.memory == 114688);
+  CHECK(axl_unload(&io, &im) == 0);
+  f.allocation_limit = 65536;
+  rejection(&f, &io, &bad, AXL_E_RESOURCE);
+  f.allocation_limit = 0;
+  stage(&f, &io, &bad);
+  CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == 0 && r.app_id == 12);
+  CHECK(axl_control(&io, &api, AXL_REMOVE, 12, &r) == 0 && r.committed);
+  stage(&f, &io, &a);
+  CHECK(axl_put(&io, 0, 1) == AXL_E_STATE);
+  CHECK(axl_put_bytes(&io, a.n + 2, 0, 0) == AXL_E_STATE);
+  CHECK(axl_put_bytes(&io, a.n, 0, 0) == 0);
+  CHECK(axl_put_bytes(&io, a.n, 0, 1) == AXL_E_ARGUMENT);
+  CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == 0 && r.committed);
+  CHECK(r.app_id == 1 && r.version == 0x10000);
+  CHECK(axl_find(&io, 1, &rec, &file) == 0);
+  active_bank = rec.bank;
+  active_sequence = rec.sequence;
+  /* A retired slot retains its sequence. Account for the preceding large
+   * fixture when asserting the two-version update below. */
+  stage(&f, &io, &g);
+  CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == 0 && r.app_id == 2);
+  for (unsigned id = 3; id <= 10; ++id) {
+    bad = a;
+    put(bad.data + 28, id);
     rechecksum(&bad);
-    rejection(&f, &io, &bad, AXL_E_RELOC);
-    bad = app;
-    put(bad.data + 144, 9);
-    rechecksum(&bad);
-    rejection(&f, &io, &bad, AXL_E_RELOC);
-    bad = app;
-    put(bad.data + 136, 24);
-    rechecksum(&bad);
-    rejection(&f, &io, &bad, AXL_E_RELOC);
-    bad = app;
-    put(bad.data + 144, 16);
-    rechecksum(&bad);
-    rejection(&f, &io, &bad, AXL_E_RELOC);
-    f.partial = 0;
-    /* A package larger than the former file/image/stack limits is decided by
-     * the backend heap, not a replacement arbitrary quota. */
-    bad = app;
-    bad.n = 128 + 65536;
-    memset(bad.data + 128, 0, 65536);
-    put(bad.data + 128, 0xe12fff1e);
-    put(bad.data + 28, 12);
-    put(bad.data + 40, 65536);
-    put(bad.data + 48, 65532);
-    put(bad.data + 52, 0);
-    put(bad.data + 56, 32768);
-    put(bad.data + 64, 0);
-    put(bad.data + 68, 16384);
-    put(bad.data + 76, 114688);
-    rechecksum(&bad);
-    f.files[1] = bad;
-    CHECK(axl_load(&io, 1, &api, &im) == 0);
-    CHECK(im.h.memory == 114688);
-    CHECK(axl_unload(&io, &im) == 0);
-    f.allocation_limit = 65536;
-    rejection(&f, &io, &bad, AXL_E_RESOURCE);
-    f.allocation_limit = 0;
     stage(&f, &io, &bad);
-    CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == 0 && r.app_id == 12);
-    CHECK(axl_control(&io, &api, AXL_REMOVE, 12, &r) == 0 && r.committed);
-    stage(&f, &io, &a);
-    CHECK(axl_put(&io, 0, 1) == AXL_E_STATE);
-    CHECK(axl_put_bytes(&io, a.n + 2, 0, 0) == AXL_E_STATE);
-    CHECK(axl_put_bytes(&io, a.n, 0, 0) == 0);
-    CHECK(axl_put_bytes(&io, a.n, 0, 1) == AXL_E_ARGUMENT);
-    CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == 0 && r.committed);
-    CHECK(r.app_id == 1 && r.version == 0x10000);
-    CHECK(axl_find(&io, 1, &rec, &file) == 0);
-    active_bank = rec.bank;
-    active_sequence = rec.sequence;
-    /* A retired slot retains its sequence. Account for the preceding large
-     * fixture when asserting the two-version update below. */
-    stage(&f, &io, &g);
-    CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == 0 && r.app_id == 2);
-    for (unsigned id = 3; id <= 10; ++id)
-    {
-        bad = a;
-        put(bad.data + 28, id);
-        rechecksum(&bad);
-        stage(&f, &io, &bad);
-        CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == 0 && r.app_id == id && r.slot == id - 1);
-    }
-    CHECK(f.files[62].present && f.files[63].present);
-    CHECK(axl_find(&io, 10, &rec, &file) == 0 && file == 38);
-    bad = f.files[12];
-    put(f.files[12].data + 20, 1);
-    record_checksum(&f.files[12]);
-    CHECK(axl_find(&io, 1, &rec, &file) == AXL_E_CONFLICT);
-    f.files[12] = bad;
-    count = 0;
-    CHECK(axl_enumerate(&io, &api, visit, &count) == 0 && count == 10);
-    clean(&f);
-    struct axl_metadata metadata = {0};
-    CHECK(axl_metadata_read(&io, &api, 2, &metadata) == 0);
-    CHECK(metadata.h.format == 2 && metadata.display_name_bytes);
-    axl_metadata_free(&io, &metadata);
-    clean(&f);
-    stage(&f, &io, &a);
-    CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == AXL_E_VERSION);
-    stage(&f, &io, &b);
-    f.files[staged_index(&f)].data[128 + get(b.data + 120) + 4] ^= 1;
-    CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == AXL_E_CRC);
-    CHECK(axl_find(&io, 1, &rec, &file) == 0 && rec.version == 0x10000 && rec.bank == active_bank &&
-          rec.sequence == active_sequence);
-    stage(&f, &io, &b);
-    /* A rejected pre-journal barrier may leave an unused complete bank, but
-     * must not publish it or modify either journal of the installed app. */
-    unsigned char journals_before[2][40];
-    unsigned journal_sizes[2], journal_present[2], syncs_before = f.syncs;
-    for (unsigned j = 0; j < 2; ++j)
-    {
-        memcpy(journals_before[j], f.files[4 + j].data, 40);
-        journal_sizes[j] = f.files[4 + j].n;
-        journal_present[j] = f.files[4 + j].present;
-    }
-    f.fail_sync = 1;
-    CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == AXL_E_IO && !r.committed);
-    CHECK(f.syncs == syncs_before + 1);
-    for (unsigned j = 0; j < 2; ++j)
-        CHECK(f.files[4 + j].n == journal_sizes[j] &&
-              f.files[4 + j].present == journal_present[j] &&
-              !memcmp(f.files[4 + j].data, journals_before[j], 40));
-    CHECK(f.files[2 + 1 - active_bank].n == b.n &&
-          !memcmp(f.files[2 + 1 - active_bank].data, b.data, b.n));
-    f.fail_sync = 0;
-    CHECK(axl_find(&io, 1, &rec, &file) == 0 && rec.version == 0x10000 && rec.bank == active_bank &&
-          rec.sequence == active_sequence);
-    f.fail_file = 2 + 1 - active_bank;
-    f.fail_after = 12;
-    CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == AXL_E_IO);
-    f.fail_file = 0;
-    CHECK(axl_find(&io, 1, &rec, &file) == 0 && rec.version == 0x10000 && rec.bank == active_bank);
-    f.fail_file = 4 + 1 - rec.journal;
-    f.fail_after = 12;
-    CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == AXL_E_IO);
-    f.fail_file = 0;
-    CHECK(axl_find(&io, 1, &rec, &file) == 0 && rec.version == 0x10000 && rec.bank == active_bank);
-    CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == 0 && r.version == 0x10100 &&
-          r.bank != active_bank);
-    /* Uncertain active journal I/O must not roll back or truncate anything. */
-    unsigned current_journal = 4 + (1 - rec.journal), truncates = f.truncate_opens;
-    f.fail_open_mask = 1ull << current_journal;
-    CHECK(axl_find(&io, 1, &rec, &file) == AXL_E_IO);
-    CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == AXL_E_IO);
-    CHECK(f.truncate_opens == truncates);
-    f.fail_open_mask = 0;
-    journal_failure(&f, &io, current_journal, 0);
-    journal_failure(&f, &io, current_journal, 1);
-    journal_failure(&f, &io, current_journal, 2);
-    CHECK(axl_control(&io, &api, AXL_DISABLE, 1, &r) == 0 && r.committed);
-    CHECK(axl_run(&io, &api, 1, &call, &result, &trace) == AXL_E_DISABLED);
-    CHECK(axl_control(&io, &api, AXL_INSPECT, 1, &r) == AXL_E_DISABLED);
-    count = 0;
-    CHECK(axl_enumerate(&io, &api, visit, &count) == 0 && count == 10);
-    CHECK(axl_control(&io, &api, AXL_ENABLE, 1, &r) == 0 && r.committed);
-    CHECK(axl_control(&io, &api, AXL_REMOVE, 1, &r) == 0 && r.committed);
-    CHECK(axl_find(&io, 1, &rec, &file) == AXL_E_NOTFOUND);
-    CHECK(f.files[2].n == 0 && f.files[3].n == 0);
-    stage(&f, &io, &a);
-    CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == 0 && r.version == 0x10000);
-    /* A partial next stage cannot destroy the previous committed bytes. */
-    CHECK(axl_control(&io, &api, AXL_BEGIN, 0, &r) == 0);
-    CHECK(axl_put_bytes(&io, 0, "first", 5) == 0);
-    unsigned active = staged_index(&f);
-    f.fail_file = active == 1 ? 59 : 1;
-    f.fail_after = 3;
-    CHECK(axl_put_bytes(&io, 5, "second", 6) == AXL_E_IO);
-    f.fail_file = 0;
-    CHECK(axl_control(&io, &api, AXL_STAGE_SIZE, 0, &r) == 0 && r.staged_bytes == 5);
-    CHECK(staged_index(&f) == active && !memcmp(f.files[active].data, "first", 5));
-    CHECK(axl_put_bytes(&io, 5, "second", 6) == 0);
-    CHECK(axl_control(&io, &api, AXL_STAGE_SIZE, 0, &r) == 0 && r.staged_bytes == 11);
-    clean(&f);
-    printf("{\"host_contract_only\":true,\"arm_execution\":false,\"assertions\":%u,\"balanced_"
-           "opens\":%u,\"published_valid_images\":%u,\"installed_app_count\":10,\"large_package_"
-           "bytes\":65664,\"large_memory_bytes\":114688,\"v1_v2_compatible\":true,\"stream_stage_"
-           "failure_preserves_commit\":true,\"pre_journal_sync_failure_preserves_commit\":true,"
-           "\"result\":\"pass\"}\n",
-           assertions, f.opens, f.publishes);
-    return 0;
+    CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == 0 && r.app_id == id && r.slot == id - 1);
+  }
+  CHECK(f.files[62].present && f.files[63].present);
+  CHECK(axl_find(&io, 10, &rec, &file) == 0 && file == 38);
+  bad = f.files[12];
+  put(f.files[12].data + 20, 1);
+  record_checksum(&f.files[12]);
+  CHECK(axl_find(&io, 1, &rec, &file) == AXL_E_CONFLICT);
+  f.files[12] = bad;
+  count = 0;
+  CHECK(axl_enumerate(&io, &api, visit, &count) == 0 && count == 10);
+  clean(&f);
+  struct axl_metadata metadata = {0};
+  CHECK(axl_metadata_read(&io, &api, 2, &metadata) == 0);
+  CHECK(metadata.h.format == 2 && metadata.display_name_bytes);
+  axl_metadata_free(&io, &metadata);
+  clean(&f);
+  stage(&f, &io, &a);
+  CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == AXL_E_VERSION);
+  stage(&f, &io, &b);
+  f.files[staged_index(&f)].data[128 + get(b.data + 120) + 4] ^= 1;
+  CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == AXL_E_CRC);
+  CHECK(axl_find(&io, 1, &rec, &file) == 0 && rec.version == 0x10000 && rec.bank == active_bank &&
+        rec.sequence == active_sequence);
+  stage(&f, &io, &b);
+  /* A rejected pre-journal barrier may leave an unused complete bank, but
+   * must not publish it or modify either journal of the installed app. */
+  unsigned char journals_before[2][40];
+  unsigned journal_sizes[2], journal_present[2], syncs_before = f.syncs;
+  for (unsigned j = 0; j < 2; ++j) {
+    memcpy(journals_before[j], f.files[4 + j].data, 40);
+    journal_sizes[j] = f.files[4 + j].n;
+    journal_present[j] = f.files[4 + j].present;
+  }
+  f.fail_sync = 1;
+  CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == AXL_E_IO && !r.committed);
+  CHECK(f.syncs == syncs_before + 1);
+  for (unsigned j = 0; j < 2; ++j)
+    CHECK(f.files[4 + j].n == journal_sizes[j] && f.files[4 + j].present == journal_present[j] &&
+          !memcmp(f.files[4 + j].data, journals_before[j], 40));
+  CHECK(f.files[2 + 1 - active_bank].n == b.n &&
+        !memcmp(f.files[2 + 1 - active_bank].data, b.data, b.n));
+  f.fail_sync = 0;
+  CHECK(axl_find(&io, 1, &rec, &file) == 0 && rec.version == 0x10000 && rec.bank == active_bank &&
+        rec.sequence == active_sequence);
+  f.fail_file = 2 + 1 - active_bank;
+  f.fail_after = 12;
+  CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == AXL_E_IO);
+  f.fail_file = 0;
+  CHECK(axl_find(&io, 1, &rec, &file) == 0 && rec.version == 0x10000 && rec.bank == active_bank);
+  f.fail_file = 4 + 1 - rec.journal;
+  f.fail_after = 12;
+  CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == AXL_E_IO);
+  f.fail_file = 0;
+  CHECK(axl_find(&io, 1, &rec, &file) == 0 && rec.version == 0x10000 && rec.bank == active_bank);
+  CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == 0 && r.version == 0x10100 &&
+        r.bank != active_bank);
+  /* Uncertain active journal I/O must not roll back or truncate anything. */
+  unsigned current_journal = 4 + (1 - rec.journal), truncates = f.truncate_opens;
+  f.fail_open_mask = 1ull << current_journal;
+  CHECK(axl_find(&io, 1, &rec, &file) == AXL_E_IO);
+  CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == AXL_E_IO);
+  CHECK(f.truncate_opens == truncates);
+  f.fail_open_mask = 0;
+  journal_failure(&f, &io, current_journal, 0);
+  journal_failure(&f, &io, current_journal, 1);
+  journal_failure(&f, &io, current_journal, 2);
+  CHECK(axl_control(&io, &api, AXL_DISABLE, 1, &r) == 0 && r.committed);
+  CHECK(axl_run(&io, &api, 1, &call, &result, &trace) == AXL_E_DISABLED);
+  CHECK(axl_control(&io, &api, AXL_INSPECT, 1, &r) == AXL_E_DISABLED);
+  count = 0;
+  CHECK(axl_enumerate(&io, &api, visit, &count) == 0 && count == 10);
+  CHECK(axl_control(&io, &api, AXL_ENABLE, 1, &r) == 0 && r.committed);
+  CHECK(axl_control(&io, &api, AXL_REMOVE, 1, &r) == 0 && r.committed);
+  CHECK(axl_find(&io, 1, &rec, &file) == AXL_E_NOTFOUND);
+  CHECK(f.files[2].n == 0 && f.files[3].n == 0);
+  stage(&f, &io, &a);
+  CHECK(axl_control(&io, &api, AXL_SEAL, 0, &r) == 0 && r.version == 0x10000);
+  /* A partial next stage cannot destroy the previous committed bytes. */
+  CHECK(axl_control(&io, &api, AXL_BEGIN, 0, &r) == 0);
+  CHECK(axl_put_bytes(&io, 0, "first", 5) == 0);
+  unsigned active = staged_index(&f);
+  f.fail_file = active == 1 ? 59 : 1;
+  f.fail_after = 3;
+  CHECK(axl_put_bytes(&io, 5, "second", 6) == AXL_E_IO);
+  f.fail_file = 0;
+  CHECK(axl_control(&io, &api, AXL_STAGE_SIZE, 0, &r) == 0 && r.staged_bytes == 5);
+  CHECK(staged_index(&f) == active && !memcmp(f.files[active].data, "first", 5));
+  CHECK(axl_put_bytes(&io, 5, "second", 6) == 0);
+  CHECK(axl_control(&io, &api, AXL_STAGE_SIZE, 0, &r) == 0 && r.staged_bytes == 11);
+  clean(&f);
+  printf("{\"host_contract_only\":true,\"arm_execution\":false,\"assertions\":%u,\"balanced_"
+         "opens\":%u,\"published_valid_images\":%u,\"installed_app_count\":10,\"large_package_"
+         "bytes\":65664,\"large_memory_bytes\":114688,\"v1_v2_compatible\":true,\"stream_stage_"
+         "failure_preserves_commit\":true,\"pre_journal_sync_failure_preserves_commit\":true,"
+         "\"result\":\"pass\"}\n",
+         assertions, f.opens, f.publishes);
+  return 0;
 }
