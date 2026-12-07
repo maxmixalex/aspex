@@ -92,6 +92,11 @@ ARCHIVE_HOST_FILES = (
     "migration/__init__.py",
     "migration/msc_archive.py",
     "migration/msc_format.py",
+    "migration/msc_v2.py",
+    "migration/msc_v2_records.py",
+    "migration/msc_tree.py",
+    "migration/removal_protocol.py",
+    "migration/journal_inspect.py",
     "migration/snapshot.py",
     "tools/json_data.py",
 )
@@ -471,6 +476,11 @@ def sdk_entries(version: str) -> dict[str, bytes]:
             if not source.is_relative_to(ROOT):
                 raise ValueError("Bundled SDK application sources must belong to this checkout")
             sources.add(source.relative_to(ROOT).as_posix())
+            for header in source.parent.iterdir():
+                if header.is_file() and header.suffix in {".h", ".hpp"}:
+                    if not header.resolve().is_relative_to(ROOT):
+                        raise ValueError("Bundled application headers must belong to this checkout")
+                    sources.add(header.relative_to(ROOT).as_posix())
     for directory, suffixes in (("sdk/include", {".h", ".hpp"}),):
         sources.update(
             str(path.relative_to(ROOT))

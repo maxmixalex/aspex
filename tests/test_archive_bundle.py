@@ -11,8 +11,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from migration.msc_format import decode_begin
 from runtime.tools.axf import HEADER, checksum, parse
 from tests.test_distribution import executable
+from tests.test_msc_v2 import begin_v2, finish
+from tests.test_msc_v2 import fixture as v2_fixture
 from tests.test_platform_bundle import archive_at, native_members
 from tools.bundle_platform import (
     ARCHIVE_FEATURES,
@@ -77,6 +80,80 @@ def built_fixture(root: Path) -> dict[str, object]:
 
 
 class ArchiveDistribution(unittest.TestCase):
+    def test_extracted_tool_copies_and_verifies_v2_on_a_separate_filesystem(self) -> None:
+        external_root = Path("/dev/shm")
+        if not external_root.is_dir() or not os.access(external_root, os.W_OK):
+            self.skipTest("A separate writable filesystem is needed for this transport contract")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            if root.stat().st_dev == external_root.stat().st_dev:
+                self.skipTest("Source and external backup must be separate filesystems")
+            _, entries = maintenance_entries(root, built_fixture(root))
+            kit = root / "extracted"
+            for name, data in entries.items():
+                path = kit / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            mount = root / "mounted"
+            capture = Path("System/Maintenance") / decode_begin(begin_v2()).directory
+            directory = mount / capture
+            directory.mkdir(parents=True)
+            stream, complete = finish(v2_fixture(), 3)
+            (directory / "native.axs").write_bytes(stream)
+            (directory / "complete.axc").write_bytes(complete)
+            (mount / "阅读.txt").write_bytes(b"shared logical file")
+            before = {
+                path.relative_to(mount): path.read_bytes()
+                for path in mount.rglob("*")
+                if path.is_file()
+            }
+            env = dict(os.environ, PYTHONPATH="", PYTHONNOUSERSITE="1")
+
+            def run(*arguments: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [sys.executable, "-S", "-m", "migration.msc_archive", *arguments],
+                    cwd=kit / "maintenance/host",
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+
+            with tempfile.TemporaryDirectory(dir=external_root) as external:
+                output = Path(external) / "backup"
+                copied = run(
+                    "copy",
+                    "--mount",
+                    str(mount),
+                    "--capture",
+                    str(capture),
+                    "--output",
+                    str(output),
+                )
+                self.assertEqual(copied.returncode, 0, copied.stdout + copied.stderr)
+                result = json.loads(copied.stdout)
+                self.assertFalse(result["receipt"]["conversion_authorized"])
+                self.assertEqual(
+                    result["receipt"]["native"]["schema"], "aspex.msc-native-summary.v2"
+                )
+                rows = [
+                    json.loads(row)
+                    for row in (output / "native/manifest.jsonl").read_text().splitlines()
+                ]
+                self.assertNotEqual(rows[0]["raw_identity_sha256"], rows[1]["raw_identity_sha256"])
+                self.assertEqual(rows[0]["sha256"], rows[1]["sha256"])
+                verified = run("verify", str(output), "--receipt-sha256", result["receipt_sha256"])
+                self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)
+                (output / "native/00000001.dat").write_bytes(b"changed")
+                corrupted = run("verify", str(output), "--receipt-sha256", result["receipt_sha256"])
+                self.assertNotEqual(corrupted.returncode, 0)
+            after = {
+                path.relative_to(mount): path.read_bytes()
+                for path in mount.rglob("*")
+                if path.is_file()
+            }
+            self.assertEqual(after, before)
+
     def test_extracted_host_tool_imports_without_repository_or_site_packages(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -104,6 +181,21 @@ class ArchiveDistribution(unittest.TestCase):
                 {name.removeprefix("maintenance/host/") for name in entries if "/host/" in name},
                 set(ARCHIVE_HOST_FILES),
             )
+            for module, arguments in (
+                ("migration.msc_tree", ["--help"]),
+                ("migration.journal_inspect", ["--slot0-absent", "--slot1-absent"]),
+            ):
+                result = subprocess.run(
+                    [sys.executable, "-S", "-m", module, *arguments],
+                    cwd=root / "extracted/maintenance/host",
+                    env=environment,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                if module == "migration.journal_inspect":
+                    self.assertFalse(json.loads(result.stdout)["apply_authorized"])
 
     def test_component_refuses_mutable_mode_identity_and_incomplete_source_closure(self) -> None:
         data, report = helper_fixture()

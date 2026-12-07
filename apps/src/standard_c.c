@@ -28,11 +28,11 @@ static int basic_example(void) {
   for (int i = 0; i < 6; i++)
     sum += grown[i];
   free(grown);
-  char expected[64], actual[64];
-  /* newlib has no Annex K; the bound and truncation are checked. */
-  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
-  int length = snprintf(expected, sizeof(expected), "Aspex C: sorted sum=%d\n", sum);
-  if (sum != 21 || length < 0 || (size_t)length >= sizeof(expected))
+  /* The expected sum is checked before writing its fixed result text. Avoid
+   * linking newlib's floating-point formatter just for this integer example. */
+  static const char expected[] = "Aspex C: sorted sum=21\n";
+  char actual[64];
+  if (sum != 21)
     return 0;
   FILE* file = fopen("standard-c.txt", "w");
   if (!file)
@@ -224,12 +224,19 @@ static int large_resource(void) {
 
 static void result_line(const struct ax_api* api, void* surface, ax_i32 y, const char* label,
                         int passed, ax_u32 runs) {
-  char text[40];
-  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
-  int length = snprintf(text, sizeof(text), "%s %s %lu", label, passed ? "PASS" : "FAIL",
-                        (unsigned long)runs);
-  if (length >= 0 && (size_t)length < sizeof(text))
-    aspex_draw_text(api, surface, 8, y, text, 7);
+  char number[11]; /* Ten decimal digits cover the full ax_u32 range. */
+  size_t offset = sizeof(number) - 1;
+  number[offset] = 0;
+  do {
+    number[--offset] = (char)('0' + runs % 10u);
+    runs /= 10u;
+  } while (runs);
+  /* All callers use fixed labels of at most eleven characters. These three
+   * pieces have the same six-pixel spacing as the former formatted string. */
+  ax_i32 status_x = 8 + 6 * ((ax_i32)strlen(label) + 1);
+  aspex_draw_text(api, surface, 8, y, label, 7);
+  aspex_draw_text(api, surface, status_x, y, passed ? "PASS" : "FAIL", 7);
+  aspex_draw_text(api, surface, status_x + 30, y, number + offset, 7);
 }
 
 int main(void) {

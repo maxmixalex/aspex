@@ -20,6 +20,7 @@ from tests.test_axrt import package
 from tests.test_distribution import executable
 from tools.bundle_platform import (
     LICENSE_FILES,
+    ROOT,
     SDK_FILES,
     build,
     check_published_application,
@@ -491,6 +492,14 @@ class PlatformDistribution(unittest.TestCase):
             self.assertTrue(entries[name], name)
         for name in entries:
             public_member("SDK/" + name)
+        manifest = json.loads((ROOT / "apps/manifest.json").read_text())
+        for app in manifest["apps"]:
+            for source in app.get("sources", [app.get("source")]):
+                directory = (ROOT / "apps" / source).resolve().parent
+                for header in directory.iterdir():
+                    if header.is_file() and header.suffix in {".h", ".hpp"}:
+                        name = header.relative_to(ROOT).as_posix()
+                        self.assertEqual(entries[name], header.read_bytes(), name)
         self.assertGreater(len(entries["sdk/licenses/newlib.txt"]), 1000)
         self.assertNotIn("apps/src/files.c", entries)
 

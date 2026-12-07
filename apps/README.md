@@ -67,6 +67,18 @@ original object, then continues with ordinary I/O. The C exit status is a
 bitmask, zero when every check passes. F1 repeats the tests and F6 or ON
 returns through standard C `exit`.
 
+This example draws its unsigned counters directly and writes the fixed result
+text only after checking the sorted sum. It does not need a general formatter.
+With the pinned ARM toolchain and full newlib, removing its two integer-only
+`snprintf` calls reduces the image from 54,560 to 25,616 bytes: the prior calls
+pulled in `svfprintf`, `dtoa`, floating-point helpers and their dependencies.
+The declared 16,384-byte stack and all allocation, file and resource workloads
+are retained. The SDK still provides normal `snprintf`; no reduced C-library
+profile or alternative allocator is selected. The example's resulting loader
+request is 42,943 bytes including alignment overhead (eleven 4 KiB pages),
+before allocations made while it runs. This is a build-size calculation, not a
+guarantee of available original-OS memory.
+
 Copy [`resources/sdk.txt`](resources/sdk.txt) unchanged to
 `ASPEX:/Resources/sdk.txt`. Its exact content is 35 bytes, including one LF:
 
@@ -123,6 +135,8 @@ commit takes effect after exiting and reopening Aspex.
 
 ```sh
 poetry run python sdk/check.py --out build/sdk-checks
+poetry run python apps/tests/check_standard_c.py \
+  --axf dist/apps/standard-c-3.0.0.axf --out build/standard-c-arm.json
 poetry run python -m unittest tests.test_shell -v
 poetry run python runtime/tools/axf.py verify dist/apps/graphpad-3.0.0.axf
 ```
@@ -134,6 +148,15 @@ directory-entry cap, file operations, failure cleanup, keyboard editing,
 application return, update confirmation and disk ownership transitions.
 These checks do not substitute for original-OS emulator and physical-device
 execution evidence.
+
+The packaged Standard C ARM check runs two fresh invocations with one F1 repeat
+each. It verifies the complete 1 MiB + 513 byte resource, allocation-failure
+recovery, exact private/public file contents, persistent counts and drawn PASS
+text. `--first-count 4294967292` also reaches the maximum unsigned counter value
+without shortening the workload. Its API fixtures report stack bytes written
+and heap requests explicitly; they do not emulate the original page pools or
+prove a worst-case stack bound. Original-OS scope cleanup remains responsible
+for newlib allocations retained after its standard exit path.
 
 The old numeric, graphics and ownership fixtures are marked `test_only` in
 the manifest. Build them explicitly when running the legacy loader contracts:

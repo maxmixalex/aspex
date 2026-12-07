@@ -105,9 +105,11 @@ int main(void) {
   }
   assert(axd_parse(&document, "1+2", 3, nodes, 1) == AXD_FULL);
   char deep[200];
-  memset(deep, '(', 80);
+  for (unsigned i = 0; i < 80; ++i) {
+    deep[i] = '(';
+    deep[81 + i] = ')';
+  }
   deep[80] = 'x';
-  memset(deep + 81, ')', 80);
   deep[161] = 0;
   assert(axd_parse(&document, deep, 161, nodes, AXD_MAX_NODES) == AXD_DEPTH);
   unsigned seed = 761;

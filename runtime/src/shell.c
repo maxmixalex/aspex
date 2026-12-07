@@ -1633,6 +1633,7 @@ static void update_runtime(struct shell* s, const char* path) {
 static void run_application(struct shell* s, const char* path) {
   struct ax_install_info info;
   zero(&info, sizeof(info));
+  busy(s, tr(s, AXS_CHECKING_FILE), path);
   ax_status checked = s->api->storage->inspect(s->api->context, path, &info);
   if (checked) {
     message(s, tr(s, AXS_APPLICATION_CHECK_FAILED), path, checked);

@@ -330,26 +330,40 @@ int32_t axl_validate_source(const struct axl_io* io, uint32_t file, const struct
     return status;
   const struct axl_header* h = &metadata->h;
   uint32_t image = AXL_HEADER_BYTES + h->metadata_bytes, previous = 0;
-  for (uint32_t index = 0; index < h->reloc_count; ++index) {
-    uint8_t word[4];
-    if (read(source, image + h->image + index * 4u, word, sizeof(word)) != sizeof(word)) {
+  /* Offsets are sorted. Read a small table batch, then visit its targets in
+   * order instead of seeking from every image word back to the file tail.
+   * FAT otherwise repeatedly walks the same cluster chain. The full CRC and
+   * every offset/target check remain mandatory; no execution image is needed. */
+  uint8_t offsets[128];
+  for (uint32_t index = 0; index < h->reloc_count;) {
+    uint32_t count = h->reloc_count - index;
+    if (count > sizeof(offsets) / 4u)
+      count = sizeof(offsets) / 4u;
+    uint32_t bytes = count * 4u;
+    if (read(source, image + h->image + index * 4u, offsets, bytes) != (int32_t)bytes) {
       status = AXL_E_IO;
       break;
     }
-    uint32_t offset = axl_u32(word);
-    if (!relocation_offset(h, index, previous, offset)) {
-      status = AXL_E_RELOC;
-      break;
+    for (uint32_t slot = 0; slot < count; ++slot) {
+      uint8_t word[4];
+      uint32_t offset = axl_u32(offsets + slot * 4u);
+      if (!relocation_offset(h, index + slot, previous, offset)) {
+        status = AXL_E_RELOC;
+        break;
+      }
+      if (read(source, image + offset, word, sizeof(word)) != sizeof(word)) {
+        status = AXL_E_IO;
+        break;
+      }
+      if (!relocation_target(h, axl_u32(word))) {
+        status = AXL_E_RELOC;
+        break;
+      }
+      previous = offset;
     }
-    if (read(source, image + offset, word, sizeof(word)) != sizeof(word)) {
-      status = AXL_E_IO;
+    if (status)
       break;
-    }
-    if (!relocation_target(h, axl_u32(word))) {
-      status = AXL_E_RELOC;
-      break;
-    }
-    previous = offset;
+    index += count;
   }
   if (status)
     axl_metadata_free(io, metadata);

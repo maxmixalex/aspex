@@ -230,11 +230,17 @@ struct source_fixture {
   const struct file* file;
   int fail;
   unsigned calls, bytes, highest_end, fail_call, short_call;
+  unsigned previous_offset, backward_seeks, largest_read;
 };
 static int32_t read_source(void* context, uint32_t offset, void* out, uint32_t bytes) {
   struct source_fixture* source = context;
   ++source->calls;
   source->bytes += bytes;
+  if (source->calls > 1 && offset < source->previous_offset)
+    ++source->backward_seeks;
+  source->previous_offset = offset;
+  if (bytes > source->largest_read)
+    source->largest_read = bytes;
   if (offset + bytes > source->highest_end)
     source->highest_end = offset + bytes;
   if (source->fail || source->calls == source->fail_call || offset > source->file->n ||
@@ -367,6 +373,59 @@ static void source_validation(struct fixture* f, const struct axl_io* io) {
   CHECK(!metadata.allocation && !metadata.h.app_id);
   CHECK(f->publishes == publishes && f->truncate_opens == truncates);
   clean(f);
+}
+static void many_relocations(struct fixture* f, const struct axl_io* io) {
+  const unsigned image_bytes = 512, relocations = 70, table = 128 + image_bytes;
+  struct file good = fixture_app();
+  good.n = table + 4 * relocations;
+  put(good.data + 40, image_bytes);
+  put(good.data + 52, image_bytes - 8);
+  put(good.data + 64, relocations);
+  put(good.data + 76, image_bytes + 8 + 1024);
+  for (unsigned i = 8; i < image_bytes; ++i)
+    good.data[128 + i] = 0;
+  for (unsigned i = 0; i < relocations; ++i) {
+    put(good.data + table + 4 * i, 8 + 4 * i);
+    put(good.data + 128 + 8 + 4 * i, i % 2 ? 4 : image_bytes + 4);
+  }
+  rechecksum(&good);
+  f->files[1] = good;
+  struct source_fixture source = {.file = &f->files[1]};
+  struct axl_metadata metadata;
+  CHECK(axl_validate_source(io, 1, &api, read_source, &source, &metadata) == AXL_OK);
+  CHECK(source.backward_seeks <= 5 && source.calls <= relocations + 5);
+  CHECK(source.largest_read <= 256 && source.highest_end == good.n);
+  unsigned reads = source.calls;
+  axl_metadata_free(io, &metadata);
+  clean(f);
+  /* Check sortedness across both table batch boundaries, and still reject
+   * an out-of-range target in the final partial batch. */
+  for (unsigned bad = 0; bad < 3; ++bad) {
+    struct file invalid = good;
+    if (bad < 2) {
+      unsigned index = bad ? 64 : 32;
+      put(invalid.data + table + 4 * index, 8 + 4 * (index - 1));
+    } else {
+      put(invalid.data + 128 + 8 + 4 * (relocations - 1), image_bytes + 8);
+    }
+    rechecksum(&invalid);
+    f->files[1] = invalid;
+    source = (struct source_fixture){.file = &f->files[1]};
+    CHECK(axl_validate_source(io, 1, &api, read_source, &source, &metadata) == AXL_E_RELOC);
+    CHECK(!metadata.h.app_id && !metadata.allocation);
+    rejection(f, io, &invalid, AXL_E_RELOC);
+    clean(f);
+  }
+  f->files[1] = good;
+  for (unsigned call = 1; call <= reads; ++call)
+    for (unsigned short_read = 0; short_read < 2; ++short_read) {
+      source = (struct source_fixture){.file = &f->files[1],
+                                       .fail_call = short_read ? 0 : call,
+                                       .short_call = short_read ? call : 0};
+      CHECK(axl_validate_source(io, 1, &api, read_source, &source, &metadata) == AXL_E_IO);
+      CHECK(!metadata.h.app_id && !metadata.allocation);
+      clean(f);
+    }
 }
 static struct file preview_fixture(unsigned metadata_bytes) {
   CHECK(metadata_bytes >= 40 && !(metadata_bytes & 3u));
@@ -516,6 +575,7 @@ int main(int argc, char** argv) {
   CHECK(argc == 4);
   source_preview(&f, &io);
   source_validation(&f, &io);
+  many_relocations(&f, &io);
   a = disk_file(argv[1]);
   b = disk_file(argv[2]);
   g = disk_file(argv[3]);

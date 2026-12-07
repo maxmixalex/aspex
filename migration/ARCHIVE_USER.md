@@ -80,3 +80,29 @@ acceptance records in the repository. The public package contains no HP firmware
 凭据始终为 `conversion_authorized: false`，证明本次已保存文件及文件树的复制核验，
 不证明此前所有未保存 RAM 编辑均已落盘。应保留工具及构建凭据。模型执行、真机部署
 和完整卸载分别验收，公开包不含原厂固件。
+
+## Captured journal inspection / 已捕获 journal 检查
+
+The standalone host package includes both archive-v1/v2 decoders and the existing
+read-only AXMSTRE2 tool. Decoder availability does not upgrade an older helper's
+identity guarantees. For maintenance research, the same package can inspect two
+explicitly captured AXURJNL2 journal files:
+
+```sh
+python -S -m migration.journal_inspect --slot0 /backup/slot0.bin --slot1 /backup/slot1.bin
+```
+
+If a slot was absent in the capture, replace its path argument with the explicit
+`--slot0-absent` or `--slot1-absent`. A missing/unreadable supplied filename is an
+error, never absence. Present files are bounded to 512 bytes, reopened, compared
+and structurally classified using the existing codec; the report contains exact
+hashes, phases and bindings. It performs no device I/O or writes. Even a healthy
+chain or terminal mirror has `apply_authorized: false`: host-supplied absence,
+stored bindings and two matching reads do not establish native durability,
+the startup witness, external backup authority or permission to remove files.
+
+独立主机包带齐 v1/v2 归档解码器与现有 AXMSTRE2 只读工具，不会提升旧 helper 的身份
+保证。以上命令还可检查两个明确捕获的 AXURJNL2 槽位；缺失槽位必须显式使用对应的
+`--slotN-absent`，给定路径的文件不存在或读取失败不会被当作缺失。工具对至多512字节
+的实际文件重新打开比对，输出结构分类、哈希、阶段及绑定；没有设备 I/O 或写入。
+健康链和终态镜像仍不授权 apply，也不证明设备端持久化或启动见证。

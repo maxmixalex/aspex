@@ -1,5 +1,7 @@
 > 本页保留 2.x 历史工具流程，其中完整 App 封装与 Program 安装步骤不适用于 3.0。当前使用请参阅[快速入门](quickstart.md)和[3.0 部署](deployment.md)；旧 USB/对象备份结果不代表实体机原生支持。
 
+Rev 17818 真机的当前流程请参阅[只读 USB 与原厂对象备份](windows-readonly.md)。
+
 # Windows PC Manager
 
 PC Manager 是 Aspex 的可选电脑端配套工具，用于检查 AXF/AXRT、准备安装 Program、

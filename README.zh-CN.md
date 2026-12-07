@@ -47,6 +47,7 @@ Runtime 在整个会话期间保持常驻，在 Shell 主界面按 ON/C 返回�
 |---|---|
 | 日常使用 | [快速开始](docs/zh-CN/quickstart.md)、[手册](docs/zh-CN/manual.md)、[设置](docs/zh-CN/settings.md) |
 | 管理文件与空间 | [文件与容量](docs/zh-CN/files.md)、[常见问题](docs/zh-CN/faq.md) |
+| 在 Windows 读取和备份原厂计算器 | [只读 USB 流程](docs/zh-CN/windows-readonly.md)，包含 Rev 17818 的实际边界 |
 | 编写应用 | [C SDK](sdk/README.md)、[Hello World](docs/zh-CN/hello-world.md)、[示例](apps/README.md) |
 | 构建与维护 | [构建指南](docs/building.md)、[架构](docs/zh-CN/architecture.md)、[开发文档](docs/development/README.md) |
 | 查看验证边界 | [验收记录](docs/acceptance.md)、[兼容性](docs/zh-CN/compatibility.md) |

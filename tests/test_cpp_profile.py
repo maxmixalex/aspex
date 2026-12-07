@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import tempfile
@@ -12,6 +13,12 @@ from sdk.cpp_profile import NAME, audit, requested
 
 
 class CppProfileBoundary(unittest.TestCase):
+    def test_optional_sample_keeps_an_independent_private_data_identity(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        normal = json.loads((root / "apps/manifest.json").read_text())
+        sample = json.loads((root / "sdk/examples/cpp-hello/manifest.json").read_text())
+        self.assertNotIn(sample["apps"][0]["app_id"], {app["app_id"] for app in normal["apps"]})
+
     def test_c_stays_independent_and_cpp_requires_explicit_profile(self) -> None:
         self.assertFalse(requested(None, [Path("main.c")], True))
         self.assertTrue(requested(NAME, [Path("main.cpp")], True))

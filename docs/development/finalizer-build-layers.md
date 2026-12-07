@@ -1,14 +1,21 @@
 # Maintenance-only finalizer build / 维护专用 finalizer 构建分层
 
-This is a static source design, not a new build target or firmware candidate.
-It implements no original-file writes, removal entry, updater operation or public
-ABI. The approved transaction and firmware states remain in
+The isolated diagnostic fence is now implemented under [`finalizer/`](../../finalizer/):
+it has its own source allowlist, ARM entry, linker, boundary tests and checked
+offline image builder. It blocks ordinary object restoration and offers status
+and key diagnostics. It has no backup transport, linked journal, original-file
+replacement/deletion or complete-removal operation. A built image is not evidence
+of installation or original-OS execution; those require an exact-build model run.
+The remaining working-payload and transaction layers below are design work.
+The approved transaction and firmware states remain in
 [uninstall-transaction-v2.md](uninstall-transaction-v2.md). Existing original-OS
 model evidence for the ordinary environment does not establish early-finalizer
 service availability.
 
-本文只整理源码分层和可达调用，不生成新固件、不接原厂写入/删除入口、不修改公共 ABI。
-普通环境已验证过的服务，不等于在早期维护入口也可直接使用。
+`finalizer/` 已有独立诊断 fence 的源码、ARM 入口、linker、边界测试与离线镜像构建器。
+它阻止普通对象恢复，只提供状态与按键诊断；没有备份传输、已链接 journal、文件替换／
+删除或完整卸载操作。构建成功不等于已安装或通过原厂系统验收。以下工作载荷与事务层
+仍是后续设计；普通环境已验证过的服务，不等于在早期维护入口也可直接使用。
 
 ## The dedicated image must have its own build roots
 

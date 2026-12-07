@@ -53,6 +53,7 @@ Runtime banks. Initial Bootstrap setup is a system operation; use the
 |---|---|
 | Use the calculator | [Quick start](docs/user/quickstart.md), [manual](docs/user/manual.md), [settings](docs/user/settings.md) |
 | Manage files and space | [Files and storage](docs/user/files.md), [FAQ](docs/user/faq.md) |
+| Read and back up an original calculator on Windows | [Read-only USB workflow](docs/user/windows-readonly.md), including Rev 17818 boundaries |
 | Write an application | [C SDK](sdk/README.md), [Hello World](docs/development/hello-world.md), [examples](apps/README.md) |
 | Build or maintain the environment | [Build guide](docs/building.md), [architecture](docs/architecture.md), [developer index](docs/development/README.md) |
 | Review validation | [Acceptance records](docs/acceptance.md), [compatibility](docs/user/compatibility.md) |

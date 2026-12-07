@@ -244,6 +244,14 @@ def main() -> None:
                     )
                     libraries[2:2] = list(map(str, cxx_profile.archives))
             source_paths.update(sources)
+            # Quoted local includes are part of the application source identity,
+            # including diagnostics and C++ application-owned headers.
+            for source in sources:
+                source_paths.update(
+                    path
+                    for path in source.parent.iterdir()
+                    if path.is_file() and path.suffix in {".h", ".hpp"}
+                )
             objects = [
                 out / (name + ("" if i == 0 else "-" + str(i)) + ".o") for i in range(len(sources))
             ]

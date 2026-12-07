@@ -1,14 +1,18 @@
 # Complete removal transaction v2 / 完整卸载事务 v2
 
-**The pure codec and abstract journal are implemented; complete removal is not.**
+**The pure codec, abstract journal and isolated diagnostic fence are implemented;
+complete removal is not.**
 The reviewed wire layout below has independent C/Python contract tests. The
-finalizer, original-filesystem adapter and apply workflow remain design work,
-with no firmware-change or original-OS acceptance claim. Existing archive and
+diagnostic fence has separate build roots and an offline image builder in
+[`finalizer/`](../../finalizer/), with no linked journal or apply operation. Its
+working payload, original-filesystem transaction adapter and apply workflow remain
+design work, with no complete-removal or original-OS acceptance claim. Existing archive and
 semantic-tree code remains unchanged.
 
-**纯 codec 和抽象 journal 已实现，完整卸载尚未实现。** 经审核的二进制布局已有
-独立 C/Python 合约测试；finalizer、原厂适配及 apply 流程仍在设计中，没有新增删除
-入口或刷机动作，不代表原厂模型或真机验收。现有 v1 归档和 AXMSTRE2 保持原样。
+**纯 codec、抽象 journal 与独立诊断 fence 已实现，完整卸载尚未实现。** 二进制布局
+已有独立 C/Python 合约测试；诊断 fence 有独立构建与离线镜像工具，但未链接 journal
+或 apply。工作载荷、原厂事务适配及 apply 流程仍在设计中，没有新增删除入口，不能
+代表完整卸载、原厂模型或真机验收。现有 v1 归档和 AXMSTRE2 保持原样。
 
 The strict removal path uses a dedicated, identity-pinned **finalizer firmware
 F**, installed through the original updater. Its startup fence is independent
@@ -88,8 +92,9 @@ system image; loading the old mutable AXUN artifact is not a shortcut.
 Every concrete job binds exact complete-image hashes, original revision and
 system-drive geometry. `S` and `F` below are placeholders for approved artifacts,
 not filenames, version ranges or an arbitrary image supplied by the host. O is
-the pinned original Rev19148 image from the compatibility profile. No F artifact
-has been built or accepted by this proposal.
+the pinned original Rev19148 image from the compatibility profile. The current
+diagnostic-only fence image cannot perform this transaction; no transaction-capable
+F artifact has been built or accepted by this proposal.
 
 | Observed replicas / 当前系统副本 | Permitted operation / 允许操作 | Required gate / 必要门禁 |
 |---|---|---|
