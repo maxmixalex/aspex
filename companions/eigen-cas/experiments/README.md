@@ -1,10 +1,16 @@
 # CAS memory experiments
 
 These separate experiments preserve Eigenmath's function set and the reference
-ARM AXF. They do not change the Runtime loader, the ARM-only AXF validator, or
-stock allocator policy. The measurements and source identities are recorded in
+ARM AXF. They do not change the Runtime loader, its ABI, the default ARM build
+profile, or stock allocator policy. The initial measurements and source identities are recorded in
 `measurements-20261207.json`; generated sources, ELF files, logs and experimental
 AXFs remain outside the repository in the selected output directory.
+
+The subsequent explicit mixed-code packaging and two-address execution gate is
+documented in [MIXED_AXF_REVIEW.md](MIXED_AXF_REVIEW.md). It produces a separate
+experimental AXF through the validated opt-in reader; the ordinary packer and
+product builders remain ARM-only. That gate also updates the memory calculation
+for the newer Runtime with a dynamically allocated application stack.
 
 The strict-warning reference built with the unsigned `axm_direction` check is
 313,408 bytes, SHA256
@@ -48,8 +54,9 @@ ABI/display fallback. These are API/CPU fixtures, not stock-OS execution.
 Only the C adapter containing the ARM entry and the engine fixture entry stay
 ARM; maintained engine/UI/math code is compiled for Thumb. Existing newlib/libm
 archives remain ARM. Mixed execution at link base zero passes the engine fixture.
-The existing AXF packer correctly rejects both mixed ELFs as `Thumb mapping
-symbol`; no mixed AXF is produced.
+The reference snapshot's AXF packer correctly rejects both mixed ELFs as `Thumb
+mapping symbol`; this initial experiment produces no mixed AXF. The subsequent
+explicit packaging gate uses the separately reviewed mixed reader.
 
 A nonzero-base probe reveals why relaxing that check is insufficient. GNU ld
 adds ten ARM-to-Thumb veneers of the exact form `ldr ip,[pc]; bx ip; literal` to

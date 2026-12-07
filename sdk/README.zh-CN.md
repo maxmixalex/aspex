@@ -39,7 +39,7 @@ glibc 2.38+。完整源码中的测试任务另外需要开发依赖。正常清
 | 可选服务 | [查询与生命周期](native-services.md)，服务查询存在不等于提供程序可用 |
 | 原厂字体／UTF-8 | [文字服务](native-services.md#text-and-language)，或独立 `unicode` 编解码库 |
 | 软件绘图、数学布局 | [可选库](optional-libraries.md)：`softgfx`、`mathui`；只链接应用所选库 |
-| 有界大数据 | [显式分页](paged-memory.md)，通过字节偏移与短期 page view 访问 |
+| 有界大数据 | [显式分页](paged-memory.md#中文用法与边界)，通过字节偏移与短期 page view 访问 |
 | 查询能力与测试 | [默认诊断源](../apps/diagnostics/)、[Memory Benchmark](examples/memory-benchmark/README.md) |
 
 无前缀 UTF-8 文件名是应用私有目录中的单个文件名，不接受目录分隔符或越界路径。

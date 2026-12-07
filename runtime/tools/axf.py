@@ -284,8 +284,11 @@ def pack_elf(
     manifest: Mapping[str, object],
     *,
     base_dir: Path | None = None,
+    instruction_set: str = "arm",
 ) -> dict[str, object]:
-    image = read_arm_image(source)
+    # Experimental profiles require a caller's explicit opt-in. The ordinary
+    # CLI and all existing builders retain the ARM-only default.
+    image = read_arm_image(source, instruction_set=instruction_set)
     payload, entry, relocs = image["payload"], image["entry"], image["relocations"]
     name = str_value(manifest["name"], "name").encode("ascii")
     require(1 <= len(name) <= 31 and all(32 <= c <= 126 for c in name), "manifest name")
@@ -343,6 +346,9 @@ def pack_elf(
         "elf_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
         "elf_relocations_by_type": image["relocation_kinds"],
     }
+    if instruction_set != "arm":
+        record["instruction_set"] = image["instruction_set"]
+        record["veneer_literal_relocations"] = image["veneer_relocations"]
     icon_path = icon_source(manifest["icon"], base_dir) if "icon" in manifest else None
     if icon_path is not None:
         record["icon_source_sha256"] = hashlib.sha256(icon_path.read_bytes()).hexdigest()

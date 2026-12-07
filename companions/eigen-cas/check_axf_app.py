@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Run the packaged relocated AXF/UI through bounded public-API test doubles."""
 
+import argparse
 import hashlib
 import json
 import os
@@ -25,6 +26,7 @@ from unicorn.arm_const import (
     UC_ARM_REG_R2,
     UC_ARM_REG_R3,
     UC_ARM_REG_SP,
+    UC_CPU_ARM_926,
 )
 
 ROOT = Path(__file__).resolve().parent
@@ -41,9 +43,20 @@ PROJECT = Path(
 sys.path.insert(0, str(PROJECT))
 from runtime.tools.axf import parse
 
-path = ROOT / "eigenmath-port/build-arm/eigen-cas-3.1.0-preview.axf"
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument(
+    "--axf", type=Path, default=ROOT / "eigenmath-port/build-arm/eigen-cas-3.1.0-preview.axf"
+)
+parser.add_argument("--elf", type=Path, default=ROOT / "eigenmath-port/build-arm/eigen-cas.elf")
+parser.add_argument("--base", type=lambda value: int(value, 0), default=0x1000000)
+parser.add_argument("--out", type=Path, default=ROOT)
+parser.add_argument("--instruction-budget", type=int, default=300000000)
+arguments = parser.parse_args()
+assert 0 < arguments.instruction_budget <= 2000000000
+arguments.out.mkdir(parents=True, exist_ok=True)
+path = arguments.axf
 app = parse(path.read_bytes())
-with (path.parent / "eigen-cas.elf").open("rb") as f:
+with arguments.elf.open("rb") as f:
     table = ELFFile(f).get_section_by_name(".symtab")
     assert isinstance(table, SymbolTableSection)
     all_symbols = list(table.iter_symbols())
@@ -80,21 +93,24 @@ def execute(
     display_available: bool = True,
 ) -> dict[str, Any]:
     machine = create_machine(UC_ARCH_ARM, UC_MODE_ARM)
-    base = 0x1000000
+    machine.ctl_set_cpu_model(UC_CPU_ARM_926)
+    base = arguments.base
     heap = 0x2000000
     stack = 0x3000000
     data = 0x4000000
     stubs = 0x5000000
     stop = 0x6000000
     mapped = (app.metadata["image_bytes"] + app.metadata["bss_bytes"] + 4095) & ~4095
+    assert base > 0 and base % 4096 == 0 and base + mapped <= heap
     machine.mem_map(base, mapped)
     payload = bytearray(app.payload)
     for off in app.relocations:
         struct.pack_into("<I", payload, off, struct.unpack_from("<I", payload, off)[0] + base)
     machine.mem_write(base, bytes(payload))
     machine.mem_map(heap, 1024 * 1024)
-    machine.mem_map(stack, 16384)
-    machine.mem_write(stack, b"\xa5" * 16384)
+    stack_bytes = app.metadata["stack_bytes"]
+    machine.mem_map(stack, (stack_bytes + 4095) & ~4095)
+    machine.mem_write(stack, b"\xa5" * stack_bytes)
     machine.mem_map(data, 4096)
     machine.mem_map(stubs, 4096)
     machine.mem_map(stop, 4096)
@@ -121,6 +137,10 @@ def execute(
         "api_minor": api_minor,
         "display_available": display_available,
         "evaluations": [],
+        "cpu_model": "ARM926",
+        "relocated_base": base,
+        "stack_reserved_bytes": stack_bytes,
+        "fixture_allocator_arena_bytes": 1024 * 1024,
     }
     screen = bytearray(256 * 127)
     snapshots = []
@@ -331,17 +351,17 @@ def execute(
         machine.hook_add(
             UC_HOOK_CODE,
             inject_oom,
-            begin=base + symbols["eigen_eval"],
-            end=base + symbols["eigen_eval"],
+            begin=base + (symbols["eigen_eval"] & ~1),
+            end=base + (symbols["eigen_eval"] & ~1),
         )
-    sp = stack + 16384 - 16
+    sp = stack + stack_bytes - 16
     machine.reg_write(UC_ARM_REG_CPSR, 0x10)
     machine.reg_write(UC_ARM_REG_SP, sp)
     machine.reg_write(UC_ARM_REG_LR, stop)
     machine.reg_write(UC_ARM_REG_R0, data)
     machine.reg_write(UC_ARM_REG_R1, data + 0x200)
     machine.reg_write(UC_ARM_REG_R2, data + 0x220)
-    machine.emu_start(base + app.metadata["entry_offset"], stop, count=300000000)
+    machine.emu_start(base + app.metadata["entry_offset"], stop, count=arguments.instruction_budget)
     assert machine.reg_read(UC_ARM_REG_PC) == stop and machine.reg_read(UC_ARM_REG_R0) == 0, {
         "pc": hex(machine.reg_read(UC_ARM_REG_PC)),
         "r0": machine.reg_read(UC_ARM_REG_R0),
@@ -367,12 +387,12 @@ def execute(
     for p in list(owned):
         release(p)
     assert metrics["live"] == 0
-    memory = bytes(machine.mem_read(stack, 16384))
+    memory = bytes(machine.mem_read(stack, stack_bytes))
     first = next(i for i, b in enumerate(memory) if b != 0xA5)
-    metrics["stack_written_bytes"] = 16384 - 16 - first
+    metrics["stack_written_bytes"] = stack_bytes - 16 - first
     metrics["evaluations"] = list(dict.fromkeys(metrics["evaluations"]))
     if snapshots:
-        (ROOT / (label + ".pgm")).write_bytes(b"P5\n256 127\n255\n" + snapshots[-1])
+        (arguments.out / (label + ".pgm")).write_bytes(b"P5\n256 127\n255\n" + snapshots[-1])
     return metrics
 
 
@@ -432,7 +452,14 @@ assert legacy["final_answer"] == "1/2\n" and unavailable["final_answer"] == "1/2
 report = {
     "status": "passed",
     "axf_sha256": app.sha256,
-    "relocated_base": 0x1000000,
+    "relocated_base": arguments.base,
+    "cpu_model": "ARM926",
+    "instruction_budget_per_invocation": arguments.instruction_budget,
+    "elf_sha256": hashlib.sha256(arguments.elf.read_bytes()).hexdigest(),
+    "fixture_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+    "sdk_api_header_sha256": hashlib.sha256(
+        (PROJECT / "services/include/aspex.h").read_bytes()
+    ).hexdigest(),
     "actual_packaged_axf": True,
     "original_os_execution": False,
     "physical_hardware_execution": False,
@@ -456,5 +483,5 @@ report = {
         k: {"bytes": len(v), "sha256": hashlib.sha256(v).hexdigest()} for k, v in files.items()
     },
 }
-(ROOT / "cas-axf-ui-contract.json").write_text(json.dumps(report, indent=2) + "\n")
+(arguments.out / "cas-axf-ui-contract.json").write_text(json.dumps(report, indent=2) + "\n")
 print(json.dumps(report))

@@ -3,7 +3,8 @@
 **This branch develops Aspex 3.1.** Current source behavior, host tests,
 ARM library contracts, original-OS model runs and physical-device acceptance
 are separate claims. Exact candidate results belong in the
-[3.0 baseline](../acceptance/3.0.0.md) and [audited 3.1 model media](../media/3.1/README.md).
+[current acceptance index](../acceptance.md), which keeps the 3.0 baseline and
+audited 3.1 runs separate.
 
 | Target or operation | Current scope |
 |---|---|
@@ -47,7 +48,7 @@ ID, computer-side Connectivity Kit version or an updater filename does not
 identify the calculator's supported ARM profile. Preserve the complete original
 revision information and follow [deployment](../installation.md).
 
-Historical results remain in [2.x acceptance](../acceptance.md). Their versions,
+Historical results remain in [2.x acceptance](../history/2.x/README.md). Their versions,
 architecture and host/device scope are not automatically inherited by a new build.
 
 No current application service supplies background threads, CPU frequency control,

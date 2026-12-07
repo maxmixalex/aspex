@@ -1,9 +1,11 @@
 # Explicit mixed ARMv5TEJ reader review
 
 `read_arm_image(..., instruction_set="arm-thumb-v5tej")` is an explicit build-tool
-profile. Omitting the keyword preserves the ARM-only reader. `pack_elf`, Runtime
-and Bootstrap build options, container ABI, loader code and compiler defaults
-remain unchanged. Neither the standard packer nor its CLI opts into this profile.
+profile. Omitting the keyword preserves the ARM-only reader. Runtime and Bootstrap
+build options, container ABI, loader code and compiler defaults remain unchanged.
+The later [experimental AXF gate](MIXED_AXF_REVIEW.md) forwards an explicit
+`pack_elf(..., instruction_set="arm-thumb-v5tej")` keyword. Neither the standard
+packer CLI nor any ordinary product builder opts into this profile.
 
 The opt-in profile requires:
 
@@ -63,3 +65,8 @@ The native C gate also invokes the focused test. Optional profile acceptance is
 reviewable independently of changing any product build. The measured CAS fixed
 image remains too large for the established ordinary heap path; this patch does
 not alter that conclusion.
+
+The follow-up adds a ninth focused test for explicit AXF packaging, relocation
+round-trip and execution at two nonzero bases. The eight reader tests and their
+original evidence above remain valid; the follow-up does not broaden the accepted
+instruction, mapping or veneer patterns.

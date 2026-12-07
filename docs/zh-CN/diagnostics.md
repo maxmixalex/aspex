@@ -45,3 +45,7 @@ store 只保存临时数据，应同时检查工作负载与清理结果。永�
 的临时文件，工作量验证成功不等于清理或持久化成功。完整控制、错误与验收范围见示例说明。
 
 [Shell 手册](manual.md) · [容量](files.md) · [English](../user/diagnostics.md)
+
+已独立核查的[实际 LCD 画面](../media/3.1-diagnostics/README.md#中文)展示 System
+Information、八项工作负载和两种分页大小。来源是原厂系统模型，保留精确构建身份，
+动画只作固定停留展示，不表示实体机、实际操作耗时或已校准的性能测量。

@@ -26,7 +26,7 @@ from unicorn.arm_const import (
 )
 
 from catalog.tests.check_alias_sync import create_arm_machine
-from runtime.tools.axf import pack_elf
+from runtime.tools.axf import pack_elf, parse
 from tools.arm_image import ArmImage, ArmImageError, read_arm_image
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -248,6 +248,36 @@ class MixedArmImageTest(unittest.TestCase):
         path = self.modified(self.text_offset(site), b"\x00\x00")
         with self.assertRaisesRegex(ArmImageError, "Thumb call"):
             read_arm_image(path, instruction_set="arm-thumb-v5tej")
+
+    def test_packer_requires_explicit_profile_and_roundtrips_veneer_sites(self) -> None:
+        manifest = {
+            "name": "MIXED_TEST",
+            "app_id": 1,
+            "app_version": 1,
+            "capabilities": 0,
+            "stack_bytes": 4096,
+        }
+        destination = self.folder / "explicit-mixed.axf"
+        record = pack_elf(
+            self.legacy_veneer, destination, manifest, instruction_set="arm-thumb-v5tej"
+        )
+        app = parse(destination.read_bytes())
+        image = read_arm_image(self.legacy_veneer, instruction_set="arm-thumb-v5tej")
+        self.assertEqual(app.payload, image["payload"])
+        self.assertEqual(app.relocations, image["relocations"])
+        self.assertEqual(record["veneer_literal_relocations"], image["veneer_relocations"])
+        self.assertTrue(set(image["veneer_relocations"]).issubset(app.relocations))
+        for base in (0x1000000, 0x2340000):
+            packaged = {**image, "payload": app.payload, "relocations": app.relocations}
+            self.assertEqual(execute(cast(ArmImage, packaged), base), 18)
+        with self.assertRaisesRegex(ArmImageError, "unknown instruction-set"):
+            pack_elf(
+                self.legacy_veneer,
+                self.folder / "unknown.axf",
+                manifest,
+                instruction_set="unreviewed",
+            )
+        self.assertFalse((self.folder / "unknown.axf").exists())
 
     def test_default_and_unknown_profiles_reject(self) -> None:
         with self.assertRaisesRegex(ArmImageError, "Thumb mapping"):

@@ -53,6 +53,9 @@ Runtime 在整个会话期间保持常驻，在 Shell 主界面按 ON/C 返回�
 按操作顺序选取真实模型截图，每幅固定停留 2.5 秒；不是实时录像或测得的帧率。
 [MP4 观看副本](docs/media/3.1/shell-tour.mp4) · [来源与重建方法](docs/media/3.1/README.md)。
 
+另见[诊断、显式分页与 Standard C 的实际画面](docs/media/3.1-diagnostics/README.md#中文)，
+分别来自独立验收的运行，保留各自的构建身份和适用范围。
+
 ## 按任务查找文档
 
 | 任务 | 文档 |
@@ -70,7 +73,7 @@ SDK、ABI 与维护工具的详细约定集中在开发文档。
 
 ## 历史版本与许可
 
-[2.x 记录](docs/acceptance.md)、[旧画面](docs/history/2.x/media/README.md)、
+[2.x 记录](docs/history/2.x/README.md)、[旧画面](docs/history/2.x/media/README.md)、
 [Windows 工具](docs/history/2.x/zh-CN/windows.md)和[旧模拟器包](docs/history/2.x/zh-CN/emulator.md)保留
 对应版本的工作流。其中的 Catalog、Files、完整 App 结构和媒体不作为当前 Shell
 的展示或新候选的验收证据。

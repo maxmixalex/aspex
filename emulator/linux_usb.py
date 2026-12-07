@@ -256,10 +256,13 @@ def verify_hid(host: ControllerHost, out: Path) -> dict[str, object]:
     hid = HidHost(host.physical, out)
     hid.physical_staging_read = host.physical.staging_read
     hid.compact = True
-    hid.enumerate_hid()
-    hid.handshake()
-    hid.save(force=True)
-    return hid.log
+    try:
+        hid.enumerate_hid()
+        hid.handshake()
+        return hid.log
+    finally:
+        # Preserve incomplete SETUP/DMA evidence as well as successful reports.
+        hid.save(force=True)
 
 
 def main() -> int:

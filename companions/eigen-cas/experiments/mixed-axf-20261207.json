@@ -1,0 +1,423 @@
+{
+  "schema": "aspex.cas.experimental-mixed-axf-review.v1",
+  "date": "2026-12-07",
+  "gate_report_sha256": "44c7f83a622681daad1bcb5ba14230c3d0f054e77a6d9e580a30397d3863cfde",
+  "gate": {
+    "schema": "aspex.cas.experimental-mixed-axf-gate.v1",
+    "status": "passed",
+    "instruction_set": "arm-thumb-v5tej",
+    "cpu_model": "ARM926",
+    "default_arm_rejection": true,
+    "axf_sha256": "e439044c59dc2b9b8ac03fd323939a003531290f2ae3532c80e5f66ed5304fbd",
+    "app_elf_sha256": "0b332b02c39b7135d24f7590e554940a5f4e5dda55b519691cf7aee2aa887ffd",
+    "engine_elf_sha256": "58b61c8c8aa0b48b7152eb9cc120f566aa474d055c926962e730776f9538b141",
+    "reference_source_sha256": "ab8dc2982e9dcf46f3172d87634f2e79855ed096015382055f2f9df93aef32c9",
+    "previous_experiment_sha256": "3158b0c8ecadd31d64140f68fc4e42c5928f59358c0df67ea0e56b6ee84ebf02",
+    "source_bundle": {
+      "sha256": "ebe20a37adf30fd11e4b1a8fb1f9cf72a55caa493968d8d044b2dbf4170e93dc",
+      "bytes": 422882,
+      "members": {
+        "LICENSE": "7ecb955eabc69651330e63cb9f85c3915677f4d8e4cc7026a2d272f8e3afe037",
+        "tools/arm_image.py": "7c74e63a47a16070b23c414c6cc48861cbac049094dd8f180c92b17472f3d1dc",
+        "tools/json_data.py": "ab1916e2601774d4f76784a9506a674f08488dac267b51d4226897c78ce38ce6",
+        "runtime/tools/axf.py": "59378ed8d27d7cea52f94f1b8219b8e29062702b3bbfd9debab97cc6a8569581",
+        "runtime/tools/icons.py": "d1bb90e7ddff3fff4549a539f4c1c38b73e5f7a421c647b53397c994d536d198",
+        "catalog/tests/check_alias_sync.py": "e55afd76db3a44f67694c10eea175df730e7e7f5aed1326ce2d62db3170f0dcd",
+        "companions/eigen-cas/arm_fixture.py": "28fc4e378468562c0a056979f8fb2896b4f32a11c39ad00dd9d69a5812c4a3c3",
+        "companions/eigen-cas/check_axf_app.py": "76633dc8eaaa385dae3a04326f2303dad436c57f4ef2186f89ab77a348bd121a",
+        "companions/eigen-cas/experiments/memory.py": "ffde7e89703401f888889be57238cd94a1f164dbaf8a6221a551d23e4e77926c",
+        "companions/eigen-cas/experiments/check_mixed_reader.py": "218bcaaa24214e294e4c4114979e132a204f3425c6d0a9e699f86d755a7be2fc",
+        "companions/eigen-cas/experiments/package_mixed.py": "c9a1d9d6ef971bc9432830d308a1f5a1b81e814c5dd1999c8be058b650bbfbee",
+        "reference-source.tar.gz": "ab8dc2982e9dcf46f3172d87634f2e79855ed096015382055f2f9df93aef32c9",
+        "LICENSE-Eigenmath-GPL-2.txt": "49d082a9d730e38bcdd3b9a414fe2ae846deb8ef0a6194ce1ff97ce7d8e1cc62",
+        "runtime-notices/gcc-runtime-exception.txt": "9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74",
+        "runtime-notices/libstdcxx-debian-packaging.txt": "3b7987047d8ba1d4b1e01dcc8cc73583db32822bb991921fade91333d64ef68e",
+        "runtime-notices/newlib.txt": "0383bc85177c121b1ee5e00ff07f51d0cab2dd5bbe51875fdff01a91c234c3ae",
+        "runtime-notices/gcc-debian-packaging.txt": "ba40708beab7133c5b5bc25f28b4fc677617aabdb1368c1889b859b335edf0a1",
+        "runtime-notices/README.md": "4ed5c346c20cfb364bb85ac9ecc846641a38bcfd1547b5f6e64fdf01f7d5a878",
+        "runtime-notices/GPL-3.txt": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+        "README.md": "4f9431facf87b02d465e531155845b225d32f314e7d1d85e8b8c33eb205e5a46"
+      },
+      "regenerated_engine_files": 148,
+      "source_regeneration_verified": true
+    },
+    "maintained_sources": {
+      "LICENSE": "7ecb955eabc69651330e63cb9f85c3915677f4d8e4cc7026a2d272f8e3afe037",
+      "tools/arm_image.py": "7c74e63a47a16070b23c414c6cc48861cbac049094dd8f180c92b17472f3d1dc",
+      "tools/json_data.py": "ab1916e2601774d4f76784a9506a674f08488dac267b51d4226897c78ce38ce6",
+      "runtime/tools/axf.py": "59378ed8d27d7cea52f94f1b8219b8e29062702b3bbfd9debab97cc6a8569581",
+      "runtime/tools/icons.py": "d1bb90e7ddff3fff4549a539f4c1c38b73e5f7a421c647b53397c994d536d198",
+      "catalog/tests/check_alias_sync.py": "e55afd76db3a44f67694c10eea175df730e7e7f5aed1326ce2d62db3170f0dcd",
+      "companions/eigen-cas/arm_fixture.py": "28fc4e378468562c0a056979f8fb2896b4f32a11c39ad00dd9d69a5812c4a3c3",
+      "companions/eigen-cas/check_axf_app.py": "76633dc8eaaa385dae3a04326f2303dad436c57f4ef2186f89ab77a348bd121a",
+      "companions/eigen-cas/experiments/memory.py": "ffde7e89703401f888889be57238cd94a1f164dbaf8a6221a551d23e4e77926c",
+      "companions/eigen-cas/experiments/check_mixed_reader.py": "218bcaaa24214e294e4c4114979e132a204f3425c6d0a9e699f86d755a7be2fc",
+      "companions/eigen-cas/experiments/package_mixed.py": "c9a1d9d6ef971bc9432830d308a1f5a1b81e814c5dd1999c8be058b650bbfbee"
+    },
+    "engine_evidence_reused": true,
+    "gui_evidence_reused": true,
+    "engine_fixture_bases": [
+      16777216,
+      25165824
+    ],
+    "engine_feature_cases_each": 19,
+    "engine_oom_positions_each": 64,
+    "gui_scenarios_each": [
+      "first_invocation",
+      "restored_invocation",
+      "natural_fraction",
+      "natural_matrix",
+      "cancel_on",
+      "cancel_exit",
+      "result_reuse",
+      "history_restore",
+      "matrix_edit",
+      "allocation_failure",
+      "abi17_periodic_refresh",
+      "display_unavailable_periodic_refresh"
+    ],
+    "image_bytes": 225832,
+    "bss_bytes": 55744,
+    "declared_stack_bytes": 16384,
+    "loader_request_bytes": 297991,
+    "fixed_pages_4k": 73,
+    "engine_fixture_allocator_peak_bytes": 85968,
+    "engine_fixture_stack_written_bytes": 6192,
+    "gui_fixture_allocator_peak_bytes": 28864,
+    "gui_fixture_stack_written_bytes": 1360,
+    "heap_requirement_limit": "Observed fixture peaks, not a bound for all expressions; engine budget remains 262144 B and OOM rollback is retained.",
+    "runtime_budget": {
+      "build_receipt_sha256": "c32477a65bdf98bb9926e278b4b904fce845f59651c90ce5934eb13f9ddaeab3",
+      "elf_sha256": "89424e70c0bbb76131bcb7066f2f633c3daa8e1f9c99674e42e7bc52ca08abf2",
+      "module_sha256": "bb489afd6ba58772efb465d22ecf0c20de5016b39cc33cf8310df8e62a8b92fd",
+      "module_version": 196867,
+      "image_bytes": 159992,
+      "bss_bytes": 456,
+      "file_bytes": 164104,
+      "bootstrap_request_bytes": 164111,
+      "bootstrap_request_formula": "max(64 + image + bss, file_bytes) + 7",
+      "runtime_pages": 41,
+      "cas_fixed_pages": 73,
+      "original_total_pool_pages": 75,
+      "original_reserved_pages": 5,
+      "optimistic_pages_after_runtime_and_reserve": 29,
+      "fixed_page_shortfall_before_other_os_and_dynamic_heap": 44,
+      "current_free_pages_measured": false,
+      "ordinary_heap_can_hold_current_fixed_images": false
+    },
+    "original_os_execution": false,
+    "physical_hardware_execution": false,
+    "lcd_completion_verified": false,
+    "production_compiler_defaults_changed": false
+  },
+  "package": {
+    "architecture": 330022,
+    "abi": 65543,
+    "platform": 910383169,
+    "min_core": 65543,
+    "app_id": 1128355889,
+    "app_version": 196864,
+    "capabilities": 7970,
+    "image_bytes": 225832,
+    "text_bytes": 195792,
+    "rodata_bytes": 28360,
+    "data_bytes": 1680,
+    "bss_bytes": 55744,
+    "entry_offset": 0,
+    "reloc_count": 2807,
+    "stack_bytes": 16384,
+    "heap_bytes": 0,
+    "memory_bytes": 297960,
+    "lifecycle": 1,
+    "crc32": 845382191,
+    "name": "EIGEN_CAS_X3",
+    "display_name": "Eigen CAS Thumb experiment",
+    "description": "Independent GPL CAS experiment; ARM926/API fixtures only. Original OS launch not accepted.",
+    "icon": null,
+    "entry_kind": 1,
+    "metadata_bytes": 136,
+    "file_bytes": 237324,
+    "format_version": 2,
+    "header_bytes": 128,
+    "sha256": "e439044c59dc2b9b8ac03fd323939a003531290f2ae3532c80e5f66ed5304fbd",
+    "elf_bytes": 953952,
+    "elf_sha256": "0b332b02c39b7135d24f7590e554940a5f4e5dda55b519691cf7aee2aa887ffd",
+    "elf_relocations_by_type": {
+      "28": 2019,
+      "2": 2802,
+      "10": 5941,
+      "29": 25,
+      "40": 427,
+      "38": 1
+    },
+    "instruction_set": "arm-thumb-v5tej",
+    "veneer_literal_relocations": [
+      195344,
+      195588,
+      195664,
+      195756
+    ]
+  },
+  "gui_reports": [
+    {
+      "report_sha256": "77c1bcabf2853a1c6638544797dc8c737402521a3e640e2eb3b75c12cafa1732",
+      "base": 16777216,
+      "status": "passed",
+      "fixture_sha256": "76633dc8eaaa385dae3a04326f2303dad436c57f4ef2186f89ab77a348bd121a",
+      "sdk_api_header_sha256": "7e2e3e756e3e9718a5340925be329b291b51e132830bf866efb002e11958bfa9",
+      "instruction_budget_per_invocation": 600000000,
+      "scenarios": {
+        "first_invocation": {
+          "peak": 27424,
+          "live": 0,
+          "engine_live_after_return": 0,
+          "injected_interrupts": 0,
+          "injected_allocation_failures": 0,
+          "stack_written_bytes": 1360,
+          "redraw": 1
+        },
+        "restored_invocation": {
+          "peak": 27424,
+          "live": 0,
+          "engine_live_after_return": 0,
+          "injected_interrupts": 0,
+          "injected_allocation_failures": 0,
+          "stack_written_bytes": 1360,
+          "redraw": 1
+        },
+        "natural_fraction": {
+          "peak": 27424,
+          "live": 0,
+          "engine_live_after_return": 0,
+          "injected_interrupts": 0,
+          "injected_allocation_failures": 0,
+          "stack_written_bytes": 1360,
+          "redraw": 1
+        },
+        "natural_matrix": {
+          "peak": 28832,
+          "live": 0,
+          "engine_live_after_return": 0,
+          "injected_interrupts": 0,
+          "injected_allocation_failures": 0,
+          "stack_written_bytes": 1360,
+          "redraw": 1
+        },
+        "cancel_on": {
+          "peak": 27424,
+          "live": 0,
+          "engine_live_after_return": 0,
+          "injected_interrupts": 1,
+          "injected_allocation_failures": 0,
+          "stack_written_bytes": 1360,
+          "redraw": 1
+        },
+        "cancel_exit": {
+          "peak": 27424,
+          "live": 0,
+          "engine_live_after_return": 0,
+          "injected_interrupts": 1,
+          "injected_allocation_failures": 0,
+          "stack_written_bytes": 1360,
+          "redraw": 1
+        },
+        "result_reuse": {
+          "peak": 27424,
+          "live": 0,
+          "engine_live_after_return": 0,
+          "injected_interrupts": 0,
+          "injected_allocation_failures": 0,
+          "stack_written_bytes": 1360,
+          "redraw": 1
+        },
+        "history_restore": {
+          "peak": 27424,
+          "live": 0,
+          "engine_live_after_return": 0,
+          "injected_interrupts": 0,
+          "injected_allocation_failures": 0,
+          "stack_written_bytes": 1360,
+          "redraw": 1
+        },
+        "matrix_edit": {
+          "peak": 28864,
+          "live": 0,
+          "engine_live_after_return": 0,
+          "injected_interrupts": 0,
+          "injected_allocation_failures": 0,
+          "stack_written_bytes": 1360,
+          "redraw": 1
+        },
+        "allocation_failure": {
+          "peak": 27424,
+          "live": 0,
+          "engine_live_after_return": 0,
+          "injected_interrupts": 0,
+          "injected_allocation_failures": 1,
+          "stack_written_bytes": 1360,
+          "redraw": 1
+        },
+        "abi17_periodic_refresh": {
+          "peak": 27424,
+          "live": 0,
+          "engine_live_after_return": 0,
+          "injected_interrupts": 0,
+          "injected_allocation_failures": 0,
+          "stack_written_bytes": 1360,
+          "redraw": 1
+        },
+        "display_unavailable_periodic_refresh": {
+          "peak": 27424,
+          "live": 0,
+          "engine_live_after_return": 0,
+          "injected_interrupts": 0,
+          "injected_allocation_failures": 0,
+          "stack_written_bytes": 1360,
+          "redraw": 1
+        }
+      }
+    },
+    {
+      "report_sha256": "6f299713f8c8e1dbc11b070064905c7f34d83be4591091eb05ed0b8f00a3b8ad",
+      "base": 25165824,
+      "status": "passed",
+      "fixture_sha256": "76633dc8eaaa385dae3a04326f2303dad436c57f4ef2186f89ab77a348bd121a",
+      "sdk_api_header_sha256": "7e2e3e756e3e9718a5340925be329b291b51e132830bf866efb002e11958bfa9",
+      "instruction_budget_per_invocation": 600000000,
+      "scenarios": {
+        "first_invocation": {
+          "peak": 27424,
+          "live": 0,
+          "engine_live_after_return": 0,
+          "injected_interrupts": 0,
+          "injected_allocation_failures": 0,
+          "stack_written_bytes": 1360,
+          "redraw": 1
+        },
+        "restored_invocation": {
+          "peak": 27424,
+          "live": 0,
+          "engine_live_after_return": 0,
+          "injected_interrupts": 0,
+          "injected_allocation_failures": 0,
+          "stack_written_bytes": 1360,
+          "redraw": 1
+        },
+        "natural_fraction": {
+          "peak": 27424,
+          "live": 0,
+          "engine_live_after_return": 0,
+          "injected_interrupts": 0,
+          "injected_allocation_failures": 0,
+          "stack_written_bytes": 1360,
+          "redraw": 1
+        },
+        "natural_matrix": {
+          "peak": 28832,
+          "live": 0,
+          "engine_live_after_return": 0,
+          "injected_interrupts": 0,
+          "injected_allocation_failures": 0,
+          "stack_written_bytes": 1360,
+          "redraw": 1
+        },
+        "cancel_on": {
+          "peak": 27424,
+          "live": 0,
+          "engine_live_after_return": 0,
+          "injected_interrupts": 1,
+          "injected_allocation_failures": 0,
+          "stack_written_bytes": 1360,
+          "redraw": 1
+        },
+        "cancel_exit": {
+          "peak": 27424,
+          "live": 0,
+          "engine_live_after_return": 0,
+          "injected_interrupts": 1,
+          "injected_allocation_failures": 0,
+          "stack_written_bytes": 1360,
+          "redraw": 1
+        },
+        "result_reuse": {
+          "peak": 27424,
+          "live": 0,
+          "engine_live_after_return": 0,
+          "injected_interrupts": 0,
+          "injected_allocation_failures": 0,
+          "stack_written_bytes": 1360,
+          "redraw": 1
+        },
+        "history_restore": {
+          "peak": 27424,
+          "live": 0,
+          "engine_live_after_return": 0,
+          "injected_interrupts": 0,
+          "injected_allocation_failures": 0,
+          "stack_written_bytes": 1360,
+          "redraw": 1
+        },
+        "matrix_edit": {
+          "peak": 28864,
+          "live": 0,
+          "engine_live_after_return": 0,
+          "injected_interrupts": 0,
+          "injected_allocation_failures": 0,
+          "stack_written_bytes": 1360,
+          "redraw": 1
+        },
+        "allocation_failure": {
+          "peak": 27424,
+          "live": 0,
+          "engine_live_after_return": 0,
+          "injected_interrupts": 0,
+          "injected_allocation_failures": 1,
+          "stack_written_bytes": 1360,
+          "redraw": 1
+        },
+        "abi17_periodic_refresh": {
+          "peak": 27424,
+          "live": 0,
+          "engine_live_after_return": 0,
+          "injected_interrupts": 0,
+          "injected_allocation_failures": 0,
+          "stack_written_bytes": 1360,
+          "redraw": 1
+        },
+        "display_unavailable_periodic_refresh": {
+          "peak": 27424,
+          "live": 0,
+          "engine_live_after_return": 0,
+          "injected_interrupts": 0,
+          "injected_allocation_failures": 0,
+          "stack_written_bytes": 1360,
+          "redraw": 1
+        }
+      }
+    }
+  ],
+  "default_arm_reference": {
+    "status": "passed",
+    "sha256": "b50e3c5450cc11d5f84e896dc9be30fd415c1a0e4926434b50d9701ee5e427d9",
+    "bytes": 313408,
+    "default_packer_byte_identical": true
+  },
+  "source_quality": {
+    "focused_unittest_modules": [
+      "tests.test_arm_mixed",
+      "tests.test_axf_metadata"
+    ],
+    "focused_unittest_count": 12,
+    "focused_unittest_exit_code": 0,
+    "ruff_check_exit_code": 0,
+    "ruff_format_check_exit_code": 0,
+    "mypy_exit_code": 0,
+    "mypy_source_files": 16
+  },
+  "limitations": [
+    "No original-OS execution of this experimental AXF.",
+    "No hardware, LCD or DMA completion acceptance.",
+    "Heap peaks and stack writes are observations, not worst-case guarantees.",
+    "Runtime capacity is a static bound, not a current free-page measurement."
+  ]
+}

@@ -1,5 +1,7 @@
 # Optional explicit paged storage
 
+[中文用法与边界](#中文用法与边界)
+
 Select `"sdk_libraries": ["paged"]` to link `libaspex_paged.a` into a particular
 AXF. Applications that do not select it gain no paging code, cache or global
 arena. The library operates on an opaque store, byte offsets and short-lived
@@ -193,3 +195,77 @@ python -m unittest tests.test_sdk_paged tests.test_sdk_libraries -v
 python -m unittest tests.test_sdk_paged_runtime tests.test_system_services -v
 python sdk/build_libraries.py --library paged --out build/paged
 ```
+
+## 中文用法与边界
+
+在应用 manifest 中选择 `"sdk_libraries": ["paged"]`，只为该 AXF 链接
+`libaspex_paged.a`。未选择的应用不增加分页代码、缓存或全局内存池。通过不透明 store、
+字节偏移和短期 page view 使用大数据，不改变普通 C／C++ 指针、`malloc`／`new`、原厂
+页表或调度器。它没有后台线程、第二套 MMU、透明交换、POSIX `mmap` 或进程隔离。
+
+### 建立与清理
+
+`axp_create(api, &config, &store)` 需要可选服务 `AX_SERVICE_TRANSIENT_FILES` v1；
+服务不存在时返回 `AX_E_UNAVAILABLE`，包括 ABI1.7。ABI1.8 的查询入口存在也不能替代
+对实际服务可用性的检查。库分配一个有界原始内存块，包含缓存、帧记录、控制结构和
+每个逻辑页 4 字节的槽位表；缓存缺页时不再次分配。文件层和 Runtime 另有开销。
+
+Runtime 创建排他临时 FAT 文件，并将文件句柄归当前应用调用所有。关闭和作用域清理
+负责删除它。store 存活时按普通文件所有权规则阻止 USB MSC 接管；先释放全部 view
+并销毁 store，再进入传输或调整卷大小。所有调用都在正常前台应用线程同步执行，不得
+从中断、其他线程、重入回调或持有原厂锁的路径调用。
+
+`axp_destroy(&store)` 丢弃尚未刷出的临时数据，不为马上要删除的文件浪费最后一轮写入。
+仍有 pin 时返回 `AX_E_BUSY`。关闭失败会留下只能重试清理的 owner；在本次调用仍存活
+时再次 destroy。成功后 owner 置空。create 失败也可能留下非空的清理 owner，因此
+**无论 create 返回值如何，都应检查并销毁非空 store**。遗忘的 store 在应用返回后失效，
+Runtime 承担最终作用域清理，应用回调不能在 AXF 卸载后继续执行。
+
+损坏或持续写错误的介质可能留下明确命名的 `/System/Temp/A<app-id>-<token>.TMP` 孤儿。
+清理返回 `AX_E_IO`，不会假报删除、无限循环或在 USB 主机接管后安排迟到删除。清理
+不是安全擦除、断电孤儿恢复或损坏介质上的删除保证。只按明确身份检查处理孤儿，不应
+因为文件名相似就删除其他文件。工作负载通过也必须单独核对清理结果。
+
+### 配置与访问
+
+上面的 C 示例建立 1 MiB 逻辑 store，页大小 4096、缓存两页，库 RAM 上限 16 KiB。
+逻辑容量必须为正；向整页取整后的范围不能超过 `0x7FFFFFFF` 字节。页大小必须为
+512 至 65536 的二次幂；缓存为 1 至 1024 页，不能多于逻辑页数。必须填写
+`ram_limit_bytes`，库在分配前核对。`axp_required_ram` 返回当前目标 ABI 的库精确
+分配量，不查询机器总 RAM 或剩余堆。
+
+| 接口 | 使用约束 |
+|---|---|
+| `axp_read` / `axp_write` | 自动拆分跨页访问；范围先验证，后续 I/O 错误通过 `completed` 报告已复制的前缀，不构成多页事务 |
+| `axp_pin` | 暴露单页剩余范围；最后一个逻辑页可能较短，同页最多一个 pin；缓存全部被 pin 时返回 `AX_E_BUSY` |
+| `AXP_READ` view | 不允许修改内容 |
+| `AXP_WRITE` view | 获取时即将该页标记为 dirty |
+| `axp_unpin` | 立即结束指针有效期；后续缺页可复用该缓存帧；复制或重复释放的 view 会被拒绝 |
+| `axp_flush` | 要求无 pin，写出 dirty 页；不是物理介质持久化屏障 |
+
+读写 buffer 必须在整个请求期间是有效、非重叠的调用者内存。保存逻辑偏移，不要跨
+unpin 保留裸指针。未写入的逻辑字节读为零。置换优先使用空帧，否则按确定的轮转顺序
+跳过被 pin 的帧。dirty 页完整写出后才可复用；短传输会重试，零进度、不可能长度或
+负状态会失败。写失败保留 dirty 缓存，供后续完整重写；读失败不将目标帧标为有效。
+
+### 空间、写入量与计数
+
+后备文件沿用有符号 31 位 seek/count 合同。新写出的逻辑页追加到紧凑顺序槽位，不会
+因访问高逻辑偏移就填零整个空洞；最后一页补零至完整页。失败的部分追加不提交映射，
+缓存仍是权威副本，重试可重新完整写入。随机改写仍写完整页；FAT、目录、容器和原厂
+存储映射还有单独的写放大。逻辑容量及 create 成功不预留磁盘容量，也不保证后续 I/O
+成功或延迟。适用场景是用偏移组织、具有访问局部性的数组／图块／工作集。
+
+`axp_get_stats` 报告逻辑容量、库分配量、缓存／元数据、帧、已落盘页、命中、缺页、
+置换、完整页读写、已完成字节和错误次数；计数在 `UINT32_MAX` 饱和。字节计数包括成功
+的部分 I/O，完整页计数只在整页完成后增加，失败读取也计入缺页。它们不是物理 NAND
+写入量、驻留 RAM、可用堆、已校准毫秒、吞吐或 FPS。
+
+[Memory Benchmark](examples/memory-benchmark/README.md) 提供 256 KiB 与 1 MiB 的
+独立 AXF 工作负载和有界堆分配尝试。1 MiB 配置的库自身分配为 **9408 字节**，其中缓存
+8192 字节；Runtime、AXF、栈及文件层不在该计数中。普通分配尝试只报告本轮请求的成功
+或失败，不能把最大成功测试值称为精确剩余内存。宿主随机参考模型／ASan／UBSan、实际
+ARM API 边界和原厂系统运行是不同证据；原厂运行必须记录精确 AXF 与 Runtime 身份。
+
+本页上方命令执行该库的独立合同与构建。完整英文部分保留原厂分配器研究、错误注入、
+实际 FAT 后端写放大和清理失败的详细依据。

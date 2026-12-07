@@ -60,6 +60,9 @@ Selected actual model frames in operation order, held for 2.5 seconds each.
 This is not real-time video or measured frame rate. [MP4](docs/media/3.1/shell-tour.mp4)
 · [Evidence and reproduction](docs/media/3.1/README.md).
 
+[Actual diagnostic, explicit-paging and Standard C states](docs/media/3.1-diagnostics/README.md)
+are recorded in separate audited runs, with their own artifact identities.
+
 ## Guides for each task
 
 | Task | Guide |
@@ -78,7 +81,7 @@ contracts live in the developer guides.
 
 ## Historical releases and licenses
 
-[2.x records](docs/acceptance.md), [older captures](docs/history/2.x/media/README.md), the
+[2.x records](docs/history/2.x/README.md), [older captures](docs/history/2.x/media/README.md), the
 [Windows Manager](docs/history/2.x/user/windows.md) and the [old emulator bundle](docs/history/2.x/user/emulator.md)
 describe their recorded versions. Their Catalog/Files/complete-App workflow and
 media do not demonstrate the current Shell or validate a new candidate.

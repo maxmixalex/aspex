@@ -1,0 +1,56 @@
+{
+  "schema": "aspex.model-gallery-render.v1",
+  "source_manifest_sha256": "a5d142c631185da437f9313f6d35be12c039fa8a6cc3d0fbb18a36b5517dcaa1",
+  "renderer_sha256": "bd4770e12d5a096a5e2244aad9f05c1a394fa178776e987c89c5101ec6f9fc61",
+  "shared_renderer_sha256": "bb852cc4d581daf783eae56d8dbf560c5450a1088d08c7845d144eb3bd1d41d5",
+  "pillow_version": "13.0.0",
+  "lcd_pixels": [
+    256,
+    127
+  ],
+  "scale": 2,
+  "sampling": "nearest-neighbor; no changes inside the LCD",
+  "timing": "selected operation states, fixed 2500 ms holds; not capture timing",
+  "gif_rgb_pixels_verified": true,
+  "physical_device": false,
+  "frames_per_group": {
+    "system-information": 4,
+    "benchmark": 8,
+    "memory": 5,
+    "standard-c": 2
+  },
+  "artifacts": {
+    "benchmark.gif": {
+      "bytes": 34096,
+      "sha256": "ba883681f7b2926c61138ea38060ce68792c75c3f651707aa7c4f9fc78521963"
+    },
+    "benchmark.png": {
+      "bytes": 3144,
+      "sha256": "4d11b4bc0ea62cbd531bee30124c867559f8d4706c2694e1af683d4a8a22e780"
+    },
+    "memory.gif": {
+      "bytes": 21198,
+      "sha256": "c19183108917f3a4706a89aa1ec9f42614a101aa96c03c247e0ff803bbf84477"
+    },
+    "memory.png": {
+      "bytes": 3086,
+      "sha256": "ae2eb37f210fceec4fea04cbe555dd7e9edd4c97d275cff66768a4fd5b6d8b66"
+    },
+    "standard-c.gif": {
+      "bytes": 7304,
+      "sha256": "c1a10c4e2a53965b2dee493e2209a460963088ee7d61337babf594ecde2cd11d"
+    },
+    "standard-c.png": {
+      "bytes": 2647,
+      "sha256": "a01cd366b8e353bf0cfc783e87bea245b5bdd8a04ea5e4ad2780382b7b14a98b"
+    },
+    "system-information.gif": {
+      "bytes": 18060,
+      "sha256": "bb78bd0b6ec2e554be0e6b6c20d26b3c2a454e6243c03cce9ebea70ad81dafe0"
+    },
+    "system-information.png": {
+      "bytes": 3142,
+      "sha256": "ccff344ba1b5b494660481f549ae98ab4868e28d1158e46e4bd956be8401e338"
+    }
+  }
+}

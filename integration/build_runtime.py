@@ -146,7 +146,9 @@ def main() -> None:
         "storage/fetch_fatfs.py",
         "storage/src/msc_stack.h",
     }
-    for directory in includes:
+    # Quoted includes also search each source's own directory, even when that
+    # directory is absent from -I. Preserve those private headers for replay.
+    for directory in {*includes, *(str(Path(source).parent) for source in SOURCES)}:
         tracked.update(str(path.relative_to(ROOT)) for path in (ROOT / directory).glob("*.h"))
     source_hashes = {}
     for relative in sorted(tracked):

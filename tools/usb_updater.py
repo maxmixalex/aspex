@@ -178,13 +178,39 @@ class Host:
             result = self.rsp.run(self.delay if seconds is None else seconds)
         return result
 
-    def wait_ready(self, ep: int, tx: bool, seconds: float = 2) -> None:
+    def endpoint_ready(self, ep: int, tx: bool) -> bool:
+        """Require the primed dQH overlay to own an active transfer.
+
+        The stock driver can reinitialize its queue heads while ENDPTSTAT
+        still contains the previous control-IN bit. That bit alone must
+        not authorize DMA from the now inactive overlay.
+        """
         bit = 1 << (ep + (16 if tx else 0))
+        if not self.word(BASE + 0x1B8) & bit:
+            return False
+        base = self.word(BASE + 0x158)
+        if not base:
+            return False
+        token = self.word(base + 64 * (2 * ep + int(tx)) + 12)
+        if not token & 0x80:
+            samples = list_value(self.log.setdefault("inactive_endpoint_observations", []))
+            if len(samples) < 16:
+                samples.append(
+                    {
+                        "endpoint": ep,
+                        "direction": "IN" if tx else "OUT",
+                        "qh_base": base,
+                        "token": token,
+                    }
+                )
+        return bool(token & 0x80)
+
+    def wait_ready(self, ep: int, tx: bool, seconds: float = 2) -> None:
         deadline = time.monotonic() + seconds
         while True:
             if self.word(BASE + 0x1C0 + 4 * ep) & (1 << (16 if tx else 0)):
                 raise EndpointStallError(f"endpoint {ep} {'IN' if tx else 'OUT'} halted by guest")
-            if self.word(BASE + 0x1B8) & bit:
+            if self.endpoint_ready(ep, tx):
                 return
             if time.monotonic() >= deadline:
                 raise RuntimeError(

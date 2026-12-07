@@ -11,9 +11,10 @@ for normal installation and use of those files.
 
 | Historical topic / 历史主题 | Record / 记录 |
 |---|---|
-| Acceptance / 验收 | [2.1.0](acceptance/2.1.0.md), [2.2.5](acceptance/2.2.5.md), [2.0.3 retained record](../../acceptance.md) |
+| Acceptance / 验收 | [2.1.0](acceptance/2.1.0.md), [2.2.5](acceptance/2.2.5.md), [2.0.3](acceptance/2.0.3.md) |
 | Releases / 发布 | [2.1.0](releases/2.1.0.md), [2.1.1](releases/2.1.1.md), [2.2.5](releases/2.2.5.md) |
 | Original-OS model captures / 原厂系统模型画面 | [Media and provenance](media/README.md) |
+| GraphPad Program installer / Program 安装器 | [Historical guide](user/graphpad.md) |
 | Windows Manager | [English](user/windows.md), [简体中文](zh-CN/windows.md) |
 | Emulator bundle / 模拟器包 | [English](user/emulator.md), [简体中文](zh-CN/emulator.md) |
 | Original App distribution / 原厂 App 封装 | [English](development/native-app-distribution-2.x.md), [简体中文](zh-CN/native-app-distribution-2.x.md) |

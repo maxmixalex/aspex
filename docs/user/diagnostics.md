@@ -56,4 +56,9 @@ damaged volume can leave an explicitly reported temporary-file orphan; a green
 workload result alone is not a cleanup or durability guarantee. Read the SDK
 example for controls, errors and accepted scope.
 
+See the [actual audited LCD states](../media/3.1-diagnostics/README.md) for System
+Information, all eight workloads and the two paging sizes. These selected states
+come from the original OS model, with fixed slideshow timing and exact artifact
+identities; they are not physical-device or calibrated performance measurements.
+
 [Shell manual](manual.md) · [Storage](files.md) · [简体中文](../zh-CN/diagnostics.md)
