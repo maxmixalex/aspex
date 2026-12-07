@@ -172,11 +172,22 @@ frame-rate measurements or proof of safe advanced LCD modes. No scheduler,
 generic worker, battery, RTC, clock-control or original-math service is exposed
 by this increment.
 
+The independent [SDK math/graphics original-OS record](../docs/media/3.1-sdk/README.md)
+adds exact-binary LCD evidence for text, batch graphics and presentation in its
+recorded development Runtime. It does not turn a default build's disabled
+providers on, certify all inputs, expose original math objects, or establish a
+physical-device result. The [9-page C++ record](../docs/acceptance/cpp-30106.md)
+separately covers its normal cleanup and display-restoration sequence.
+
 ## 中文
 
 本文描述 **3.1 开发中的接口**，不代表 3.1 已完成发行。默认 Runtime 不开放原厂
 文字、批量图形和显示请求提供程序；只有显式使用 `--experimental-services` 构建的开发候选
 才提供它们，构建记录会保存此选择。基础 AXF 不依赖这些能力。
+独立[SDK 数学图形记录](../docs/media/3.1-sdk/README.md)已对其中精确开发 Runtime 的
+字体、批量图形与显示请求核对真实 LCD；这不启用其他构建的提供程序，也不证明全部
+输入、原厂数学对象接口或实体机。[9 页 C++ 记录](../docs/acceptance/cpp-30106.md)
+另行覆盖该示例的正常清理与显示恢复顺序。
 
 ABI 1.8 在原有 132 字节表之后追加 `query_service`，新表为 136 字节，旧前缀与
 能力编号保持不变。能力位仅表示支持查询；缺少提供程序返回 `AX_E_UNAVAILABLE`，

@@ -190,11 +190,20 @@ of the run. It does not label a fixture heap or requested logical size as
 physical RAM. Target ARM API-boundary tests are distinct from original-OS
 execution; every original-OS result must identify the exact AXF and Runtime.
 
+The two unittest commands below require the **full repository** and development
+dependencies. The standalone SDK supplies the library builder and Memory
+Benchmark sources, not these runtime/storage test harnesses.
+
 ```sh
 python -m unittest tests.test_sdk_paged tests.test_sdk_libraries -v
 python -m unittest tests.test_sdk_paged_runtime tests.test_system_services -v
 python sdk/build_libraries.py --library paged --out build/paged
 ```
+
+The completed [original-OS Memory Benchmark record](../docs/media/3.1-diagnostics/README.md#memory-benchmark)
+and [independent cold-cleanup check](../docs/acceptance/paged-memory-cold-3.1.md)
+identify exact binaries and temporary-file ownership results. They do not imply
+transparent paging, a larger executable-memory budget or physical NAND wear data.
 
 ## 中文用法与边界
 
@@ -269,3 +278,8 @@ ARM API 边界和原厂系统运行是不同证据；原厂运行必须记录精
 
 本页上方命令执行该库的独立合同与构建。完整英文部分保留原厂分配器研究、错误注入、
 实际 FAT 后端写放大和清理失败的详细依据。
+两个 unittest 命令仅在**完整仓库**配合开发依赖提供；独立 SDK 含库构建器和 Memory
+Benchmark 源码，不含这些 Runtime／存储测试 harness。
+已完成的[原厂工作负载记录](../docs/media/3.1-diagnostics/README.md#memory-benchmark)与
+[独立冷启动清理检查](../docs/acceptance/paged-memory-cold-3.1.md)记录精确产物及临时文件
+归属，不代表透明分页、可执行内存预算增加或物理 NAND 磨损测量。

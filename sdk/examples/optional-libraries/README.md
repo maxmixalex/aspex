@@ -24,13 +24,16 @@ python sdk/examples/optional-libraries/tests/check_optional_arm.py \
   --elf build/optional-example/optional-sdk-0.2.0.elf --out build/optional-arm
 ```
 
-The fixture output directory must be new. `--toolchain-prefix` selects a compiler
-outside PATH. `python -m unittest tests.test_optional_sdk_example -v` rebuilds and
+The fixture output directory must be new. Install development dependencies with
+`poetry sync` for the bundled checker (including Unicorn); a build alone needs
+only `poetry sync --only main` plus the toolchain. `--toolchain-prefix` selects a compiler
+outside PATH. In the **full repository**, `python -m unittest tests.test_optional_sdk_example -v` rebuilds and
 runs the same gate, using `CROSS_COMPILE` when set. The existing library tests in
 `tests.test_sdk_extensions` exercise the parsers/layouts under ASan/UBSan.
 
-fixture 输出目录必须不存在。`--toolchain-prefix` 可指定 PATH 之外的工具链；
-上述 unittest 会重新构建并执行同一门禁，也支持 `CROSS_COMPILE`。既有 SDK 库
+fixture 输出目录必须不存在。包内 checker 需要 `poetry sync` 的开发依赖（含 Unicorn）；
+只编译应用使用 main 依赖和工具链即可。`--toolchain-prefix` 可指定 PATH 之外的工具链；
+上述 unittest 仅在**完整仓库**提供，会重新构建并执行同一门禁，也支持 `CROSS_COMPILE`。既有 SDK 库
 测试使用 ASan/UBSan 检查解析和排版边界。
 
 The application is `OPTIONAL_SDK`, app ID `1096305730`, version `0x200`.
@@ -71,6 +74,15 @@ SDK 字段编辑组件本身支持有界 ASCII。每字段最多 31 字节，本
 新的模板。应用不修改文件、原厂对象或持久设置。
 
 ## Exact original-OS observation plan / 原厂系统观察步骤
+
+The completed [exact original-OS record and real LCDs](../../../docs/media/3.1-sdk/README.md)
+cover 13 editing states with this independent example on the recorded Runtime.
+The steps below describe that bounded workload, not physical-hardware acceptance
+or execution of Eigenmath. Optional providers remain disabled in default builds.
+
+已有[精确原厂记录与真实 LCD](../../../docs/media/3.1-sdk/README.md)覆盖此独立示例的
+13 个编辑状态及记录中的 Runtime。下面是有界操作步骤，不代表实体机或 Eigenmath
+运行；默认 Runtime 构建仍关闭可选字体／图形／显示提供程序。
 
 Use a separately recorded exact AXF hash and the Runtime with optional services.
 Do not count a successful API return as LCD completion. At each checkpoint below,

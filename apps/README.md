@@ -15,7 +15,9 @@ and [`runtime/FORMAT.md`](../runtime/FORMAT.md) for executable metadata.
 
 ## Build
 
-Install the pinned toolchain and the locked Python dependencies, then run:
+Install the pinned toolchain and the locked Python dependencies, then run.
+In an extracted SDK, use `poetry sync --only main` for application builds;
+the complete repository's development checks need `poetry sync`:
 
 ```sh
 poetry sync
@@ -134,6 +136,10 @@ one in the Shell, review it and confirm **UPDATE**. The verified inactive-bank
 commit takes effect after exiting and reopening Aspex.
 
 ## Development checks
+
+These commands and test fixtures require the complete repository and its
+development dependencies. They are not bundled SDK entry points. The AXF
+`verify` and `pack` commands below are included in the standalone kit.
 
 ```sh
 poetry run python sdk/check.py --out build/sdk-checks

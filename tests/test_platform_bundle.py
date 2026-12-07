@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -13,6 +14,7 @@ import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from apps.generate_resources import RESOURCE_BYTES, resource_bytes, resource_chunks
 from catalog.tools.hpapp import package as app_distribution
@@ -32,6 +34,7 @@ from tools.bundle_platform import (
     public_member,
     release_runtime,
     release_version,
+    sdk_document_links,
     sdk_entries,
     sha256,
     target_newlib_contracts,
@@ -512,6 +515,91 @@ class PlatformDistribution(unittest.TestCase):
                         self.assertEqual(entries[name], header.read_bytes(), name)
         self.assertGreater(len(entries["sdk/licenses/newlib.txt"]), 1000)
         self.assertNotIn("apps/src/files.c", entries)
+
+    def test_sdk_guides_have_closed_links_and_a_content_receipt(self) -> None:
+        entries = sdk_entries("3.1.0")
+        receipt = json.loads(entries["sdk-source.json"])
+        self.assertEqual(receipt["schema"], "aspex.sdk.source-kit.v1")
+        self.assertEqual(
+            receipt["files"],
+            {name: sha256(data) for name, data in entries.items() if name != "sdk-source.json"},
+        )
+        self.assertFalse(receipt["includes_toolchain_or_firmware"])
+        self.assertFalse(receipt["packaging_executes_original_os"])
+        revision = receipt["source"]["revision"]
+        self.assertRegex(revision, r"^[0-9a-f]{40,64}$")
+        self.assertIn(b"sdk/README.zh-CN.md", entries["README.zh-CN.md"])
+        self.assertIn(b"paged", entries["README.md"])
+        self.assertIn(b"ax_mathdoc.h", entries["sdk/optional-libraries.md"])
+        self.assertIn(
+            f"/blob/{revision}/docs/acceptance/cpp-30106.md".encode(),
+            entries["sdk/examples/cpp-hello/README.md"],
+        )
+        for name, data in entries.items():
+            if not name.endswith(".md"):
+                continue
+            for match in re.finditer(r"\[[^\]\n]*\]\(([^\s)]+)\)", data.decode()):
+                target = urlsplit(match[1])
+                if target.scheme or not target.path:
+                    continue
+                destination = (ROOT / name).parent.joinpath(target.path).resolve()
+                self.assertTrue(destination.is_relative_to(ROOT), (name, match[1]))
+                relative = destination.relative_to(ROOT).as_posix()
+                self.assertTrue(
+                    relative in entries or any(key.startswith(relative + "/") for key in entries),
+                    (name, match[1]),
+                )
+
+    def test_sdk_core_tutorials_are_readable_offline(self) -> None:
+        entries = sdk_entries("3.1.0")
+        self.assertTrue(entries["apps/README.md"])
+        self.assertIn(b"](../apps/README.md)", entries["sdk/README.md"])
+        for language in ("development", "zh-CN"):
+            for guide in ("hello-world.md", "file-services.md", "native-app-distribution.md"):
+                name = f"docs/{language}/{guide}"
+                self.assertTrue(entries[name], name)
+            tutorial = entries[f"docs/{language}/hello-world.md"]
+            self.assertIn(b"](file-services.md)", tutorial)
+            self.assertIn(b"](native-app-distribution.md)", tutorial)
+            self.assertIn(b"](../../apps/src/hello.c)", tutorial)
+            self.assertIn(b"](../../sdk/README", tutorial)
+        self.assertTrue(entries["docs/development/icons.md"])
+        self.assertIn(b"](icons.md)", entries["docs/development/hello-world.md"])
+        self.assertIn(b"](../docs/development/file-services.md)", entries["sdk/README.md"])
+        for readme, language in (("README.md", "development"), ("README.zh-CN.md", "zh-CN")):
+            for guide in ("hello-world.md", "file-services.md", "native-app-distribution.md"):
+                self.assertIn(f"](docs/{language}/{guide})".encode(), entries[readme])
+        self.assertIn(b"](docs/development/icons.md)", entries["README.md"])
+
+    def test_sdk_omitted_guide_links_preserve_fragments_and_reject_missing_sources(self) -> None:
+        revision = "1" * 40
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "docs").mkdir()
+            (root / "docs/detail.md").write_text("# Details\n")
+            source = (
+                b'[Local](local.md) [Details](../docs/detail.md#details "More")\n'
+                b"```md\n[Example](not-a-guide.md)\n```\n"
+            )
+            entries = {"sdk/guide.md": source, "sdk/local.md": b"# Local\n"}
+            with patch("tools.bundle_platform.ROOT", root):
+                actual = sdk_document_links(entries, revision)
+                self.assertIn(b"[Local](local.md)", actual["sdk/guide.md"])
+                self.assertIn(
+                    f'/blob/{revision}/docs/detail.md#details "More")'.encode(),
+                    actual["sdk/guide.md"],
+                )
+                self.assertIn(b"[Example](not-a-guide.md)", actual["sdk/guide.md"])
+                for target, message in (
+                    ("missing.md", "no source target"),
+                    ("../../outside.md", "escapes its source tree"),
+                ):
+                    with self.subTest(target=target), self.assertRaisesRegex(ValueError, message):
+                        sdk_document_links(
+                            {"sdk/guide.md": f"[Invalid]({target})".encode()}, revision
+                        )
+                with self.assertRaisesRegex(ValueError, "exact source revision"):
+                    sdk_document_links(entries, "main")
 
     def test_extracted_sdk_commands_import_without_the_repository(self) -> None:
         entries = sdk_entries("3.0.0")

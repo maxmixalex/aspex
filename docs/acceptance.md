@@ -27,6 +27,7 @@ Git. Dates below use UTC, with UTC+08:00 shown where the date differs.
 | Standard C | Two workloads, private/public counters 13 and 14 matched by independent USB readback, 1 MiB resource checks; 27 commands, 1,176 calls / 两轮计数与 USB 读回、资源检查 | [Standard C evidence](media/3.1-diagnostics/README.md#standard-c) |
 | C++17 on Runtime `0x30106` | Exact 9-page example runs twice in a fresh process; three LCD states, file readback, deferred display restore and normal OFF / 精确 9 页示例在新进程运行两次，三幅 LCD、文件读回、延后显示恢复与正常 OFF | [Two-phase evidence and retained 17-page failure](acceptance/cpp-30106.md), [actual media](media/3.1-cpp/README.md) |
 | Optional mixed Runtime `0x30109` / 可选混合 Runtime | 32-page Runtime, ordinary update and two cold-process C++ launches; actual original-function/ARM-adapter/Thumb-restore returns, USB/HID/OFF / 32 页 Runtime、普通更新与两次冷进程应用启动，三层实际返回及正常 OFF | [Exact profile, memory observations and audit revision](acceptance/runtime-profiles-3.1.md) |
+| Experimental memory admission `0x30108` / 实验性内存准入 | Unchanged 17-page C++ control runs once; a later image allocation is released before entry and reports a normal resource error; files, Shell, USB/HID/OFF pass / 原 17 页 C++ 对照首次运行，后续映像在进入前释放并正常报资源不足，文件、Shell、USB/HID/OFF 通过 | [Exact policy, page accounting and limits](acceptance/memory-admission-3.1.md) |
 | Settings and Unicode / 设置与 Unicode | English/Chinese Shell, two volume bars, long names, previews and capacity pages; 50 commands, 710 calls / 中英文、双卷条、长文件名、预览与容量页 | [Actual LCDs](media/3.1-settings/README.md), [record](acceptance/settings-3.1.md) |
 | Settings cold start and update / 设置冷启动与更新 | Separate process, ordinary Runtime update and two subsequent USB sessions; both slot hashes retained / 独立进程、普通更新及随后两次 USB，配置双槽哈希保持 | [Exact versions and persistence](acceptance/settings-3.1.md) |
 | Paged-file cleanup after cold start / 分页文件冷启动清理 | Both temporary files absent, empty directory before/after real remount, 17 retained members / 两份临时文件不存在，实际重新挂载前后目录为空，17 项保全清单匹配 | [Cold-start evidence and limits](acceptance/paged-memory-cold-3.1.md) |
@@ -86,13 +87,18 @@ counted as an implemented full-removal operation. Use the working
 入口均不视为完整卸载实现。现有可执行操作见[备份恢复指南](zh-CN/backup-recovery.md)。
 
 The Settings cold/update, temporary-paging cleanup, 104-launch and two C++ launch records
-above close their specific checks on their stated inputs. The separate 17-page C++
-pressure case still fails; the smaller example is not its repair. Later exit-path
-changes and a final release candidate still require the applicable reruns. The MIT SDK math example
+above close their specific checks on their stated inputs. The earlier 17-page C++
+pressure runs remain failed; the smaller example does not repair them. A separate
+opt-in `0x30108` experiment now demonstrates one normal execution followed by a
+bounded rejection of a later low-margin load. It does not establish a general
+original-service out-of-memory guarantee. Later exit-path changes and a final
+release candidate still require the applicable reruns. The MIT SDK math example
 does not establish Eigenmath CAS execution or physical LCD gray-level precision.
 
 上面的设置冷启动／更新、分页临时文件、104 次启动及两次 C++ 运行记录闭合了各自精确输入上的检查。
-独立的 17 页 C++ 压力案例仍失败，较小示例的成功不是其修复。后续退出路径变更和最终候选
+早期 17 页 C++ 压力运行仍保留失败，较小示例的成功不是其修复。独立、默认关闭的
+`0x30108` 实验已验证首次正常运行，后续低余量装载在进入前受控拒绝；这不构成原厂
+服务在任意内存不足条件下都能正常返回的保证。后续退出路径变更和最终候选
 仍需适用复测。MIT SDK 数学示例不证明 Eigenmath CAS 已运行，也不证明
 实体 LCD 的灰度级数。
 

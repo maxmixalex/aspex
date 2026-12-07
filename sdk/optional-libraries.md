@@ -18,7 +18,7 @@ newlib/GCC 运行库所要求的声明。
 | --- | --- | --- |
 | `unicode` | `libaspex_unicode.a` | `aspex_unicode.h` |
 | `softgfx` | `libaspex_softgfx.a` | `ax_softgfx.h` |
-| `mathui` | `libaspex_mathui.a` | `ax_mathui.h` |
+| `mathui` | `libaspex_mathui.a` | `ax_mathui.h`, `ax_mathdoc.h` |
 | `paged` | `libaspex_paged.a` | `aspex_paged.h` |
 
 ## Build and select / 编译与选择
@@ -183,3 +183,18 @@ reuse, malformed graphs, resource limits and 10,000 malformed parser inputs
 under address/undefined-behavior sanitizers.
 
 `axm_move` adds cursor movement across natural fields. Left/right cross field edges; up/down use the validated layout to select a nearby field and clamp the text cursor. The API performs no allocation and requires the same unchanged layout used for drawing.
+
+数学文档上限为 4,095 字节源码、192 个节点、24 层解析深度及每框 4,096 像素范围。
+通过基线回调绘制固定 6×7 ASCII；不提供 Unicode 塑形。必须显式写 `*`；赋值、字符串、
+隐式乘法、单元素张量轴和二维以上张量不支持。`x^(-2)` 可解析，`x^-2` 应保留为文本。
+源码和节点在布局／绘制期间不可变。`axm_move` 左右跨字段，上下按已验证布局选择
+邻近字段并限制光标；它不分配内存，调用时使用的布局须与绘制时一致。
+
+The [independent example](examples/optional-libraries/README.md) has separately
+audited [original-OS LCD evidence](../docs/media/3.1-sdk/README.md), including
+Unicode glyphs, batch graphics, matrices and exact subexpression reuse. It is a
+small MIT layout/editing example, not an executing CAS or a hardware-gray claim.
+
+[独立示例](examples/optional-libraries/README.md) 已有单独审核的
+[原厂系统 LCD 记录](../docs/media/3.1-sdk/README.md)，覆盖 Unicode 字形、批量图形、
+矩阵与原文子表达式复用。它是小型 MIT 排版／编辑示例，不代表 CAS 执行或硬件灰阶能力。

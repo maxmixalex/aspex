@@ -8,13 +8,21 @@ poetry run python apps/build.py --out build/apps --dist dist/apps
 poetry run python runtime/tools/axf.py verify dist/apps/hello-world-3.0.0.axf
 ```
 
-正常构建只产生 GraphPad、Standard C、Hello World、Tally 四个 3.0.0 AXF。
+正常构建产生 GraphPad、Standard C、Hello World、Tally 四个 3.0.0 AXF，以及
+System Information 和 Bounded Benchmark 两个 0.1.0 AXF。
 `--include-test-fixtures` 另外生成仓库合同测试使用的旧数值示例，公共平台打包器会
 排除它们。正常分发不再生成 `.axapp`、`.hpapp`、PPL 载体或安装 Program。
 
 在 Shell 的 USB 模式中把 AXF 复制到 `/Apps`，把资源复制到 `/Resources`，安全
 弹出后按 **RUN**。其他支持目录中的 AXF 也可以直接运行。Standard C 需要把
-`apps/resources/sdk.txt` 原样复制到 `/Resources/sdk.txt`。
+`apps/resources/sdk.txt` 原样复制到 `/Resources/sdk.txt`，并生成另一个外部大资源：
+
+```sh
+poetry run python apps/generate_resources.py --output build/resources/sdk-large.dat
+```
+
+将输出复制到 `/Resources/sdk-large.dat`。生成器拒绝覆盖已有文件；确定性的
+1 MiB + 513 字节输出仍为独立普通资源，不嵌入 AXF。
 
 更新时保持 app ID，私有文件位于 `/Data/<八位大写十六进制 ID>/`；移动、重命名或
 替换 AXF 不改变此目录。已发布的 ID/版本不能对应不同字节。删除 AXF 不自动删除

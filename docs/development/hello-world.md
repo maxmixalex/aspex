@@ -1,4 +1,4 @@
-# Your first Aspex 3.0 application
+# Your first native Aspex application
 
 Build an independent ARM executable, copy its AXF into the Aspex FAT volume and
 run it from the resident Shell. Bootstrap, Runtime and HP firmware are not linked
@@ -11,10 +11,12 @@ model acceptance and physical deployment.
 
 ## Prepare a project
 
-Follow [Building](../building.md) for the locked Linux toolchain. In a checkout,
-use `poetry sync`; in an extracted `Aspex-3.0.0/SDK/` kit, use
-`poetry sync --only main`. The focused kit includes every source and Python import
-needed by the application builder; full repository tests are separate.
+Follow the [SDK quickstart](../../sdk/README.md#start-here) for the
+locked Linux toolchain and host requirements. In a checkout, use `poetry sync`;
+in an extracted `Aspex-<version>/SDK/` kit, use `poetry sync --only main`. The
+focused kit includes this tutorial, every source and Python import needed by
+the application builder. Full platform builds and repository tests use the
+separate [Building](../building.md) guide.
 
 ```sh
 poetry run python toolchain/install.py --download
@@ -64,7 +66,8 @@ Save this as `build/hello-project/manifest.json`:
 ```
 
 Source paths are relative to the manifest, including manifests outside the
-checkout. `65543` is API/core 1.7. `app_id` is the stable identity for private
+checkout. `65543` declares this example's API/core 1.7 minimum; optional 1.8
+services are queried separately. `app_id` is the stable identity for private
 files; use your own unused ID. `app_version` is the AXF's independent version,
 not the Runtime version. Published bytes must not change under the same ID and
 version. `entry_kind: "gui"` selects the graphical entry contract; it does not
@@ -86,7 +89,7 @@ Keep the AXF, build report and relevant library notices. The report records
 compiler, source, linked-library and package hashes and `core_link_inputs: []`.
 There is no `.axapp`, `.hpapp` or Program installer output.
 
-On a compatible Aspex 3.0 target, open **Aspex** or press **ALPHA + APPS**, select
+On a compatible Aspex target, open **Aspex** or press **ALPHA + APPS**, select
 **DISK → USB TRANSFER**, copy the AXF to `/Apps`, then safely eject the disk.
 Select the file in Shell and press **RUN**. The file can also run from another
 FAT directory. Moving or renaming it does not change its application ID or

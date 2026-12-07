@@ -61,7 +61,8 @@ AXF architecture, relocation, section and import checks remain in force.
 
 ## Validation
 
-After installing both pinned input sets, run the independent C++ gate:
+In the **full repository**, install the development dependencies (`poetry sync`)
+and both pinned input sets, then run the independent C++ gate:
 
 ```sh
 poetry run python tools/check_cpp_profile.py --out build/cpp-profile
@@ -75,7 +76,10 @@ It records commands, source identity and exact output hashes. The dedicated
 `cpp-profile.yml` CI workflow runs it for relevant source changes and manual
 dispatch; the existing Python, C/ARM and desktop jobs remain independent.
 
-The repository's explicit contract is built separately from the normal app set:
+The following contract commands also require the full repository. The standalone
+SDK contains the example and its build inputs; it does not include this repository
+quality runner, synthetic C++ contract or its fixture dependencies.
+The explicit contract is built separately from the normal app set:
 
 ```sh
 poetry run python apps/build.py --manifest sdk/tests/cpp-contract.json \
@@ -101,15 +105,25 @@ These are ARM instruction tests, not original-OS sessions or LCD/device evidence
 The standalone SDK includes all C++ build sources, `.hpp` headers and installer
 metadata; pinned compiler/library archives remain separate downloads.
 
+The optimized sample also has a separate
+[original-OS model record on Runtime 0x30106](../docs/acceptance/cpp-30106.md):
+the exact 17,172-byte AXF requires a 33,847-byte (9-page) initial allocation and
+completed two launches, checked 17-byte output, local RAII and resource/image
+cleanup. This does not cover the retained 17-page pressure failure or physical
+hardware. Rebuilt bytes must be compared to that record before reusing its scope.
+
 ## 中文
 
 `cpp17-sync-v1` 是显式选择的同步 C++17 应用配置，不向常驻 Runtime 加入 C++ 库、
 线程或永久堆。清单必须同时声明 `standard_c: true`、配置名和 C++ 源文件。
 普通 C 构建不需要下载 C++ 包。安装器和构建器核对包、选定文件、编译器及默认
 ARM/soft-float 多库的哈希；不会使用其他目标架构的库。
-安装完成后可运行 `poetry run python tools/check_cpp_profile.py --out build/cpp-profile`。
+在**完整仓库**安装开发依赖（`poetry sync`）后，可运行
+`poetry run python tools/check_cpp_profile.py --out build/cpp-profile`。
 独立 CI 门禁检查源码质量、实际 ARM 指令执行、SDK 解压后的隔离构建和普通 C 的
 依赖独立性；结果与源码身份记录在新建输出目录中。
+上述质量 runner、合成 C++ contract 及其 fixture 依赖不在独立 SDK 内；解压包提供
+示例、完整构建源与依赖锁，使用本页开头命令即可构建。
 
 已验证范围包含自动对象 RAII、智能指针、数组、vector、排序，以及普通／数组／
 对齐分配和释放。零长度分配至少请求一个字节。`nothrow` 失败返回空指针，应用
@@ -123,3 +137,8 @@ C 适配器仍刷新流并关闭描述符，随后由 Runtime 回收调用作用
 正常 RAII、可恢复失败、终止失败、文件关闭、内存归属、逻辑绘图及退出时恢复原厂界面；`managed_redraw` 不是显示提交，
 但不替代原厂系统会话、真实 LCD 或实体机验收。独立 SDK 带齐构建源码、`.hpp`
 及依赖锁，工具链和库归档仍单独获取。
+
+精确 17,172 字节、初始加载申请 33,847 字节（9 页）的优化示例另有
+[Runtime 0x30106 原厂模型验收](../docs/acceptance/cpp-30106.md)：两次启动、17 字节
+文件、局部 RAII 和资源／映像清理均有独立记录。它不覆盖保留的 17 页压力失败或实体机，
+重新构建后应先比对精确产物再引用该证据。

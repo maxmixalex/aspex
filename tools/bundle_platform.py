@@ -19,6 +19,7 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
+from urllib.parse import quote, unquote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -45,6 +46,14 @@ SDK_FILES = (
     "poetry.lock",
     "LICENSE",
     "THIRD-PARTY.md",
+    "docs/development/hello-world.md",
+    "docs/zh-CN/hello-world.md",
+    "docs/development/file-services.md",
+    "docs/zh-CN/file-services.md",
+    "docs/development/icons.md",
+    "docs/development/native-app-distribution.md",
+    "docs/zh-CN/native-app-distribution.md",
+    "apps/README.md",
     "apps/build.py",
     "apps/generate_resources.py",
     "apps/app.ld",
@@ -305,13 +314,16 @@ def check_published_application(data: bytes, history: dict[str, object] | None =
             raise ValueError("Changed published application bytes require a newer app version")
 
 
-def sdk_readme(version: str) -> bytes:
+def sdk_readme(version: str, revision: str) -> bytes:
     return f"""# Aspex SDK {version}
+
+[简体中文](README.zh-CN.md) · [C API guide](sdk/README.md) ·
+[Optional C++17](sdk/cpp-profile.md)
 
 Build independent ARM AXF applications for the resident Aspex environment
 on the original HP 39gII OS. The kit includes the application builder, complete
 example sources, API headers, newlib adapter, linker scripts and dependency lock.
-Source, tests and acceptance records: https://github.com/maxmixalex/aspex
+Recorded source, tests and acceptance records: https://github.com/maxmixalex/aspex/tree/{revision}
 
 ## Build applications
 
@@ -371,12 +383,16 @@ The same app ID retains data across AXF renames, moves and replacements.
 `--include-test-fixtures` additionally builds the old loader fixtures; these
 are excluded from normal application distributions.
 
-English tutorial: https://github.com/maxmixalex/aspex/blob/main/docs/development/hello-world.md
-Chinese tutorial: https://github.com/maxmixalex/aspex/blob/main/docs/zh-CN/hello-world.md
-File API: https://github.com/maxmixalex/aspex/blob/main/docs/development/file-services.md
+Core application guides are included for offline reading:
+[first C application](docs/development/hello-world.md)
+([中文](docs/zh-CN/hello-world.md)),
+[file API](docs/development/file-services.md)
+([中文](docs/zh-CN/file-services.md)), [PNG icons](docs/development/icons.md)
+and [AXF distribution](docs/development/native-app-distribution.md)
+([中文](docs/zh-CN/native-app-distribution.md)).
 
-Optional application libraries: `sdk/optional-libraries.md` (English / 中文).
-Select `unicode`, `softgfx` or `mathui` with the manifest's `sdk_libraries`
+Optional application libraries: [English / 中文](sdk/optional-libraries.md).
+Select `unicode`, `softgfx`, `mathui` or `paged` with the manifest's `sdk_libraries`
 array. The SDK contains their complete MIT source, headers and independent
 archive builder; they are not linked into the resident Runtime. Build the
 separate six-template example using its own manifest:
@@ -389,10 +405,139 @@ python apps/build.py --manifest sdk/examples/optional-libraries/manifest.json \\
 The Gray8 software image does not imply 256 physical LCD gray levels. See the
 library contracts for text, matrix and depth limits and verification scope.
 
+`mathui` includes both natural templates and `ax_mathdoc.h` source-span navigation;
+neither evaluates expressions. The [explicit paging guide](sdk/paged-memory.md)
+uses offsets and short-lived page views with a bounded RAM cache. It does not
+provide transparent pointer paging or make a large AXF fit ordinary RAM.
+Build its separate example with `sdk/examples/memory-benchmark/manifest.json`.
+
+[Versioned services](sdk/native-services.md) must be queried at runtime. IDs 1/2/5
+(original text, batch graphics, display request) remain disabled in default
+Runtime builds; IDs 3/4 provide scoped temporary files and read-only storage
+information. Discovery availability does not guarantee a provider. No threads,
+original mathematical objects, RTC, battery or clock-control API is exposed.
+
+The guides link exact original-OS model evidence for the SDK math/graphics and
+9-page C++ examples separately from host/ARM tests. This kit is not a completed
+3.1 release, an experimental Runtime distribution, or a CAS execution result.
+Local guide links stay inside the kit when included; other documentation links
+point to its recorded source revision. `sdk-source.json` records that revision
+and hashes the distributed contents. Repository-wide test commands in the guides
+are explicitly marked; they are not included in this focused source kit.
+
 Keep the notices in `sdk/licenses/` with distributed linked applications.
 No compiler archive, HP firmware or emulator is included. Build and unit-test
 success do not establish original-OS or physical-device acceptance.
 """.encode()
+
+
+def sdk_readme_chinese(version: str) -> bytes:
+    return f"""# Aspex SDK {version}
+
+[English](README.md) · [中文入门与接口](sdk/README.zh-CN.md) ·
+[C++17 配置](sdk/cpp-profile.md)
+
+本地入门文档：[第一个 C 应用](docs/zh-CN/hello-world.md)、
+[文件 API](docs/zh-CN/file-services.md)、[PNG 图标](docs/development/icons.md)、
+[AXF 分发](docs/zh-CN/native-app-distribution.md)。这些教程随包提供，可离线阅读；
+平台构建、验收和深入研究另外链接到记录的源码提交。
+
+这是独立 C／可选 C++ 应用源码工具包，不包含 Runtime、Bootstrap、原厂固件、工具链
+归档或模拟器。应用通过公开 API 构建 ARM AXF；运行已有 AXF 不需要在计算器上装编译器。
+需要 Python 3.12+、Poetry 2.x，以及支持固定 Linux x86-64 工具链的宿主（glibc 2.38+）。
+在解压后的本目录执行：
+
+```sh
+poetry sync --only main
+poetry run python toolchain/install.py --download
+export PATH="$PWD/toolchain/sysroot/usr/bin:$PATH"
+poetry run python apps/build.py --out build/apps --dist dist/apps
+poetry run python runtime/tools/axf.py verify dist/apps/hello-world-3.0.0.axf
+```
+
+默认构建六个普通 C AXF；C++ 需要另行安装固定输入：
+
+```sh
+poetry run python toolchain/install_cpp.py --download
+poetry run python apps/build.py --manifest sdk/examples/cpp-hello/manifest.json \\
+  --out build/cpp-hello --dist dist/cpp-hello
+```
+
+已有工具链可用 `--toolchain-prefix /path/to/arm-none-eabi-`；已有经核验的 C++ 目录
+用 `--cpp-dir /path/to/cpp-sysroot`，不必复制依赖。正常 RAII 与可恢复分配失败有明确
+合同；普通 new 的终止失败不执行异常展开。异常、RTTI、TLS 和线程均未开放。
+
+| 要完成的工作 | 包内入口 |
+|---|---|
+| Unicode 编解码、软件图形、数学排版与原文子表达式导航 | [四个可选 MIT 库](sdk/optional-libraries.md)、[数学图形示例](sdk/examples/optional-libraries/README.md) |
+| 有界缓存处理较大的逻辑数据 | [显式分页](sdk/paged-memory.md)、[Memory Benchmark](sdk/examples/memory-benchmark/README.md) |
+| 查询字体、批量绘图、显示、临时文件与只读存储服务 | [版本化服务与生命周期](sdk/native-services.md) |
+| 独立 C++17 容器、文件和 RAII | [C++ Hello](sdk/examples/cpp-hello/README.md) |
+
+`unicode`、`softgfx`、`mathui`、`paged` 仅链接到显式选择它们的应用。数学库不求值，
+不是 CAS 或原厂数学对象接口。分页通过偏移与短期 view 使用缓存，不改变 malloc/new、
+MMU 或原厂 pager，也不能使大型 AXF 自动装入 RAM。Gray8 不代表 256 个物理灰阶。
+服务 ID1/2/5 在默认 Runtime 中关闭；ID3/4 分别提供临时文件与只读存储信息。
+查询入口存在不代表具体服务可用。没有线程、原厂数学对象、RTC、电量或调频接口。
+
+通过 Shell 普通 USB 将 AXF 复制到 `/Apps` 并安全弹出，然后选择 RUN。新应用选择未用
+稳定 ID；私有文件位于 `/Data/<八位十六进制ID>/`，AXF 移动或改名不改变数据身份。
+Standard C 另需将 `apps/resources/sdk.txt` 及以下生成的文件复制到 `/Resources`：
+
+```sh
+poetry run python apps/generate_resources.py --output build/resources/sdk-large.dat
+```
+
+已有 SDK 数学图形与 9 页 C++ 示例的原厂模型验收在各自指南中单独链接；它们不代表
+完整 3.1 发行、实验 Runtime 推广、实体机验收或 CAS 运行。宿主／ARM 夹具也不能替代
+真实 LCD 证据。包内链接优先保留本地，未打包的仓库文档链接固定到源码提交；
+`sdk-source.json` 记录提交和包内文件摘要。指南中标明“完整仓库”的门禁不属于本工具包。
+分发链接产物时保留根 MIT 许可及 `sdk/licenses/` 中适用的 newlib／GCC 声明。
+""".encode()
+
+
+def sdk_document_links(entries: dict[str, bytes], revision: str) -> dict[str, bytes]:
+    """Keep included guides local and bind omitted source references to a commit."""
+    if re.fullmatch(r"[0-9a-f]{40,64}", revision) is None:
+        raise ValueError("SDK documentation needs an exact source revision")
+    result = dict(entries)
+    inline_link = re.compile(r'\[[^\]\n]*\]\(([^\s)]+)(?:\s+"[^"]*")?\)')
+    for name, data in entries.items():
+        if not name.endswith(".md"):
+            continue
+
+        def rewrite(match: re.Match[str], document_name: str = name) -> str:
+            target = urlsplit(match[1])
+            if target.scheme or target.netloc or not target.path:
+                return match[0]
+            destination = (ROOT / document_name).parent.joinpath(unquote(target.path)).resolve()
+            if not destination.is_relative_to(ROOT):
+                raise ValueError(
+                    f"SDK guide link escapes its source tree: {document_name}: {match[1]}"
+                )
+            relative = destination.relative_to(ROOT).as_posix()
+            if relative in entries or any(key.startswith(relative + "/") for key in entries):
+                return match[0]
+            if not destination.exists():
+                raise ValueError(
+                    f"SDK guide link has no source target: {document_name}: {match[1]}"
+                )
+            kind = "tree" if destination.is_dir() else "blob"
+            url = f"https://github.com/maxmixalex/aspex/{kind}/{revision}/{quote(relative)}"
+            if target.query:
+                url += "?" + target.query
+            if target.fragment:
+                url += "#" + target.fragment
+            start, end = match.start(1) - match.start(), match.end(1) - match.start()
+            return match[0][:start] + url + match[0][end:]
+
+        # Markdown examples in fenced blocks are content, not navigable links.
+        parts = re.split(r"(```.*?```|~~~.*?~~~)", data.decode(), flags=re.DOTALL)
+        result[name] = "".join(
+            part if index % 2 else inline_link.sub(rewrite, part)
+            for index, part in enumerate(parts)
+        ).encode()
+    return result
 
 
 def platform_readme(version: str, runtime_version: str) -> bytes:
@@ -497,8 +642,22 @@ def sdk_entries(version: str) -> dict[str, bytes]:
             if path.suffix in suffixes
         )
     sources.update(LICENSE_FILES)
+    identity = source_identity()
+    revision = str_value(identity["revision"])
     entries = {member_name(relative): file_bytes(ROOT / relative) for relative in sorted(sources)}
-    entries["README.md"] = sdk_readme(version)
+    entries["README.md"] = sdk_readme(version, revision)
+    entries["README.zh-CN.md"] = sdk_readme_chinese(version)
+    entries = sdk_document_links(entries, revision)
+    entries["sdk-source.json"] = json_bytes(
+        {
+            "schema": "aspex.sdk.source-kit.v1",
+            "version": version,
+            "source": identity,
+            "files": {name: sha256(data) for name, data in sorted(entries.items())},
+            "includes_toolchain_or_firmware": False,
+            "packaging_executes_original_os": False,
+        }
+    )
     return entries
 
 

@@ -19,6 +19,10 @@ poetry run python runtime/tools/axf.py verify dist/my-apps/hello-world-3.0.0.axf
 需要 Python 3.12+、Poetry 和支持固定 Linux x86-64 工具链的宿主；锁定编译器要求
 glibc 2.38+。完整源码中的测试任务另外需要开发依赖。正常清单构建六个普通 AXF，
 不生成原厂 App 封装或 Program 安装器。输出目录与 build report 保存实际命令及输入摘要。
+已有工具链可用 `--toolchain-prefix /path/to/arm-none-eabi-`，已有核验过的 C++ 输入
+可用 `--cpp-dir /path/to/cpp-sysroot`；不必为每次 SDK 解压复制依赖。普通 C 不需要
+安装可选 C++ 输入。包内数学图形 ARM checker 需要 `poetry sync` 的开发依赖及 Unicorn；
+仅构建应用使用上面的 main 依赖即可。
 
 通过 Shell 的 USB 模式把 AXF 复制到 `/Apps`，安全弹出，选中并运行；F6／ON 或程序
 正常返回后回到同一个 Shell。Standard C 示例另需要复制 `apps/resources/sdk.txt`，
@@ -103,3 +107,10 @@ bytes 是不同数值；底层文件、Runtime、程序映像和栈还有额外�
 完整源码的独立 C++ 门禁是 `poetry run python tools/check_cpp_profile.py --out NEW_DIR`。
 它包括实际 ARM AXF 合约与解压 SDK 构建。宿主／ARM 夹具、原厂 OS 模型和实体机各有
 独立证据；一个服务定义、成功编译或原始计时值不能替代实际执行和硬件验收。
+
+已完成的精确原厂模型记录分别见 [数学／Unicode／批量图形示例](../docs/media/3.1-sdk/README.md)、
+[显式分页工作负载](../docs/media/3.1-diagnostics/README.md#memory-benchmark)、
+[分页清理后的冷启动](../docs/acceptance/paged-memory-cold-3.1.md) 和
+[Runtime 0x30106 的 9 页 C++ 示例](../docs/acceptance/cpp-30106.md)。这些记录不代表
+实体机通过、17 页压力故障已修复或较大 CAS 已执行，也不将实验混合 Runtime／guard
+候选纳入本 SDK 契约或称为完整 3.1 发行。

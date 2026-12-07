@@ -11,6 +11,23 @@ The target is ARM926EJ-S, little-endian ARM EABI5, software floating point.
 
 ## Start here
 
+From the repository or the extracted SDK root, install the locked Python inputs
+and pinned ARM GCC/newlib, then build the ordinary C examples:
+
+```sh
+poetry sync --only main
+poetry run python toolchain/install.py --download
+export PATH="$PWD/toolchain/sysroot/usr/bin:$PATH"
+poetry run python apps/build.py --out build/my-apps --dist dist/my-apps
+poetry run python runtime/tools/axf.py verify dist/my-apps/hello-world-3.0.0.axf
+```
+
+This needs Python 3.12+, Poetry 2.x and the supported Linux x86-64 host with
+glibc 2.38+. To reuse an installed toolchain, pass
+`--toolchain-prefix /path/to/arm-none-eabi-`; C++ additionally accepts a verified
+`--cpp-dir /path/to/cpp-sysroot`. Neither requires copying the dependencies into
+each SDK extraction. Ordinary C builds do not require the optional C++ inputs.
+
 | Application task | Guide |
 |---|---|
 | Write C with `main` or the direct ABI | The example and C-library contract below |
@@ -31,8 +48,9 @@ is built from its own manifest and remains compatible with ABI 1.7.
 
 The [optional native-service development contract](native-services.md) documents
 append-only ABI 1.8 discovery, original text and managed batch graphics. Providers
-remain experimental and are disabled in the default Runtime build while their
-original-OS acceptance is in progress. Older application prefixes are preserved.
+remain experimental and are disabled in the default Runtime build.
+Exact original-OS observations are linked below; they do not enable providers
+in another build. Older application prefixes are preserved.
 
 The 3.1 development API appends service discovery at ABI 1.8, preserving the
 ABI 1.7 storage-capacity and file-metadata prefixes. Standard C applications
@@ -227,7 +245,7 @@ ARM exception-unwind tables. Newlib's ARM `setjmp`/`longjmp` supplies the C exit
 return path; it preserves ordinary ARM registers without an exception unwinder.
 An accidental EHABI personality call explicitly reports failure.
 
-The ELF packer still rejects Thumb code, unresolved imports, unknown allocated
+The default application packer rejects Thumb code, unresolved imports, unknown allocated
 sections and unsupported relocation kinds. C library use does not bypass that
 validation. The linker explicitly selects absolute `R_ARM_TARGET1`; the packer
 also verifies each such value equals its resolved internal symbol. A library
@@ -256,6 +274,12 @@ this SDK. Retain the relevant notices with distributed linked applications.
 
 ## Checks and execution evidence
 
+The following complete adapter/loader checks require the **full repository**
+and development dependencies (`poetry sync`). They are not commands supplied by
+the focused standalone SDK. Its bundled optional-example ARM checker also needs
+the development dependencies, including Unicorn; its build alone needs only the
+main Python dependencies and toolchain.
+
 ```sh
 poetry run python sdk/check.py --out build/sdk-checks
 poetry run python runtime/build.py --apps dist/apps --out build/loader-checks
@@ -276,3 +300,15 @@ native return and confirm the same Shell directory and selection. Standard C
 3.0.0 returns zero when all displayed checks pass. The suite also verifies
 private/public persistence across cold boots and application file renames;
 build success alone does not establish those results.
+
+Exact original-OS model records are available for the
+[SDK math/Unicode/batch-graphics example](../docs/media/3.1-sdk/README.md),
+[explicit paging workloads](../docs/media/3.1-diagnostics/README.md#memory-benchmark),
+[paging cleanup after cold start](../docs/acceptance/paged-memory-cold-3.1.md), and
+[9-page C++ sample on Runtime 0x30106](../docs/acceptance/cpp-30106.md).
+These records identify the binaries and limits; they do not establish physical
+hardware acceptance, repair the separate 17-page pressure failure, or execute the
+larger CAS companion. The SDK math library only lays out/edits text. No generic
+thread, original mathematical-object, RTC, battery or clock-control service is
+exposed. Experimental mixed Runtime or guard candidates are not part of this
+application SDK contract or a completed 3.1 release.

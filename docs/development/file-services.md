@@ -38,6 +38,11 @@ capability and optional pointer before using a later extension from older code.
 ABI 1.7 retains those prefixes and adds storage capacity queries/resizing and
 metadata thumbnails.
 
+The storage-management table is reserved for the resident Shell and is not
+granted to ordinary AXFs. ABI 1.8 applications can query the optional read-only
+system-information service (ID 4); a discovered API entry does not guarantee a
+provider. See the [versioned service contract](../../sdk/native-services.md).
+
 `fread` and `fwrite` may return partial results. Seek beyond EOF followed by a
 write fills the gap with zeroes. `fflush` drains the C stream buffer; successful
 writable close additionally requests the original storage barrier. Report a
@@ -73,6 +78,9 @@ to Shell. No simultaneous host/device writable mount is supported. Host-library
 fault tests do not establish real host USB or power-loss acceptance.
 
 ## Verification
+
+These verification commands require the complete repository and its development
+dependencies; they are not entry points in the extracted SDK source kit:
 
 ```sh
 poetry run python sdk/check.py --out build/sdk-checks

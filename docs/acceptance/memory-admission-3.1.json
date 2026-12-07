@@ -1,0 +1,111 @@
+{
+  "schema": "aspex.acceptance.memory-admission.v1",
+  "date_utc": "2026-12-07",
+  "date_shanghai": "2026-12-08",
+  "status": "PASS",
+  "physical_device": false,
+  "experimental_opt_in": true,
+  "runtime": {
+    "version": "0x30108",
+    "sha256": "dd1e01049bc93725259d1930680d40e82b4c69d2a8ff97ed121478dacaa50968",
+    "elf_sha256": "46669d7e28e95caf2d7a2e321d7710b78d014ebc175d30db884179a60985cc71",
+    "file_bytes": 164440,
+    "image_bytes": 160328,
+    "bss_bytes": 456,
+    "image_delta_bytes": 24,
+    "default_off_byte_identical_sha256": "c0e42652ac0bdf694d1b03b01a473ed03fe4902ab8b833e4d2aaac1739d6b76f"
+  },
+  "unchanged_control": {
+    "sha256": "32af4e0709f081c0419143034b07b00749ff71df3aa70575ee4fbe649bb85db1",
+    "application_id": 1129336881,
+    "image_bytes": 51640,
+    "bss_bytes": 912,
+    "stack_bytes": 16384,
+    "loader_request_bytes": 68967,
+    "loader_pages": 17
+  },
+  "update": {
+    "commands": 32,
+    "calls": 627,
+    "raw_call_boundaries": 1254,
+    "application_entries": 0,
+    "audit_sha256": "dbf06e1461c42eedf01078925aad3b9801f53f61ec3b47bf71b258ab39301266",
+    "nand_sha256": "f68de540f499fae1fc962b550ec355c1db5ebb3cd5bc44f7a8d2e60db8238c7a",
+    "compressed_checkpoint_sha256": "767d7fbabe182f20b9b4ad2b361ad6dd6658973999540456887aa06496721b41",
+    "original_hid_and_normal_off": true
+  },
+  "cold": {
+    "commands": 55,
+    "calls": 1398,
+    "raw_call_boundaries": 2796,
+    "application_entries": 1,
+    "launch_attempts": 2,
+    "launch_statuses": [0, -9],
+    "entered_application_statuses": [0],
+    "launch_reported_application_statuses": [0, 0],
+    "rejected_attempt_application_status_is_initialized_only": true,
+    "balanced_raw_pairs": 204,
+    "balanced_scoped_pairs": 24,
+    "rejected_raw_requests_bytes": [1059, 68967],
+    "actual_lcd_subframes": 6,
+    "scaled_pixels_checked_per_subframe": 130048,
+    "audit_sha256": "be99f17c825d9f4bd78e1ef841ae8744a17e1ac72ebc0401894533d79b8bedfc",
+    "page_audit_sha256": "9cd61f27764b851a0aee15d5da65a7fa0a3fe7c1a675ef2087c6008f5cb152d9",
+    "nand_sha256": "58a09197a01439ba4f486b3727e1bb572137eb42458a7eca333cc9b31a5dbfca",
+    "compressed_checkpoint_sha256": "ed390ec0d12f6e0b967acab95bb4d82217bba6546a8b113e02ecf0e65d7d0151",
+    "preserved_file_bytes": 17,
+    "preserved_file_sha256": "2c969db5e5efbfbdaf66a6d89abbf74deea587d63e6c087f2e2f6559467b2998",
+    "linux_remount_readback": true,
+    "msc_lifecycle_and_original_hid": true,
+    "normal_off_and_process_exit_zero": true,
+    "post_observation_debugger_guest_writes": 0
+  },
+  "admission": {
+    "original_mode": 1,
+    "original_flags": 2,
+    "original_reserve_pages": 5,
+    "experimental_additional_pages": 2,
+    "original_allocator_policy_modified": false,
+    "mandatory_sync_close_recovery_modified": false,
+    "second_image_original_allocation_succeeded": true,
+    "second_image_post_allocation_not_locked_pages": 6,
+    "second_image_raw_release_before_counter_increment": true,
+    "second_image_counter_before_after": [185, 185]
+  },
+  "page_observations": {
+    "exact_memory_replies": 35,
+    "snapshot_count": 5,
+    "first_active_not_locked_pages": 5,
+    "second_browser_counter_before_after": [183, 183],
+    "second_browser_not_locked_pages_before_after": [23, 23],
+    "class0_not_locked_bitmap_restored": true,
+    "class2_virtual_free_bitmap_restored": true,
+    "all_bitmaps_identical": false,
+    "class0_primary_page_changed": 68,
+    "class0_primary_bit_before_after": [0, 1],
+    "class0_primary_free_before_after": [1, 0],
+    "search_hints_changed": true,
+    "tracked_requested_byte_peak_not_physical_ram": 79160
+  },
+  "prior_v18_attempt": {
+    "status": "FAIL",
+    "cause": "Host bounded summary omitted the return sequence after the first normal application return",
+    "normal_off_completed": false,
+    "healthy_seed": false,
+    "v19_change": "One bounded host summary integer; three projection tests passed",
+    "runtime_axf_seed_commands_and_bounds_unchanged": true
+  },
+  "public_arm_contract": {
+    "tests": 9,
+    "passed": 9,
+    "query_source": "independently authored semantic assembly fixture",
+    "original_query_instructions_in_public_fixture": false
+  },
+  "limits": [
+    "Not a global seven-page floor or concurrency reservation",
+    "Not-locked pages are not unused physical RAM or promised malloc capacity",
+    "No general original filesystem or GUI OOM guarantee",
+    "No physical-device, transparent-paging or large-CAS acceptance",
+    "Unobserved original-system objects are outside the allocation ledger"
+  ]
+}
