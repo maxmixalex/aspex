@@ -67,6 +67,9 @@ See also [English/Chinese Settings, Unicode and capacity](docs/media/3.1-setting
 [original-data archive copying](docs/media/3.1-archive/README.md).
 The [104-launch / 52-workload run](docs/acceptance/long-sequence-3.1.md) has its
 own time-bound LCD and allocation audit; later Runtime candidates remain separate.
+The [C++17 example on Runtime 0x30106](docs/acceptance/cpp-30106.md) also completed
+two cold-process launches with [actual LCD captures](docs/media/3.1-cpp/README.md).
+Its nine-page loading footprint is distinct from the still-failing larger pressure case.
 
 ## Guides for each task
 

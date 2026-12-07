@@ -60,6 +60,9 @@ Runtime 在整个会话期间保持常驻，在 Shell 主界面按 ON/C 返回�
 [原厂数据归档复制](docs/media/3.1-archive/README.md)。
 [104 次启动／52 次工作负载](docs/acceptance/long-sequence-3.1.md)另有绑定实际时段的
 LCD 与分配审计；后续 Runtime 候选需单独验收。
+[Runtime 0x30106 上的 C++17 示例](docs/acceptance/cpp-30106.md#中文说明)也已在冷启动新进程中
+连续运行两次，并保留[真实 LCD 画面](docs/media/3.1-cpp/README.md)。其加载占用为 9 页；
+较大的压力案例仍失败，需单独解决。
 
 ## 按任务查找文档
 

@@ -1,0 +1,264 @@
+{
+  "schema": "aspex.selected-cpp-model-media.v1",
+  "physical_device": false,
+  "crop_xyxy": [
+    32,
+    156,
+    544,
+    410
+  ],
+  "drawable_lcd_pixels": [
+    256,
+    127
+  ],
+  "original_indicator_band_outside_crop": true,
+  "source_commit": "1ec77040bb0b734d1f1093f1c94867dddf869c87",
+  "model": {
+    "binary_sha256": "e5f85c1528b1110a0fbb04e19ac80c650c72a0edb58a4a132e05eef4bf27085d",
+    "firmware_candidate_sha256": "e5861be16c69043bd1606926d4c331bb2c083221f77bf8bae96b83a4a9891f15",
+    "host_loader_sha256": "8642358c60bdf4579911381070c69cc7b1a447809b73d483ce799c4421609d21"
+  },
+  "runtime": {
+    "version": "0x00030106",
+    "sha256": "c0e42652ac0bdf694d1b03b01a473ed03fe4902ab8b833e4d2aaac1739d6b76f",
+    "file_bytes": 164416,
+    "image_bytes": 160304,
+    "bss_bytes": 456
+  },
+  "application": {
+    "artifact": "cpp-hello-0.1.0.axf",
+    "sha256": "1ef5c0cb614a5f0c394f2d3e2930b94ac582c1f620dffd4975551e2cc392f5dc",
+    "file_bytes": 17172,
+    "app_id": "0x43505031",
+    "app_version": "0x00000100",
+    "image_bytes": 16520,
+    "bss_bytes": 912,
+    "stack_bytes": 16384,
+    "declared_heap_bytes": 0,
+    "loader_request_bytes": 33847,
+    "loader_pages_4096": 9,
+    "main_source_sha256": "0de736f9a4c286b36508caba4932488959bcd824fd36fddc0b9b78edc392698d",
+    "scoped_allocation_requests_each_launch": [
+      27,
+      39,
+      83,
+      447,
+      1043
+    ]
+  },
+  "runs": {
+    "update": {
+      "name": "cpp-small-30106-update-run",
+      "status": "PASS",
+      "physical_device": false,
+      "commands": 32,
+      "calls": 573,
+      "display_requests": 103,
+      "original_save_successful": true,
+      "post_observation_guest_writes": 0,
+      "independent_audit_sha256": "0b1119a06e1bde60279474b81aed043ace7cd5fef19bf77174d2c46948dc35db",
+      "auditor_sha256": "8ed0965dd911bad64dd2d4b3f81e54488286a47bf4989cb6550a226484396873",
+      "plan_sha256": "bd67c5d947319bb824b416c872063b86ca60f4df43acbb48ff93d13626898ab1",
+      "final_raw_nand_sha256": "d84ef9ae02258a49fa99de472d4b16a96f3d4662cd1ed5054d6ad7e7e995ee10",
+      "final_gzip_nand_sha256": "c816d6310e47df08289a2ad44f8e1a8d00988fba2c43eae76ee748331bf9149a",
+      "checkpoint_utc": "2026-12-07T18:41:54.829565+00:00",
+      "raw_call_boundaries_verified": 1146
+    },
+    "cold": {
+      "name": "cpp-small-30106-cold-run",
+      "status": "PASS",
+      "physical_device": false,
+      "commands": 51,
+      "calls": 720,
+      "display_requests": 29,
+      "original_save_successful": true,
+      "post_observation_guest_writes": 0,
+      "independent_audit_sha256": "e1aa30f8eaf9515ab6761077ce4caea7d9d70094be6bb28326d58b83969d5200",
+      "auditor_sha256": "d3f5b4589003ff44658af4003674317c81320ca784717710227d7a8118a6db29",
+      "plan_sha256": "acda33a1dafcf4c86150fe64ad4d5ab3eee79b3942879fe34876416b5c606f55",
+      "final_raw_nand_sha256": "10da742eef36a297e9dda3fe0b2d2d37c3ed252073d9dae9cc0f7973eb50d1db",
+      "final_gzip_nand_sha256": "f3530d50a072bb44c3e5f299f5e3b8f05ef575356dfcc34f352e2a5bb116c656",
+      "checkpoint_utc": "2026-12-07T18:49:57.348661+00:00",
+      "raw_call_boundaries_verified": 1440
+    }
+  },
+  "frames": [
+    {
+      "file": "cold-preview.png",
+      "sha256": "cbae6eb5d42bfc907805432e0fde304f3eaa38d7b5baa75004c9b486f9110a5c",
+      "command": 16,
+      "label": "Cold retained file / 17 bytes",
+      "source_run": "cpp-small-30106-cold-run",
+      "source_command_label": "cold-text-preview-lcd",
+      "lcd_check": {
+        "command": 16,
+        "application": null,
+        "request": 160,
+        "key_wait": 162,
+        "wire_seq_before": 40451,
+        "wire_seq_after": 40559,
+        "packed_sha256": "bec907489d47536dfd79a5ecd030dc3aee0725620d28246db65c5a6524dbef11",
+        "frame_sha256": "cbae6eb5d42bfc907805432e0fde304f3eaa38d7b5baa75004c9b486f9110a5c",
+        "scaled_pixels_verified": 130048,
+        "exact_command_raw_read_end": 40477,
+        "mismatches": 0,
+        "verified_pixels": 32512
+      }
+    },
+    {
+      "file": "cpp-launch-1.png",
+      "sha256": "22a7da3fb892581f22e429efcc969121620346131e674ca014bd540521001328",
+      "command": 28,
+      "label": "C++ launch 1 / saved and returned",
+      "source_run": "cpp-small-30106-cold-run",
+      "source_command_label": "cold-nine-page-cpp-1-actual-lcd",
+      "lcd_check": {
+        "command": 28,
+        "application": 0,
+        "request": 351,
+        "key_wait": 352,
+        "wire_seq_before": 83155,
+        "wire_seq_after": 83263,
+        "packed_sha256": "16e4d03b2922dd857305c334c74ef87e5c0713e5776635787bb6f7e6c2ab3d6a",
+        "frame_sha256": "22a7da3fb892581f22e429efcc969121620346131e674ca014bd540521001328",
+        "scaled_pixels_verified": 130048,
+        "exact_command_raw_read_end": 83181,
+        "mismatches": 0,
+        "verified_pixels": 32512
+      }
+    },
+    {
+      "file": "cpp-launch-2.png",
+      "sha256": "22a7da3fb892581f22e429efcc969121620346131e674ca014bd540521001328",
+      "command": 37,
+      "label": "C++ launch 2 / saved and returned",
+      "source_run": "cpp-small-30106-cold-run",
+      "source_command_label": "cold-nine-page-cpp-2-actual-lcd",
+      "lcd_check": {
+        "command": 37,
+        "application": 1,
+        "request": 470,
+        "key_wait": 471,
+        "wire_seq_before": 109541,
+        "wire_seq_after": 109649,
+        "packed_sha256": "16e4d03b2922dd857305c334c74ef87e5c0713e5776635787bb6f7e6c2ab3d6a",
+        "frame_sha256": "22a7da3fb892581f22e429efcc969121620346131e674ca014bd540521001328",
+        "scaled_pixels_verified": 130048,
+        "exact_command_raw_read_end": 109567,
+        "mismatches": 0,
+        "verified_pixels": 32512
+      }
+    }
+  ],
+  "file_evidence": {
+    "path": "/Data/43505031/cpp-hello.txt",
+    "bytes": 17,
+    "sha256": "2c969db5e5efbfbdaf66a6d89abbf74deea587d63e6c087f2e2f6559467b2998",
+    "text_with_escape": "C++17: 1 2 5 7 9\\n",
+    "cold_preview_was_preexisting_file": true,
+    "cold_preview_before_any_axf_or_msc": true,
+    "two_new_runs_rewrite_identical_contents": true,
+    "final_ordinary_usb_readback_verified": true,
+    "restart_after_these_two_writes_tested": false
+  },
+  "cleanup": {
+    "scope_bytes": 72,
+    "scope_cleanup_error_each_launch": 0,
+    "display_restore_ticket_bytes": 8,
+    "scope_retired_before_image_unload": true,
+    "image_freed_before_native_display_restore": true,
+    "ticket_consumed_before_callback": true,
+    "local_cpp_owners_released_before_entry_return": true,
+    "newlib_state_released_during_deferred_cleanup": true,
+    "launches": [
+      {
+        "load": 313,
+        "entry": 322,
+        "scope_end": 357,
+        "unload": 360,
+        "image_free": 361,
+        "restore": 362,
+        "native_callback": 363,
+        "launch": 308,
+        "launch_status": 0,
+        "native_callback_raw_return": 64
+      },
+      {
+        "load": 432,
+        "entry": 441,
+        "scope_end": 476,
+        "unload": 479,
+        "image_free": 480,
+        "restore": 481,
+        "native_callback": 482,
+        "launch": 427,
+        "launch_status": 0,
+        "native_callback_raw_return": 64
+      }
+    ]
+  },
+  "heap_samples": [
+    {
+      "command": 7,
+      "allocation_count": 170,
+      "pool0_unlocked_pages": 24
+    },
+    {
+      "command": 25,
+      "allocation_count": 171,
+      "pool0_unlocked_pages": 24
+    },
+    {
+      "command": 29,
+      "allocation_count": 178,
+      "pool0_unlocked_pages": 13
+    },
+    {
+      "command": 34,
+      "allocation_count": 183,
+      "pool0_unlocked_pages": 23
+    },
+    {
+      "command": 38,
+      "allocation_count": 190,
+      "pool0_unlocked_pages": 12
+    },
+    {
+      "command": 43,
+      "allocation_count": 183,
+      "pool0_unlocked_pages": 23
+    },
+    {
+      "command": 46,
+      "allocation_count": 183,
+      "pool0_unlocked_pages": 23
+    }
+  ],
+  "update_terminal_poll": {
+    "successful_eject_before_timeout": true,
+    "last_completed_tur_tag": 200,
+    "pending_request_sense_tag": 201,
+    "request_bytes": 18,
+    "actual_bytes": 0,
+    "status": -5,
+    "transfer_sequence": 587,
+    "bounded_host_timeout_seconds": 20,
+    "later_original_hid_descriptor_checks": 3,
+    "linux_block_device_removed": true,
+    "all_completed_read_write_commands_successful": true,
+    "usb_stop_statuses": [
+      0
+    ],
+    "no_busy_stop_observed": true,
+    "cold_phase_same_timeout_observed": false,
+    "five_negative_auditor_checks_passed": true
+  },
+  "private_evidence_archive_sha256": "6e9d8628e5e5e3bd0285d47a2149037822116f5659cad4ce74b1a483aa19ad6c",
+  "limits": [
+    "Original OS model only, not physical hardware.",
+    "Exact Runtime30106 and optimized9-page app only; separate17-page pressure/reset failure remainsFAIL.",
+    "Global OS allocation_count changes are retained; tracked ownership is not a proof of whole-system leak freedom.",
+    "ID5 success is not a hardware completion fence.",
+    "No large CAS execution and no acceptance of later Thumb Runtime candidates."
+  ]
+}

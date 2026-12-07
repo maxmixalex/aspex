@@ -1,19 +1,21 @@
 # Original saved-data cases / 原厂保存数据案例
 
-The first completed case preserves an ordinary Home scalar across normal OFF
-and a new original-OS model process. It uses the actual Rev19148 ARM OS and
-normal front-panel keys. It does not expose a typed-object SDK service or
-establish complete uninstall. Each additional type and update case has its own
-evidence requirement.
+The completed Home scalar case preserves `Z = 314159` across normal OFF,
+a new original-OS model process, an ordinary USB Runtime update, and another
+cold startup. It uses the actual Rev19148 ARM OS and normal front-panel keys.
+It does not expose a typed-object SDK service or establish complete uninstall.
+Each additional type and Runtime version has its own evidence requirement.
 
-首个完成案例验证了原厂 Home 实数变量经过正常 OFF 和新模型进程冷启动后的保持。
+已完成案例验证了原厂 Home 实数变量 `Z = 314159` 经过正常 OFF、新模型进程冷启动、
+普通 USB Runtime 更新及再次冷启动后的保持。
 输入通过普通面板按键，由原厂 Rev19148 ARM 系统实际执行；这不表示已提供原厂对象
-SDK 服务，也不等于完整卸载。其他类型及更新过程分别验收。
+SDK 服务，也不等于完整卸载。其他类型及 Runtime 版本分别验收。
 
 | Case / 案例 | Result / 结果 | Exact scope / 精确范围 |
 |---|---|---|
 | Home `Z = 314159` | **PASS: ordinary save and cold readback / 普通保存与冷读通过** | Z was observed as 0, assigned with ordinary STO, queried separately, saved by original OFF, and queried in a fresh process |
-| Runtime update with this Z | Pending / 待验收 | The cold-readback result alone does not cover an update |
+| Runtime `0x30102 → 0x30103` with this Z | **PASS: update and fresh cold readback / 更新及再次冷读通过** | Ordinary MSC copy, confirmed update, actual new Runtime execution, original HID, normal OFF, and Z queried before Aspex in a fresh process |
+| Bounded archive comparison | **PASS for recorded files and settings / 所记录文件与设置比对通过** | Post-update archive completed normally; 83 original content files are byte-identical and the Z-linked settings prefix is unchanged. Pre-update content came from a verified export whose later teardown failed; that failed NAND was never a healthy seed |
 | New List, complex, Matrix, Note, Program or App-workspace sentinels | Not claimed / 尚未宣称 | Existing files in an archive do not substitute for independently created and queried typed cases |
 
 ## Scalar Z: completed cold case / Z 实数变量：已完成冷启动案例
@@ -32,11 +34,11 @@ The value-row pixels match the pre-OFF readback exactly and differ from the
 previous `Z = 0` row. Independently, all **32,512 LCD pixels** in the cold
 readback frame equal the actual G0 bytes. This comparison uses captured pixels,
 not OCR or a generated reference image. The subsequent ordinary helper-staging
-and OFF sequence also completed; archive and update acceptance are separate.
+and OFF sequence also completed; archive acceptance remains separate.
 
 冷读结果行的像素与关机前读回完全一致，并与原 `Z = 0` 的结果行不同；冷读整幅 LCD
 的 **32,512 个像素**还与实际 G0 字节逐点一致。比较使用实际采集像素，没有 OCR 或
-生成参照图。之后的普通归档 helper 暂存和 OFF 也完成；归档及更新仍是独立验收步骤。
+生成参照图。之后的普通归档 helper 暂存和 OFF 也完成；归档仍是独立验收步骤。
 
 | Evidence / 证据 | Identity / 身份 |
 |---|---|
@@ -48,6 +50,84 @@ and OFF sequence also completed; archive and update acceptance are separate.
 | Stored raw NAND SHA-256 | `7d4b12a1bf7f4abadb0a0cb669ba8f44038ba266c3c5990bc755bbfd13161825` |
 | Cold-readback source PNG SHA-256 | `cf7dbb286ec31723827ec804f6aab0d308c391e9dbde5755a8f15b1110ddd629` |
 | Compared value-row RGB SHA-256 | `0216def4412999696bba8831974d1e6d675e4296d4c8f2e391721222f6b770a4` |
+
+## Ordinary update and cold readback / 普通更新及再次冷读
+
+The update starts from the healthy checkpoint saved immediately after the Z
+assignment. In the ordinary Aspex browser, the host copies the exact `0x30103`
+AXRT to Inbox through MSC. All 28 expected files are read back and hashed. The
+user opens that AXRT and confirms the update, exits the old Shell, and reopens
+Aspex. The new Runtime's relocated code and initially zero BSS are observed
+before returning to the original Home. `Z` still evaluates to `314159`.
+
+更新从刚完成 Z 赋值并正常保存的健康 checkpoint 开始。在普通 Aspex 浏览器中，
+主机经 MSC 将精确的 `0x30103` AXRT 复制到 Inbox，并逐项读回核对 28 个预期文件。
+用户打开该 AXRT、确认更新、退出旧 Shell，再打开 Aspex；观察确认新 Runtime
+实际装载，重定位代码和初始零 BSS 均匹配。返回原厂 Home 后，`Z` 仍为 `314159`。
+
+The original HID exchange and normal OFF complete. A fresh model process then
+boots the saved NAND and queries `Z` **before opening Aspex**. Its value-row
+pixels exactly match the original assignment and both update-run readbacks;
+all 32,512 LCD pixels independently match G0. This second process also completes
+normal OFF after staging the existing archive helper. Only this scalar and
+these exact Runtime inputs are covered; lists, matrices and other object types
+remain separate cases.
+
+原厂 HID 通信和正常 OFF 均完成。随后新模型进程从保存的 NAND 启动，**在打开
+Aspex 之前**再次查询 `Z`；结果行与首次赋值、更新前及更新后读回的像素完全一致，
+整幅 LCD 的 32,512 个像素独立核对 G0 也一致。该进程在暂存已有归档 helper 后
+再次正常 OFF。结论只覆盖这个实数变量和这些精确 Runtime 输入；列表、矩阵等对象
+类型仍需分别验收。
+
+| Evidence / 证据 | Identity / 身份 |
+|---|---|
+| Ordinary update run | `typed-z-update-run`: 33 commands, 607 completed calls; normal OFF |
+| New Runtime | `0x00030103`, SHA-256 `bb489afd6ba58772efb465d22ecf0c20de5016b39cc33cf8310df8e62a8b92fd` |
+| Independent update audit SHA-256 | `bcc165704fdd2fc20533b289edb12d247d7dd5660893a80e7db9ba55e2d4a500` |
+| Post-update cold run | `typed-z-postcold-run`: 18 commands, 248 completed calls; normal OFF |
+| Independent post-update cold audit SHA-256 | `a602c1514c156d7b20d04eebd8351f622b4078f9160a298c35adbebd58f7975d` |
+| Post-update cold source PNG SHA-256 | `1d1fdc1e0dd586100e47f1a1bfde1687cc99e90ed9beb7e355cf9789535acd09` |
+
+## Saved-file comparison / 已保存文件比对
+
+The post-update `archive-v2-export-run5` completes all 14 commands, 2,296
+observed calls, restored original HID and normal OFF. Its external backup has
+89 original content files and the same opened-name set as the verified
+pre-update export data. **83 files are byte-identical**. The six changed files
+are `calc.settings` and five Aspex Runtime, staging or journal files; no other
+content-file change is present in these two captures.
+
+更新后 `archive-v2-export-run5` 完成 14 条命令、2,296 次观察调用、原厂 HID 恢复及
+正常 OFF。外部备份含 89 个原厂内容文件，其实际打开名称集合与更新前已核验导出数据
+一致，其中 **83 个文件逐字节相同**。改变的六个文件是 `calc.settings` 和五个 Aspex
+Runtime、暂存或日志文件；这两份采集中没有其他内容文件改变。
+
+The existing bounded settings parser accepts both `calc.settings` files and
+preserves their bytes. Their first 444 bytes, 16 saved workspace names and saved
+Ans record agree. The prefix includes the bytes correlated with this Z
+assignment; the actual numeric meaning is established by the independent
+original Home queries. This is not a general numeric decoder. History has 12
+records before and 16 afterward; the entire history is not claimed unchanged.
+
+既有有界设置解析器接受两份 `calc.settings`，并保持其原字节。两者前 444 字节、16 个
+已保存工作区名称及 Ans 记录一致；该固定头包含与本次 Z 赋值相关的字节，实际数值含义
+由原厂 Home 的独立查询验证。这不构成通用数值解码器。历史记录从 12 条变为 16 条，
+没有宣称整段历史不变。
+
+The pre-update content is independently verified data from `archive-v2-export-run3`.
+That run's later `quiet_end` failed to return, so its overall status remains
+**FAILED**, with no ordinary OFF or healthy checkpoint. The update instead
+started from the earlier healthy assignment checkpoint. The observed post-update
+directory and handle checks are described in the [archive acceptance](archive-v2-3.1.md);
+they do not authorize conversion, deletion or full uninstall.
+
+更新前内容取自 `archive-v2-export-run3` 中独立核验的数据；该次随后 `quiet_end`
+未返回，整轮仍为 **FAILED**，没有正常 OFF，也不是健康 checkpoint。更新使用的是更早
+的健康赋值 checkpoint。更新后的目录及句柄观察见[归档验收](archive-v2-3.1.md)，
+这些结果不授权转换、删除或完整卸载。
+
+Comparison audit SHA-256 / 比对审计摘要：
+`9b084a6d5da6e909e9f329fba93993c1a11114e07e0bcc4a5bf709fb396e09ed`.
 
 The complete journals, model NAND and original user-file contents are private.
 These are model observations from 2026-12-07 UTC (2026-12-08 UTC+08:00), not

@@ -63,7 +63,60 @@ created typed sentinels. Their individual results do not change this archive
 receipt's authority. 新建类型哨兵见[原厂保存数据案例](original-data-3.1.md)，
 各项结果不会更改本归档回执的权限。
 
-## Scope and retained failure / 边界与保留的失败
+## Later update and observed identity case / 后续更新及实际身份观察
+
+`archive-v2-export-run5` also passes a complete independent audit after the
+[ordinary scalar-Z update and fresh cold readback](original-data-3.1.md). It uses
+the same helper with Runtime `0x30103`, SHA-256
+`bb489afd6ba58772efb465d22ecf0c20de5016b39cc33cf8310df8e62a8b92fd`.
+All 14 commands and 2,296 calls complete, including original HID and normal OFF.
+Its 489-frame native stream contains 848,817 bytes, with 89 content files and
+one excluded active container. All 1,743 actual DMA staging operations avoid
+their independently reconstructed live ranges. This allocation layout needs
+no alternate span; the earlier run2 remains the separate positive overlap-fix
+regression.
+
+`archive-v2-export-run5` 在[普通 Z 变量更新及再次冷读](original-data-3.1.md)后，也完成
+整轮独立审计。它使用同一 helper 和上述精确 `0x30103` Runtime；14 条命令、2,296 次
+调用全部完成，包括原厂 HID 和正常 OFF。原生流含 489 帧、848,817 字节，归档 89 个
+内容文件并单独排除一个活动容器。1,743 次实际 DMA 暂存均避开独立重建的活动范围。
+该分配布局不需要替代页；此前 run2 仍单独承担实际重叠修复正例。
+
+Additional read-only breakpoints observe the original directory-copy and file
+descriptor boundaries, without invoking a new original function. Independent
+RSP reconstruction verifies **24,868 memory captures** and **6,584 register/thread
+snapshots**. In this exact current directory, slots **0 through 241** are observed
+continuously, slot 241 has a zero first byte, and all **90 active SFN slots** match
+the emitted identities. All **1,557 raw reads** execute the fixed-directory
+32-byte copy branch. All **89 opened content handles** retain directory-origin
+fields matching their recorded SFN location. The cluster-read branch is not
+covered by this run.
+
+额外只读断点观察原厂目录复制及文件描述符边界，没有调用新的原厂函数。独立 RSP
+重建核对 **24,868 项内存采集**及 **6,584 组寄存器／线程快照**。在本次精确当前目录中，
+连续观察到 **0 至 241 槽**，第 241 槽首字节为零，全部 **90 个活动 SFN 槽**与输出身份
+一致；**1,557 次原始槽读取**均走固定目录的 32 字节复制分支。**89 个实际内容句柄**
+保留的目录来源字段与所记录 SFN 位置对应。本次没有覆盖 cluster-read 分支。
+
+| Independent evidence / 独立证据 | SHA-256 |
+|---|---|
+| Complete post-update archive audit | `7b1ba515866f80746af24cb78192fd447197a2100f060bf8ec676df0c97fa39f` |
+| Additional identity observation audit | `514c46ac591b3ba29efdc16e3883a25ecc99510b0d7d35466a173ac15b0bd1ce` |
+| Native stream | `e8f8dfb209a737297c971f34af7e5e8177e626596f7eb3d8d27335cc4720c50e` |
+
+These are observations of one serialized directory in one complete model run.
+They do not change the v2 receipt's guarantee flags, supply a durable
+device-enforced identity protocol, prove an atomic whole-device snapshot, or
+authorize conversion or deletion. The earlier failed run3 and observer-failed
+run4 remain failed; run5 starts afresh from the independently accepted post-update
+cold checkpoint. Raw logs and original data remain private.
+
+这些证据只覆盖一次完整模型运行中的一个串行访问目录。它们不更改 v2 回执的保证标志，
+不构成设备持久强制执行的身份协议、整机原子快照或转换／删除授权。此前退出失败的 run3
+和观察器失败的 run4 仍为失败；run5 从已独立通过的更新后冷启动 checkpoint 重新开始。
+原始日志和原厂数据保持私有。
+
+## Earlier scope and retained failure / 早期范围与保留的失败
 
 The first `archive-v2-export-run` completed device export but failed at the host
 DMA overlap guard during MSC INQUIRY. It remains **FAILED**, with full journals
@@ -77,21 +130,23 @@ fresh from the original healthy staged seed.
 完整日志及失败 NAND 私下保留，该次没有正常 OFF。修复保留全部排除范围和原期限，
 仅在原有临时区内另选连续页，无合适空间则不写入。通过运行重新使用原健康暂存种子。
 
-The receipt retains `conversion_authorized: false`,
+All v2 receipts retain `conversion_authorized: false`,
 `raw_directory_end_proven: false` and
 `opened_handle_to_raw_slot_proven: false`. The source directory is the original
 current directory enumerated by `*.*`; its FindNext terminal sentinel is not a
 separate raw-directory completeness proof. Matching actual open arguments,
 content and raw observations does not establish an original handle-to-slot
-lookup contract. No newly typed Home/List/Matrix/Note/Program retention or
-post-update semantic reconstruction is claimed here. Those need separate
+lookup contract. The earlier run2 alone does not claim newly typed
+Home/List/Matrix/Note/Program retention or post-update semantic reconstruction.
+The linked scalar case and later observation have their separate bounds; other types need
 normal-input, save, cold-readback and update cases. The diagnostic finalizer
 still has no linked transaction/apply path.
 
 回执继续保持“不授权转换”“未证明原始目录完整终止”“未证明句柄到原始槽绑定”。
 `*.*` 当前目录与 FindNext 终止码不等于完整物理目录证明；参数、内容、原始槽相符也不
-替代原厂句柄身份接口。本记录不宣称新建 Home／列表／矩阵／Note／Program 哨兵在
-冷启动或升级后语义保持，各类型需单独正常输入、保存及读回。诊断 finalizer 仍无已链接
+替代原厂句柄身份接口。早期 run2 本身不宣称新建 Home／列表／矩阵／Note／Program 哨兵在
+冷启动或升级后语义保持；所链接实数案例和后续观察各有精确边界，其他类型仍需单独正常
+输入、保存及读回。诊断 finalizer 仍无已链接
 事务／apply 路径。
 
 Use the [archive procedure](../../migration/ARCHIVE_USER.md) and
