@@ -31,6 +31,7 @@ from migration.check_removal import compile_command as removal_compile_command
 from storage.check import compile_command as storage_compile_command
 from tests.test_archive_sink import archive_compile_command
 from tests.test_catalog_control import compile_command
+from tests.test_finalizer_fence import compile_command as fence_compile_command
 from tests.test_msc_tree_native import compile_command as msc_tree_compile_command
 from tests.test_platform import platform_compile_command
 from tests.test_shell import shell_compile_command
@@ -41,6 +42,7 @@ COMPONENTS = (
     "apps",
     "bootstrap",
     "catalog",
+    "finalizer",
     "hardware",
     "integration",
     "migration",
@@ -68,6 +70,7 @@ RECEIPTS = (
     "loader-checks/build.json",
     "sdk-checks/verification.json",
     "reader-build/build.json",
+    "finalizer-build/build.json",
 )
 
 
@@ -117,6 +120,10 @@ def build(output: Path, env: dict[str, str]) -> None:
     run(["make", "build", f"OUT={output}", f"PYTHON={sys.executable}"], env)
     run(
         [sys.executable, "-m", "hardware.reader", "build", "--out", str(output / "reader-build")],
+        env,
+    )
+    run(
+        [sys.executable, "-m", "finalizer.build", "--output", str(output / "finalizer-build")],
         env,
     )
 
@@ -176,6 +183,7 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(shell_compile_command(output / "analysis-shell"))
     result.append(reader_compile_command(output / "analysis-reader.so"))
     result.append(reader_target_compile_command(output / "analysis-reader-driver"))
+    result.append(fence_compile_command(output / "analysis-finalizer-fence"))
     compiler = next(command[0] for command in result if "-mcpu=arm926ej-s" in command)
     for mode in ("legacy", "uninstall", "archive", "archive-v2"):
         result.append(helper_compile_command(output / ("analysis-helper-" + mode), mode, compiler))
@@ -288,6 +296,18 @@ def main() -> None:
     if args.task in ("cpp-tidy", "cpp-check"):
         tidy(output, env)
     if args.task in ("cpp-test", "cpp-check"):
+        run(
+            [
+                sys.executable,
+                "-m",
+                "finalizer.tests.check_arm",
+                "--build-dir",
+                str(output / "finalizer-build"),
+                "--out",
+                str(output / "finalizer-build/arm-contract.json"),
+            ],
+            env,
+        )
         run([sys.executable, "-m", "unittest", "tests.test_archive_producer_arm", "-v"], env)
         run([sys.executable, "hardware/reader/check_protocol.py"], env)
         run(

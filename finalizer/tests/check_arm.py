@@ -1,0 +1,283 @@
+#!/usr/bin/env python3
+"""Execute the diagnostic fence with explicit original-service boundary fixtures.
+
+No original firmware, NAND, model, physical USB or recovery apply is involved.
+These checks establish the fence's ARM calling contract and owned surface only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import struct
+import sys
+import unittest
+from pathlib import Path
+from typing import ClassVar
+
+from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_ARM
+from unicorn.arm_const import (
+    UC_ARM_REG_CPSR,
+    UC_ARM_REG_LR,
+    UC_ARM_REG_PC,
+    UC_ARM_REG_R0,
+    UC_ARM_REG_SP,
+)
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from catalog.tests.check_alias_sync import REGS, ArmMachine, create_arm_machine
+from finalizer.profile import ENTRY, EXTERNAL_CALLS
+from tools.json_data import int_value, load_object, object_value
+
+STACK = 0x300FFF0
+RETURN = 0x4000000
+PIXELS = 0x1168C
+PIXEL_BYTES = 86 * 127
+QUEUE = 0xA38C
+
+
+def words(*values: int) -> bytes:
+    return struct.pack("<" + "I" * len(values), *values)
+
+
+class Fence:
+    def __init__(self, image: bytes, symbols: dict[str, int]) -> None:
+        self.uc = create_arm_machine(UC_ARCH_ARM, UC_MODE_ARM)
+        for start, length in (
+            (0xA000, 0x1000),
+            (0x11000, 0x4000),
+            (0x26000, 0x1000),
+            (0x2D000, 0x1000),
+            (0xE8000, 0x1000),
+            (0x13A000, 0x1000),
+            (0x1A3000, 0x1000),
+            (0x3B0000, 0x1000),
+            (0x6B8000, 0x2000),
+            (0x3000000, 0x10000),
+            (RETURN, 0x1000),
+        ):
+            self.uc.mem_map(start, length)
+        # 0x91A8 deliberately remains unmapped: a G0 heap-pointer dereference
+        # cannot accidentally pass this fixture, even when a pointer is aligned.
+        self.uc.mem_write(ENTRY, image)
+        self.uc.mem_write(PIXELS - 4, b"left")
+        self.uc.mem_write(PIXELS, bytes([0xA5]) * PIXEL_BYTES)
+        self.uc.mem_write(PIXELS + PIXEL_BYTES, b"edge")
+        self.symbols = symbols
+        self.boundaries = {address & ~1: name for name, address in EXTERNAL_CALLS.items()}
+        self.calls: list[str] = []
+        self.frames: list[tuple[int, ...]] = []
+        self.pixel_count = 0
+        self.instructions = 0
+        self.queue_status = self.timer_status = self.cwd_status = self.reason_status = 0
+        self.timer = 0
+        self.corrupt_queue: int | None = None
+        self.keys = [0xFFFFFFFF]
+        self.paints_execute = False
+        self.stopped = ""
+        self.uc.hook_add(UC_HOOK_CODE, self.hook)
+
+    def return_value(self, value: int = 0) -> None:
+        self.uc.reg_write(UC_ARM_REG_R0, value & 0xFFFFFFFF)
+        self.uc.reg_write(UC_ARM_REG_PC, self.uc.reg_read(UC_ARM_REG_LR))
+
+    def hook(self, uc: ArmMachine, address: int, size: int, user: object) -> None:
+        del size, user
+        self.instructions += 1
+        if address == RETURN:
+            raise AssertionError("The fence returned to the original object restore path")
+        if address == self.symbols["ax_fence_park"]:
+            self.stopped = "park"
+            uc.emu_stop()
+            return
+        a, b, c, d = [uc.reg_read(register) for register in REGS]
+        if address == (self.symbols["paint"] & ~1):
+            self.frames.append(struct.unpack("<15I", uc.mem_read(b, 60)))
+            assert 0x3000000 <= a <= STACK - 48
+            assert bytes(uc.mem_read(a, 48)) == words(0, 0, 256, 127, PIXELS, 0, 0, 0, 0, 86, 0, 0)
+            if not self.paints_execute:
+                self.return_value()
+                return
+        if ENTRY <= address < ENTRY + len(self.image):
+            return
+        name = self.boundaries.get(address)
+        assert name is not None, f"Undeclared original boundary 0x{address:x}"
+        assert uc.reg_read(UC_ARM_REG_SP) % 8 == 0, "Original service stack must stay aligned"
+        if name != "pixel":
+            self.calls.append(name)
+        if name == "cwd":
+            assert bytes(uc.mem_read(a, 4)) == b"A:/\0"
+            result = self.cwd_status
+        elif name == "display_setup":
+            assert (a, b) == (PIXELS, 100)
+            result = 0
+        elif name == "timer_allocate":
+            assert a == 0xA374
+            uc.mem_write(a, words(self.timer))
+            result = self.timer_status
+        elif name == "queue_create":
+            assert (a, c, d) == (QUEUE, 1, 0xA37C)
+            assert bytes(uc.mem_read(b, 13)) == b"Aspex F keys\0"
+            assert int.from_bytes(uc.mem_read(uc.reg_read(UC_ARM_REG_SP), 4), "little") == 16
+            queue = [0x51554555, 0, 1, 4, 0, 4, 0xA37C, 0xA38C, 0xA37C, 0xA37C]
+            if self.corrupt_queue is not None:
+                queue[self.corrupt_queue] ^= 1
+            uc.mem_write(a, words(*queue))
+            result = self.queue_status
+        elif name == "scanner_start":
+            assert a == 0
+            result = 0
+        elif name == "boot_reason":
+            assert a == 45
+            uc.mem_write(b, words(0xC0FFEE))
+            result = self.reason_status
+        elif name == "key_wait":
+            assert a == 20
+            if not self.keys:
+                self.stopped = "bounded-wait"
+                uc.emu_stop()
+                return
+            result = self.keys.pop(0)
+        elif name == "pixel":
+            assert 0 <= b < 256 and 0 <= c < 127 and d == 7
+            assert bytes(uc.mem_read(a, 48)) == words(0, 0, 256, 127, PIXELS, 0, 0, 0, 0, 86, 0, 0)
+            self.pixel_count += 1
+            result = 0
+        else:
+            raise AssertionError(name)
+        self.return_value(result)
+
+    def run(self, image: bytes, *, fs_status: int = 0, stack: int = STACK) -> None:
+        self.image = image
+        self.uc.reg_write(UC_ARM_REG_CPSR, 0x13)
+        self.uc.reg_write(UC_ARM_REG_SP, stack)
+        self.uc.reg_write(UC_ARM_REG_LR, RETURN | 1)
+        self.uc.reg_write(UC_ARM_REG_R0, fs_status & 0xFFFFFFFF)
+        self.uc.emu_start(ENTRY, 0, count=2000000)
+        assert self.stopped, "The diagnostic loop exceeded its instruction bound"
+
+
+class ArmFenceContract(unittest.TestCase):
+    image: ClassVar[bytes]
+    symbols: ClassVar[dict[str, int]]
+
+    def fixture(self) -> Fence:
+        return Fence(self.image, self.symbols)
+
+    def test_owned_surface_without_g0_and_boundary_diagnostic_keys(self) -> None:
+        fixture = self.fixture()
+        fixture.paints_execute = True
+        fixture.keys = [0xFFFFFFFF, 0, 0xFFFF]
+        fixture.run(self.image)
+        self.assertEqual(fixture.stopped, "bounded-wait")
+        self.assertEqual(len(fixture.frames), 3)
+        first, second, last = fixture.frames
+        self.assertEqual(first[:4], (0x314E4641, 1, 15, 0))
+        self.assertEqual(first[8:11], (7, 0, 0xC0FFEE))
+        self.assertEqual(first[11:], (0xFFFFFFFF, 0, STACK, RETURN | 1))
+        self.assertEqual(second[11:13], (0, 1))
+        self.assertEqual(last[11:13], (0xFFFF, 2))
+        self.assertGreater(fixture.pixel_count, 1000)
+        self.assertLess(fixture.instructions, 2000000)
+        self.assertEqual(bytes(fixture.uc.mem_read(PIXELS, PIXEL_BYTES)), bytes(PIXEL_BYTES))
+        self.assertEqual(bytes(fixture.uc.mem_read(PIXELS - 4, 4)), b"left")
+        self.assertEqual(bytes(fixture.uc.mem_read(PIXELS + PIXEL_BYTES, 4)), b"edge")
+
+    def test_unaligned_stack_parks_before_original_services(self) -> None:
+        for low in (1, 2, 3):
+            with self.subTest(low=low):
+                fixture = self.fixture()
+                fixture.run(self.image, stack=STACK + low)
+                self.assertEqual(fixture.stopped, "park")
+                self.assertEqual(fixture.calls, [])
+                self.assertEqual(fixture.frames, [])
+
+    def test_word_aligned_stack_is_aligned_for_original_services(self) -> None:
+        fixture = self.fixture()
+        fixture.run(self.image, stack=STACK + 4)
+        self.assertEqual(fixture.frames[0][13], STACK + 4)
+        self.assertEqual(fixture.stopped, "bounded-wait")
+
+    def test_bad_filesystem_does_not_enter_working_directory(self) -> None:
+        fixture = self.fixture()
+        fixture.run(self.image, fs_status=-123)
+        self.assertNotIn("cwd", fixture.calls)
+        self.assertEqual(fixture.frames[0][2:5], (12, 0xFFFFFF85, 0xFFFFFFFA))
+
+    def test_bad_or_existing_queue_cannot_start_scanner_or_wait(self) -> None:
+        for index in (0, 2, 3, 4, 5, 6, 7, 8, 9):
+            with self.subTest(index=index):
+                fixture = self.fixture()
+                fixture.corrupt_queue = index
+                fixture.run(self.image)
+                self.assertEqual(fixture.stopped, "park")
+                self.assertNotIn("scanner_start", fixture.calls)
+                self.assertNotIn("key_wait", fixture.calls)
+        fixture = self.fixture()
+        fixture.uc.mem_write(QUEUE, words(0x51554555))
+        fixture.run(self.image)
+        self.assertEqual(fixture.stopped, "park")
+        self.assertNotIn("timer_allocate", fixture.calls)
+        self.assertNotIn("queue_create", fixture.calls)
+
+    def test_timer_failure_keeps_verified_queue_but_never_starts_scanner(self) -> None:
+        for status, timer in ((-1, 0), (0, 4), (0, 0xFFFFFFFF)):
+            with self.subTest(status=status, timer=timer):
+                fixture = self.fixture()
+                fixture.timer_status, fixture.timer = status, timer
+                fixture.run(self.image)
+                self.assertEqual(fixture.stopped, "bounded-wait")
+                self.assertEqual(fixture.frames[0][8], 1)
+                self.assertNotIn("scanner_start", fixture.calls)
+
+    def test_original_return_errors_remain_diagnostic(self) -> None:
+        fixture = self.fixture()
+        fixture.cwd_status, fixture.reason_status, fixture.queue_status = -5, -7, -9
+        fixture.run(self.image)
+        self.assertEqual(fixture.stopped, "park")
+        self.assertEqual(fixture.frames[0][2], 13)
+        self.assertEqual(fixture.frames[0][4], 0xFFFFFFFB)
+        self.assertEqual(fixture.frames[0][7:10], (0xFFFFFFF7, 0, 0xFFFFFFF9))
+        self.assertNotIn("scanner_start", fixture.calls)
+        self.assertNotIn("key_wait", fixture.calls)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build-dir", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    report = load_object(args.build_dir / "build.json")
+    image = (args.build_dir / "fence.bin").read_bytes()
+    digest = hashlib.sha256(image).hexdigest()
+    if digest != report["binary_sha256"]:
+        parser.error("The binary does not match its build receipt")
+    symbols = {name: int_value(value) for name, value in object_value(report["symbols"]).items()}
+    ArmFenceContract.image, ArmFenceContract.symbols = image, symbols
+    result = unittest.TextTestRunner(verbosity=2).run(
+        unittest.defaultTestLoader.loadTestsFromTestCase(ArmFenceContract)
+    )
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(
+        json.dumps(
+            {
+                "schema": "aspex.finalizer.arm-boundary-contract.v1",
+                "binary_sha256": digest,
+                "tests": result.testsRun,
+                "success": result.wasSuccessful(),
+                "original_os_acceptance": False,
+                "physical_device_acceptance": False,
+                "uninstall_apply_available": False,
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+    if not result.wasSuccessful():
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()
