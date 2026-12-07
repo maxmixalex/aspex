@@ -1,6 +1,7 @@
 /* Real FatFs semantic-tree recomputation and exclusive read-lease faults.
  * Synthetic RAM media only: this is not original-OS or physical execution. */
 #include "ax_msc_tree.h"
+#include "ax_exchange_inspect.h"
 #include "ax_sha256.h"
 #include "private.h"
 #include "ff.h"
@@ -469,7 +470,8 @@ static void save_stats(const char* path, const struct ax_msc_tree_report* report
   assert(fclose(stats) == 0);
 }
 int main(int argc, char** argv) {
-  assert(argc == 5);
+  assert(argc == 5 || (argc == 6 && strcmp(argv[5], "readonly") == 0));
+  int readonly = argc == 6;
   assert(argv[1][0] >= '0' && argv[1][0] <= '5' && !argv[1][1]);
   int full = argv[1][0] - '0';
   media = calloc(1, MEDIA_BYTES);
@@ -480,13 +482,21 @@ int main(int argc, char** argv) {
   assert(source);
   request_for(source, full);
   assert(fclose(source) == 0);
+  if (readonly) {
+    unsigned old_writes = writes;
+    assert(ax_exchange_close(volume) == AX_OK);
+    struct ax_exchange_inspect_report inspection;
+    assert(ax_exchange_open_readonly(&backend, &inspection, &volume) == AX_OK);
+    assert(writes == old_writes);
+  }
   axl_copy(saved, media, MEDIA_BYTES);
   baseline_used = used;
   peak = used;
   before_writes = writes;
   emitted = fopen(argv[3], "wb");
   assert(emitted);
-  observer_reenter = observer_mutate = 1;
+  observer_reenter = readonly ? 0u : 1u;
+  observer_mutate = 1;
   struct ax_msc_tree_report report;
   ax_status result = verify(&report);
   if (result && full < 4) {
@@ -502,7 +512,7 @@ int main(int argc, char** argv) {
   assert(fclose(emitted) == 0);
   emitted = 0;
   save_stats(argv[4], &report, result);
-  if (full < 4)
+  if (full < 4 && !readonly)
     failures(full);
   assert(ax_exchange_close(volume) == AX_OK);
   assert(!live && !used);

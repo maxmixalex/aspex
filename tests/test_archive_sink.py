@@ -22,6 +22,7 @@ def archive_compile_command(binary: Path) -> list[str]:
             "services/src/exchange.c",
             "bootstrap/src/sha256.c",
             "storage/src/exchange.c",
+            "storage/src/inspect.c",
             "external/fatfs/ff.c",
             "external/fatfs/ffunicode.c",
             "services/tests/archive_test.c",

@@ -21,6 +21,7 @@ def compile_command(binary: Path) -> list[str]:
         [
             "storage/src/msc_tree.c",
             "storage/src/exchange.c",
+            "storage/src/inspect.c",
             "bootstrap/src/sha256.c",
             "external/fatfs/ff.c",
             "external/fatfs/ffunicode.c",
@@ -118,6 +119,33 @@ class NativeSemanticTree(unittest.TestCase):
                     measured["file_read_bytes"],
                     2 * (summary.file_bytes - sum(s.size for s in slots)),
                 )
+
+    def test_semantic_tree_from_no_repair_readonly_open(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aspex-inspection-tree-") as temporary:
+            base = Path(temporary)
+            executable = base / "tree"
+            subprocess.run(compile_command(executable), cwd=ROOT, check=True, capture_output=True)
+            source = base / "source"
+            source.mkdir()
+            context, slots = fixture(source, 1)
+            expected, actual, stats = (
+                base / "expected.axt",
+                base / "actual.axt",
+                base / "stats.json",
+            )
+            build_tree(source, expected, context, slots)
+            result = subprocess.run(
+                [str(executable), "1", str(expected), str(actual), str(stats), "readonly"],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=dict(os.environ, ASAN_OPTIONS="detect_leaks=0"),
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(actual.read_bytes(), expected.read_bytes())
+            measured = json.loads(stats.read_text())
+            self.assertTrue(measured["complete"])
+            self.assertEqual(measured["source_writes"], 0)
 
 
 if __name__ == "__main__":

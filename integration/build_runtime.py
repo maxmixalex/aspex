@@ -44,6 +44,7 @@ SOURCES = [
     "bootstrap/src/sha256.c",
     "services/src/usb_transfer.c",
     "storage/src/exchange.c",
+    "storage/src/inspect.c",
     "storage/src/msc_tree.c",
     "storage/src/stock19148.c",
     "storage/src/usb_msc19148.c",

@@ -40,6 +40,7 @@ def environment_compile_command(output: Path) -> list[str]:
         "services/src/resources.c",
         "services/src/exchange.c",
         "storage/src/exchange.c",
+        "storage/src/inspect.c",
         "external/fatfs/ff.c",
         "external/fatfs/ffunicode.c",
         "migration/src/environment.c",

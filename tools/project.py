@@ -159,7 +159,7 @@ def recorded_commands(output: Path) -> list[list[str]]:
     )
     distribution[1:1] = ["-I", str(ROOT / "runtime/src")]
     result.append(distribution)
-    for test in ("exchange", "capacity", "scope_storage"):
+    for test in ("exchange", "capacity", "scope_storage", "inspection"):
         command = storage_compile_command(output / ("analysis-" + test), test)
         if test == "scope_storage":
             command[1:1] = ["services/src/resources.c", "services/src/exchange.c"]

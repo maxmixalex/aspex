@@ -6,6 +6,7 @@ import json
 import struct
 import subprocess
 import unittest
+import zlib
 from pathlib import Path
 from typing import ClassVar
 
@@ -40,6 +41,10 @@ NAMES = (
     "ax_stock_file_write",
     "ax_stock_release",
     "ax_stock_storage_sync",
+    "ax_exchange_inspection_available",
+    "ax_exchange_inspection_reserve",
+    "ax_exchange_inspection_release",
+    "ax_exchange_open_readonly_reserved",
 )
 BOUNDARIES = {name: 0x400100 + i * 4 for i, name in enumerate(NAMES)}
 
@@ -75,6 +80,7 @@ class Stock:
         for address, value in ((0x1A6B4 + 4, 8), (0x1A6B4 + 44, 2), (0x1A6B4 + 68, 1)):
             self.uc.mem_write(address, bytes((value,)))
         self.files: dict[str, int] = {}
+        self.contents: dict[str, bytearray] = {}
         self.handles: dict[int, tuple[str, int]] = {}
         self.next_handle = 1
         self.open_error = 0
@@ -86,6 +92,15 @@ class Stock:
         self.events: list[tuple[str, object]] = []
         self.live = 0
         self.stopped = False
+        self.reserved = 0
+        self.external_busy = False
+        self.sync_count = 0
+        self.fail_sync = 0
+        self.close_count = 0
+        self.fail_close = 0
+        self.close_consumes_on_error = False
+        self.mutate_selector_on_sync = False
+        self.close_volume_error = 0
         self.uc.hook_add(UC_HOOK_CODE, self.hook)
 
     def string(self, pointer: int, wide: bool = False) -> str:
@@ -117,9 +132,9 @@ class Stock:
             if name == "ax_stock_file_open":
                 path, mode = self.string(a, True), self.string(b)
                 self.events.append(("open", (path, mode)))
-                if self.open_error and mode == "r+":
+                if self.open_error and mode in ("r", "r+"):
                     result = self.open_error
-                elif path not in self.files and mode == "r+":
+                elif path not in self.files and mode in ("r", "r+"):
                     result = MISSING
                 else:
                     self.files.setdefault(path, 0)
@@ -138,7 +153,8 @@ class Stock:
                     result = -7
                 else:
                     result = min(c, self.files[path] - at)
-                    self.uc.mem_write(b, bytes(result))
+                    data = bytes(self.contents.get(path, bytearray())[at : at + result])
+                    self.uc.mem_write(b, data + bytes(result - len(data)))
                     self.handles[a] = (path, at + result)
             elif name == "ax_stock_file_write":
                 path, at = self.handles[a]
@@ -150,8 +166,13 @@ class Stock:
                 if self.write_excess:
                     result += 1
             elif name == "ax_stock_file_close":
-                del self.handles[a]
+                self.close_count += 1
+                failed = self.close_count == self.fail_close
+                if not failed or self.close_consumes_on_error:
+                    del self.handles[a]
                 self.events.append(("close", a))
+                if failed:
+                    result = -7
             elif name == "ax_stock_allocate":
                 assert a <= 4096 and not self.live
                 self.live = 1
@@ -162,6 +183,11 @@ class Stock:
                 self.live = 0
             elif name == "ax_stock_storage_sync":
                 self.events.append(("sync", 0))
+                self.sync_count += 1
+                if self.sync_count == self.fail_sync:
+                    result = -7
+                if self.mutate_selector_on_sync:
+                    self.contents["ASPEXUSB.DAT"][1024] ^= 1
             elif name == "ax_exchange_format":
                 self.events.append(("format", b))
                 result = self.format_error
@@ -172,13 +198,33 @@ class Stock:
                     self.uc.mem_write(b, words(HEAP + 8192))
             elif name == "ax_exchange_close":
                 self.events.append(("unmount", 0))
+                result = self.close_volume_error
             elif name == "ax_exchange_get_status":
                 assert a == HEAP + 8192
                 self.uc.mem_write(b, words(*self.volume_status))
+            elif name == "ax_exchange_inspection_available":
+                result = int(not self.reserved and not self.external_busy)
+            elif name == "ax_exchange_inspection_reserve":
+                if self.reserved or self.external_busy:
+                    result = -11
+                else:
+                    self.reserved = a
+            elif name == "ax_exchange_inspection_release":
+                self.assert_reservation(a)
+                self.reserved = 0
+            elif name == "ax_exchange_open_readonly_reserved":
+                self.assert_reservation(self.uc.reg_read(REGS[3]))
+                self.events.append(("readonly-mount", 0))
+                result = self.exchange_error
+                if not result:
+                    self.uc.mem_write(c, words(HEAP + 8192))
             else:
                 raise AssertionError(name)
         self.uc.reg_write(UC_ARM_REG_R0, result & 0xFFFFFFFF)
         self.uc.reg_write(UC_ARM_REG_PC, self.uc.reg_read(UC_ARM_REG_LR))
+
+    def assert_reservation(self, owner: int) -> None:
+        assert self.reserved and self.reserved == owner
 
     def invoke(self, name: str, *arguments: int) -> int:
         self.uc.reg_write(UC_ARM_REG_CPSR, 0x13)
@@ -291,6 +337,110 @@ class BackingContract(unittest.TestCase):
             self.assertFalse(any(stock.uc.mem_read(HEAP + 128, 84)))
             self.assertEqual(stock.invoke("ax_exchange_stock_close", HEAP + 8192), 0)
 
+    def readonly_fixture(self, bank: int = 0) -> Stock:
+        stock = self.fixture()
+        stock.files["ASPEXUSB.DAT"] = 4096 + 8192 * 512
+        stock.contents["ASPEXUSB.DAT"] = bytearray(4096)
+        if bank:
+            stock.files["ASPEXALT.DAT"] = 4096 + 16384 * 512
+            for index, generation in enumerate((12, 11)):
+                record = bytearray(512)
+                record[:16] = words(0x33534C41, 1, generation, bank)
+                record[508:] = words(zlib.crc32(record[:508]))
+                offset = 1024 + index * 2048
+                stock.contents["ASPEXUSB.DAT"][offset : offset + 512] = record
+        return stock
+
+    def test_readonly_zero_and_selected_banks_reopen_without_source_writes(self) -> None:
+        for bank in (0, 1):
+            stock = self.readonly_fixture(bank)
+            self.assertEqual(stock.invoke("ax_exchange_stock_open_readonly", HEAP + 128, HEAP), 0)
+            self.assertEqual(struct.unpack("<I", stock.uc.mem_read(HEAP, 4))[0], HEAP + 8192)
+            self.assertEqual(struct.unpack("<I", stock.uc.mem_read(HEAP + 148, 4))[0], bank)
+            self.assertTrue(stock.reserved)
+            self.assertEqual(stock.invoke("ax_exchange_stock_open", 65536, HEAP), -11)
+            self.assertEqual(
+                stock.invoke("ax_exchange_stock_close_readonly", HEAP + 8192, HEAP + 128), 0
+            )
+            self.assertFalse(stock.reserved or stock.handles)
+            opened = [value for name, value in stock.events if name == "open"]
+            self.assertEqual(opened[:2], [("ASPEXUSB.DAT", "r")] * 2)
+            if bank:
+                self.assertEqual(opened[2:], [("ASPEXALT.DAT", "r")])
+            self.assertFalse({"write", "format", "mount"} & {name for name, _ in stock.events})
+
+    def test_readonly_busy_is_rejected_before_open(self) -> None:
+        stock = self.readonly_fixture()
+        stock.external_busy = True
+        self.assertEqual(stock.invoke("ax_exchange_stock_open_readonly", HEAP + 128, HEAP), -11)
+        self.assertFalse(stock.events or stock.handles or stock.reserved)
+
+    def test_readonly_missing_and_io_never_create_or_fall_back(self) -> None:
+        for error, expected, reason in ((MISSING, -14, 14), (-7, -7, 2)):
+            stock = self.readonly_fixture()
+            stock.open_error = error
+            self.assertEqual(
+                stock.invoke("ax_exchange_stock_open_readonly", HEAP + 128, HEAP), expected
+            )
+            self.assertEqual(struct.unpack("<I", stock.uc.mem_read(HEAP + 128, 4))[0], reason)
+            self.assertFalse(stock.reserved or stock.handles)
+            self.assertFalse(
+                {"write", "format", "readonly-mount"} & {name for name, _ in stock.events}
+            )
+
+    def test_readonly_bad_selector_and_change_during_barrier_are_not_repaired(self) -> None:
+        for mutation in (False, True):
+            stock = self.readonly_fixture()
+            if mutation:
+                stock.mutate_selector_on_sync = True
+            else:
+                stock.contents["ASPEXUSB.DAT"][1024] = 1
+            self.assertNotEqual(
+                stock.invoke("ax_exchange_stock_open_readonly", HEAP + 128, HEAP), 0
+            )
+            reason = struct.unpack("<I", stock.uc.mem_read(HEAP + 128, 4))[0]
+            self.assertEqual(reason, 10 if mutation else 3)
+            self.assertFalse(stock.reserved or stock.handles)
+            self.assertNotIn("write", [name for name, _ in stock.events])
+
+    def test_readonly_sync_and_core_failure_close_known_handles(self) -> None:
+        for sync_failure, core_failure in ((1, 0), (0, -7)):
+            stock = self.readonly_fixture()
+            stock.fail_sync = sync_failure
+            stock.exchange_error = core_failure
+            self.assertEqual(stock.invoke("ax_exchange_stock_open_readonly", HEAP + 128, HEAP), -7)
+            self.assertFalse(stock.reserved or stock.handles)
+            self.assertNotIn("write", [name for name, _ in stock.events])
+
+    def test_readonly_close_uncertainty_retains_responsibility_without_retry(self) -> None:
+        for consumed in (False, True):
+            for during_open in (False, True):
+                stock = self.readonly_fixture()
+                stock.close_consumes_on_error = consumed
+                if during_open:
+                    stock.fail_close = 1
+                    self.assertEqual(
+                        stock.invoke("ax_exchange_stock_open_readonly", HEAP + 128, HEAP), -7
+                    )
+                else:
+                    self.assertEqual(
+                        stock.invoke("ax_exchange_stock_open_readonly", HEAP + 128, HEAP), 0
+                    )
+                    stock.fail_close = stock.close_count + 1
+                    self.assertEqual(
+                        stock.invoke("ax_exchange_stock_close_readonly", HEAP + 8192, HEAP + 128),
+                        -7,
+                    )
+                self.assertEqual(struct.unpack("<2I", stock.uc.mem_read(HEAP + 128, 8)), (13, 1))
+                self.assertTrue(stock.reserved)
+                self.assertEqual(bool(stock.handles), not consumed)
+                before = len(stock.events)
+                self.assertEqual(
+                    stock.invoke("ax_exchange_stock_open_readonly", HEAP + 128, HEAP), -7
+                )
+                self.assertEqual(stock.invoke("ax_exchange_stock_open", 65536, HEAP), -11)
+                self.assertEqual(len(stock.events), before)
+
 
 def check(output: Path, compiler: str) -> None:
     output.mkdir(parents=True, exist_ok=True)
@@ -313,6 +463,7 @@ def check(output: Path, compiler: str) -> None:
         "-Iservices/include",
         "-Iintegration",
         "storage/src/stock19148.c",
+        "storage/src/inspect.c",
         "integration/support.c",
         "-Wl,-Ttext=0x1000000,-e,ax_exchange_stock_open,-z,noexecstack",
     ]

@@ -30,6 +30,7 @@ def compile_command(output: Path, test: str = "exchange") -> list[str]:
         "-Iservices/include",
         "-Iexternal/fatfs",
         "storage/src/exchange.c",
+        "storage/src/inspect.c",
         "external/fatfs/ff.c",
         "external/fatfs/ffunicode.c",
         f"storage/tests/{test}_test.c",
@@ -40,7 +41,7 @@ def compile_command(output: Path, test: str = "exchange") -> list[str]:
 
 def check(output: Path) -> None:
     output.mkdir(parents=True, exist_ok=True)
-    for test in ("exchange", "capacity", "scope_storage"):
+    for test in ("exchange", "capacity", "scope_storage", "inspection"):
         executable = output / (test + "-test")
         command = compile_command(executable, test)
         if test == "scope_storage":

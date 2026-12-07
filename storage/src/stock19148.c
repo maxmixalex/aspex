@@ -1,4 +1,5 @@
 #include "ax_exchange.h"
+#include "inspect_internal.h"
 #include "stock_services.h"
 #include "stock_memory.h"
 #include "stock_storage.h"
@@ -247,9 +248,9 @@ static ax_status allocate_new(const ax_u16* name, ax_u32 sectors, struct stock_e
 ax_status ax_exchange_stock_open(ax_u32 create_sectors, struct ax_exchange** output) {
   if (!output)
     return AX_E_ARGUMENT;
-  *output = 0;
-  if (stock_volume || stock.descriptor >= 0)
+  if (stock_volume || stock.descriptor >= 0 || !ax_exchange_inspection_available())
     return AX_EXCHANGE_E_BUSY;
+  *output = 0;
   int created = 0;
   ax_status result = open_backing(&stock, backing_name);
   if (result == AX_EXCHANGE_E_NOT_FOUND && create_sectors) {
@@ -279,6 +280,184 @@ ax_status ax_exchange_stock_open(ax_u32 create_sectors, struct ax_exchange** out
   }
   stock_volume = *output;
   return AX_OK;
+}
+
+/* Separate inspection lifetime; ordinary selection/growth recovery above is
+ * intentionally not reused. An unknown close result retains this namespace
+ * reservation until restart, instead of guessing whether a handle survived. */
+struct stock_inspection {
+  struct stock_exchange file;
+  struct ax_exchange* volume;
+  ax_u32 bank, uncertain, busy;
+};
+static struct stock_inspection inspection = {.file = {-1, 0}};
+static ax_status inspection_close_file(void) {
+  if (inspection.uncertain)
+    return AX_E_IO;
+  if (inspection.file.descriptor < 0)
+    return AX_OK;
+  if (ax_stock_file_close(inspection.file.descriptor)) {
+    inspection.uncertain = 1;
+    return AX_E_IO;
+  }
+  inspection.file.descriptor = -1;
+  return AX_OK;
+}
+static ax_status inspection_open_file(void) {
+  if (inspection.uncertain || inspection.file.descriptor >= 0)
+    return AX_E_BUSY;
+  inspection.file.descriptor =
+      ax_stock_file_open(inspection.bank ? alternate_name : backing_name, "r");
+  if (inspection.file.descriptor < 0)
+    return (ax_u32)inspection.file.descriptor == 0xF030500Cu ? AX_E_NOT_FOUND : AX_E_IO;
+  ax_i32 size = ax_stock_file_size(inspection.file.descriptor);
+  if (size < 0)
+    return AX_E_IO;
+  inspection.file.length = (ax_u32)size;
+  return AX_OK;
+}
+static ax_status inspection_read(void* context, ax_u32 offset, void* bytes, ax_u32 count) {
+  (void)context;
+  return inspection.uncertain ? AX_E_IO : transfer_at(&inspection.file, offset, bytes, count, 0);
+}
+static ax_status inspection_write(void* context, ax_u32 offset, const void* bytes, ax_u32 count) {
+  (void)context;
+  (void)offset;
+  (void)bytes;
+  (void)count;
+  return AX_E_READ_ONLY;
+}
+static ax_u32 inspection_size(void* context) {
+  (void)context;
+  return inspection.uncertain ? 0 : inspection.file.length;
+}
+static ax_status inspection_sync(void* context) {
+  (void)context;
+  if (inspection.uncertain)
+    return AX_E_IO;
+  ax_u32 size = inspection.file.length;
+  ax_status result = sync_storage(0);
+  if (!result)
+    result = inspection_close_file();
+  if (!result)
+    result = inspection_open_file();
+  if (!result && inspection.file.length != size)
+    result = AX_E_IO;
+  return result;
+}
+static ax_status inspection_cleanup(struct ax_exchange_inspect_report* report, ax_status result) {
+  ax_status closed = inspection_close_file();
+  if (inspection.uncertain) {
+    report->close_uncertain = 1;
+    report->reason = AX_INSPECT_CLOSE_UNCERTAIN;
+    return AX_E_IO;
+  }
+  ax_status synced = sync_storage(0);
+  ax_exchange_inspection_release(&inspection);
+  if (closed || synced) {
+    report->reason = AX_INSPECT_IO;
+    return AX_E_IO;
+  }
+  return result;
+}
+ax_status ax_exchange_stock_open_readonly(struct ax_exchange_inspect_report* report,
+                                          struct ax_exchange** output) {
+  if (!report || !output)
+    return AX_E_ARGUMENT;
+  if (inspection.uncertain) {
+    report->reason = AX_INSPECT_CLOSE_UNCERTAIN;
+    report->close_uncertain = 1;
+    return AX_E_IO;
+  }
+  if (inspection.busy || inspection.volume || inspection.file.descriptor >= 0 || stock_volume ||
+      stock.descriptor >= 0) {
+    report->reason = AX_INSPECT_BUSY;
+    return AX_E_BUSY;
+  }
+  ax_status result = ax_exchange_inspection_reserve(&inspection);
+  if (result) {
+    report->reason = AX_INSPECT_BUSY;
+    return result;
+  }
+  inspection.busy = 1;
+  inspection.bank = 0;
+  *output = 0;
+  *report = (struct ax_exchange_inspect_report){0};
+  result = inspection_open_file();
+  ax_u8 selectors[2][512] = {{0}}, again[512];
+  report->selector.selected = report->header.selected = 0xffffffffu;
+  struct ax_exchange_inspect_pair selected = {0};
+  for (ax_u32 i = 0; i < 2 && !result; ++i) {
+    result = inspection_read(0, 1024u + i * 2048u, selectors[i], 512);
+    if (result) {
+      report->selector.slot[i].state = AX_INSPECT_SLOT_IO;
+    } else {
+      struct ax_exchange_inspect_pair partial;
+      (void)ax_exchange_inspect_selectors((const ax_u8(*)[512])selectors, &partial);
+      report->selector.slot[i] = partial.slot[i];
+    }
+  }
+  if (result)
+    report->reason = result == AX_E_NOT_FOUND ? AX_INSPECT_MISSING : AX_INSPECT_IO;
+  if (!result) {
+    result = ax_exchange_inspect_selectors((const ax_u8(*)[512])selectors, &selected);
+    report->selector = selected;
+    report->reason = selected.reason;
+  }
+  if (!result)
+    result = inspection_sync(0);
+  for (ax_u32 i = 0; i < 2 && !result; ++i) {
+    result = inspection_read(0, 1024u + i * 2048u, again, 512);
+    if (result)
+      report->selector.slot[i].state = AX_INSPECT_SLOT_IO;
+    if (!result)
+      for (ax_u32 j = 0; j < 512; ++j)
+        if (again[j] != selectors[i][j]) {
+          report->reason = AX_INSPECT_CHANGED;
+          result = AX_E_IO;
+          break;
+        }
+  }
+  if (!result && selected.bank) {
+    result = inspection_close_file();
+    if (!result) {
+      inspection.bank = selected.bank;
+      result = inspection_open_file();
+    }
+  }
+  if (!result) {
+    const struct ax_exchange_backend backend = {&inspection,     inspection_read, inspection_write,
+                                                inspection_sync, inspection_size, ax_stock_allocate,
+                                                ax_stock_release};
+    result = ax_exchange_open_readonly_reserved(&backend, report, &inspection.volume, &inspection);
+  }
+  if (result) {
+    if (!report->reason)
+      report->reason = result == AX_E_NOT_FOUND ? AX_INSPECT_MISSING : AX_INSPECT_IO;
+    result = inspection_cleanup(report, result);
+  } else {
+    report->selector = selected;
+    *output = inspection.volume;
+  }
+  inspection.busy = 0;
+  return result;
+}
+ax_status ax_exchange_stock_close_readonly(struct ax_exchange* volume,
+                                           struct ax_exchange_inspect_report* report) {
+  if (!report || !volume || volume != inspection.volume)
+    return AX_E_HANDLE;
+  if (inspection.busy)
+    return AX_E_BUSY;
+  inspection.busy = 1;
+  ax_status result = ax_exchange_close(volume);
+  if (result != AX_E_BUSY) {
+    inspection.volume = 0;
+    if (result)
+      report->reason = AX_INSPECT_IO;
+    result = inspection_cleanup(report, result);
+  }
+  inspection.busy = 0;
+  return result;
 }
 ax_status ax_exchange_stock_close(struct ax_exchange* volume) {
   if (!volume || volume != stock_volume)

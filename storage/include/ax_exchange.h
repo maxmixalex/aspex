@@ -48,6 +48,7 @@ enum ax_exchange_owner {
   AX_EXCHANGE_OWNER_HOST = 1,
   AX_EXCHANGE_OWNER_RECOVERY = 2,
   AX_EXCHANGE_OWNER_EJECTED = 3,
+  AX_EXCHANGE_OWNER_INSPECTION = 4,
 };
 struct ax_exchange_status {
   ax_u32 sector_count;

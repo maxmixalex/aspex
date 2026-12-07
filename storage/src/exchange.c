@@ -1,4 +1,5 @@
 #include "ax_exchange.h"
+#include "inspect_internal.h"
 
 #include "ff.h"
 #include "diskio.h"
@@ -44,6 +45,7 @@ struct ax_exchange {
   ax_u32 read_lease;
   ax_u32 read_lfn_borrowed;
   ax_u32 read_sectors;
+  ax_u32 readonly, inspection_busy;
   enum ax_exchange_owner owner;
 };
 
@@ -52,6 +54,23 @@ struct ax_exchange {
 static struct ax_exchange* active;
 /* Drive 1 exists only during a bounded, synchronous copied migration. */
 static struct ax_exchange* staging;
+static const void* inspection_owner;
+
+int ax_exchange_inspection_available(void) {
+  return !active && !staging && !inspection_owner;
+}
+ax_status ax_exchange_inspection_reserve(const void* owner) {
+  if (!owner)
+    return AX_E_ARGUMENT;
+  if (!ax_exchange_inspection_available())
+    return AX_E_BUSY;
+  inspection_owner = owner;
+  return AX_OK;
+}
+void ax_exchange_inspection_release(const void* owner) {
+  if (owner && owner == inspection_owner)
+    inspection_owner = 0;
+}
 
 static ax_u32 load32(const ax_u8* p) {
   return (ax_u32)p[0] | ((ax_u32)p[1] << 8) | ((ax_u32)p[2] << 16) | ((ax_u32)p[3] << 24);
@@ -122,6 +141,8 @@ static int valid_header(ax_u8* bytes, ax_u32 size) {
   return !(flags & HEADER_GROWING) || (!(flags & HEADER_DIRTY) && limit > sectors);
 }
 static ax_status write_header(struct ax_exchange* volume, ax_u32 dirty) {
+  if (volume->readonly)
+    return AX_E_READ_ONLY;
   ax_u8 bytes[512] = {0};
   store32(bytes, HEADER_MAGIC);
   store32(bytes + 4, HEADER_VERSION);
@@ -151,6 +172,10 @@ static ax_status write_header(struct ax_exchange* volume, ax_u32 dirty) {
 static ax_status device_access(struct ax_exchange* volume, int writing) {
   if (!volume || volume != active)
     return AX_E_HANDLE;
+  if (volume->inspection_busy)
+    return AX_E_BUSY;
+  if (volume->readonly)
+    return AX_E_READ_ONLY;
   if (volume->read_lease || volume->owner == AX_EXCHANGE_OWNER_HOST ||
       volume->owner == AX_EXCHANGE_OWNER_EJECTED || volume->grow_target)
     return AX_EXCHANGE_E_BUSY;
@@ -263,7 +288,9 @@ DSTATUS disk_status(BYTE drive) {
   if (!volume || volume->owner == AX_EXCHANGE_OWNER_HOST ||
       volume->owner == AX_EXCHANGE_OWNER_EJECTED)
     return STA_NOINIT;
-  return volume->read_lease || volume->owner == AX_EXCHANGE_OWNER_RECOVERY ? STA_PROTECT : 0;
+  return volume->readonly || volume->read_lease || volume->owner == AX_EXCHANGE_OWNER_RECOVERY
+             ? STA_PROTECT
+             : 0;
 }
 static DRESULT sectors_io(int writing, BYTE drive, void* buffer, LBA_t lba, UINT count) {
   struct ax_exchange* volume = disk_volume(drive);
@@ -294,7 +321,7 @@ DRESULT disk_ioctl(BYTE drive, BYTE command, void* output) {
   struct ax_exchange* volume = disk_volume(drive);
   if (!volume || (disk_status(drive) & STA_NOINIT))
     return RES_NOTRDY;
-  if (command == CTRL_SYNC && volume->read_lease)
+  if (command == CTRL_SYNC && (volume->read_lease || volume->readonly))
     return RES_WRPRT;
   if (command == CTRL_SYNC)
     return volume->backend.sync(volume->backend.context) == AX_OK ? RES_OK : RES_ERROR;
@@ -351,10 +378,10 @@ static ax_status format_volume(struct ax_exchange* volume, const char* drive) {
   return result;
 }
 ax_status ax_exchange_format(const struct ax_exchange_backend* backend, ax_u32 sectors) {
+  if (!ax_exchange_inspection_available())
+    return AX_EXCHANGE_E_BUSY;
   if (!valid_backend(backend) || !valid_geometry(sectors, backend->size(backend->context)))
     return AX_E_ARGUMENT;
-  if (active)
-    return AX_EXCHANGE_E_BUSY;
   struct ax_exchange volume = {0};
   volume.backend = *backend;
   volume.sectors = volume.allocation_limit = sectors;
@@ -367,9 +394,9 @@ ax_status ax_exchange_format(const struct ax_exchange_backend* backend, ax_u32 s
 ax_status ax_exchange_open(const struct ax_exchange_backend* backend, struct ax_exchange** output) {
   if (!valid_backend(backend) || !output)
     return AX_E_ARGUMENT;
-  *output = 0;
-  if (active)
+  if (!ax_exchange_inspection_available())
     return AX_EXCHANGE_E_BUSY;
+  *output = 0;
   ax_u8 headers[2][512];
   ax_u32 size = backend->size(backend->context);
   int valid[2];
@@ -412,13 +439,129 @@ ax_status ax_exchange_open(const struct ax_exchange_backend* backend, struct ax_
   *output = volume;
   return AX_OK;
 }
+static ax_status refuse_write(void* context, ax_u32 offset, const void* bytes, ax_u32 count) {
+  (void)context;
+  (void)offset;
+  (void)bytes;
+  (void)count;
+  return AX_E_READ_ONLY;
+}
+ax_status ax_exchange_open_readonly_reserved(const struct ax_exchange_backend* source,
+                                             struct ax_exchange_inspect_report* report,
+                                             struct ax_exchange** output, const void* owner) {
+  if (!source || !report || !output || !owner || inspection_owner != owner)
+    return AX_E_ARGUMENT;
+  if (active || staging) {
+    report->reason = AX_INSPECT_BUSY;
+    return AX_E_BUSY;
+  }
+  struct ax_exchange_backend backend = *source;
+  backend.write_at = refuse_write;
+  if (!valid_backend(&backend)) {
+    report->reason = AX_INSPECT_ARGUMENT;
+    return AX_E_ARGUMENT;
+  }
+  *output = 0;
+  ax_u8 headers[2][512] = {{0}}, again[512];
+  ax_u32 size = backend.size(backend.context);
+  report->header =
+      (struct ax_exchange_inspect_pair){.selected = 0xffffffffu, .backing_bytes = size};
+  ax_status status = AX_OK;
+  for (ax_u32 i = 0; i < 2 && !status; ++i) {
+    status = backend.read_at(backend.context, i * HEADER_STRIDE, headers[i], 512);
+    if (status) {
+      report->header.slot[i].state = AX_INSPECT_SLOT_IO;
+    } else {
+      struct ax_exchange_inspect_pair partial;
+      (void)ax_exchange_inspect_headers((const ax_u8(*)[512])headers, size, &partial);
+      report->header.slot[i] = partial.slot[i];
+    }
+  }
+  if (status) {
+    report->reason = AX_INSPECT_IO;
+    return status;
+  }
+  struct ax_exchange_inspect_pair parsed;
+  status = ax_exchange_inspect_headers((const ax_u8(*)[512])headers, size, &parsed);
+  report->header = parsed;
+  if (status) {
+    report->reason = report->header.reason;
+    return status;
+  }
+  status = backend.sync(backend.context);
+  if (!status && backend.size(backend.context) != size) {
+    report->reason = AX_INSPECT_CHANGED;
+    return AX_E_IO;
+  }
+  for (ax_u32 i = 0; i < 2 && !status; ++i) {
+    status = backend.read_at(backend.context, i * HEADER_STRIDE, again, 512);
+    if (status)
+      report->header.slot[i].state = AX_INSPECT_SLOT_IO;
+    if (!status)
+      for (ax_u32 j = 0; j < 512; ++j)
+        if (again[j] != headers[i][j]) {
+          report->reason = AX_INSPECT_CHANGED;
+          return AX_E_IO;
+        }
+  }
+  if (status) {
+    report->reason = AX_INSPECT_IO;
+    return status;
+  }
+  struct ax_exchange* volume = backend.allocate(sizeof *volume);
+  if (!volume) {
+    report->reason = AX_INSPECT_MEMORY;
+    return AX_E_RESOURCE;
+  }
+  *volume = (struct ax_exchange){.backend = backend,
+                                 .sectors = parsed.sectors,
+                                 .allocation_limit = parsed.limit,
+                                 .generation = parsed.generation,
+                                 .header_slot = parsed.selected,
+                                 .readonly = 1,
+                                 .owner = AX_EXCHANGE_OWNER_INSPECTION};
+  active = volume;
+  *output = volume;
+  report->header = parsed;
+  report->reason = AX_INSPECT_OK;
+  return AX_OK;
+}
+ax_status ax_exchange_open_readonly(const struct ax_exchange_backend* source,
+                                    struct ax_exchange_inspect_report* report,
+                                    struct ax_exchange** output) {
+  if (!source || !report || !output)
+    return AX_E_ARGUMENT;
+  ax_u32 owner = 0;
+  ax_status status = ax_exchange_inspection_reserve(&owner);
+  if (status) {
+    report->reason = AX_INSPECT_BUSY;
+    return status;
+  }
+  *report = (struct ax_exchange_inspect_report){0};
+  report->selector.selected = report->header.selected = 0xffffffffu;
+  status = ax_exchange_open_readonly_reserved(source, report, output, &owner);
+  ax_exchange_inspection_release(&owner);
+  return status;
+}
 ax_status ax_exchange_close(struct ax_exchange* volume) {
   if (!volume || volume != active)
     return AX_E_HANDLE;
-  if (volume->read_lease || volume->files || volume->directories ||
+  if (volume->inspection_busy || volume->read_lease || volume->files || volume->directories ||
       volume->owner == AX_EXCHANGE_OWNER_HOST || volume->owner == AX_EXCHANGE_OWNER_EJECTED)
     return AX_EXCHANGE_E_BUSY;
-  ax_status result = volume->backend.sync(volume->backend.context);
+  volume->inspection_busy = volume->readonly;
+  ax_u32 close_owner = 0;
+  int own_guard = volume->readonly && !inspection_owner;
+  if (own_guard)
+    inspection_owner = &close_owner;
+  ax_status result = AX_OK;
+  if (volume->readonly && volume->registered) {
+    result = convert(f_mount(0, "0:", 0));
+    volume->registered = volume->mounted = 0;
+  }
+  ax_status synced = volume->backend.sync(volume->backend.context);
+  if (result == AX_OK)
+    result = synced;
   if (volume->registered) {
     FRESULT unmounted = f_mount(0, "0:", 0);
     if (result == AX_OK)
@@ -426,6 +569,8 @@ ax_status ax_exchange_close(struct ax_exchange* volume) {
   }
   active = 0;
   volume->backend.release(volume);
+  if (own_guard)
+    ax_exchange_inspection_release(&close_owner);
   return result;
 }
 ax_status ax_exchange_get_status(struct ax_exchange* volume, struct ax_exchange_status* output) {
@@ -456,8 +601,10 @@ ax_status ax_exchange_get_status(struct ax_exchange* volume, struct ax_exchange_
 ax_status ax_exchange_sync(struct ax_exchange* volume) {
   if (!volume || volume != active)
     return AX_E_HANDLE;
-  if (volume->read_lease)
+  if (volume->inspection_busy || volume->read_lease)
     return AX_E_BUSY;
+  if (volume->readonly)
+    return AX_E_READ_ONLY;
   if (volume->owner == AX_EXCHANGE_OWNER_DEVICE) {
     for (struct ax_exchange_file* file = volume->files; file; file = file->next) {
       FRESULT result = f_sync(&file->file);
@@ -473,8 +620,8 @@ ax_status ax_exchange_read_begin(struct ax_exchange* volume,
                                  struct ax_exchange_read_access* access) {
   if (!volume || volume != active || !access)
     return AX_E_ARGUMENT;
-  if (volume->read_lease || volume->files || volume->directories || volume->grow_target ||
-      staging || volume->owner == AX_EXCHANGE_OWNER_HOST ||
+  if (volume->inspection_busy || volume->read_lease || volume->files || volume->directories ||
+      volume->grow_target || staging || volume->owner == AX_EXCHANGE_OWNER_HOST ||
       volume->owner == AX_EXCHANGE_OWNER_EJECTED)
     return AX_E_BUSY;
   if (volume->dirty || volume->owner == AX_EXCHANGE_OWNER_RECOVERY)
@@ -531,6 +678,10 @@ ax_status ax_exchange_read_end(struct ax_exchange* volume,
 ax_status ax_exchange_host_begin(struct ax_exchange* volume) {
   if (!volume || volume != active)
     return AX_E_HANDLE;
+  if (volume->inspection_busy)
+    return AX_E_BUSY;
+  if (volume->readonly)
+    return AX_E_READ_ONLY;
   if (volume->read_lease || volume->files || volume->directories ||
       volume->owner == AX_EXCHANGE_OWNER_HOST || volume->owner == AX_EXCHANGE_OWNER_EJECTED ||
       volume->grow_target)
@@ -959,6 +1110,8 @@ static ax_status rollback_boot(struct ax_exchange* volume, ax_u8* boot) {
   return AX_E_IO;
 }
 ax_status ax_exchange_resize_abort(struct ax_exchange* volume) {
+  if (volume && volume == active && volume->readonly)
+    return volume->inspection_busy ? AX_E_BUSY : AX_E_READ_ONLY;
   if (volume && volume == active && volume->read_lease)
     return AX_E_BUSY;
   if (!volume || volume != active || !volume->grow_target || volume->files || volume->directories)
@@ -1006,6 +1159,8 @@ static ax_status clear_new_fat_entries(struct ax_exchange* volume, const ax_u8* 
   return AX_OK;
 }
 ax_status ax_exchange_resize_commit(struct ax_exchange* volume) {
+  if (volume && volume == active && volume->readonly)
+    return volume->inspection_busy ? AX_E_BUSY : AX_E_READ_ONLY;
   if (volume && volume == active && volume->read_lease)
     return AX_E_BUSY;
   if (!volume || volume != active || !volume->grow_target || volume->files || volume->directories)

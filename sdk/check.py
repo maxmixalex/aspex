@@ -118,6 +118,7 @@ def main() -> None:
             "services/src/resources.c",
             "services/src/exchange.c",
             "storage/src/exchange.c",
+            "storage/src/inspect.c",
             "external/fatfs/ff.c",
             "external/fatfs/ffunicode.c",
             out / "port.o",
