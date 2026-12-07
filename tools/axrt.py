@@ -83,8 +83,8 @@ def parse(data: bytes | bytearray) -> RuntimeMetadata:
     }
 
 
-def pack(elf: Path, output: Path, version: int) -> RuntimeMetadata:
-    obj = read_arm_image(elf, entry_symbol="ax_runtime_dispatch")
+def pack(elf: Path, output: Path, version: int, *, instruction_set: str = "arm") -> RuntimeMetadata:
+    obj = read_arm_image(elf, entry_symbol="ax_runtime_dispatch", instruction_set=instruction_set)
     payload, relocations = obj["payload"], obj["relocations"]
     size = 64 + len(payload) + len(relocations) * 4
     words = [

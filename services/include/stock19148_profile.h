@@ -12,6 +12,11 @@
 #define AX19148_ALLOCATION_GUARD 0x000EF3D1u
 #define AX19148_RELEASE_RAW 0x000EF50Fu
 #define AX19148_ALLOCATION_COUNT 0x0001939Cu
+/* Resident read-only kernel query: u32(u32 pool_class), returning descriptor
+ * +20 (not-locked pages), or zero for an absent pool. No heap/pager mutation. */
+#define AX19148_UNLOCKED_PAGE_COUNT 0x0002BA6Fu
+#define AX19148_OCRAM_PHYSICAL_PAGES 75u
+#define AX19148_ORIGINAL_HEAP_RESERVE_PAGES 5u
 /* Allocation descriptors contain a u16 count of 4096-byte pages. This is a
  * representation bound; available RAM and fragmentation are decided by OS. */
 #define AX19148_ALLOCATION_MAX_BYTES 0x0FFFF000u

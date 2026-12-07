@@ -16,7 +16,8 @@ SDK 服务，也不等于完整卸载。其他类型及 Runtime 版本分别验�
 | Home `Z = 314159` | **PASS: ordinary save and cold readback / 普通保存与冷读通过** | Z was observed as 0, assigned with ordinary STO, queried separately, saved by original OFF, and queried in a fresh process |
 | Runtime `0x30102 → 0x30103` with this Z | **PASS: update and fresh cold readback / 更新及再次冷读通过** | Ordinary MSC copy, confirmed update, actual new Runtime execution, original HID, normal OFF, and Z queried before Aspex in a fresh process |
 | Bounded archive comparison | **PASS for recorded files and settings / 所记录文件与设置比对通过** | Post-update archive completed normally; 83 original content files are byte-identical and the Z-linked settings prefix is unchanged. Pre-update content came from a verified export whose later teardown failed; that failed NAND was never a healthy seed |
-| New List, complex, Matrix, Note, Program or App-workspace sentinels | Not claimed / 尚未宣称 | Existing files in an archive do not substitute for independently created and queried typed cases |
+| Home list `L9 = {2,4,8}` | **PASS: ordinary save and cold readback / 普通保存与冷读通过** | Old empty L9 preserved in the original backup; ordinary STO and independent query on a new model copy, normal OFF, then query before Aspex in a fresh process. Update/archive comparison is separate |
+| New complex, Matrix, Note, Program or App-workspace sentinels | Not claimed / 尚未宣称 | Existing files in an archive do not substitute for independently created and queried typed cases |
 
 ## Scalar Z: completed cold case / Z 实数变量：已完成冷启动案例
 
@@ -87,6 +88,50 @@ Aspex 之前**再次查询 `Z`；结果行与首次赋值、更新前及更新�
 | Post-update cold run | `typed-z-postcold-run`: 18 commands, 248 completed calls; normal OFF |
 | Independent post-update cold audit SHA-256 | `a602c1514c156d7b20d04eebd8351f622b4078f9160a298c35adbebd58f7975d` |
 | Post-update cold source PNG SHA-256 | `1d1fdc1e0dd586100e47f1a1bfde1687cc99e90ed9beb7e355cf9789535acd09` |
+
+## List L9: completed cold case / L9 列表：已完成冷启动案例
+
+A new working copy starts from the accepted pre-update Z checkpoint. Before any
+change, the original Home query shows `L9 = {}`. The original `L9.hplist` remains
+preserved in the earlier backup: 8 bytes, SHA-256
+`f51ad02c8b5ca82e1aef4fdc0857086b5a70683b986c963f502a2f567651568c`.
+The test copy is not presented as the original user snapshot.
+
+新的工作副本从更新前已验收的 Z checkpoint 启动；修改前先在原厂 Home 查询，观察
+`L9 = {}`。先前备份中的原始 `L9.hplist` 继续保留，长度 8 字节，SHA-256 如上。
+修改后的测试副本不作为原始用户快照。
+
+The normal keys enter `{2,4,8}`, F1 **STO▶**, ALPHA then **(** for **L**, `9`,
+ENTER. A separate `L9` expression returns `{2,4,8}`; a separate `Z` query still
+returns `314159`. After normal original OFF, a fresh model process boots that
+exact checkpoint. Before opening Aspex, both expressions return the same values.
+All 32,512 pixels in each selected actual LCD frame match its G0 bytes, and each
+value row matches its independent pre-OFF readback exactly.
+
+普通按键输入 `{2,4,8}`，按 F1 **STO▶**、ALPHA 后按 **(** 输入 **L**、`9`、ENTER。
+随后单独查询 `L9` 返回 `{2,4,8}`，再查询 `Z` 仍返回 `314159`。原厂正常 OFF 后，
+新模型进程从该精确 checkpoint 启动，在打开 Aspex 之前分别查询，两个值均保持。
+所选实际 LCD 的全部 32,512 像素逐点匹配 G0，结果行也与独立的关机前读回完全一致。
+
+| Evidence / 证据 | Identity / 身份 |
+|---|---|
+| Store and independent query | `typed-l9-stage-run`: 10 commands, 55 completed calls; normal OFF |
+| Store semantics audit SHA-256 | `11a5725db8f5d7069c561940a1ca0cdba1225d7f1e575fbb338ba34ae3318ce3` |
+| Fresh cold queries and helper staging | `typed-l9-cold-run`: 20 commands, 257 completed calls; normal OFF |
+| Cold semantics audit SHA-256 | `265b5a87ce3474a3a0518e1b8732233dd3ee39ec915073c009ddf261d75e6cd7` |
+| Cold L9 source PNG SHA-256 | `a7bef2331dd302dbea3a211b41de9d2a8ce584d04b09e309d367b2fb2c38cbaa` |
+| Matched L9 value-row RGB SHA-256 | `7401d77c6e1f7449577b4faf562ec8661dad13c41e072ca7194bb74f14586d2a` |
+| Runtime | The exact `0x30102` / `9e3789…` artifact recorded above |
+
+This proves the ordinary save/cold case for this one three-element list. It does
+not yet claim this list's update or archive comparison, arbitrary nested lists,
+a typed-object SDK provider, or complete removal. The existing helper was staged
+after the cold queries and the process ended with normal OFF; the subsequent
+archive is a separate run.
+
+结论只覆盖这个三元素列表的普通保存和冷读；尚不宣称本列表的更新／归档比对、任意
+嵌套列表、原厂对象 SDK 服务或完整卸载。冷读之后暂存既有 helper 并正常 OFF；之后的
+归档属于单独运行。
 
 ## Saved-file comparison / 已保存文件比对
 

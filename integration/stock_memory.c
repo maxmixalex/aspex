@@ -23,6 +23,22 @@ void* ax_stock_allocate(ax_mem_u32 bytes) {
     return (void*)0;
   }
 
+#if defined(ASPEX_EXPERIMENTAL_MEMORY_RESERVE)
+  /* Experimental admission policy, not a change to the original allocator.
+   * The observed original storage sync needed at least two additional locked
+   * pages beyond its own five-page reserve. This lower bound is NOT a general
+   * filesystem/GUI working-space guarantee or a free-RAM measurement.
+   * The resident kernel query only reads class 0's initialized descriptor.
+   * Reject new ownership before publishing its live-allocation increment;
+   * existing blocks and mandatory close/sync/recovery paths are unaffected. */
+  ax_mem_u32 unlocked = ((ax_mem_u32 (*)(ax_mem_u32))AX19148_UNLOCKED_PAGE_COUNT)(0);
+  if (unlocked < AX19148_ORIGINAL_HEAP_RESERVE_PAGES + 2u ||
+      unlocked > AX19148_OCRAM_PHYSICAL_PAGES) {
+    ((int (*)(void*))AX19148_RELEASE_RAW)(owned);
+    return (void*)0;
+  }
+#endif
+
   /* Keep the same allocation/release accounting as the original wrapper.
    * This is the verified Rev19148 RAM global, not an ordinary C allocation.
    * Calls are restricted to the main interpreter thread by our adapter. */

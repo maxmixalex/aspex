@@ -68,3 +68,59 @@ An independent native application must also fail a representable allocation,
 complete a subsequent small allocation/read/write/release, and return normally
 in the original OS. Physical memory exhaustion and recovery require a separate
 device result.
+
+## Experimental service-margin admission
+
+The Runtime builder accepts `--experimental-memory-reserve` for an isolated
+candidate. It is disabled by default. After a successful original allocation
+and pointer guard, the candidate executes the resident read-only class-0 query
+at `0x2BA6F`. It rejects the new block if fewer than seven not-locked pages
+remain, or if the result exceeds the verified 75-page pool. Rejection uses the
+raw release before publishing the live-allocation increment and returns NULL.
+Existing blocks remain owned, and ordinary release is never gated by this
+policy. Bootstrap, default Runtime builds, original allocator flags, original
+five-page reserve, and all close/sync/recovery paths retain their behavior.
+
+This is a conservative admission experiment, not a general filesystem or GUI
+memory guarantee. A bounded original-firmware model trace started a storage
+sync with six not-locked pages, retained one new heap page, then failed a distinct
+2048-byte request. Three one-page allocation attempts acquired virtual and
+physical pages but temporarily reduced the class-0 count to four. Original code
+at `0xF0324` compared that count with five and rolled back each attempt. The
+status allocator returned `0xF0303001`; its original throwing wrapper entered
+error handling and reset. Thus two extra pages beyond the original five are a
+necessary lower bound for that trace. Seven is not proven sufficient for every
+storage/cache, fragmentation, scheduling, or GUI state. Not-locked pages can be
+owned by the original cache; the value is not free physical RAM.
+
+The kernel query reads the initialized original class descriptor's u16 field at
+offset 20 and returns zero for an absent descriptor. It has no allocation, write,
+lock or call instruction. Like the original allocator, it requires the verified
+Rev19148 firmware and initialized original heap/pager state; it is not an
+arbitrary-pointer validation service or a reservation against concurrent work.
+
+`integration/tests/check_memory_reserve.py` runs the compiled candidate's actual
+ARM adapter with an independently authored assembly query semantic fixture, compiled
+for the test, against synthetic original allocation boundaries. The public test
+contains no original firmware instruction bytes and does not claim to execute
+the original query. Private original-code and original-OS acceptance evidence
+remain separate. It checks the seven-page threshold, original status and
+pointer failures, raw/counting release, retained prior ownership, rejection of
+small as well as page-sized requests, and later small-request recovery. These
+fixtures do not establish original-OS rejection/cleanup acceptance. That requires
+the unchanged 17-page C++ workload to return a normal error, preserve its prior
+file, restore the Shell, and complete original HID and normal OFF in a separate
+independently audited run. The candidate must not replace required synchronization
+with success or be described as a general solution to original internal OOM.
+
+For the contract gate, build a separate candidate with
+`--experimental-memory-reserve` and keep its `dist/aspex-runtime.axrt` inside
+the build directory. The test also needs the selected ARM compiler/binutils
+prefix to assemble the authored semantic fixture:
+
+```sh
+poetry run python integration/tests/check_memory_reserve.py \
+  --build-dir build/gates/memory-reserve \
+  --toolchain-prefix arm-none-eabi- \
+  --out build/gates/memory-reserve/memory-contract.json
+```

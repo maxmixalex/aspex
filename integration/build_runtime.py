@@ -67,6 +67,31 @@ SOURCES = [
     "external/fatfs/ffunicode.c",
 ]
 
+# Keep the current original-OS adapters and AXRT entry in ARM state. In the
+# optional mixed profile, also disable sibling calls in these C units so a
+# final firmware call is not a BX that inherits an upstream Thumb LR. This
+# compile policy is checked against emitted call sites; it is not OS acceptance.
+ARM_BOUNDARIES = {
+    *(source for source in SOURCES if source.startswith("integration/")),
+    "migration/src/native.c",
+    "services/src/stock19148.c",
+    "services/src/text19148.c",
+    "services/src/graphics19148.c",
+    "storage/src/stock19148.c",
+    "storage/src/usb_msc19148.c",
+}
+
+
+def source_compiler_flags(source: str, instruction_set: str, flags: Sequence[str]) -> list[str]:
+    if instruction_set not in ("arm", "arm-thumb-v5tej"):
+        raise ValueError("unsupported Runtime instruction-set profile")
+    mixed = instruction_set == "arm-thumb-v5tej"
+    thumb = mixed and source.endswith(".c") and source not in ARM_BOUNDARIES
+    result = ["-mthumb" if thumb and flag == "-marm" else flag for flag in flags]
+    if mixed and source.endswith(".c") and source in ARM_BOUNDARIES:
+        result.append("-fno-optimize-sibling-calls")
+    return result
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -80,6 +105,18 @@ def main() -> None:
         "--experimental-services",
         action="store_true",
         help="enable development text/graphics services; original-OS acceptance required",
+    )
+    parser.add_argument(
+        "--instruction-set",
+        choices=("arm", "arm-thumb-v5tej"),
+        default="arm",
+        help="experimental mixed-code size profile; original-OS acceptance required",
+    )
+    parser.add_argument(
+        "--experimental-memory-reserve",
+        action="store_true",
+        help="experimentally reject new allocations below seven original not-locked pages; "
+        "not a general original-service memory guarantee",
     )
     args = parser.parse_args()
     out, dist = args.out.resolve(), args.dist.resolve()
@@ -134,6 +171,8 @@ def main() -> None:
     ]
     if args.experimental_services:
         flags.append("-DASPEX_EXPERIMENTAL_SERVICES=1")
+    if args.experimental_memory_reserve:
+        flags.append("-DASPEX_EXPERIMENTAL_MEMORY_RESERVE=1")
     tracked = {
         *SOURCES,
         "integration/module.ld",
@@ -182,10 +221,12 @@ def main() -> None:
         objects = []
         for index, src in enumerate(SOURCES):
             obj = out / f"{index}-{Path(src).stem}.o"
+            # The default ARM profile retains its exact flags.
+            source_flags = source_compiler_flags(src, args.instruction_set, flags)
             run(
                 [
                     cc,
-                    *flags,
+                    *source_flags,
                     *(["-std=c11"] if src.endswith(".c") else []),
                     *["-I" + path for path in includes],
                     "-c",
@@ -215,7 +256,11 @@ def main() -> None:
             ]
         )
         (out / "symbols.txt").write_text(run([args.toolchain_prefix + "nm", "-n", elf]))
-        report: dict[str, object] = dict(pack(elf, dist / "aspex-runtime.axrt", args.version))
+        report: dict[str, object] = dict(
+            pack(
+                elf, dist / "aspex-runtime.axrt", args.version, instruction_set=args.instruction_set
+            )
+        )
         if any(
             hashlib.sha256((ROOT / path).read_bytes()).hexdigest() != expected
             for path, expected in source_hashes.items()
@@ -234,6 +279,9 @@ def main() -> None:
             sources=source_hashes,
             source_snapshot="source-snapshot",
             experimental_system_services=args.experimental_services,
+            instruction_set=args.instruction_set,
+            arm_boundary_sources=sorted(ARM_BOUNDARIES),
+            experimental_memory_reserve_pages=2 if args.experimental_memory_reserve else 0,
         )
         (out / "build.json").write_text(json.dumps(report, indent=2) + "\n")
         print(

@@ -580,7 +580,59 @@ def check_task(task: str, output: Path, env: dict[str, str]) -> None:
                 env,
             )
         run([sys.executable, "-m", "unittest", "tests.test_archive_producer_arm", "-v"], env)
-        run([sys.executable, "-m", "unittest", "tests.test_arm_mixed", "-v"], env)
+        run(
+            [
+                sys.executable,
+                "-m",
+                "unittest",
+                "tests.test_arm_mixed",
+                "tests.test_runtime_mixed",
+                "tests.test_runtime_boundaries",
+                "-v",
+            ],
+            env,
+        )
+        # Build the opt-in profile without replacing the default release input.
+        # The execution contracts above cover relocated ARM/Thumb transitions;
+        # original-OS acceptance remains tied to its separately recorded image.
+        run(
+            [
+                sys.executable,
+                "integration/build_runtime.py",
+                "--out",
+                str(output / "runtime-mixed"),
+                "--dist",
+                str(output / "runtime-mixed/dist"),
+                "--experimental-services",
+                "--instruction-set",
+                "arm-thumb-v5tej",
+            ],
+            env,
+        )
+        run(
+            [
+                sys.executable,
+                "integration/build_runtime.py",
+                "--out",
+                str(output / "runtime-memory-reserve"),
+                "--dist",
+                str(output / "runtime-memory-reserve/dist"),
+                "--experimental-services",
+                "--experimental-memory-reserve",
+            ],
+            env,
+        )
+        run(
+            [
+                sys.executable,
+                "integration/tests/check_memory_reserve.py",
+                "--build-dir",
+                str(output / "runtime-memory-reserve"),
+                "--out",
+                str(output / "runtime-memory-reserve/memory-contract.json"),
+            ],
+            env,
+        )
         run([sys.executable, "hardware/reader/check_protocol.py"], env)
         run(
             [
