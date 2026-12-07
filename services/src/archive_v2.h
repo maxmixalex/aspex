@@ -1,0 +1,17 @@
+#ifndef ASPEX_SERVICE_ARCHIVE_V2_H
+#define ASPEX_SERVICE_ARCHIVE_V2_H
+#include "ax_archive_v2.h"
+#include "ax_msc_archive.h"
+#include "ax_uninstall.h"
+
+/* One invocation owns this constant-size validator. No source name table,
+ * original descriptor or callback is retained after the archive scope ends. */
+struct ax_archive_v2_writer {
+  struct ax_archive_v2_identity identity;
+  struct ax_archive_v2_scope scope;
+  uint32_t frames, files, excluded, ended, file_phase;
+  uint32_t file_offset, content_crc, last_sfn_slot;
+};
+int ax_archive_v2_accept(struct ax_archive_v2_writer*, const struct ax_msc_archive_begin*,
+                         const struct ax_uninstall_chunk*);
+#endif

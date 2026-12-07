@@ -158,8 +158,8 @@ def decode_begin(data: bytes) -> Begin:
     if 0 in units or 0xFFFF in units or name != ACTIVE_NAMES[fields[10]].encode("utf-16le"):
         raise ValueError("Active container name does not match its selected bank")
     context = context_record(data[64:160])
-    if version == 2 and context["helper_version"] != 0x30001:
-        raise ValueError("Archive v2 requires its explicitly supported helper version")
+    if context["helper_version"] != {1: 0x30000, 2: 0x30001}[version]:
+        raise ValueError("Archive disk and helper versions must be an exact supported pair")
     return Begin(
         data,
         context,

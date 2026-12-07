@@ -172,7 +172,7 @@ ax_status ax_storage_transfer(void* context) {
   assert(ax_exchange_host_eject(mounted) == AX_OK);
   return ax_exchange_host_end(mounted);
 }
-static void setup(void) {
+static void setup_version(ax_u32 version) {
   assert(!mounted && !live && !quiet_owned);
   fail_allocate = fail_read = fail_write = fail_sync = corrupt_read = 0;
   fail_identity_busy = after_rename_fault = 0;
@@ -192,12 +192,15 @@ static void setup(void) {
                                        .mode = AX_BOOT_MAINTENANCE_ARCHIVE_ONLY,
                                        .sequence = 9,
                                        .helper_bytes = 4096,
-                                       .helper_version = 0x30000,
+                                       .helper_version = version,
                                        .intent_phase = AX_BOOT_MAINTENANCE_ENTERED};
   cold.nonce[0] = cold.helper_sha256[0] = 1;
   assert(ax_platform_archive_context(&scope, &cold, &diagnostic) == AX_OK);
   assert(diagnostic.startup == &cold && !opened && !mounted);
   assert(diagnostic.transfer(diagnostic.context) == AX_E_BUSY && !transfers);
+}
+static void setup(void) {
+  setup_version(0x30000u);
 }
 static void cleanup(ax_status expected) {
   fail_read = fail_write = fail_sync = corrupt_read = 0;
@@ -213,13 +216,17 @@ static void start(void) {
          begin->backing_bytes == media_bytes && begin->sectors == 8192);
   assert(begin->name_bytes == 24 &&
          begin->crc32 == ~axl_crc(0xffffffffu, (const ax_u8*)begin, 252));
-  assert(diagnostic.begin(diagnostic.context, &begin) == AX_E_BUSY);
+  const struct ax_msc_archive_begin* borrowed = begin;
+  assert(diagnostic.begin(diagnostic.context, &begin) == AX_E_BUSY && !begin);
   /* The failed repeated call does not revoke the originally borrowed begin. */
+  begin = borrowed;
   frame = (struct ax_uninstall_chunk){
       .magic = 0x31434d41, .type = 6, .size = 400, .bytes = 400, .attributes = 2};
+  frame.magic += diagnostic.format == 2 ? 0x01000000u : 0;
   assert(diagnostic.emit(diagnostic.context, &frame) == AX_OK);
   frame = (struct ax_uninstall_chunk){
       .magic = 0x31434d41, .type = 7, .size = 96, .bytes = 96, .attributes = 1, .sequence = 1};
+  frame.magic += diagnostic.format == 2 ? 0x01000000u : 0;
   axl_copy(frame.data, &cold, sizeof(cold));
   assert(diagnostic.emit(diagnostic.context, &frame) == AX_OK);
   frame.sequence = 2;
@@ -285,7 +292,50 @@ static void export_file(const char* path, const char* destination) {
   } while (count);
   assert(!fclose(host) && ax_exchange_file_close(file) == AX_OK);
 }
+static int replay_v2(const char* input, const char* stream_output, const char* complete_output,
+                     int reject) {
+  setup_version(0x30001u);
+  assert(diagnostic.format == 2);
+  start();
+  assert(begin->format == 2 && begin->magic[7] == '2');
+  FILE* source = fopen(input, "rb");
+  assert(source);
+  ax_status status = AX_OK;
+  while (!status && !feof(source) && !ferror(source)) {
+    axl_zero(&frame, sizeof(frame));
+    size_t bytes = fread(&frame, 1, AX_MSC_ARCHIVE_FRAME_BYTES, source);
+    if (!bytes)
+      break;
+    assert(bytes == AX_MSC_ARCHIVE_FRAME_BYTES);
+    if (frame.bytes && frame.bytes <= sizeof(frame.data))
+      assert(fread(frame.data, 1, frame.bytes, source) == frame.bytes);
+    status = diagnostic.emit(diagnostic.context, &frame);
+  }
+  assert(!ferror(source) && !fclose(source));
+  struct ax_exchange_info info;
+  if (reject) {
+    assert(status == AX_E_TYPE);
+    unsigned before = write_calls;
+    assert(diagnostic.emit(diagnostic.context, &frame) == status && write_calls == before);
+    assert(diagnostic.finish(diagnostic.context, AX_OK) == status);
+    assert(diagnostic.transfer(diagnostic.context) == status && !transfers);
+    assert(ax_exchange_stat(mounted, complete_path, &info) == AX_E_NOT_FOUND);
+    cleanup(status);
+    return 0;
+  }
+  assert(!status && diagnostic.finish(diagnostic.context, AX_OK) == AX_OK);
+  assert(ax_exchange_stat(mounted, complete_path, &info) == AX_OK && info.size == 96);
+  export_file(stream_path, stream_output);
+  export_file(complete_path, complete_output);
+  assert(diagnostic.transfer(diagnostic.context) == AX_OK && transfers == 1);
+  cleanup(AX_OK);
+  return 0;
+}
 int main(int argc, char** argv) {
+  if (argc == 5) {
+    assert(!strcmp(argv[1], "--v2") || !strcmp(argv[1], "--v2-reject"));
+    return replay_v2(argv[2], argv[3], argv[4], !strcmp(argv[1], "--v2-reject"));
+  }
   assert(argc == 3);
   setup();
   start();
@@ -312,6 +362,11 @@ int main(int argc, char** argv) {
   assert(ax_platform_archive_context(&scope, &cold, &unavailable) == AX_E_RESOURCE);
   assert(!unavailable.context && !opened && !mounted);
   fail_allocate = 0;
+  unsigned owned = live;
+  cold.helper_version = 0x30002u;
+  assert(ax_platform_archive_context(&scope, &cold, &unavailable) == AX_E_ABI);
+  assert(!unavailable.context && !opened && !mounted && live == owned && !quiet_begins);
+  cold.helper_version = 0x30000u;
   cleanup(AX_OK); /* Cancellation before EXPORT creates no FAT file or mount. */
   assert(!quiet_begins && !quiet_ends);
   setup();

@@ -26,6 +26,7 @@ from hardware.reader.check_target import compile_command as reader_target_compil
 from migration.build_helper import compile_command as helper_compile_command
 from migration.check import compile_command as migration_compile_command
 from migration.check import environment_compile_command, native_compile_command
+from migration.check_archive_v2 import compile_command as archive_v2_compile_command
 from migration.check_removal import compile_command as removal_compile_command
 from storage.check import compile_command as storage_compile_command
 from tests.test_archive_sink import archive_compile_command
@@ -170,12 +171,13 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(removal_compile_command(output / "analysis-removal-protocol"))
     result.append(platform_compile_command(output / "analysis-platform"))
     result.append(archive_compile_command(output / "analysis-archive"))
+    result.append(archive_v2_compile_command(output / "analysis-archive-v2-codec"))
     result.append(msc_tree_compile_command(output / "analysis-msc-tree"))
     result.append(shell_compile_command(output / "analysis-shell"))
     result.append(reader_compile_command(output / "analysis-reader.so"))
     result.append(reader_target_compile_command(output / "analysis-reader-driver"))
     compiler = next(command[0] for command in result if "-mcpu=arm926ej-s" in command)
-    for mode in ("legacy", "uninstall", "archive"):
+    for mode in ("legacy", "uninstall", "archive", "archive-v2"):
         result.append(helper_compile_command(output / ("analysis-helper-" + mode), mode, compiler))
     return result
 

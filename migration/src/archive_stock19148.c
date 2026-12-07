@@ -1,0 +1,432 @@
+/* Archive-only Rev19148 producer. Raw slots use one owned original directory
+ * handle. No LongName, file-write, delete or apply ABI is linked. These records
+ * are observations, not a handle-to-slot or raw directory-EOF proof. */
+#include "aspex.h"
+#include "aspex_text.h"
+#include "aspex_boot.h"
+#include "ax_archive_v2.h"
+#include "ax_diagnostic.h"
+#include "ax_msc_archive.h"
+#include "ax_uninstall.h"
+#include <stdint.h>
+
+struct original_entry {
+  uint8_t attributes, padding[3];
+  uint32_t size, opaque, next;
+  uint8_t alias[16];
+  uint32_t location[2];
+};
+_Static_assert(sizeof(struct original_entry) == 40, "original directory entry");
+static struct ax_uninstall_chunk frame;
+static struct ax_archive_v2_slot slots[AX_ARCHIVE_V2_MAX_SLOTS];
+static struct ax_archive_v2_identity identity;
+static struct ax_archive_v2_scope directory_scope;
+static const struct ax_diagnostic_context* transport;
+static const struct ax_msc_archive_begin* backing;
+static uint32_t crc_table[256];
+static volatile uint32_t delivered;
+static int close_uncertain;
+
+static void clear(void* output, uint32_t bytes) {
+  uint8_t* data = output;
+  while (bytes--)
+    *data++ = 0;
+}
+static int equal(const void* left, const void* right, uint32_t bytes) {
+  const uint8_t *a = left, *b = right;
+  for (uint32_t i = 0; i < bytes; ++i)
+    if (a[i] != b[i])
+      return 0;
+  return 1;
+}
+static uint32_t crc_byte(uint32_t value, uint8_t byte) {
+  value ^= byte;
+  for (uint32_t bit = 0; bit < 8; ++bit)
+    value = (value >> 1) ^ (0xedb88320u & (0u - (value & 1u)));
+  return value;
+}
+static uint32_t crc_update(uint32_t value, const uint8_t* bytes, uint32_t count) {
+  for (uint32_t i = 0; i < count; ++i)
+    value = (value >> 8) ^ crc_table[(value ^ bytes[i]) & 255u];
+  return value;
+}
+__attribute__((noinline)) void ax_uninstall_chunk(const struct ax_uninstall_chunk* observation) {
+  __asm__ volatile("" : : "r"(observation) : "memory");
+  ++delivered;
+}
+__attribute__((naked, noinline)) int ax_uninstall_findfirst(void* entry __attribute__((unused)),
+                                                            const char* pattern
+                                                            __attribute__((unused))) {
+  __asm__ volatile("push {r4,lr}\nldr r3,=0x3b0d59\nblx r3\n"
+                   ".global ax_uninstall_directory_return\n"
+                   "ax_uninstall_directory_return:\npop {r4,pc}\n");
+}
+static int emit(uint32_t kind, uint32_t ordinal, uint32_t size, uint32_t offset, uint32_t bytes,
+                uint32_t attributes) {
+  frame.magic = 0x32434d41u;
+  frame.type = kind;
+  frame.index = ordinal;
+  frame.size = size;
+  frame.offset = offset;
+  frame.bytes = bytes;
+  frame.attributes = attributes;
+  frame.sequence = delivered;
+  ax_uninstall_chunk(&frame);
+  return transport->emit(transport->context, &frame);
+}
+static int close_original(int descriptor) {
+  int status = ((int (*)(int))0x28f59u)(descriptor);
+  if (status)
+    close_uncertain = 1;
+  return status;
+}
+static int read_slot(int descriptor, uint32_t index, struct ax_archive_v2_slot* output) {
+  if (descriptor < 0 || index > AX_ARCHIVE_V2_MAX_SLOT || !output)
+    return AX_E_ARGUMENT;
+  uint8_t first[32], second[32];
+  for (uint32_t i = 0; i < 32; ++i) {
+    first[i] = 0xa5;
+    second[i] = 0x5a;
+  }
+  /* AAPCS uint64_t return preserves both original result registers r1:r0.
+   * Neither result is a count; high-word negativity is an original error. */
+  uint64_t a = ((uint64_t (*)(int, uint32_t, void*))0x108d35u)(descriptor, index, first);
+  if ((uint32_t)(a >> 32) & 0x80000000u)
+    return (int32_t)a < 0 ? (int32_t)a : AX_E_IO;
+  uint64_t b = ((uint64_t (*)(int, uint32_t, void*))0x108d35u)(descriptor, index, second);
+  if ((uint32_t)(b >> 32) & 0x80000000u)
+    return (int32_t)b < 0 ? (int32_t)b : AX_E_IO;
+  if (a != b || !equal(first, second, 32))
+    return AX_E_IO;
+  output->index = index;
+  output->token_low = (uint32_t)a;
+  output->token_high = (uint32_t)(a >> 32);
+  for (uint32_t i = 0; i < 32; ++i)
+    output->raw[i] = first[i];
+  return AX_OK;
+}
+static int capture_identity(int directory, const struct original_entry* entry, uint32_t ordinal) {
+  if (!entry->next || entry->next - 1u > AX_ARCHIVE_V2_MAX_SLOT)
+    return AX_E_RANGE;
+  uint32_t index = entry->next - 1u, count = 1, lfn = 0;
+  uint32_t boundary = AX_ARCHIVE_V2_DIRECTORY_START;
+  clear(slots, sizeof(slots));
+  slots[0].role = AX_ARCHIVE_V2_SFN;
+  int status = read_slot(directory, index, &slots[0]);
+  while (!status && index) {
+    --index;
+    if (count >= AX_ARCHIVE_V2_MAX_SLOTS)
+      return AX_E_RANGE;
+    struct ax_archive_v2_slot* slot = &slots[count];
+    status = read_slot(directory, index, slot);
+    if (status)
+      break;
+    ++count;
+    if (slot->raw[11] != 0x0f) {
+      slot->role = AX_ARCHIVE_V2_OUTER;
+      boundary = AX_ARCHIVE_V2_OUTER_BOUNDARY;
+      break;
+    }
+    if (lfn == AX_ARCHIVE_V2_MAX_LFN_SLOTS)
+      return AX_E_RANGE;
+    ++lfn;
+    slot->role = AX_ARCHIVE_V2_LFN;
+  }
+  uint32_t bytes = 0;
+  if (!status)
+    status = ax_archive_v2_identity_encode(ordinal, (const uint8_t*)entry, slots, count, boundary,
+                                           frame.data, sizeof(frame.data), &bytes);
+  if (!status)
+    status = ax_archive_v2_identity_decode(frame.data, bytes, &identity);
+  if (status)
+    return status;
+  return emit(9, ordinal, identity.size, 0, bytes, identity.attributes);
+}
+static int post_check(int directory) {
+  for (uint32_t i = 0; i < identity.slot_count; ++i) {
+    struct ax_archive_v2_slot observed;
+    int status = read_slot(directory, slots[i].index, &observed);
+    if (status)
+      return status;
+    if (observed.token_low != slots[i].token_low || observed.token_high != slots[i].token_high ||
+        !equal(observed.raw, slots[i].raw, 32))
+      return AX_E_IO;
+  }
+  return AX_OK;
+}
+static int folded(const uint8_t* name, uint32_t bytes) {
+  if (bytes != backing->name_bytes)
+    return 0;
+  for (uint32_t i = 0; i < bytes / 2; ++i) {
+    uint32_t a = name[2 * i] | ((uint32_t)name[2 * i + 1] << 8);
+    uint32_t b = backing->backing_name[i];
+    if (a >= 'a' && a <= 'z')
+      a -= 'a' - 'A';
+    if (b >= 'a' && b <= 'z')
+      b -= 'a' - 'A';
+    if (a != b)
+      return 0;
+  }
+  return 1;
+}
+static int open_component(const uint8_t* bytes, uint32_t count) {
+  if (!ax_archive_v2_component(bytes, count))
+    return AX_E_TYPE;
+  uint16_t name[256];
+  for (uint32_t i = 0; i < count / 2; ++i)
+    name[i] = (uint16_t)(bytes[2 * i] | ((uint32_t)bytes[2 * i + 1] << 8));
+  name[count / 2] = 0;
+  return ((int (*)(const uint16_t*, const char*))0x3b0945u)(name, "r");
+}
+static int open_observed(struct ax_archive_v2_open* observation) {
+  clear(observation, sizeof(*observation));
+  if (identity.chain_status == AX_ARCHIVE_V2_VALID_LFN) {
+    observation->long_attempted = 1;
+    observation->long_result = open_component(identity.long_name, identity.long_bytes);
+    if (observation->long_result >= 0) {
+      observation->selected_kind = 1;
+      return observation->long_result;
+    }
+    if ((uint32_t)observation->long_result != AX_ARCHIVE_V2_NOT_FOUND)
+      return observation->long_result;
+  }
+  observation->alias_attempted = 1;
+  observation->alias_result = open_component(identity.alias_name, identity.alias_bytes);
+  if (observation->alias_result >= 0)
+    observation->selected_kind = 2;
+  return observation->alias_result;
+}
+static int capture_content(int directory, uint32_t* exclusions) {
+  uint32_t bytes = 0, offset = 0, crc = 0xffffffffu;
+  uint32_t excluded = folded(identity.alias_name, identity.alias_bytes) ||
+                      folded(identity.long_name, identity.long_bytes);
+  int status;
+  if (excluded) {
+    if (*exclusions || identity.alias_bytes != backing->name_bytes ||
+        !equal(identity.alias_name, backing->backing_name, backing->name_bytes) ||
+        identity.size != backing->backing_bytes ||
+        !(identity.chain_status == AX_ARCHIVE_V2_SFN_ONLY ||
+          (identity.long_bytes == backing->name_bytes &&
+           equal(identity.long_name, backing->backing_name, backing->name_bytes))))
+      return AX_E_TYPE;
+    status = emit(8, identity.ordinal, identity.size, 0, 0, identity.attributes);
+  } else {
+    struct ax_archive_v2_open observation;
+    int file = open_observed(&observation);
+    if (file < 0)
+      return file;
+    status =
+        ax_archive_v2_open_encode(&identity, &observation, frame.data, sizeof(frame.data), &bytes);
+    if (!status)
+      status = emit(10, identity.ordinal, identity.size, 0, bytes, identity.attributes);
+    do {
+      uint32_t count = identity.size - offset;
+      if (count > sizeof(frame.data))
+        count = sizeof(frame.data);
+      uint32_t read = 0;
+      while (!status && read < count) {
+        int got = ((int (*)(int, void*, uint32_t))0x29001u)(file, frame.data + read, count - read);
+        if (got <= 0 || (uint32_t)got > count - read)
+          status = got < 0 ? got : AX_E_IO;
+        else
+          read += (uint32_t)got;
+      }
+      if (status)
+        break;
+      crc = crc_update(crc, frame.data, count);
+      status = emit(1, identity.ordinal, identity.size, offset, count, identity.attributes);
+      offset += count;
+    } while (!status && offset < identity.size);
+    if (!status) {
+      uint8_t tail;
+      int eof = ((int (*)(int, void*, uint32_t))0x29001u)(file, &tail, 1);
+      if (eof)
+        status = eof < 0 ? eof : AX_E_IO;
+    }
+    int closed = close_original(file);
+    if (!status)
+      status = closed;
+  }
+  if (!status)
+    status = post_check(directory);
+  if (!status)
+    status = ax_archive_v2_seal_encode(&identity, offset, ~crc, excluded, frame.data,
+                                       sizeof(frame.data), &bytes);
+  if (!status)
+    status = emit(11, identity.ordinal, identity.size, offset, bytes, identity.attributes);
+  if (!status)
+    *exclusions += excluded;
+  return status;
+}
+static int export_files(void) {
+  struct original_entry entry;
+  clear(&entry, sizeof(entry));
+  int directory = ax_uninstall_findfirst(&entry, "*.*");
+  if (directory < 0)
+    return directory;
+  for (uint32_t i = 0; i < 400; ++i)
+    // NOLINTNEXTLINE(clang-analyzer-core.FixedAddressDereference)
+    frame.data[i] = ((const uint8_t*)0x45a348u)[i];
+  int status = emit(6, 0, 400, 0, 400, 2);
+  if (!status) {
+    const uint8_t* startup = (const uint8_t*)transport->startup;
+    for (uint32_t i = 0; i < 96; ++i)
+      frame.data[i] = startup[i];
+    status = emit(7, 0, 96, 0, 96, 1);
+  }
+  uint32_t bytes = 0;
+  if (!status)
+    status = ax_archive_v2_scope_encode(directory, frame.data, sizeof(frame.data), &bytes);
+  if (!status)
+    status = ax_archive_v2_scope_decode(frame.data, bytes, &directory_scope);
+  if (!status)
+    status = emit(12, 0, bytes, 0, bytes, 1);
+  uint32_t ordinal = 0, exclusions = 0, last_slot = 0;
+  while (!status) {
+    if (ordinal >= AX_ARCHIVE_V2_MAX_FILES) {
+      status = AX_E_RANGE;
+      break;
+    }
+    status = capture_identity(directory, &entry, ordinal);
+    if (!status && ordinal && identity.sfn_slot <= last_slot)
+      status = AX_E_TYPE;
+    if (!status)
+      status = capture_content(directory, &exclusions);
+    if (status)
+      break;
+    last_slot = identity.sfn_slot;
+    ++ordinal;
+    clear(&entry, sizeof(entry));
+    int next = ((int (*)(int, void*))0x3b0ba9u)(directory, &entry);
+    if ((uint32_t)next == AX_ARCHIVE_V2_DIRECTORY_END)
+      break;
+    if (next)
+      status = next;
+  }
+  int closed = close_original(directory);
+  if (!status)
+    status = closed;
+  if (!status && exclusions != 1)
+    status = AX_E_TYPE;
+  if (!status)
+    status = ax_archive_v2_end_encode(&directory_scope, ordinal, last_slot, frame.data,
+                                      sizeof(frame.data), &bytes);
+  return status ? status : emit(2, ordinal, bytes, 0, bytes, 0);
+}
+static int startup_context(const struct ax_call* call) {
+  if (!call->context)
+    return AX_E_ABI;
+  const struct ax_diagnostic_context* selected = call->context;
+  if (selected->magic != AX_DIAGNOSTIC_CONTEXT_MAGIC || selected->bytes != sizeof(*selected) ||
+      selected->format != 2 || selected->reserved || !selected->startup || !selected->context ||
+      !selected->begin || !selected->emit || !selected->finish || !selected->transfer)
+    return AX_E_ABI;
+  const struct ax_boot_cold_context* cold = selected->startup;
+  if (cold->magic != AX_BOOT_COLD_CONTEXT_MAGIC || cold->bytes != sizeof(*cold) ||
+      cold->format != 1 || cold->origin != AX_BOOT_ORIGIN_PRIMARY_RESTORE ||
+      cold->mode != AX_BOOT_MAINTENANCE_ARCHIVE_ONLY ||
+      cold->intent_phase != AX_BOOT_MAINTENANCE_ENTERED || cold->reserved || !cold->sequence ||
+      cold->helper_bank > 1 || cold->helper_bytes < 128 || cold->helper_bytes > 0x7fffffffu ||
+      cold->helper_version != 0x30001u)
+    return AX_E_ARGUMENT;
+  uint8_t nonce = 0, hash = 0;
+  for (uint32_t i = 0; i < 16; ++i)
+    nonce |= cold->nonce[i];
+  for (uint32_t i = 0; i < 32; ++i)
+    hash |= cold->helper_sha256[i];
+  if (!nonce || !hash)
+    return AX_E_ARGUMENT;
+  transport = selected;
+  return AX_OK;
+}
+static void status_text(char* text, const char* label, uint32_t status) {
+  while (*label)
+    *text++ = *label++;
+  for (int i = 7; i >= 0; --i)
+    *text++ = "0123456789ABCDEF"[(status >> (i * 4)) & 15];
+  *text = 0;
+}
+static void screen(const struct ax_api* api, void* surface, const char* title) {
+  for (int y = 0; y < 127; ++y)
+    api->line(surface, 0, y, 255, y, 0);
+  aspex_draw_text(api, surface, 4, 8, title, 7);
+}
+ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
+                        struct ax_result* result) {
+  if (!api || !call || !result || call->argc || api->magic != AX_API_MAGIC || api->major != 1 ||
+      api->minor < 7 || api->firmware_revision != 19148 || !api->managed_surface ||
+      !api->managed_redraw || !api->pixel || !api->line || !api->key_wait)
+    return AX_E_ARGUMENT;
+  int status = startup_context(call);
+  if (status)
+    return status;
+  clear(&frame, sizeof(frame));
+  delivered = 0;
+  close_uncertain = 0;
+  for (uint32_t i = 0; i < 256; ++i)
+    crc_table[i] = crc_byte(0, (uint8_t)i);
+  void* surface = api->managed_surface(api->context);
+  if (!surface)
+    return AX_E_RESOURCE;
+  screen(api, surface, "ASPEX ORIGINAL DATA ARCHIVE");
+  aspex_draw_text(api, surface, 4, 30, "RAW DIRECTORY AND FILE CONTENT", 7);
+  aspex_draw_text(api, surface, 4, 52, "F2 EXPORT  F6 CANCEL", 7);
+  uint32_t key;
+  do {
+    key = api->key_wait(100);
+  } while (key != AX_KEY_F2 && key != AX_KEY_F6 && key != AX_KEY_ON_C);
+  if (key != AX_KEY_F2) {
+    api->managed_redraw(api->context);
+    return AX_E_CANCELLED;
+  }
+  backing = 0;
+  status = transport->begin(transport->context, &backing);
+  if (!status && (!backing || !equal(backing->magic, "AXMSCAP2", 8) || backing->format != 2 ||
+                  backing->bytes != AX_MSC_ARCHIVE_BEGIN_BYTES ||
+                  backing->frame_header_bytes != AX_MSC_ARCHIVE_FRAME_BYTES ||
+                  backing->max_payload != AX_MSC_ARCHIVE_PAYLOAD_BYTES ||
+                  backing->flags != AX_MSC_ARCHIVE_ONLY || backing->revision != 19148 ||
+                  backing->exclude_reason != AX_MSC_ARCHIVE_EXCLUDE_ACTIVE ||
+                  !backing->name_bytes || backing->name_bytes > 64 || (backing->name_bytes & 1u) ||
+                  !equal(&backing->context, transport->startup, 96) ||
+                  backing->crc32 != ~crc_update(~0u, (const uint8_t*)backing, 252)))
+    status = AX_E_ARGUMENT;
+  if (!status)
+    status = export_files();
+  int finished = transport->finish(transport->context, status);
+  if (!status)
+    status = finished;
+  char text[40];
+  screen(api, surface, "ASPEX ORIGINAL DATA ARCHIVE");
+  status_text(text, "ARCHIVE STATUS ", (uint32_t)status);
+  aspex_draw_text(api, surface, 4, 52, text, 7);
+  aspex_draw_text(api, surface, 4, 72,
+                  close_uncertain ? "SOURCE CLOSE UNCERTAIN" : "HOST MUST VERIFY BACKUP", 7);
+  aspex_draw_text(api, surface, 4, 90,
+                  close_uncertain ? "RECOVERY RESTART REQUIRED"
+                  : status        ? "PARTIAL FILES RETAINED"
+                                  : "F1 USB BACKUP TO COMPUTER",
+                  7);
+  if (!close_uncertain)
+    aspex_draw_text(api, surface, 4, 108, "NO CONVERSION   F6 RETURN", 7);
+  for (;;) {
+    key = api->key_wait(100);
+    /* Failed close lacks a proved consuming-close contract. Retain this image,
+     * its scope and quiet lease; do not double-close or restore ordinary UI
+     * while a source handle's ownership remains uncertain. */
+    if (close_uncertain)
+      continue;
+    if (key == AX_KEY_F1 && !status) {
+      int transferred = transport->transfer(transport->context);
+      screen(api, surface, "ASPEX ORIGINAL DATA ARCHIVE");
+      status_text(text, "USB STATUS ", (uint32_t)transferred);
+      aspex_draw_text(api, surface, 4, 52, text, 7);
+      aspex_draw_text(api, surface, 4, 72, "HOST MUST VERIFY BACKUP", 7);
+      aspex_draw_text(api, surface, 4, 90, "F1 USB AGAIN  F6 RETURN", 7);
+    }
+    if (key == AX_KEY_F6 || key == AX_KEY_ON_C) {
+      api->managed_redraw(api->context);
+      return status ? status : AX_E_CANCELLED;
+    }
+  }
+}

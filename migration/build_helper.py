@@ -15,6 +15,12 @@ from runtime.tools.axf import pack_elf
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = [ROOT / "migration/src/stock19148.c", ROOT / "migration/src/values.c"]
+V2_SOURCES = [
+    ROOT / "migration/src/archive_stock19148.c",
+    ROOT / "migration/src/archive_v2.c",
+    ROOT / "bootstrap/src/sha256.c",
+]
+MODES = ("legacy", "uninstall", "archive", "archive-v2")
 DEPENDENCIES = [
     ROOT / relative
     for relative in (
@@ -30,9 +36,23 @@ DEPENDENCIES = [
 ]
 
 
+def mode_sources(mode: str) -> list[Path]:
+    if mode not in MODES:
+        raise ValueError("Unknown migration mode")
+    return V2_SOURCES if mode == "archive-v2" else SOURCES[:1] if mode == "archive" else SOURCES
+
+
+def mode_dependencies(mode: str) -> list[Path]:
+    return DEPENDENCIES + (
+        [ROOT / "migration/include/ax_archive_v2.h", ROOT / "bootstrap/include/ax_sha256.h"]
+        if mode == "archive-v2"
+        else []
+    )
+
+
 def compile_command(output: Path, mode: str, compiler: str) -> list[str]:
     """Return the exact standalone helper command, also used by static checks."""
-    if mode not in ("legacy", "uninstall", "archive"):
+    if mode not in MODES:
         raise ValueError("Unknown migration mode")
     return [
         compiler,
@@ -62,7 +82,7 @@ def compile_command(output: Path, mode: str, compiler: str) -> list[str]:
         "-Isdk/include",
         "-DAX_UNINSTALL_LEGACY_ONLY=" + str(int(mode == "legacy")),
         "-DAX_UNINSTALL_ARCHIVE_ONLY=" + str(int(mode == "archive")),
-        *map(str, SOURCES[:1] if mode == "archive" else SOURCES),
+        *map(str, mode_sources(mode)),
         "-nostdlib",
         "-Wl,--emit-relocs,--build-id=none,--no-undefined,--fatal-warnings,-z,max-page-size=4",
         "-Wl,-T," + str(ROOT / "apps/app.ld"),
@@ -72,7 +92,7 @@ def compile_command(output: Path, mode: str, compiler: str) -> list[str]:
 
 
 def build_helper(output: Path, mode: str, compiler: str | None = None) -> dict[str, object]:
-    if mode not in ("legacy", "uninstall", "archive"):
+    if mode not in MODES:
         raise ValueError("Unknown migration mode")
     cc = compiler or shutil.which("arm-none-eabi-gcc")
     if not cc:
@@ -82,6 +102,7 @@ def build_helper(output: Path, mode: str, compiler: str | None = None) -> dict[s
         "legacy": "aspex-upgrade-preparation",
         "uninstall": "aspex-uninstall",
         "archive": "aspex-original-archive",
+        "archive-v2": "aspex-original-archive-v2",
     }[mode]
     elf, axf = output / (name + ".elf"), output / (name + ".axf")
     command = compile_command(elf, mode, cc)
@@ -94,17 +115,23 @@ def build_helper(output: Path, mode: str, compiler: str | None = None) -> dict[s
         axf,
         {
             "abi": 0x10004,
-            "min_core": 0x10004,
-            "app_id": 0x41584447 if mode == "archive" else 0x4158554E,
-            "app_version": 0x30000,
-            "name": {"legacy": "AXPREP", "uninstall": "AXREMOVE", "archive": "AXARCHIVE"}[mode],
+            "min_core": 0x10007 if mode == "archive-v2" else 0x10004,
+            "app_id": 0x41584447 if mode in ("archive", "archive-v2") else 0x4158554E,
+            "app_version": 0x30001 if mode == "archive-v2" else 0x30000,
+            "name": {
+                "legacy": "AXPREP",
+                "uninstall": "AXREMOVE",
+                "archive": "AXARCHIVE",
+                "archive-v2": "AXARCHIVE2",
+            }[mode],
             "display_name": {
                 "legacy": "Prepare Aspex 3 upgrade",
                 "uninstall": "Aspex removal preparation",
                 "archive": "Archive original data",
+                "archive-v2": "Archive original raw identity",
             }[mode],
             "description": "Read-only original-filesystem export; no conversion or deletion."
-            if mode == "archive"
+            if mode in ("archive", "archive-v2")
             else "Verified external backup required; stop without SAVE after migration.",
             "capabilities": 1058,
             "stack_bytes": 16384,
@@ -124,7 +151,14 @@ def build_helper(output: Path, mode: str, compiler: str | None = None) -> dict[s
     report = {
         "schema": "aspex.native-migration-helper.v1",
         "mode": mode,
-        "features": ["archive-only-v1", "startup-diagnostic-v1", "fat-archive-sink-v1"]
+        "features": [
+            "archive-only-v2",
+            "startup-diagnostic-v1",
+            "fat-archive-sink-v2",
+            "raw-directory-observations-v2",
+        ]
+        if mode == "archive-v2"
+        else ["archive-only-v1", "startup-diagnostic-v1", "fat-archive-sink-v1"]
         if mode == "archive"
         else ["aspex3-forces-archive-v1"]
         + (["canonical-platform-removal-v1"] if mode == "uninstall" else []),
@@ -136,7 +170,7 @@ def build_helper(output: Path, mode: str, compiler: str | None = None) -> dict[s
         "offsets": offsets,
         "source_sha256": {
             str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in [*(SOURCES[:1] if mode == "archive" else SOURCES), *DEPENDENCIES]
+            for p in [*mode_sources(mode), *mode_dependencies(mode)]
         },
         "package": package,
     }

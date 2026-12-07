@@ -207,7 +207,10 @@ def finish(frames: list[bytes], count: int, header: bytes | None = None) -> tupl
 
 
 def fixture(
-    *, payload: bytes = b"same content at two locations!", empty: bool = False
+    *,
+    payload: bytes = b"same content at two locations!",
+    empty: bool = False,
+    backing_bytes: int = 69632,
 ) -> list[bytes]:
     frames = [
         frame(6, 0, bytes(400), attributes=2),
@@ -225,11 +228,11 @@ def fixture(
         frames.append(
             frame(11, ordinal, seal_record(raw, payload), total=len(payload), offset=len(payload))
         )
-    raw = identity(2, 20, b"ASPEXUSB.DAT", 69632)
+    raw = identity(2, 20, b"ASPEXUSB.DAT", backing_bytes)
     frames += [
-        frame(9, 2, raw, total=69632),
-        frame(8, 2, total=69632),
-        frame(11, 2, seal_record(raw, b"", excluded=True), total=69632),
+        frame(9, 2, raw, total=backing_bytes),
+        frame(8, 2, total=backing_bytes),
+        frame(11, 2, seal_record(raw, b"", excluded=True), total=backing_bytes),
     ]
     if empty:
         raw = identity(3, 25, b"EMPTY.DAT", 0)

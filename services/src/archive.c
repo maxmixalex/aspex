@@ -7,6 +7,7 @@
 #include "ax_usb_msc.h"
 #include "stock_services.h"
 #include "private.h"
+#include "archive_v2.h"
 #include <stddef.h>
 
 struct archive_writer {
@@ -15,6 +16,7 @@ struct archive_writer {
   struct ax_exchange_file* file;
   struct ax_msc_archive_begin begin;
   struct ax_sha256 hash;
+  struct ax_archive_v2_writer v2;
   char directory[80], stream_path[96], complete_path[96];
   ax_u32 phase, stream_bytes, frames, files, excluded, file_offset, file_size, attributes;
   ax_u32 name_bytes, alias, in_file, ended;
@@ -138,6 +140,14 @@ static void remember_file(struct archive_writer* writer, const struct ax_uninsta
   axl_copy(writer->name, frame->name, frame->name_bytes);
 }
 static int accept_frame(struct archive_writer* writer, const struct ax_uninstall_chunk* frame) {
+  if (writer->begin.format == 2) {
+    if (!ax_archive_v2_accept(&writer->v2, &writer->begin, frame))
+      return 0;
+    writer->files = writer->v2.files;
+    writer->excluded = writer->v2.excluded;
+    writer->ended = writer->v2.ended;
+    return 1;
+  }
   if (frame->magic != 0x31434d41u || frame->sequence != writer->frames || frame->status ||
       frame->bytes > AX_MSC_ARCHIVE_PAYLOAD_BYTES || frame->name_bytes > 510 ||
       (frame->name_bytes & 1u) || writer->ended)
@@ -277,13 +287,14 @@ static ax_status finish_archive(void* context, ax_status operation) {
   if (writer->error)
     return writer->error;
   struct ax_msc_archive_complete complete = {.magic = {'A', 'X', 'M', 'S', 'E', 'N', 'D', '1'},
-                                             .format = AX_MSC_ARCHIVE_FORMAT,
+                                             .format = writer->begin.format,
                                              .bytes = sizeof(complete),
                                              .stream_bytes = writer->stream_bytes,
                                              .frame_count = writer->frames,
                                              .original_file_count = writer->files,
                                              .flags = AX_MSC_ARCHIVE_ONLY,
                                              .sequence = writer->begin.context.sequence};
+  complete.magic[7] = writer->begin.format == 2 ? '2' : '1';
   axl_copy(complete.nonce, writer->begin.context.nonce, sizeof(complete.nonce));
   ax_sha256_end(&writer->hash, complete.stream_sha256);
   ax_status status =
@@ -336,6 +347,8 @@ ax_status ax_platform_archive_context(struct ax_service_scope* scope,
   if (!ax_resource_scope(scope) || !cold || !output)
     return AX_E_ARGUMENT;
   *output = (struct ax_diagnostic_context){0};
+  if (cold->helper_version != 0x30000u && cold->helper_version != 0x30001u)
+    return AX_E_ABI;
   struct archive_writer* writer = ax_app_mem_alloc(scope, sizeof(*writer));
   if (!writer)
     return AX_E_RESOURCE;
@@ -349,6 +362,10 @@ ax_status ax_platform_archive_context(struct ax_service_scope* scope,
                                               .revision = AX_REV19148,
                                               .exclude_reason = AX_MSC_ARCHIVE_EXCLUDE_ACTIVE,
                                               .context = *cold}};
+  if (cold->helper_version == 0x30001u) {
+    writer->begin.format = 2;
+    writer->begin.magic[7] = '2';
+  }
   append(writer->directory, "/System/Maintenance/");
   static const char hex[] = "0123456789abcdef";
   /* The component binds both values; collision is an explicit conflict,
@@ -367,7 +384,7 @@ ax_status ax_platform_archive_context(struct ax_service_scope* scope,
   append(writer->complete_path, "/complete.axc");
   *output = (struct ax_diagnostic_context){AX_DIAGNOSTIC_CONTEXT_MAGIC,
                                            sizeof(*output),
-                                           1,
+                                           writer->begin.format,
                                            0,
                                            cold,
                                            writer,
