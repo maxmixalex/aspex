@@ -5,11 +5,14 @@ identity separately from the path used to open file content. It does not grant
 conversion, deletion, firmware restore or hardware-reset authority. The host
 codec, pure C record codec, Runtime sink and standalone ARM producer are
 implemented. Independent host/C tests and a controlled ARM ABI harness exercise
-them; original-OS execution of this version remains a separate acceptance gate.
+them. A separate [actual v2 original-OS model run](../acceptance/archive-v2-3.1.md)
+now passes on its recorded helper/Runtime, including external host verification
+and ordinary OFF; physical-device and full-removal gates remain open.
 
 本协议分别保存原始目录身份和实际用于打开内容的路径，所有结果均仅供归档。
 它不授予迁移、删除、固件恢复或实机冷启动证明。Host/C codec、Runtime sink 和
-独立 ARM producer 已实现，并经过离线交叉测试；真实原厂接口运行仍需另行验收。
+独立 ARM producer 已实现，并经过离线交叉测试；另有[原厂模型实际验收](../acceptance/archive-v2-3.1.md)
+覆盖所记录构建的外部主机核验及普通 OFF，实体机和完整卸载仍需单独验收。
 旧 v1 归档和旧回执不会获得新的身份保证。
 
 ## Version and enclosing records
@@ -164,8 +167,8 @@ Build the separate diagnostic with:
 poetry run python -m migration build-helper --mode archive-v2 --output build/archive-v2
 ```
 
-The normal distribution still selects `archive` (v1) until the new producer
-passes the original-OS gate. Its separate `archive-v2` build links only the
+The normal distribution still selects `archive` (v1); the recorded v2 model
+acceptance does not silently replace that packaged helper. Its separate `archive-v2` build links only the
 read-only producer, record codec and SHA-256 core. It has no LongName, original
 write, unlink, typed converter or apply dependency. Runtime accepts either
 known helper version through separate format branches; both host decoders
@@ -176,7 +179,7 @@ require the exact helper/disk-version pair.
 | Pure C records | ASan/UBSan exact extents and failure output; independent Python acceptance, rejection and wire equality | No original calls or full-stream ownership proof |
 | Runtime sink | Real FatFs output, reread hashes, sticky source/storage failures, malformed order and seal rejection; independent host parsing | Completion is a durable stream record awaiting host validation, not a verified backup |
 | ARM producer | Actual compiled ARM instructions with controlled ABI stubs; 64-bit raw results, each I/O/emit fault, short prefixes, 20/21 LFN bounds and post-read changes | Stubs do not establish the real original directory ABI or physical persistence |
-| Original OS / hardware | Separate acceptance procedure | This implementation commit does not claim that v2 has run in the original OS or on either hardware revision |
+| Original OS model | [Exact v2 run](../acceptance/archive-v2-3.1.md): 88 content files, raw-slot/read comparison, mounted host copy/verify, original HID and OFF | No raw-directory completeness, handle-to-slot contract, typed-object reconstruction or physical-device acceptance |
 
 If an original close fails, its consuming-close contract is unknown. The
 producer retains its loaded image, application scope and quiet lease, rejects
@@ -191,7 +194,7 @@ while the host rejects it. This is the documented division above: neither the
 device's zero status nor `complete.axc` replaces `scan_native` and durable host
 backup verification. No such record authorizes a later mutation.
 
-生产构建仍保留 v1 默认归档；v2 通过独立模式构建，实际原厂验证通过前不替换默认。
+生产构建仍保留 v1 默认归档；v2 通过独立模式构建，本次实际模型验收不会自动替换维护包。
 ARM 测试执行真实编译指令，但原厂接口由受控桩提供，不能当作实机或完整目录证明。
 源 close 失败时不能猜测句柄已消费：程序保留自身及资源作用域，只能进入恢复重启，
 不会重复 close、回到普通 UI 或开启 USB。设备完成记录仍须经主机独立解析和落盘

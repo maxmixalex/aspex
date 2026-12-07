@@ -142,7 +142,13 @@ live children. Runtime cleanup releases streams, directories, the volume owner
 and application allocations before requesting restoration; a busy owner retains
 the scope, display and execution image. The restoration itself can allocate or
 page in original code, so allocation success alone does not prove sufficient
-memory for an entire application session. Model acceptance checks the request,
+memory for an entire application session. On normal AXF return, Runtime keeps
+only an original-surface/Runtime-callback ticket on its native launch frame,
+unloads the quiescent AXF, then consumes that ticket before returning to Shell.
+Terminal cleanup I/O errors still restore the display; busy cleanup or unload
+retains its owners. Explicit legacy `managed_redraw` remains an immediate call
+while the AXF is loaded and is not changed into deferred presentation.
+Model acceptance checks the request,
 unchanged G0 contents, actual LCD pixels and subsequent original-OS operation.
 
 ## Other scoped providers
@@ -208,6 +214,10 @@ ABI 1.8 在原有 132 字节表之后追加 `query_service`，新表为 136 字�
 先关闭流、目录及卷所有权并释放应用分配，再恢复界面；清理仍忙时保留作用域、显示
 和执行映像。原厂恢复本身可能分配内存或调入代码，因此成功加载并不代表整个会话
 具有足够内存。
+普通 AXF 返回后，Runtime 将原厂表面及自己的恢复回调按值保留在原生调用帧中，
+卸载已静止的 AXF 后再消费这一恢复记录，最后返回 Shell。已完成清理的 I/O 错误
+仍会恢复显示；清理或卸载 busy 时继续保留所有权。旧 `managed_redraw` 仍是映像
+存活期间的立即调用，没有被改成延迟显示提交。
 
 服务 ID 3 提供作用域所有的排他临时文件，供可选分页内存库使用；ID 4 提供只读
 双卷容量信息，不把存储管理权限重新交给普通应用。两者都是前台作用域服务。

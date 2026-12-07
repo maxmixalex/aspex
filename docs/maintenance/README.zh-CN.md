@@ -55,7 +55,10 @@ ABI1.8 只保证查询存在，不保证提供程序可用。显示请求成功�
 
 已保存的原厂文件及 FAT 逻辑树使用既有[归档 helper 与 copy/verify](../../migration/ARCHIVE_USER.md)，
 保留构建身份、完成标记和备份凭据。v1／v2 解码器存在不提升原始文件名归属或启动
-来源保证；[v2 格式研究](../development/original-archive-v2.md)保留其边界。
+来源保证；[v2 协议](../development/original-archive-v2.md)保留其边界。
+[独立 v2 原厂模型验收](../acceptance/archive-v2-3.1.md)已对精确构建核对原始槽、实际
+原厂读取、外部 MSC 备份及普通 OFF；不提升目录完整性／句柄绑定保证，也不自动替换
+默认维护 helper。
 
 完整卸载尚未完成。[诊断 fence](../development/diagnostic-fence.md)已有独立源码、构建
 与镜像工具，可阻止普通恢复，但没有已链接 journal、原生备份传输或 apply。

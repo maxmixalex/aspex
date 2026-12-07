@@ -123,6 +123,19 @@ budget, retains resources across child/volume busy responses, then proves the
 redraw callback can allocate only after those resources are released. This is a
 host ownership check; original-OS memory-pressure acceptance remains separate.
 
+Child and maintenance completion also defer that callback until the AXF image
+has actually been unloaded. A caller-owned native-frame ticket contains only
+the original G0 pointer and Runtime callback value; no scope, backend, AXF data
+or switched-stack pointer survives in it. Busy cleanup does not fill the ticket,
+and busy unload retains the ticket and native frame. Terminal I/O cleanup errors
+still proceed through unload and restoration. The ticket is cleared before
+calling the original UI, with ordinary launch kept busy until the call returns.
+Root Shell cleanup consumes its immediate restoration while AXRT is still live;
+a Runtime-owned callback must never escape past Runtime unload. Host tests keep
+a fake loaded image within the exhausted budget: scope cleanup alone cannot
+fund redraw, whereas releasing the image can. They also cover repeated busy
+returns, error completion, empty surfaces and maintenance caller ownership.
+
 This is an extension constraint, not a reproduced fault in normal synchronous
 AXF launch. That child cannot create child scopes or enter USB through the
 public table; its borrowed-volume `end` detaches without closing the parent.

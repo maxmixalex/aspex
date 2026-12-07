@@ -69,7 +69,10 @@ For saved original files and the logical FAT tree, use the existing
 [archive helper and host copy/verify](../../migration/ARCHIVE_USER.md). Keep its
 build identity and completion/backup receipts. Archive-v1/v2 decoder availability
 does not upgrade raw filename ownership or startup provenance. The
-[v2 format research](../development/original-archive-v2.md) records those limits.
+[v2 protocol](../development/original-archive-v2.md) records those limits. The
+[separate v2 original-OS run](../acceptance/archive-v2-3.1.md) verifies raw-slot
+and original-read observations, external mounted-MSC backup and ordinary OFF
+on its exact artifacts; it does not change the default packaged helper.
 
 Complete uninstall is unfinished. The [diagnostic fence](../development/diagnostic-fence.md)
 has real separate source/build/image roots and blocks ordinary restoration,

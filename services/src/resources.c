@@ -873,10 +873,12 @@ ax_status ax_app_managed_redraw(void* context) {
   }
   return AX_OK;
 }
-ax_status ax_services_end(struct ax_service_scope* s) {
+static ax_status end_scope(struct ax_service_scope* s, struct ax_display_restore* restore) {
   ax_status result = AX_OK;
   if (!scope(s))
     return AX_OK;
+  if (restore && (restore->surface || restore->redraw))
+    return AX_E_BUSY; /* A pending ticket belongs to its existing owner. */
   if (s->child_scopes)
     return AX_E_BUSY;
   struct ax_scope_file** link = &s->files;
@@ -925,9 +927,36 @@ ax_status ax_services_end(struct ax_service_scope* s) {
   /* The original UI restore can allocate and page in code. Release every
    * retired stream and application block first; a BUSY owner must retain
    * the display together with its scope and execution image until drained. */
-  ax_app_managed_redraw(s);
+  if (restore) {
+    if (s->surface) {
+      restore->surface = s->surface;
+      restore->redraw = s->backend->redraw;
+      s->surface = 0;
+    }
+  } else
+    ax_app_managed_redraw(s);
   if (s->path_parent && scope(s->path_parent) && s->path_parent->child_scopes)
     s->path_parent->child_scopes--;
   s->magic = 0;
   return result;
+}
+ax_status ax_services_end(struct ax_service_scope* s) {
+  return end_scope(s, 0);
+}
+ax_status ax_services_end_deferred(struct ax_service_scope* s, struct ax_display_restore* restore) {
+  if (!restore)
+    return AX_E_ARGUMENT;
+  return end_scope(s, restore);
+}
+void ax_services_restore_display(struct ax_display_restore* restore) {
+  if (!restore)
+    return;
+  void* surface = restore->surface;
+  void (*redraw)(void*) = restore->redraw;
+  /* No scope/backend pointer survives cleanup. Clear ownership before the
+   * original callback, which may allocate, page or reenter its own UI. */
+  restore->surface = 0;
+  restore->redraw = 0;
+  if (surface && redraw)
+    redraw(surface);
 }

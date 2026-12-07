@@ -18,13 +18,25 @@ struct environment {
 /* A busy cleanup still owns the invocation's scope, API, stack and image.
  * Keep this complete call frame alive while the original scheduler drains its
  * owners. A timeout cannot prove quiescence and must never authorize unload. */
-static ax_status finish_scope(struct ax_service_scope* scope) {
+static ax_status finish_scope(struct ax_service_scope* scope, struct ax_display_restore* restore) {
   ax_status status;
   do {
-    status = ax_services_end(scope);
+    status = restore ? ax_services_end_deferred(scope, restore) : ax_services_end(scope);
     if (status == AX_E_BUSY)
       ax_services.key_wait(100);
   } while (status == AX_E_BUSY);
+  return status;
+}
+static int32_t finish_image(struct axl_image* image) {
+  /* Every caller supplies its live local image and the validated fixed stock
+   * I/O table. axl_unload's only non-BUSY outcome for these inputs is AXL_OK;
+   * a future fallible release contract must retain the ticket/frame on error. */
+  int32_t status;
+  do {
+    status = axl_unload(&ax_stock_io, image);
+    if (status == AXL_E_BUSY)
+      ax_services.key_wait(100);
+  } while (status == AXL_E_BUSY);
   return status;
 }
 static ax_status stock_language(void* context, ax_u32* language) {
@@ -72,6 +84,7 @@ static ax_status launch(void* context, const char* path, ax_i32* app_result) {
   struct ax_api api;
   struct ax_result result = {AX_RESULT_U32, {.number = 0}};
   struct axl_trace trace = {0};
+  struct ax_display_restore restore = {0};
   const struct ax_call call = {0, 0, 0};
   ax_status status =
       loader_status(ax_platform_load(environment->shell, path, &ax_services, &image));
@@ -96,13 +109,16 @@ static ax_status launch(void* context, const char* path, ax_i32* app_result) {
       status = AX_E_TYPE;
     }
     *app_result = trace.app_status ? trace.app_status : (ax_i32)result.value.number;
-    ax_status cleaned = finish_scope(&child);
+    ax_status cleaned = finish_scope(&child, &restore);
     if (!status && cleaned)
       status = AX_E_IO;
   }
-  int32_t unloaded = axl_unload(&ax_stock_io, &image);
+  int32_t unloaded = finish_image(&image);
   if (!status && unloaded)
     status = loader_status(unloaded);
+  /* The callback belongs to this still-loaded Runtime, not the AXF. Keep
+   * running set until the native frame has restored the original display. */
+  ax_services_restore_display(&restore);
   environment->running = 0;
   return status;
 }
@@ -134,7 +150,8 @@ static ax_status maintenance_negotiate(ax_u32 major, ax_u32 minor, ax_u32 revisi
   return ax_services.negotiate(major, minor, revision, capabilities);
 }
 static ax_status maintenance_execute(struct axl_image* image,
-                                     const struct ax_boot_cold_context* cold) {
+                                     const struct ax_boot_cold_context* cold,
+                                     struct ax_display_restore* restore) {
   struct ax_service_scope scope;
   struct ax_api api;
   ax_services_begin(&scope, image->h.app_id, &api);
@@ -179,7 +196,7 @@ static ax_status maintenance_execute(struct axl_image* image,
     if (!status)
       status = archived;
   }
-  ax_status cleaned = finish_scope(&scope);
+  ax_status cleaned = finish_scope(&scope, restore);
   int32_t synced = ax_stock_storage_sync();
   if (!status && (cleaned || synced))
     status = AX_E_IO;
@@ -200,12 +217,14 @@ static uintptr_t startup_diagnostic(const struct ax_boot_api* boot,
       cold->intent_phase != AX_BOOT_MAINTENANCE_ENTERED)
     return (uintptr_t)AX_E_ARGUMENT;
   struct axl_image image = {0};
+  struct ax_display_restore restore = {0};
   ax_status status = loader_status(ax_platform_load_diagnostic(cold, &ax_services, &image));
   if (!status)
-    status = maintenance_execute(&image, cold);
-  int32_t unloaded = axl_unload(&ax_stock_io, &image);
+    status = maintenance_execute(&image, cold, &restore);
+  int32_t unloaded = finish_image(&image);
   if (!status && unloaded)
     status = loader_status(unloaded);
+  ax_services_restore_display(&restore);
   return (uintptr_t)status;
 }
 uintptr_t ax_runtime_dispatch(const struct ax_boot_api* boot,
@@ -243,7 +262,7 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api* boot,
       .stock_language = stock_language};
   ax_status status = ax_shell_run(&api, &operations);
   environment.running = 1;
-  ax_status cleaned = finish_scope(&scope);
+  ax_status cleaned = finish_scope(&scope, 0);
   environment.shell = 0;
   int32_t synced = ax_stock_storage_sync();
   if ((status == AX_OK || status == AX_SHELL_RESTART) && (cleaned || synced))

@@ -118,6 +118,17 @@ void ax_services_workspace(struct ax_service_scope*, struct ax_api*, void*,
  * BUSY retains the scope and display. Restore the original UI only after
  * files, directories, the volume owner and application blocks are released. */
 ax_status ax_services_end(struct ax_service_scope*);
+/* Internal ownership transfer for a child whose AXF still occupies memory.
+ * The caller's native frame owns this ticket until the image is unloaded and
+ * restoration completes. Both values belong to the original OS / Runtime;
+ * neither may refer to app code, app data, its scope or its switched stack. */
+struct ax_display_restore {
+  void* surface;
+  void (*redraw)(void*);
+};
+ax_status ax_services_end_deferred(struct ax_service_scope*, struct ax_display_restore*);
+/* Consume before calling stock UI, once, while the Runtime remains loaded. */
+void ax_services_restore_display(struct ax_display_restore*);
 ax_i32 ax_app_file_open(void*, ax_u32, ax_u32);
 ax_i32 ax_app_file_open_named(void*, const char*, ax_u32);
 ax_i32 ax_app_file_open_workspace(void*, const char*, ax_u32);

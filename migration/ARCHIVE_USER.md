@@ -55,6 +55,16 @@ python -S -m migration.msc_archive verify \
   --receipt-sha256 <exact-receipt-hash-reported-by-copy>
 ```
 
+Once USB is mounted, open `System/Maintenance` on the calculator volume and
+select the exact directory created by this EXPORT. It must contain both
+`native.axs` and `complete.axc`; the copy tool validates their shared sequence,
+nonce and hashes. Keep that directory name with the receipt. A retained partial
+directory or an older complete directory is not the current capture.
+
+USB 挂载后，在计算器卷的 `System/Maintenance` 中选择本次 EXPORT 新建的精确目录。
+其中应有 `native.axs` 与 `complete.axc`；copy 工具会校验共同序号、nonce 及哈希。
+将目录名与凭据一起保留，不能用残留的部分目录或旧完整目录替代本次捕获。
+
 Replace the bracketed placeholders with the actual paths and reported digest.
 The copy command checks the completion record, copies bounded chunks, flushes
 and reopens every output, validates the original-file stream and independently
@@ -106,3 +116,10 @@ the startup witness, external backup authority or permission to remove files.
 `--slotN-absent`，给定路径的文件不存在或读取失败不会被当作缺失。工具对至多512字节
 的实际文件重新打开比对，输出结构分类、哈希、阶段及绑定；没有设备 I/O 或写入。
 健康链和终态镜像仍不授权 apply，也不证明设备端持久化或启动见证。
+
+The explicit `archive-v2` helper has a separate [actual model acceptance record](../docs/acceptance/archive-v2-3.1.md). The ordinary package still supplies its v1 helper;
+the helper build receipt identifies the version. Shared host decoders do not
+change an older capture into v2.
+
+显式 `archive-v2` helper 的[实际模型验收](../docs/acceptance/archive-v2-3.1.md)独立记录；
+普通维护包仍提供 v1，以 helper 构建凭据辨别版本，公共主机解码器不会升级旧捕获。

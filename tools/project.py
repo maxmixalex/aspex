@@ -30,6 +30,7 @@ from migration.check import compile_command as migration_compile_command
 from migration.check import environment_compile_command, native_compile_command
 from migration.check_archive_v2 import compile_command as archive_v2_compile_command
 from migration.check_removal import compile_command as removal_compile_command
+from runtime.tools.axf import parse as parse_application
 from storage.check import compile_command as storage_compile_command
 from tests.test_archive_sink import archive_compile_command
 from tests.test_catalog_control import compile_command
@@ -201,6 +202,57 @@ def format_sources(check: bool, env: dict[str, str]) -> None:
 def new_output() -> Path:
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
     return ROOT / "build/quality" / f"run-{stamp}-{uuid.uuid4().hex[:8]}"
+
+
+def optional_example_command(
+    build_dir: Path, dist: Path, output: Path, *, source: Path = ROOT
+) -> list[str]:
+    """Bind the optional ARM fixture to the current build's AXF and matching ELF."""
+    report = load_object(build_dir / "build-report.json")
+    records = list_value(report["applications"])
+    manifest = load_object(source / "sdk/examples/optional-libraries/manifest.json")
+    applications = list_value(manifest["apps"])
+    if len(records) != 1 or len(applications) != 1:
+        raise ValueError("Expected one optional SDK example build")
+    record, application = object_value(records[0]), object_value(applications[0])
+    name = str_value(record["artifact"])
+    if not name or name in {".", ".."} or Path(name).name != name or "\\" in name:
+        raise ValueError("Optional SDK artifact must be a basename")
+    if report.get("core_link_inputs") != [] or record.get("core_link_inputs") != []:
+        raise ValueError("Optional SDK example must remain independently linked")
+    if any(
+        record.get(key) != application.get(key) for key in ("artifact", "app_id", "app_version")
+    ):
+        raise ValueError("Optional SDK identity differs from its source manifest")
+    sources = object_value(report["source_sha256"])
+    if not sources:
+        raise ValueError("Optional SDK build is missing its source receipt")
+    for relative, digest in sources.items():
+        path = (source / relative).resolve()
+        if (
+            not path.is_relative_to(source.resolve())
+            or hashlib.sha256(path.read_bytes()).hexdigest() != digest
+        ):
+            raise ValueError(f"Optional SDK source differs from its receipt: {relative}")
+    axf, elf = dist / f"{name}.axf", build_dir / f"{name}.elf"
+    for path, checksum, size in ((axf, "sha256", "file_bytes"), (elf, "elf_sha256", "elf_bytes")):
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != record[checksum] or len(data) != record[size]:
+            raise ValueError(f"Optional SDK artifact differs from its receipt: {path.name}")
+    metadata = parse_application(axf.read_bytes()).metadata
+    if any(record.get(key) != value for key, value in metadata.items()):
+        raise ValueError("Optional SDK AXF metadata differs from its build receipt")
+    return [
+        sys.executable,
+        "-I",
+        str(source / "sdk/examples/optional-libraries/tests/check_optional_arm.py"),
+        "--axf",
+        str(axf),
+        "--elf",
+        str(elf),
+        "--out",
+        str(output),
+    ]
 
 
 def build(output: Path, env: dict[str, str]) -> None:
@@ -494,14 +546,11 @@ def check_task(task: str, output: Path, env: dict[str, str]) -> None:
             env,
         )
         run(
-            [
-                sys.executable,
-                "sdk/tests/check_optional_example.py",
-                "--axf",
-                str(output / "optional-example/dist/optional-sdk-0.1.0.axf"),
-                "--out",
-                str(output / "optional-example/arm-contract.json"),
-            ],
+            optional_example_command(
+                output / "optional-example",
+                output / "optional-example/dist",
+                output / "optional-example/arm-contract",
+            ),
             env,
         )
         run(

@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.bundle_platform import sdk_entries
 from tools.json_data import list_value, load_object, str_value
-from tools.project import environment, source_guard
+from tools.project import environment, optional_example_command, source_guard
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON_SOURCES = [
@@ -26,7 +26,10 @@ PYTHON_SOURCES = [
     "toolchain/install_cpp.py",
     "tools/bundle_platform.py",
     "tools/check_cpp_profile.py",
+    "tools/project.py",
+    "sdk/examples/optional-libraries/tests/check_optional_arm.py",
     "tests/test_cpp_profile.py",
+    "tests/test_optional_example_gate.py",
     "tests/test_platform_bundle.py",
 ]
 CPP_SOURCES = [
@@ -111,6 +114,7 @@ def check(output: Path, cpp: Path, prefix: str) -> None:
                     "tests.test_platform_bundle",
                     "tests.test_sdk_libraries",
                     "tests.test_project_identity",
+                    "tests.test_optional_example_gate",
                     "-v",
                 ]
             )
@@ -232,6 +236,19 @@ def check(output: Path, cpp: Path, prefix: str) -> None:
                     cwd=kit,
                     isolated=True,
                 )
+            # Exercise the bundled verifier as well as the bundled builder.
+            # Derive both images from the checked receipt, including the ELF
+            # symbols the complete fourteen-scenario fixture requires.
+            run(
+                optional_example_command(
+                    output / "optional-libraries-example",
+                    output / "optional-libraries-dist",
+                    output / "optional-example-arm",
+                    source=kit,
+                ),
+                cwd=kit,
+                isolated=True,
+            )
             report.update(
                 {
                     "arm_contract": load_object(output / "arm-contract.json"),
@@ -244,6 +261,9 @@ def check(output: Path, cpp: Path, prefix: str) -> None:
                     "standalone_byte_identical": True,
                     "ordinary_c_without_cpp_inputs": True,
                     "optional_library_build": load_object(output / "optional-libraries/build.json"),
+                    "optional_example_arm_contract": load_object(
+                        output / "optional-example-arm/arm-contract.json"
+                    ),
                     "optional_examples_without_cpp_inputs": [
                         "optional-libraries",
                         "memory-benchmark",

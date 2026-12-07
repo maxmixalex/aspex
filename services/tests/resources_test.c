@@ -360,6 +360,69 @@ static void check_restore_after_release(void) {
   budget = 1024 * 1024;
 }
 
+static void check_restore_after_image_release(void) {
+  const struct ax_path_backend paths = {.end = end_volume};
+  struct ax_service_scope s;
+  struct ax_display_restore restore = {0};
+  void* image = allocate(8192);
+  assert(image);
+  ax_resource_scope_begin(&s, 4, &backend);
+  s.paths = &paths;
+  assert(ax_app_mem_alloc(&s, 256));
+  assert(ax_app_managed_surface(&s) == data);
+  unsigned before = redraws;
+  size_t retained = live_bytes;
+  budget = retained;
+  restore_allocation_bytes = 512;
+
+  assert(ax_services_end_deferred(&s, NULL) == AX_E_ARGUMENT);
+  s.child_scopes = 1;
+  assert(ax_services_end_deferred(&s, &restore) == AX_E_BUSY);
+  s.child_scopes = 0;
+  volume_end_busy = 1;
+  assert(ax_services_end_deferred(&s, &restore) == AX_E_BUSY);
+  assert(!restore.surface && !restore.redraw && s.surface == data && live_bytes == retained);
+  volume_end_busy = 0;
+  assert(ax_services_end_deferred(&s, &restore) == AX_OK);
+  assert(!s.magic && !s.surface && !s.blocks && redraws == before);
+  assert(restore.surface == data && restore.redraw == redraw);
+  assert(ax_services_end_deferred(&s, &restore) == AX_OK);
+  /* Scope cleanup alone is insufficient while the loaded AXF is still held. */
+  assert(!allocate(restore_allocation_bytes) && live_bytes == 8192);
+
+  struct ax_service_scope other;
+  ax_resource_scope_begin(&other, 5, &backend);
+  assert(ax_app_managed_surface(&other) == data);
+  assert(ax_services_end_deferred(&other, &restore) == AX_E_BUSY);
+  assert(other.magic && other.surface == data && redraws == before);
+  release(image);
+  ax_services_restore_display(&restore);
+  assert(redraws == before + 1 && !restore.surface && !restore.redraw && !live_bytes);
+  ax_services_restore_display(&restore);
+  ax_services_restore_display(NULL);
+  assert(redraws == before + 1);
+  assert(ax_services_end_deferred(&other, &restore) == AX_OK);
+  ax_services_restore_display(&restore);
+  assert(redraws == before + 2 && !live_bytes);
+
+  /* A consumed close error still transfers a display needing restoration. */
+  budget = 1024 * 1024;
+  ax_resource_scope_begin(&s, 6, &backend);
+  assert(ax_app_file_open(&s, 0, AX_FILE_READ) > 0);
+  assert(ax_app_managed_surface(&s) == data);
+  fail_close = 1;
+  assert(ax_services_end_deferred(&s, &restore) == AX_E_IO);
+  fail_close = 0;
+  assert(!s.magic && !s.files && !live_bytes && restore.surface == data);
+  ax_services_restore_display(&restore);
+  assert(redraws == before + 3 && allocations == releases && opens == closes);
+  ax_resource_scope_begin(&s, 7, &backend);
+  assert(ax_services_end_deferred(&s, &restore) == AX_OK);
+  ax_services_restore_display(&restore);
+  assert(redraws == before + 3);
+  restore_allocation_bytes = 0;
+}
+
 int main(void) {
   struct ax_service_scope s;
   ax_resource_scope_begin(&s, 0x1234ABCD, &backend);
@@ -451,6 +514,7 @@ int main(void) {
   check_workspaces();
   check_random_access();
   check_restore_after_release();
+  check_restore_after_image_release();
   puts("PASS: dynamic allocation/handles, OS exhaustion, realloc, UTF-8 namespaces, stale "
        "tokens, failure cleanup, writable-close durability errors, workspace snapshots and aborts");
   return 0;

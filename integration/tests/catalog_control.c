@@ -46,7 +46,10 @@ static struct session_fixture {
   unsigned archive_begins, archive_ends, archive_waits;
   unsigned queries;
   unsigned cleanup_busy_left, parent_busy_left, cleanup_waits;
+  unsigned unload_busy_left, unload_waits, deferred_ends, restored;
   struct ax_service_scope* waiting_scope;
+  struct axl_image* waiting_image;
+  struct ax_display_restore* pending_restore;
   int text_available;
   const struct ax_boot_cold_context* cold;
 } fixture;
@@ -127,6 +130,15 @@ static ax_status negotiate(ax_u32 major, ax_u32 minor, ax_u32 revision, ax_u32 c
   return AX_OK;
 }
 static ax_u32 wait_key(ax_u32 timeout) {
+  if (fixture.waiting_image) {
+    assert(timeout == 100 && fixture.live && !fixture.child && fixture.pending_restore);
+    assert(fixture.waiting_image->allocation && fixture.pending_restore->surface);
+    if (fixture.parent)
+      assert_busy();
+    ++fixture.unload_waits;
+    fixture.waiting_image = NULL;
+    return AX_KEY_NONE;
+  }
   if (fixture.waiting_scope) {
     assert(timeout == 100);
     if (fixture.waiting_scope == fixture.child)
@@ -212,6 +224,38 @@ ax_status ax_services_end(struct ax_service_scope* scope) {
   }
   assert(scope->app_id == 7);
   return fixture.end_error;
+}
+static void restore_original(void* surface) {
+  assert(surface == &fixture && !fixture.live && !fixture.child && !fixture.pending_restore);
+  assert(!fixture.waiting_scope && !fixture.waiting_image);
+  if (fixture.parent)
+    assert_busy(); /* Launch stays closed until original reconstruction returns. */
+  ++fixture.restored;
+}
+ax_status ax_services_end_deferred(struct ax_service_scope* scope,
+                                   struct ax_display_restore* restore) {
+  assert(scope == fixture.child && restore && !restore->surface && !restore->redraw);
+  ax_status status = ax_services_end(scope);
+  if (status != AX_E_BUSY) {
+    assert(!fixture.pending_restore);
+    *restore = (struct ax_display_restore){&fixture, restore_original};
+    fixture.pending_restore = restore;
+    ++fixture.deferred_ends;
+  }
+  return status;
+}
+void ax_services_restore_display(struct ax_display_restore* restore) {
+  assert(restore);
+  if (!restore->surface) {
+    assert(!restore->redraw);
+    return;
+  }
+  assert(restore == fixture.pending_restore && restore->redraw == restore_original);
+  void* surface = restore->surface;
+  void (*callback)(void*) = restore->redraw;
+  *restore = (struct ax_display_restore){0};
+  fixture.pending_restore = NULL;
+  callback(surface);
 }
 int32_t ax_stock_storage_sync(void) {
   assert(!fixture.parent && !fixture.child);
@@ -338,6 +382,11 @@ int32_t axl_unload(const struct axl_io* io, struct axl_image* image) {
   assert(io == &ax_stock_io);
   if (image->allocation) {
     assert(fixture.live == 1 && !fixture.child);
+    if (fixture.unload_busy_left) {
+      --fixture.unload_busy_left;
+      fixture.waiting_image = image;
+      return AXL_E_BUSY;
+    }
     --fixture.live;
     ++fixture.unloaded;
     free(image->allocation);
@@ -352,7 +401,9 @@ static ax_status ordinary_calls(const struct ax_api* api, const struct ax_shell_
     fixture.invoke_error = index % 17 == 0 ? AXL_E_APP : 0;
     fixture.end_error = index % 19 == 0 ? AX_E_IO : 0;
     fixture.cleanup_busy_left = !fixture.load_error && index % 7 == 0 ? 3 : 0;
+    fixture.unload_busy_left = !fixture.load_error && index % 5 == 0 ? 2 : 0;
     unsigned expected_waits = fixture.cleanup_waits + fixture.cleanup_busy_left;
+    unsigned expected_unload_waits = fixture.unload_waits + fixture.unload_busy_left;
     ax_i32 result = 0;
     ax_status status = ops->launch(ops->context, "/Apps/Hello.axf", &result);
     if (fixture.load_error)
@@ -368,6 +419,8 @@ static ax_status ordinary_calls(const struct ax_api* api, const struct ax_shell_
     assert(!fixture.live && fixture.parent == api->context);
     assert(fixture.loaded == fixture.unloaded);
     assert(fixture.cleanup_waits == expected_waits && !fixture.waiting_scope);
+    assert(fixture.unload_waits == expected_unload_waits && !fixture.waiting_image);
+    assert(fixture.restored == fixture.deferred_ends && !fixture.pending_restore);
   }
   fixture.load_error = fixture.share_error = fixture.invoke_error = fixture.end_error = 0;
   ax_i32 result = 0;
@@ -499,10 +552,11 @@ int main(void) {
                     {TOOL_ARCHIVE_BUSY, AX_OK},
                     {TOOL_SCOPE_BUSY, AX_OK}};
   for (unsigned index = 0; index < sizeof(cold_cases) / sizeof(cold_cases[0]); ++index) {
-    fixture = (struct session_fixture){.scenario = cold_cases[index].scenario,
-                                       .cold = &cold,
-                                       .cleanup_busy_left =
-                                           cold_cases[index].scenario == TOOL_SCOPE_BUSY ? 2u : 0u};
+    fixture = (struct session_fixture){
+        .scenario = cold_cases[index].scenario,
+        .cold = &cold,
+        .cleanup_busy_left = cold_cases[index].scenario == TOOL_SCOPE_BUSY ? 2u : 0u,
+        .unload_busy_left = cold_cases[index].scenario == TOOL_SCOPE_BUSY ? 3u : 0u};
     assert((int32_t)ax_runtime_dispatch(&boot, &request) == cold_cases[index].status);
     unsigned scoped = cold_cases[index].scenario != TOOL_LOAD_FAILURE;
     unsigned invoked = scoped && cold_cases[index].scenario != TOOL_ARCHIVE_ALLOCATION;
@@ -512,6 +566,9 @@ int main(void) {
     assert(fixture.archive_begins == scoped && fixture.archive_ends == invoked + waited);
     assert(fixture.archive_waits == waited);
     assert(fixture.cleanup_waits == (cold_cases[index].scenario == TOOL_SCOPE_BUSY ? 2u : 0u));
+    assert(fixture.unload_waits == (cold_cases[index].scenario == TOOL_SCOPE_BUSY ? 3u : 0u));
+    assert(fixture.restored == scoped && fixture.deferred_ends == scoped &&
+           !fixture.pending_restore);
     assert(fixture.invoked == invoked && !fixture.live && fixture.loaded == fixture.unloaded);
   }
   return 0;
