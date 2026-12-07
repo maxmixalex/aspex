@@ -35,6 +35,9 @@ static int write_budget = -1, read_limit = 83, write_limit = 17;
 static int directory_budget = -1;
 static unsigned char screens[2][127][256];
 static unsigned screen_index, surface_calls, launch_count, install_count, describe_count;
+static unsigned present_count;
+static int display_pending, surface_acquired;
+static ax_status present_result;
 static unsigned preview_count, checking_after_surface;
 static ax_status preview_result;
 static unsigned transfer_count, resize_count;
@@ -261,12 +264,42 @@ static ax_status mock_rename(void* context, const char* source, const char* targ
 static void* mock_surface(void* context) {
   (void)context;
   ++surface_calls;
+  surface_acquired = 1;
   return screens[screen_index];
+}
+static ax_status mock_present(void* context) {
+  (void)context;
+  ++present_count;
+  if (!present_result) {
+    display_pending = 0;
+  }
+  return present_result;
+}
+static ax_status mock_redraw(void* context) {
+  (void)context;
+  /* The original restore operation must never be used to present a frame. */
+  assert(!display_pending);
+  surface_acquired = 0;
+  return AX_OK;
+}
+static const struct ax_display_api display_service = {sizeof(display_service), mock_present};
+static ax_status mock_query(void* context, ax_u32 id, ax_u32 version, struct ax_service* result) {
+  assert(context == &surface_acquired);
+  if (id != AX_SERVICE_DISPLAY)
+    return AX_E_UNAVAILABLE;
+  if (version != AX_DISPLAY_VERSION)
+    return AX_E_ABI;
+  *result = (struct ax_service){
+      sizeof(*result),  id,     version, AX_SERVICE_UI_THREAD, sizeof(display_service),
+      &display_service, context};
+  return AX_OK;
 }
 static void mock_pixel(void* surface, ax_i32 x, ax_i32 y, ax_u32 shade) {
   assert(x >= 0 && x < 256 && y >= 0 && y < 127 && shade <= 7);
+  assert(surface_acquired); /* Present retains this invocation-owned lease. */
   unsigned char (*pixels)[256] = surface;
   pixels[y][x] = (unsigned char)shade;
+  display_pending = 1;
 }
 static void mock_line(void* surface, ax_i32 x1, ax_i32 y1, ax_i32 x2, ax_i32 y2, ax_u32 shade) {
   assert(x1 == x2 || y1 == y2);
@@ -280,6 +313,7 @@ static void mock_line(void* surface, ax_i32 x1, ax_i32 y1, ax_i32 x2, ax_i32 y2,
 }
 static ax_u32 mock_key(ax_u32 timeout) {
   assert(timeout == 100);
+  assert(!display_pending && surface_acquired); /* Input must see a submitted frame. */
   if (check_after_launch && launch_count) {
     assert(screens[screen_index][46][100] == 7); /* selected second row */
     assert(screens[screen_index][37][100] == 0);
@@ -298,7 +332,7 @@ static ax_status mock_status(void* context, struct ax_storage_status* out) {
 }
 static ax_status mock_create(void* context, ax_u32 sectors) {
   (void)context;
-  assert(!live_handles);
+  assert(!live_handles && !display_pending);
   ++create_count;
   create_sectors = sectors;
   if (!create_result) {
@@ -358,7 +392,9 @@ static ax_status mock_preview(void* context, const char* path, struct ax_package
 static ax_status mock_install_progress(void* context, const char* path, struct ax_install_info* out,
                                        ax_install_progress progress, void* progress_context) {
   progress(progress_context, AX_INSTALL_COPYING, 1, 2);
+  assert(!display_pending && surface_acquired);
   progress(progress_context, AX_INSTALL_COMMITTING, 0, 0);
+  assert(!display_pending && surface_acquired);
   return mock_install(context, path, out);
 }
 static ax_status mock_resize(void* context, ax_u32 sectors) {
@@ -385,7 +421,7 @@ static ax_status mock_launch(void* context, const char* path, ax_i32* result) {
 }
 static ax_status mock_migrate(void* context) {
   (void)context;
-  assert(!live_handles);
+  assert(!live_handles && !display_pending);
   ++migration_count;
   if (migration_failures) {
     --migration_failures;
@@ -406,7 +442,11 @@ static const struct ax_path_api paths = {sizeof(paths), mock_open,     mock_stat
 static const struct ax_storage_api storage = {
     sizeof(storage), mock_status,   mock_create,           mock_transfer, mock_inspect,
     mock_install,    mock_describe, mock_install_progress, mock_resize,   mock_space};
-static const struct ax_api api = {.major = AX_ABI_MAJOR,
+static const struct ax_api api = {.magic = AX_API_MAGIC,
+                                  .major = AX_ABI_MAJOR,
+                                  .capabilities = AX_CAP_SYSTEM_SERVICES,
+                                  .context = &surface_acquired,
+                                  .query_service = mock_query,
                                   .minor = AX_ABI_MINOR,
                                   .size = sizeof(api),
                                   .key_wait = mock_key,
@@ -418,6 +458,7 @@ static const struct ax_api api = {.major = AX_ABI_MAJOR,
                                   .mem_alloc = mock_alloc,
                                   .mem_free = mock_free,
                                   .managed_surface = mock_surface,
+                                  .managed_redraw = mock_redraw,
                                   .file_seek = mock_seek,
                                   .file_size = mock_size,
                                   .paths = &paths,
@@ -448,6 +489,10 @@ static void setup(const char* parent, const char* name) {
   launch_count = install_count = describe_count = 0;
   preview_count = checking_after_surface = 0;
   preview_result = AX_OK;
+  present_result = AX_OK;
+  present_count = 0;
+  display_pending = 0;
+  surface_acquired = 0;
   read_limit = 83;
   write_limit = 17;
   write_budget = -1;

@@ -29,6 +29,8 @@ poetry run python runtime/tools/axf.py verify dist/apps/hello-world-3.0.0.axf
 
 `aspex_api()` 和 `managed_surface` 返回借用对象，不要释放或在退出后保留。
 `managed_redraw` 用于应用结束时恢复受管理界面，不是每次画线后的刷新调用。
+3.1 开发示例完成画面后可调用 `aspex_display_present()`；旧 Runtime 返回不可用时
+保留原有周期刷新，不调用界面恢复来代替显示请求。新服务返回不等于 LCD 已完成显示。
 SDK 的字体是小型位图字体，不表示已有 Unicode 控制台。
 
 ## 复制和运行

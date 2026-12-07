@@ -33,6 +33,10 @@ repainting the same Shell directory and selection.
 `managed_redraw` is an end-of-application request to restore the managed UI.
 It is not a screen-flush call to insert after every draw operation. Native code
 shares the original address space; ordinary C memory and stack rules still apply.
+The 3.1 development example optionally calls `aspex_display_present()` after
+composing its frame. Older Runtimes return unavailable and retain their original
+periodic refresh; the application does not substitute UI restoration. See the
+[display contract](../../sdk/native-services.md#display-request-versus-ui-restoration).
 
 ## Describe the AXF
 

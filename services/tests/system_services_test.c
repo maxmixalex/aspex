@@ -9,6 +9,42 @@ static ax_u32 surface[12];
 static unsigned borrowed, restored, painted, prepared, begun, ended;
 static ax_u32 language_id = 2;
 static ax_status language_status;
+static unsigned status_calls, space_calls;
+static ax_status information_failure;
+static unsigned display_requests;
+ax_status ax_services_display_present(void* context) {
+  struct ax_service_scope* scope = ax_resource_scope(context);
+  if (!scope)
+    return AX_E_HANDLE;
+  if (scope->child_scopes)
+    return AX_E_BUSY;
+  if (!scope->surface)
+    return AX_E_UNAVAILABLE;
+  ++display_requests;
+  return AX_OK;
+}
+/* Explicit existing-storage service boundaries. No fixed original MMIO is
+ * dereferenced by this scope/discovery test. Real FatFs has separate tests. */
+ax_status ax_storage_status(void* context, struct ax_storage_status* out) {
+  assert(ax_resource_scope(context));
+  ++status_calls;
+  if (!out)
+    return AX_E_ARGUMENT;
+  if (information_failure)
+    return information_failure;
+  *out = (struct ax_storage_status){8192, AX_STORAGE_UNKNOWN_FREE, 0, 1};
+  return AX_OK;
+}
+ax_status ax_storage_original_space(void* context, struct ax_storage_space* out) {
+  assert(ax_resource_scope(context));
+  ++space_calls;
+  if (!out)
+    return AX_E_ARGUMENT;
+  if (information_failure)
+    return information_failure;
+  *out = (struct ax_storage_space){1048576, 524288, 4096};
+  return AX_OK;
+}
 ax_status ax_services_stock_language(void* context, ax_u32* output) {
   assert(ax_resource_scope(context) && output);
   if (language_status)
@@ -26,6 +62,37 @@ static void surface_restore(void* p) {
 }
 static const struct ax_resource_backend resources = {.surface = surface_get,
                                                      .redraw = surface_restore};
+static ax_status unused_open(void* context, const char* path, ax_u32 flags, void** output) {
+  (void)context;
+  (void)path;
+  (void)flags;
+  (void)output;
+  assert(0);
+  return AX_E_IO;
+}
+static ax_status unused_close(void* stream) {
+  (void)stream;
+  assert(0);
+  return AX_E_IO;
+}
+static ax_status unused_path(void* context, const char* path) {
+  (void)context;
+  (void)path;
+  assert(0);
+  return AX_E_IO;
+}
+static ax_status unused_stat(void* context, const char* path, struct ax_path_info* info) {
+  (void)context;
+  (void)path;
+  (void)info;
+  assert(0);
+  return AX_E_IO;
+}
+static const struct ax_path_backend query_paths = {.open = unused_open,
+                                                   .close = unused_close,
+                                                   .stat = unused_stat,
+                                                   .mkdir = unused_path,
+                                                   .unlink = unused_path};
 
 static ax_status font(void* context, ax_u32 id, struct ax_text_font_info* output) {
   (void)context;
@@ -111,6 +178,45 @@ int main(void) {
   api.capabilities = 0;
   assert(aspex_query_service(&api, AX_SERVICE_TEXT, 1, &result) == AX_E_UNAVAILABLE);
   api.capabilities = AX_CAP_SYSTEM_SERVICES;
+  assert(aspex_query_service(&api, AX_SERVICE_DISPLAY, 2, &result) == AX_E_ABI);
+  assert(aspex_display_present(NULL) == AX_E_UNAVAILABLE);
+  assert(aspex_query_service(&api, AX_SERVICE_TRANSIENT_FILES, 1, &result) == AX_E_UNAVAILABLE);
+  scope.paths = &query_paths;
+  assert(aspex_query_service(&api, AX_SERVICE_TRANSIENT_FILES, 2, &result) == AX_E_ABI);
+  assert(aspex_query_service(&api, AX_SERVICE_TRANSIENT_FILES, 1, &result) == AX_OK);
+  assert(result.id == AX_SERVICE_TRANSIENT_FILES && result.version == 1 &&
+         result.flags == AX_SERVICE_UI_THREAD && result.context == &scope &&
+         result.table_bytes == sizeof(struct ax_transient_api));
+  const struct ax_transient_api* temporary = result.table;
+  assert(temporary && temporary->size == sizeof(*temporary) &&
+         temporary->open == ax_app_transient_open);
+  scope.paths = NULL;
+  assert(aspex_query_service(&api, AX_SERVICE_SYSTEM_INFORMATION, 2, &result) == AX_E_ABI);
+  assert(aspex_query_service(&api, AX_SERVICE_SYSTEM_INFORMATION, 1, &result) == AX_OK);
+  assert(result.id == AX_SERVICE_SYSTEM_INFORMATION && result.flags == AX_SERVICE_UI_THREAD &&
+         result.table_bytes == sizeof(struct ax_system_information_api) && !api.storage);
+  const struct ax_system_information_api* information = result.table;
+  struct ax_storage_status observed;
+  struct ax_storage_space space;
+  assert(information->size == sizeof(*information));
+  assert(information->status(result.context, &observed) == AX_OK);
+  assert(observed.host_owned == 1 && observed.free_sectors == AX_STORAGE_UNKNOWN_FREE);
+  assert(information->original_space(result.context, &space) == AX_OK &&
+         space.free_bytes == 524288);
+  assert(status_calls == 1 && space_calls == 1);
+  scope.child_scopes = 1;
+  assert(information->status(result.context, &observed) == AX_E_BUSY);
+  assert(information->original_space(result.context, &space) == AX_E_BUSY);
+  assert(status_calls == 1 && space_calls == 1);
+  scope.child_scopes = 0;
+  information_failure = AX_E_UNAVAILABLE;
+  assert(information->original_space(result.context, &space) == AX_E_UNAVAILABLE);
+  information_failure = AX_E_IO;
+  assert(information->status(result.context, &observed) == AX_E_IO);
+  information_failure = AX_OK;
+  assert(information->status(NULL, &observed) == AX_E_HANDLE);
+  assert(information->original_space(NULL, &space) == AX_E_HANDLE);
+  result = unchanged;
 #ifdef ASPEX_EXPERIMENTAL_SERVICES
   assert(aspex_query_service(&api, AX_SERVICE_TEXT, 1, &result) == AX_OK);
   assert(result.id == AX_SERVICE_TEXT && result.version == 1 && result.context == &scope);
@@ -175,13 +281,20 @@ int main(void) {
   assert(text->draw(result.context, "A", 1, &style, &rect, &metrics) == AX_OK);
   assert(borrowed == 1 && painted == 3 && begun == 1 && ended == 1);
   assert(surface[6] == 0x12345678);
+  assert(aspex_display_present(&api) == AX_OK && display_requests == 1);
+  assert(scope.surface == surface && !restored);
+  scope.child_scopes = 1;
+  assert(aspex_display_present(&api) == AX_E_BUSY && display_requests == 1);
+  scope.child_scopes = 0;
   assert(ax_services_end(&scope) == AX_OK && restored == 1);
+  assert(aspex_display_present(&api) == AX_E_HANDLE && display_requests == 1);
   unsigned before = prepared;
   assert(text->measure(result.context, "A", 1, &style, 100, &metrics) == AX_E_HANDLE);
   assert(text->current_language(result.context, &language) == AX_E_HANDLE);
   assert(graphics->submit(graphics_result.context, &request) == AX_E_HANDLE);
   assert(prepared == before);
 #else
+  assert(aspex_display_present(&api) == AX_E_UNAVAILABLE && !display_requests);
   assert(aspex_query_service(&api, AX_SERVICE_TEXT, 1, &result) == AX_E_UNAVAILABLE);
   assert(!memcmp(&result, &unchanged, sizeof(result)));
   assert(!borrowed && !prepared && !painted);

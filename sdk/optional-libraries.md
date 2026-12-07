@@ -2,20 +2,24 @@
 
 These libraries compile into ordinary ARM archives and are linked only by an
 application that selects them. They do not add resident code to the Runtime,
-require a newer Runtime ABI, or contain a CAS engine. All three are MIT-licensed
+or contain a CAS engine. All four are MIT-licensed
 Aspex source; the compact ASCII font is included as source. Keep the root
 `LICENSE` and the notices for any linked newlib/GCC routines with a distribution.
+The paging core accepts an injected backend; its default runtime adapter needs
+the ABI 1.8 optional transient-file service and reports unavailable without it.
 
 这些库独立编译为 ARM 静态库，仅链接到选择使用它们的应用中，不增加 Runtime
-常驻代码，不提高 Runtime ABI 要求，也不包含 CAS 引擎。三个库及紧凑 ASCII
+常驻代码，也不包含 CAS 引擎。四个库及紧凑 ASCII
 字体均为 MIT 许可的 Aspex 源码。发行时保留根目录 `LICENSE`，并保留实际链接的
 newlib/GCC 运行库所要求的声明。
+分页核心可注入后端；默认后端需要 ABI 1.8 的可选临时文件服务，缺少时报告不可用。
 
 | Selection / 名称 | Archive / 静态库 | Public header / 公开头文件 |
 | --- | --- | --- |
 | `unicode` | `libaspex_unicode.a` | `aspex_unicode.h` |
 | `softgfx` | `libaspex_softgfx.a` | `ax_softgfx.h` |
 | `mathui` | `libaspex_mathui.a` | `ax_mathui.h` |
+| `paged` | `libaspex_paged.a` | `aspex_paged.h` |
 
 ## Build and select / 编译与选择
 
@@ -34,14 +38,14 @@ The builder accepts `--toolchain-prefix` and `--newlib-include`. Each manifest
 application may name a distinct subset with `"sdk_libraries": ["unicode",
 "softgfx", "mathui"]`. Unknown or duplicate names are rejected. The application
 builder compiles those archives, links them after application objects, and uses
-section garbage collection. `softgfx` and `mathui` require `standard_c: true`
+section garbage collection. `softgfx`, `mathui` and `paged` require `standard_c: true`
 for their C-library/compiler runtime dependencies. `unicode` can also be used
 from a freestanding application. Direct linker users must supply those support
 routines and use the same ARM, soft-float and relocation configuration.
 
 构建器支持 `--toolchain-prefix` 和 `--newlib-include`。每个应用在 manifest 中用
 `sdk_libraries` 选择需要的库；未知名称或重复名称会被拒绝。应用构建器先生成
-对应静态库，再链接并删除未引用的代码节。`softgfx` 和 `mathui` 需要
+对应静态库，再链接并删除未引用的代码节。`softgfx`、`mathui` 和 `paged` 需要
 `standard_c: true`，以提供其 C 库和编译器运行库依赖；`unicode` 也可用于不链接
 newlib 的应用。自行调用链接器时，必须提供这些依赖并保持 ARM、软浮点及重定位
 配置一致。
@@ -127,15 +131,53 @@ does not understand any CAS engine's private expression representation.
 
 ## Verification / 验证
 
+The optional [paged storage library](paged-memory.md) uses explicit offsets,
+temporary pinned page views, a bounded RAM cache and an exclusively owned
+transient file. It does not change ordinary `malloc/new` pointer semantics.
+Its [Memory Benchmark](examples/memory-benchmark/README.md) is a separate AXF.
+
+可选[分页存储库](paged-memory.md)使用显式偏移、临时固定页视图、有界 RAM 缓存
+及独占临时文件，不改变普通 `malloc/new` 指针语义。
+[Memory Benchmark](examples/memory-benchmark/README.md) 是独立 AXF 应用。
+
 Host tests compare UTF encodings for every Unicode scalar against an independent
 Python reference, exercise invalid encodings and atomic error behavior, compare
 6,000 image copies against snapshot-based references, and check all mathematical
 templates and malformed trees under address/undefined-behavior sanitizers.
-The maintained ARM build compiles all three archives and the standalone example;
+The maintained ARM build compiles all four archives and the standalone examples;
 Clang checks both host and ARM compilation contexts. Original-OS, LCD and physical
 device acceptance must be recorded separately for a particular AXF.
 
 主机测试逐个比较全部 Unicode 标量与独立 Python 编码结果，检查非法编码及错误
 原子性，以快照参考实现比较 6,000 次图像复制，并在地址和未定义行为检测器下
-检查各数学模板及畸形树。正式 ARM 构建覆盖三个静态库及独立示例，Clang 覆盖
+检查各数学模板及畸形树。正式 ARM 构建覆盖四个静态库及独立示例，Clang 覆盖
 主机与 ARM 编译配置。原厂系统、LCD 和实体设备验收需对具体 AXF 另行记录。
+
+## Source-based math documents / 数学文档与结果复用
+
+The `mathui` archive additionally contains `ax_mathdoc.h`: a caller-owned,
+bounded parser and renderer for explicit ASCII algebra. It renders fractions,
+powers, square roots, vectors, rectangular matrices up to 6×6, function calls,
+subscripts, integrals and sums. It preserves each node's original source span;
+`axd_extract` copies that span unchanged, and parent/child/sibling navigation
+supports selecting a subexpression for reuse. It does not evaluate expressions
+or expose an engine AST. Applications retain their original text and display
+it directly when parsing, capacity, depth or layout limits reject a result.
+
+`mathui` 静态库也提供 `ax_mathdoc.h`：由调用者持有存储的有界 ASCII 代数解析与
+排版接口，支持分数、幂、根式、向量、最多 6×6 的矩形矩阵、函数、下标、积分
+和求和。节点保留原始文本区间，提取操作不重建或改写表达式，父/子/相邻节点
+导航可用于子表达式复用。它不执行运算，也不依赖引擎 AST；解析或资源限制超出
+时，应用应保留并展示原文本。
+
+The document limit is 4,095 source bytes, 192 nodes, parser depth 24 and a
+4,096-pixel extent per box. The font is fixed 6×7 ASCII with baseline callbacks;
+there is no Unicode shaping. Source and nodes remain immutable through layout
+and drawing. Explicit `*` is required; assignments, strings, implicit products,
+singleton tensor axes and tensors above rank two are unsupported. Parentheses
+and algebraic precedence are preserved. `x^(-2)` is supported; `x^-2` falls
+back to text. The strict host contract checks callback geometry, source-exact
+reuse, malformed graphs, resource limits and 10,000 malformed parser inputs
+under address/undefined-behavior sanitizers.
+
+`axm_move` adds cursor movement across natural fields. Left/right cross field edges; up/down use the validated layout to select a nearby field and clamp the text cursor. The API performs no allocation and requires the same unchanged layout used for drawing.

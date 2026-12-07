@@ -1,26 +1,31 @@
-# Aspex 3.0 用户与开发指南
+# Aspex 用户指南
 
-Aspex 在 HP 39gII 原厂系统中提供常驻 ARM 环境。打开唯一的 **Aspex** 入口，或按
-**ALPHA + APPS**，即可进入 Runtime 内置 Shell。应用是 FAT 卷上的普通 `.axf`
-文件；应用结束后返回同一 Shell，按 ON 退出 Shell 后返回原厂界面。
+从原厂 Apps 打开 **Aspex**，或按 **ALPHA + APPS**，进入内置 Shell。
+应用是普通 `.axf` 文件，退出应用后返回同一会话；在 Shell 主界面按 ON/C 返回原厂系统。
 
-| 指南 | 内容 |
+| 指南 | 日常任务 |
 |---|---|
-| [快速入门](quickstart.md) | 进入 Shell，运行四个示例 |
-| [用户手册](manual.md) | 按键、菜单、应用生命周期与恢复 |
-| [文件操作](files.md) | 导航、文件管理、USB 与 Runtime 更新 |
-| [架构](architecture.md) | 常驻 Runtime、独立应用与资源归属 |
-| [构建与部署](deployment.md) | 模型部署与验证边界 |
-| [Hello World](hello-world.md) | 编译独立 C 应用 |
-| [文件服务](file-services.md) | API 1.7、私有与共享路径 |
-| [应用分发](native-app-distribution.md) | 普通 AXF 与资源文件 |
-| [兼容性](compatibility.md) | 当前目标与待验收项目 |
-| [3.0 验收记录](acceptance-3.0.0.md) | 精确候选、已完成操作和剩余验证 |
-| [常见问题](faq.md) | 数据、容量与迁移 |
+| [快速开始](quickstart.md) | 进入 Shell、首次选择容量、运行应用 |
+| [用户手册](manual.md) | 按键、菜单、文件操作与应用返回 |
+| [设置与语言](settings.md) | 保存偏好、中文显示及 Unicode 输入限制 |
+| [文件与容量](files.md) | USB、容量统计、扩容与 Runtime 更新 |
+| [常见问题](faq.md) | 私有数据、容量与迁移 |
+| [兼容性](compatibility.md) | 当前目标与具体候选的验收边界 |
 
-当前原生目标是维护后的 Rev 19148 ARM 模型。完整 3.0 集成验收单独记录；实体机
-原生部署尚未验收。[Windows 工具](windows.md)与[旧模拟器体验包](emulator.md)页面
-保留历史工具细节，不作为 3.0 常规安装步骤。
+本分支正在开发 3.1。默认 Runtime 保留英文 ASCII 回退；原厂字体和批量图形服务
+需要显式启用开发提供程序。是否已经完成原系统或实体机验证，应查阅具体候选的
+验收记录。设置实现及宿主持久化测试不等于已完成冷启动或实体机验收。
 
-[English](../user/README.md) · [开发文档](../development/README.md) ·
-[C SDK](../../sdk/README.md)
+## 部署、开发与维护
+
+首次准备见[部署](deployment.md)。应用作者可阅读 [SDK](../../sdk/README.md)、
+[Hello World](hello-world.md)、[文件服务](file-services.md)及[应用分发](native-app-distribution.md)。
+环境维护者可阅读[架构](architecture.md)、[开发文档](../development/README.md)
+和[验收记录](../acceptance.md)。
+
+## 历史工具
+
+[Windows 工具](windows.md)、[旧模拟器体验包](emulator.md)与[2.x 媒体](../media/README.md)
+保留对应版本的细节，不作为当前 Shell 的常规安装流程或 3.1 候选的验证依据。
+
+[English](../user/README.md) · [项目首页](../../README.zh-CN.md)

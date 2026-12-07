@@ -1,0 +1,19 @@
+{
+  "abi": 65543,
+  "min_core": 65543,
+  "apps": [{
+    "artifact": "memory-benchmark-0.1.0",
+    "source": "main.c",
+    "name": "MEMORY_BENCHMARK",
+    "display_name": "Memory Benchmark",
+    "description": "Explicit bounded page cache with transient file backing, integrity checks and counters.",
+    "app_id": 1096305986,
+    "app_version": 256,
+    "capabilities": 24354,
+    "stack_bytes": 16384,
+    "heap_bytes": 0,
+    "entry_kind": "gui",
+    "standard_c": true,
+    "sdk_libraries": ["paged"]
+  }]
+}

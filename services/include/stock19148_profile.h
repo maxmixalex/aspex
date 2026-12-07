@@ -56,4 +56,9 @@
 #define AX19148_PIXEL_HALFWORD 0xB510u
 #define AX19148_LINE 0x001A3A49u
 #define AX19148_REDRAW 0x001A7163u
+/* Separate original display request. The refresh callback transfers the fixed
+ * packed G0 buffer; REDRAW above reconstructs the original UI instead. */
+#define AX19148_DISPLAY_REQUEST 0x0013A4B1u
+#define AX19148_DISPLAY_PERIOD 0x0000A360u
+#define AX19148_DISPLAY_PIXELS 0x0000A364u
 #endif

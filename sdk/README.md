@@ -1,4 +1,4 @@
-# Aspex C SDK
+# Aspex C and optional C++ SDK
 
 The SDK builds standalone ARM applications against the public API in
 `services/include/aspex.h`. A program can either implement `axf_app_entry`
@@ -37,6 +37,10 @@ change that check to the latest `sizeof(struct ax_api)`: doing so would raise
 its actual Runtime requirement while leaving the manifest's minimum unchanged.
 Optional later services need a separate prefix and capability check before
 reading their appended fields.
+
+The opt-in [synchronous C++17 profile](cpp-profile.md) adds application-local
+containers, RAII and allocation without adding a resident C++ runtime. It has
+explicit terminal-allocation, exception, RTTI and threading boundaries.
 
 ## Standard main
 
@@ -204,7 +208,9 @@ C library state is initialized for each freshly loaded application image.
 ## Supported execution model
 
 This is a synchronous C application environment. It does not provide a complete
-POSIX host, C++ runtime, threads, signals or C++ exception unwinding. The C linker
+POSIX host, threads, signals or C++ exception unwinding. The separately opted-in
+[C++17 profile](cpp-profile.md) uses this same terminal C adapter with its explicit
+limitations. The C linker
 script retains init/fini arrays as relocated function pointers and discards
 ARM exception-unwind tables. Newlib's ARM `setjmp`/`longjmp` supplies the C exit
 return path; it preserves ordinary ARM registers without an exception unwinder.

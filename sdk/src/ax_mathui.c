@@ -372,3 +372,90 @@ int axm_serialize(const struct axm_tree* t, char* output, size_t capacity) {
     output[0] = 0;
   return rc;
 }
+
+struct movement {
+  const struct axm_tree* tree;
+  const struct axm_box* boxes;
+  uint16_t previous, before, after, target;
+  int found, selecting;
+  enum axm_direction direction;
+  int32_t fx, fy, score;
+  unsigned remaining;
+};
+static int find_field(struct movement* m, uint16_t id, int32_t x, int32_t y, unsigned depth) {
+  if (id >= m->tree->used || depth > 64 || !m->remaining)
+    return AXM_INVALID;
+  --m->remaining;
+  const struct axm_node* n = &m->tree->nodes[id];
+  const struct axm_box* b = &m->boxes[id];
+  unsigned count = children(n->kind);
+  if (count > 4 || b->width < 0 || b->width > 32767)
+    return AXM_INVALID;
+  if (!count) {
+    if (text_len(n->text) > 31)
+      return AXM_INVALID;
+    if (!m->selecting) {
+      if (id == m->tree->selected) {
+        m->before = m->previous;
+        m->found = 1;
+        m->fx = x + b->width / 2;
+        m->fy = y;
+      } else if (m->found && m->after == AXM_NONE)
+        m->after = id;
+      m->previous = id;
+    } else if (id != m->tree->selected &&
+               ((m->direction == AXM_UP && y < m->fy) || (m->direction == AXM_DOWN && y > m->fy))) {
+      int32_t dx = x + b->width / 2 - m->fx, dy = y - m->fy;
+      int32_t score = (dy < 0 ? -dy : dy) * 4 + (dx < 0 ? -dx : dx);
+      if (score < m->score) {
+        m->score = score;
+        m->target = id;
+      }
+    }
+  }
+  for (unsigned i = 0; i < count; ++i) {
+    if (b->x[i] < -32767 || b->x[i] > 32767 || b->y[i] < -32767 || b->y[i] > 32767)
+      return AXM_RANGE;
+    int status = find_field(m, n->child[i], x + b->x[i], y + b->y[i], depth + 1);
+    if (status)
+      return status;
+  }
+  return AXM_OK;
+}
+int axm_move(struct axm_tree* t, const struct axm_box* boxes, enum axm_direction direction) {
+  if (!tree_ok(t) || !boxes || (unsigned)direction > AXM_DOWN || t->selected >= t->used ||
+      t->nodes[t->selected].kind != AXM_TEXT)
+    return AXM_INVALID;
+  size_t length = text_len(t->nodes[t->selected].text);
+  if (length > 31 || t->cursor > length)
+    return AXM_INVALID;
+  struct movement m = {t, boxes,     AXM_NONE, AXM_NONE, AXM_NONE,   AXM_NONE, 0,
+                       0, direction, 0,        0,        0x7fffffff, t->used};
+  int status = find_field(&m, t->root, 0, 0, 0);
+  if (status || !m.found)
+    return status ? status : AXM_INVALID;
+  if (direction == AXM_LEFT && t->cursor) {
+    --t->cursor;
+    return AXM_OK;
+  }
+  if (direction == AXM_RIGHT && t->cursor < length) {
+    ++t->cursor;
+    return AXM_OK;
+  }
+  uint16_t target = direction == AXM_LEFT ? m.before : m.after;
+  if (direction == AXM_UP || direction == AXM_DOWN) {
+    m.selecting = 1;
+    m.remaining = t->used;
+    status = find_field(&m, t->root, 0, 0, 0);
+    if (status)
+      return status;
+    target = m.target;
+  }
+  if (target == AXM_NONE)
+    return AXM_OK;
+  length = text_len(t->nodes[target].text);
+  size_t cursor = direction == AXM_LEFT ? length : direction == AXM_RIGHT ? 0 : t->cursor;
+  if (cursor > length)
+    cursor = length;
+  return axm_select(t, target, cursor);
+}

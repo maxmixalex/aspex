@@ -476,6 +476,12 @@ class PlatformDistribution(unittest.TestCase):
             "sdk/include/aspex_sdk.h",
             "sdk/include/aspex_text.h",
             "sdk/include/aspex_unicode.h",
+            "sdk/include/aspex_cpp.hpp",
+            "sdk/src/cpp_port.cpp",
+            "sdk/cpp_profile.py",
+            "toolchain/install_cpp.py",
+            "toolchain/cpp-packages.json",
+            "sdk/examples/cpp-hello/main.cpp",
             "sdk/include/ax_softgfx.h",
             "sdk/include/ax_mathui.h",
             "sdk/examples/optional-libraries/main.c",
@@ -503,6 +509,7 @@ class PlatformDistribution(unittest.TestCase):
                 "runtime/tools/axf.py",
                 "tools/axrt.py",
                 "toolchain/install.py",
+                "toolchain/install_cpp.py",
             ):
                 completed = subprocess.run(
                     [sys.executable, "-I", str(kit / script), "--help"],

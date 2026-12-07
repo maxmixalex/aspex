@@ -1,0 +1,81 @@
+name: Optional C++17 SDK profile
+
+on:
+  push:
+    paths:
+      - '.github/workflows/cpp-profile.yml'
+      - '.clang-*'
+      - 'apps/**'
+      - 'sdk/**'
+      - 'services/include/**'
+      - 'toolchain/**'
+      - 'tools/**'
+      - 'tests/test_cpp_profile.py'
+      - 'tests/test_platform_bundle.py'
+      - 'tests/test_sdk_libraries.py'
+      - 'tests/test_project_identity.py'
+      - 'pyproject.toml'
+      - 'poetry.lock'
+  pull_request:
+    paths:
+      - '.github/workflows/cpp-profile.yml'
+      - '.clang-*'
+      - 'apps/**'
+      - 'sdk/**'
+      - 'services/include/**'
+      - 'toolchain/**'
+      - 'tools/**'
+      - 'tests/test_cpp_profile.py'
+      - 'tests/test_platform_bundle.py'
+      - 'tests/test_sdk_libraries.py'
+      - 'tests/test_project_identity.py'
+      - 'pyproject.toml'
+      - 'poetry.lock'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  POETRY_NO_INTERACTION: '1'
+  POETRY_VIRTUALENVS_IN_PROJECT: 'true'
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+
+jobs:
+  cpp-profile:
+    name: Pinned C++17, ARM contracts and extracted SDK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Install locked host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential dpkg libisl23 libmpc3 libmpfr6 libgmp10 zlib1g libzstd1
+          python -m pip install poetry==2.5.2
+          poetry env use python
+          poetry check --lock
+          poetry sync
+      - name: Install checksum-verified C and optional C++ inputs
+        run: |
+          poetry run python toolchain/install.py --download
+          poetry run python toolchain/install_cpp.py --download
+      - name: Check sources, target execution and the standalone SDK
+        run: poetry run python tools/check_cpp_profile.py --out build/ci-cpp-profile
+      - name: Retain exact gate evidence briefly
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: aspex-cpp-profile-contracts
+          path: |
+            build/ci-cpp-profile/check.json
+            build/ci-cpp-profile/source-identity.json
+            build/ci-cpp-profile/arm-contract.json
+          if-no-files-found: warn
+          retention-days: 1

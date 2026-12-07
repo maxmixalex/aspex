@@ -60,6 +60,9 @@ typedef ax_i32 ax_status;
  * be absent even when query_service itself is present. */
 #define AX_SERVICE_TEXT 1u
 #define AX_SERVICE_GRAPHICS 2u
+#define AX_SERVICE_TRANSIENT_FILES 3u
+#define AX_SERVICE_SYSTEM_INFORMATION 4u
+#define AX_SERVICE_DISPLAY 5u
 #define AX_SERVICE_EXPERIMENTAL 1u
 #define AX_SERVICE_UI_THREAD 2u
 #define AX_FILE_READ 1u

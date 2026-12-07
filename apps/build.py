@@ -21,6 +21,10 @@ from runtime.tools.icons import icon_source
 from sdk.build_libraries import build as build_libraries
 from sdk.build_libraries import requested as requested_libraries
 from sdk.build_libraries import source_files as library_sources
+from sdk.cpp_profile import CXX_SUFFIXES
+from sdk.cpp_profile import audit as audit_cpp
+from sdk.cpp_profile import load as load_cpp
+from sdk.cpp_profile import requested as requested_cpp
 from tools.json_data import bool_value, list_value, load_object, object_value, str_value
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,6 +52,12 @@ def main() -> None:
         "--newlib-include",
         type=Path,
         help="target newlib headers, if the compiler does not find them",
+    )
+    p.add_argument(
+        "--cpp-dir",
+        type=Path,
+        default=ROOT / ".cache/cpp-sysroot",
+        help="private pinned C++ headers/default nano multilib (opt-in C++ profile only)",
     )
     args = p.parse_args()
     out, dist = args.out.resolve(), args.dist.resolve()
@@ -80,10 +90,10 @@ def main() -> None:
         if bool_value(row.get("test_only", False), "test_only") and not args.include_test_fixtures:
             continue
         names = requested_libraries(row.get("sdk_libraries", []))
-        if set(names) & {"softgfx", "mathui"} and not bool_value(
+        if set(names) & {"softgfx", "mathui", "paged"} and not bool_value(
             row.get("standard_c", False), "standard_c"
         ):
-            raise ValueError("softgfx and mathui require the standard_c newlib profile")
+            raise ValueError("softgfx, mathui and paged require the standard_c newlib profile")
     commands: list[list[str]] = []
     records: list[dict[str, object]] = []
     source_paths = {
@@ -96,8 +106,11 @@ def main() -> None:
         ROOT / "runtime/tools/icons.py",
         ROOT / "tools/arm_image.py",
     }
-    source_paths.update((ROOT / "sdk/include").glob("*.h"))
+    source_paths.update(
+        path for path in (ROOT / "sdk/include").iterdir() if path.suffix in {".h", ".hpp"}
+    )
     source_paths.add(ROOT / "sdk/build_libraries.py")
+    source_paths.add(ROOT / "sdk/cpp_profile.py")
     source_paths.update(ROOT / name for name in library_sources(selected_libraries))
     flags = [
         "-mcpu=arm926ej-s",
@@ -177,6 +190,8 @@ def main() -> None:
                 for item in list_value(row.get("sources", [row.get("source")]), "sources")
             ]
             standard_c = bool_value(row.get("standard_c", False), "standard_c")
+            cxx_enabled = requested_cpp(row.get("cxx_profile"), sources, standard_c)
+            cxx_profile = None
             sdk_names = requested_libraries(row.get("sdk_libraries", []))
             sdk_archives = [
                 out / "sdk-libraries" / str_value(object_value(optional_archives[name])["archive"])
@@ -217,13 +232,45 @@ def main() -> None:
                     "-lgcc",
                     "-Wl,--end-group",
                 ]
+                if cxx_enabled:
+                    cxx_profile = load_cpp(args.cpp_dir, Path(compiler), library, run)
+                    sources.append(ROOT / "sdk/src/cpp_port.cpp")
+                    source_paths.update(
+                        {
+                            ROOT / "sdk/cpp_profile.py",
+                            ROOT / "toolchain/cpp-packages.json",
+                            ROOT / "sdk/include/aspex_cpp.hpp",
+                        }
+                    )
+                    libraries[2:2] = list(map(str, cxx_profile.archives))
             source_paths.update(sources)
             objects = [
                 out / (name + ("" if i == 0 else "-" + str(i)) + ".o") for i in range(len(sources))
             ]
             elf = out / (name + ".elf")
             for source, obj in zip(sources, objects, strict=True):
-                run([compiler, *flags, *extra_flags, "-c", source, "-o", obj])
+                if source.suffix in CXX_SUFFIXES:
+                    if cxx_profile is None:
+                        raise ValueError("Internal missing C++ profile")
+                    cxx_flags = [
+                        flag for flag in flags if flag not in ("-std=c11", "-ffreestanding")
+                    ]
+                    run(
+                        [
+                            cxx_profile.compiler,
+                            *cxx_flags,
+                            *cxx_profile.flags,
+                            *extra_flags,
+                            "-c",
+                            source,
+                            "-o",
+                            obj,
+                        ]
+                    )
+                else:
+                    run([compiler, *flags, *extra_flags, "-c", source, "-o", obj])
+                if cxx_enabled:
+                    audit_cpp(obj, linked=False)
             run(
                 [
                     compiler,
@@ -242,6 +289,7 @@ def main() -> None:
                     elf,
                 ]
             )
+            cxx_audit = audit_cpp(elf, linked=True) if cxx_enabled else None
             package_manifest = {"abi": manifest["abi"], "min_core": manifest["min_core"], **row}
             if "icon" in row:
                 source_icon = icon_source(row["icon"], manifest_path.parent)
@@ -284,6 +332,8 @@ def main() -> None:
                 record["selected_archive_members"] = {
                     key: sorted(values) for key, values in selected.items()
                 }
+            if cxx_profile is not None:
+                record["cxx_profile"] = {**cxx_profile.evidence, "linked_audit": cxx_audit}
             records.append(record)
             for tool, suffix, options in (
                 ("readelf", ".readelf.txt", ["-h", "-A", "-S", "-r", "-s"]),

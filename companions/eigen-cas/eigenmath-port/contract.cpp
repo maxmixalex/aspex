@@ -1,0 +1,148 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "eigen_cas.h"
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+static char output[8192];
+static unsigned checks;
+static int cancel(void*) {
+  return 1;
+}
+static void require(bool yes, const char* why) {
+  ++checks;
+  if (!yes) {
+    fprintf(stderr, "FAIL: %s; error=%s output=%s\n", why, eigen_error(), output);
+    abort();
+  }
+}
+static void equal(const char* expression, const char* expected) {
+  int r = eigen_eval(expression, output, sizeof(output));
+  require(r == EIGEN_OK, expression);
+  require(strcmp(output, expected) == 0, expression);
+}
+int main(void) {
+  eigen_configure(512u * 1024u, 1000000u);
+  equal("1/3+1/6", "1/2\n");
+  equal("100!", "93326215443944152681699238856266700490715968264381621468592963"
+                "89521759999322991560894146397615651828625369792082722375825118"
+                "5210916864000000000000000000000000\n");
+  equal("simplify(sin(x)^2+cos(x)^2)", "1\n");
+  equal("expand((x+1)^4)", "x^4 + 4 x^3 + 6 x^2 + 4 x + 1\n");
+  equal("factor(x^4-1)", "(x - 1) (x + 1) (x^2 + 1)\n");
+  equal("factor(360)", "2^3 3^2 5\n");
+  equal("d(sin(x)*x^2,x)", "2 x sin(x) + x^2 cos(x)\n");
+  equal("integral(x^2,x)", "1/3 x^3\n");
+  equal("integral(sin(x),x)", "-cos(x)\n");
+  equal("defint(x^2,x,0,1)", "1/3\n");
+  equal("roots(x^2-2,x)", "(-2^(1/2),2^(1/2))\n");
+  equal("det(((1,2),(3,4)))", "-2\n");
+  equal("inv(((1,2),(3,4)))", "((-2,1),(3/2,-1/2))\n");
+  equal("inner(((1,2),(3,4)),((5,6),(7,8)))", "((19,22),(43,50))\n");
+  equal("float(sqrt(2))", "1.414213562\n");
+  equal("solve(x^2-2,x)", "solve(x^2 - 2,x)\n");             /* unsupported, remains symbolic */
+  equal("simplify((x^2-1)/(x-1))", "(x^2 - 1) / (x - 1)\n"); /* real limitation */
+  equal("a=7", "");
+  equal("a+1", "8\n");
+  equal("f(x)=x^2+1", "");
+  static char saved[4096];
+  require(eigen_export_session(saved, sizeof(saved)) == EIGEN_OK, "session export");
+  require(strstr(saved, "a=quote(7)\n") && strstr(saved, "f(x)=x^2 + 1\n"),
+          "session contains bindings");
+  eigen_reset();
+  require(eigen_eval(saved, output, sizeof(output)) == EIGEN_OK, "session replay");
+  equal("f(a)", "50\n");
+  require(eigen_export_session(saved, 2) == EIGEN_OUTPUT_FULL, "bounded session export");
+  equal("f(a)", "50\n");
+  equal("b=quote(a)", "");
+  equal("s=\"hello world\"", "");
+  equal("q=float(1/7)", "");
+  equal("m=((1/3,2),(3,4))", "");
+  equal("r=1/x^3", "");
+  require(eigen_export_session(saved, sizeof(saved)) == EIGEN_OK, "typed session export");
+  require(strstr(saved, "0.14285714285714285") != NULL, "roundtrip double precision");
+  eigen_reset();
+  require(eigen_eval(saved, output, sizeof(output)) == EIGEN_OK, "typed session replay");
+  equal("a=9", "");
+  equal("b", "9\n");
+  equal("s", "hello world\n");
+  equal("q==float(1/7)", "1\n");
+  equal("m[1,1]", "1/3\n");
+  equal("r", "x^(-3)\n");
+  size_t exported = strlen(saved);
+  for (size_t cap = 1; cap < exported; ++cap) {
+    require(eigen_export_session(saved, cap) == EIGEN_OUTPUT_FULL, "each bounded export offset");
+    equal("f(2)", "5\n");
+  }
+  equal("tiny=1.0e309", "");
+  require(eigen_export_session(saved, sizeof(saved)) == EIGEN_INVALID,
+          "reject nonfinite session value");
+  equal("a", "9\n");
+  require(eigen_eval("1/0", output, sizeof(output)) == EIGEN_ERROR, "division error");
+  require(eigen_statistics().live_bytes == 0, "error releases all memory");
+  equal("a", "a\n"); /* defined policy: errors clear session */
+  equal("2+2", "4\n");
+  eigen_set_interrupt(cancel, NULL);
+  require(eigen_eval("expand((x+1)^9)", output, sizeof(output)) == EIGEN_CANCELLED,
+          "cooperative cancellation");
+  require(eigen_statistics().live_bytes == 0, "cancel releases memory");
+  eigen_set_interrupt(NULL, NULL);
+  equal("2+2", "4\n");
+  require(eigen_eval("zero(2147483647,2147483647)", output, sizeof(output)) == EIGEN_ERROR,
+          "dimension overflow");
+  require(eigen_eval("unit(65536)", output, sizeof(output)) == EIGEN_ERROR,
+          "identity dimension product overflow");
+  require(eigen_eval("hilbert(65536)", output, sizeof(output)) == EIGEN_ERROR,
+          "Hilbert dimension product overflow");
+  char deep[262];
+  memset(deep, '(', 130);
+  deep[130] = '1';
+  memset(deep + 131, ')', 130);
+  deep[261] = 0;
+  require(eigen_eval(deep, output, sizeof(output)) == EIGEN_LIMIT, "parser nesting limit");
+  require(eigen_eval("zero(2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2)", output,
+                     sizeof(output)) == EIGEN_ERROR,
+          "rank overflow");
+  require(eigen_eval("f(x)=f(x)\nf(1)", output, sizeof(output)) == EIGEN_ERROR,
+          "recursive function");
+  require(strstr(eigen_error(), "frame overflow") != NULL, "controlled recursion failure");
+  equal("2+2", "4\n");
+  require(eigen_eval("100!", output, 4) == EIGEN_OUTPUT_FULL, "bounded output");
+  require(output[3] == 0, "output remains terminated");
+  equal("2+2", "4\n");
+  eigen_configure(512u * 1024u, 20);
+  require(eigen_eval("2+2", output, sizeof(output)) == EIGEN_LIMIT, "work limit");
+  require(eigen_statistics().live_bytes == 0, "limit releases memory");
+  eigen_configure(256, 1000000u);
+  require(eigen_eval("2+2", output, sizeof(output)) == EIGEN_OOM, "initialization OOM");
+  require(eigen_statistics().live_bytes == 0, "initialization OOM releases memory");
+  for (size_t position = 0; position < 2; ++position) {
+    eigen_configure(512u * 1024u, 1000000u);
+    equal("big=100!", "");
+    eigen_fail_after(position);
+    require(eigen_export_session(saved, sizeof(saved)) == EIGEN_OOM,
+            "session export allocation failure");
+    require(eigen_statistics().live_bytes == 0, "failed export releases every owned allocation");
+    eigen_fail_after(SIZE_MAX);
+    equal("2+2", "4\n");
+  }
+  size_t injections = 0;
+  for (size_t i = 0; i < 512; ++i) {
+    eigen_configure(512u * 1024u, 1000000u);
+    eigen_fail_after(i);
+    int rc = eigen_eval("expand((x+1)^6)", output, sizeof(output));
+    require(rc == EIGEN_OOM || rc == EIGEN_OK, "injected allocation failure");
+    if (rc == EIGEN_OOM) {
+      ++injections;
+      require(eigen_statistics().live_bytes == 0, "fault reset releases allocations");
+    }
+    eigen_fail_after(SIZE_MAX);
+    equal("2+2", "4\n");
+    eigen_reset();
+    require(eigen_statistics().live_bytes == 0, "explicit reset releases allocations");
+  }
+  printf("{\"checks\":%u,\"allocation_failure_positions\":%zu,\"status\":"
+         "\"passed\"}\n",
+         checks, injections);
+  return 0;
+}

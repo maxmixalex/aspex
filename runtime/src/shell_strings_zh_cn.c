@@ -233,4 +233,7 @@ const char* const ax_shell_strings_zh_cn[AXS_COUNT] = {
     [AXS_FREE_PREFIX] = "可用 ",
     [AXS_ASPEX] = "Aspex",
     [AXS_OS] = "原厂",
+    [AXS_USED_KIB] = "已用 KiB ",
+    [AXS_INCLUDES_ASPEX_CONTAINERS] = "含当前和历史 Aspex 容器",
+    [AXS_BACKUPS_RESERVE_NOT_ITEMIZED] = "备份和保留量未细分",
 };

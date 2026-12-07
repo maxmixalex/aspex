@@ -1,0 +1,56 @@
+name: Independent GPL CAS companion
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'companions/eigen-cas/**'
+      - 'sdk/**'
+      - 'services/include/aspex.h'
+      - '.github/workflows/cas-companion.yml'
+  pull_request:
+    paths:
+      - 'companions/eigen-cas/**'
+      - 'sdk/**'
+      - 'services/include/aspex.h'
+      - '.github/workflows/cas-companion.yml'
+
+permissions:
+  contents: read
+
+env:
+  POETRY_NO_INTERACTION: '1'
+  POETRY_VIRTUALENVS_IN_PROJECT: 'true'
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+
+jobs:
+  companion:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Install locked tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential clang dpkg libisl23 libmpc3 libmpfr6 libgmp10 zlib1g libzstd1
+          python -m pip install poetry==2.5.2
+          poetry env use python
+          poetry check --lock
+          poetry sync
+          poetry run python toolchain/install.py --download
+      - name: Check isolated companion and complete corresponding source
+        run: poetry run python companions/eigen-cas/check.py --download --out dist/cas-companion
+      - name: Retain companion with matching source and licenses
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: eigen-cas-independent-gpl-preview
+          path: dist/cas-companion/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1

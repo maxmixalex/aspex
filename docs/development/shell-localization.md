@@ -1,7 +1,7 @@
 # Localized Shell development / Shell 本地化开发
 
 This increment connects the resident Shell to the optional scoped text service
-and separates 232 English/Chinese strings from its file-operation logic. It
+and separates 235 English/Chinese strings from its file-operation logic. It
 does not contain an extracted font. The development provider uses the original
 firmware fonts; a default build retains the English ASCII recovery path.
 The same launch, file validation, USB and resource cleanup paths remain in use.
@@ -12,6 +12,10 @@ The small original font currently has a 12-pixel line height. The Shell checks
 that metric and uses five file rows, seven choice rows and six 12-pixel softkeys.
 The old fallback uses seven file rows. Text width, clipping and ellipsis use
 the provider's measurements; UTF-8 names are not shortened inside a scalar.
+The Shell submits each completed page before waiting for input, and submits
+busy/progress views before their operation continues. Later drawing reacquires
+the managed surface. Text-table validation accepts the complete font/measure/draw
+prefix without requiring the independent current-language tail.
 Preview converts CR/LF to line boundaries and tabs to spaces, with explicit
 replacement for invalid/control input. The existing name editor preserves
 and deletes whole UTF-8 scalars, but does not yet supply a Chinese input method,
@@ -59,6 +63,10 @@ USB return, creation/growth and update invalidate the cache. Original-volume
 space is queried only for a view that needs it. The Aspex container is already
 part of original-volume use; the two totals are never added. Unknown capacity
 has no percentage or invented zero-size bar.
+Disk information pages show each volume's own total, used and free KiB. A missing
+or invalid free count leaves used/free unknown. Historical containers, migration
+backups and original reserve are not itemized by this API; the UI and user guide
+identify that boundary without inventing separate amounts.
 
 Host tests inject short reads/writes, corruption, record truncation/extension,
 generation wrap/conflicts, unknown versions, occupied paths, changed baselines,
@@ -72,7 +80,7 @@ acceptance gates.
 
 ## 中文
 
-本增量把常驻 Shell 接入同一作用域文字服务，将 232 条英文／中文资源从业务逻辑
+本增量把常驻 Shell 接入同一作用域文字服务，将 235 条英文／中文资源从业务逻辑
 分离。没有嵌入原厂字体；开发提供程序复用原固件字库，默认构建保留英文 ASCII
 回退路径。文件校验、应用启动、USB 和资源清理仍使用现有平台路径。
 

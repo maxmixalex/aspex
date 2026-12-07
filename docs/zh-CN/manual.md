@@ -1,4 +1,4 @@
-# Aspex 3.0 Shell 手册
+# Aspex Shell 手册——3.1 开发版
 
 原厂 Apps 中的唯一 **Aspex** 入口和 **ALPHA + APPS** 都进入内置 Shell。
 Runtime 在应用运行期间保持常驻；应用返回后恢复当前目录和选中项。
@@ -20,7 +20,8 @@ Runtime 在应用运行期间保持常驻；应用返回后恢复当前目录和
 | DELETE | 确认删除当前项或已标记项目 |
 | ON/C | 主界面退出；对话框内取消或返回 |
 
-七行缓存不限制目录条目总数。排序始终把目录放在前面，支持名称、类型、
+原生小字体布局每页显示五个文件；英文 ASCII 回退布局显示七个，两者都可继续翻页。
+排序始终把目录放在前面，支持名称、类型、
 文件大小升序和修改时间从新到旧。
 
 ## 六软键菜单
@@ -29,9 +30,11 @@ Runtime 在应用运行期间保持常驻；应用返回后恢复当前目录和
 |---|---|---|---|---|---|---|
 | 1 | OPEN / RUN / UPDATE | MARK | COPY | MOVE | MENU | MORE |
 | 2 | PASTE | RENAME | DELETE | MKDIR | TREE | MORE |
-| 3 | SORT | DETAIL | VIEW | DISK | EXIT | MORE |
+| 3 | SORT | DETAIL | VIEW | DISK | SETUP | MORE |
 
-MENU 还提供 MARK ALL 和 CLEAR MARKS。多选标记属于当前目录。
+MENU 还提供 SETTINGS、REFRESH、EXIT、MARK ALL 和 CLEAR MARKS。
+SETUP 打开[语言、状态栏及默认排序](settings.md)。中文界面显示对应译名。
+多选标记属于当前目录。
 COPY/MOVE 保存已标记项目，未标记时保存当前项目；进入目标目录后 PASTE。
 目标重名时保留已有文件并报错，不会静默覆盖。递归复制中途失败可能留下部分新目录，
 源文件仍保留；重试前先检查目标。
@@ -39,7 +42,8 @@ COPY/MOVE 保存已标记项目，未标记时保存当前项目；进入目标�
 DELETE 需要确认，并包含目录内容。RENAME/MKDIR 打开名称编辑器。
 按 ALPHA 再按实体字母键，数字可直接输入；可见字符表支持常用字母和标点。
 方向键选择，ADD 插入，DEL 删除，CASE 切换大小写，CLEAR 清空，OK/ENTER 接受，
-BACK 取消。名称仍需符合 FAT 限制。
+BACK 取消。已有 Unicode 名称会保留，DEL 按完整标量删除。当前编辑器输入 ASCII，
+新增中文名称可在 USB 电脑端输入。名称仍需符合 FAT 限制。
 
 TREE 是分层目录选择器：OPEN 进入分支，UP 返回父级，ROOT 到根目录，
 PREV/NEXT 翻页，USE 采用当前目录，ON/C 取消选择。
@@ -51,13 +55,17 @@ RUN 直接验证并加载选中的 AXF，文件可位于任意可访问 FAT 目�
 加载失败或非零返回值会显示在界面上。
 
 DETAIL 显示实际文件大小、FAT 修改时间及可用的名称、版本、图标和兼容需求，
-不会为了查看详情而执行 AXF。VIEW 按换行和行宽预览文本，非 ASCII 字节显示为点。
+不会为了查看详情而执行 AXF。文字服务可用时，VIEW 按像素宽度换行预览 UTF-8；
+缺字和无效／控制字节显示 `?`，制表转换为空格，CR/LF 作为换行。英文回退界面
+对每个非 ASCII 标量只替换一次。长文件名和路径按宽度省略，不修改实际名称。
 PREV/NEXT 翻页，TOP 返回开头，BACK 关闭预览。
 
 ## 磁盘与更新
 
-DISK 提供 USB 传输、容量和原厂可用空间、新建、扩容；配置原生迁移时还提供
-RETRY DATA MIGRATION。真正首次缺盘时先选择默认 32 MiB、16、64 MiB 或自定义整数
+DISK 提供 USB 传输、磁盘信息、新建、扩容；配置原生迁移时还提供
+RETRY DATA MIGRATION。磁盘信息分为 Aspex FAT 与原系统存储两页，各自以 KiB
+显示总量、已用、可用量；PREV/NEXT 或左右键切页，BACK 返回。未知读数显示 `?`。
+两页的关系见[容量说明](files.md)。真正首次缺盘时先选择默认 32 MiB、16、64 MiB 或自定义整数
 MiB，确认后才创建；取消后 RUN 保持禁用，仍可使用文件／磁盘工具并重试。已有卷
 不会弹出容量选择。尚存或损坏的迁移／清理记录会阻止 CREATE，应恢复原卷后重试。
 扩容保留文件，空间不足时明确失败，不会谎报新容量。

@@ -140,6 +140,44 @@
       "min_core": 65543,
       "entry_kind": "gui",
       "standard_c": true
+    },
+    {
+      "artifact": "system-information-0.1.0",
+      "sources": [
+        "diagnostics/system_info.c",
+        "diagnostics/common.c"
+      ],
+      "name": "SYSTEM_INFORMATION",
+      "display_name": "System Information",
+      "description": "Verified API, firmware and logical-volume capacity. Unknown hardware fields remain unavailable.",
+      "app_id": 1096305731,
+      "app_version": 256,
+      "capabilities": 7970,
+      "stack_bytes": 8192,
+      "heap_bytes": 0,
+      "entry_kind": "gui",
+      "standard_c": true,
+      "abi": 65543,
+      "min_core": 65543
+    },
+    {
+      "artifact": "bounded-benchmark-0.1.0",
+      "sources": [
+        "diagnostics/benchmark.c",
+        "diagnostics/common.c"
+      ],
+      "name": "BOUNDED_BENCHMARK",
+      "display_name": "Benchmark",
+      "description": "User-started bounded arithmetic, copy, allocation and drawing workloads. Original raw timer units with cancellation.",
+      "app_id": 1096305732,
+      "app_version": 256,
+      "capabilities": 7970,
+      "stack_bytes": 8192,
+      "heap_bytes": 0,
+      "entry_kind": "gui",
+      "standard_c": true,
+      "abi": 65543,
+      "min_core": 65543
     }
   ]
 }

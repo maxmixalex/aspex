@@ -1,4 +1,5 @@
 #include "aspex.h"
+#include "aspex_display.h"
 
 /* GraphPad: a persistent 120 x 48 sketch sheet, displayed at 2x scale.
  * All drawing, input, storage and allocations use the public application ABI.
@@ -183,7 +184,10 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
     return AX_E_UNAVAILABLE;
   }
   paint(api, surface, s);
+  ax_status display_status = aspex_display_present(api);
   for (;;) {
+    if (display_status && display_status != AX_E_UNAVAILABLE)
+      break;
     ax_u32 key = api->key_wait(30000);
     if (key == AX_KEY_NONE || key == AX_KEY_INTERNAL)
       continue;
@@ -210,6 +214,7 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
       if (!save(api, s)) {
         paint(api, surface, s);
         text(api, surface, 172, 3, "ERROR");
+        display_status = aspex_display_present(api);
         continue;
       }
     } else if (key == KEY_UP || key == KEY_DOWN || key == KEY_LEFT || key == KEY_RIGHT) {
@@ -227,11 +232,12 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
     } else
       continue;
     paint(api, surface, s);
+    display_status = aspex_display_present(api);
   }
   /* Exiting does not overwrite a saved page. SAVE is an explicit action. */
   api->managed_redraw(api->context);
   api->mem_free(api->context, s);
   out->kind = AX_RESULT_U32;
   out->value.number = 0;
-  return AX_OK;
+  return display_status == AX_E_UNAVAILABLE ? AX_OK : display_status;
 }

@@ -1,6 +1,16 @@
 #include "stock_services.h"
 #include <stddef.h>
 #define SCOPE_MAGIC 0x34534341u
+/* external FAT handles never use raw. This tag distinguishes a larger private
+ * transient descriptor without changing the ordinary descriptor/RAM layout. */
+#define TRANSIENT_RAW (-2147483647)
+#define TRANSIENT_RETIRED_RAW (-2147483646)
+struct transient_file {
+  struct ax_scope_file file;
+  ax_status close_error;
+  ax_u32 deleted;
+  char path[40];
+};
 
 static struct ax_service_scope* scope(void* context) {
   struct ax_service_scope* s = context;
@@ -77,7 +87,8 @@ static struct ax_scope_file* file(struct ax_service_scope* s, ax_i32 token) {
   if (!s || token <= 0)
     return (void*)0;
   for (struct ax_scope_file* f = s->files; f; f = f->next)
-    if (f->token == token)
+    if (f->token == token && f->raw != TRANSIENT_RETIRED_RAW &&
+        !(f->raw == TRANSIENT_RAW && !f->external))
       return f;
   return (void*)0;
 }
@@ -555,6 +566,34 @@ ax_status ax_app_file_close(void* context, ax_i32 token) {
   if (!*link)
     return AX_E_HANDLE;
   struct ax_scope_file* f = *link;
+  if (f->raw == TRANSIENT_RETIRED_RAW)
+    return AX_E_HANDLE;
+  if (f->raw == TRANSIENT_RAW) {
+    struct transient_file* temporary = (struct transient_file*)f;
+    if (f->external) {
+      /* The path backend always consumes close's stream, even on failure.
+       * Never invoke close twice on that released external object. */
+      temporary->close_error = s->paths->close(f->external);
+      f->external = 0;
+    }
+    ax_status removed = AX_OK;
+    if (!temporary->deleted) {
+      removed = s->paths->unlink(s, temporary->path);
+      if (removed == AX_OK || removed == AX_E_NOT_FOUND) {
+        temporary->deleted = 1;
+        removed = AX_OK;
+      }
+    }
+    /* Report the original close error once, even if deletion succeeded.
+     * The token then remains cleanup-only until one explicit retry succeeds. */
+    ax_status status = temporary->close_error ? temporary->close_error : removed;
+    temporary->close_error = AX_OK;
+    if (status)
+      return status;
+    *link = f->next;
+    s->backend->release(f);
+    return AX_OK;
+  }
   *link = f->next;
   if (f->workspace_name) {
     ax_status status = f->write_error;
@@ -579,6 +618,66 @@ ax_status ax_app_file_close(void* context, ax_i32 token) {
   ax_i32 sync_result = writable(f->mode) && s->backend->sync ? s->backend->sync() : 0;
   s->backend->release(f);
   return result == 0 && sync_result == 0 ? AX_OK : AX_E_IO;
+}
+ax_i32 ax_app_transient_open(void* context) {
+  struct ax_service_scope* s = scope(context);
+  if (!s || !s->paths || !s->paths->open || !s->paths->close || !s->paths->unlink ||
+      !s->paths->mkdir || !s->paths->stat)
+    return AX_E_UNAVAILABLE;
+  ax_status status = AX_OK;
+  static const char* const directories[] = {"/System", "/System/Temp"};
+  for (ax_u32 i = 0; i < 2 && !status; ++i) {
+    status = s->paths->mkdir(s, directories[i]);
+    if (status == AX_E_EXISTS) {
+      struct ax_path_info info;
+      status = s->paths->stat(s, directories[i], &info);
+      if (!status && !(info.attributes & AX_PATH_DIRECTORY))
+        status = AX_E_NOT_DIR;
+    }
+  }
+  if (status)
+    return status;
+  struct transient_file* temporary = s->backend->allocate(sizeof(*temporary));
+  if (!temporary)
+    return AX_E_RESOURCE;
+  *temporary = (struct transient_file){0};
+  struct ax_scope_file* f = &temporary->file;
+  f->raw = TRANSIENT_RAW;
+  f->mode = AX_FILE_UPDATE;
+  static const char prefix[] = "/System/Temp/A";
+  static const char hex[] = "0123456789ABCDEF";
+  for (ax_u32 attempt = 0; attempt < 64u; ++attempt) {
+    if (*tokens(s) > 0x7fffffffu) {
+      status = AX_E_RESOURCE;
+      break;
+    }
+    f->token = (ax_i32)(*tokens(s))++;
+    ax_u32 n = 0;
+    while (prefix[n]) {
+      temporary->path[n] = prefix[n];
+      ++n;
+    }
+    for (ax_u32 i = 0; i < 8; ++i)
+      temporary->path[n++] = hex[(s->app_id >> (28u - 4u * i)) & 15u];
+    temporary->path[n++] = '-';
+    for (ax_u32 i = 0; i < 8; ++i)
+      temporary->path[n++] = hex[((ax_u32)f->token >> (28u - 4u * i)) & 15u];
+    static const char suffix[] = ".TMP";
+    for (ax_u32 i = 0; i < sizeof(suffix); ++i)
+      temporary->path[n++] = suffix[i];
+    status = s->paths->open(s, temporary->path,
+                            AX_PATH_READ | AX_PATH_WRITE | AX_PATH_CREATE | AX_PATH_EXCLUSIVE,
+                            &f->external);
+    if (status != AX_E_EXISTS)
+      break;
+  }
+  if (status) {
+    s->backend->release(f);
+    return status;
+  }
+  f->next = s->files;
+  s->files = f;
+  return f->token;
 }
 static ax_i32 path_open(void* context, const char* path, ax_u32 flags) {
   struct ax_service_scope* s = scope(context);
@@ -779,9 +878,32 @@ ax_status ax_services_end(struct ax_service_scope* s) {
   if (s->child_scopes)
     return AX_E_BUSY;
   ax_app_managed_redraw(s);
-  while (s->files)
-    if (ax_app_file_close(s, s->files->token) != AX_OK)
+  struct ax_scope_file** link = &s->files;
+  while (*link) {
+    struct ax_scope_file* f = *link;
+    if (f->raw == TRANSIENT_RETIRED_RAW) {
       result = AX_E_IO;
+      link = &f->next;
+      continue;
+    }
+    int transient = f->raw == TRANSIENT_RAW;
+    ax_status closed = ax_app_file_close(s, f->token);
+    if (closed != AX_OK)
+      result = AX_E_IO;
+    if (transient && closed != AX_OK) {
+      if (f->external)
+        return AX_E_BUSY; /* Genuinely live ownership cannot be retired. */
+      /* The stream is provably consumed. Permanent media failure may leave
+       * /System/Temp/A<app>-<token>.TMP for explicit recovery. Forget the
+       * pathname now, including an unexpected host-owned BUSY: never delete
+       * a host replacement after ownership changes. No retry spin. */
+      f->raw = TRANSIENT_RETIRED_RAW;
+      ((struct transient_file*)f)->path[0] = 0;
+      /* Keep only this error marker across a later volume-end BUSY. It has
+       * no pathname action and cannot delete a host replacement on retry. */
+      link = &f->next;
+    }
+  }
   while (s->directories)
     if (directory_close(s, s->directories->token) != AX_OK)
       result = AX_E_IO;
@@ -791,6 +913,11 @@ ax_status ax_services_end(struct ax_service_scope* s) {
       return ended; /* Retain the scope and owner until a later safe retry. */
     if (ended != AX_OK)
       result = AX_E_IO;
+  }
+  while (s->files) {
+    struct ax_scope_file* retired = s->files;
+    s->files = retired->next;
+    s->backend->release(retired);
   }
   while (s->blocks)
     ax_app_mem_free(s, s->blocks->data);

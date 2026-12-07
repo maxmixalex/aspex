@@ -107,11 +107,13 @@ avoids allocation and filesystem calls. Its completion wait has no timeout.
 Those properties do not establish a generic thread, queue or timer API.
 
 The current allocator and service scope assume the main interpreter thread.
-More critically, `integration/module.c` unloads an application after cleanup
-even when cleanup reports an error. Adding asynchronous resources and merely
-returning `AX_E_BUSY` from cleanup would still permit callback code to unload.
-This requires a coordinated loader/invocation change before any such public
-capability can be enabled.
+The recovered exit path originally unloaded an application after cleanup even
+when cleanup returned busy. The integration now retains the launch frame, image,
+scope and API until repeated cleanup confirms quiescence. Fault-injected child,
+maintenance and root-scope tests cover multiple busy returns and reject reentrant
+launch/maintenance attempts while ownership is retained. Terminal I/O errors
+after ownership is consumed remain distinct from busy. This barrier is necessary
+but does not by itself implement threads, callbacks or newlib thread reentrancy.
 
 This is an extension constraint, not a reproduced fault in normal synchronous
 AXF launch. That child cannot create child scopes or enter USB through the
@@ -135,7 +137,7 @@ states. Stop new submissions, invalidate stale-generation delivery, request
 original cancellation where verified, and drain acknowledgements before
 releasing either scope or application code. A deadline or cancellation request
 does not prove quiescence. If completion cannot be proved, retain ownership;
-the existing unconditional unload path cannot be used. Queue-full submission
+the retained exit frame cannot be discarded. Queue-full submission
 must return busy without invoking the callback inline. Timeouts remain in
 documented firmware units until a real timebase conversion is established.
 

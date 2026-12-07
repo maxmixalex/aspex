@@ -15,6 +15,18 @@ struct environment {
   uint32_t running;
   uint32_t diagnostic_armed;
 };
+/* A busy cleanup still owns the invocation's scope, API, stack and image.
+ * Keep this complete call frame alive while the original scheduler drains its
+ * owners. A timeout cannot prove quiescence and must never authorize unload. */
+static ax_status finish_scope(struct ax_service_scope* scope) {
+  ax_status status;
+  do {
+    status = ax_services_end(scope);
+    if (status == AX_E_BUSY)
+      ax_services.key_wait(100);
+  } while (status == AX_E_BUSY);
+  return status;
+}
 static ax_status stock_language(void* context, ax_u32* language) {
   struct environment* environment = context;
   if (!environment || !environment->shell || !language)
@@ -84,7 +96,7 @@ static ax_status launch(void* context, const char* path, ax_i32* app_result) {
       status = AX_E_TYPE;
     }
     *app_result = trace.app_status ? trace.app_status : (ax_i32)result.value.number;
-    ax_status cleaned = ax_services_end(&child);
+    ax_status cleaned = finish_scope(&child);
     if (!status && cleaned)
       status = AX_E_IO;
   }
@@ -167,7 +179,7 @@ static ax_status maintenance_execute(struct axl_image* image,
     if (!status)
       status = archived;
   }
-  ax_status cleaned = ax_services_end(&scope);
+  ax_status cleaned = finish_scope(&scope);
   int32_t synced = ax_stock_storage_sync();
   if (!status && (cleaned || synced))
     status = AX_E_IO;
@@ -230,7 +242,8 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api* boot,
       .text_context = text.context,
       .stock_language = stock_language};
   ax_status status = ax_shell_run(&api, &operations);
-  ax_status cleaned = ax_services_end(&scope);
+  environment.running = 1;
+  ax_status cleaned = finish_scope(&scope);
   environment.shell = 0;
   int32_t synced = ax_stock_storage_sync();
   if ((status == AX_OK || status == AX_SHELL_RESTART) && (cleaned || synced))

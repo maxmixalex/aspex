@@ -26,6 +26,7 @@ enum scenario {
   TOOL_ARCHIVE_ALLOCATION,
   TOOL_ARCHIVE_FINALIZE,
   TOOL_ARCHIVE_BUSY,
+  TOOL_SCOPE_BUSY,
   DIAGNOSTIC_ARM,
   DIAGNOSTIC_ARM_FAILURE,
   DIAGNOSTIC_SCOPE_FAILURE,
@@ -44,9 +45,12 @@ static struct session_fixture {
   unsigned arms, cancels;
   unsigned archive_begins, archive_ends, archive_waits;
   unsigned queries;
+  unsigned cleanup_busy_left, parent_busy_left, cleanup_waits;
+  struct ax_service_scope* waiting_scope;
   int text_available;
   const struct ax_boot_cold_context* cold;
 } fixture;
+static void assert_busy(void);
 const struct ax_text_service ax_scoped_text = {.size = sizeof(ax_scoped_text),
                                                .version = AX_TEXT_VERSION};
 ax_status ax_system_query(void* context, ax_u32 id, ax_u32 version, struct ax_service* result) {
@@ -123,6 +127,19 @@ static ax_status negotiate(ax_u32 major, ax_u32 minor, ax_u32 revision, ax_u32 c
   return AX_OK;
 }
 static ax_u32 wait_key(ax_u32 timeout) {
+  if (fixture.waiting_scope) {
+    assert(timeout == 100);
+    if (fixture.waiting_scope == fixture.child)
+      assert(fixture.child && fixture.live == 1 && fixture.child->app_id);
+    else
+      assert(fixture.waiting_scope == fixture.parent && fixture.parent && !fixture.child &&
+             !fixture.live);
+    if (fixture.parent)
+      assert_busy();
+    ++fixture.cleanup_waits;
+    fixture.waiting_scope = NULL;
+    return AX_KEY_NONE;
+  }
   assert(timeout == 100 && fixture.child && fixture.live && !fixture.ends &&
          fixture.scenario == TOOL_ARCHIVE_BUSY && fixture.archive_ends == 1);
   fixture.archive_waits++;
@@ -174,6 +191,13 @@ ax_status ax_services_share_volume(struct ax_service_scope* child,
   return fixture.share_error;
 }
 ax_status ax_services_end(struct ax_service_scope* scope) {
+  assert(!fixture.waiting_scope);
+  unsigned* busy = scope == fixture.parent ? &fixture.parent_busy_left : &fixture.cleanup_busy_left;
+  if (*busy) {
+    --*busy;
+    fixture.waiting_scope = scope;
+    return AX_E_BUSY;
+  }
   ++fixture.ends;
   if (scope == fixture.parent) {
     assert(!fixture.child);
@@ -327,6 +351,8 @@ static ax_status ordinary_calls(const struct ax_api* api, const struct ax_shell_
     fixture.share_error = index % 13 == 0 ? AX_E_IO : 0;
     fixture.invoke_error = index % 17 == 0 ? AXL_E_APP : 0;
     fixture.end_error = index % 19 == 0 ? AX_E_IO : 0;
+    fixture.cleanup_busy_left = !fixture.load_error && index % 7 == 0 ? 3 : 0;
+    unsigned expected_waits = fixture.cleanup_waits + fixture.cleanup_busy_left;
     ax_i32 result = 0;
     ax_status status = ops->launch(ops->context, "/Apps/Hello.axf", &result);
     if (fixture.load_error)
@@ -341,6 +367,7 @@ static ax_status ordinary_calls(const struct ax_api* api, const struct ax_shell_
       assert(status == AX_OK && result == 42);
     assert(!fixture.live && fixture.parent == api->context);
     assert(fixture.loaded == fixture.unloaded);
+    assert(fixture.cleanup_waits == expected_waits && !fixture.waiting_scope);
   }
   fixture.load_error = fixture.share_error = fixture.invoke_error = fixture.end_error = 0;
   ax_i32 result = 0;
@@ -392,7 +419,9 @@ int main(void) {
                              .firmware_revision = AX_REV19148,
                              .capabilities = AX_BOOT_CAP_ENVIRONMENT | AX_BOOT_CAP_RUNTIME_UPDATE};
   struct ax_boot_request request = {.op = AX_BOOT_SHELL};
+  fixture.parent_busy_left = 2;
   assert(ax_runtime_dispatch(&boot, &request) == 0);
+  assert(fixture.cleanup_waits > 2 && !fixture.parent_busy_left && !fixture.waiting_scope);
   assert(fixture.runs == 1 && fixture.begins == fixture.ends && fixture.syncs == 1);
   request.op = AX_BOOT_COMMAND;
   assert((int32_t)ax_runtime_dispatch(&boot, &request) == AX_E_ARGUMENT && fixture.runs == 1);
@@ -467,9 +496,13 @@ int main(void) {
                     {TOOL_UNLOAD_FAILURE, AX_E_IO},
                     {TOOL_ARCHIVE_ALLOCATION, AX_E_RESOURCE},
                     {TOOL_ARCHIVE_FINALIZE, AX_E_IO},
-                    {TOOL_ARCHIVE_BUSY, AX_OK}};
+                    {TOOL_ARCHIVE_BUSY, AX_OK},
+                    {TOOL_SCOPE_BUSY, AX_OK}};
   for (unsigned index = 0; index < sizeof(cold_cases) / sizeof(cold_cases[0]); ++index) {
-    fixture = (struct session_fixture){.scenario = cold_cases[index].scenario, .cold = &cold};
+    fixture = (struct session_fixture){.scenario = cold_cases[index].scenario,
+                                       .cold = &cold,
+                                       .cleanup_busy_left =
+                                           cold_cases[index].scenario == TOOL_SCOPE_BUSY ? 2u : 0u};
     assert((int32_t)ax_runtime_dispatch(&boot, &request) == cold_cases[index].status);
     unsigned scoped = cold_cases[index].scenario != TOOL_LOAD_FAILURE;
     unsigned invoked = scoped && cold_cases[index].scenario != TOOL_ARCHIVE_ALLOCATION;
@@ -478,6 +511,7 @@ int main(void) {
     unsigned waited = cold_cases[index].scenario == TOOL_ARCHIVE_BUSY;
     assert(fixture.archive_begins == scoped && fixture.archive_ends == invoked + waited);
     assert(fixture.archive_waits == waited);
+    assert(fixture.cleanup_waits == (cold_cases[index].scenario == TOOL_SCOPE_BUSY ? 2u : 0u));
     assert(fixture.invoked == invoked && !fixture.live && fixture.loaded == fixture.unloaded);
   }
   return 0;

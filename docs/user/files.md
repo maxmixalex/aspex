@@ -1,4 +1,4 @@
-# Ordinary files in Aspex 3.0
+# Ordinary files and storage
 
 The Runtime contains the file Shell; it is not a separately installed Files
 application. AXFs are ordinary FAT files. Copying or inspecting one does not
@@ -11,6 +11,7 @@ execute it, and RUN does not register a per-application original App object.
 | `/Resources` | External application assets |
 | `/Documents` | Shared documents and public example data |
 | `/System` | Native environment state |
+| `/System/Settings` | Saved Shell language, status and sorting preferences |
 | `/System/Updates` | Default AXRT Runtime update location; other folders work too |
 
 The SDK accepts `ASPEX:/Documents/file.txt`, `aspex:/Documents/file.txt` and
@@ -25,16 +26,41 @@ support, then safely eject. The host and calculator cannot write the same FAT
 volume at the same time. Model USB behavior and physical-device/host acceptance
 are recorded separately in [compatibility](compatibility.md).
 
-Initial native preparation creates a 32 MiB volume when no volume exists and
-space is available. DISK displays the FAT capacity and free space, plus the
-original filesystem's available space. Create/grow supports 16/32/64 MiB choices
-and a custom whole-MiB value. The backend checks actual representation and space
-limits. It never treats all physical NAND capacity as free user storage.
+Genuine first use asks you to select and confirm a volume size: 32 MiB by
+default, 16 MiB, 64 MiB or a custom whole-MiB value. Cancelling leaves file/disk
+tools available but keeps RUN blocked until preparation completes. An existing
+volume is never silently replaced. Existing or damaged migration/cleanup records
+also block CREATE; recover the original volume and retry. The backend checks
+actual representation and available space for creation and growth.
+
+**Disk → Disk information** has separate pages for the Aspex FAT volume and
+original storage. Each shows total, used and free in KiB; PREV/NEXT or Left/Right
+changes page. Used is the valid total minus its own free count. Unknown readings
+show `?`; they are not zero. Values are rounded down to whole KiB. These are
+filesystem/allocator counts, not the physical NAND capacity.
+
+| Storage category | Meaning |
+|---|---|
+| Active Aspex volume | Its total/free describe space inside the current FAT container. Deleting an ordinary file frees FAT space inside it. |
+| Current container in original storage | The container itself occupies original storage, including FAT space that is free inside it. The two views overlap and must not be added. |
+| Historical/inactive containers | Migration or replacement growth may retain old or pending container files outside the active FAT volume. They consume original storage separately. |
+| Migration originals/backups | Preserved original files and backups may coexist with migrated copies. Their retention is part of the migration/recovery procedure. |
+| Original-system reserve/metadata | The original allocator determines what is allocatable. The current service does not itemize reserve/metadata or expose raw NAND space as extra usable capacity. |
+
+The Shell does not invent separate sizes for old containers, backups or reserve.
+Original used/free totals reflect the original allocator; a category breakdown
+needs a maintenance inventory. Keep recovery artifacts until the corresponding
+migration/cleanup operation has been validated. Deleting files inside Aspex does
+not automatically shrink the outer container or reclaim old containers.
 
 Compatible new geometry can grow in place. A legacy volume may need an inactive
 replacement copy, requiring space for that copy while retaining the old volume.
 If a grow operation fails, follow its error and verify the current capacity;
 no successful growth is reported until the backend commits it.
+
+[Settings](settings.md) controls the capacity status bar. A normal AXRT update
+keeps this ordinary file volume, including `/System/Settings`. The preference
+format and write-failure behavior are documented there.
 
 ## File operations
 

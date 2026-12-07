@@ -51,6 +51,12 @@ SDK_FILES = (
     "apps/resources/sdk.txt",
     "sdk/app.ld",
     "sdk/build_libraries.py",
+    "sdk/cpp_profile.py",
+    "sdk/src/cpp_port.cpp",
+    "sdk/cpp-profile.md",
+    "sdk/examples/cpp-hello/manifest.json",
+    "sdk/examples/cpp-hello/main.cpp",
+    "sdk/examples/cpp-hello/README.md",
     "sdk/src/newlib_port.c",
     "sdk/src/unicode.c",
     "sdk/src/ax_softgfx.c",
@@ -69,6 +75,8 @@ SDK_FILES = (
     "tools/json_data.py",
     "toolchain/install.py",
     "toolchain/packages.json",
+    "toolchain/install_cpp.py",
+    "toolchain/cpp-packages.json",
     "toolchain/env.sh",
 )
 LICENSE_FILES = (
@@ -77,6 +85,7 @@ LICENSE_FILES = (
     "sdk/licenses/GPL-3.txt",
     "sdk/licenses/gcc-runtime-exception.txt",
     "sdk/licenses/gcc-debian-packaging.txt",
+    "sdk/licenses/libstdcxx-debian-packaging.txt",
     "sdk/licenses/README.md",
 )
 ARCHIVE_HOST_FILES = (
@@ -313,6 +322,12 @@ ordinary AXFs. It creates no original-App envelope or Program installer.
 The full repository supplies tests and CI tasks; this focused kit supplies all
 imports and source inputs needed by its application build.
 
+The optional synchronous C++17 profile is documented in `sdk/cpp-profile.md`.
+Its separate pinned dependencies are installed with `toolchain/install_cpp.py`;
+`sdk/examples/cpp-hello/manifest.json` builds the independent C++ sample. Ordinary
+C builds do not need those dependencies. Exceptions, RTTI, TLS and threads remain
+unavailable in this profile.
+
 Copy AXFs into `ASPEX:/Apps/`, safely eject USB, open the single original
 **Aspex** entry and select **RUN** in its built-in Shell. `main` return or C
 `exit` returns to the same Shell session. The Shell remains in the Runtime.
@@ -456,7 +471,7 @@ def sdk_entries(version: str) -> dict[str, bytes]:
             if not source.is_relative_to(ROOT):
                 raise ValueError("Bundled SDK application sources must belong to this checkout")
             sources.add(source.relative_to(ROOT).as_posix())
-    for directory, suffixes in (("sdk/include", {".h"}),):
+    for directory, suffixes in (("sdk/include", {".h", ".hpp"}),):
         sources.update(
             str(path.relative_to(ROOT))
             for path in (ROOT / directory).iterdir()

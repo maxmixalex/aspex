@@ -1,87 +1,66 @@
-# Aspex 3.0
+# Aspex
 
 **在 HP 39gII 原厂操作系统内运行的常驻 ARM 应用环境。**
 
 [English](README.md) · [快速开始](docs/zh-CN/quickstart.md) ·
-[Shell 手册](docs/zh-CN/manual.md) · [架构](docs/zh-CN/architecture.md) ·
-[C SDK](docs/zh-CN/hello-world.md) · [兼容性](docs/zh-CN/compatibility.md)
+[Shell 手册](docs/zh-CN/manual.md) · [设置与语言](docs/zh-CN/settings.md) ·
+[文件与容量](docs/zh-CN/files.md)
 
-原厂 Apps 列表中只有一个 **Aspex** 入口。打开它，或按 **ALPHA + APPS**，
-即可进入 Runtime 内置的文件 Shell。选中普通 `.axf` 文件并按 **RUN**，
-应用便执行原生 ARM 代码；退出后返回同一个 Shell 目录和选中项。
-整个会话期间 Runtime 保持常驻。
+从原厂 Apps 打开 **Aspex**，或按 **ALPHA + APPS**，进入内置文件 Shell。
+选中普通 `.axf` 文件即可运行应用；应用结束后返回同一个目录和选中项。
+Runtime 在整个会话期间保持常驻，在 Shell 主界面按 ON/C 返回原厂界面。
 
-应用、资源和文档都是 Aspex FAT 卷上的普通文件，可通过 USB 大容量存储传输，
-也可直接在 Shell 中管理。应用私有数据按稳定的应用 ID 存放，重命名或移动
-AXF 不会改变其数据目录。SDK 提供标准 C `main`、newlib、动态内存、图形、
-按键和随机访问文件接口。
+应用、资源和文档通过 USB 大容量存储复制。Shell 支持文件图标、多选、复制、
+移动、重命名、删除、新建目录、排序、详情和文本预览。应用私有数据按稳定 ID
+保存，移动或重命名 AXF 不改变其数据目录。
 
-**3.0.0 当前是开发候选版本。** 已实现功能、主机测试和 ARM 合约测试，
-与完整的原厂系统验收分开记录。[3.0 验收记录](docs/zh-CN/acceptance-3.0.0.md)
-标明具体模型版本和未完成项目。本候选版本不宣称真机部署、Rev 17818 原生支持，
-也不宣称已经完成 Windows/macOS USB 大容量存储验收。
+**本分支正在开发 3.1。** 设置页和中英文资源已经实现；原厂字体文字服务、批量
+图形服务仍为可选开发功能，原系统验收期间在默认 Runtime 构建中保持关闭。
+默认构建使用英文 ASCII 回退界面。具体构建的测试结果见
+[验收记录](docs/acceptance.md)和[兼容性](docs/zh-CN/compatibility.md)；源码、
+宿主测试和 ARM 合约测试不等于实体机验收。
 
-## 组成
-
-| 组件 | 职责 |
-|---|---|
-| 常驻 Bootstrap，ABI 1.4 | 原厂入口和快捷键、Runtime 选择、不可变恢复 Runtime、暂存启动诊断 |
-| 独立 AXRT Runtime 3.0 | 常驻 Shell、AXF 校验与加载、应用资源作用域、FAT 和 USB 服务 |
-| 普通 AXF 应用 | 独立链接的 ARM 程序、显示元数据和所需 API 声明 |
-| FAT 卷 | `/Apps`、`/Data`、`/Resources`、`/Documents`、`/System/Updates` |
-| C SDK，ABI 1.7 | newlib 标准 C、图形、按键、私有/公共文件及目录操作 |
-| 模型与主机工具 | 可复现构建、只读检查、检查点和逐项验收 |
-
-正常发行包包含 GraphPad、Hello World、Tally 和 Standard C 四个应用。
-Shell 属于 Runtime；正常 3.0 分发不再生成独立 Files AXF、每应用原厂 App
-封装或 Program 安装器。
-
-## 使用
+## 开始使用
 
 在已安装匹配 Bootstrap 的环境中：
 
-1. 从原厂 Apps 打开 **Aspex**，或按 **ALPHA + APPS**。
-2. 进入 **DISK → USB TRANSFER**，将 AXF 复制到 `/Apps`，资源复制到
-   `/Resources`，然后在电脑端安全弹出 USB 卷。
-3. 选中 AXF，按 **RUN** 或 ENTER。应用正常退出后返回常驻 Shell。
+1. 打开 **Aspex**。真正首次缺盘时选择容量并确认创建；默认 **32 MiB**，
+   也可选择 16 MiB、64 MiB 或自定义整数 MiB。
+2. 按两次 **更多（More）**，进入 **磁盘 → USB 传输**。把 AXF 放到 `/Apps`，
+   公共资源放到 `/Resources`，文档放到 `/Documents`，随后在电脑安全弹出。
+3. 选中 AXF，按 **运行（Run）** 或 ENTER。应用退出后返回 Shell。
+4. 按 **更多 → 更多 → 设置**，或进入 **菜单 → 设置**，调整语言、容量显示及
+   默认排序。**保存**提交修改，**返回**放弃预览。
 
-Shell 提供单选/多选、翻页、目录选择、复制、移动、重命名、删除、新建目录、
-排序、文件详情和文本预览。**SHIFT** 或 **MORE** 切换三页软键菜单。
-默认 FAT 容量为 32 MiB；DISK 菜单显示卷容量、原厂文件系统剩余空间并提供显式扩容。
-请求扩容时保留现有文件，不会静默格式化已有卷。
+状态栏可显示剩余容量、剩余百分比、可用／总量、两个独立容量条，或隐藏。
+磁盘信息分别显示 Aspex 卷和原系统存储的总量、已用、可用量；Aspex 容器已计入
+原系统占用，两组总量不能相加。[容量说明](docs/zh-CN/files.md)区分当前容器、
+历史容器、迁移备份与保留空间。
 
-Runtime 更新仍是独立 `.axrt` 文件。在 Shell 中选中并确认 **UPDATE**，
-系统验证并提交非活动存储槽；退出并重新进入 Aspex 后使用新 Runtime。
-首次安装 Bootstrap 属于特定固件版本的系统部署，参见[部署说明](docs/zh-CN/deployment.md)。
-普通 Runtime 会话仍兼容 Bootstrap ABI 1.3 前缀；暂存启动诊断需要包内的 ABI 1.4。
+更新 Runtime 时选中 `.axrt` 并确认 **更新**，退出再进入 Aspex 后生效。
+普通文件卷和已保存设置独立于 Runtime 双槽。首次安装 Bootstrap 属于系统部署，
+支持版本和检查步骤见[部署指南](docs/zh-CN/deployment.md)。
 
-## 构建与开发
+## 按任务查找文档
 
-使用 Python 3.12+、Poetry 2.x 和锁定的 Linux ARM GCC/newlib 工具链。
-不带 `--stock` 的源码构建不需要 HP 固件：
+| 任务 | 文档 |
+|---|---|
+| 日常使用 | [快速开始](docs/zh-CN/quickstart.md)、[手册](docs/zh-CN/manual.md)、[设置](docs/zh-CN/settings.md) |
+| 管理文件与空间 | [文件与容量](docs/zh-CN/files.md)、[常见问题](docs/zh-CN/faq.md) |
+| 编写应用 | [C SDK](sdk/README.md)、[Hello World](docs/zh-CN/hello-world.md)、[示例](apps/README.md) |
+| 构建与维护 | [构建指南](docs/building.md)、[架构](docs/zh-CN/architecture.md)、[开发文档](docs/development/README.md) |
+| 查看验证边界 | [验收记录](docs/acceptance.md)、[兼容性](docs/zh-CN/compatibility.md) |
 
-```sh
-poetry sync
-poetry run python toolchain/install.py --download
-export PATH="$PWD/toolchain/sysroot/usr/bin:$PATH"
-poetry run python reproduce.py --out build/aspex-3.0
-poetry run python tools/bundle_platform.py --build-dir build/aspex-3.0 --out dist/platform
-```
+普通应用是独立 ARM 文件，正常分发采用一个 Aspex 入口及内置 Shell。
+SDK、ABI 与维护工具的详细约定集中在开发文档。
 
-流程先构建 Runtime，再把完全相同的 AXRT 字节嵌入 Bootstrap 作为恢复数据，
-随后独立构建应用并运行加载器、Shell、资源所有权、FatFs 和 ARM newlib 合约测试。
-正常包排除旧版测试样例、HP 固件、NAND 状态、工具链归档和模拟器二进制。
-内附 SDK 可以独立构建四个应用，公开包包含校验和及许可声明。
+## 历史版本与许可
 
-[编写应用](docs/zh-CN/hello-world.md) · [文件 API](docs/zh-CN/file-services.md) ·
-[应用示例](apps/README.md)
+[2.x 记录](docs/acceptance.md)、[旧画面](docs/media/README.md)、
+[Windows 工具](docs/zh-CN/windows.md)和[旧模拟器包](docs/zh-CN/emulator.md)保留
+对应版本的工作流。其中的 Catalog、Files、完整 App 结构和媒体不作为当前 Shell
+的展示或新候选的验收证据。
 
-## 历史记录与许可
-
-[2.x 验收记录](docs/acceptance.md)和[旧画面](docs/media/README.md)只对应当时的精确构建。
-其中的 Catalog、Files 和完整 App 工作流属于旧架构，不能作为 3.0 的截图或验收结论。
-模型、USB 主机和真机结果继续分别记录在[兼容性表](docs/zh-CN/compatibility.md)中。
-
-Aspex 自有代码采用 [MIT 许可](LICENSE)。EmuGII/QEMU 修改继续遵守上游 GPL，
-newlib、libgcc 和其他依赖的声明见 [THIRD-PARTY.md](THIRD-PARTY.md)。
-公开包不包含 HP 固件。Aspex 是独立项目，与 HP 无隶属关系。
+Aspex 自有代码采用 [MIT 许可](LICENSE)。EmuGII/QEMU 修改继续遵守上游 GPL；
+newlib、libgcc 等依赖的声明见 [THIRD-PARTY.md](THIRD-PARTY.md)。公开包不包含
+HP 固件。Aspex 是独立项目，与 HP 无隶属关系。

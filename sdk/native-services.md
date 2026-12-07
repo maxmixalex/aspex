@@ -1,7 +1,7 @@
 # Optional native services / 可选原生服务
 
 This is the **3.1 development contract**, not a claim of a completed 3.1 release.
-The default Runtime build keeps the new original-font and batch-graphics
+The default Runtime build keeps the new original-font, batch-graphics and display-request
 providers unavailable. An explicit `--experimental-services` Runtime build
 enables them for original-OS acceptance. The build receipt records that choice.
 No application needs these providers to use the existing basic API.
@@ -39,7 +39,7 @@ if (status == AX_OK && service.table_bytes >= sizeof(struct ax_graphics_api)) {
 }
 ```
 
-Inspect the descriptor's flags. Current providers are marked
+Inspect the descriptor's flags. Text, batch graphics and display requests are marked
 `AX_SERVICE_EXPERIMENTAL | AX_SERVICE_UI_THREAD`: call them synchronously on
 the original foreground invocation. Table, context, file handles and surfaces
 cannot escape that invocation. A parent suspended by a child cannot draw.
@@ -82,8 +82,8 @@ Querying, measuring and reading font/locale metadata do not acquire G0.
 Drawing obtains the trusted ordinary foreground surface only after text
 validation, saves its temporary child field and restores it before returning.
 An unexpected backend failure may leave a painted prefix; errors still restore
-the borrowed state. Applications decide when to present through the existing
-managed redraw service. Scope teardown restores the original display context.
+the borrowed state. Applications can request display transfer through the separate
+display service below. Scope teardown restores the original display context.
 
 ## Batch graphics
 
@@ -106,8 +106,46 @@ caller-supplied stock pointer or LCD register is accepted.
   `libaspex_softgfx.a`; submit the resulting image or region in one call.
 - Empty clipped regions do not borrow G0. A failed `describe` leaves its
   output unchanged. An unsupported original surface returns unavailable.
-- The batch call does not present implicitly. Use managed redraw explicitly
-  after composing the intended frame; no per-pixel original redraw is needed.
+- The batch call does not present implicitly. Use `aspex_display_present(api)`
+  after composing the intended frame. Legacy `redraw` and `managed_redraw`
+  restore the original UI and must not be used to present application pixels.
+
+## Display request versus UI restoration
+
+`aspex_display.h` defines service ID 5, version 1. Its `present(context)` operation
+requests transfer of the current ordinary G0 backing through the original display
+service. It retains the invocation's managed surface and the original active
+refresh interval. Disabled, suspended or alternate display configurations are
+unavailable. It does not select another buffer, pixel format, gray mode or clock.
+
+```c
+#include "aspex_display.h"
+
+/* Compose a complete frame using the managed surface or drawing services. */
+ax_status status = aspex_display_present(api);
+if (status != AX_OK && status != AX_E_UNAVAILABLE) {
+    /* Return through the application's normal error/cleanup path. */
+}
+/* On older Runtimes, unavailable leaves the existing periodic refresh path. */
+```
+
+`AX_OK` certifies that the original request returned. It is not a DMA fence or
+proof that an LCD frame has appeared. Keep the application invocation alive while
+waiting for input. Never use legacy redraw as a fallback for unavailable: it
+reconstructs the original calculator view and can overwrite the application.
+Keep `managed_redraw` for explicit exit restoration; Runtime cleanup also restores
+an outstanding managed surface. Model acceptance checks the request, unchanged
+G0 contents, the actual LCD pixels and subsequent normal original-OS operation.
+
+## Other scoped providers
+
+| Service ID | Version | Scope |
+|---|---|---|
+| 3, transient files | 1 | Exclusive temporary files owned by this invocation; used by the optional paged-memory library |
+| 4, system information | 1 | Read-only Aspex and original storage information; no storage-management capability is granted |
+
+Both carry `AX_SERVICE_UI_THREAD`. Read their individual headers and the
+[paged-memory guide](paged-memory.md) for ownership and error contracts.
 
 ## Evidence and limits
 
@@ -123,7 +161,7 @@ by this increment.
 ## 中文
 
 本文描述 **3.1 开发中的接口**，不代表 3.1 已完成发行。默认 Runtime 不开放原厂
-文字和批量图形提供程序；只有显式使用 `--experimental-services` 构建的开发候选
+文字、批量图形和显示请求提供程序；只有显式使用 `--experimental-services` 构建的开发候选
 才提供它们，构建记录会保存此选择。基础 AXF 不依赖这些能力。
 
 ABI 1.8 在原有 132 字节表之后追加 `query_service`，新表为 136 字节，旧前缀与
@@ -148,8 +186,17 @@ ABI 1.8 在原有 132 字节表之后追加 `query_service`，新表为 136 字�
 尺寸、步幅、缓冲区、裁剪和别名，不接受应用给出的原厂地址。当前普通可绘制区域
 为 256×127；Gray8 会量化到原厂逻辑灰阶，三像素组依次具有 3/3/2 位存储精度。
 这不能证明物理 LCD 具有 256 级灰度。此接口不接管 LCD、DMA 或中断，也不自动
-刷新；应用完成合成后显式调用受管理刷新。Alpha、图元、精灵等软件功能优先链接
+刷新；应用完成合成后可调用 `aspex_display_present(api)`。Alpha、图元、精灵等软件功能优先链接
 可选静态库，再批量提交结果。
+
+显示服务 ID 5、版本 1 与旧 `redraw` / `managed_redraw` 有不同用途：新 `present`
+请求原厂显示服务传输当前 G0 内容，保留当前作用域的表面借用及原有活动刷新间隔；
+旧接口重建原厂界面，只用于退出恢复。不可将旧接口作为新服务不可用时的刷新回退。
+旧 ABI 可继续使用原厂已有的周期刷新。`AX_OK` 只表示原厂请求返回，不是 DMA 完成
+屏障或 LCD 已显示的证明；真实验收需核对 G0、实际 LCD 及返回原厂后的行为。
+
+服务 ID 3 提供作用域所有的排他临时文件，供可选分页内存库使用；ID 4 提供只读
+双卷容量信息，不把存储管理权限重新交给普通应用。两者都是前台作用域服务。
 
 查询、字体度量和语言读取不申请 G0。文字与图形调用只临时借用原厂表面，并恢复
 临时字段；作用域结束负责原厂界面恢复。宿主检测和合成 ARM 指令测试分别验证

@@ -8,13 +8,15 @@ scripts still produce every target binary and execute the C contract tests.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
 import subprocess
 import sys
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypedDict
@@ -31,11 +33,15 @@ from migration.check_removal import compile_command as removal_compile_command
 from storage.check import compile_command as storage_compile_command
 from tests.test_archive_sink import archive_compile_command
 from tests.test_catalog_control import compile_command
+from tests.test_diagnostic_apps import compile_command as diagnostic_compile_command
+from tests.test_display_services_arm import build_command as display_arm_compile_command
 from tests.test_finalizer_fence import compile_command as fence_compile_command
 from tests.test_graphics_services import compile_command as graphics_compile_command
 from tests.test_msc_tree_native import compile_command as msc_tree_compile_command
 from tests.test_platform import platform_compile_command
 from tests.test_sdk_extensions import compile_command as extension_compile_command
+from tests.test_sdk_paged import compile_command as paged_compile_command
+from tests.test_sdk_paged_runtime import compile_command as paged_runtime_compile_command
 from tests.test_sdk_unicode import compile_command as unicode_compile_command
 from tests.test_shell import shell_compile_command
 from tests.test_shell_localization import compile_command as localization_compile_command
@@ -81,6 +87,7 @@ RECEIPTS = (
     "finalizer-build/build.json",
     "optional-sdk/build.json",
     "optional-example/build-report.json",
+    "memory-benchmark/build-report.json",
     "graphics-arm/build.json",
     "runtime-experimental/build.json",
 )
@@ -90,6 +97,75 @@ class CompileEntry(TypedDict):
     directory: str
     file: str
     arguments: list[str]
+
+
+def source_identity(root: Path = ROOT, *, output: Path | None = None) -> dict[str, str]:
+    """Hash maintained native sources, headers, build scripts and locked inputs."""
+    listed = subprocess.run(
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+    )
+    suffixes = {
+        ".c",
+        ".h",
+        ".cc",
+        ".cpp",
+        ".cxx",
+        ".hpp",
+        ".hxx",
+        ".s",
+        ".inc",
+        ".ld",
+        ".py",
+        ".json",
+        ".toml",
+        ".cfg",
+        ".yaml",
+        ".yml",
+    }
+    names = {"Makefile", "poetry.lock", ".clang-format", ".clang-tidy"}
+    paths = {Path(os.fsdecode(name)) for name in listed.stdout.split(b"\0") if name}
+    return {
+        str(path): hashlib.sha256((root / path).read_bytes()).hexdigest()
+        for path in sorted(paths)
+        if (path.suffix.lower() in suffixes or path.name in names)
+        and path.parts[0] != "docs"
+        and (root / path).is_file()
+        and (output is None or not (root / path).resolve().is_relative_to(output.resolve()))
+    }
+
+
+@contextmanager
+def source_guard(output: Path, root: Path = ROOT) -> Iterator[None]:
+    before = source_identity(root, output=output)
+    try:
+        yield
+    finally:
+        after = source_identity(root, output=output)
+        changed = sorted(
+            path for path in before.keys() | after.keys() if before.get(path) != after.get(path)
+        )
+        output.mkdir(parents=True, exist_ok=True)
+        (output / "source-identity.json").write_text(
+            json.dumps(
+                {
+                    "schema": "aspex.native-check-source.v1",
+                    "before": before,
+                    "after": after,
+                    "changed": changed,
+                    "result": "invalidated" if changed else "unchanged",
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        if changed:
+            raise RuntimeError(
+                "Native check run invalidated: source/build inputs changed: " + ", ".join(changed)
+            )
 
 
 def run(command: Sequence[str], environment: dict[str, str]) -> None:
@@ -119,7 +195,7 @@ def sources(suffixes: tuple[str, ...]) -> list[Path]:
 
 def format_sources(check: bool, env: dict[str, str]) -> None:
     options = ["--dry-run", "--Werror"] if check else ["-i"]
-    run(["clang-format", *options, *map(str, sources((".c", ".h")))], env)
+    run(["clang-format", *options, *map(str, sources((".c", ".h", ".cpp", ".hpp")))], env)
 
 
 def new_output() -> Path:
@@ -172,6 +248,19 @@ def build(output: Path, env: dict[str, str]) -> None:
             str(output / "optional-example"),
             "--dist",
             str(output / "optional-example/dist"),
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "apps/build.py",
+            "--manifest",
+            "sdk/examples/memory-benchmark/manifest.json",
+            "--out",
+            str(output / "memory-benchmark"),
+            "--dist",
+            str(output / "memory-benchmark/dist"),
         ],
         env,
     )
@@ -236,10 +325,14 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(reader_target_compile_command(output / "analysis-reader-driver"))
     result.append(fence_compile_command(output / "analysis-finalizer-fence"))
     result.append(unicode_compile_command(output / "analysis-unicode"))
-    for name in ("softgfx", "mathui"):
+    result.append(paged_compile_command(output / "analysis-paged"))
+    result.append(paged_runtime_compile_command(output / "analysis-paged-runtime"))
+    result.append(diagnostic_compile_command(output / "analysis-diagnostics"))
+    for name in ("softgfx", "mathui", "mathdoc"):
         result.append(extension_compile_command(output / ("analysis-" + name), name))
     result.append(text_services_compile_command(output / "analysis-text"))
     result.append(text_arm_compile_command(output / "analysis-text-arm.elf"))
+    result.append(display_arm_compile_command(output / "analysis-display-arm.elf"))
     result.append(graphics_compile_command(output / "analysis-graphics"))
     for enabled in (False, True):
         result.append(
@@ -351,12 +444,41 @@ def main() -> None:
         format_sources(args.check, env)
         return
     output = args.out.resolve() if args.out else new_output()
-    if args.task == "cpp-check":
+    with source_guard(output):
+        check_task(args.task, output, env)
+
+
+def check_task(task: str, output: Path, env: dict[str, str]) -> None:
+    if task == "cpp-check":
         format_sources(True, env)
     build(output, env)
-    if args.task in ("cpp-tidy", "cpp-check"):
+    if task in ("cpp-tidy", "cpp-check"):
         tidy(output, env)
-    if args.task in ("cpp-test", "cpp-check"):
+    if task in ("cpp-test", "cpp-check"):
+        # This lane already requires ARM GCC. Execute both target contracts
+        # here even when the portable Python matrix omits the toolchain.
+        run(
+            [
+                sys.executable,
+                "-m",
+                "unittest",
+                "tests.test_text_services_arm",
+                "tests.test_display_services_arm",
+                "-v",
+            ],
+            env,
+        )
+        run(
+            [
+                sys.executable,
+                "sdk/tests/check_memory_benchmark.py",
+                "--axf",
+                str(output / "memory-benchmark/dist/memory-benchmark-0.1.0.axf"),
+                "--out",
+                str(output / "memory-benchmark/arm-contract.json"),
+            ],
+            env,
+        )
         run(
             [
                 sys.executable,
@@ -380,6 +502,20 @@ def main() -> None:
             ],
             env,
         )
+        for minor in (7, 8):
+            run(
+                [
+                    sys.executable,
+                    "apps/diagnostics/tests/check_arm.py",
+                    "--dist",
+                    str(output / "apps"),
+                    "--out",
+                    str(output / ("diagnostics-abi" + str(minor))),
+                    "--api-minor",
+                    str(minor),
+                ],
+                env,
+            )
         run([sys.executable, "-m", "unittest", "tests.test_archive_producer_arm", "-v"], env)
         run([sys.executable, "hardware/reader/check_protocol.py"], env)
         run(

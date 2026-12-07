@@ -233,4 +233,7 @@ const char* const ax_shell_strings_en[AXS_COUNT] = {
     [AXS_FREE_PREFIX] = "Free ",
     [AXS_ASPEX] = "Aspex",
     [AXS_OS] = "OS",
+    [AXS_USED_KIB] = "Used KiB ",
+    [AXS_INCLUDES_ASPEX_CONTAINERS] = "Includes current/old Aspex disks",
+    [AXS_BACKUPS_RESERVE_NOT_ITEMIZED] = "Backups/reserve not itemized",
 };

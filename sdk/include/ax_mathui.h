@@ -37,6 +37,11 @@ int axm_init(struct axm_tree* tree, struct axm_node* nodes, uint16_t capacity);
 int axm_insert(struct axm_tree* tree, char ascii);
 int axm_backspace(struct axm_tree* tree);
 int axm_select(struct axm_tree* tree, uint16_t leaf, size_t cursor);
+enum axm_direction { AXM_LEFT, AXM_RIGHT, AXM_UP, AXM_DOWN };
+/* Use boxes from a successful unchanged layout. Left/right cross leaf edges;
+ * up/down choose the nearest field in that direction and clamp the cursor.
+ * No movement at an outer edge is successful and leaves selection unchanged. */
+int axm_move(struct axm_tree* tree, const struct axm_box*, enum axm_direction);
 /* Wrap the selected leaf. Existing text becomes child0; other leaves are empty.
  * Selects child1 when present. INTEGRAL/SUM slots:body,lower,upper,variable.
  * MATRIX2 slots are row-major; ROW/POWER/FRACTION use2 children, ROOT uses1. */

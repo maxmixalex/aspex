@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = {
     "softgfx": ("sdk/src/ax_softgfx.c", "sdk/src/ax_font.c", "sdk/tests/graphics_test.c"),
     "mathui": ("sdk/src/ax_mathui.c", "sdk/tests/mathui_test.c"),
+    "mathdoc": ("sdk/src/ax_mathdoc.c", "sdk/tests/mathdoc_test.c"),
 }
 
 
@@ -57,6 +58,9 @@ class ExtensionContracts(unittest.TestCase):
 
     def test_natural_templates_and_invalid_trees(self) -> None:
         self.verify("mathui")
+
+    def test_math_documents_and_exact_reuse(self) -> None:
+        self.verify("mathdoc")
 
 
 if __name__ == "__main__":

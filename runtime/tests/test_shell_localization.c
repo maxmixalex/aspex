@@ -10,6 +10,7 @@ static ax_status language_result, font_result, draw_result;
 static unsigned native_draws, native_measures, language_reads;
 static int text_cookie, language_cookie;
 static char last_draw[AX_TEXT_MAX_BYTES + 1u];
+static char capacity_rows[3][128];
 static int saw_chinese, saw_cpu, saw_battery, saw_clock;
 
 static ax_status native_language(void* context, ax_u32* out) {
@@ -69,6 +70,10 @@ static ax_status native_draw(void* context, const char* data, ax_u32 bytes,
   assert(native_measure(context, data, bytes, style, rect->width, out) == AX_OK);
   copy_bytes(last_draw, data, bytes);
   last_draw[bytes] = 0;
+  if (rect->x == 4 && (rect->y == 27 || rect->y == 45 || rect->y == 63)) {
+    assert(bytes < sizeof(capacity_rows[0]));
+    copy_bytes(capacity_rows[(rect->y - 27) / 18], last_draw, bytes + 1u);
+  }
   if (strstr(last_draw, "设置"))
     saw_chinese = 1;
   if (!strcmp(last_draw, ax_shell_string(2, AXS_CPU_LOAD_UNAVAILABLE)))
@@ -181,6 +186,22 @@ static void bridge_and_layout(const char* directory) {
   original_language(s);
   assert(s->language == 1 && s->stock_language_status == AX_E_UNAVAILABLE);
   raw_language = 2;
+  /* The optional locale tail is independent of the three drawing entries.
+   * Allocate exactly the old text prefix so ASan checks the read boundary. */
+  size_t text_prefix = offsetof(struct ax_text_service, current_language);
+  struct ax_text_service* old_text = malloc(text_prefix);
+  assert(old_text);
+  copy_bytes(old_text, &native_text, (ax_u32)text_prefix);
+  old_text->size = (ax_u32)text_prefix;
+  struct ax_shell_ops prefix_ops = native_ops;
+  prefix_ops.text = old_text;
+  s->ops = &prefix_ops;
+  presentation(s);
+  assert(s->text_service == old_text && s->language == 2);
+  old_text->size -= 1;
+  presentation(s);
+  assert(!s->text_service && s->language == 1);
+  free(old_text);
   /* A complete preview prefix must keep working after appending text fields. */
   size_t prefix = offsetof(struct ax_shell_ops, text);
   struct ax_shell_ops* old = malloc(prefix);
@@ -211,6 +232,11 @@ static void bridge_and_layout(const char* directory) {
   assert(!key_index);
   draw_result = AX_OK;
   assert(!live_allocations && !live_handles);
+  present_result = AX_E_IO;
+  key_sequence(0, 0);
+  assert(ax_shell_run(&api, &native_ops) == AX_E_IO);
+  assert(!key_index && !live_allocations && !live_handles);
+  present_result = AX_OK;
   KEYS(AX_KEY_F6, AX_KEY_F6, AX_KEY_F5, AX_KEY_F6, AX_KEY_ON_C);
   assert(ax_shell_run(&api, &native_ops) == AX_OK);
   END_KEYS;
@@ -348,12 +374,56 @@ static void utf8_preview(const char* directory) {
   shell_free(s);
 }
 
+static void capacity_details(const char* directory) {
+  setup(directory, "capacity-details");
+  struct shell* s = shell_new();
+  s->ops = &native_ops;
+  s->preferences.language = AX_SHELL_LANGUAGE_ENGLISH;
+  presentation(s);
+  capacity(s, 1);
+  disk_information_frame(s, 0);
+  assert(!strcmp(capacity_rows[0], "Capacity KiB 32768"));
+  assert(!strcmp(capacity_rows[1], "Used KiB 8768"));
+  assert(!strcmp(capacity_rows[2], "Free KiB 24000"));
+  disk_information_frame(s, 1);
+  assert(!strcmp(capacity_rows[0], "Capacity KiB 131072"));
+  assert(!strcmp(capacity_rows[1], "Used KiB 69632"));
+  assert(!strcmp(capacity_rows[2], "Free KiB 61440"));
+  s->disk.free_sectors = AX_STORAGE_UNKNOWN_FREE;
+  disk_information_frame(s, 0);
+  assert(!strcmp(capacity_rows[0], "Capacity KiB 32768"));
+  assert(!strcmp(capacity_rows[1], "Used KiB ?"));
+  assert(!strcmp(capacity_rows[2], "Free KiB ?"));
+  s->disk_status = AX_E_RANGE;
+  disk_information_frame(s, 0);
+  assert(!strcmp(capacity_rows[0], "Capacity KiB ?"));
+  assert(!strcmp(capacity_rows[1], "Used KiB ?"));
+  s->original_space_status = AX_E_UNAVAILABLE;
+  disk_information_frame(s, 1);
+  assert(!strcmp(capacity_rows[0], "Capacity KiB ?"));
+  assert(!strcmp(capacity_rows[1], "Used KiB ?"));
+  assert(!strcmp(capacity_rows[2], "Free KiB ?"));
+  s->original_space_status = AX_OK;
+  s->original_space.total_bytes = s->original_space.free_bytes = 0;
+  disk_information_frame(s, 1);
+  assert(!strcmp(capacity_rows[0], "Capacity KiB ?"));
+  KEYS(AX_KEY_F2, AX_KEY_F1, AX_KEY_F2, AX_KEY_F6);
+  disk_information(s);
+  END_KEYS;
+  assert(!strcmp(capacity_rows[0], "Capacity KiB 131072"));
+  assert(!strcmp(capacity_rows[1], "Used KiB 69632"));
+  assert(!strcmp(capacity_rows[2], "Free KiB 61440"));
+  assert(status_count == 2 && space_count == 2);
+  shell_free(s);
+}
+
 int main(int argc, char** argv) {
   assert(argc == 2 && setlocale(LC_CTYPE, "C.UTF-8"));
   strings_and_language();
   bridge_and_layout(argv[1]);
   persistent_page(argv[1]);
   capacity_cache(argv[1]);
+  capacity_details(argv[1]);
   utf8_preview(argv[1]);
   assert(opened == closed && !live_handles && !live_allocations);
   puts("Shell localization, UTF-8 layout, settings failures and cached capacity: PASS");

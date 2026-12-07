@@ -114,6 +114,28 @@ static void graphics_line(void* surface, ax_i32 x1, ax_i32 y1, ax_i32 x2, ax_i32
 static void graphics_redraw(void* surface) {
   ((void (*)(void*, ax_u32))AX19148_REDRAW)(surface, 0);
 }
+ax_status ax_services_display_present(void* context) {
+  const struct ax_service_scope* scope = ax_resource_scope(context);
+  if (!scope)
+    return AX_E_HANDLE;
+  if (scope->child_scopes)
+    return AX_E_BUSY;
+  ax_u32* surface = graphics_surface();
+  if (!surface || scope->surface != surface || surface[4] != AX19148_G0_PIXELS)
+    return AX_E_UNAVAILABLE;
+  /* The original request cancels the old display timer, selects this same
+   * backing, transfers it, and schedules the original interval again. Reject
+   * disabled/suspended/alternate configurations; never invent a refresh rate.
+   * This is a foreground original-service call, not an interrupt callback. */
+  // NOLINTBEGIN(clang-analyzer-core.FixedAddressDereference)
+  ax_i32 interval = *(const volatile ax_i32*)AX19148_DISPLAY_PERIOD;
+  ax_u32 pixels = *(const volatile ax_u32*)AX19148_DISPLAY_PIXELS;
+  // NOLINTEND(clang-analyzer-core.FixedAddressDereference)
+  if (interval <= 0 || (ax_u32)interval > 65535u || pixels != AX19148_G0_PIXELS)
+    return AX_E_UNAVAILABLE;
+  ((void (*)(ax_u32, ax_u32))AX19148_DISPLAY_REQUEST)(pixels, (ax_u32)interval);
+  return AX_OK;
+}
 ax_status ax_services_stock_language(void* context, ax_u32* output) {
   if (!output)
     return AX_E_ARGUMENT;

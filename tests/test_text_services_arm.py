@@ -181,6 +181,12 @@ class TextMachine:
 
 class TextArmContracts(unittest.TestCase):
     def test_actual_arm_layout_and_state(self) -> None:
+        if (
+            not os.environ.get("CROSS_COMPILE")
+            and shutil.which("arm-none-eabi-gcc") is None
+            and not (ROOT / "toolchain/sysroot/usr/bin/arm-none-eabi-gcc").is_file()
+        ):
+            self.skipTest("ARM GCC is required; this contract is mandatory in the ARM gate")
         with tempfile.TemporaryDirectory(prefix="aspex-text-arm-") as temporary:
             elf = Path(temporary) / "text.elf"
             built = subprocess.run(build_command(elf), capture_output=True, text=True, check=False)

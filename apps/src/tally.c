@@ -1,5 +1,6 @@
 #include "aspex_sdk.h"
 #include "aspex_text.h"
+#include "aspex_display.h"
 
 /* Private data follows the stable application ID across AXF moves/renames.
  * The public tally is an ordinary shared FAT file visible in the Shell. */
@@ -44,8 +45,8 @@ static void draw_number(const struct ax_api* api, void* surface, ax_i32 y, ax_u3
   } while (value);
   aspex_draw_text(api, surface, 152, y, text + offset, 7);
 }
-static void draw(const struct ax_api* api, void* surface, ax_u32 private_count, ax_u32 public_count,
-                 const char* status) {
+static ax_status draw(const struct ax_api* api, void* surface, ax_u32 private_count,
+                      ax_u32 public_count, const char* status) {
   for (ax_i32 y = 0; y < 127; ++y)
     api->line(surface, 0, y, 255, y, 0);
   aspex_draw_text(api, surface, 86, 9, "ASPEX TALLY", 7);
@@ -57,6 +58,8 @@ static void draw(const struct ax_api* api, void* surface, ax_u32 private_count, 
   aspex_draw_text(api, surface, 12, 76, status, 7);
   aspex_draw_text(api, surface, 12, 94, "F1 PRIVATE  F2 PUBLIC", 7);
   aspex_draw_text(api, surface, 12, 110, "F5 SAVE     F6 SHELL", 7);
+  ax_status status_code = aspex_display_present(api);
+  return status_code == AX_E_UNAVAILABLE ? AX_OK : status_code;
 }
 int main(void) {
   const struct ax_api* api = aspex_api();
@@ -71,7 +74,8 @@ int main(void) {
   int public_loaded = load_tally(api, 1, &public_count);
   const char* status =
       private_loaded && public_loaded ? "SAVED COUNTS RESTORED" : "NEW OR UNREADABLE COUNTS";
-  draw(api, surface, private_count, public_count, status);
+  if (draw(api, surface, private_count, public_count, status))
+    return 4;
   for (;;) {
     ax_u32 key = api->key_wait(100);
     if (key == AX_KEY_F6 || key == AX_KEY_ON_C)
@@ -91,7 +95,8 @@ int main(void) {
       status = private_saved && public_saved ? "BOTH COUNTS SAVED" : "SAVE FAILED   RETRY F5";
     } else
       continue;
-    draw(api, surface, private_count, public_count, status);
+    if (draw(api, surface, private_count, public_count, status))
+      return 4;
   }
   return api->managed_redraw(api->context) == AX_OK ? 0 : 3;
 }

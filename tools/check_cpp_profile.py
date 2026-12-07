@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""Run the optional pinned C++ SDK gate without adding dependencies to C builds."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.bundle_platform import sdk_entries
+from tools.json_data import list_value, load_object, str_value
+from tools.project import environment, source_guard
+
+ROOT = Path(__file__).resolve().parents[1]
+PYTHON_SOURCES = [
+    "apps/build.py",
+    "sdk/cpp_profile.py",
+    "sdk/tests/check_cpp_profile.py",
+    "toolchain/install_cpp.py",
+    "tools/bundle_platform.py",
+    "tools/check_cpp_profile.py",
+    "tests/test_cpp_profile.py",
+    "tests/test_platform_bundle.py",
+]
+CPP_SOURCES = [
+    "sdk/include/aspex_cpp.hpp",
+    "sdk/src/cpp_port.cpp",
+    "sdk/examples/cpp-hello/main.cpp",
+    "sdk/tests/cpp_contract.cpp",
+]
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def check(output: Path, cpp: Path, prefix: str) -> None:
+    output.mkdir(parents=True, exist_ok=False)
+    env = environment()
+    resolved = shutil.which(prefix + "gcc", path=env["PATH"])
+    if resolved is None:
+        raise FileNotFoundError("Install pinned ARM GCC/newlib with toolchain/install.py")
+    prefix = str(Path(resolved).absolute()).removesuffix("gcc")
+    commands: list[dict[str, object]] = []
+    report: dict[str, object] = {
+        "schema": "aspex.cpp-profile-gate.v1",
+        "status": "FAIL",
+        "commands": commands,
+        "original_os_execution": False,
+        "lcd_publication_validated": False,
+        "physical_device_acceptance": False,
+    }
+
+    def run(argv: list[str], *, cwd: Path = ROOT, isolated: bool = False) -> None:
+        command_env = dict(env)
+        if isolated:
+            command_env["PYTHONPATH"] = ""
+        completed = subprocess.run(
+            argv, cwd=cwd, env=command_env, capture_output=True, text=True, check=False
+        )
+        commands.append(
+            {
+                "argv": argv,
+                "cwd": str(cwd),
+                "returncode": completed.returncode,
+                "stdout": completed.stdout,
+                "stderr": completed.stderr,
+            }
+        )
+        print(f"{'PASS' if completed.returncode == 0 else 'FAIL'} {' '.join(argv)}", flush=True)
+        if completed.returncode:
+            raise RuntimeError(completed.stdout + completed.stderr)
+
+    def build(name: str, manifest: str) -> None:
+        run(
+            [
+                sys.executable,
+                "apps/build.py",
+                "--toolchain-prefix",
+                prefix,
+                "--cpp-dir",
+                str(cpp),
+                "--manifest",
+                manifest,
+                "--out",
+                str(output / name),
+                "--dist",
+                str(output / (name + "-dist")),
+            ]
+        )
+
+    try:
+        with source_guard(output):
+            run(["ruff", "check", *PYTHON_SOURCES])
+            run(["ruff", "format", "--check", *PYTHON_SOURCES])
+            run(["mypy", *PYTHON_SOURCES])
+            run(["clang-format", "--dry-run", "--Werror", *CPP_SOURCES])
+            run(
+                [
+                    sys.executable,
+                    "-m",
+                    "unittest",
+                    "tests.test_cpp_profile",
+                    "tests.test_platform_bundle",
+                    "tests.test_sdk_libraries",
+                    "tests.test_project_identity",
+                    "-v",
+                ]
+            )
+            build("sample", "sdk/examples/cpp-hello/manifest.json")
+            build("contract", "sdk/tests/cpp-contract.json")
+            checked: set[str] = set()
+            for name in ("sample", "contract"):
+                built = load_object(output / name / "build-report.json")
+                for raw in list_value(built["commands"]):
+                    command = [str_value(value) for value in list_value(raw)]
+                    if "-c" not in command:
+                        continue
+                    at = command.index("-c")
+                    source = command[at + 1]
+                    if not source.endswith(".cpp") or source in checked:
+                        continue
+                    # Use the exact GCC target/include configuration, omitting only
+                    # the GCC-only code-generation flag Clang does not recognize.
+                    flags = [value for value in command[1:at] if value != "-fno-gnu-unique"]
+                    run(["clang-tidy", source, "--", "--target=arm-none-eabi", *flags])
+                    checked.add(source)
+            expected_cpp = {str((ROOT / source).resolve()) for source in CPP_SOURCES[1:]}
+            if checked != expected_cpp:
+                raise ValueError("C++ analysis coverage differs from the maintained sources")
+
+            sample = output / "sample-dist/cpp-hello-0.1.0.axf"
+            run(
+                [
+                    sys.executable,
+                    "sdk/tests/check_cpp_profile.py",
+                    "--sample",
+                    str(sample),
+                    "--contract",
+                    str(output / "contract-dist/cpp-contract.axf"),
+                    "--out",
+                    str(output / "arm-contract.json"),
+                ]
+            )
+            # Exercise the actual distribution allowlist, ZIP extraction and an
+            # isolated Python import path, not another in-repository build.
+            entries = sdk_entries("3.1.0")
+            kit_archive, kit = output / "sdk.zip", output / "extracted-sdk"
+            with zipfile.ZipFile(kit_archive, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                for name, data in sorted(entries.items()):
+                    archive.writestr(name, data)
+            with zipfile.ZipFile(kit_archive) as archive:
+                archive.extractall(kit)  # All names come from checked member_name().
+            for script in ("toolchain/install.py", "toolchain/install_cpp.py"):
+                run([sys.executable, "-I", str(kit / script), "--help"], cwd=kit, isolated=True)
+            run(
+                [
+                    sys.executable,
+                    "-I",
+                    str(kit / "apps/build.py"),
+                    "--toolchain-prefix",
+                    prefix,
+                    "--cpp-dir",
+                    str(cpp),
+                    "--manifest",
+                    str(kit / "sdk/examples/cpp-hello/manifest.json"),
+                    "--out",
+                    str(output / "standalone"),
+                    "--dist",
+                    str(output / "standalone-dist"),
+                ],
+                cwd=kit,
+                isolated=True,
+            )
+            standalone = output / "standalone-dist/cpp-hello-0.1.0.axf"
+            if sample.read_bytes() != standalone.read_bytes():
+                raise ValueError("Extracted SDK sample differs from repository build")
+            run(
+                [
+                    sys.executable,
+                    "-I",
+                    str(kit / "apps/build.py"),
+                    "--toolchain-prefix",
+                    prefix,
+                    "--cpp-dir",
+                    str(output / "deliberately-absent-cpp-inputs"),
+                    "--out",
+                    str(output / "ordinary-c"),
+                    "--dist",
+                    str(output / "ordinary-c-dist"),
+                ],
+                cwd=kit,
+                isolated=True,
+            )
+            report.update(
+                {
+                    "arm_contract": load_object(output / "arm-contract.json"),
+                    "cpp_translation_units_checked": len(checked),
+                    "sdk_files": {
+                        name: hashlib.sha256(data).hexdigest() for name, data in entries.items()
+                    },
+                    "sdk_zip_sha256": sha256(kit_archive),
+                    "sample_axf_sha256": sha256(sample),
+                    "standalone_byte_identical": True,
+                    "ordinary_c_without_cpp_inputs": True,
+                }
+            )
+        report["status"] = "PASS"
+    finally:
+        (output / "check.json").write_text(json.dumps(report, indent=2) + "\n")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, default=ROOT / "build/cpp-profile")
+    parser.add_argument("--cpp-dir", type=Path, default=ROOT / ".cache/cpp-sysroot")
+    parser.add_argument(
+        "--toolchain-prefix", default=os.environ.get("CROSS_COMPILE", "arm-none-eabi-")
+    )
+    args = parser.parse_args()
+    check(args.out.resolve(), args.cpp_dir.resolve(), args.toolchain_prefix)
+
+
+if __name__ == "__main__":
+    main()

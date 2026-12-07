@@ -1,5 +1,6 @@
 #include "aspex_sdk.h"
 #include "aspex_text.h"
+#include "aspex_display.h"
 
 /* This application is linked independently of Bootstrap and Runtime. */
 int main(void) {
@@ -17,6 +18,9 @@ int main(void) {
   aspex_draw_text(api, surface, 95, 49, "HELLO WORLD", 7);
   aspex_draw_text(api, surface, 74, 66, "NATIVE C ON HP 39GII", 7);
   aspex_draw_text(api, surface, 80, 108, "F6 OR ON TO SHELL", 7);
+  ax_status presented = aspex_display_present(api);
+  if (presented && presented != AX_E_UNAVAILABLE)
+    return 3;
 
   for (;;) {
     ax_u32 key = api->key_wait(100);

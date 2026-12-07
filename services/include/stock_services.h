@@ -122,6 +122,7 @@ ax_i32 ax_app_file_open_workspace(void*, const char*, ax_u32);
 ax_i32 ax_app_file_read(void*, ax_i32, void*, ax_u32);
 ax_i32 ax_app_file_write(void*, ax_i32, const void*, ax_u32);
 ax_status ax_app_file_close(void*, ax_i32);
+ax_i32 ax_app_transient_open(void*);
 ax_i32 ax_app_file_seek(void*, ax_i32, ax_i32, ax_u32);
 ax_i32 ax_app_file_size(void*, ax_i32);
 extern const struct ax_path_api ax_path_services;

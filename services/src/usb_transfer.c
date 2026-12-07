@@ -72,7 +72,7 @@ ax_status ax_storage_create(void* context, ax_u32 sectors) {
   struct ax_service_scope* scope = ax_resource_scope(context);
   if (!scope)
     return AX_E_ARGUMENT;
-  if (scope->path_parent)
+  if (scope->path_parent || scope->files || scope->directories || scope->child_scopes)
     return AX_E_BUSY;
   if (!sectors)
     sectors = AX_EXCHANGE_DEFAULT_SECTORS;
@@ -107,6 +107,10 @@ ax_status ax_storage_transfer(void* context) {
   struct ax_service_scope* scope = ax_resource_scope(context);
   if (!scope)
     return AX_E_ARGUMENT;
+  /* Includes cleanup-only transient tokens whose underlying FAT stream has
+   * already closed. Their pathname must not outlive a host ownership change. */
+  if (scope->files || scope->directories || scope->child_scopes)
+    return AX_E_BUSY;
   struct ax_exchange* volume;
   ax_status result = ax_exchange_scope_volume(scope, &volume);
   if (result != AX_OK)

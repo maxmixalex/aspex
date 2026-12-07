@@ -21,12 +21,19 @@ ROOT = Path(__file__).resolve().parents[1]
 LIBRARIES = {
     "unicode": ("sdk/src/unicode.c",),
     "softgfx": ("sdk/src/ax_softgfx.c", "sdk/src/ax_font.c"),
-    "mathui": ("sdk/src/ax_mathui.c",),
+    "mathui": ("sdk/src/ax_mathui.c", "sdk/src/ax_mathdoc.c"),
+    "paged": ("sdk/src/paged.c", "sdk/src/paged_api.c"),
 }
 HEADERS = {
     "unicode": ("sdk/include/aspex_unicode.h", "services/include/aspex.h"),
     "softgfx": ("sdk/include/ax_softgfx.h",),
-    "mathui": ("sdk/include/ax_mathui.h",),
+    "mathui": ("sdk/include/ax_mathui.h", "sdk/include/ax_mathdoc.h"),
+    "paged": (
+        "sdk/include/aspex_paged.h",
+        "sdk/include/aspex_services.h",
+        "sdk/include/aspex_transient_service.h",
+        "services/include/aspex.h",
+    ),
 }
 FLAGS = (
     "-mcpu=arm926ej-s",

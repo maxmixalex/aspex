@@ -2,6 +2,7 @@
 #include "aspex_text.h"
 #include "ax_shell_locale.h"
 #include "aspex_text_service.h"
+#include "aspex_display.h"
 
 /* Original Rev19148 keyboard numbering, also used by the stock USB key
  * reports. The physical ALPHA legends run A..Z over keys 16..35,37..44.
@@ -132,7 +133,9 @@ static void presentation(struct shell* s) {
   if (s->ops &&
       s->ops->size >=
           __builtin_offsetof(struct ax_shell_ops, text_context) + sizeof(s->ops->text_context) &&
-      s->ops->text && s->ops->text->size >= sizeof(struct ax_text_service) &&
+      s->ops->text &&
+      s->ops->text->size >=
+          __builtin_offsetof(struct ax_text_service, draw) + sizeof(s->ops->text->draw) &&
       s->ops->text->version == AX_TEXT_VERSION && s->ops->text->font_info &&
       s->ops->text->measure && s->ops->text->draw) {
     struct ax_text_font_info font = {.size = sizeof(font)};
@@ -284,7 +287,18 @@ static void shorten(char* out, const char* in, ax_u32 capacity, int tail) {
   }
   out[used] = 0;
 }
+static void present(struct shell* s) {
+  if (!s->text_status && s->screen) {
+    ax_status status = aspex_display_present(s->api);
+    if (status && status != AX_E_UNAVAILABLE)
+      s->text_status = status;
+  }
+}
 static ax_u32 key(struct shell* s) {
+  /* Finish the frame before blocking for input. Drawing only changes G0's
+   * backing. Legacy managed_redraw restores the original UI and must not be
+   * used here. Older providers retain their original periodic refresh path. */
+  present(s);
   if (s->text_status)
     return AX_KEY_ON_C;
   ax_u32 value;
@@ -1325,6 +1339,7 @@ static void busy(struct shell* s, const char* heading, const char* path) {
   title(s, heading);
   text_tail(s, 4, 42, 248, path, 7);
   text(s, 4, 77, tr(s, AXS_PLEASE_KEEP_THE_CALCULATOR_ON), 7);
+  present(s);
 }
 static ax_status create_volume(struct shell* s);
 static void migrate_data(struct shell* s, int announce_success) {
@@ -1586,6 +1601,7 @@ static void update_progress(void* context, ax_u32 phase, ax_u32 done, ax_u32 tot
       fill(s, 7, 70, (ax_i32)(242u * percent / 100u), 7, 7);
   }
   text(s, 4, 96, tr(s, AXS_PLEASE_KEEP_THE_CALCULATOR_ON), 7);
+  present(s);
 }
 static void update_runtime(struct shell* s, const char* path) {
   struct ax_install_info info;
@@ -2005,6 +2021,64 @@ static ax_status create_volume(struct shell* s) {
   invalidate_capacity(s);
   return s->api->storage->create(s->api->context, sectors);
 }
+static void capacity_line(struct shell* s, ax_i32 y, enum ax_shell_string_id label, int known,
+                          ax_u32 kib) {
+  char line[128];
+  char* value = append(line, tr(s, label));
+  if (known)
+    number(value, kib);
+  else
+    append(value, "?");
+  text(s, 4, y, line, 7);
+}
+static void disk_information_frame(struct shell* s, int original) {
+  if (!clear(s))
+    return;
+  title(s, original ? tr(s, AXS_ORIGINAL_OS) : tr(s, AXS_ASPEX_DISK));
+  int total_known = original ? !s->original_space_status && s->original_space.total_bytes
+                             : !s->disk_status && s->disk.sectors;
+  int free_known =
+      original ? total_known : total_known && s->disk.free_sectors != AX_STORAGE_UNKNOWN_FREE;
+  ax_u32 total = original ? s->original_space.total_bytes / 1024u : s->disk.sectors / 2u;
+  ax_u32 free = original ? s->original_space.free_bytes / 1024u : s->disk.free_sectors / 2u;
+  ax_u32 used = !free_known ? 0
+                : original  ? (s->original_space.total_bytes - s->original_space.free_bytes) / 1024u
+                            : (s->disk.sectors - s->disk.free_sectors) / 2u;
+  capacity_line(s, 27, AXS_CAPACITY_KIB, total_known, total);
+  capacity_line(s, 45, AXS_USED_KIB, free_known, used);
+  capacity_line(s, 63, AXS_FREE_KIB, free_known, free);
+  if (original) {
+    text(s, 4, 82, tr(s, AXS_INCLUDES_ASPEX_CONTAINERS), 7);
+    text(s, 4, 100, tr(s, AXS_BACKUPS_RESERVE_NOT_ITEMIZED), 7);
+  } else if (s->disk_status)
+    text(s, 4, 82, error_text(s, s->disk_status), 7);
+  else {
+    text(s, 4, 82, s->disk.dirty ? tr(s, AXS_REPAIR_DISK_ON_COMPUTER) : tr(s, AXS_FILESYSTEM_CLEAN),
+         7);
+    text(s, 4, 100,
+         s->disk.host_owned ? tr(s, AXS_USB_COMPUTER_OWNS_DISK) : tr(s, AXS_CALCULATOR_OWNS_DISK),
+         7);
+  }
+  const char* const labels[6] = {tr(s, AXS_PREV), tr(s, AXS_NEXT), "", "", "", tr(s, AXS_BACK)};
+  softkeys(s, labels);
+}
+static void disk_information(struct shell* s) {
+  invalidate_capacity(s);
+  capacity(s, 1);
+  int original = 0;
+  for (;;) {
+    disk_information_frame(s, original);
+    if (!s->screen)
+      return;
+    ax_u32 k = key(s);
+    if (k == AX_KEY_F6 || k == AX_KEY_ON_C || k == KEY_ENTER)
+      return;
+    if (k == AX_KEY_F1 || k == AX_KEY_LEFT)
+      original = 0;
+    if (k == AX_KEY_F2 || k == AX_KEY_RIGHT)
+      original = 1;
+  }
+}
 static void disk_menu(struct shell* s) {
   const char* items[5] = {tr(s, AXS_USB_TRANSFER), tr(s, AXS_DISK_INFORMATION),
                           tr(s, AXS_CREATE_ASPEX_DISK), 0, 0};
@@ -2031,38 +2105,7 @@ static void disk_menu(struct shell* s) {
     clear_marks(s);
     refresh(s, 1, 0);
   } else if (selected == 1) {
-    const char* const labels[6] = {"", "", "", "", "", tr(s, AXS_BACK)};
-    invalidate_capacity(s);
-    capacity(s, 1);
-    status = s->disk_status;
-    if (status) {
-      message(s, tr(s, AXS_DISK_INFORMATION), tr(s, AXS_ASPEX_DISK), status);
-      return;
-    }
-    if (!clear(s))
-      return;
-    title(s, tr(s, AXS_ASPEX_DISK));
-    char line[256];
-    number(append(line, tr(s, AXS_CAPACITY_KIB)), s->disk.sectors / 2u);
-    text(s, 4, 27, line, 7);
-    if (s->disk.free_sectors != AX_STORAGE_UNKNOWN_FREE) {
-      number(append(line, tr(s, AXS_FREE_KIB)), s->disk.free_sectors / 2u);
-      text(s, 4, 45, line, 7);
-    }
-    text(s, 4, 64, s->disk.dirty ? tr(s, AXS_REPAIR_DISK_ON_COMPUTER) : tr(s, AXS_FILESYSTEM_CLEAN),
-         7);
-    text(s, 4, 82,
-         s->disk.host_owned ? tr(s, AXS_USB_COMPUTER_OWNS_DISK) : tr(s, AXS_CALCULATOR_OWNS_DISK),
-         7);
-    if (!s->original_space_status) {
-      size_text(append(line, tr(s, AXS_ORIGINAL_OS_FREE)), s->original_space.free_bytes);
-      text(s, 4, 100, line, 7);
-    }
-    softkeys(s, labels);
-    ax_u32 k;
-    do {
-      k = key(s);
-    } while (k != AX_KEY_F6 && k != AX_KEY_ON_C && k != KEY_ENTER);
+    disk_information(s);
   } else if (selected >= 0 && selected == migration_choice) {
     migrate_data(s, 1);
     refresh(s, 1, 0);
@@ -2189,10 +2232,10 @@ static void context_menu(struct shell* s) {
 ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops) {
   if (!api || api->major != AX_ABI_MAJOR || api->size < AX_API_V1_6_BYTES || !api->paths ||
       !api->storage || !api->mem_alloc || !api->mem_free || !api->managed_surface ||
-      !api->key_wait || !api->line || !api->pixel || !api->file_read || !api->file_write ||
-      !api->file_close || !api->file_seek || !api->file_size || !api->storage->status ||
-      !api->storage->create || !api->storage->transfer || !api->storage->inspect ||
-      !api->storage->install ||
+      !api->managed_redraw || !api->key_wait || !api->line || !api->pixel || !api->file_read ||
+      !api->file_write || !api->file_close || !api->file_seek || !api->file_size ||
+      !api->storage->status || !api->storage->create || !api->storage->transfer ||
+      !api->storage->inspect || !api->storage->install ||
       (ops && ops->size < __builtin_offsetof(struct ax_shell_ops, preview)))
     return AX_E_ABI;
   struct shell* s = api->mem_alloc(api->context, sizeof(*s));

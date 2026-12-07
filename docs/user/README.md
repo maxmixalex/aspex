@@ -1,23 +1,34 @@
-# Aspex 3.0 user guides
+# Aspex user guides
 
-Aspex adds a resident ARM environment to the HP 39gII original OS. Open the
-single **Aspex** entry or use **ALPHA + APPS** to reach its built-in Shell.
-Applications are ordinary `.axf` files in the FAT volume. They return to Shell
-when they finish; ON exits Shell back to the original OS.
+Open **Aspex** from the original Apps Catalog or press **ALPHA + APPS**. Run
+ordinary `.axf` files from the built-in Shell and return to the same session.
+ON/C in the main Shell returns to the original OS.
 
-| Guide | Contents |
+| Guide | Everyday task |
 |---|---|
-| [Quick start](quickstart.md) | Enter Shell and run the four examples |
-| [Manual](manual.md) | Keys, menus, application lifecycle and recovery |
-| [Files](files.md) | Navigation, file tools, USB and Runtime updates |
-| [Compatibility](compatibility.md) | Development target and separate acceptance boundaries |
-| [FAQ](faq.md) | Files, private data, capacity and migration |
-| [Model deployment](../installation.md) | Reproducible build and original-updater model workflow |
+| [Quick start](quickstart.md) | Enter Shell, choose initial capacity and run applications |
+| [Manual](manual.md) | Keys, menus, file actions and application return |
+| [Settings and language](settings.md) | Saved preferences, Chinese display, Unicode input limits |
+| [Files and storage](files.md) | USB, capacity accounting, growth and Runtime updates |
+| [FAQ](faq.md) | Private data, capacity and migration questions |
+| [Compatibility](compatibility.md) | Supported target and exact acceptance boundaries |
 
-The current native target is the maintained Rev 19148 ARM model. Final 3.0
-acceptance is tracked separately; physical native deployment is not accepted.
-The older [Windows Manager](windows.md) and [emulator bundle](emulator.md) guides
-retain historical tooling details and do not define the 3.0 installation route.
+This branch develops 3.1. Default Runtime builds retain the English ASCII path;
+original-font text and batch graphics are opt-in development providers. Review
+candidate acceptance before treating a feature as original-OS or physical-device
+validated. Settings behavior and its persistence tests are separate from a claim
+of a completed cold-start or hardware acceptance run.
 
-[简体中文](../zh-CN/README.md) · [Developers](../development/README.md) ·
-[C SDK](../../sdk/README.md)
+## Setup, development and maintenance
+
+Initial setup uses the [deployment guide](../installation.md). Application
+authors use the [SDK](../../sdk/README.md); environment maintainers use the
+[developer index](../development/README.md) and [acceptance records](../acceptance.md).
+
+## Historical tools
+
+The [Windows Manager](windows.md), [old emulator bundle](emulator.md) and
+[2.x media](../media/README.md) document their older versions. They do not define
+the current Shell installation or validate the 3.1 candidate.
+
+[简体中文](../zh-CN/README.md) · [Project overview](../../README.md)

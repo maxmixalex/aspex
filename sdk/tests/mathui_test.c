@@ -55,6 +55,11 @@ int main(void) {
   assert(axm_wrap(&tree, AXM_FRACTION) == 0);
   insert("2");
   check("((x)/(2))");
+  uint16_t numerator = nodes[tree.root].child[0], denominator = nodes[tree.root].child[1];
+  assert(axm_move(&tree, boxes, AXM_UP) == AXM_OK && tree.selected == numerator);
+  assert(axm_move(&tree, boxes, AXM_DOWN) == AXM_OK && tree.selected == denominator);
+  assert(axm_move(&tree, boxes, AXM_RIGHT) == AXM_OK && tree.selected == denominator);
+
   assert(axm_backspace(&tree) == 0);
   char out[512];
   assert(axm_serialize(&tree, out, sizeof(out)) == AXM_INVALID && out[0] == 0);
@@ -73,6 +78,11 @@ int main(void) {
   fill(2, "3");
   fill(3, "4");
   check("((1,2),(3,4))");
+  assert(axm_move(&tree, boxes, AXM_UP) == AXM_OK && tree.selected == nodes[tree.root].child[1]);
+  assert(axm_move(&tree, boxes, AXM_LEFT) == AXM_OK && tree.cursor == 0);
+  assert(axm_move(&tree, boxes, AXM_LEFT) == AXM_OK && tree.selected == nodes[tree.root].child[0]);
+  assert(axm_move(&tree, boxes, AXM_DOWN) == AXM_OK && tree.selected == nodes[tree.root].child[2]);
+
   assert(axm_init(&tree, nodes, 80) == 0);
   insert("x^2");
   assert(axm_wrap(&tree, AXM_INTEGRAL) == 0);

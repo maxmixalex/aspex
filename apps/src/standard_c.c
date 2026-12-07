@@ -5,6 +5,7 @@
 #include <string.h>
 #include "aspex_sdk.h"
 #include "aspex_text.h"
+#include "aspex_display.h"
 
 static int compare(const void* a, const void* b) {
   int x = *(const int*)a, y = *(const int*)b;
@@ -262,6 +263,10 @@ int main(void) {
                     7);
     aspex_draw_text(api, surface, 8, 99, large ? "1 MIB RESOURCE PASS" : "SDK-LARGE.DAT FAIL", 7);
     aspex_draw_text(api, surface, 8, 110, "F1 RUN AGAIN    F6 SHELL", 7);
+    /* Request display transfer without restoring the original UI view. */
+    ax_status presented = aspex_display_present(api);
+    if (presented && presented != AX_E_UNAVAILABLE)
+      return 4;
     for (;;) {
       ax_u32 key = api->key_wait(100);
       if (key == AX_KEY_F6 || key == AX_KEY_ON_C) {

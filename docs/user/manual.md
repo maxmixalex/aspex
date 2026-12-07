@@ -1,4 +1,4 @@
-# Aspex 3.0 Shell manual
+# Aspex Shell manual — 3.1 development
 
 Open the single **Aspex** item in the original Apps Catalog, or press
 **ALPHA + APPS**. The Runtime stays resident while its Shell launches native
@@ -22,7 +22,8 @@ Application metadata can provide the selected row's icon and a larger Details ic
 | DELETE | Confirm deletion of selection or marked items |
 | ON/C | Exit Shell; cancel/back inside a modal operation |
 
-The seven-row cache does not limit the number of directory entries. Sorting
+The native small-font layout shows five file rows; the English ASCII fallback
+shows seven. Both page through directories of any supported size. Sorting
 always places directories first. Available orders are name, type, ascending size
 and newest modification time.
 
@@ -32,9 +33,10 @@ and newest modification time.
 |---|---|---|---|---|---|---|
 | 1 | OPEN / RUN / UPDATE | MARK | COPY | MOVE | MENU | MORE |
 | 2 | PASTE | RENAME | DELETE | MKDIR | TREE | MORE |
-| 3 | SORT | DETAIL | VIEW | DISK | EXIT | MORE |
+| 3 | SORT | DETAIL | VIEW | DISK | SETUP | MORE |
 
-MENU exposes the same operations plus MARK ALL and CLEAR MARKS. Marks belong
+MENU also exposes SETTINGS, REFRESH and EXIT, plus MARK ALL and CLEAR MARKS.
+SETUP opens [language, status and sorting preferences](settings.md). Marks belong
 to the current directory. COPY or MOVE captures the marked items, or the current
 item when none are marked. Navigate to the destination and choose PASTE.
 Existing destinations are retained and a collision is reported; there is no
@@ -45,7 +47,9 @@ DELETE asks for confirmation and includes folder contents. RENAME and MKDIR
 open the name editor. Press ALPHA then a physical letter key, or type digits
 directly. The visible grid offers common punctuation and letters: arrows choose,
 ADD inserts, DEL removes, CASE changes letter case, CLEAR empties the name,
-OK/ENTER accepts and BACK cancels. FAT filename limits still apply.
+OK/ENTER accepts and BACK cancels. Existing Unicode names are preserved and DEL
+removes one complete scalar. The editor currently enters ASCII; Chinese input
+can be supplied through the USB host. FAT filename limits still apply.
 
 TREE is a hierarchical directory picker. OPEN enters a branch, UP returns to
 its parent, ROOT returns to `/`, PREV/NEXT pages folders and USE accepts the
@@ -60,16 +64,25 @@ The Shell shows launch errors or a nonzero application return value.
 
 DETAIL shows the actual file size, FAT modification time and available package
 name, version, icon and requirements. An AXF is not executed merely to inspect it.
-VIEW previews text with wrapped pages; non-ASCII bytes are shown as dots.
+VIEW previews UTF-8 text with pixel-width wrapping when the native text provider
+is available. Missing glyphs and invalid/control bytes use `?`; tabs become
+spaces and CR/LF delimit lines. The fallback replaces each non-ASCII scalar once.
+Long names and paths use bounded ellipsis without changing the actual filename.
 PREV/NEXT move through the preview, TOP returns to byte zero and BACK closes it.
 
 ## Disk and updates
 
-DISK offers USB transfer, capacity information, original OS free space,
-create, grow and, when native migration is configured, RETRY DATA MIGRATION.
-Initial preparation defaults to 32 MiB. Existing volumes are not automatically
-reformatted or enlarged. Growth is explicit and preserves files; insufficient
-space reports an error without pretending the requested capacity was obtained.
+DISK offers USB transfer, disk information, create, grow and, when native
+migration is configured, RETRY DATA MIGRATION. Disk information has two pages:
+Aspex FAT and original storage, each with total, used and free values in KiB.
+PREV/NEXT or Left/Right select the page; BACK closes it. Unknown readings show
+`?`. See [storage accounting](files.md) before comparing the two views.
+
+Genuine first use asks for a size and confirmation: 32 MiB by default, 16 MiB,
+64 MiB or a custom whole-MiB value. Cancelling keeps RUN blocked until preparation
+finishes, while file/disk tools remain available. Existing volumes are not
+reformatted or enlarged automatically. Growth is explicit and preserves files;
+insufficient space reports an error without claiming the requested capacity.
 
 USB transfers ownership of the FAT volume to the host. Safely eject it before
 returning to calculator-side file operations. Dirty media must be checked and
