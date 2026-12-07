@@ -288,6 +288,7 @@ def main() -> None:
     if args.task in ("cpp-tidy", "cpp-check"):
         tidy(output, env)
     if args.task in ("cpp-test", "cpp-check"):
+        run([sys.executable, "-m", "unittest", "tests.test_archive_producer_arm", "-v"], env)
         run([sys.executable, "hardware/reader/check_protocol.py"], env)
         run(
             [

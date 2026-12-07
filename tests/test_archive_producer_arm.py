@@ -18,6 +18,7 @@ import zlib
 from collections import Counter
 from pathlib import Path
 from typing import ClassVar
+from unittest import mock
 
 from unicorn.arm_const import (
     UC_ARM_REG_CPSR,
@@ -302,9 +303,12 @@ class ArchiveProducerARM(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        compiler = shutil.which("arm-none-eabi-gcc") or str(
-            ROOT / "toolchain/sysroot/usr/bin/arm-none-eabi-gcc"
-        )
+        compiler = shutil.which("arm-none-eabi-gcc")
+        local = ROOT / "toolchain/sysroot/usr/bin/arm-none-eabi-gcc"
+        if compiler is None and local.is_file():
+            compiler = str(local)
+        if compiler is None:
+            raise unittest.SkipTest("ARM GCC is required; the ARM contract gate runs this matrix")
         with tempfile.TemporaryDirectory(prefix="aspex-producer-arm-") as temporary:
             output = Path(temporary) / "helper"
             build_helper(output, "archive-v2", compiler)
@@ -627,6 +631,18 @@ class ArchiveProducerARM(unittest.TestCase):
         machine.uc.mem_write(machine.symbols["backing"], words(OUTPUT + 0x8600))
         self.assert_failed(machine)
         self.assertEqual(machine.counts["first"], 0)
+
+
+class ProducerToolchainAvailability(unittest.TestCase):
+    def test_host_only_runner_skips_before_building(self) -> None:
+        with (
+            mock.patch.object(shutil, "which", return_value=None),
+            mock.patch.object(Path, "is_file", return_value=False),
+            mock.patch("subprocess.run") as build,
+        ):
+            with self.assertRaises(unittest.SkipTest):
+                ArchiveProducerARM.setUpClass()
+            build.assert_not_called()
 
 
 if __name__ == "__main__":
