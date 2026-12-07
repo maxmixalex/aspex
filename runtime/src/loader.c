@@ -179,6 +179,7 @@ static int32_t metadata_prefix(const struct axl_io* io, int32_t fd, const uint8_
                                const struct axl_header* h, struct axl_metadata* m, uint32_t* crc) {
   int32_t status;
   m->h = *h;
+  m->minimum_core = axl_u32(b + 24);
   axl_copy(m->internal_name, b + 88, 32);
   m->encoded_bytes = h->metadata_bytes;
   if (h->metadata_bytes) {
@@ -199,6 +200,48 @@ void axl_metadata_free(const struct axl_io* io, struct axl_metadata* m) {
   if (m->allocation && io && io->release)
     io->release(io->user, m->allocation);
   axl_zero(m, sizeof(*m));
+}
+int32_t axl_preview_source(const struct axl_io* io, const struct ax_api* api, axl_source_read read,
+                           void* source, uint32_t source_bytes, struct axl_metadata* m) {
+  if (!m)
+    return AXL_E_ARGUMENT;
+  axl_zero(m, sizeof(*m));
+  if (!io || !io->allocate || !io->release || !read)
+    return AXL_E_ARGUMENT;
+  if (source_bytes < AXL_HEADER_BYTES)
+    return AXL_E_FORMAT;
+  uint8_t b[AXL_HEADER_BYTES];
+  int32_t status = AXL_E_IO;
+  if (read(source, 0, b, sizeof(b)) != sizeof(b))
+    goto done;
+  status = header(b, api, &m->h);
+  if (status)
+    goto done;
+  if (m->h.file_bytes != source_bytes || m->h.metadata_bytes > AXL_PREVIEW_METADATA_MAX) {
+    status = AXL_E_FORMAT;
+    goto done;
+  }
+  m->minimum_core = axl_u32(b + 24);
+  axl_copy(m->internal_name, b + 88, sizeof(m->internal_name));
+  m->encoded_bytes = m->h.metadata_bytes;
+  if (m->encoded_bytes) {
+    m->allocation = io->allocate(io->user, m->encoded_bytes);
+    if (!m->allocation) {
+      status = AXL_E_RESOURCE;
+      goto done;
+    }
+    m->encoded = m->allocation;
+    if (read(source, AXL_HEADER_BYTES, m->allocation, m->encoded_bytes) !=
+        (int32_t)m->encoded_bytes) {
+      status = AXL_E_IO;
+      goto done;
+    }
+  }
+  status = metadata_fields(m);
+done:
+  if (status)
+    axl_metadata_free(io, m);
+  return status;
 }
 int32_t axl_metadata_file(const struct axl_io* io, uint32_t file, const struct ax_api* api,
                           struct axl_metadata* m) {

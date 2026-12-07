@@ -7,6 +7,7 @@
 #define AXL_PLATFORM 0x36435841u /* AXC6; actual Rev19148 Core adapter */
 #define AXL_CORE_VERSION 0x00010007u
 #define AXL_HEADER_BYTES 128u
+#define AXL_PREVIEW_METADATA_MAX 4096u
 #define AXL_CAPS 131071u
 #define AXL_STAGE_FILE 1u /* Legacy staging bank, retained for existing installs. */
 #define AXL_STAGE_BANK1 0xFFFFFFF1u
@@ -112,6 +113,7 @@ struct axl_record {
  * callback. The internal name is always zero-terminated ASCII. */
 struct axl_metadata {
   struct axl_header h;
+  uint32_t minimum_core;
   void* allocation;
   const uint8_t* encoded;
   uint32_t encoded_bytes;
@@ -148,6 +150,13 @@ int32_t axl_put_bytes(const struct axl_io*, uint32_t offset, const void*, uint32
  * previous stage remains selected until the complete copy is read back and
  * synchronized. Memory use is bounded independently of package size. */
 typedef int32_t (*axl_source_read)(void*, uint32_t offset, void*, uint32_t count);
+/* Unverified display preview, not a validation or execution permission. Reads
+ * one header and at most AXL_PREVIEW_METADATA_MAX bytes of metadata, with no
+ * image/CRC/relocation reads. The caller supplies the actual source length and
+ * owns its open/close lifetime. Allocates metadata only; free it on success.
+ * Errors clear metadata. Complete validation remains required before RUN. */
+int32_t axl_preview_source(const struct axl_io*, const struct ax_api*, axl_source_read,
+                           void* source, uint32_t source_bytes, struct axl_metadata*);
 /* Read-only package validation, including every relocation offset and target.
  * Both adapters must address the same stable source. Allocates metadata only,
  * never an executable image/BSS/stack, and never publishes or invokes code.

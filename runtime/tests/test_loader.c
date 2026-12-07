@@ -229,11 +229,19 @@ static struct file fixture_app(void) {
 struct source_fixture {
   const struct file* file;
   int fail;
+  unsigned calls, bytes, highest_end, fail_call, short_call;
 };
 static int32_t read_source(void* context, uint32_t offset, void* out, uint32_t bytes) {
-  const struct source_fixture* source = context;
-  if (source->fail || offset > source->file->n || bytes > source->file->n - offset)
+  struct source_fixture* source = context;
+  ++source->calls;
+  source->bytes += bytes;
+  if (offset + bytes > source->highest_end)
+    source->highest_end = offset + bytes;
+  if (source->fail || source->calls == source->fail_call || offset > source->file->n ||
+      bytes > source->file->n - offset)
     return -1;
+  if (source->calls == source->short_call && bytes)
+    --bytes;
   for (uint32_t index = 0; index < bytes; ++index)
     ((unsigned char*)out)[index] = source->file->data[offset + index];
   return (int32_t)bytes;
@@ -316,7 +324,7 @@ static void source_validation(struct fixture* f, const struct axl_io* io) {
   struct file checked = original;
   struct axl_metadata metadata = {0};
   struct axl_image image = {0};
-  struct source_fixture source = {&f->files[1], 0};
+  struct source_fixture source = {.file = &f->files[1]};
   unsigned publishes = f->publishes, truncates = f->truncate_opens;
   put(checked.data + 68, 0x80000u);
   put(checked.data + 76, 24u + 0x80000u);
@@ -360,6 +368,139 @@ static void source_validation(struct fixture* f, const struct axl_io* io) {
   CHECK(f->publishes == publishes && f->truncate_opens == truncates);
   clean(f);
 }
+static struct file preview_fixture(unsigned metadata_bytes) {
+  CHECK(metadata_bytes >= 40 && !(metadata_bytes & 3u));
+  struct file file = fixture_app();
+  for (unsigned i = 0; i < 24; ++i)
+    file.data[128 + metadata_bytes + i] = file.data[128 + i];
+  for (unsigned i = 0; i < metadata_bytes; ++i)
+    file.data[128 + i] = 0;
+  file.n += metadata_bytes;
+  file.data[8] = 2;
+  put(file.data + 16, 0x10004);
+  put(file.data + 24, 0x10004);
+  put(file.data + 120, metadata_bytes);
+  put(file.data + 128, AXL_METADATA_NAME);
+  put(file.data + 132, 7);
+  for (unsigned i = 0; i < 7; ++i)
+    file.data[136 + i] = (unsigned char)"Preview"[i];
+  put(file.data + 144, AXL_METADATA_ICON);
+  put(file.data + 148, 16);
+  put(file.data + 152, 0x00080008u);
+  put(file.data + 156, AXL_ICON_MONO1);
+  for (unsigned i = 0; i < 8; ++i)
+    file.data[160 + i] = 0xAA;
+  if (metadata_bytes > 40) {
+    CHECK(metadata_bytes >= 48);
+    put(file.data + 168, 0x77u);
+    put(file.data + 172, metadata_bytes - 48);
+  }
+  rechecksum(&file);
+  return file;
+}
+static void source_preview(struct fixture* f, const struct axl_io* io) {
+  struct file good = preview_fixture(40);
+  struct axl_metadata metadata;
+  struct source_fixture source = {.file = &f->files[1]};
+  unsigned opens = f->opens, closes = f->closes, publishes = f->publishes;
+  f->allocation_limit = AXL_PREVIEW_METADATA_MAX;
+  f->files[1] = preview_fixture(AXL_PREVIEW_METADATA_MAX);
+  put(f->files[1].data + 68, 0x80000u);
+  put(f->files[1].data + 76, 24u + 0x80000u);
+  CHECK(axl_preview_source(io, &api, read_source, &source, f->files[1].n, &metadata) == AXL_OK);
+  CHECK(source.calls == 2 && source.bytes == 4224 && source.highest_end == 4224);
+  CHECK(metadata.minimum_core == 0x10004 && metadata.icon_width == 8 && metadata.icon_height == 8);
+  CHECK(metadata.display_name_bytes == 7 && !memcmp(metadata.display_name, "Preview", 7));
+  CHECK(f->allocs == 1 && f->opens == opens && f->closes == closes && f->publishes == publishes);
+  axl_metadata_free(io, &metadata);
+  clean(f);
+  f->allocation_limit = 0;
+
+  /* Neither a corrupt body nor invalid relocation data is authenticated by a
+   * display preview. The existing complete validator and RUN still reject it. */
+  for (unsigned scenario = 0; scenario < 3; ++scenario) {
+    f->files[1] = good;
+    unsigned body = AXL_HEADER_BYTES + 40;
+    if (scenario == 0)
+      f->files[1].data[body] ^= 1;
+    else if (scenario == 1)
+      f->files[1].data[84] ^= 1;
+    else {
+      put(f->files[1].data + body + 16, 9);
+      rechecksum(&f->files[1]);
+    }
+    source = (struct source_fixture){.file = &f->files[1]};
+    CHECK(axl_preview_source(io, &api, read_source, &source, f->files[1].n, &metadata) == AXL_OK);
+    CHECK(source.calls == 2 && source.bytes == 168 && source.highest_end == 168);
+    axl_metadata_free(io, &metadata);
+    int expected = scenario == 2 ? AXL_E_RELOC : AXL_E_CRC;
+    CHECK(axl_validate_source(io, 1, &api, read_source, &source, &metadata) == expected);
+    rejection(f, io, &f->files[1], expected);
+  }
+  for (unsigned scenario = 0; scenario < 13; ++scenario) {
+    f->files[1] = good;
+    unsigned bytes = good.n;
+    if (scenario == 0)
+      --bytes;
+    else if (scenario == 1)
+      ++bytes;
+    else if (scenario == 2)
+      f->files[1] = preview_fixture(AXL_PREVIEW_METADATA_MAX + 4);
+    else if (scenario == 3)
+      f->files[1].data[136] = 0xC0; /* invalid UTF-8 */
+    else if (scenario == 4)
+      put(f->files[1].data + 144, AXL_METADATA_NAME); /* duplicate */
+    else if (scenario == 5)
+      f->files[1].data[130] = 1; /* nonzero TLV flags */
+    else if (scenario == 6)
+      put(f->files[1].data + 132, UINT32_MAX);
+    else if (scenario == 7)
+      f->files[1].data[143] = 1; /* nonzero padding */
+    else if (scenario == 8)
+      put(f->files[1].data + 152, 0x00080000); /* zero width */
+    else if (scenario == 9)
+      put(f->files[1].data + 156, 2); /* unsupported icon format */
+    else if (scenario == 10)
+      put(f->files[1].data + 128, AXL_METADATA_CATALOG_PRIVATE);
+    else if (scenario == 11)
+      put(f->files[1].data + 128, 0x77); /* no display-name TLV */
+    else
+      put(f->files[1].data + 152, 0x00080010); /* incorrect icon length */
+    if (scenario >= 2)
+      bytes = f->files[1].n;
+    source = (struct source_fixture){.file = &f->files[1]};
+    CHECK(axl_preview_source(io, &api, read_source, &source, bytes, &metadata) == AXL_E_FORMAT);
+    CHECK(source.calls <= 2 && source.bytes <= 4224 && source.highest_end <= 4224);
+    if (scenario <= 2)
+      CHECK(source.calls == 1 && source.bytes == 128);
+    CHECK(!metadata.allocation && !metadata.h.app_id && !metadata.icon && !metadata.display_name);
+    clean(f);
+  }
+  f->files[1] = good;
+  for (unsigned call = 1; call <= 2; ++call)
+    for (unsigned short_read = 0; short_read < 2; ++short_read) {
+      source = (struct source_fixture){.file = &f->files[1],
+                                       .fail_call = short_read ? 0 : call,
+                                       .short_call = short_read ? call : 0};
+      CHECK(axl_preview_source(io, &api, read_source, &source, good.n, &metadata) == AXL_E_IO);
+      CHECK(source.calls == call && !metadata.allocation && !metadata.h.app_id);
+      clean(f);
+    }
+  f->fail_alloc = 1;
+  source = (struct source_fixture){.file = &f->files[1]};
+  CHECK(axl_preview_source(io, &api, read_source, &source, good.n, &metadata) == AXL_E_RESOURCE);
+  CHECK(source.calls == 1 && !metadata.allocation);
+  f->fail_alloc = 0;
+  f->files[1] = fixture_app();
+  source = (struct source_fixture){.file = &f->files[1]};
+  CHECK(axl_preview_source(io, &api, read_source, &source, f->files[1].n, &metadata) == AXL_OK);
+  CHECK(source.calls == 1 && source.bytes == 128 && !metadata.allocation);
+  axl_metadata_free(io, &metadata);
+  source.calls = 0;
+  CHECK(axl_preview_source(io, &api, read_source, &source, 127, &metadata) == AXL_E_FORMAT);
+  CHECK(source.calls == 0 && !metadata.h.app_id);
+  clean(f);
+}
 int main(int argc, char** argv) {
   static struct fixture f;
   struct axl_io io = {&f,        opened,   reading,   writing,       closed,
@@ -373,6 +514,7 @@ int main(int argc, char** argv) {
   struct ax_result result;
   struct axl_trace trace;
   CHECK(argc == 4);
+  source_preview(&f, &io);
   source_validation(&f, &io);
   a = disk_file(argv[1]);
   b = disk_file(argv[2]);
@@ -653,7 +795,7 @@ int main(int argc, char** argv) {
   CHECK(axl_put_bytes(&io, 5, "second", 6) == 0);
   CHECK(axl_control(&io, &api, AXL_STAGE_SIZE, 0, &r) == 0 && r.staged_bytes == 11);
   active = staged_index(&f);
-  struct source_fixture source = {&a, 1};
+  struct source_fixture source = {.file = &a, .fail = 1};
   CHECK(axl_stage_source(&io, read_source, &source, a.n) == AXL_E_IO);
   CHECK(staged_index(&f) == active && f.files[active].n == 11);
   source.fail = 0;

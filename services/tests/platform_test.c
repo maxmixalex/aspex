@@ -28,6 +28,7 @@ static struct {
   struct ax_service_scope scope;
   unsigned live, writes, projections, source_closes, phases;
   unsigned maximum_live, prepare_calls;
+  unsigned source_reads, source_bytes, source_highest, read_failure_call, short_read_call;
   uint32_t allocation_limit, maximum_allocation;
   int projection_failure, read_failure, container_mode, import_failure, prepare_failure;
   unsigned arms, cancels, original_opens, original_closes;
@@ -160,10 +161,16 @@ ax_status ax_exchange_file_open(struct ax_exchange* volume, const char* path, ax
 ax_status ax_exchange_file_read(struct ax_exchange_file* f, void* data, ax_u32 bytes,
                                 ax_u32* count) {
   assert(f == &input && f->opened);
-  if (state.read_failure)
+  ++state.source_reads;
+  state.source_bytes += bytes;
+  if (f->at + bytes > state.source_highest)
+    state.source_highest = f->at + bytes;
+  if (state.read_failure || state.source_reads == state.read_failure_call)
     return AX_E_IO;
   if (bytes > f->bytes - f->at)
     bytes = f->bytes - f->at;
+  if (state.source_reads == state.short_read_call && bytes)
+    --bytes;
   if (bytes)
     axl_copy(data, f->data + f->at, bytes);
   f->at += bytes;
@@ -445,8 +452,72 @@ static void diagnostic_tests(const char* first, const char* large) {
   assert(!state.live && !state.original_opened && !input.opened && !image.allocation);
   assert(state.original_opens == state.original_closes && !state.writes);
 }
+static void preview_empty(const struct ax_package_info* package) {
+  assert(package->size == sizeof(*package));
+  const uint8_t* bytes = (const uint8_t*)package;
+  for (unsigned i = sizeof(package->size); i < sizeof(*package); ++i)
+    assert(!bytes[i]);
+  assert(!input.opened && !state.live && !state.writes);
+}
+static void preview_tests(const char* path) {
+  load(path);
+  struct ax_package_info package = {.size = sizeof(package)};
+  state.source_reads = state.source_bytes = state.source_highest = state.maximum_allocation = 0;
+  state.allocation_limit = AXL_PREVIEW_METADATA_MAX;
+  unsigned closed_before = state.source_closes;
+  assert(ax_platform_preview(&state.scope, "/Apps/preview.axf", &package) == AX_OK);
+  assert(state.source_reads == 2 && state.source_bytes == 4224 && state.source_highest == 4224);
+  assert(state.maximum_allocation == 4096 && state.source_closes == closed_before + 1);
+  assert(!state.live && !input.opened && !state.writes);
+  assert(package.package.app_id == 9 && package.package.file_bytes == input.bytes);
+  assert(package.minimum_abi == AXL_ABI && package.minimum_core == AXL_CORE_VERSION);
+  assert(package.icon_width == 16 && package.icon_height == 8 && package.name[0] == 'P');
+  /* Corrupt executable bytes cannot turn a successful unverified preview into
+   * a successful public describe or RUN. */
+  input.data[4224] ^= 1;
+  state.source_reads = state.source_bytes = state.source_highest = 0;
+  assert(ax_platform_preview(&state.scope, "/Apps/preview.axf", &package) == AX_OK);
+  assert(state.source_reads == 2 && state.source_highest == 4224);
+  assert(ax_storage_services.describe(&state.scope, "/Apps/preview.axf", &package) == AX_E_TYPE);
+  assert(package.package.detail == AXL_E_CRC && !state.live && !input.opened);
+  struct axl_image image = {0};
+  state.allocation_limit = 0;
+  assert(ax_platform_load(&state.scope, "/Apps/preview.axf", &ax_services, &image) == AXL_E_CRC);
+  assert(!image.allocation && !state.live && !input.opened);
+  input.data[4224] ^= 1;
+  for (unsigned failure = 0; failure < 6; ++failure) {
+    state.source_reads = state.source_bytes = state.source_highest = 0;
+    state.close_failure = failure == 0;
+    state.read_failure_call = failure == 1 ? 1 : failure == 2 ? 2 : 0;
+    state.short_read_call = failure == 3 ? 1 : failure == 4 ? 2 : 0;
+    state.allocation_limit = failure == 5 ? 1 : AXL_PREVIEW_METADATA_MAX;
+    assert(ax_platform_preview(&state.scope, "/Apps/preview.axf", &package) ==
+           (failure == 5 ? AX_E_RESOURCE : AX_E_IO));
+    assert(state.source_reads <= 2 && state.source_bytes <= 4224 && state.source_highest <= 4224);
+    preview_empty(&package);
+  }
+  state.close_failure = 0;
+  state.read_failure_call = state.short_read_call = 0;
+  state.allocation_limit = 0;
+  input.data[130] = 1; /* malformed metadata still releases its allocation */
+  assert(ax_platform_preview(&state.scope, "/Apps/preview.axf", &package) == AX_E_TYPE);
+  preview_empty(&package);
+  input.data[130] = 0;
+  --input.bytes;
+  state.source_reads = 0;
+  assert(ax_platform_preview(&state.scope, "/Apps/preview.axf", &package) == AX_E_TYPE);
+  assert(state.source_reads == 1);
+  preview_empty(&package);
+  ++input.bytes;
+  state.source_reads = 0;
+  assert(ax_platform_preview(NULL, "/Apps/preview.axf", &package) == AX_E_ARGUMENT);
+  assert(!state.source_reads);
+  preview_empty(&package);
+}
 int main(int argc, char** argv) {
-  assert(argc == 3);
+  assert(argc == 4);
+  preview_tests(argv[3]);
+  state.maximum_allocation = 0;
   load(argv[2]);
   struct ax_package_info description;
   uint8_t* description_bytes = (uint8_t*)&description;

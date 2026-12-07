@@ -102,6 +102,36 @@ static void text_copy(char output[AX_PACKAGE_NAME_BYTES], const char* text, uint
   axl_copy(output, text, count);
   output[count] = 0;
 }
+static void describe_metadata(const struct axl_metadata* metadata,
+                              struct ax_package_info* description) {
+  description->minimum_abi = metadata->h.abi;
+  description->minimum_core = metadata->minimum_core;
+  description->required_capabilities = metadata->h.caps;
+  text_copy(description->name, metadata->display_name, metadata->display_name_bytes);
+  if (metadata->icon && metadata->icon_width && metadata->icon_height) {
+    uint32_t width = metadata->icon_width, height = metadata->icon_height;
+    uint32_t scale = width > height ? width : height;
+    description->icon_width = width > 16u ? 16u : width;
+    description->icon_height = height > 16u ? 16u : height;
+    if (scale > 16u) {
+      description->icon_width = (width * 16u) / scale;
+      description->icon_height = (height * 16u) / scale;
+      if (!description->icon_width)
+        description->icon_width = 1;
+      if (!description->icon_height)
+        description->icon_height = 1;
+    }
+    uint32_t source_stride = (width + 7u) / 8u;
+    uint32_t target_stride = (description->icon_width + 7u) / 8u;
+    for (uint32_t y = 0; y < description->icon_height; ++y)
+      for (uint32_t x = 0; x < description->icon_width; ++x) {
+        uint32_t sx = x * width / description->icon_width;
+        uint32_t sy = y * height / description->icon_height;
+        if (metadata->icon[sy * source_stride + sx / 8u] & (1u << (sx & 7u)))
+          description->icon[y * target_stride + x / 8u] |= (uint8_t)(1u << (x & 7u));
+      }
+  }
+}
 static int32_t inspect_app(struct source* source, struct ax_install_info* info,
                            struct ax_package_info* description) {
   const struct axl_io io = source_io(source);
@@ -121,32 +151,8 @@ static int32_t inspect_app(struct source* source, struct ax_install_info* info,
     return status;
   info->app_id = metadata.h.app_id;
   info->version = metadata.h.version;
-  if (description) {
-    text_copy(description->name, metadata.display_name, metadata.display_name_bytes);
-    if (metadata.icon && metadata.icon_width && metadata.icon_height) {
-      uint32_t width = metadata.icon_width, height = metadata.icon_height;
-      uint32_t scale = width > height ? width : height;
-      description->icon_width = width > 16u ? 16u : width;
-      description->icon_height = height > 16u ? 16u : height;
-      if (scale > 16u) {
-        description->icon_width = (width * 16u) / scale;
-        description->icon_height = (height * 16u) / scale;
-        if (!description->icon_width)
-          description->icon_width = 1;
-        if (!description->icon_height)
-          description->icon_height = 1;
-      }
-      uint32_t source_stride = (width + 7u) / 8u;
-      uint32_t target_stride = (description->icon_width + 7u) / 8u;
-      for (uint32_t y = 0; y < description->icon_height; ++y)
-        for (uint32_t x = 0; x < description->icon_width; ++x) {
-          uint32_t sx = x * width / description->icon_width;
-          uint32_t sy = y * height / description->icon_height;
-          if (metadata.icon[sy * source_stride + sx / 8u] & (1u << (sx & 7u)))
-            description->icon[y * target_stride + x / 8u] |= (uint8_t)(1u << (x & 7u));
-        }
-    }
-  }
+  if (description)
+    describe_metadata(&metadata, description);
   /* The common validator checks header, metadata, CRC and every relocation
    * with bounded reads. Showing package details does not allocate execution
    * image, BSS or stack; the installation transaction retains that check. */
@@ -369,6 +375,39 @@ static ax_status describe(void* context, const char* path, struct ax_package_inf
       status = closed;
   }
   axl_copy(output, &info, capacity < sizeof(info) ? capacity : sizeof(info));
+  return status;
+}
+ax_status ax_platform_preview(void* context, const char* path, struct ax_package_info* output) {
+  if (!output || output->size < sizeof(*output))
+    return AX_E_ARGUMENT;
+  uint32_t capacity = output->size;
+  axl_zero(output, sizeof(*output));
+  output->size = capacity;
+  struct source source;
+  ax_status status = open_source(context, path, &source);
+  if (status)
+    return status;
+  const struct axl_io io = source_io(&source);
+  struct axl_metadata metadata = {0};
+  struct ax_package_info info;
+  axl_zero(&info, sizeof(info));
+  info.size = capacity;
+  info.package.kind = AX_INSTALL_AXF;
+  info.package.file_bytes = source.bytes;
+  info.package.detail =
+      axl_preview_source(&io, &ax_services, read_source, &source, source.bytes, &metadata);
+  status = package_status(&info.package);
+  if (!status) {
+    info.package.app_id = metadata.h.app_id;
+    info.package.version = metadata.h.version;
+    describe_metadata(&metadata, &info);
+  }
+  axl_metadata_free(&io, &metadata);
+  ax_status closed = close_source(&source);
+  if (closed)
+    status = closed;
+  if (!status)
+    axl_copy(output, &info, sizeof(info));
   return status;
 }
 /* The file is closed before the caller invokes application code. Both the

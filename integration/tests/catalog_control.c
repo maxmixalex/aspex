@@ -190,6 +190,12 @@ int32_t ax_platform_load(void* context, const char* path, const struct ax_api* a
   /* A loader may own a partial image when a subsequent read fails. */
   return fixture.scenario == TOOL_LOAD_FAILURE ? AXL_E_IO : AXL_OK;
 }
+ax_status ax_platform_preview(void* context, const char* path, struct ax_package_info* package) {
+  assert(context == fixture.parent && !fixture.child && !fixture.live);
+  assert(!strcmp(path, "/Apps/Hello.axf") && package->size == sizeof(*package));
+  package->icon_width = 7;
+  return AX_OK;
+}
 ax_status ax_platform_arm_diagnostic(void* context, const char* path,
                                      const struct ax_boot_api* boot) {
   assert(context == fixture.parent && !fixture.child && !fixture.live && boot);
@@ -243,6 +249,8 @@ static void assert_busy(void) {
   assert(ops->launch(ops->context, "/Apps/Hello.axf", &result) == AX_E_BUSY);
   assert(ops->arm_diagnostic(ops->context, "/Apps/Diagnostics.axf") == AX_E_BUSY);
   assert(ops->migrate(ops->context) == AX_E_BUSY);
+  struct ax_package_info package = {.size = sizeof(package)};
+  assert(ops->preview(ops->context, "/Apps/Hello.axf", &package) == AX_E_BUSY);
 }
 int32_t axl_invoke(struct axl_image* image, const struct ax_api* api, const struct ax_call* call,
                    struct ax_result* result, struct axl_trace* trace) {
@@ -321,6 +329,10 @@ static ax_status ordinary_calls(const struct ax_api* api, const struct ax_shell_
 ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops) {
   assert(api->context == fixture.parent && ops->size == sizeof(*ops));
   assert(ops->migrate && ops->arm_diagnostic && ops->migrate(ops->context) == AX_OK);
+  struct ax_package_info preview = {.size = sizeof(preview)};
+  assert(ops->preview && ops->preview(NULL, "/Apps/Hello.axf", &preview) == AX_E_ARGUMENT);
+  assert(ops->preview(ops->context, "/Apps/Hello.axf", &preview) == AX_OK);
+  assert(preview.icon_width == 7);
   fixture.operations = ops;
   ++fixture.runs;
   if (fixture.scenario >= DIAGNOSTIC_ARM) {

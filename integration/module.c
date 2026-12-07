@@ -85,6 +85,14 @@ static ax_status launch(void* context, const char* path, ax_i32* app_result) {
   environment->running = 0;
   return status;
 }
+static ax_status preview(void* context, const char* path, struct ax_package_info* package) {
+  struct environment* environment = context;
+  if (!environment || !environment->shell)
+    return AX_E_ARGUMENT;
+  if (environment->running || environment->diagnostic_armed)
+    return AX_E_BUSY;
+  return ax_platform_preview(environment->shell, path, package);
+}
 static ax_status arm_diagnostic(void* context, const char* path) {
   struct environment* environment = context;
   if (!environment || !environment->shell || !path)
@@ -203,7 +211,8 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api* boot,
                                           .context = &environment,
                                           .launch = launch,
                                           .migrate = migrate,
-                                          .arm_diagnostic = arm_diagnostic};
+                                          .arm_diagnostic = arm_diagnostic,
+                                          .preview = preview};
   ax_status status = ax_shell_run(&api, &operations);
   ax_status cleaned = ax_services_end(&scope);
   environment.shell = 0;

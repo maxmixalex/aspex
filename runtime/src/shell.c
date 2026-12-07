@@ -488,11 +488,20 @@ static void metadata_icon(struct shell* s, const struct ax_package_info* package
 }
 static void selected_metadata(struct shell* s) {
   if (!s->rows || !type_is(s->entries[s->selected].name, "AXF") ||
-      s->api->storage->size < AX_STORAGE_DESCRIPTION_BYTES || !s->api->storage->describe)
+      (s->entries[s->selected].info.attributes & AX_PATH_DIRECTORY) || !s->ops ||
+      s->ops->size < sizeof(*s->ops) || !s->ops->preview) {
+    release(s, s->icon_path);
+    s->icon_path = 0;
+    zero(&s->icon_info, sizeof(s->icon_info));
     return;
+  }
   char* path = join(s, s->path, s->entries[s->selected].name);
-  if (!path)
+  if (!path) {
+    release(s, s->icon_path);
+    s->icon_path = 0;
+    zero(&s->icon_info, sizeof(s->icon_info));
     return;
+  }
   if (s->icon_path && !compare_text(s->icon_path, path)) {
     release(s, path);
     return;
@@ -501,7 +510,8 @@ static void selected_metadata(struct shell* s) {
   s->icon_path = path;
   zero(&s->icon_info, sizeof(s->icon_info));
   s->icon_info.size = sizeof(s->icon_info);
-  (void)s->api->storage->describe(s->api->context, path, &s->icon_info);
+  if (s->ops->preview(s->ops->context, path, &s->icon_info))
+    zero(&s->icon_info, sizeof(s->icon_info));
 }
 static void draw(struct shell* s, int tree) {
   static const char* const labels[3][6] = {{"OPEN", "MARK", "COPY", "MOVE", "MENU", "MORE"},
@@ -573,8 +583,13 @@ static void draw(struct shell* s, int tree) {
       number(p, s->marked);
     } else if (s->clipboard)
       append(p, s->moving ? "  MOVE READY" : "  COPY READY");
+    else if (s->disk.dirty)
+      append(p, "  REPAIR DISK");
+    else if (!tree && s->rows && !(s->entries[s->selected].info.attributes & AX_PATH_DIRECTORY) &&
+             type_is(s->entries[s->selected].name, "AXF"))
+      append(p, "  UNVERIFIED PREVIEW");
     else
-      append(p, s->disk.dirty ? "  REPAIR DISK" : "  +/- PAGE");
+      append(p, "  +/- PAGE");
     text(s, 2, 105, line, 7);
   }
   if (tree)
@@ -1373,6 +1388,7 @@ static void details(struct shell* s, const char* path) {
     if (package) {
       zero(package, sizeof(*package));
       package->size = sizeof(*package);
+      busy(s, "CHECKING FILE", path);
       package_status = s->api->storage->describe(s->api->context, path, package);
     }
   }
@@ -1708,7 +1724,8 @@ ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops)
       !api->key_wait || !api->line || !api->pixel || !api->file_read || !api->file_write ||
       !api->file_close || !api->file_seek || !api->file_size || !api->storage->status ||
       !api->storage->create || !api->storage->transfer || !api->storage->inspect ||
-      !api->storage->install || (ops && ops->size < sizeof(*ops)))
+      !api->storage->install ||
+      (ops && ops->size < __builtin_offsetof(struct ax_shell_ops, preview)))
     return AX_E_ABI;
   struct shell* s = api->mem_alloc(api->context, sizeof(*s));
   if (!s)

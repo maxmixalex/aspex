@@ -41,14 +41,30 @@ class FileInstallation(unittest.TestCase):
             )
             first = directory / "first.axf"
             large = directory / "large.axf"
+            preview = directory / "preview.axf"
             first.write_bytes(executable())
             data = bytearray(executable())
             struct.pack_into("<I", data, 68, 1024 * 1024)
             struct.pack_into("<I", data, 76, 1024 * 1024 + 8)
             struct.pack_into("<I", data, 84, checksum(data))
             large.write_bytes(data)
+            # The maximum preview metadata precedes a much larger image and
+            # declared execution allocation. A thumbnail must not read either.
+            metadata = bytearray(struct.pack("<HHI", 1, 0, 7) + b"Preview\0")
+            icon = struct.pack("<HHI", 32, 16, 1) + bytes([0xAA]) * 64
+            metadata += struct.pack("<HHI", 3, 0, len(icon)) + icon
+            remaining = 4096 - len(metadata) - 8
+            metadata += struct.pack("<HHI", 0x77, 0, remaining) + bytes(remaining)
+            data = bytearray(executable()[:128]) + metadata + bytes(65536)
+            struct.pack_into("<IIII", data, 40, 65536, 4, 65532, 0)
+            struct.pack_into("<I", data, 56, 0x80000)
+            struct.pack_into("<I", data, 68, 0x80000)
+            struct.pack_into("<I", data, 76, 65536 + 0x100000)
+            struct.pack_into("<I", data, 120, len(metadata))
+            struct.pack_into("<I", data, 84, checksum(data))
+            preview.write_bytes(data)
             result = subprocess.run(
-                [str(binary), str(first), str(large)],
+                [str(binary), str(first), str(large), str(preview)],
                 check=False,
                 capture_output=True,
                 text=True,

@@ -24,6 +24,9 @@ struct ax_shell_ops {
    * in this session. On success Shell closes and returns to the original OS
    * so its normal OFF path can save state before the next startup. */
   ax_status (*arm_diagnostic)(void*, const char* absolute_path);
+  /* Optional bounded, unverified name/icon preview. Selection never calls
+   * the public full validator; missing/failed previews use a generic icon. */
+  ax_status (*preview)(void*, const char* absolute_path, struct ax_package_info*);
 };
 
 ax_status ax_shell_run(const struct ax_api*, const struct ax_shell_ops*);

@@ -33,6 +33,8 @@ static int write_budget = -1, read_limit = 83, write_limit = 17;
 static int directory_budget = -1;
 static unsigned char screens[2][127][256];
 static unsigned screen_index, surface_calls, launch_count, install_count, describe_count;
+static unsigned preview_count, checking_after_surface;
+static ax_status preview_result;
 static unsigned transfer_count, resize_count;
 static unsigned migration_count, migration_failures;
 static unsigned create_count, space_count;
@@ -325,10 +327,7 @@ static ax_status mock_install(void* context, const char* path, struct ax_install
   ++install_count;
   return AX_OK;
 }
-static ax_status mock_describe(void* context, const char* path, struct ax_package_info* out) {
-  (void)context;
-  (void)path;
-  ++describe_count;
+static void mock_metadata(struct ax_package_info* out) {
   assert(!live_handles && out->size == sizeof(*out));
   out->package.kind = installed_kind;
   out->package.app_id = inspected_app_id;
@@ -336,7 +335,22 @@ static ax_status mock_describe(void* context, const char* path, struct ax_packag
   fixture_copy(out->name, sizeof(out->name), "Test application");
   out->icon_width = out->icon_height = 16;
   fixture_fill(out->icon, sizeof(out->icon), 255);
+}
+static ax_status mock_describe(void* context, const char* path, struct ax_package_info* out) {
+  (void)context;
+  (void)path;
+  ++describe_count;
+  if (checking_after_surface)
+    assert(surface_calls > checking_after_surface);
+  mock_metadata(out);
   return AX_OK;
+}
+static ax_status mock_preview(void* context, const char* path, struct ax_package_info* out) {
+  (void)context;
+  assert(type_is(path, "AXF"));
+  ++preview_count;
+  mock_metadata(out);
+  return preview_result;
 }
 static ax_status mock_install_progress(void* context, const char* path, struct ax_install_info* out,
                                        ax_install_progress progress, void* progress_context) {
@@ -405,7 +419,8 @@ static const struct ax_api api = {.major = AX_ABI_MAJOR,
                                   .file_size = mock_size,
                                   .paths = &paths,
                                   .storage = &storage};
-static const struct ax_shell_ops ops = {.size = sizeof(ops), .context = 0, .launch = mock_launch};
+static const struct ax_shell_ops ops = {
+    .size = sizeof(ops), .context = 0, .launch = mock_launch, .preview = mock_preview};
 
 static void key_sequence(const ax_u32* sequence, size_t n) {
   keys = sequence;
@@ -428,6 +443,8 @@ static void setup(const char* parent, const char* name) {
   assert(!mock_mkdir(0, "/Apps"));
   peak_bytes = 0;
   launch_count = install_count = describe_count = 0;
+  preview_count = checking_after_surface = 0;
+  preview_result = AX_OK;
   read_limit = 83;
   write_limit = 17;
   write_budget = -1;
@@ -639,6 +656,67 @@ static void preview_test(const char* directory) {
   assert(!live_handles);
   shell_free(s);
 }
+static void metadata_preview_test(const char* directory) {
+  setup(directory, "metadata-preview");
+  file_data("/Apps/ALPHA.AXF", "a", 1);
+  file_data("/Apps/BETA.AXF", "b", 1);
+  file_data("/Apps/TEXT.TXT", "text", 4);
+  struct shell* s = shell_new();
+  draw(s, 0);
+  assert(preview_count == 1 && !describe_count && s->icon_info.icon_width == 16);
+  draw(s, 0);
+  assert(preview_count == 1 && !describe_count); /* Cached only for this path. */
+  navigate(s, AX_KEY_DOWN, 0);
+  draw(s, 0);
+  assert(preview_count == 2 && !describe_count);
+  navigate(s, AX_KEY_DOWN, 0);
+  draw(s, 0);
+  assert(preview_count == 2 && !describe_count && !s->icon_info.icon_width);
+  navigate(s, AX_KEY_UP, 0);
+  draw(s, 0);
+  assert(preview_count == 3 && !describe_count && s->icon_info.icon_width == 16);
+  navigate(s, AX_KEY_UP, 0);
+  preview_result = AX_E_TYPE;
+  draw(s, 0);
+  assert(preview_count == 4 && !describe_count && !s->icon_info.icon_width);
+  draw(s, 0);
+  assert(preview_count == 4); /* Repaint does not retry a failed preview. */
+  preview_result = AX_OK;
+  navigate(s, AX_KEY_DOWN, 0);
+  allocation_budget = 0;
+  draw(s, 0);
+  assert(preview_count == 4 && !describe_count && !s->icon_info.icon_width && !s->icon_path);
+  allocation_budget = -1;
+  draw(s, 0);
+  assert(preview_count == 5 && !describe_count && s->icon_info.icon_width == 16);
+  struct ax_shell_ops no_preview = ops;
+  no_preview.preview = 0;
+  s->ops = &no_preview;
+  draw(s, 0);
+  assert(preview_count == 5 && !describe_count && !s->icon_info.icon_width);
+  s->ops = &ops;
+  checking_after_surface = surface_calls;
+  KEYS(AX_KEY_F6);
+  details(s, "/Apps/BETA.AXF");
+  END_KEYS;
+  assert(describe_count == 1 && preview_count == 5);
+  checking_after_surface = 0;
+  shell_free(s);
+
+  /* The old internal prefix is still usable and has no preview tail at all.
+   * ASan catches any attempt to read the callback beyond this allocation. */
+  size_t prefix = offsetof(struct ax_shell_ops, preview);
+  struct ax_shell_ops* old = malloc(prefix);
+  assert(old);
+  for (size_t i = 0; i < prefix; ++i)
+    ((unsigned char*)old)[i] = ((const unsigned char*)&ops)[i];
+  old->size = (ax_u32)prefix;
+  KEYS(AX_KEY_DOWN, AX_KEY_ON_C);
+  assert(ax_shell_run(&api, old) == AX_OK);
+  END_KEYS;
+  free(old);
+  assert(preview_count == 5 && describe_count == 1 && !live_allocations && !live_handles);
+}
 static void migration_gate_test(const char* directory) {
   setup(directory, "migration");
   file_data("/Apps/ALPHA.AXF", "a", 1);
@@ -849,6 +927,7 @@ int main(int argc, char** argv) {
   ui_test(argv[1]);
   update_and_disk_test(argv[1]);
   preview_test(argv[1]);
+  metadata_preview_test(argv[1]);
   migration_gate_test(argv[1]);
   first_capacity_test(argv[1]);
   directory_failure_test(argv[1]);
