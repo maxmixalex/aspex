@@ -171,13 +171,43 @@ NAND/updater operations and must never be inherited by the exchange mode.
 
 The original MSC task has a 1 KiB stack. Its native filesystem callback uses a
 guarded 16 KiB stack through the same ARM stack-switch convention as the AXF
-loader. No callback or task may outlive the Runtime. A busy stop result requires
+loader. Each MSC session allocates its own 16,400-byte guarded area plus seven
+bytes of alignment allowance through the audited non-throwing original allocator.
+The stack remains eight-byte aligned, with the original SP at base + 16,384 and
+guards at word 0 and word 4,099. It is initialized before publishing any SCSI
+callback. Failed allocation or pre-publication setup releases the provisional
+stack and DMA allocations without installing callbacks. A null stack pointer at
+the assembly entry returns an error on the caller's original stack.
+
+No callback or task may outlive the Runtime. A busy stop result requires
 the caller to yield and retry; it is not permission to free the Runtime image.
+It also retains the private stack and DMA owners. Successful worker handoff
+shuts down the original BOT task, restores its callback table, and returns to
+the foreground before either allocation is released. Foreground clears the
+stack pointer before releasing its original allocation. Terminal filesystem or
+monitor errors after detachment still release the stack; they do not leave a
+callback pointing into a retired Runtime. Quiet archive leases allocate no MSC
+stack until an actual host session starts.
+
 Normal stop waits for eject and the original BOT worker's command phase byte
 (`MSC_STATE + 30`) to clear after its synchronous CSW sender returns. Callback
 return and idle endpoints alone are insufficient: they can precede queuing that
 final status packet. Forced interruption retains the dirty marker and cancels
 pending original BOT waits before teardown.
+
+This moves stack memory out of the ordinary Runtime footprint; it does not
+reduce the peak of a USB session. In the pinned comparison build, BSS falls by
+16,400 bytes but Bootstrap's allocation falls from 44 to 41 pages, because the
+AXRT file including relocations is larger than its loaded image plus BSS.
+The new 16,407-byte allocation rounds to five pages. Runtime plus stack therefore
+uses two more pages during USB than the former static layout, while ordinary
+application execution gains three pages. The two-page DMA allocation is unchanged.
+These are build and page-rounding calculations; actual original-OS allocation
+and reconnect acceptance are separate checks. `storage/tests/check_usb_dma.py`
+executes the exact ARM trampoline and adapter with explicit original-service
+fixtures, including both guards, all eight owner alignments, OOM and allocator
+rejection, late setup failure, busy stop, deferred worker return, and repeated
+sessions. It does not emulate the original USB hardware or page allocator.
 
 The original `OTG_DET` timer owns first VBUS initialization. Cold entry publishes
 the exchange bindings before allowing that original reset and initialization;

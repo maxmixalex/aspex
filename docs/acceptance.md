@@ -2,8 +2,8 @@
 
 This page preserves the 2.0.3 build identities and observations. The current
 integration is tracked in [Aspex 3.0.0 acceptance](acceptance/3.0.0.md).
-[Aspex 2.2.5 acceptance](acceptance/2.2.5.md) retains the former Files/App architecture.
-[Aspex 2.1.0 acceptance](acceptance/2.1.0.md) retains the preceding native
+[Aspex 2.2.5 acceptance](history/2.x/acceptance/2.2.5.md) retains the former Files/App architecture.
+[Aspex 2.1.0 acceptance](history/2.x/acceptance/2.1.0.md) retains the preceding native
 baseline and the 2.1.1 host-distribution history. The versions, package hashes
 and model results below describe the historical 2.0.3 environment.
 

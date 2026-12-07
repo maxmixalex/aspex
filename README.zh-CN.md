@@ -6,6 +6,11 @@
 [Shell 手册](docs/zh-CN/manual.md) · [设置与语言](docs/zh-CN/settings.md) ·
 [文件与容量](docs/zh-CN/files.md)
 
+![原厂系统模型中的 Aspex Shell 与三个独立应用](docs/media/3.1/overview.png)
+
+以上是实际 Rev19148 **原厂系统模型**的 LCD 状态，不是实体机照片。
+[源画面与验证范围](docs/media/3.1/README.md)。
+
 从原厂 Apps 打开 **Aspex**，或按 **ALPHA + APPS**，进入内置文件 Shell。
 选中普通 `.axf` 文件即可运行应用；应用结束后返回同一个目录和选中项。
 Runtime 在整个会话期间保持常驻，在 Shell 主界面按 ON/C 返回原厂界面。
@@ -41,15 +46,23 @@ Runtime 在整个会话期间保持常驻，在 Shell 主界面按 ON/C 返回�
 普通文件卷和已保存设置独立于 Runtime 双槽。首次安装 Bootstrap 属于系统部署，
 支持版本和检查步骤见[部署指南](docs/zh-CN/deployment.md)。
 
+## 按操作采集的画面
+
+![Shell、三个应用及返回原厂 Home 的实际模型画面](docs/media/3.1/shell-tour.gif)
+
+按操作顺序选取真实模型截图，每幅固定停留 2.5 秒；不是实时录像或测得的帧率。
+[MP4 观看副本](docs/media/3.1/shell-tour.mp4) · [来源与重建方法](docs/media/3.1/README.md)。
+
 ## 按任务查找文档
 
 | 任务 | 文档 |
 |---|---|
 | 日常使用 | [快速开始](docs/zh-CN/quickstart.md)、[手册](docs/zh-CN/manual.md)、[设置](docs/zh-CN/settings.md) |
-| 管理文件与空间 | [文件与容量](docs/zh-CN/files.md)、[常见问题](docs/zh-CN/faq.md) |
+| 管理文件与空间 | [文件与容量](docs/zh-CN/files.md)、[备份与恢复](docs/zh-CN/backup-recovery.md) |
+| 查看环境信息 | [系统信息与有界测试](docs/zh-CN/diagnostics.md) |
 | 在 Windows 读取和备份原厂计算器 | [只读 USB 流程](docs/zh-CN/windows-readonly.md)，包含 Rev 17818 的实际边界 |
-| 编写应用 | [C SDK](sdk/README.md)、[Hello World](docs/zh-CN/hello-world.md)、[示例](apps/README.md) |
-| 构建与维护 | [构建指南](docs/building.md)、[架构](docs/zh-CN/architecture.md)、[开发文档](docs/development/README.md) |
+| 编写应用 | [C/C++ SDK 中文入口](sdk/README.zh-CN.md)、[可选服务](sdk/native-services.md)、[显式分页](sdk/paged-memory.md) |
+| 构建与维护 | [维护流程](docs/maintenance/README.zh-CN.md)、[架构](docs/zh-CN/architecture.md)、[技术参考](docs/development/README.md) |
 | 查看验证边界 | [验收记录](docs/acceptance.md)、[兼容性](docs/zh-CN/compatibility.md) |
 
 普通应用是独立 ARM 文件，正常分发采用一个 Aspex 入口及内置 Shell。
@@ -57,8 +70,8 @@ SDK、ABI 与维护工具的详细约定集中在开发文档。
 
 ## 历史版本与许可
 
-[2.x 记录](docs/acceptance.md)、[旧画面](docs/media/README.md)、
-[Windows 工具](docs/zh-CN/windows.md)和[旧模拟器包](docs/zh-CN/emulator.md)保留
+[2.x 记录](docs/acceptance.md)、[旧画面](docs/history/2.x/media/README.md)、
+[Windows 工具](docs/history/2.x/zh-CN/windows.md)和[旧模拟器包](docs/history/2.x/zh-CN/emulator.md)保留
 对应版本的工作流。其中的 Catalog、Files、完整 App 结构和媒体不作为当前 Shell
 的展示或新候选的验收证据。
 

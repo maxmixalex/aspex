@@ -1,4 +1,4 @@
-> Historical Aspex 2.x format and migration reference. Normal Aspex 3.0 applications are ordinary FAT AXFs launched by the resident Shell. See [workspace-storage](workspace-storage.md) for the current contract.
+> Historical Aspex 2.x format and migration reference. Normal Aspex 3.0 applications are ordinary FAT AXFs launched by the resident Shell. See [workspace-storage](../../../development/workspace-storage.md) for the current contract.
 
 # Application files and App workspaces
 
@@ -6,7 +6,7 @@ Aspex 2.1 added a workspace file service to public ABI 1.5. Existing ABI 1.0–1
 applications and their filenames remain compatible. An application chooses the
 storage scope that matches its data; the Runtime does not silently reinterpret
 an existing `fopen` or slot file as workspace data. This page describes the
-original ABI 1.5 leaf service; [ABI 1.6 file services](file-services.md) also
+original ABI 1.5 leaf service; [ABI 1.6 file services](../../../development/file-services.md) also
 provide explicit shared, workspace and exchange paths with seek and append.
 
 ## Choose the owner of the data
@@ -40,7 +40,7 @@ needs a compatible Bootstrap and Runtime. Runtime 2.2 reconstructs a complete
 executable-bearing App for SEND/F8, so that receiver does not need the independent
 AXF preinstalled. Its first START installs the supplied code and preserves the
 received workspace. Older workspace-only exports require an installed AXF. See
-[native App distribution](native-app-distribution.md) for validation, retry and
+[native App distribution](../../../development/native-app-distribution.md) for validation, retry and
 code deduplication details.
 
 ## Public ABI 1.5
@@ -128,7 +128,7 @@ draft. Large documents should plan for that cost.
 
 ## Example: Tally
 
-[`apps/src/tally.c`](../../apps/src/tally.c) is an independently built graphical
+[`apps/src/tally.c`](../../../../apps/src/tally.c) is an independently built graphical
 standard C application with ID 8. Its manifest requests ABI 1.5 and capability
 mask `16162`. It displays a shared count and the selected workspace's count.
 

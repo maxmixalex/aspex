@@ -61,7 +61,7 @@ synthetic AXF container and closes the server. It repeats
 those checks after extracting the distributed ZIP into a separate directory.
 The synthetic parser fixture is not an ARM execution test. The platform bundler
 checks native build receipts, verifies the exact recovery AXRT embedded in
-Bootstrap, excludes test-only applications and binds the four normal AXFs to
+Bootstrap, excludes test-only applications and binds every normal manifest AXF to
 their reproduction records. It includes the standalone application SDK and
 separate host Shell and ARM newlib evidence. Normal App/PPL wrappers are rejected. Both the
 bundler and final release assembler require the original FatFs notice in

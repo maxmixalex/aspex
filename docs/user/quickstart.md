@@ -12,7 +12,7 @@ for initial setup and the current acceptance boundary.
    16 MiB, 64 MiB or custom whole MiB. Wait for preparation/migration to finish.
    Cancelling or a migration error keeps originals and blocks RUN; use DISK to
    inspect space, create/grow the volume or retry migration.
-3. Press **MORE** twice, then **DISK → USB TRANSFER**. Copy the four distributed
+3. Press **MORE** twice, then **DISK → USB TRANSFER**. Copy the supplied application
    AXFs into `Apps` and both `sdk.txt` and `sdk-large.dat` into `Resources` on the mounted disk.
 4. Safely eject the USB volume on the computer. Wait for the Shell to regain
    ownership before accessing the files on the calculator.
@@ -22,7 +22,8 @@ for initial setup and the current acceptance boundary.
 
 For language, capacity display and default sorting, open **More → More → Setup**.
 Changes take effect as a preview; **Save** stores them and **Back** cancels.
-The [settings guide](settings.md) explains native-font availability and Unicode input.
+For [backup and recovery](backup-recovery.md) or [diagnostic applications](diagnostics.md),
+use their task guides. The [settings guide](settings.md) explains native-font availability and Unicode input.
 
 Applications are ordinary files. Moving or renaming an AXF retains private data
 under its stable app ID in `/Data`. Copy shared resources and documents into

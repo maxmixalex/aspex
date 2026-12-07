@@ -1,9 +1,9 @@
-# Aspex 3.0 常见问题
+# Aspex 常见问题
 
 **应用在哪里？** 打开唯一的 Aspex 入口或按 ALPHA + APPS，在内置 Shell 的 `/Apps`
 目录选择普通 AXF 并按 RUN。应用结束返回同一 Shell；ON 退出到原厂界面。
 
-**需要安装 Program 或 Aspex Files AXF 吗？** 3.0 的 Shell 内置于 Runtime，正常
+**需要安装 Program 或 Aspex Files AXF 吗？** 当前 Shell 内置于 Runtime，正常
 应用直接作为 FAT 文件运行。旧 App 封装与 Program 载体仅保留为历史迁移格式。
 
 **移动或删除 AXF 会丢数据吗？** 私有文件仍在 `/Data/<应用 ID>/`，公共文档与资源
@@ -26,4 +26,8 @@ Bootstrap 保留不可变恢复 Runtime；AXF 是应用，不能替代 AXRT。
 
 **实体机已经支持了吗？** 当前目标是维护后的 Rev 19148 原厂 OS 模型。最终集成、
 不同主机 USB 与实体机验证分别记录。Rev 17818/19148 实体机原生部署尚未验收，见
-[兼容性](compatibility.md)及[3.0 验收记录](../acceptance/3.0.0.md)。
+[兼容性](compatibility.md)及[当前模型画面](../media/3.1/README.md)。
+
+**可以完整卸载、运行后台线程、调频或直接使用原厂数学对象吗？** 这些不是当前普通
+应用／用户可用操作。归档 helper 和诊断 finalizer 不执行完整卸载；实际边界见
+[备份与恢复](backup-recovery.md)与[SDK 服务说明](../../sdk/native-services.md)。

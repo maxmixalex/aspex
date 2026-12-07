@@ -38,7 +38,7 @@ Shell; inactive-bank write, readback and journal publication complete before the
 new Runtime is selected. Leave and reopen Aspex to activate it. Bootstrap holds
 an immutable recovery Runtime independent of public FAT paths and mutable banks.
 
-[Historical 2.x App envelopes](native-app-distribution-2.x.md) document old
+[Historical 2.x App envelopes](../history/2.x/development/native-app-distribution-2.x.md) document old
 `.axapp`/`.hpapp` records and transport behavior for migration analysis. They are
 not the normal 3.0 distribution contract. [Deployment](../installation.md) and
 [compatibility](../user/compatibility.md) describe the current target boundary.

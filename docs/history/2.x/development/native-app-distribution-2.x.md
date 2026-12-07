@@ -1,4 +1,4 @@
-> Historical Aspex 2.x format and migration reference. Normal Aspex 3.0 applications are ordinary FAT AXFs launched by the resident Shell. See [native-app-distribution](native-app-distribution.md) for the current contract.
+> Historical Aspex 2.x format and migration reference. Normal Aspex 3.0 applications are ordinary FAT AXFs launched by the resident Shell. See [native-app-distribution](../../../development/native-app-distribution.md) for the current contract.
 
 # Native App distribution
 

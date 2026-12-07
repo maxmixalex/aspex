@@ -1,4 +1,4 @@
-# Aspex 3.0 deployment
+# Aspex native deployment and recovery
 
 The current native profile targets **Rev 19148 in the maintained EmuGII ARM
 model**. This procedure describes model deployment, not an accepted physical
@@ -72,7 +72,7 @@ DATA MIGRATION**. Successful create/grow also retries preparation.
 
 Use **DISK → USB TRANSFER** to copy ordinary AXFs into `/Apps` and external
 resources into `/Resources`. Safely eject before returning to Shell file access.
-The normal four-example distribution includes `Resources/sdk.txt` and
+The normal application distribution includes `Resources/sdk.txt` and
 `Resources/sdk-large.dat` for Standard C; copy both ordinary files unchanged.
 An application can run directly from any accessible directory and returns to
 the same resident Shell.

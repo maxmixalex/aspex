@@ -1,7 +1,7 @@
-# Building Aspex 3.0 from a fresh checkout
+# Building the Aspex 3.1 development tree
 
 The native build produces a resident Runtime with built-in Shell, a permanent
-Bootstrap containing that exact immutable recovery AXRT, and four independent
+Bootstrap containing that exact immutable recovery AXRT, and six independent
 application AXFs. The current target is the Rev 19148 original-OS ARM model;
 building is separate from [integrated acceptance](acceptance/3.0.0.md).
 
@@ -77,7 +77,7 @@ Package a completed output with:
 poetry run python tools/bundle_platform.py --build-dir build/platform --out dist/platform
 ```
 
-The allowlist includes Bootstrap, Runtime, four normal AXFs, the standalone SDK,
+The allowlist includes Bootstrap, Runtime, six normal AXFs, the standalone SDK,
 licenses and scoped receipts. It excludes test-only AXFs, proprietary firmware,
 NAND, emulator binaries and compiler packages. Verification binds the actual
 embedded recovery bytes to the Runtime and checks artifact and source hashes.

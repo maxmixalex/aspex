@@ -26,6 +26,6 @@ AXF 校验检查格式、ARM 重定位、API、内存声明和校验和，不代
 完成非活动银行写入、回读和日志提交后，退出并重新进入 Aspex 才激活新版本。
 Bootstrap 中的不可变恢复 Runtime 不依赖公共 FAT 文件及可变银行。
 
-[2.x 原厂 App 封装记录](native-app-distribution-2.x.md)保留用于迁移分析，不属于
+[2.x 原厂 App 封装记录](../history/2.x/zh-CN/native-app-distribution-2.x.md)保留用于迁移分析，不属于
 3.0 常规分发路径。[部署](deployment.md)和[兼容性](compatibility.md)说明当前验证
 范围；实体机原生部署尚未验收。

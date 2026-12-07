@@ -1,4 +1,4 @@
-> Historical 2.x tooling guide. Its complete-App and Program installation steps do not apply to Aspex 3.0. Use the [current quick start](quickstart.md) and [3.0 deployment guide](../installation.md); physical native support is not established by the old USB/object-backup results.
+> Historical 2.x tooling guide. Its complete-App and Program installation steps do not apply to Aspex 3.0. Use the [current quick start](../../../user/quickstart.md) and [3.0 deployment guide](../../../installation.md); physical native support is not established by the old USB/object-backup results.
 
 # Try Aspex in the emulator
 
@@ -10,7 +10,7 @@ implementation of the calculator interface.
 Files and complete-App installation need Bootstrap ABI 1.2, Runtime 2.2.0 or
 later and a matching current model/build receipt. Older 2.1 evaluation bundles
 remain useful for their historical results, but need the documented platform
-update before using these services. Follow the [quick start](quickstart.md) for
+update before using these services. Follow the [quick start](../../../user/quickstart.md) for
 current package selection; a development candidate is not an announced release.
 
 ## What the environment needs
@@ -28,8 +28,8 @@ Public Aspex source and release packages do not contain HP firmware or a NAND
 image. The original `firmware.sb` and `updater.sb` also do not by themselves
 replace an initialized NAND state. If you received a prepared private evaluation
 environment, use its manifest and matching inputs. Otherwise follow
-[Building](../building.md#original-firmware-inputs) and the
-[Bootstrap installation reference](../installation.md#1-build-and-install-the-bootstrap).
+[Building](../../../building.md#original-firmware-inputs) and the
+[Bootstrap installation reference](../../../installation.md#1-build-and-install-the-bootstrap).
 Do not substitute an unrelated NAND dump or change a checksum to skip validation.
 
 Use Ubuntu 24.04 x86-64 for the prepared Linux environment, including Ubuntu
@@ -64,7 +64,7 @@ The source equivalent is
 
 In the browser window, choose **Start emulator** and wait for the original
 calculator screen. Click **Apps**, select **GraphPad** and choose **START**.
-The [quick start](quickstart.md#draw-save-and-return-to-the-calculator) walks
+The [quick start](../../../user/quickstart.md#draw-save-and-return-to-the-calculator) walks
 through drawing, saving and exiting. If an application is absent, install its
 package through Files, or use the fallback package panel below if Files is not
 available. Opening the screen alone does not install it.
@@ -89,7 +89,7 @@ starting, so the supplied checkpoint remains unchanged.
 
 Open the local URL printed in the terminal. Use the front-panel buttons or
 supported keyboard shortcuts. Press **Apps**, select **GraphPad**, and choose
-**START**. The [quick start](quickstart.md#draw-save-and-return-to-the-calculator)
+**START**. The [quick start](../../../user/quickstart.md#draw-save-and-return-to-the-calculator)
 takes you through drawing, saving and exiting.
 
 If GraphPad is absent, your seed may contain only the Bootstrap. Install Runtime
@@ -98,11 +98,11 @@ and the app using the next section; opening the panel does not install them.
 ## Install Runtime or an app
 
 With Files and the model's USB/IP host connection configured, use the normal
-[Files workflow](files.md): copy a complete `.axapp` or AXRT into `Inbox`, safely
+[Files workflow](../../../user/files.md): copy a complete `.axapp` or AXRT into `Inbox`, safely
 eject, inspect and confirm on the calculator. A complete App carries its
 independent AXF, workspace, Note and linked Program. It launches from the
 original Apps Catalog. Host USB acceptance remains
-[separate for each operating system](compatibility.md#usb-host-acceptance).
+[separate for each operating system](../../../user/compatibility.md#usb-host-acceptance).
 The front-panel web page alone does not provide a mounted USB disk.
 
 ### Optional Manager and recovery flow
@@ -144,7 +144,7 @@ A full platform build creates
 `installers/imports-graphpad.stream.json`, combining Runtime and GraphPad. The
 complete invocation, including the matching Bootstrap/Runtime receipts and
 firmware checks, is in
-[Install Runtime and GraphPad](../installation.md#2-install-runtime-and-graphpad-through-ordinary-programs).
+[Install Runtime and GraphPad](../../../installation.md#2-install-runtime-and-graphpad-through-ordinary-programs).
 Use that command with a stopped seed and a new output directory.
 The reference then installs Files using its separate generated stream, so later
 normal installations can use the exchange volume.
@@ -187,7 +187,7 @@ The `--out` directory must be new. A successful result records `executed: true`
 and `original_os_save_verified: true`. Available operations also include
 `runtime-status`, `runtime-disable`, `runtime-remove`, `runtime-rollback` and
 `app-remove`. Their data and recovery effects are described in the
-[user manual](manual.md#runtime-updates-and-recovery).
+[user manual](../../../user/manual.md#runtime-updates-and-recovery).
 
 Physical mode uses **Prepare management Program** to create local source only.
 Do not interpret that preparation result as an executed operation.
@@ -251,5 +251,5 @@ and reopening GraphPad within one running process.
 
 Repository screenshots and recordings are labeled as emulator output. They show
 actual original-OS operations. Hardware acceptance is reported separately in
-the [compatibility guide](compatibility.md), including the unresolved physical
+the [compatibility guide](../../../user/compatibility.md), including the unresolved physical
 update, recovery and storage conditions.

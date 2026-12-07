@@ -1,4 +1,4 @@
-> Historical Aspex 2.x format and migration reference. Normal Aspex 3.0 applications are ordinary FAT AXFs launched by the resident Shell. See [native-app-distribution](native-app-distribution.md) for the current contract.
+> Historical Aspex 2.x format and migration reference. Normal Aspex 3.0 applications are ordinary FAT AXFs launched by the resident Shell. See [native-app-distribution](../../../zh-CN/native-app-distribution.md) for the current contract.
 
 # 原厂 App 分发与工作区
 
@@ -27,7 +27,7 @@ Real、Complex、List、Matrix、Note、Graphics 等编辑视图，共用文档�
 其中的 `Application Library` 英文文字位于计算器词汇表，与 START、RECV、SEND、RESET、
 SAVE 相邻，原厂固件也有相同文字。现有帮助、界面和静态分析没有证实一个读取或保存
 App 文件的 PC Apps Library，也没有确定其 Windows 存储目录或实际执行的导入路径。
-具体模板编号、原厂接口地址及文件校验值见[英文开发文档](../development/native-app-distribution.md)。
+具体模板编号、原厂接口地址及文件校验值见[英文开发文档](../../../development/native-app-distribution.md)。
 
 Aspex 的完整分发文件使用 `.axapp` 扩展名。把它复制到交换卷后，在计算器的 **Files**
 应用中选择“确认安装”。Files 会验证完整 App 并完成代码提交，再到原厂 Apps Catalog
@@ -76,7 +76,7 @@ SEND 需要兼容的 Runtime。程序缺失、校验失败或 Runtime 不兼容�
 
 ## 开发者：生成 App 分发文件
 
-先按 [Hello World 教程](hello-world.md) 独立构建 AXF，然后执行：
+先按 [Hello World 教程](../../../zh-CN/hello-world.md) 独立构建 AXF，然后执行：
 
 ```sh
 poetry run python catalog/tools/hpapp.py dist/hello/hello-1.0.0.axf \
@@ -133,5 +133,5 @@ Files 仍需读入一份完整容器。新对象先经原厂类型化文件接�
 空间不能单独决定可安装程序的大小。
 
 详细封装约定和回归测试见
-[英文开发文档](../development/native-app-distribution.md)。模拟器、Windows CK 和
+[英文开发文档](../../../development/native-app-distribution.md)。模拟器、Windows CK 和
 实体机的实际结果分别列在对应发行版本的验收记录中。

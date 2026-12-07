@@ -24,6 +24,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from apps.generate_resources import resource_bytes
 from runtime.tools.axf import parse as parse_application
+from sdk.build_libraries import HEADERS as LIBRARY_HEADERS
+from sdk.build_libraries import LIBRARIES
 from tools.axrt import RuntimeMetadata
 from tools.axrt import parse as parse_runtime
 from tools.json_data import (
@@ -51,6 +53,8 @@ SDK_FILES = (
     "apps/resources/sdk.txt",
     "sdk/app.ld",
     "sdk/build_libraries.py",
+    "sdk/README.md",
+    "sdk/README.zh-CN.md",
     "sdk/cpp_profile.py",
     "sdk/src/cpp_port.cpp",
     "sdk/cpp-profile.md",
@@ -58,15 +62,15 @@ SDK_FILES = (
     "sdk/examples/cpp-hello/main.cpp",
     "sdk/examples/cpp-hello/README.md",
     "sdk/src/newlib_port.c",
-    "sdk/src/unicode.c",
-    "sdk/src/ax_softgfx.c",
-    "sdk/src/ax_font.c",
-    "sdk/src/ax_mathui.c",
     "sdk/examples/optional-libraries/manifest.json",
     "sdk/examples/optional-libraries/main.c",
     "sdk/examples/optional-libraries/README.md",
     "sdk/optional-libraries.md",
     "sdk/native-services.md",
+    "sdk/paged-memory.md",
+    "sdk/examples/memory-benchmark/manifest.json",
+    "sdk/examples/memory-benchmark/main.c",
+    "sdk/examples/memory-benchmark/README.md",
     "services/include/aspex.h",
     "runtime/tools/axf.py",
     "runtime/tools/icons.py",
@@ -303,7 +307,7 @@ def check_published_application(data: bytes, history: dict[str, object] | None =
 def sdk_readme(version: str) -> bytes:
     return f"""# Aspex SDK {version}
 
-Build independent ARM AXF applications for the resident Aspex 3.0 environment
+Build independent ARM AXF applications for the resident Aspex environment
 on the original HP 39gII OS. The kit includes the application builder, complete
 example sources, API headers, newlib adapter, linker scripts and dependency lock.
 Source, tests and acceptance records: https://github.com/maxmixalex/aspex
@@ -322,8 +326,10 @@ poetry run python apps/build.py --out build/apps --dist dist/apps
 poetry run python runtime/tools/axf.py verify dist/apps/hello-world-3.0.0.axf
 ```
 
-The normal build creates GraphPad, Standard C, Hello World and Tally as four
-ordinary AXFs. It creates no original-App envelope or Program installer.
+The normal build creates six ordinary AXFs: GraphPad, Standard C, Hello World,
+Tally, System Information and Bounded Benchmark. It creates no original-App
+envelope or Program installer. Full SDK guides: `sdk/README.md` (English) and
+`sdk/README.zh-CN.md` (简体中文).
 The full repository supplies tests and CI tasks; this focused kit supplies all
 imports and source inputs needed by its application build.
 
@@ -395,8 +401,8 @@ A resident ARM application environment inside the original HP 39gII OS.
 
 - `runtime/aspex-runtime.axrt`: independent Runtime {runtime_version}, including
   the built-in Shell, loader, application resource scopes and FAT services.
-- `apps/`: four ordinary AXF applications: GraphPad, Hello World, Tally and
-  Standard C. Copy them to `ASPEX:/Apps/` and RUN them in the Shell.
+- `apps/`: six ordinary AXFs: GraphPad, Hello World, Tally, Standard C,
+  System Information and Bounded Benchmark. Copy them to `ASPEX:/Apps/` and RUN.
 - `bootstrap/`: permanent Aspex hooks, the single stock Aspex entry, Bootstrap
   ABI 1.4 and an immutable recovery copy of the exact bundled Runtime.
 - `Resources/sdk.txt`: unchanged input for Standard C's external-resource check;
@@ -450,7 +456,7 @@ application API is ABI 1.8 with preserved earlier prefixes. Optional provider
 discovery does not guarantee a provider is present; see sdk/native-services.md.
 Model, host USB and physical-device
 acceptance are separate. This package's build receipts do not assert completed
-3.0 original-OS acceptance, Rev 17818 native support or physical deployment.
+complete original-OS acceptance, Rev 17818 native support or physical deployment.
 Consult the current acceptance record for exact binaries and completed operations.
 
 English: https://github.com/maxmixalex/aspex/blob/main/docs/user/quickstart.md
@@ -467,6 +473,8 @@ in receipts use $ASPEX_SOURCE and $ASPEX_BUILD. Keep the included license notice
 
 def sdk_entries(version: str) -> dict[str, bytes]:
     sources = set(SDK_FILES)
+    for members in (*LIBRARIES.values(), *LIBRARY_HEADERS.values()):
+        sources.update(members)
     sources.add("apps/src/common.h")
     manifest = load_object(ROOT / "apps/manifest.json")
     for entry in list_value(manifest["apps"], "applications"):

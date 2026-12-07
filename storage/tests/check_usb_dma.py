@@ -75,6 +75,13 @@ class Stock:
         self.uc.mem_write(STATE + 20, words(COMMAND))
         self.owner = HEAP + 0x123
         self.cpu = HEAP + 0x1000
+        self.stack_owner = HEAP + 0x3003
+        self.stack_allocate_status = 0
+        self.stack_null = False
+        self.stack_guard_status = 0
+        self.owned: dict[int, int] = {}
+        self.stack_events: list[str] = []
+        self.dispatch_stack_pointers: list[int] = []
         self.allocate_status = 0
         self.translate_failure: int | None = None
         self.translation_skew: int | None = None
@@ -118,9 +125,13 @@ class Stock:
     def write_hook(
         self, uc: ArmMachine, access: int, address: int, size: int, value: int, user: object
     ) -> None:
-        del access, size, value, user
+        del access, size, user
         if 0x5CF8 <= address < 0x5CF8 + 152 or address in (0x1ABCC, 0x1ABD0, 0x1ABC0, 0x1ABC1):
             assert self.critical and uc.reg_read(UC_ARM_REG_CPSR) & 0xC0 == 0xC0
+        if 0x5CF8 <= address < 0x5CF8 + 152 and value == self.symbols["ax_usb_scsi_entry"]:
+            stack = self.word(self.symbols["ax_usb_scsi_stack"])
+            assert self.stack_owner in self.owned and stack == (self.stack_owner + 7) & ~7
+            assert self.word(stack) == self.word(stack + 4099 * 4) == 0x41585553
 
     def hook(self, uc: ArmMachine, address: int, size: int, user: object) -> None:
         del size, user
@@ -129,6 +140,11 @@ class Stock:
             uc.emu_stop()
             return
         if CODE <= address < CODE + 0x100000:
+            if address == self.symbols["ax_usb_scsi_dispatch"]:
+                pointer = self.word(self.symbols["ax_usb_scsi_stack"])
+                assert pointer and uc.reg_read(UC_ARM_REG_SP) == pointer + 16384
+                assert not uc.reg_read(UC_ARM_REG_SP) & 7
+                self.dispatch_stack_pointers.append(uc.reg_read(UC_ARM_REG_SP))
             return
         a, b, c, d = [uc.reg_read(register) for register in REGS]
         result = 0
@@ -159,6 +175,7 @@ class Stock:
         elif address == 0x400120:
             uc.reg_write(UC_ARM_REG_R0, 0)
             uc.reg_write(UC_ARM_REG_PC, self.worker_return)
+            self.worker_return = 0
             return
         elif address == 0x27DB0:
             result = uc.reg_read(UC_ARM_REG_CPSR)
@@ -181,17 +198,41 @@ class Stock:
                 uc.mem_write(a + 32, words(0x1C000))
             result = self.resume_status
         elif address == 0xEF4C0:
-            assert (b, c, d) == (8192, 1, 2)
-            self.events.append("allocate")
-            uc.mem_write(a, words(self.owner))
-            result = self.allocate_status
+            assert b in (8192, 16407) and (c, d) == (1, 2)
+            stack = b == 16407
+            (self.stack_events if stack else self.events).append("allocate")
+            owner = self.stack_owner if stack else self.owner
+            if stack and self.stack_null:
+                owner = 0
+            result = self.stack_allocate_status if stack else self.allocate_status
+            uc.mem_write(a, words(owner))
+            if not result and owner:
+                assert owner not in self.owned
+                self.owned[owner] = b
         elif address == 0xEF3D0:
-            assert (a, b) == (self.owner, 8192)
-            self.events.append("guard")
+            assert self.owned[a] == b
+            (self.stack_events if a == self.stack_owner else self.events).append("guard")
+            result = self.stack_guard_status if a == self.stack_owner else 0
+        elif address == 0xEF50E:
+            assert a == self.stack_owner and self.stack_guard_status
+            assert self.word(COUNT) == 17 + len(self.owned) - 1
+            del self.owned[a]
+            self.stack_events.append("raw-release")
         elif address == 0xEF3FA:
-            assert a == self.owner and self.word(COUNT) == 18
-            self.events.append("release")
-            uc.mem_write(COUNT, words(17))
+            assert a in self.owned and self.word(COUNT) == 17 + len(self.owned)
+            if a == self.stack_owner:
+                assert not self.worker_return and not self.worker_callback
+                assert self.word(self.symbols["ax_usb_scsi_stack"]) == 0
+                assert self.symbols["ax_usb_scsi_entry"] not in struct.unpack(
+                    "<38I", uc.mem_read(0x5CF8, 152)
+                )
+                assert not a <= uc.reg_read(UC_ARM_REG_SP) < a + self.owned[a]
+                self.stack_events.append("release")
+            else:
+                assert a == self.owner
+                self.events.append("release")
+            del self.owned[a]
+            uc.mem_write(COUNT, words(17 + len(self.owned)))
         elif address == 0x29F9A:
             offset = a - self.cpu
             self.translations.append(offset)
@@ -228,7 +269,7 @@ class Stock:
                 uc.mem_write(0x1152C, words(0x1C000))
             if self.check_shutdown_dispatch:
                 other = Stock(self.image, self.symbols)
-                for base, count in ((0, 0x401000), (CODE, 0x100000)):
+                for base, count in ((0, 0x401000), (CODE, 0x100000), (HEAP, 0x10000)):
                     other.uc.mem_write(base, bytes(uc.mem_read(base, count)))
                 assert other.command(0x2A) == -1
                 assert not other.events
@@ -249,10 +290,10 @@ class Stock:
             result = self.queue_status
             if self.check_busy_stop:
                 other = Stock(self.image, self.symbols)
-                for base, size in ((0, 0x401000), (CODE, 0x100000)):
+                for base, size in ((0, 0x401000), (CODE, 0x100000), (HEAP, 0x10000)):
                     other.uc.mem_write(base, bytes(uc.mem_read(base, size)))
                 assert other.invoke("ax_usb_msc_stop", 1) == -11
-                assert not other.events and other.word(COUNT) == 18
+                assert not other.events and other.word(COUNT) == 19
                 assert bytes(other.uc.mem_read(STATE + 28, 1)) == b"\x01"
                 self.busy_stop_checked = True
         elif address == 0x1007F8:
@@ -294,7 +335,7 @@ class Stock:
         uc.reg_write(UC_ARM_REG_R0, result & 0xFFFFFFFF)
         uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
 
-    def invoke(self, name: str, *arguments: int) -> int:
+    def invoke(self, name: str, *arguments: int, thumb_return: bool = False) -> int:
         self.uc.reg_write(UC_ARM_REG_CPSR, 0x13)
         saved = [0x12340000 + i for i in range(len(SAVED))]
         for register, value in zip(SAVED, saved, strict=True):
@@ -302,11 +343,12 @@ class Stock:
         for register, value in zip(REGS, (*arguments, 0, 0, 0, 0), strict=False):
             self.uc.reg_write(register, value)
         self.uc.reg_write(UC_ARM_REG_SP, STACK)
-        self.uc.reg_write(UC_ARM_REG_LR, RETURN)
+        self.uc.reg_write(UC_ARM_REG_LR, RETURN | int(thumb_return))
         self.stopped = False
         self.uc.emu_start(self.symbols[name], 0, count=200000)
         assert self.stopped, "bounded adapter invocation did not return"
         assert not self.critical and not self.uc.reg_read(UC_ARM_REG_CPSR) & 0xC0
+        assert bool(self.uc.reg_read(UC_ARM_REG_CPSR) & 0x20) == thumb_return
         assert self.uc.reg_read(UC_ARM_REG_SP) == STACK
         assert [self.uc.reg_read(reg) for reg in SAVED] == saved
         value = self.uc.reg_read(UC_ARM_REG_R0)
@@ -330,7 +372,7 @@ class Stock:
         self.uc.mem_write(CDB, bytes(cdb))
         self.uc.mem_write(COMMAND + 14, b"\x10")
         self.uc.mem_write(STATE + 40, words(length, 0x80 if incoming else 0, 0))
-        return self.invoke("ax_usb_scsi_dispatch", 0, CDB)
+        return self.invoke("ax_usb_scsi_entry", 0, CDB)
 
 
 class DmaContract(unittest.TestCase):
@@ -339,6 +381,125 @@ class DmaContract(unittest.TestCase):
 
     def fixture(self) -> Stock:
         return Stock(self.image, self.symbols)
+
+    def test_null_stack_entry_returns_on_original_stack_before_start_and_after_stop(self) -> None:
+        stock = self.fixture()
+        self.assertEqual(stock.word(stock.symbols["ax_usb_scsi_stack"]), 0)
+        self.assertEqual(stock.invoke("ax_usb_scsi_entry", 0, CDB), -1)
+        self.assertEqual(stock.dispatch_stack_pointers, [])
+        self.assertEqual(stock.events, [])
+        self.assertEqual(stock.start(), 0)
+        self.assertEqual(stock.command(0x12), 0)
+        dispatched = list(stock.dispatch_stack_pointers)
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+        self.assertEqual(stock.word(stock.symbols["ax_usb_scsi_stack"]), 0)
+        self.assertFalse(stock.owned)
+        # Poison the retired allocation; a stale entry must not switch to it
+        # or call the dispatcher. invoke checks original SP and r4-r11/LR flow.
+        stock.uc.mem_write(stock.stack_owner, b"\xcc" * 16407)
+        self.assertEqual(stock.invoke("ax_usb_scsi_entry", 0, CDB), -1)
+        self.assertEqual(stock.dispatch_stack_pointers, dispatched)
+
+    def test_stack_entry_restores_thumb_caller_state_for_null_and_live_stack(self) -> None:
+        stock = self.fixture()
+        self.assertEqual(stock.invoke("ax_usb_scsi_entry", 0, CDB, thumb_return=True), -1)
+        self.assertEqual(stock.start(), 0)
+        self.assertEqual(stock.invoke("ax_usb_scsi_entry", 1, CDB, thumb_return=True), -1)
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+        self.assertEqual(stock.invoke("ax_usb_scsi_entry", 0, CDB, thumb_return=True), -1)
+
+    def test_session_stack_alignment_guards_and_original_sp_for_every_owner_alignment(self) -> None:
+        for misalignment in range(8):
+            with self.subTest(misalignment=misalignment):
+                stock = self.fixture()
+                stock.stack_owner = HEAP + 0x3000 + misalignment
+                stock.uc.mem_write(stock.stack_owner, b"\xa5" * 16407)
+                self.assertEqual(stock.start(), 0)
+                stack = (stock.stack_owner + 7) & ~7
+                self.assertEqual(stock.word(stock.symbols["ax_usb_scsi_stack"]), stack)
+                self.assertEqual(bytes(stock.uc.mem_read(stack, 16400)), words(0x41585553) * 4100)
+                padding = stack - stock.stack_owner
+                self.assertEqual(
+                    bytes(stock.uc.mem_read(stock.stack_owner, padding)), b"\xa5" * padding
+                )
+                suffix = 7 - padding
+                self.assertEqual(bytes(stock.uc.mem_read(stack + 16400, suffix)), b"\xa5" * suffix)
+                self.assertEqual(stock.command(0x12), 0)
+                self.assertEqual(stock.dispatch_stack_pointers, [stack + 16384])
+                self.assertEqual(stock.invoke("ax_usb_scsi_entry", 1, CDB), -1)
+                self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+                self.assertEqual(stock.stack_events, ["allocate", "guard", "release"])
+                self.assertEqual(stock.word(COUNT), 17)
+                self.assertFalse(stock.owned)
+
+    def test_stack_oom_null_and_allocator_guard_failure_roll_back_dma_without_publication(
+        self,
+    ) -> None:
+        for fault, value, events in (
+            ("stack_allocate_status", 7, ["allocate"]),
+            ("stack_allocate_status", 0xF0303001, ["allocate"]),
+            ("stack_null", True, ["allocate"]),
+            ("stack_guard_status", 1, ["allocate", "guard", "raw-release"]),
+        ):
+            with self.subTest(fault=fault, value=value):
+                stock = self.fixture()
+                setattr(stock, fault, value)
+                self.assertEqual(stock.start(), -9)
+                self.assertEqual(stock.events, ["allocate", "guard", "release"])
+                self.assertEqual(stock.stack_events, events)
+                self.assertEqual(stock.word(stock.symbols["ax_usb_scsi_stack"]), 0)
+                self.assertEqual(stock.word(0x1ABCC), 0x44AC)
+                self.assertEqual(stock.word(COUNT), 17)
+                self.assertFalse(stock.owned or stock.timer_events)
+
+    def test_stack_rollback_before_publication_and_retention_until_deferred_stop_returns(
+        self,
+    ) -> None:
+        for fault in (
+            "begin_status",
+            "late_pending",
+            "late_platform",
+            "queue_failure",
+            "pause_status",
+        ):
+            with self.subTest(fault=fault):
+                stock = self.fixture()
+                setattr(stock, fault, 7)
+                self.assertNotEqual(stock.start(), 0)
+                self.assertEqual(stock.stack_events, ["allocate", "guard", "release"])
+                self.assertFalse(stock.owned)
+                self.assertEqual(stock.word(stock.symbols["ax_usb_scsi_stack"]), 0)
+        stock = self.fixture()
+        stock.queue_deferred = True
+        self.assertEqual(stock.start(), 0)
+        pointer = stock.word(stock.symbols["ax_usb_scsi_stack"])
+        stock.queue_failure = True
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), -11)
+        self.assertEqual(stock.stack_events, ["allocate", "guard"])
+        self.assertEqual(stock.word(stock.symbols["ax_usb_scsi_stack"]), pointer)
+        self.assertEqual(stock.word(COUNT), 19)
+        self.assertEqual(stock.command(0x2A), -1)
+        stock.queue_failure = False
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+        self.assertEqual(stock.stack_events, ["allocate", "guard", "release"])
+        self.assertFalse(stock.worker_callback or stock.worker_return or stock.owned)
+        self.assertEqual(stock.word(COUNT), 17)
+
+    def test_both_stack_guards_report_failure_and_detach_without_double_release(self) -> None:
+        for word in (0, 4099):
+            stock = self.fixture()
+            self.assertEqual(stock.start(), 0)
+            pointer = stock.word(stock.symbols["ax_usb_scsi_stack"])
+            stock.uc.mem_write(pointer + word * 4, words(0))
+            self.assertEqual(stock.command(0), 0)
+            self.assertEqual(stock.word(STATE + 88), 1)
+            output = HEAP + 0x8000
+            stock.invoke("ax_usb_msc_status", output)
+            self.assertEqual(stock.word(output + 28), (-9) & 0xFFFFFFFF)
+            self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+            self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), -10)
+            self.assertEqual(stock.stack_events.count("release"), 1)
+            self.assertFalse(stock.owned)
 
     def test_quiet_hot_cold_and_unplugged_leases_allocate_nothing_and_restore_once(self) -> None:
         for initialized, mode, vbus in ((0, 0, 0), (1, 2, 2), (1, 2, 0)):
@@ -497,13 +658,13 @@ class DmaContract(unittest.TestCase):
         stock.uc.mem_write(0x1ABCC, words(0x4400))
         self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), -11)
         self.assertEqual(stock.invoke("ax_usb_msc_quiet_end"), -11)
-        self.assertEqual(stock.word(COUNT), 18)
+        self.assertEqual(stock.word(COUNT), 19)
         self.assertNotIn("release", stock.events)
         stock.uc.mem_write(0x1ABCC, words(published))
         stock.queue_failure = True
         self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), -11)
         self.assertEqual(stock.invoke("ax_usb_msc_quiet_end"), -11)
-        self.assertEqual(stock.word(COUNT), 18)
+        self.assertEqual(stock.word(COUNT), 19)
         stock.queue_failure = False
         self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
         self.assertEqual(stock.word(COUNT), 17)
@@ -526,7 +687,7 @@ class DmaContract(unittest.TestCase):
         self.assertEqual(stock.command(0x2A), -1)
         self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), -11)
         self.assertEqual(stock.invoke("ax_usb_msc_quiet_end"), -11)
-        self.assertEqual(stock.word(COUNT), 18)
+        self.assertEqual(stock.word(COUNT), 19)
         self.assertNotIn("write", stock.events)
         self.assertNotIn("release", stock.events)
         stock.pause_status = 0
@@ -546,7 +707,7 @@ class DmaContract(unittest.TestCase):
         stock.shutdown_resumes_monitor = True
         self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), -11)
         self.assertEqual(stock.word(0x1ABCC), published)
-        self.assertEqual(stock.word(COUNT), 18)
+        self.assertEqual(stock.word(COUNT), 19)
         self.assertNotIn("release", stock.events)
         stock.shutdown_resumes_monitor = False
         self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
@@ -720,7 +881,7 @@ class DmaContract(unittest.TestCase):
         stock.uc.mem_write(0x800801B8, words(1 << 4))
         self.assertEqual(stock.invoke("ax_usb_msc_stop", 0), -11)
         self.assertEqual(stock.events, [])
-        self.assertEqual(stock.word(COUNT), 18)
+        self.assertEqual(stock.word(COUNT), 19)
         stock.uc.mem_write(STATE + 30, b"\x00")
         self.assertEqual(stock.invoke("ax_usb_msc_stop", 0), 0)
         self.assertEqual(stock.events, ["shutdown", "initialize", "host-end", "release"])
@@ -792,7 +953,7 @@ class DmaContract(unittest.TestCase):
         stock.shutdown_pending = True
         self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), -11)
         self.assertNotIn("release", stock.events)
-        self.assertEqual(stock.word(COUNT), 18)
+        self.assertEqual(stock.word(COUNT), 19)
         stock.uc.mem_write(0x1ABC1, b"\x00")
         self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
         self.assertEqual(stock.events.count("release"), 1)
@@ -812,7 +973,7 @@ class DmaContract(unittest.TestCase):
         stock.queue_failure = True
         self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), -11)
         self.assertNotIn("release", stock.events)
-        self.assertEqual(stock.word(COUNT), 18)
+        self.assertEqual(stock.word(COUNT), 19)
         stock.queue_failure = False
         self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
         self.assertEqual(stock.events.count("release"), 1)
@@ -911,7 +1072,8 @@ def check(output: Path, compiler: str) -> None:
         "device_acceptance": False,
         "binary_sha256": hashlib.sha256(DmaContract.image).hexdigest(),
         "source_sha256": {
-            str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sources
+            str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in [*sources, ROOT / "storage/src/msc_stack.h", Path(__file__)]
         },
         "tests": result.testsRun,
         "errors": len(result.errors),

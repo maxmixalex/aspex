@@ -1,6 +1,6 @@
 # Maintenance-only finalizer build / 维护专用 finalizer 构建分层
 
-The isolated diagnostic fence is now implemented under [`finalizer/`](../../finalizer/):
+The isolated diagnostic fence is now implemented under [`finalizer/`](../../finalizer):
 it has its own source allowlist, ARM entry, linker, boundary tests and checked
 offline image builder. It blocks ordinary object restoration and offers status
 and key diagnostics. It has no backup transport, linked journal, original-file

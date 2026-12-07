@@ -4,7 +4,7 @@
 complete removal is not.**
 The reviewed wire layout below has independent C/Python contract tests. The
 diagnostic fence has separate build roots and an offline image builder in
-[`finalizer/`](../../finalizer/), with no linked journal or apply operation. Its
+[`finalizer/`](../../finalizer), with no linked journal or apply operation. Its
 working payload, original-filesystem transaction adapter and apply workflow remain
 design work, with no complete-removal or original-OS acceptance claim. Existing archive and
 semantic-tree code remains unchanged.

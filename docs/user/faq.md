@@ -1,11 +1,11 @@
-# Aspex 3.0 questions
+# Aspex questions
 
 **Where are my applications?** Open the single **Aspex** entry or press
 **ALPHA + APPS**. AXFs appear as ordinary files in the built-in Shell, normally
 under `/Apps`. Select one and press RUN. App return restores the same Shell
 session; ON exits Shell to the original OS.
 
-**Do I need an installer Program or Aspex Files AXF?** The 3.0 Runtime contains
+**Do I need an installer Program or Aspex Files AXF?** The current Runtime contains
 the Shell. Normal applications are direct FAT AXFs. Old App envelopes and Program
 carriers are historical migration formats, not current installation steps.
 
@@ -36,4 +36,9 @@ application file and cannot be substituted for AXRT.
 maintained Rev 19148 original-OS model. Final integration and host USB results
 are recorded separately. Physical Rev 17818/19148 native deployment remains
 unaccepted. See [compatibility](compatibility.md) and
-[3.0 acceptance](../acceptance/3.0.0.md).
+[current model media](../media/3.1/README.md).
+
+**Can I completely uninstall Aspex or use threads, CPU clock control or original math objects?**
+Those are not supplied as ordinary application/user operations. The archive helper
+and diagnostic finalizer do not perform full removal. See [backup and recovery](backup-recovery.md)
+and the [SDK service contract](../../sdk/native-services.md) for the actual boundaries.

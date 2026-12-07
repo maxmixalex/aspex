@@ -144,6 +144,7 @@ def main() -> None:
         "pyproject.toml",
         "storage/fatfs.lock.json",
         "storage/fetch_fatfs.py",
+        "storage/src/msc_stack.h",
     }
     for directory in includes:
         tracked.update(str(path.relative_to(ROOT)) for path in (ROOT / directory).glob("*.h"))

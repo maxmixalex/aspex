@@ -455,6 +455,20 @@ def check_task(task: str, output: Path, env: dict[str, str]) -> None:
     if task in ("cpp-tidy", "cpp-check"):
         tidy(output, env)
     if task in ("cpp-test", "cpp-check"):
+        for first_count in (1, 4294967292):
+            run(
+                [
+                    sys.executable,
+                    "apps/tests/check_standard_c.py",
+                    "--axf",
+                    str(output / "apps/standard-c-3.0.0.axf"),
+                    "--first-count",
+                    str(first_count),
+                    "--out",
+                    str(output / f"standard-c-arm-{first_count}.json"),
+                ],
+                env,
+            )
         # This lane already requires ARM GCC. Execute both target contracts
         # here even when the portable Python matrix omits the toolchain.
         run(
@@ -517,6 +531,7 @@ def check_task(task: str, output: Path, env: dict[str, str]) -> None:
                 env,
             )
         run([sys.executable, "-m", "unittest", "tests.test_archive_producer_arm", "-v"], env)
+        run([sys.executable, "-m", "unittest", "tests.test_arm_mixed", "-v"], env)
         run([sys.executable, "hardware/reader/check_protocol.py"], env)
         run(
             [

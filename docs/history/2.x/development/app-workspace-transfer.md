@@ -1,12 +1,12 @@
 # Native App workspace transfer
 
 For executable-bearing distributions introduced with Runtime 2.2, see
-[Native App distribution](native-app-distribution.md). This page also documents
+[Native App distribution](../../../development/native-app-distribution.md). This page also documents
 the older workspace-only format, which remains useful for data backups.
 
 The original OS exports an App as three independent length-delimited sections:
 its typed `.hpapp` body, its Note, and its associated Program source. The F8/F7
-wire contract is described in [the USB reference](../hardware/usb-contract.md).
+wire contract is described in [the USB reference](../../../hardware/usb-contract.md).
 The original F9 directory does not enumerate Apps; a complete existing-name
 inventory is required before requesting an App through F8.
 
@@ -21,7 +21,7 @@ requires an already installed AXF. Runtime 2.2 reconstructs an executable-bearin
 distribution for original SEND/F8, without permanently duplicating the code in
 each installed workspace. Neither format copies every application-level file.
 
-The shared [transfer parser](../../aspex_manager/app_transfer.py) validates the
+The shared [transfer parser](../../../../aspex_manager/app_transfer.py) validates the
 outer object, all three section extents, the original typed-file header, the
 Catalog body and every metadata record. It reuses the SDK metadata validator,
 checks workspace record lengths and duplicate names, and preserves opaque
@@ -40,7 +40,7 @@ use the distinct same-name receive contract described in the distribution guide.
 
 Original App lookup has more aliases than the displayed name. Its matcher ignores
 one leading `&` and equates spaces with underscores; built-in Apps also match
-seven localized names. The [model adapter](../../emulator/app_restore.py) verifies
+seven localized names. The [model adapter](../../../../emulator/app_restore.py) verifies
 the original lookup functions by fingerprints and reads the resource tables to
 include those aliases in collision detection. It does not call an original
 function through the debugger. Immutable names are read from the same verified

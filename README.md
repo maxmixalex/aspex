@@ -6,6 +6,11 @@
 [Shell manual](docs/user/manual.md) · [Settings and language](docs/user/settings.md) ·
 [Files and storage](docs/user/files.md)
 
+![Aspex Shell and three applications in the original OS model](docs/media/3.1/overview.png)
+
+Actual Rev19148 **original-OS model** LCD states; not physical-device photographs.
+[Source frames and validation scope](docs/media/3.1/README.md).
+
 Open **Aspex** from the original Apps Catalog, or press **ALPHA + APPS**. Its
 built-in file Shell launches ordinary `.axf` applications. When an application
 finishes, you return to the same directory and selection. The Runtime stays
@@ -47,15 +52,24 @@ reopen Aspex. The ordinary file volume and saved settings remain separate from
 Runtime banks. Initial Bootstrap setup is a system operation; use the
 [deployment guide](docs/installation.md) for the supported revision and checks.
 
+## Recorded operation states
+
+![Shell, three applications and return to original Home](docs/media/3.1/shell-tour.gif)
+
+Selected actual model frames in operation order, held for 2.5 seconds each.
+This is not real-time video or measured frame rate. [MP4](docs/media/3.1/shell-tour.mp4)
+· [Evidence and reproduction](docs/media/3.1/README.md).
+
 ## Guides for each task
 
 | Task | Guide |
 |---|---|
 | Use the calculator | [Quick start](docs/user/quickstart.md), [manual](docs/user/manual.md), [settings](docs/user/settings.md) |
-| Manage files and space | [Files and storage](docs/user/files.md), [FAQ](docs/user/faq.md) |
+| Manage files and space | [Files and storage](docs/user/files.md), [backup and recovery](docs/user/backup-recovery.md) |
+| Inspect the environment | [System Information and bounded benchmarks](docs/user/diagnostics.md) |
 | Read and back up an original calculator on Windows | [Read-only USB workflow](docs/user/windows-readonly.md), including Rev 17818 boundaries |
-| Write an application | [C SDK](sdk/README.md), [Hello World](docs/development/hello-world.md), [examples](apps/README.md) |
-| Build or maintain the environment | [Build guide](docs/building.md), [architecture](docs/architecture.md), [developer index](docs/development/README.md) |
+| Write an application | [C/C++ SDK](sdk/README.md), [native services](sdk/native-services.md), [explicit paged storage](sdk/paged-memory.md) |
+| Build or maintain the environment | [Maintenance workflow](docs/maintenance/README.md), [architecture](docs/architecture.md), [technical references](docs/development/README.md) |
 | Review validation | [Acceptance records](docs/acceptance.md), [compatibility](docs/user/compatibility.md) |
 
 Ordinary applications are independent ARM files. The normal distribution uses
@@ -64,8 +78,8 @@ contracts live in the developer guides.
 
 ## Historical releases and licenses
 
-[2.x records](docs/acceptance.md), [older captures](docs/media/README.md), the
-[Windows Manager](docs/user/windows.md) and the [old emulator bundle](docs/user/emulator.md)
+[2.x records](docs/acceptance.md), [older captures](docs/history/2.x/media/README.md), the
+[Windows Manager](docs/history/2.x/user/windows.md) and the [old emulator bundle](docs/history/2.x/user/emulator.md)
 describe their recorded versions. Their Catalog/Files/complete-App workflow and
 media do not demonstrate the current Shell or validate a new candidate.
 

@@ -1,3 +1,4 @@
+#include "msc_stack.h"
 .syntax unified
 .cpu arm926ej-s
 .arm
@@ -12,8 +13,14 @@
 ax_usb_scsi_entry:
     push {r4, lr}
     mov r4, sp
-    ldr sp, =ax_usb_scsi_stack + 16384
+    ldr r12, =ax_usb_scsi_stack
+    ldr r12, [r12]
+    cmp r12, #0
+    mvneq r0, #0
+    beq 1f
+    add sp, r12, #AX_USB_SCSI_STACK_TOP
     bl ax_usb_scsi_dispatch
+1:
     mov sp, r4
     pop {r4, lr}
     bx lr

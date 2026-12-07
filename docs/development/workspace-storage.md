@@ -19,6 +19,6 @@ preserves originals and blocks AXF launch until preparation succeeds. Shell disk
 and file tools remain accessible if preparation fails.
 
 See [file services](file-services.md) for stdio and ownership and
-[historical ABI 1.5 workspaces](workspace-storage-2.x.md) for the previous record
+[historical ABI 1.5 workspaces](../history/2.x/development/workspace-storage-2.x.md) for the previous record
 format. Back up both `/Data` and any public documents/resources needed by an app;
 copying only the AXF copies executable code, not the user's files.

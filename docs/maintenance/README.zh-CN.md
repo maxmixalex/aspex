@@ -1,0 +1,73 @@
+# 平台维护
+
+本页用于构建和验收环境。日常使用从[用户指南](../zh-CN/README.md)开始，第三方应用
+作者从 [SDK](../../sdk/README.zh-CN.md) 开始。普通应用更新是复制 AXF，Runtime 更新
+是在 Shell 选择 AXRT，两者都不是 Bootstrap 系统部署。[English](README.md)
+
+## 按一个源码身份构建与打包
+
+先完成[宿主准备](../building.md)，再选择新输出目录：
+
+```sh
+poetry sync
+poetry run python toolchain/install.py --download
+export PATH="$PWD/toolchain/sysroot/usr/bin:$PATH"
+poetry run poe check
+poetry run python reproduce.py --out build/platform-31
+poetry run python tools/bundle_platform.py --build-dir build/platform-31 --out dist/platform-31
+```
+
+默认流程分别链接永久 Bootstrap、常驻 Runtime、六个普通 AXF 与 SDK，并绑定嵌入
+Bootstrap 的精确恢复 AXRT。公开包不带原厂固件、预置 NAND、完整模型日志、编译器归档
+或模拟器二进制。构建目录不等于发行，准备发布时仍需[版本与发布门禁](../development/releasing.md)。
+
+| 检查 | 用途 |
+|---|---|
+| `poetry run poe python-check` | 锁定的 Python lint、格式、类型及宿主／工具测试 |
+| `poetry run poe cpp-check` | 原有 native C 编译、格式／静态分析和合约；历史任务名不表示默认引入 C++ 库 |
+| `poetry run python tools/check_cpp_profile.py --out NEW_DIR` | 独立 C++ 质量、真实 ARM 合约及解压 SDK 构建；先用 `toolchain/install_cpp.py --download` 安装其固定输入 |
+| 精确原厂 OS 模型运行 | 当前候选实际启动、原厂调用、LCD、正常输入／退出、存储与 OFF |
+| 实体机验收 | 独立设备部署、持久化及恢复证据 |
+
+native 门禁记录前后源码身份，运行中变更会使结果失效。可选 C++ 与独立 GPL companion
+各有依赖和 CI 门禁，普通 C 构建不得暗中获得这些依赖。
+
+## 可选服务候选
+
+[服务契约](../../sdk/native-services.md)保留旧 ABI 前缀。可显式构建文字、批量图形与
+显示请求的开发 Runtime：
+
+```sh
+poetry run python integration/build_runtime.py --experimental-services \
+  --version 0x00030101 --out build/runtime-services-31 --dist dist/runtime-services-31
+```
+
+不同包字节应选择新的准确版本，上例不是覆盖已发布身份的授权。此命令只构建 AXRT，
+不改 Bootstrap。保留 feature flags、头文件、源码身份与精确 SHA 再执行模型验证；
+ABI1.8 只保证查询存在，不保证提供程序可用。显示请求成功仍需独立 LCD 证据。
+这些接口没有提供线程、CPU 调频、日期时间／电量或原厂数学对象服务。
+
+## 模型部署、备份与恢复
+
+[部署指南](../zh-CN/deployment.md)包含完整模型初始安装、检查点与审计命令。
+正常停止的输入保持不可变，每次操作使用 NAND 副本。经原厂 updater 写入后核对
+全部系统副本，再验证独立的新启动与普通 OFF。检查点只能恢复其原有数据时刻。
+
+已保存的原厂文件及 FAT 逻辑树使用既有[归档 helper 与 copy/verify](../../migration/ARCHIVE_USER.md)，
+保留构建身份、完成标记和备份凭据。v1／v2 解码器存在不提升原始文件名归属或启动
+来源保证；[v2 格式研究](../development/original-archive-v2.md)保留其边界。
+
+完整卸载尚未完成。[诊断 fence](../development/diagnostic-fence.md)已有独立源码、构建
+与镜像工具，可阻止普通恢复，但没有已链接 journal、原生备份传输或 apply。
+[事务契约](../development/uninstall-transaction-v2.md)与[工作载荷设计](../development/finalizer-build-layers.md)
+记录剩余早期内存、无修复文件系统、备份／确认及纯原厂恢复门禁，不能把 AXDG 或宿主
+journal 分类改称完整卸载。
+
+## 只报告观察到的结果
+
+[3.1 媒体](../media/3.1/README.md)保留精确源 PNG、摘要及可复现脚本。它们是按操作
+采集并固定停留的模型帧，不是实体机画面或实时 FPS。结论必须对应确切镜像、Runtime、
+应用与输入状态；后续源码变更有自己的门禁，中断或失败运行仍保留为失败。
+
+技术参考集中在[开发文档](../development/README.md)，[2.x 历史](../history/2.x/README.md)
+与当前操作流程分别存放。

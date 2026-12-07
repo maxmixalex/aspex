@@ -1,5 +1,8 @@
 # Aspex C and optional C++ SDK
 
+[简体中文](README.zh-CN.md) · [C++17](cpp-profile.md) ·
+[Native services](native-services.md) · [Explicit paged storage](paged-memory.md)
+
 The SDK builds standalone ARM applications against the public API in
 `services/include/aspex.h`. A program can either implement `axf_app_entry`
 directly or use **standard C `int main(void)` with newlib**. Standard C applications
@@ -7,6 +10,14 @@ link the required newlib and GCC runtime routines into their own executable.
 The target is ARM926EJ-S, little-endian ARM EABI5, software floating point.
 
 ## Start here
+
+| Application task | Guide |
+|---|---|
+| Write C with `main` or the direct ABI | The example and C-library contract below |
+| Add containers and RAII | [Optional synchronous C++17](cpp-profile.md) |
+| Discover text, batch graphics and display requests | [Versioned native services](native-services.md) |
+| Convert Unicode or compose software images/math layout | [Application-side static libraries](optional-libraries.md) |
+| Process larger data with a bounded cache | [Explicit paged storage](paged-memory.md), [Memory Benchmark](examples/memory-benchmark/README.md) |
 
 The [Hello World tutorial](../docs/development/hello-world.md) builds a standalone
 graphical C application, produces an independent AXF, copies it into the Aspex
@@ -23,8 +34,8 @@ append-only ABI 1.8 discovery, original text and managed batch graphics. Provide
 remain experimental and are disabled in the default Runtime build while their
 original-OS acceptance is in progress. Older application prefixes are preserved.
 
-Aspex 3.0 exposes ABI 1.7, preserving the existing API prefixes while adding
-storage capacity services and file metadata thumbnails. Standard C applications
+The 3.1 development API appends service discovery at ABI 1.8, preserving the
+ABI 1.7 storage-capacity and file-metadata prefixes. Standard C applications
 use ordinary FAT files for private data and shared resources. Tally demonstrates
 private data under a stable application ID and a public Documents file. [PNG icons](../docs/development/icons.md)
 are converted by the package builder into the existing monochrome metadata.

@@ -61,6 +61,6 @@ For a compatible Rev 19148 Aspex environment, the separate
 saved data through the controlled startup helper and USB Mass Storage. Its receipt
 does not authorize conversion or removal. Complete uninstall and pure-stock
 restoration remain separate maintenance gates; neither this backup nor the
-diagnostic fence performs them. The [historical Manager guide](windows.md)
+diagnostic fence performs them. The [historical Manager guide](../history/2.x/user/windows.md)
 documents older 2.x tooling; its Program transfer and restore operations are
 outside this read-only procedure.

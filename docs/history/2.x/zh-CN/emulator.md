@@ -1,4 +1,4 @@
-> 本页保留 2.x 历史工具流程，其中完整 App 封装与 Program 安装步骤不适用于 3.0。当前使用请参阅[快速入门](quickstart.md)和[3.0 部署](deployment.md)；旧 USB/对象备份结果不代表实体机原生支持。
+> 本页保留 2.x 历史工具流程，其中完整 App 封装与 Program 安装步骤不适用于 3.0。当前使用请参阅[快速入门](../../../zh-CN/quickstart.md)和[3.0 部署](../../../zh-CN/deployment.md)；旧 USB/对象备份结果不代表实体机原生支持。
 
 # 在模拟器中体验 Aspex
 
@@ -8,7 +8,7 @@
 
 Files 与完整 App 安装需要 Bootstrap ABI 1.2、Runtime 2.2.0 或更新版本，以及
 匹配的当前模型和构建回执。旧 2.1 评估环境仍可复现其历史结果，使用新服务前
-需要按文档更新平台。当前包的选择见[快速入门](quickstart.md)；开发候选不表示
+需要按文档更新平台。当前包的选择见[快速入门](../../../zh-CN/quickstart.md)；开发候选不表示
 已宣布正式发布。
 
 ## 需要哪些内容
@@ -22,8 +22,8 @@ Files 与完整 App 安装需要 Bootstrap ABI 1.2、Runtime 2.2.0 或更新版�
 
 公开源码和发布包不包含 HP 固件或 NAND。原厂 `firmware.sb`、`updater.sb` 本身
 也不能代替已初始化 NAND。如果你取得了单独提供的私有评估环境，请使用它的
-清单和配套输入；否则参照[原厂输入说明](../building.md#original-firmware-inputs)和
-[Bootstrap 安装参考](../installation.md#1-build-and-install-the-bootstrap)。不要使用
+清单和配套输入；否则参照[原厂输入说明](../../../building.md#original-firmware-inputs)和
+[Bootstrap 安装参考](../../../installation.md#1-build-and-install-the-bootstrap)。不要使用
 来源不明的 NAND，也不要修改校验值跳过验证。
 
 已准备的 Linux 环境推荐 Ubuntu 24.04 x86-64，包括 WSL2 中的 Ubuntu 24.04。
@@ -52,7 +52,7 @@ ARM 编译器。请保留所有配套文件及许可证。这个私有环境包�
 `poetry run python -m aspex_manager --model /path/to/session.json`。
 
 在浏览器界面点击 **Start emulator**，等待原厂计算器画面。点击 **Apps**，选中
-**GraphPad**，再选择 **START**。[快速入门](quickstart.md#绘图保存并返回计算器)
+**GraphPad**，再选择 **START**。[快速入门](../../../zh-CN/quickstart.md#绘图保存并返回计算器)
 介绍绘图、保存和退出。应用不存在时通过 Files 安装；Files 尚不可用时，可用下方
 保留的安装面板流程。打开画面本身不会完成安装。
 
@@ -73,17 +73,17 @@ poetry run python emulator/ui.py \
 选择一个新的 `--out` 目录；工具会先复制 seed，保留输入检查点。
 
 打开终端打印的本地 URL。使用面板按钮或支持的键盘按键，按 **Apps**，选择
-**GraphPad → START**。[快速入门](quickstart.md#绘图保存并返回计算器)介绍绘图、保存和退出。
+**GraphPad → START**。[快速入门](../../../zh-CN/quickstart.md#绘图保存并返回计算器)介绍绘图、保存和退出。
 
 如果没有 GraphPad，seed 可能只含 Bootstrap。需要按下一节安装 Runtime 和
 应用；打开面板本身不会完成安装。
 
 ## 安装 Runtime 或应用
 
-Files 已安装且模型的 USB/IP 电脑连接已配置时，使用普通 [Files 流程](files.md)：
+Files 已安装且模型的 USB/IP 电脑连接已配置时，使用普通 [Files 流程](../../../zh-CN/files.md)：
 将完整 `.axapp` 或 AXRT 复制到 `Inbox`，安全弹出，在计算器上检查并确认。
 完整 App 携带独立 AXF、工作区、Note 与关联 Program，从原厂 Apps 启动。
-USB 仍[按电脑系统分别验收](compatibility.md#usb-电脑系统验收)。仅打开前面板网页
+USB 仍[按电脑系统分别验收](../../../zh-CN/compatibility.md#usb-电脑系统验收)。仅打开前面板网页
 不会在电脑上创建挂载磁盘。
 
 ### 可选 Manager 与恢复流程
@@ -116,7 +116,7 @@ Catalog 运行，检查实际原生命令返回，并执行最终存储同步。
 载体，每次只保留当前所需内容。
 
 完整平台构建会生成 `installers/imports-graphpad.stream.json`，包含 Runtime 和
-GraphPad。[安装参考](../installation.md#2-install-runtime-and-graphpad-through-ordinary-programs)
+GraphPad。[安装参考](../../../installation.md#2-install-runtime-and-graphpad-through-ordinary-programs)
 给出完整命令，包括匹配的 Bootstrap/Runtime 回执和固件检查。输入必须已停止，
 输出目录必须新建。
 该参考随后使用单独生成的安装流安装 Files，之后普通安装即可使用交换卷。
@@ -155,7 +155,7 @@ poetry run python -m aspex_manager --model /path/to/session.json \
 `--out` 必须是新目录。成功结果记录 `executed: true` 和
 `original_os_save_verified: true`。其他操作包括 `runtime-status`、
 `runtime-disable`、`runtime-remove`、`runtime-rollback`、`app-remove`，数据与恢复
-含义见[用户手册](manual.md#runtime-更新与恢复)。
+含义见[用户手册](../../../zh-CN/manual.md#runtime-更新与恢复)。
 
 实体机模式的 **Prepare management Program** 仅生成本地源码；准备成功不代表
 操作已经执行。
@@ -211,4 +211,4 @@ poetry run python tools/model_checkpoint.py verify checkpoints/my-drawing
 ## 如何理解演示画面
 
 仓库的截图和录像会标明模拟器来源，展示实际原厂系统操作。实体机验收单独
-记录在[兼容性说明](compatibility.md)中，包括尚未解决的物理更新、恢复和存储条件。
+记录在[兼容性说明](../../../zh-CN/compatibility.md)中，包括尚未解决的物理更新、恢复和存储条件。

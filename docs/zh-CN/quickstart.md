@@ -9,7 +9,7 @@
 2. 真正首次缺盘时选择并确认容量：默认 32 MiB，可选 16 MiB、64 MiB 或自定义
    整数 MiB。等待原生准备／迁移完成；取消或迁移失败时保留原数据并阻止 RUN，
    可用 DISK 查看空间、新建／扩容或重试。
-3. 按两次 **MORE**，选择 **DISK → USB TRANSFER**。把四个 AXF 复制到
+3. 按两次 **MORE**，选择 **DISK → USB TRANSFER**。把所需 AXF 复制到
    USB 卷的 `Apps`，把 `sdk.txt` 和 `sdk-large.dat` 都复制到 `Resources`。
 4. 在电脑端安全弹出 USB 卷，等待 Shell 恢复设备侧所有权。
 5. 在 `/Apps` 选中 AXF，按 **RUN** 或 ENTER。所附示例按 F6 或 ON 返回同一个 Shell。
@@ -17,6 +17,8 @@
 
 语言、容量显示和默认排序位于 **更多 → 更多 → 设置**。修改先预览，**保存**才
 写入，**返回**放弃修改。原生字体的可用性及 Unicode 输入见[设置指南](settings.md)。
+
+[备份与恢复](backup-recovery.md)和[诊断应用](diagnostics.md)另有操作指南。
 
 AXF 是普通文件。重命名或移动它不会改变 `/Data` 中按应用 ID 保存的私有数据。
 公共资源和文档分别放在 `/Resources`、`/Documents`，不需要逐应用安装原厂 App 对象。

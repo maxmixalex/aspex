@@ -1,6 +1,6 @@
-> 本页保留 2.x 历史工具流程，其中完整 App 封装与 Program 安装步骤不适用于 3.0。当前使用请参阅[快速入门](quickstart.md)和[3.0 部署](deployment.md)；旧 USB/对象备份结果不代表实体机原生支持。
+> 本页保留 2.x 历史工具流程，其中完整 App 封装与 Program 安装步骤不适用于 3.0。当前使用请参阅[快速入门](../../../zh-CN/quickstart.md)和[3.0 部署](../../../zh-CN/deployment.md)；旧 USB/对象备份结果不代表实体机原生支持。
 
-Rev 17818 真机的当前流程请参阅[只读 USB 与原厂对象备份](windows-readonly.md)。
+Rev 17818 真机的当前流程请参阅[只读 USB 与原厂对象备份](../../../zh-CN/windows-readonly.md)。
 
 # Windows PC Manager
 
@@ -8,9 +8,9 @@ PC Manager 是 Aspex 的可选电脑端配套工具，用于检查 AXF/AXRT、�
 使用原厂 USB 接口，并备份可传输的原厂对象。这些操作不需要 Linux、Make 或
 ARM 编译器。
 
-已经兼容的平台通过 [Aspex Files](files.md)完成普通安装：把完整 `.axapp`
+已经兼容的平台通过 [Aspex Files](../../../zh-CN/files.md)完成普通安装：把完整 `.axapp`
 复制到交换盘，安全弹出，在 Files 中确认，再从 Apps START。本篇 HID Manager
-流程与 [Windows MSC 验收](compatibility.md#usb-电脑系统验收)分别记录。
+流程与 [Windows MSC 验收](../../../zh-CN/compatibility.md#usb-电脑系统验收)分别记录。
 已检查的 Windows Connectivity Kit 没有 App 文件导入入口。
 
 **Windows Python 源码工具已在 Rev 17818 实体机上完成 USB 探测及对象备份。**
@@ -18,7 +18,7 @@ ARM 编译器。
 驱动读取设备身份、列出目录并备份了 58 个原厂对象。独立打包的
 `AspexManager.exe` 尚未完成与实体计算器连接的验证。
 普通 PPL 另有验证，但这不代表原生应用已经获得实机支持。原生 Bootstrap
-安装、固件恢复和原生存储持久性仍未完成硬件验收，具体范围见[兼容性表](compatibility.md)。
+安装、固件恢复和原生存储持久性仍未完成硬件验收，具体范围见[兼容性表](../../../zh-CN/compatibility.md)。
 
 ## 下载与启动
 
@@ -40,7 +40,7 @@ Updater。Runtime 要求目标已有兼容 Bootstrap；GUI 应用还需要 Runti
 
 复现历史 2.1.1 时，原包名为 `aspex-manager-2.1.1-windows-x86_64.zip` 和
 `aspex-platform-2.1.1.zip`。该电脑端维护版保留 Runtime 2.1.0，不提供新的 Files
-或完整 App 路径。[快速入门](quickstart.md#应该下载哪些文件)标明当前开发候选，
+或完整 App 路径。[快速入门](../../../zh-CN/quickstart.md#应该下载哪些文件)标明当前开发候选，
 不将其当作已经宣布的正式发布。
 
 Manager 会在本地浏览器中显示界面，由电脑上的程序提供服务，不是在线账户或
@@ -57,13 +57,13 @@ Manager 会在本地浏览器中显示界面，由电脑上的程序提供服务
 
 已观察到的原厂接口是 `VID 03F0 / PID D507`，使用 Microsoft HID 驱动。请保留
 该驱动，Manager 不要求替换 WinUSB/libusb。找不到设备时，检查设备管理器并
-保留错误；[只读 PowerShell 采集脚本](../../tools/windows/device-info.ps1)可以记录
+保留错误；[只读 PowerShell 采集脚本](../../../../tools/windows/device-info.ps1)可以记录
 相关身份信息，不发送 USB 命令。
 
 Manager 备份保留受支持 F8 对象传输实际返回的数据。它**不包含**完整原生私有
 文件、全部 App 工作区和全局状态、原厂固件或 NAND。其他原厂对象可使用对应
 版本 HP Connectivity Kit 支持的导出方式，应用若有专门导出功能也应保留。
-不同备份的范围见[用户手册](manual.md#备份与恢复)。
+不同备份的范围见[用户手册](../../../zh-CN/manual.md#备份与恢复)。
 
 ## 处理应用包
 
@@ -143,4 +143,4 @@ python -m aspex_manager restore .\before-aspex.axb --program MYPROGRAM --safety-
 | 载体与个人 Program 重名 | 先备份个人 Program，再选择另一个受支持的载体名称 |
 | 固件更新器要求格式化 | 停止该独立流程；它不是 Runtime 或 AXF 更新 |
 
-实机信息采集和恢复前提见[首次设备检查](../hardware/first-device-check.md)。
+实机信息采集和恢复前提见[首次设备检查](../../../hardware/first-device-check.md)。

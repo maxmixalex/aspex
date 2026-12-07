@@ -1,6 +1,6 @@
-> Historical 2.x tooling guide. Its complete-App and Program installation steps do not apply to Aspex 3.0. Use the [current quick start](quickstart.md) and [3.0 deployment guide](../installation.md); physical native support is not established by the old USB/object-backup results.
+> Historical 2.x tooling guide. Its complete-App and Program installation steps do not apply to Aspex 3.0. Use the [current quick start](../../../user/quickstart.md) and [3.0 deployment guide](../../../installation.md); physical native support is not established by the old USB/object-backup results.
 
-For the current physical Rev 17818 workflow, use the [read-only USB and object backup guide](windows-readonly.md).
+For the current physical Rev 17818 workflow, use the [read-only USB and object backup guide](../../../user/windows-readonly.md).
 
 # Windows PC Manager
 
@@ -10,9 +10,9 @@ original USB interface and backs up transferable stock objects. It does not need
 Linux, Make or an ARM compiler for those tasks.
 
 On an already compatible platform, ordinary installation uses
-[Aspex Files](files.md): copy a complete `.axapp` to the exchange disk, safely
+[Aspex Files](../../../user/files.md): copy a complete `.axapp` to the exchange disk, safely
 eject, confirm in Files, and START it from Apps. This HID Manager guide is
-separate from [Windows MSC acceptance](compatibility.md#usb-host-acceptance).
+separate from [Windows MSC acceptance](../../../user/compatibility.md#usb-host-acceptance).
 The checked Windows Connectivity Kit has no App-file import menu.
 
 **The Windows Python source tools have passed USB probing and object backup on
@@ -23,7 +23,7 @@ up 58 original objects using the existing Microsoft driver. The separately
 packaged `AspexManager.exe` has not yet been tested against a physical calculator.
 Ordinary PPL was also checked separately; it does not establish native application support.
 Native Bootstrap installation, firmware recovery and native persistent storage
-remain unaccepted on hardware. The [compatibility table](compatibility.md)
+remain unaccepted on hardware. The [compatibility table](../../../user/compatibility.md)
 distinguishes those results.
 
 ## Get the right files
@@ -52,7 +52,7 @@ The Runtime requires a compatible Bootstrap; a GUI AXF requires that Runtime.
 For historical 2.1.1 reproduction, the exact assets were
 `aspex-manager-2.1.1-windows-x86_64.zip` and `aspex-platform-2.1.1.zip`. That host
 maintenance release retained Runtime 2.1.0 and does not supply the new Files or
-complete-App path. The [quick start](quickstart.md#what-to-download) identifies
+complete-App path. The [quick start](../../../user/quickstart.md#what-to-download) identifies
 the current development candidate without treating it as an announced release.
 
 The Manager presents its interface in a local browser window. Its page is served
@@ -75,14 +75,14 @@ Use **Close Manager** when finished to end its USB session and local server.
 The observed original interface is `VID 03F0 / PID D507` using Microsoft's HID
 driver. Keep that driver. The Manager does not require replacing it with WinUSB
 or libusb. If no device is found, check Device Manager and retain the error
-message; the [read-only collector](../../tools/windows/device-info.ps1) can help
+message; the [read-only collector](../../../../tools/windows/device-info.ps1) can help
 record the relevant identifiers without sending USB commands.
 
 A Manager backup preserves the exact data available through its supported F8
 object transfer. It is **not** a backup of native private files, every App
 workspace and global setting, original firmware, or the NAND medium. Use HP
 Connectivity Kit exports for other supported original objects, and retain
-application-specific exports where available. See the [backup comparison](manual.md#back-up-and-restore).
+application-specific exports where available. See the [backup comparison](../../../user/manual.md#back-up-and-restore).
 
 ## Work with a package
 
@@ -178,4 +178,4 @@ not permission to update firmware or create native App objects on Rev 17818.
 | Firmware updater suggests formatting | Stop that separate operation; it is not a Runtime or AXF update |
 
 For hardware information collection and recovery prerequisites, use
-[First physical-device check](../hardware/first-device-check.md).
+[First physical-device check](../../../hardware/first-device-check.md).

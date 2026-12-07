@@ -1,6 +1,6 @@
 # Independent ARM applications
 
-An Aspex 3.0 application is an ordinary `.axf` executable on the Aspex FAT
+An Aspex application is an ordinary `.axf` executable on the Aspex FAT
 volume. The built-in Runtime Shell browses and executes these files directly.
 The single **Aspex** entry in the original Apps Catalog opens that Shell;
 applications do not each create an original App entry. The Runtime remains
@@ -24,7 +24,7 @@ export PATH="$PWD/toolchain/sysroot/usr/bin:$PATH"
 poetry run python apps/build.py --out build/apps --dist dist/apps
 ```
 
-The normal build produces four independent AXFs, their ELF files and a manifest
+The normal build produces six independent AXFs, their ELF files and a manifest
 with compiler, source, archive and image hashes. It produces no `.axapp`,
 `.hpapp` or Program installers. The Shell is built into the Runtime and is
 not an additional AXF application.
@@ -54,6 +54,8 @@ Choose a new stable ID for a genuinely separate application.
 | `standard-c-3.0.0.axf` | 6 | Newlib allocation, sorting, random access, private/public run counters and external resource reads |
 | `hello-world-3.0.0.axf` | 7 | Small graphical standard C application; F6 or ON returns to Shell |
 | `tally-3.0.0.axf` | 8 | Independent private and public counters; F1/F2 add, F5 saves, F6 returns to Shell |
+| `system-information-0.1.0.axf` | 1096305731 | API, firmware and separate logical-volume readings; unknown hardware values remain unavailable |
+| `bounded-benchmark-0.1.0.axf` | 1096305732 | Eight bounded workloads started explicitly by the user; raw timer units, cancellation and exact work counts |
 
 GraphPad uses the original arrow keys and its six displayed softkeys. Its
 private page files remain under `/Data/00000005/` across launches and AXF
@@ -119,7 +121,7 @@ transaction covering both counters.
 
 ## Copy and run
 
-Open Aspex, select **DISK → USB TRANSFER**, and copy the four AXFs to `Apps`
+Open Aspex, select **DISK → USB TRANSFER**, and copy the desired AXFs to `Apps`
 and both `sdk.txt` and `sdk-large.dat` to `Resources`. Safely eject the volume
 before leaving USB mode.
 Select an AXF in the Shell and press **RUN** or ENTER. Files in other

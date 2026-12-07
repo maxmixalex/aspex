@@ -199,6 +199,39 @@ def check(output: Path, cpp: Path, prefix: str) -> None:
                 cwd=kit,
                 isolated=True,
             )
+            run(
+                [
+                    sys.executable,
+                    "-I",
+                    str(kit / "sdk/build_libraries.py"),
+                    "--toolchain-prefix",
+                    prefix,
+                    "--out",
+                    str(output / "optional-libraries"),
+                ],
+                cwd=kit,
+                isolated=True,
+            )
+            for example in ("optional-libraries", "memory-benchmark"):
+                run(
+                    [
+                        sys.executable,
+                        "-I",
+                        str(kit / "apps/build.py"),
+                        "--toolchain-prefix",
+                        prefix,
+                        "--cpp-dir",
+                        str(output / "deliberately-absent-cpp-inputs"),
+                        "--manifest",
+                        str(kit / "sdk/examples" / example / "manifest.json"),
+                        "--out",
+                        str(output / (example + "-example")),
+                        "--dist",
+                        str(output / (example + "-dist")),
+                    ],
+                    cwd=kit,
+                    isolated=True,
+                )
             report.update(
                 {
                     "arm_contract": load_object(output / "arm-contract.json"),
@@ -210,6 +243,11 @@ def check(output: Path, cpp: Path, prefix: str) -> None:
                     "sample_axf_sha256": sha256(sample),
                     "standalone_byte_identical": True,
                     "ordinary_c_without_cpp_inputs": True,
+                    "optional_library_build": load_object(output / "optional-libraries/build.json"),
+                    "optional_examples_without_cpp_inputs": [
+                        "optional-libraries",
+                        "memory-benchmark",
+                    ],
                 }
             )
         report["status"] = "PASS"

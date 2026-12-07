@@ -16,6 +16,8 @@ from unittest.mock import patch
 
 from apps.generate_resources import RESOURCE_BYTES, resource_bytes, resource_chunks
 from catalog.tools.hpapp import package as app_distribution
+from sdk.build_libraries import HEADERS as LIBRARY_HEADERS
+from sdk.build_libraries import LIBRARIES
 from tests.test_axrt import package
 from tests.test_distribution import executable
 from tools.bundle_platform import (
@@ -469,6 +471,9 @@ class PlatformDistribution(unittest.TestCase):
         entries = sdk_entries("3.0.0")
         self.assertTrue(set(SDK_FILES).issubset(entries))
         self.assertTrue(set(LICENSE_FILES).issubset(entries))
+        for members in (*LIBRARIES.values(), *LIBRARY_HEADERS.values()):
+            for name in members:
+                self.assertEqual(entries[name], (ROOT / name).read_bytes(), name)
         for name in (
             "apps/src/common.h",
             "apps/src/hello.c",
@@ -487,6 +492,10 @@ class PlatformDistribution(unittest.TestCase):
             "sdk/include/ax_mathui.h",
             "sdk/examples/optional-libraries/main.c",
             "sdk/optional-libraries.md",
+            "sdk/README.zh-CN.md",
+            "sdk/paged-memory.md",
+            "sdk/examples/memory-benchmark/main.c",
+            "sdk/examples/memory-benchmark/manifest.json",
             "services/examples/storage.c",
         ):
             self.assertTrue(entries[name], name)

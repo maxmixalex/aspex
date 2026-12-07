@@ -1,5 +1,6 @@
 #include "ax_usb_msc.h"
 #include "stock_memory.h"
+#include "msc_stack.h"
 
 #define USB_PLATFORM 0x0001abccu
 #define USB_INITIALIZED 0x0001abd0u
@@ -53,6 +54,7 @@ struct usb_session {
   volatile ax_u32 worker_done;
   volatile ax_status worker_result;
   ax_u32 restart;
+  void* scsi_stack_owner;
 };
 static struct usb_session usb;
 /* Separate from usb: each MSC start resets its session while this lease must
@@ -64,7 +66,9 @@ static struct {
 /* Extra source bytes are required by the stock LUN initializer's inquiry and
  * mode-data copy; the wire inquiry itself is the standard 28-byte text. */
 static const char inquiry[48] = "Aspex   Exchange volume 2.2 ";
-_Alignas(8) ax_u32 ax_usb_scsi_stack[4100];
+/* Assembly borrows this pointer only while the original SCSI callbacks are
+ * installed. The foreground owns its allocation for one complete session. */
+ax_u32* ax_usb_scsi_stack;
 extern int ax_usb_scsi_entry(ax_u32, const ax_u8*);
 
 static const ax_u32 expected_table[38] = {
@@ -203,6 +207,25 @@ static ax_status acquire_dma(void** owner, ax_u8** buffer, ax_u32* physical) {
     return AX_E_FIRMWARE;
   }
   return AX_OK;
+}
+static ax_u32* acquire_scsi_stack(void** owner) {
+  *owner = ax_stock_allocate(AX_USB_SCSI_STACK_WORDS * sizeof(ax_u32) +
+                             AX_USB_SCSI_STACK_ALIGNMENT - 1u);
+  if (!*owner)
+    return 0;
+  ax_u32 offset = (0u - (ax_u32)*owner) & (AX_USB_SCSI_STACK_ALIGNMENT - 1u);
+  ax_u32* stack = (ax_u32*)((ax_u8*)*owner + offset);
+  for (ax_u32 i = 0; i < AX_USB_SCSI_STACK_WORDS; ++i)
+    stack[i] = STACK_GUARD;
+  return stack;
+}
+static void release_scsi_stack(void) {
+  /* Only foreground rollback before publication, or a completed worker
+   * detach, reaches this point. No original callback can still use this SP. */
+  void* owner = usb.scsi_stack_owner;
+  ax_usb_scsi_stack = 0;
+  usb.scsi_stack_owner = 0;
+  ax_stock_release(owner);
 }
 static void dma_clean(ax_u32 bytes) {
   __asm__ volatile("" ::: "memory");
@@ -457,7 +480,8 @@ static int dispatch_command(const ax_u8* cdb) {
   }
 }
 int ax_usb_scsi_dispatch(ax_u32 interface_number, const ax_u8* cdb) {
-  if (interface_number || !usb.active || usb.stopping || !cdb || state_word(12) != 0)
+  if (interface_number || !usb.active || usb.stopping || !ax_usb_scsi_stack || !cdb ||
+      state_word(12) != 0)
     return -1;
   usb.busy = 1;
   usb.commands++;
@@ -471,7 +495,8 @@ int ax_usb_scsi_dispatch(ax_u32 interface_number, const ax_u8* cdb) {
                                                          : 6u;
   int result = command_length >= required && command_length <= 16 ? dispatch_command(cdb)
                                                                   : failure(5, 0x24, 0);
-  if (ax_usb_scsi_stack[0] != STACK_GUARD || ax_usb_scsi_stack[4099] != STACK_GUARD) {
+  if (ax_usb_scsi_stack[0] != STACK_GUARD ||
+      ax_usb_scsi_stack[AX_USB_SCSI_STACK_WORDS - 1] != STACK_GUARD) {
     usb.error = (ax_u32)AX_E_RESOURCE;
     result = failure(4, 0x44, 0);
   }
@@ -698,7 +723,7 @@ ax_status ax_usb_msc_quiet_end(void) {
   return AX_OK;
 }
 ax_status ax_usb_msc_start(struct ax_exchange* volume) {
-  if (usb.active)
+  if (usb.active || usb.scsi_stack_owner || ax_usb_scsi_stack)
     return AX_EXCHANGE_E_BUSY;
   if (quiet.owned && (!quiet.ready || read_byte(USB_INITIALIZED) || read_word(USB_MONITOR + 32)))
     return AX_EXCHANGE_E_BUSY;
@@ -715,12 +740,21 @@ ax_status ax_usb_msc_start(struct ax_exchange* volume) {
   result = acquire_dma(&owner, &buffer, &physical);
   if (result != AX_OK)
     return result;
+  void* stack_owner = 0;
+  ax_u32* stack = acquire_scsi_stack(&stack_owner);
+  if (!stack) {
+    ax_stock_release(owner);
+    return AX_E_RESOURCE;
+  }
   result = ax_exchange_host_begin(volume);
   if (result != AX_OK) {
+    ax_stock_release(stack_owner);
     ax_stock_release(owner);
     return result;
   }
   usb = (struct usb_session){0};
+  usb.scsi_stack_owner = stack_owner;
+  ax_usb_scsi_stack = stack;
   usb.dma_owner = owner;
   usb.dma_buffer = buffer;
   usb.dma_physical = physical;
@@ -756,8 +790,6 @@ ax_status ax_usb_msc_start(struct ax_exchange* volume) {
   usb.platform[2] = (ax_u32)media_init;
   usb.platform[7] = (ax_u32)usb.device;
   usb.platform[9] = (ax_u32)usb.luns;
-  for (ax_u32 i = 0; i < 4100; ++i)
-    ax_usb_scsi_stack[i] = STACK_GUARD;
   /* Allocation and host-begin can yield. Recheck the complete original
    * binding at the publication boundary, then lease the independent OTG
    * monitor so it cannot reset/kill the controller during the handoff. */
@@ -793,6 +825,7 @@ failed:
   if (!usb.initial_dirty)
     (void)ax_exchange_host_eject(volume);
   (void)ax_exchange_host_end(volume);
+  release_scsi_stack();
   ax_stock_release(owner);
   usb.dma_owner = 0;
   usb.dma_buffer = 0;
@@ -855,7 +888,7 @@ ax_status ax_usb_msc_stop(ax_u32 force) {
   ax_status handoff = run_on_worker(2);
   if (handoff != AX_OK) {
     usb.error = (ax_u32)handoff;
-    return AX_EXCHANGE_E_BUSY; /* Keep module, volume and DMA until detached. */
+    return AX_EXCHANGE_E_BUSY; /* Keep module, volume, stack and DMA until detached. */
   }
   ax_status result = AX_OK;
   /* An unused cold session did not change FAT. Do this only after callbacks
@@ -864,6 +897,7 @@ ax_status ax_usb_msc_stop(ax_u32 force) {
     result = ax_exchange_host_eject(usb.volume);
   ax_status ended = ax_exchange_host_end(usb.volume);
   usb.volume = 0;
+  release_scsi_stack();
   ax_stock_release(usb.dma_owner);
   usb.dma_owner = 0;
   usb.dma_buffer = 0;

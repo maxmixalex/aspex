@@ -50,5 +50,5 @@ Get-FileHash -Algorithm SHA256 "$out\objects.axb"
 兼容的 Rev 19148 Aspex 环境另有[原厂文件与 FAT 逻辑树归档](../../migration/ARCHIVE_USER.md)，
 通过受控启动 helper 和 USB Mass Storage 捕获已保存数据，其凭据不能授权转换或删除。
 完整卸载和纯原厂恢复仍有独立维护门禁，本备份与诊断 fence 均不执行这些操作。
-[历史 Manager 文档](windows.md) 记录旧 2.x 工具，其中 Program 传输与恢复操作不属于
+[历史 Manager 文档](../history/2.x/zh-CN/windows.md) 记录旧 2.x 工具，其中 Program 传输与恢复操作不属于
 本只读流程。
