@@ -46,7 +46,9 @@ def c_string(machine: ArmMachine, address: int) -> str:
     raise AssertionError("Unbounded private filename")
 
 
-def execute(path: Path, *, mode: int | None, display: int | None = None) -> dict[str, object]:
+def execute(
+    path: Path, *, mode: int | None, display: int | None = None, plus_glyph: bool = True
+) -> dict[str, object]:
     assert display is None or mode is None, "Allocation contract keeps the ABI 1.4 prefix"
     app = parse(path.read_bytes())
     image = bytearray(app.payload)
@@ -179,7 +181,7 @@ def execute(path: Path, *, mode: int | None, display: int | None = None) -> dict
             value = 7
         elif offset == 80:
             assert a == CONTEXT and b in handles
-            count = min(d, 17)  # Real stdio must handle short service writes.
+            count = min(d, 3)  # Exercise actual short writes of the 17-byte sample.
             files[handles[b]].extend(bytes(uc.mem_read(c, count)))
             value = count
         elif offset == 84:
@@ -213,7 +215,16 @@ def execute(path: Path, *, mode: int | None, display: int | None = None) -> dict
     name = "cpp-hello.txt" if mode is None else "cpp-contract.txt"
     assert bytes(files[name]) == expected, files
     assert failed_allocations == (1 if mode in (1, 2) else 0)
-    assert cleanup_restores == (1 if mode is None else 0)
+    assert cleanup_restores == 0, "The example must return before Runtime UI restoration"
+    assert acquired == (mode is None)
+    if mode is None:
+        expected_plus = (0, 4, 4, 31, 4, 4, 0) if plus_glyph else (14, 17, 1, 2, 4, 0, 4)
+        for x, y in ((48, 12), (54, 12), (12, 36), (18, 36)):
+            actual = tuple(
+                sum((16 >> dx) if canvas[(y + dy) * 256 + x + dx] == 7 else 0 for dx in range(5))
+                for dy in range(7)
+            )
+            assert actual == expected_plus
     assert queries == (0 if display is None else 1)
     assert present_requests == (0 if display is None or display == -6 else 1)
     retained = sum(allocations.values())
@@ -237,6 +248,8 @@ def execute(path: Path, *, mode: int | None, display: int | None = None) -> dict
         "retained_after_scope_end": sum(allocations.values()),
         "frame_sha256": hashlib.sha256(canvas).hexdigest(),
         "exit_ui_restorations": cleanup_restores,
+        "surface_retained_for_runtime_cleanup": acquired,
+        "local_plus_glyph_verified": mode is None and plus_glyph,
         "lcd_publication_validated": False,
         "callee_saved_registers_preserved": True,
     }

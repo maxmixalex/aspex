@@ -1,125 +1,349 @@
-/* SPDX-License-Identifier: MIT. Optional libraries belong to this AXF. */
+/* SPDX-License-Identifier: MIT. Optional SDK drawing/editor demonstration. */
+#include "aspex_display.h"
+#include "aspex_graphics_service.h"
 #include "aspex_sdk.h"
-#include "aspex_text.h"
+#include "aspex_text_service.h"
 #include "aspex_unicode.h"
+#include "ax_mathdoc.h"
 #include "ax_mathui.h"
 #include "ax_softgfx.h"
 #include <string.h>
 
-static uint8_t pixels[96 * 24];
-static struct axm_node nodes[16];
-static struct axm_box boxes[16];
-static uint8_t workspace[16];
-
-struct painter_context {
+#define EDIT_NODES 16u
+#define DOCUMENT_NODES 32u
+static uint8_t pixels[32u * 127u], gradient[64u * 8u];
+static struct axg_image canvas = {pixels, sizeof(pixels), 32, 256, 127, AXG_MONO1};
+static struct axm_node nodes[EDIT_NODES];
+static struct axm_box boxes[EDIT_NODES];
+static uint8_t workspace[EDIT_NODES];
+static struct axm_tree tree;
+static struct axd_node document_nodes[DOCUMENT_NODES];
+static struct axd_box document_boxes[DOCUMENT_NODES];
+static uint8_t document_workspace[DOCUMENT_NODES];
+static struct axd_document document;
+static uint16_t document_selection;
+static unsigned page, document_page, document_mode, input_digit = 1;
+static ax_u32 font_missing_count;
+static const char* message = "";
+static char selected_source[96];
+static const char unicode_text[] = "Unicode: A\xe4\xb8\xad\xcf\x80";
+static const char* const documents[] = {"((1/2,x^2),(sqrt(3),4))", "(x^2-1)/(x-1)",
+                                        "sqrt((x+1)/(x+2))"};
+static const char* const template_names[] = {"FRACTION", "POWER",    "ROOT",
+                                             "MATRIX",   "INTEGRAL", "SUM"};
+struct drawing {
   const struct ax_api* api;
-  void* surface;
+  const struct ax_graphics_api* graphics;
+  const struct ax_text_service* text;
+  void *surface, *graphics_context, *text_context;
+  int32_t cursor_x, cursor_y;
+  unsigned cursor_found;
 };
 
-static void text(void* context, int32_t x, int32_t baseline, const char* value, size_t length) {
-  const struct painter_context* painter = context;
-  char terminated[32];
-  if (length >= sizeof(terminated))
+static void label(int32_t x, int32_t y, const char* text) {
+  (void)axg_text(&canvas, x, y, text, strlen(text), 255);
+}
+static void math_text(void* opaque, int32_t x, int32_t baseline, const char* text, size_t length) {
+  struct drawing* drawing = opaque;
+  (void)axg_text(&canvas, x, baseline - 7, text, length, 255);
+  if (!document_mode && text == nodes[tree.selected].text) {
+    drawing->cursor_x = x + (int32_t)tree.cursor * 6;
+    drawing->cursor_y = baseline;
+    drawing->cursor_found = 1;
+  }
+}
+static void math_line(void* opaque, int32_t x, int32_t y, int32_t x2, int32_t y2) {
+  (void)opaque;
+  int32_t dx = x2 - x, dy = y2 - y;
+  int32_t steps_x = dx < 0 ? -dx : dx, steps_y = dy < 0 ? -dy : dy;
+  int32_t steps = steps_x > steps_y ? steps_x : steps_y;
+  if (!steps) {
+    (void)axg_pixel(&canvas, x, y, 255);
     return;
-  for (size_t i = 0; i < length; ++i)
-    terminated[i] = value[i];
-  terminated[length] = 0;
-  aspex_draw_text(painter->api, painter->surface, x, baseline - 7, terminated, 7);
+  }
+  for (int32_t i = 0; i <= steps; ++i)
+    (void)axg_pixel(&canvas, x + dx * i / steps, y + dy * i / steps, 255);
 }
-
-static void line(void* context, int32_t x, int32_t y, int32_t x2, int32_t y2) {
-  const struct painter_context* painter = context;
-  painter->api->line(painter->surface, x, y, x2, y2, 7);
-}
-
 static int unicode_roundtrip(void) {
-  const char mixed[] = "Aspex \xe4\xb8\xad\xe6\x96\x87 \xf0\x9f\x93\x81";
-  ax_u16 utf16[32];
-  char restored[sizeof(mixed)];
-  ax_u32 units = 0, bytes = 0;
-  return aspex_utf8_to_utf16(mixed, sizeof(mixed) - 1, utf16, 32, &units) == AX_OK &&
-         aspex_utf16_to_utf8(utf16, units, restored, sizeof(restored), &bytes) == AX_OK &&
-         bytes == sizeof(mixed) - 1 && !memcmp(mixed, restored, bytes);
+  ax_u16 units[32];
+  char restored[sizeof(unicode_text)];
+  ax_u32 count = 0, bytes = 0;
+  return aspex_utf8_to_utf16(unicode_text, sizeof(unicode_text) - 1, units, 32, &count) == AX_OK &&
+         aspex_utf16_to_utf8(units, count, restored, sizeof(restored), &bytes) == AX_OK &&
+         bytes == sizeof(unicode_text) - 1 && !memcmp(unicode_text, restored, bytes);
 }
-
-static int example(struct axm_tree* tree, unsigned page) {
-  static const enum axm_kind kind[] = {AXM_FRACTION, AXM_POWER,    AXM_ROOT,
-                                       AXM_MATRIX2,  AXM_INTEGRAL, AXM_SUM};
-  static const char* const values[][4] = {{"1", "x+1", "", ""},   {"x", "2", "", ""},
+static int set_template(void) {
+  static const enum axm_kind kinds[] = {AXM_FRACTION, AXM_POWER,    AXM_ROOT,
+                                        AXM_MATRIX2,  AXM_INTEGRAL, AXM_SUM};
+  static const char* const fields[][4] = {{"1", "x+1", "", ""},   {"x", "2", "", ""},
                                           {"x+1", "", "", ""},    {"1", "2", "3", "4"},
                                           {"x^2", "0", "1", "x"}, {"n", "1", "9", "n"}};
-  if (axm_init(tree, nodes, 16) != AXM_OK || axm_wrap(tree, kind[page]) != AXM_OK)
+  if (axm_init(&tree, nodes, EDIT_NODES) || axm_wrap(&tree, kinds[page]))
     return 0;
-  for (unsigned child = 0; child < 4; ++child) {
-    uint16_t id = nodes[tree->root].child[child];
-    if (id == AXM_NONE)
+  for (unsigned i = 0; i < 4; ++i) {
+    uint16_t child = nodes[tree.root].child[i];
+    if (child == AXM_NONE)
       continue;
-    if (axm_select(tree, id, 0) != AXM_OK)
+    if (axm_select(&tree, child, 0))
       return 0;
-    for (const char* p = values[page][child]; *p; ++p)
-      if (axm_insert(tree, *p) != AXM_OK)
+    for (const char* text = fields[page][i]; *text; ++text)
+      if (axm_insert(&tree, *text))
         return 0;
   }
-  return axm_layout(tree, boxes, 16, workspace, sizeof(workspace), NULL, NULL) == AXM_OK;
+  return axm_select(&tree, nodes[tree.root].child[0], 0) == AXM_OK;
 }
-
-static int draw(struct painter_context* painter, unsigned page) {
-  const struct ax_api* api = painter->api;
-  void* surface = painter->surface;
-  for (ax_i32 y = 0; y < 127; ++y)
-    api->line(surface, 0, y, 255, y, 0);
-  aspex_draw_text(api, surface, 5, 4, "OPTIONAL SDK LIBRARIES", 7);
-  aspex_draw_text(api, surface, 5, 16, "UTF-8 / UTF-16 ROUND TRIP: PASS", 7);
-
-  struct axg_image image = {pixels, sizeof(pixels), 96, 96, 24, AXG_GRAY8};
-  for (int32_t x = 0; x < 96; ++x)
-    if (axg_fill(&image, (struct axg_rect){x, 0, 1, 24}, (uint8_t)(x * 255 / 95)) != AXG_OK)
-      return 0;
-  if (axg_text(&image, 2, 8, "Gray8 image", 11, 255) != AXG_OK)
+static int set_document(void) {
+  const char* source = documents[document_page];
+  if (axd_parse(&document, source, strlen(source), document_nodes, DOCUMENT_NODES) ||
+      axd_layout(&document, document_boxes, DOCUMENT_NODES, document_workspace,
+                 sizeof(document_workspace)))
     return 0;
-  /* ABI 1.7 adapter: merge equal logical shades into horizontal lines.
-   * This is not a hardware Gray8 mode or a graphics performance benchmark. */
-  for (ax_i32 y = 0; y < 24; ++y) {
-    ax_i32 start = 0;
-    while (start < 96) {
-      ax_u32 shade = (ax_u32)pixels[y * 96 + start] * 7 / 255;
-      ax_i32 end = start + 1;
-      while (end < 96 && (ax_u32)pixels[y * 96 + end] * 7 / 255 == shade)
-        ++end;
-      api->line(surface, 5 + start, 29 + y, 4 + end, 29 + y, shade);
-      start = end;
-    }
-  }
-  aspex_draw_text(api, surface, 111, 33, "LOGICAL PIXELS", 7);
-  aspex_draw_text(api, surface, 111, 44, "STOCK DISPLAY", 7);
-  struct axm_tree tree;
-  if (!example(&tree, page))
-    return 0;
-  const struct axm_painter callbacks = {painter, text, line};
-  const struct axm_box* box = &boxes[tree.root];
-  if (axm_render(&tree, boxes, (256 - box->width) / 2, 83, &callbacks) != AXM_OK)
-    return 0;
-  aspex_draw_text(api, surface, 5, 116, "F1 NEXT TEMPLATE       F6 EXIT", 7);
+  document_selection = document.root;
   return 1;
 }
-
+static ax_status service(const struct ax_api* api, ax_u32 id, ax_u32 bytes,
+                         struct ax_service* result) {
+  *result = (struct ax_service){.size = sizeof(*result)};
+  ax_status status = aspex_query_service(api, id, 1, result);
+  if (status)
+    return status;
+  if (result->size < sizeof(*result) || result->id != id || result->version != 1 ||
+      !(result->flags & AX_SERVICE_UI_THREAD) ||
+      (result->flags & ~(AX_SERVICE_UI_THREAD | AX_SERVICE_EXPERIMENTAL)) ||
+      result->table_bytes < bytes || !result->table || !result->context)
+    return AX_E_ABI;
+  return AX_OK;
+}
+static ax_status setup_services(struct drawing* drawing) {
+  struct ax_service found;
+  ax_status status = service(drawing->api, AX_SERVICE_GRAPHICS, sizeof(*drawing->graphics), &found);
+  if (status != AX_OK && status != AX_E_UNAVAILABLE)
+    return status;
+  if (!status) {
+    drawing->graphics = found.table;
+    drawing->graphics_context = found.context;
+    const struct ax_graphics_api* graphics = drawing->graphics;
+    if (graphics->size < sizeof(*graphics) || graphics->version != AX_GRAPHICS_VERSION ||
+        !graphics->describe || !graphics->submit)
+      return AX_E_ABI;
+    struct ax_graphics_info info = {.size = sizeof(info)};
+    status = graphics->describe(found.context, &info);
+    if (status)
+      return status;
+    if (info.width != 256 || info.height != 127 ||
+        (info.source_formats & (AX_GRAPHICS_FORMAT_MONO1 | AX_GRAPHICS_FORMAT_GRAY8)) !=
+            (AX_GRAPHICS_FORMAT_MONO1 | AX_GRAPHICS_FORMAT_GRAY8))
+      return AX_E_UNAVAILABLE;
+  }
+  status = service(drawing->api, AX_SERVICE_TEXT, sizeof(*drawing->text), &found);
+  if (status != AX_OK && status != AX_E_UNAVAILABLE)
+    return status;
+  if (!status) {
+    drawing->text = found.table;
+    drawing->text_context = found.context;
+    const struct ax_text_service* text = drawing->text;
+    if (text->size < sizeof(*text) || text->version != AX_TEXT_VERSION || !text->font_info ||
+        !text->draw)
+      return AX_E_ABI;
+    struct ax_text_font_info info = {.size = sizeof(info)};
+    status = text->font_info(found.context, AX_TEXT_FONT_SMALL, &info);
+    if (status)
+      return status;
+    if (!info.line_height || info.line_height > 16)
+      return AX_E_UNAVAILABLE;
+  }
+  return AX_OK;
+}
+static ax_status submit(struct drawing* drawing) {
+  const struct ax_api* api = drawing->api;
+  if (drawing->graphics) {
+    struct ax_graphics_blit request = {
+        .size = sizeof(request),
+        .image = {pixels, sizeof(pixels), 32, 256, 127, AX_GRAPHICS_MONO1_MSB},
+        .source = {0, 0, 256, 127}};
+    ax_status status = drawing->graphics->submit(drawing->graphics_context, &request);
+    if (status)
+      return status;
+    request.image =
+        (struct ax_graphics_image){gradient, sizeof(gradient), 64, 64, 8, AX_GRAPHICS_GRAY8};
+    request.source = (struct ax_graphics_rectangle){0, 0, 64, 8};
+    request.destination_x = 4;
+    request.destination_y = 32;
+    status = drawing->graphics->submit(drawing->graphics_context, &request);
+    if (status)
+      return status;
+  } else {
+    for (ax_i32 y = 0; y < 127; ++y)
+      for (ax_i32 x = 0; x < 256;) {
+        ax_i32 begin = x;
+        ax_u32 shade = (pixels[y * 32 + x / 8] & (0x80u >> (x & 7))) ? 7 : 0;
+        do {
+          ++x;
+        } while (x < 256 && ((pixels[y * 32 + x / 8] & (0x80u >> (x & 7))) ? 7u : 0u) == shade);
+        api->line(drawing->surface, begin, y, x - 1, y, shade);
+      }
+  }
+  if (drawing->text) {
+    struct ax_text_style style = {sizeof(style), AX_TEXT_FONT_SMALL, 7, AX_TEXT_MISSING_QUESTION,
+                                  0};
+    struct ax_text_rect rect = {sizeof(rect), 4, 14, 248, 16};
+    struct ax_text_metrics metrics = {.size = sizeof(metrics)};
+    ax_status status = drawing->text->draw(drawing->text_context, unicode_text,
+                                           sizeof(unicode_text) - 1, &style, &rect, &metrics);
+    if (status)
+      return status;
+    font_missing_count = metrics.missing_count;
+  }
+  ax_status status = aspex_display_present(api);
+  return status == AX_E_UNAVAILABLE ? AX_OK : status;
+}
+static ax_status draw(struct drawing* drawing) {
+  (void)axg_fill(&canvas, (struct axg_rect){0, 0, 256, 127}, 0);
+  label(4, 2, document_mode ? "SDK DOCUMENT / SELECT SUBEXPRESSION" : "SDK MATH / EDIT FIELDS");
+  if (!document_mode)
+    label(160, 2, template_names[page]);
+  if (!drawing->text)
+    label(4, 17, "Unicode round trip OK; font unavailable");
+  label(78, 32, drawing->graphics ? "BATCH GRAPHICS" : "LINE ADAPTER");
+  if (font_missing_count)
+    label(166, 32, "FONT SUB");
+  drawing->cursor_found = 0;
+  selected_source[0] = 0;
+  int32_t width, ascent, descent;
+  if (document_mode) {
+    const struct axd_box* box = &document_boxes[document.root];
+    width = box->width;
+    ascent = box->ascent;
+    descent = box->descent;
+  } else {
+    if (axm_layout(&tree, boxes, EDIT_NODES, workspace, sizeof(workspace), NULL, NULL))
+      return AX_E_TYPE;
+    width = boxes[tree.root].width;
+    ascent = boxes[tree.root].ascent;
+    descent = boxes[tree.root].descent;
+  }
+  if (width <= 240 && ascent + descent <= 46) {
+    int32_t x = (256 - width) / 2, baseline = 44 + (48 - ascent - descent) / 2 + ascent;
+    if (document_mode) {
+      const struct axd_painter painter = {drawing, math_text, math_line};
+      if (axd_render(&document, document_boxes, x, baseline, &painter))
+        return AX_E_TYPE;
+      int32_t sx, sy;
+      if (axd_position(&document, document_boxes, document_selection, &sx, &sy))
+        return AX_E_TYPE;
+      const struct axd_box* selected = &document_boxes[document_selection];
+      math_line(NULL, x + sx, baseline + sy + selected->descent + 2, x + sx + selected->width,
+                baseline + sy + selected->descent + 2);
+      if (axd_extract(&document, document_selection, selected_source, sizeof(selected_source)))
+        return AX_E_TYPE;
+    } else {
+      const struct axm_painter painter = {drawing, math_text, math_line};
+      if (axm_render(&tree, boxes, x, baseline, &painter))
+        return AX_E_TYPE;
+      if (drawing->cursor_found)
+        math_line(NULL, drawing->cursor_x, drawing->cursor_y - 7, drawing->cursor_x,
+                  drawing->cursor_y + 2);
+      if (axm_serialize(&tree, selected_source, sizeof(selected_source)))
+        selected_source[0] = 0;
+    }
+  } else {
+    label(4, 63, "Layout exceeds view; F5 deletes");
+  }
+  label(4, 95, *message ? message : selected_source);
+  label(4, 106,
+        document_mode ? "ARROWS: PARENT CHILD PREVIOUS NEXT" : "ARROWS FIELD / F3 SELECT DIGIT:");
+  if (!document_mode) {
+    char digit = (char)('0' + input_digit);
+    (void)axg_text(&canvas, 190, 106, &digit, 1, 255);
+  }
+  label(4, 118,
+        document_mode ? "F1 NEXT F2 EDIT F3 REUSE F5 ROOT F6 EXIT"
+                      : "F1 NEXT F2 DOC F4 TYPE F5 DEL F6 EXIT");
+  return submit(drawing);
+}
+static int action(ax_u32 key) {
+  message = "";
+  if (key == AX_KEY_F2) {
+    document_mode = !document_mode;
+  } else if (key == AX_KEY_F1) {
+    if (document_mode) {
+      document_page = (document_page + 1) % 3;
+      return set_document();
+    }
+    page = (page + 1) % 6;
+    return set_template();
+  } else if (document_mode) {
+    if (key == AX_KEY_F3) {
+      if (axd_extract(&document, document_selection, selected_source, 32)) {
+        message = "Select a shorter span for this field";
+      } else {
+        if (axm_init(&tree, nodes, EDIT_NODES))
+          return 0;
+        for (const char* text = selected_source; *text; ++text)
+          if (axm_insert(&tree, *text))
+            return 0;
+        document_mode = 0;
+      }
+    } else if (key == AX_KEY_F5) {
+      document_selection = document.root;
+    } else if (key == AX_KEY_UP || key == AX_KEY_DOWN || key == AX_KEY_LEFT ||
+               key == AX_KEY_RIGHT) {
+      enum axd_move direction = key == AX_KEY_UP     ? AXD_PARENT
+                                : key == AX_KEY_DOWN ? AXD_FIRST_CHILD
+                                : key == AX_KEY_LEFT ? AXD_PREVIOUS
+                                                     : AXD_NEXT;
+      document_selection = axd_navigate(&document, document_selection, direction);
+    }
+  } else {
+    int status = AXM_OK;
+    if (key == AX_KEY_F3)
+      input_digit = (input_digit + 1) % 10;
+    else if (key == AX_KEY_F4)
+      status = axm_insert(&tree, (char)('0' + input_digit));
+    else if (key == AX_KEY_F5)
+      status = axm_backspace(&tree);
+    else if (key == AX_KEY_UP || key == AX_KEY_DOWN || key == AX_KEY_LEFT || key == AX_KEY_RIGHT) {
+      enum axm_direction direction = key == AX_KEY_UP     ? AXM_UP
+                                     : key == AX_KEY_DOWN ? AXM_DOWN
+                                     : key == AX_KEY_LEFT ? AXM_LEFT
+                                                          : AXM_RIGHT;
+      status = axm_move(&tree, boxes, direction);
+    }
+    if (status)
+      message = "Editor capacity reached; F5 deletes";
+  }
+  return 1;
+}
 int main(void) {
   const struct ax_api* api = aspex_api();
-  struct painter_context painter = {api, api->managed_surface(api->context)};
-  if (!painter.surface || !unicode_roundtrip())
+  struct drawing drawing = {.api = api, .surface = api->managed_surface(api->context)};
+  int result = 0;
+  if (!drawing.surface)
     return 1;
-  unsigned page = 0;
-  for (;;) {
-    if (!draw(&painter, page))
-      return 2;
+  if (!unicode_roundtrip() || !set_template() || !set_document() || setup_services(&drawing)) {
+    result = 2;
+  } else {
+    for (unsigned y = 0; y < 8; ++y)
+      for (unsigned x = 0; x < 64; ++x)
+        gradient[y * 64 + x] = (uint8_t)(x * 255u / 63u);
     for (;;) {
-      ax_u32 key = api->key_wait(100);
+      if (draw(&drawing)) {
+        result = 3;
+        break;
+      }
+      ax_u32 key;
+      do {
+        key = api->key_wait(100);
+      } while (key == AX_KEY_NONE || key == AX_KEY_INTERNAL);
       if (key == AX_KEY_F6 || key == AX_KEY_ON_C)
-        return api->managed_redraw(api->context) == AX_OK ? 0 : 3;
-      if (key == AX_KEY_F1) {
-        page = (page + 1) % 6;
+        break;
+      if (!action(key)) {
+        result = 4;
         break;
       }
     }
   }
+  if (api->managed_redraw(api->context) != AX_OK && !result)
+    result = 5;
+  return result;
 }

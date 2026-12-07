@@ -249,18 +249,46 @@ class Host:
         actual = n if tx else len(payload)
         if actual > n:
             raise RuntimeError(f"host OUT {actual} exceeds queued {n}")
-        addr = 0x78000 if tx else 0x7C000
+        preferred = 0x78000 if tx else 0x7C000
         extent = (actual + 4095) // 4096 * 4096
-        if addr + extent > 0x80000:
+        if extent > 0x8000:
             raise RuntimeError("host staging exceeds SRAM")
         excluded = [(hex(a), hex(b), label) for a, b, label in ranges]
-        if any(addr < b and addr + extent > a for a, b, _ in ranges) and extent:
-            raise RuntimeError("host staging overlaps live DMA metadata/buffer")
+        # An unrelated primed endpoint can legitimately reference either old
+        # staging page. Keep the entire live exclusion set and choose another
+        # page inside the same physical host window while the CPU is stopped.
+        candidates = (preferred, *range(0x78000, 0x80000 - extent + 1, 4096))
+        addr = (
+            next(
+                (
+                    address
+                    for address in candidates
+                    if address + extent <= 0x80000
+                    and not any(address < b and address + extent > a for a, b, _ in ranges)
+                ),
+                None,
+            )
+            if extent
+            else preferred
+        )
+        if addr is None:
+            rejected = list_value(self.log.setdefault("staging_rejections", []))
+            if len(rejected) < 16:
+                rejected.append(
+                    {
+                        "endpoint": ep,
+                        "direction": "IN" if tx else "OUT",
+                        "saved_extent": extent,
+                        "excluded_ranges": excluded,
+                    }
+                )
+            raise RuntimeError("no host staging span avoids live DMA metadata/buffer")
         old = self.read(addr, extent) if extent else b""
         evidence: dict[str, object] = {
             "endpoint": ep,
             "direction": "IN" if tx else "OUT",
             "address": hex(addr),
+            "preferred_address": hex(preferred),
             "length": actual,
             "saved_extent": extent,
             "excluded_ranges": excluded,

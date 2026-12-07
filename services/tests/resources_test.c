@@ -11,6 +11,8 @@ static unsigned order, last_close_order, last_sync_order;
 static size_t live_bytes, budget = 1024 * 1024;
 static int fail_close, fail_alloc, fail_open, bad_count, fail_sync;
 static unsigned fail_at_allocation;
+static unsigned restore_allocation_bytes;
+static int volume_end_busy;
 static ax_u16 opened_name[512];
 static unsigned char data[32];
 static unsigned pos, length;
@@ -90,6 +92,13 @@ static void* surface(void) {
 }
 static void redraw(void* p) {
   assert(p == data);
+  if (restore_allocation_bytes) {
+    /* Restoring stock UI may need memory after the application exhausted its
+     * budget. Only resources that have actually been freed make this work. */
+    void* scratch = allocate(restore_allocation_bytes);
+    assert(scratch);
+    release(scratch);
+  }
   ++redraws;
 }
 static const struct ax_resource_backend backend = {allocate,     release,    open_file, read_file,
@@ -312,6 +321,45 @@ static void check_storage_failures(void) {
   assert(ax_services_end(&s) == AX_OK && syncs == before + 2);
 }
 
+static ax_status end_volume(void* context) {
+  assert(ax_resource_scope(context));
+  return volume_end_busy ? AX_E_BUSY : AX_OK;
+}
+static void check_restore_after_release(void) {
+  const struct ax_path_backend paths = {.end = end_volume};
+  struct ax_service_scope s;
+  ax_resource_scope_begin(&s, 3, &backend);
+  s.paths = &paths;
+  unsigned char* held = ax_app_mem_alloc(&s, 256);
+  assert(held);
+  held[0] = 0xA5;
+  assert(ax_app_managed_surface(&s) == data);
+  unsigned before = redraws;
+  size_t retained = live_bytes;
+  budget = retained;
+  restore_allocation_bytes = 128;
+
+  /* Neither explicit restoration nor cleanup may take the display away
+   * from a live child, or consume its parent's resource ownership. */
+  s.child_scopes = 1;
+  assert(ax_app_managed_redraw(&s) == AX_E_BUSY);
+  assert(ax_services_end(&s) == AX_E_BUSY);
+  assert(redraws == before && s.surface == data && live_bytes == retained && held[0] == 0xA5);
+  s.child_scopes = 0;
+
+  /* A retained volume owner also postpones the final stock UI restoration. */
+  volume_end_busy = 1;
+  assert(ax_services_end(&s) == AX_E_BUSY);
+  assert(redraws == before && s.surface == data && live_bytes == retained && held[0] == 0xA5);
+  volume_end_busy = 0;
+  assert(ax_services_end(&s) == AX_OK);
+  assert(redraws == before + 1 && !s.magic && !s.surface && !s.blocks && !live_bytes);
+  assert(allocations == releases);
+  assert(ax_services_end(&s) == AX_OK && redraws == before + 1);
+  restore_allocation_bytes = 0;
+  budget = 1024 * 1024;
+}
+
 int main(void) {
   struct ax_service_scope s;
   ax_resource_scope_begin(&s, 0x1234ABCD, &backend);
@@ -402,6 +450,7 @@ int main(void) {
   check_storage_failures();
   check_workspaces();
   check_random_access();
+  check_restore_after_release();
   puts("PASS: dynamic allocation/handles, OS exhaustion, realloc, UTF-8 namespaces, stale "
        "tokens, failure cleanup, writable-close durability errors, workspace snapshots and aborts");
   return 0;

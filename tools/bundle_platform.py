@@ -65,6 +65,7 @@ SDK_FILES = (
     "sdk/examples/optional-libraries/manifest.json",
     "sdk/examples/optional-libraries/main.c",
     "sdk/examples/optional-libraries/README.md",
+    "sdk/examples/optional-libraries/tests/check_optional_arm.py",
     "sdk/optional-libraries.md",
     "sdk/native-services.md",
     "sdk/paged-memory.md",

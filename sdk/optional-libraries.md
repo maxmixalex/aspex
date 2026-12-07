@@ -97,12 +97,14 @@ of the same image have memmove semantics. Aliased different views are rejected.
 
 Gray8 is a software representation. It does **not** enable or claim 256 physical
 LCD gray levels, asynchronous refresh, DMA, a display driver, or double buffering.
-The example adapts the image to existing ABI 1.7 line calls. A display service
-can consume these buffers separately when its capability is available.
+The example submits its Mono1 canvas and Gray8 rectangle through optional graphics
+service ID 2, draws Unicode through text service ID 1, then requests presentation
+through display service ID 5. Older ABI 1.7 environments use the existing line
+adapter and periodic refresh without calling redraw for frame presentation.
 
 Gray8 是软件像素表示，不表示已实现 256 级物理 LCD 灰度、异步刷新、DMA、显示
-驱动或双缓冲。示例通过现有 ABI 1.7 的线段接口显示图像；后续经过能力查询的
-显示服务可以独立接收这些缓冲区。
+驱动或双缓冲。示例通过 ID2 批量图形服务提交图像、ID1 字体服务绘制 Unicode，
+最后由 ID5 请求显示；旧 ABI 1.7 使用线段适配与周期刷新，不用 redraw 提交帧。
 
 ## Mathematical layout / 数学排版
 

@@ -115,6 +115,14 @@ launch/maintenance attempts while ownership is retained. Terminal I/O errors
 after ownership is consumed remain distinct from busy. This barrier is necessary
 but does not by itself implement threads, callbacks or newlib thread reentrancy.
 
+The final original-UI redraw now follows stream/directory closure, volume release
+and application-block cleanup. It must not compete with allocations whose owner
+has already returned. A busy volume retains the display, and explicit redraw
+rejects live child scopes. A bounded allocator regression exhausts the available
+budget, retains resources across child/volume busy responses, then proves the
+redraw callback can allocate only after those resources are released. This is a
+host ownership check; original-OS memory-pressure acceptance remains separate.
+
 This is an extension constraint, not a reproduced fault in normal synchronous
 AXF launch. That child cannot create child scopes or enter USB through the
 public table; its borrowed-volume `end` detaches without closing the parent.

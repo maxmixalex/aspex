@@ -864,6 +864,8 @@ ax_status ax_app_managed_redraw(void* context) {
   struct ax_service_scope* s = scope(context);
   if (!s)
     return AX_E_UNAVAILABLE;
+  if (s->child_scopes)
+    return AX_E_BUSY;
   if (s->surface) {
     void* surface = s->surface;
     s->surface = 0;
@@ -877,7 +879,6 @@ ax_status ax_services_end(struct ax_service_scope* s) {
     return AX_OK;
   if (s->child_scopes)
     return AX_E_BUSY;
-  ax_app_managed_redraw(s);
   struct ax_scope_file** link = &s->files;
   while (*link) {
     struct ax_scope_file* f = *link;
@@ -921,6 +922,10 @@ ax_status ax_services_end(struct ax_service_scope* s) {
   }
   while (s->blocks)
     ax_app_mem_free(s, s->blocks->data);
+  /* The original UI restore can allocate and page in code. Release every
+   * retired stream and application block first; a BUSY owner must retain
+   * the display together with its scope and execution image until drained. */
+  ax_app_managed_redraw(s);
   if (s->path_parent && scope(s->path_parent) && s->path_parent->child_scopes)
     s->path_parent->child_scopes--;
   s->magic = 0;
