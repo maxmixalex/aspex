@@ -46,6 +46,11 @@
 #define AX19148_G0_WIDTH 256u
 #define AX19148_G0_HEIGHT 127u
 #define AX19148_G0_STRIDE 86u
+/* Ordinary G0 constructor (144-byte original object) uses this fixed LCD
+ * backing. Generic resized/heap surfaces are not a supported batch target. */
+#define AX19148_G0_PIXELS 0x0001168Cu
+#define AX19148_MANAGER_POINTER 0x000091A4u
+#define AX19148_LANGUAGE_OFFSET 0x1D0u
 #define AX19148_PIXEL 0x001A3B27u
 #define AX19148_PIXEL_ANCHOR 0x001A3B26u
 #define AX19148_PIXEL_HALFWORD 0xB510u

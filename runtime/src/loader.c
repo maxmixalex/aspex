@@ -52,7 +52,8 @@ static int32_t header(const uint8_t* b, const struct ax_api* api, struct axl_hea
   if (!api || api->magic != AX_API_MAGIC || api->major != AX_ABI_MAJOR ||
       api->minor < (h->abi & 65535u) || api->size < AX_API_V1_4_BYTES ||
       ((h->abi & 65535u) >= 5u && api->size < AX_API_V1_5_BYTES) ||
-      ((h->abi & 65535u) >= 6u && api->size < AX_API_V1_6_BYTES))
+      ((h->abi & 65535u) >= 6u && api->size < AX_API_V1_6_BYTES) ||
+      ((h->abi & 65535u) >= 8u && api->size < AX_API_V1_8_BYTES))
     return AXL_E_ABI;
   if (api->firmware_revision != AX_REV19148)
     return AXL_E_PLATFORM;

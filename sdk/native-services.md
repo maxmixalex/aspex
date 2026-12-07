@@ -1,0 +1,158 @@
+# Optional native services / 可选原生服务
+
+This is the **3.1 development contract**, not a claim of a completed 3.1 release.
+The default Runtime build keeps the new original-font and batch-graphics
+providers unavailable. An explicit `--experimental-services` Runtime build
+enables them for original-OS acceptance. The build receipt records that choice.
+No application needs these providers to use the existing basic API.
+
+## Discovery and compatibility
+
+ABI 1.8 appends `query_service` at byte 132 of `struct ax_api`; its new ARM
+size is 136 bytes. Every older prefix and capability keeps its existing value.
+`AX_CAP_SYSTEM_SERVICES` means that discovery is implemented, not that every
+service exists. An absent provider returns `AX_E_UNAVAILABLE`; an unsupported
+version of a known provider returns `AX_E_ABI`. The result remains unchanged
+on failure. Initialize its `size` before querying an exact service version.
+
+An application requiring only ABI 1.7 can keep that manifest minimum and use
+`aspex_query_service()` from `aspex_services.h` for an optional enhancement.
+The helper checks the ABI prefix before reading its appended member. Continue
+using the application's declared prefix for its ordinary startup check; do
+not replace it with the newest `sizeof(struct ax_api)`.
+
+```c
+#include "aspex_services.h"
+#include "aspex_graphics_service.h"
+
+struct ax_service service = {.size = sizeof(service)};
+ax_status status = aspex_query_service(api, AX_SERVICE_GRAPHICS,
+                                       AX_GRAPHICS_VERSION, &service);
+if (status == AX_OK && service.table_bytes >= sizeof(struct ax_graphics_api)) {
+    const struct ax_graphics_api *graphics = service.table;
+    if (graphics && graphics->size >= sizeof(*graphics) &&
+        graphics->version == AX_GRAPHICS_VERSION && graphics->describe) {
+        struct ax_graphics_info info = {.size = sizeof(info)};
+        status = graphics->describe(service.context, &info);
+        /* Use only returned capabilities; handle unavailable/error here. */
+    }
+}
+```
+
+Inspect the descriptor's flags. Current providers are marked
+`AX_SERVICE_EXPERIMENTAL | AX_SERVICE_UI_THREAD`: call them synchronously on
+the original foreground invocation. Table, context, file handles and surfaces
+cannot escape that invocation. A parent suspended by a child cannot draw.
+These are native ownership contracts; there is no isolated address space or
+validation of arbitrary application pointers. Buffers must designate valid,
+immutable input or caller-owned output as specified in each header.
+
+## Text and language
+
+`aspex_text_service.h` defines `AX_SERVICE_TEXT`, version 1:
+
+| Operation | Contract |
+|---|---|
+| `font_info` | Copied font identifier, line height and baseline; no font pointer |
+| `measure` | UTF-8 width, half-open ink bounds, missing count and bounded prefix |
+| `draw` | Clipped single-line text, selected logical shade and optional ellipsis |
+| `current_language` | Copied original-OS BCP 47 tag; independent of Shell preferences |
+
+The current adapter uses fonts already in the original firmware. The small
+and large font IDs are `AX_TEXT_FONT_SMALL` and `AX_TEXT_FONT_LARGE`; query
+their metrics instead of assuming heights. No HP font data is in the SDK or
+Runtime package. Current-language tags are `en`, `zh-Hans`, `fr`, `de`, `es`,
+`nl` and `it`; an unknown setting is unavailable, never a guessed language.
+
+Each call accepts at most 255 scalars / 1,020 UTF-8 bytes. Text has an explicit
+length; C0/C1 controls, embedded NUL, tabs and newlines are rejected. Perform
+paragraph layout and tab expansion in the application. Invalid UTF-8 never
+paints. Missing glyphs either return an error or use `?`, according to the
+style. The missing count covers the complete input even when the visible
+prefix is shorter. A supplementary Unicode scalar can be valid UTF-8 while
+its glyph is unavailable in the original fonts.
+
+Pixel width and ellipsis respect UTF-8 boundaries. This service supplies no
+normalization, grapheme editing, bidirectional algorithm or shaping. Do not
+report those as supported merely because a name decodes. The separate
+`libaspex_unicode.a` provides bounded UTF-8/UTF-16 conversion without a Runtime
+provider. It does not establish any particular original object's encoding.
+
+Querying, measuring and reading font/locale metadata do not acquire G0.
+Drawing obtains the trusted ordinary foreground surface only after text
+validation, saves its temporary child field and restores it before returning.
+An unexpected backend failure may leave a painted prefix; errors still restore
+the borrowed state. Applications decide when to present through the existing
+managed redraw service. Scope teardown restores the original display context.
+
+## Batch graphics
+
+`aspex_graphics_service.h` supplies `describe` and `submit`. Applications own
+their logical image buffers; the Runtime owns the destination surface. No
+caller-supplied stock pointer or LCD register is accepted.
+
+- Gray8 uses 0 for white and 255 for black. Mono1 uses MSB-first packed bits,
+  with 1 for black. Dimensions, stride, source extent, clipping and overlap
+  are checked before a write.
+- The current ordinary surface reports 256 × 127 drawable pixels. That is
+  separate from the 256 × 128 physical LCD specification.
+- Gray8 is quantized to the original logical 0–7 shade range. The original
+  packed layout has 3/3/2 bits across each three-pixel group; the third pixel
+  drops the shade's low bit. Inspect the returned mapping and precision.
+- Eight-bit source samples are **not a claim of 256 physical LCD gray levels**.
+  No new LCD mode, DMA owner, interrupt handler or double buffer is installed.
+- Version 1 performs opaque copy. Alpha blending, drawing primitives, sprites
+  and image composition belong in optional application libraries such as
+  `libaspex_softgfx.a`; submit the resulting image or region in one call.
+- Empty clipped regions do not borrow G0. A failed `describe` leaves its
+  output unchanged. An unsupported original surface returns unavailable.
+- The batch call does not present implicitly. Use managed redraw explicitly
+  after composing the intended frame; no per-pixel original redraw is needed.
+
+## Evidence and limits
+
+Host ASan/UBSan exercises bounds, malformed descriptors, clipping, aliasing,
+expired contexts and ownership restoration. ARM instruction fixtures execute
+the compiled text and graphics code with synthetic buffers; separate private
+fixtures compare original font/pixel instructions with immutable firmware.
+These are not original-OS session acceptance, physical brightness calibration,
+frame-rate measurements or proof of safe advanced LCD modes. No scheduler,
+generic worker, battery, RTC, clock-control or original-math service is exposed
+by this increment.
+
+## 中文
+
+本文描述 **3.1 开发中的接口**，不代表 3.1 已完成发行。默认 Runtime 不开放原厂
+文字和批量图形提供程序；只有显式使用 `--experimental-services` 构建的开发候选
+才提供它们，构建记录会保存此选择。基础 AXF 不依赖这些能力。
+
+ABI 1.8 在原有 132 字节表之后追加 `query_service`，新表为 136 字节，旧前缀与
+能力编号保持不变。能力位仅表示支持查询；缺少提供程序返回 `AX_E_UNAVAILABLE`，
+已知服务的不支持版本返回 `AX_E_ABI`，失败不改写输出。初始化描述符 `size`，
+查询准确版本，再核对返回的表大小、版本、标志和函数指针。
+
+只将新能力作为可选增强的应用可继续声明 ABI 1.7，用 `aspex_query_service()`
+检查新增字段是否存在。正常启动仍检查应用自己声明的旧前缀，不能改成最新表大小。
+所有返回的表和上下文都只在当前同步调用范围内有效；当前服务标记为实验性并限定
+原厂前台线程。父作用域在子应用运行期间不能绘图。原生应用没有独立地址空间，
+指针范围有效性仍由调用者负责。
+
+文字服务提供原厂字体度量、UTF-8 测量、裁剪绘制和原厂当前语言标签。字体与字号
+应通过查询获得，包内不携带原厂字库。原厂语言与 Shell 独立偏好分别处理，未知值
+返回不可用。单次限 255 个标量、1,020 字节，拒绝无效编码、嵌入 NUL 和控制字符；
+换行、制表、段落布局由应用负责。缺字可选择报错或问号回退，截断保持 UTF-8 边界。
+它不包含正规化、组合字符编辑、双向算法或复杂文字整形。Unicode 编解码静态库
+可单独链接，但有效编码不等于原厂字体含有对应字形。
+
+批量图形使用应用自己的 Gray8 或 Mono1 图像，目标 G0 由 Runtime 取得。服务检查
+尺寸、步幅、缓冲区、裁剪和别名，不接受应用给出的原厂地址。当前普通可绘制区域
+为 256×127；Gray8 会量化到原厂逻辑灰阶，三像素组依次具有 3/3/2 位存储精度。
+这不能证明物理 LCD 具有 256 级灰度。此接口不接管 LCD、DMA 或中断，也不自动
+刷新；应用完成合成后显式调用受管理刷新。Alpha、图元、精灵等软件功能优先链接
+可选静态库，再批量提交结果。
+
+查询、字体度量和语言读取不申请 G0。文字与图形调用只临时借用原厂表面，并恢复
+临时字段；作用域结束负责原厂界面恢复。宿主检测和合成 ARM 指令测试分别验证
+边界与契约，原厂像素／字体对比也仅为隔离指令夹具。它们不替代原厂系统会话、
+实体机亮度、帧率或高级显示模式验收。本增量未开放通用线程、电池、RTC、调频
+或原厂数学接口。

@@ -1,0 +1,361 @@
+/* Reuse the real-file/faulting-service harness; all UI functions under test
+ * are the production Shell. This text table is an independent variable-width
+ * test double, not evidence that an original OS service has been enabled. */
+#define main shell_regression_main
+#include "test_shell.c"
+#undef main
+
+static ax_u32 raw_language = 2;
+static ax_status language_result, font_result, draw_result;
+static unsigned native_draws, native_measures, language_reads;
+static int text_cookie, language_cookie;
+static char last_draw[AX_TEXT_MAX_BYTES + 1u];
+static int saw_chinese, saw_cpu, saw_battery, saw_clock;
+
+static ax_status native_language(void* context, ax_u32* out) {
+  assert(context == &language_cookie);
+  ++language_reads;
+  *out = raw_language;
+  return language_result;
+}
+static ax_status native_font(void* context, ax_u32 font, struct ax_text_font_info* out) {
+  assert(context == &text_cookie && font == 1 && out->size == sizeof(*out));
+  if (font_result)
+    return font_result;
+  *out = (struct ax_text_font_info){sizeof(*out), font, 12, 10};
+  return AX_OK;
+}
+static ax_status native_measure(void* context, const char* data, ax_u32 bytes,
+                                const struct ax_text_style* style, ax_u32 width,
+                                struct ax_text_metrics* out) {
+  assert(context == &text_cookie && bytes <= AX_TEXT_MAX_BYTES);
+  assert(style->size == sizeof(*style) && style->font == 1 && style->shade <= 7);
+  assert(style->missing == AX_TEXT_MISSING_QUESTION && out->size == sizeof(*out));
+  ++native_measures;
+  struct ax_text_metrics result = {.size = sizeof(result)};
+  mbstate_t state = {0};
+  ax_u32 at = 0;
+  while (at < bytes) {
+    char32_t scalar;
+    size_t used = mbrtoc32(&scalar, data + at, bytes - at, &state);
+    assert(used > 0 && used <= 4 && scalar >= 32 && !(scalar >= 127 && scalar <= 159));
+    ax_u32 advance = scalar >= 128 ? 12u : scalar == 'W' ? 9u : scalar == 'i' ? 2u : 6u;
+    at += (ax_u32)used;
+    result.advance += advance;
+    ++result.scalar_count;
+    result.utf16_units += scalar > 0xFFFFu ? 2u : 1u;
+    if (result.advance <= width) {
+      result.fit_bytes = at;
+      result.fit_scalars = result.scalar_count;
+      result.fit_advance = result.advance;
+    }
+  }
+  assert(result.scalar_count <= AX_TEXT_MAX_SCALARS);
+  result.draw_advance = result.fit_advance;
+  result.ink_right = (ax_i32)result.advance;
+  result.ink_bottom = 12;
+  *out = result;
+  return AX_OK;
+}
+static ax_status native_draw(void* context, const char* data, ax_u32 bytes,
+                             const struct ax_text_style* style, const struct ax_text_rect* rect,
+                             struct ax_text_metrics* out) {
+  assert(rect->size == sizeof(*rect) && rect->x >= 0 && rect->x < 256 && rect->y >= 0 &&
+         rect->y < 127 && rect->width && rect->height);
+  assert(style->flags == AX_TEXT_ELLIPSIS);
+  ++native_draws;
+  if (draw_result)
+    return draw_result;
+  assert(native_measure(context, data, bytes, style, rect->width, out) == AX_OK);
+  copy_bytes(last_draw, data, bytes);
+  last_draw[bytes] = 0;
+  if (strstr(last_draw, "设置"))
+    saw_chinese = 1;
+  if (!strcmp(last_draw, ax_shell_string(2, AXS_CPU_LOAD_UNAVAILABLE)))
+    saw_cpu = 1;
+  if (!strcmp(last_draw, ax_shell_string(2, AXS_BATTERY_UNAVAILABLE)))
+    saw_battery = 1;
+  if (!strcmp(last_draw, ax_shell_string(2, AXS_CLOCK_UNAVAILABLE)))
+    saw_clock = 1;
+  return AX_OK;
+}
+static const struct ax_text_service native_text = {
+    sizeof(native_text), AX_TEXT_VERSION, native_font, native_measure, native_draw, 0};
+static const struct ax_shell_ops native_ops = {.size = sizeof(native_ops),
+                                               .context = &language_cookie,
+                                               .launch = mock_launch,
+                                               .preview = mock_preview,
+                                               .text = &native_text,
+                                               .text_context = &text_cookie,
+                                               .stock_language = native_language};
+
+static void strings_and_language(void) {
+  for (ax_u32 language = 1; language <= 2; ++language) {
+    for (ax_u32 id = 0; id < AXS_COUNT; ++id) {
+      const char* value = ax_shell_string(language, (enum ax_shell_string_id)id);
+      assert(*value && strlen(value) <= AX_TEXT_MAX_BYTES);
+      mbstate_t state = {0};
+      unsigned scalars = 0;
+      while (*value) {
+        char32_t scalar;
+        size_t used = mbrtoc32(&scalar, value, strlen(value), &state);
+        assert(used > 0 && used <= 4 && scalar >= 32 && !(scalar >= 127 && scalar <= 159));
+        value += used;
+        ++scalars;
+      }
+      assert(scalars <= AX_TEXT_MAX_SCALARS);
+    }
+  }
+  assert(!*ax_shell_string(1, AXS_COUNT));
+  assert(!*ax_shell_string(1, (enum ax_shell_string_id) - 1));
+  assert(!strcmp(ax_shell_string(19, AXS_SETTINGS), "Settings"));
+  for (ax_u32 raw = 0; raw <= 9; ++raw) {
+    assert(ax_shell_resolve_language(0, AX_OK, raw) == (raw == 2 ? 2u : 1u));
+    assert(ax_shell_resolve_language(0, AX_E_UNAVAILABLE, raw) == 1);
+    assert(ax_shell_resolve_language(1, AX_OK, raw) == 1);
+    assert(ax_shell_resolve_language(2, AX_E_UNAVAILABLE, raw) == 2);
+  }
+  char shortened[16];
+  for (ax_u32 limit = 0; limit <= 12; ++limit) {
+    for (int tail = 0; tail <= 1; ++tail) {
+      shorten(shortened, "中文ab中文", limit, tail);
+      assert(strlen(shortened) <= limit);
+      mbstate_t state = {0};
+      const char* p = shortened;
+      while (*p) {
+        char32_t scalar;
+        size_t used = mbrtoc32(&scalar, p, strlen(p), &state);
+        assert(used > 0 && used <= 4);
+        p += used;
+      }
+    }
+  }
+  char long_text[1025];
+  for (unsigned i = 0; i < 256; ++i)
+    copy_bytes(long_text + i * 4u, "\xF0\x9F\x98\x80", 4);
+  long_text[1024] = 0;
+  ax_u32 count;
+  assert(display_bytes(long_text, &count) == 1020 && count == 255);
+}
+
+static void bridge_and_layout(const char* directory) {
+  setup(directory, "localized-layout");
+  for (unsigned i = 0; i < 12; ++i) {
+    char path[64];
+    fixture_format(path, sizeof(path), "/Apps/中文%02u.TXT", i);
+    file_data(path, "abc", 3);
+  }
+  struct shell* s = shell_new();
+  s->ops = &native_ops;
+  presentation(s);
+  assert(s->language == 2 && s->font_height == 12 && row_limit(s) == 5);
+  assert(language_reads && !native_draws);
+  refresh(s, 0, 0);
+  assert(s->rows == 5 && s->count == 12);
+  draw(s, 0);
+  assert(native_draws && !s->text_status);
+  page(s, 1, 0);
+  assert(s->first == 5 && s->rows == 5);
+  assert(text_width(s, "WWii中") == 34); /* Variable advances, not byte/cell counts. */
+  text_tail(s, 0, 0, 30, "中文ab", 7);
+  assert(!strcmp(last_draw, "..ab"));
+  const char* const menu[] = {"0", "1", "2", "3", "4", "5", "6", "7", "8"};
+  KEYS(AX_KEY_RIGHT, AX_KEY_F1);
+  assert(choice(s, "Items", menu, 9) == 7);
+  END_KEYS;
+  font_result = AX_E_UNAVAILABLE;
+  s->text_service = 0;
+  presentation(s);
+  assert(s->language == 1 && !s->text_service);
+  font_result = AX_OK;
+  presentation(s);
+  language_result = AX_E_IO;
+  original_language(s);
+  assert(s->language == 1);
+  s->preferences.language = 2;
+  original_language(s);
+  assert(s->language == 2);
+  language_result = AX_OK;
+  s->preferences.language = 0;
+  raw_language = 9;
+  original_language(s);
+  assert(s->language == 1 && s->stock_language_status == AX_E_UNAVAILABLE);
+  raw_language = 2;
+  /* A complete preview prefix must keep working after appending text fields. */
+  size_t prefix = offsetof(struct ax_shell_ops, text);
+  struct ax_shell_ops* old = malloc(prefix);
+  assert(old);
+  copy_bytes(old, &native_ops, (ax_u32)prefix);
+  ax_u32 prefix_bytes = (ax_u32)prefix;
+  copy_bytes(old, &prefix_bytes, sizeof(prefix_bytes));
+  s->ops = old;
+  s->text_service = 0;
+  presentation(s);
+  assert(!s->text_service && s->language == 1);
+  free(old);
+  s->ops = &native_ops;
+  /* ASCII fallback replaces a complete UTF-8 scalar once. */
+  assert(clear(s));
+  text(s, 0, 0, "中", 7);
+  ax_u8 expected[7][18];
+  for (unsigned y = 0; y < 7; ++y)
+    copy_bytes(expected[y], screens[screen_index][y], 18);
+  assert(clear(s));
+  text(s, 0, 0, "?", 7);
+  for (unsigned y = 0; y < 7; ++y)
+    assert(!memcmp(expected[y], screens[screen_index][y], 18));
+  shell_free(s);
+  draw_result = AX_E_IO;
+  key_sequence(0, 0);
+  assert(ax_shell_run(&api, &native_ops) == AX_E_IO);
+  assert(!key_index);
+  draw_result = AX_OK;
+  assert(!live_allocations && !live_handles);
+  KEYS(AX_KEY_F6, AX_KEY_F6, AX_KEY_F5, AX_KEY_F6, AX_KEY_ON_C);
+  assert(ax_shell_run(&api, &native_ops) == AX_OK);
+  END_KEYS;
+  KEYS(AX_KEY_F5, AX_KEY_RIGHT, AX_KEY_RIGHT, AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_F1);
+  assert(ax_shell_run(&api, &native_ops) == AX_OK);
+  END_KEYS;
+  assert(!live_allocations && !live_handles);
+}
+
+static void persistent_page(const char* directory) {
+  setup(directory, "settings-page");
+  struct shell* s = shell_new();
+  s->ops = &native_ops;
+  presentation(s);
+  KEYS(AX_KEY_DOWN, AX_KEY_F1, AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_F1, AX_KEY_DOWN,
+       AX_KEY_F1, AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_F1, AX_KEY_F5);
+  settings_page(s);
+  END_KEYS;
+  assert(s->preferences.language == 0 && s->preferences.status == 3 && s->preferences.sort == 3);
+  assert(s->settings.active_slot == 0 && s->settings.generation == 1 && s->sort == 3);
+  assert(saw_chinese && saw_cpu && saw_battery && saw_clock);
+  assert(!strcmp(s->notice, ax_shell_string(2, AXS_SETTINGS_SAVED)));
+  assert(exists("/System/Settings/shell.a") && !exists("/System/Settings/shell.b"));
+  /* Cancelling previewed language changes restores the session preference. */
+  KEYS(AX_KEY_F1, AX_KEY_DOWN, AX_KEY_F1, AX_KEY_F6);
+  settings_page(s);
+  END_KEYS;
+  assert(s->language == 2 && !s->preferences.language && s->settings.generation == 1);
+  write_budget = 0;
+  KEYS(AX_KEY_DOWN, AX_KEY_F1, AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_F1,
+       AX_KEY_F5, AX_KEY_F6, AX_KEY_F6);
+  settings_page(s);
+  END_KEYS;
+  assert(s->settings.generation == 1 && s->preferences.status == 3);
+  assert(strcmp(s->notice, ax_shell_string(2, AXS_SETTINGS_SAVED)));
+  assert(!strcmp(s->notice, ax_shell_string(2, AXS_SETTINGS_NOT_SAVED)));
+  write_budget = -1;
+  struct ax_shell_settings loaded;
+  assert(ax_shell_settings_load(&api, &loaded) == AX_OK && loaded.generation == 1 &&
+         loaded.values.status == 3);
+  ax_u8 future[32];
+  assert(ax_shell_settings_encode(&loaded.values, 2, future) == AX_OK);
+  future[6] = 2;
+  file_data("/System/Settings/shell.b", future, sizeof(future));
+  KEYS(AX_KEY_F5, AX_KEY_F6, AX_KEY_F6);
+  settings_page(s);
+  END_KEYS;
+  assert(s->settings.blocked == AX_E_ABI);
+  ax_i32 fd = mock_open(0, "/System/Settings/shell.b", AX_PATH_READ);
+  ax_u8 observed[32];
+  assert(fd > 0 && mock_read(0, fd, observed, sizeof(observed)) == 32 && !mock_close(0, fd));
+  assert(!memcmp(future, observed, sizeof(future)));
+  shell_free(s);
+  KEYS(AX_KEY_ON_C);
+  assert(ax_shell_run(&api, &native_ops) == AX_OK);
+  END_KEYS;
+  assert(ax_shell_settings_load(&api, &loaded) == AX_E_ABI);
+  assert(!live_handles && !live_allocations);
+}
+
+static void capacity_cache(const char* directory) {
+  setup(directory, "capacity-cache");
+  struct shell* s = shell_new();
+  assert(status_count == 1 && !space_count);
+  draw(s, 0);
+  draw(s, 0);
+  refresh(s, 0, 0);
+  assert(status_count == 1 && !space_count);
+  s->preferences.status = AX_SHELL_STATUS_DUAL_BARS;
+  draw(s, 0);
+  draw(s, 0);
+  assert(status_count == 1 && space_count == 1);
+  assert(s->disk.sectors == 65536 && s->original_space.total_bytes == (128u << 20));
+  invalidate_capacity(s);
+  draw(s, 0);
+  assert(status_count == 2 && space_count == 2);
+  s->text_service = &native_text;
+  s->text_context = &text_cookie;
+  s->font_height = 12;
+  s->disk.free_sectors = AX_STORAGE_UNKNOWN_FREE;
+  s->preferences.status = AX_SHELL_STATUS_PERCENT;
+  status_bar(s);
+  assert(!strcmp(last_draw, ax_shell_string(s->language, AXS_CAPACITY_UNAVAILABLE)));
+  s->disk.sectors = s->disk.free_sectors = 0;
+  s->preferences.status = AX_SHELL_STATUS_AVAILABLE_TOTAL;
+  status_bar(s);
+  assert(!strcmp(last_draw, ax_shell_string(s->language, AXS_CAPACITY_UNAVAILABLE)));
+  s->preferences.status = AX_SHELL_STATUS_HIDDEN;
+  unsigned before = native_draws;
+  status_bar(s);
+  assert(native_draws == before);
+  for (ax_u32 mode = 0; mode <= AX_SHELL_STATUS_HIDDEN; ++mode) {
+    s->preferences.status = mode;
+    draw(s, 0);
+  }
+  assert(status_count == 2 && space_count == 2);
+  ax_u32 random = 123;
+  for (unsigned i = 0; i < 1000; ++i) {
+    random = random * 1664525u + 1013904223u;
+    ax_u32 total = random | 1u;
+    random = random * 1664525u + 1013904223u;
+    ax_u32 available = random % total;
+    assert(capacity_ratio(available, total, 100) == (uint64_t)available * 100u / total);
+  }
+  assert(capacity_ratio(0xFFFFFFFEu, 0xFFFFFFFFu, 100) == 99);
+  assert(capacity_ratio(0xFFFFFFFFu, 0xFFFFFFFFu, 100) == 100);
+  shell_free(s);
+}
+
+static void utf8_preview(const char* directory) {
+  setup(directory, "utf8-preview");
+  char data[2000];
+  for (unsigned i = 0; i < 666; ++i)
+    copy_bytes(data + i * 3u, &"中文"[(i % 2u) * 3u], 3);
+  data[1998] = '\n';
+  data[1999] = (char)0xFF;
+  file_data("/Apps/UTF8.TXT", data, sizeof(data));
+  struct shell* s = shell_new();
+  s->ops = &native_ops;
+  presentation(s);
+  assert(clear(s));
+  read_limit = 1; /* Split every multibyte sequence at the file transport boundary. */
+  ax_i32 fd = mock_open(0, "/Apps/UTF8.TXT", AX_PATH_READ);
+  assert(fd > 0);
+  ax_u32 at = 0;
+  while (at < sizeof(data)) {
+    ax_i32 used = preview_page(s, fd, at, 1);
+    assert(used > 0 && at + (ax_u32)used <= sizeof(data));
+    at += (ax_u32)used;
+    assert(at >= 1998u || at % 3u == 0);
+    assert(!s->text_status);
+  }
+  assert(mock_close(0, fd) == AX_OK);
+  assert(!strcmp(last_draw, "?"));
+  shell_free(s);
+}
+
+int main(int argc, char** argv) {
+  assert(argc == 2 && setlocale(LC_CTYPE, "C.UTF-8"));
+  strings_and_language();
+  bridge_and_layout(argv[1]);
+  persistent_page(argv[1]);
+  capacity_cache(argv[1]);
+  utf8_preview(argv[1]);
+  assert(opened == closed && !live_handles && !live_allocations);
+  puts("Shell localization, UTF-8 layout, settings failures and cached capacity: PASS");
+  return 0;
+}

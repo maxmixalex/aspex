@@ -5,6 +5,7 @@
 #include "ax_diagnostic.h"
 #include "ax_shell.h"
 #include "ax_native_migration.h"
+#include "system_services.h"
 
 /* One AXRT allocation owns this complete synchronous environment session.
  * App allocations and services are children; no callback escapes to stock. */
@@ -14,6 +15,14 @@ struct environment {
   uint32_t running;
   uint32_t diagnostic_armed;
 };
+static ax_status stock_language(void* context, ax_u32* language) {
+  struct environment* environment = context;
+  if (!environment || !environment->shell || !language)
+    return AX_E_ARGUMENT;
+  if (environment->running || environment->diagnostic_armed)
+    return AX_E_BUSY;
+  return ax_services_stock_language(environment->shell, language);
+}
 #define MAINTENANCE_CAPS AX_PLATFORM_MAINTENANCE_CAPS
 _Static_assert(AX_DIAGNOSTIC_APP_ID == AX_BOOT_MAINTENANCE_APP_ID, "diagnostic identity");
 static ax_status migrate(void* context) {
@@ -132,6 +141,7 @@ static ax_status maintenance_execute(struct axl_image* image,
   api.file_close = 0;
   api.file_seek = 0;
   api.file_size = 0;
+  api.query_service = 0;
   struct ax_diagnostic_context diagnostic = {0};
   ax_status status = ax_platform_archive_context(&scope, cold, &diagnostic);
   const struct ax_call call = {0, 0, &diagnostic};
@@ -207,12 +217,18 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api* boot,
   ax_services_begin(&scope, AX_PLATFORM_APP_ID, &api);
   scope.runtime_seal = boot->runtime_seal;
   struct environment environment = {.shell = &scope, .boot = boot};
-  const struct ax_shell_ops operations = {.size = sizeof(operations),
-                                          .context = &environment,
-                                          .launch = launch,
-                                          .migrate = migrate,
-                                          .arm_diagnostic = arm_diagnostic,
-                                          .preview = preview};
+  struct ax_service text = {.size = sizeof(text)};
+  ax_status text_status = ax_system_query(&scope, AX_SERVICE_TEXT, AX_TEXT_VERSION, &text);
+  const struct ax_shell_ops operations = {
+      .size = sizeof(operations),
+      .context = &environment,
+      .launch = launch,
+      .migrate = migrate,
+      .arm_diagnostic = arm_diagnostic,
+      .preview = preview,
+      .text = !text_status && text.table_bytes >= sizeof(ax_scoped_text) ? text.table : 0,
+      .text_context = text.context,
+      .stock_language = stock_language};
   ax_status status = ax_shell_run(&api, &operations);
   ax_status cleaned = ax_services_end(&scope);
   environment.shell = 0;

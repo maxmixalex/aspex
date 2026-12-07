@@ -23,9 +23,9 @@ MAGIC = b"AXF5APP\0"
 FORMAT = 2
 HEADER_BYTES = 128
 ARCH = 0x00050926
-ABI = CORE = 0x00010007
+ABI = CORE = 0x00010008
 PLATFORM = 0x36435841
-CAPS = 131071
+CAPS = 262143
 # This is the signed byte-count representation exposed by the stock OS and
 # command transport, not a RAM/storage quota. The OS allocator decides fit.
 MAX_FILE = 0x7FFFFFFF

@@ -33,9 +33,21 @@ SOURCES = [
     "runtime/src/manager.c",
     "runtime/src/call.S",
     "runtime/src/shell.c",
+    "runtime/src/shell_settings.c",
+    "runtime/src/shell_locale.c",
+    "runtime/src/shell_strings_en.c",
+    "runtime/src/shell_strings_zh_cn.c",
     "migration/src/environment.c",
     "migration/src/native.c",
     "services/src/stock19148.c",
+    "services/src/system_services.c",
+    "services/src/text_scope.c",
+    "services/src/text.c",
+    "services/src/text19148.c",
+    "services/src/graphics.c",
+    "services/src/graphics19148.c",
+    "services/src/graphics_scope.c",
+    "sdk/src/unicode.c",
     "services/src/resources.c",
     "services/src/exchange.c",
     "services/src/platform.c",
@@ -64,6 +76,11 @@ def main() -> None:
         "--version", type=lambda x: int(x, 0), default=project_versions(ROOT).runtime_module
     )
     parser.add_argument("--toolchain-prefix", default=os.getenv("CROSS_COMPILE", "arm-none-eabi-"))
+    parser.add_argument(
+        "--experimental-services",
+        action="store_true",
+        help="enable development text/graphics services; original-OS acceptance required",
+    )
     args = parser.parse_args()
     out, dist = args.out.resolve(), args.dist.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -115,6 +132,8 @@ def main() -> None:
         "storage",
         "external/fatfs",
     ]
+    if args.experimental_services:
+        flags.append("-DASPEX_EXPERIMENTAL_SERVICES=1")
     tracked = {
         *SOURCES,
         "integration/module.ld",
@@ -211,6 +230,7 @@ def main() -> None:
             commands=commands,
             sources=source_hashes,
             source_snapshot="source-snapshot",
+            experimental_system_services=args.experimental_services,
         )
         (out / "build.json").write_text(json.dumps(report, indent=2) + "\n")
         print(

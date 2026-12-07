@@ -554,11 +554,12 @@ int main(int argc, char** argv) {
   assert(ax_storage_services.describe(&state.scope, "/Apps/app.axf", legacy) == AX_OK);
   for (unsigned i = AX_PACKAGE_V1_6_BYTES; i < sizeof(old.bytes); ++i)
     assert(old.bytes[i] == 0xA5);
-  axl_w32(input.data + 16, 0x10008);
+  const ax_u32 future_abi = (AX_ABI_MAJOR << 16) | (AX_ABI_MINOR + 1u);
+  axl_w32(input.data + 16, future_abi);
   axl_w32(input.data + 84, 0);
   axl_w32(input.data + 84, ~axl_crc(~0u, input.data, input.bytes));
   assert(ax_storage_services.describe(&state.scope, "/Apps/future.axf", &description) == AX_E_ABI);
-  assert(description.minimum_abi == 0x10008 && !state.live && !state.writes);
+  assert(description.minimum_abi == future_abi && !state.live && !state.writes);
   load(argv[1]);
   input.data[88] ^= 1;
   assert(ax_storage_services.inspect(&state.scope, "/Apps/corrupt.axf", &info) == AX_E_TYPE &&

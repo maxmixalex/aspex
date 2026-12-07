@@ -7,6 +7,7 @@
 #define AX_DIAGNOSTIC_APP_ID 0x41584447u
 /* Positive internal handoff; never a public application service status. */
 #define AX_SHELL_RESTART 2
+struct ax_text_service;
 
 /* The Shell is part of the resident Runtime, not an AXF application. The
  * caller keeps api/context and all Shell allocations alive for this call.
@@ -27,6 +28,13 @@ struct ax_shell_ops {
   /* Optional bounded, unverified name/icon preview. Selection never calls
    * the public full validator; missing/failed previews use a generic icon. */
   ax_status (*preview)(void*, const char* absolute_path, struct ax_package_info*);
+  /* Optional internal presentation bridge; check size before each tail field.
+   * The owner keeps table/context alive for this invocation and obtains G0
+   * through the trusted broker. Missing text keeps the ASCII English fallback. */
+  const struct ax_text_service* text;
+  void* text_context;
+  /* A verified original raw ID, not a Language-command/UI-order index. */
+  ax_status (*stock_language)(void* context, ax_u32* raw_id);
 };
 
 ax_status ax_shell_run(const struct ax_api*, const struct ax_shell_ops*);

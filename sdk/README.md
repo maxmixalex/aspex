@@ -18,6 +18,11 @@ Unicode conversion, software images and mathematical layout without increasing
 Runtime residency. Their [standalone example](examples/optional-libraries/README.md)
 is built from its own manifest and remains compatible with ABI 1.7.
 
+The [optional native-service development contract](native-services.md) documents
+append-only ABI 1.8 discovery, original text and managed batch graphics. Providers
+remain experimental and are disabled in the default Runtime build while their
+original-OS acceptance is in progress. Older application prefixes are preserved.
+
 Aspex 3.0 exposes ABI 1.7, preserving the existing API prefixes while adding
 storage capacity services and file metadata thumbnails. Standard C applications
 use ordinary FAT files for private data and shared resources. Tally demonstrates

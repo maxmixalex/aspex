@@ -33,6 +33,7 @@ def compile_command(sources: Sequence[str], defines: Sequence[str], binary: Path
         "catalog/include",
         "bootstrap/include",
         "migration/include",
+        "sdk/include",
     ):
         command += ["-I", str(ROOT / directory)]
     command += [*[str(ROOT / source) for source in sources], "-o", str(binary)]

@@ -60,6 +60,7 @@ SDK_FILES = (
     "sdk/examples/optional-libraries/main.c",
     "sdk/examples/optional-libraries/README.md",
     "sdk/optional-libraries.md",
+    "sdk/native-services.md",
     "services/include/aspex.h",
     "runtime/tools/axf.py",
     "runtime/tools/icons.py",
@@ -425,7 +426,9 @@ verified original firmware supplied separately by its owner.
 This candidate targets the maintained Rev 19148 ARM original-OS profile.
 Ordinary environment use requires Bootstrap ABI 1.3 and Runtime 3.0; startup
 archive diagnostics additionally require the bundled ABI 1.4. The public
-application API is ABI 1.7 with preserved earlier prefixes. Model, host USB and physical-device
+application API is ABI 1.8 with preserved earlier prefixes. Optional provider
+discovery does not guarantee a provider is present; see sdk/native-services.md.
+Model, host USB and physical-device
 acceptance are separate. This package's build receipts do not assert completed
 3.0 original-OS acceptance, Rev 17818 native support or physical deployment.
 Consult the current acceptance record for exact binaries and completed operations.

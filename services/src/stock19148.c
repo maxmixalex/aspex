@@ -2,11 +2,12 @@
 #include "stock_memory.h"
 #include "stock_storage.h"
 #include "stock19148_profile.h"
+#include "system_services.h"
 #define CAPS                                                                                       \
   (AX_CAP_INTEGER | AX_CAP_TIME_KEY | AX_CAP_NUMERIC_ADD | AX_CAP_DIRECT_GRAPHICS |                \
    AX_CAP_MEMORY | AX_CAP_APP_FILES | AX_CAP_MANAGED_GRAPHICS | AX_CAP_NAMED_FILES |               \
    AX_CAP_REALLOC | AX_CAP_WORKSPACE_FILES | AX_CAP_FILE_SEEK | AX_CAP_PATH_FILES |                \
-   AX_CAP_STORAGE_MANAGEMENT)
+   AX_CAP_STORAGE_MANAGEMENT | AX_CAP_SYSTEM_SERVICES)
 
 static ax_status negotiate(ax_u32 major, ax_u32 minor, ax_u32 revision, ax_u32 caps) {
   if (major != AX_ABI_MAJOR || minor > AX_ABI_MINOR)
@@ -113,6 +114,30 @@ static void graphics_line(void* surface, ax_i32 x1, ax_i32 y1, ax_i32 x2, ax_i32
 static void graphics_redraw(void* surface) {
   ((void (*)(void*, ax_u32))AX19148_REDRAW)(surface, 0);
 }
+ax_status ax_services_stock_language(void* context, ax_u32* output) {
+  if (!output)
+    return AX_E_ARGUMENT;
+  struct ax_service_scope* scope = ax_resource_scope(context);
+  if (!scope)
+    return AX_E_HANDLE;
+  if (scope->child_scopes)
+    return AX_E_BUSY;
+#ifdef ASPEX_EXPERIMENTAL_SERVICES
+  /* Exact 19148 original UI manager lifetime and complete image identity are
+   * prerequisites. The original getter and UI setters use a 32-bit field. */
+  // NOLINTNEXTLINE(clang-analyzer-core.FixedAddressDereference)
+  const volatile ax_u8* manager = *(const volatile ax_u8* volatile*)AX19148_MANAGER_POINTER;
+  if (!manager)
+    return AX_E_UNAVAILABLE;
+  ax_u32 language = *(const volatile ax_u32*)(manager + AX19148_LANGUAGE_OFFSET);
+  if (language < 1u || language > 7u)
+    return AX_E_UNAVAILABLE;
+  *output = language;
+  return AX_OK;
+#else
+  return AX_E_UNAVAILABLE;
+#endif
+}
 const struct ax_api ax_services = {AX_API_MAGIC,
                                    AX_ABI_MAJOR,
                                    AX_ABI_MINOR,
@@ -146,7 +171,8 @@ const struct ax_api ax_services = {AX_API_MAGIC,
                                    ax_app_file_seek,
                                    ax_app_file_size,
                                    &ax_path_services,
-                                   &ax_storage_services};
+                                   &ax_storage_services,
+                                   ax_system_query};
 static ax_i32 storage_sync(void) {
   return (ax_i32)ax_stock_storage_sync();
 }

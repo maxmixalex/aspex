@@ -12,7 +12,17 @@ from tests.test_catalog_control import ROOT, compile_command
 
 
 def shell_compile_command(binary: Path) -> list[str]:
-    command = compile_command(["runtime/tests/test_shell.c"], (), binary)
+    command = compile_command(
+        [
+            "runtime/tests/test_shell.c",
+            "runtime/src/shell_settings.c",
+            "runtime/src/shell_locale.c",
+            "runtime/src/shell_strings_en.c",
+            "runtime/src/shell_strings_zh_cn.c",
+        ],
+        (),
+        binary,
+    )
     command[1:1] = ["-I", str(ROOT / "sdk/include")]
     return command
 

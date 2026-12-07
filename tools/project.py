@@ -32,11 +32,17 @@ from storage.check import compile_command as storage_compile_command
 from tests.test_archive_sink import archive_compile_command
 from tests.test_catalog_control import compile_command
 from tests.test_finalizer_fence import compile_command as fence_compile_command
+from tests.test_graphics_services import compile_command as graphics_compile_command
 from tests.test_msc_tree_native import compile_command as msc_tree_compile_command
 from tests.test_platform import platform_compile_command
 from tests.test_sdk_extensions import compile_command as extension_compile_command
 from tests.test_sdk_unicode import compile_command as unicode_compile_command
 from tests.test_shell import shell_compile_command
+from tests.test_shell_localization import compile_command as localization_compile_command
+from tests.test_shell_settings import compile_command as settings_compile_command
+from tests.test_system_services import compile_command as system_services_compile_command
+from tests.test_text_services import compile_command as text_services_compile_command
+from tests.test_text_services_arm import build_command as text_arm_compile_command
 from tools.json_data import list_value, load_object, object_value, str_value
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -75,6 +81,8 @@ RECEIPTS = (
     "finalizer-build/build.json",
     "optional-sdk/build.json",
     "optional-example/build-report.json",
+    "graphics-arm/build.json",
+    "runtime-experimental/build.json",
 )
 
 
@@ -131,6 +139,29 @@ def build(output: Path, env: dict[str, str]) -> None:
         env,
     )
     run([sys.executable, "-m", "sdk.build_libraries", "--out", str(output / "optional-sdk")], env)
+    run(
+        [
+            sys.executable,
+            "services/tests/check_graphics_arm.py",
+            "--out",
+            str(output / "graphics-arm"),
+            "--compiler",
+            env.get("CROSS_COMPILE", "arm-none-eabi-") + "gcc",
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "integration/build_runtime.py",
+            "--experimental-services",
+            "--out",
+            str(output / "runtime-experimental"),
+            "--dist",
+            str(output / "runtime-experimental/dist"),
+        ],
+        env,
+    )
     run(
         [
             sys.executable,
@@ -199,12 +230,21 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(archive_v2_compile_command(output / "analysis-archive-v2-codec"))
     result.append(msc_tree_compile_command(output / "analysis-msc-tree"))
     result.append(shell_compile_command(output / "analysis-shell"))
+    result.append(localization_compile_command(output / "analysis-shell-localization"))
+    result.append(settings_compile_command(output / "analysis-shell-settings"))
     result.append(reader_compile_command(output / "analysis-reader.so"))
     result.append(reader_target_compile_command(output / "analysis-reader-driver"))
     result.append(fence_compile_command(output / "analysis-finalizer-fence"))
     result.append(unicode_compile_command(output / "analysis-unicode"))
     for name in ("softgfx", "mathui"):
         result.append(extension_compile_command(output / ("analysis-" + name), name))
+    result.append(text_services_compile_command(output / "analysis-text"))
+    result.append(text_arm_compile_command(output / "analysis-text-arm.elf"))
+    result.append(graphics_compile_command(output / "analysis-graphics"))
+    for enabled in (False, True):
+        result.append(
+            system_services_compile_command(output / f"analysis-services-{enabled}", enabled)
+        )
     compiler = next(command[0] for command in result if "-mcpu=arm926ej-s" in command)
     for mode in ("legacy", "uninstall", "archive", "archive-v2"):
         result.append(helper_compile_command(output / ("analysis-helper-" + mode), mode, compiler))

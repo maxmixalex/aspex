@@ -3,6 +3,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <locale.h>
 #include <stddef.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -11,6 +12,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <uchar.h>
 
 /* Exercise the production UI and its bounded traversal against real host
  * files, with the same close-before-mutation rule as the FAT backend. */
@@ -37,7 +39,7 @@ static unsigned preview_count, checking_after_surface;
 static ax_status preview_result;
 static unsigned transfer_count, resize_count;
 static unsigned migration_count, migration_failures;
-static unsigned create_count, space_count;
+static unsigned create_count, space_count, status_count;
 static ax_u32 create_sectors;
 static unsigned prepare_count;
 static ax_status inspect_status, prepare_status;
@@ -288,6 +290,7 @@ static ax_u32 mock_key(ax_u32 timeout) {
 }
 static ax_status mock_status(void* context, struct ax_storage_status* out) {
   (void)context;
+  ++status_count;
   if (disk_result)
     return disk_result;
   *out = (struct ax_storage_status){65536, 48000, 0, 0};
@@ -450,7 +453,7 @@ static void setup(const char* parent, const char* name) {
   write_budget = -1;
   directory_budget = -1;
   prepare_count = migration_count = migration_failures = 0;
-  create_count = create_sectors = space_count = 0;
+  create_count = create_sectors = space_count = status_count = 0;
   disk_result = migration_result = AX_OK;
   create_result = AX_E_EXISTS;
   inspect_status = prepare_status = AX_OK;
@@ -473,6 +476,9 @@ static struct shell* shell_new(void) {
   *s = (struct shell){0};
   s->api = &api;
   s->ops = &ops;
+  ax_shell_settings_defaults(&s->settings);
+  s->preferences = s->settings.values;
+  presentation(s);
   s->path = duplicate(s, "/Apps");
   assert(s->path);
   refresh(s, 0, 0);
@@ -710,7 +716,8 @@ static void metadata_preview_test(const char* directory) {
   assert(old);
   for (size_t i = 0; i < prefix; ++i)
     ((unsigned char*)old)[i] = ((const unsigned char*)&ops)[i];
-  old->size = (ax_u32)prefix;
+  ax_u32 prefix_bytes = (ax_u32)prefix;
+  copy_bytes(old, &prefix_bytes, sizeof(prefix_bytes));
   KEYS(AX_KEY_DOWN, AX_KEY_ON_C);
   assert(ax_shell_run(&api, old) == AX_OK);
   END_KEYS;

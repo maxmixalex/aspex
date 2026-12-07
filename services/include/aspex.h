@@ -9,13 +9,14 @@ typedef unsigned char ax_u8;
 typedef struct ax_value ax_value;
 typedef ax_i32 ax_status;
 #define AX_ABI_MAJOR 1u
-#define AX_ABI_MINOR 7u
+#define AX_ABI_MINOR 8u
 #define AX_API_V1_3_BYTES 104u
 #define AX_API_V1_4_BYTES 112u
 #define AX_API_V1_5_BYTES 116u
 #define AX_API_V1_6_FILES_BYTES 124u
 #define AX_API_V1_6_PATH_BYTES 128u
 #define AX_API_V1_6_BYTES 132u
+#define AX_API_V1_8_BYTES 136u
 #define AX_API_MAGIC 0x31505841u
 #define AX_REV19148 19148u
 #define AX_OK 0
@@ -54,6 +55,13 @@ typedef ax_i32 ax_status;
 #define AX_CAP_FILE_SEEK 16384u
 #define AX_CAP_PATH_FILES 32768u
 #define AX_CAP_STORAGE_MANAGEMENT 65536u
+#define AX_CAP_SYSTEM_SERVICES 131072u
+/* Service identities are independent of firmware addresses. A provider may
+ * be absent even when query_service itself is present. */
+#define AX_SERVICE_TEXT 1u
+#define AX_SERVICE_GRAPHICS 2u
+#define AX_SERVICE_EXPERIMENTAL 1u
+#define AX_SERVICE_UI_THREAD 2u
 #define AX_FILE_READ 1u
 #define AX_FILE_WRITE 2u
 #define AX_FILE_UPDATE 3u
@@ -216,6 +224,18 @@ struct ax_storage_api {
   ax_status (*resize)(void*, ax_u32 sectors);
   ax_status (*original_space)(void*, struct ax_storage_space*);
 };
+/* Caller initializes size. On success table and context are borrowed for the
+ * current synchronous application invocation only. Each table has its own
+ * size/version prefix. Query uses an EXACT service version; no provider or
+ * unsupported version returns an error without changing this descriptor.
+ * EXPERIMENTAL services require application-specific acceptance; UI_THREAD
+ * services may only be called by the original foreground invocation. No
+ * descriptor grants an address space, process isolation or background life. */
+struct ax_service {
+  ax_u32 size, id, version, flags, table_bytes;
+  const void* table;
+  void* context;
+};
 struct ax_api {
   ax_u32 magic;
   ax_u16 major, minor;
@@ -270,6 +290,9 @@ struct ax_api {
   ax_i32 (*file_size)(void*, ax_i32 handle);
   const struct ax_path_api* paths;
   const struct ax_storage_api* storage;
+  /* ABI 1.8 append-only service discovery. Check minor, size and capability
+   * before reading this field; older compiled AXFs retain the 132-byte prefix. */
+  ax_status (*query_service)(void*, ax_u32 id, ax_u32 version, struct ax_service*);
 };
 typedef ax_status (*ax_app_entry)(const struct ax_api*, const struct ax_call*, struct ax_result*);
 #ifdef __arm__
@@ -290,7 +313,10 @@ AX_STATIC_ASSERT(__builtin_offsetof(struct ax_api, file_seek) == AX_API_V1_5_BYT
                  "ABI 1.5 service table prefix");
 AX_STATIC_ASSERT(__builtin_offsetof(struct ax_api, paths) == AX_API_V1_6_FILES_BYTES,
                  "ABI 1.6 random-access prefix");
-AX_STATIC_ASSERT(sizeof(struct ax_api) == AX_API_V1_6_BYTES, "ABI 1.6 file services");
+AX_STATIC_ASSERT(__builtin_offsetof(struct ax_api, query_service) == AX_API_V1_6_BYTES,
+                 "ABI 1.6 and 1.7 complete prefix");
+AX_STATIC_ASSERT(sizeof(struct ax_api) == AX_API_V1_8_BYTES && sizeof(struct ax_service) == 28,
+                 "ABI 1.8 service discovery");
 AX_STATIC_ASSERT(__builtin_offsetof(struct ax_api, storage) == AX_API_V1_6_PATH_BYTES,
                  "ABI 1.6 path prefix");
 AX_STATIC_ASSERT(sizeof(struct ax_path_info) == 12 && sizeof(struct ax_path_api) == 36,

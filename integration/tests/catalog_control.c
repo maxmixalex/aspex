@@ -5,6 +5,7 @@
 #include "ax_platform.h"
 #include "ax_diagnostic.h"
 #include "ax_shell.h"
+#include "system_services.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,8 +43,32 @@ static struct session_fixture {
   unsigned live;
   unsigned arms, cancels;
   unsigned archive_begins, archive_ends, archive_waits;
+  unsigned queries;
+  int text_available;
   const struct ax_boot_cold_context* cold;
 } fixture;
+const struct ax_text_service ax_scoped_text = {.size = sizeof(ax_scoped_text),
+                                               .version = AX_TEXT_VERSION};
+ax_status ax_system_query(void* context, ax_u32 id, ax_u32 version, struct ax_service* result) {
+  assert(context == fixture.parent && !fixture.child && !fixture.live);
+  assert(id == AX_SERVICE_TEXT && version == AX_TEXT_VERSION && result->size == sizeof(*result));
+  ++fixture.queries;
+  if (!fixture.text_available)
+    return AX_E_UNAVAILABLE;
+  *result = (struct ax_service){sizeof(*result),
+                                id,
+                                version,
+                                AX_SERVICE_EXPERIMENTAL | AX_SERVICE_UI_THREAD,
+                                sizeof(ax_scoped_text),
+                                &ax_scoped_text,
+                                context};
+  return AX_OK;
+}
+ax_status ax_services_stock_language(void* context, ax_u32* raw_id) {
+  assert(context == fixture.parent && !fixture.child && !fixture.live && raw_id);
+  *raw_id = 2;
+  return AX_OK;
+}
 static const struct ax_path_api dummy_paths = {0};
 static const struct ax_path_backend dummy_backend = {0};
 static const struct ax_storage_api dummy_storage = {0};
@@ -328,6 +353,12 @@ static ax_status ordinary_calls(const struct ax_api* api, const struct ax_shell_
 }
 ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops) {
   assert(api->context == fixture.parent && ops->size == sizeof(*ops));
+  assert(fixture.queries == 1);
+  assert(ops->text == (fixture.text_available ? &ax_scoped_text : NULL));
+  assert(ops->text_context == (fixture.text_available ? fixture.parent : NULL));
+  ax_u32 language = 0;
+  assert(ops->stock_language && ops->stock_language(NULL, &language) == AX_E_ARGUMENT);
+  assert(ops->stock_language(ops->context, &language) == AX_OK && language == 2);
   assert(ops->migrate && ops->arm_diagnostic && ops->migrate(ops->context) == AX_OK);
   struct ax_package_info preview = {.size = sizeof(preview)};
   assert(ops->preview && ops->preview(NULL, "/Apps/Hello.axf", &preview) == AX_E_ARGUMENT);
@@ -376,6 +407,7 @@ int main(void) {
   /* The old 32-byte ARM prefix remains sufficient for an ordinary Shell.
    * Host pointer width changes offsetof but not this bounded-read contract. */
   fixture = (struct session_fixture){0};
+  fixture.text_available = 1;
   boot.bytes = offsetof(struct ax_boot_api, maintenance_arm);
   boot.abi_version = 0x10003u;
   assert(ax_runtime_dispatch(&boot, &request) == 0 && fixture.runs == 1);
