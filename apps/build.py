@@ -18,6 +18,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from runtime.tools.axf import pack_elf
 from runtime.tools.icons import icon_source
+from sdk.build_libraries import build as build_libraries
+from sdk.build_libraries import requested as requested_libraries
+from sdk.build_libraries import source_files as library_sources
 from tools.json_data import bool_value, list_value, load_object, object_value, str_value
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,6 +63,27 @@ def main() -> None:
     newlib_include = args.newlib_include or compiler_root / "include/newlib"
     manifest_path = args.manifest.resolve()
     manifest = load_object(manifest_path)
+    app_rows = [
+        object_value(entry, "application manifest")
+        for entry in list_value(manifest["apps"], "apps")
+    ]
+    selected_libraries = sorted(
+        {
+            name
+            for row in app_rows
+            if not bool_value(row.get("test_only", False), "test_only")
+            or args.include_test_fixtures
+            for name in requested_libraries(row.get("sdk_libraries", []))
+        }
+    )
+    for row in app_rows:
+        if bool_value(row.get("test_only", False), "test_only") and not args.include_test_fixtures:
+            continue
+        names = requested_libraries(row.get("sdk_libraries", []))
+        if set(names) & {"softgfx", "mathui"} and not bool_value(
+            row.get("standard_c", False), "standard_c"
+        ):
+            raise ValueError("softgfx and mathui require the standard_c newlib profile")
     commands: list[list[str]] = []
     records: list[dict[str, object]] = []
     source_paths = {
@@ -73,6 +97,8 @@ def main() -> None:
         ROOT / "tools/arm_image.py",
     }
     source_paths.update((ROOT / "sdk/include").glob("*.h"))
+    source_paths.add(ROOT / "sdk/build_libraries.py")
+    source_paths.update(ROOT / name for name in library_sources(selected_libraries))
     flags = [
         "-mcpu=arm926ej-s",
         "-marm",
@@ -126,8 +152,20 @@ def main() -> None:
             return done.stdout
 
         version = run([compiler, "--version"]).splitlines()[0]
-        for entry in list_value(manifest["apps"], "apps"):
-            row = object_value(entry, "application manifest")
+        optional_archives: dict[str, object] = {}
+        if selected_libraries:
+            library_report = build_libraries(
+                out / "sdk-libraries",
+                selected_libraries,
+                prefix=compiler.removesuffix("gcc"),
+                newlib_include=newlib_include,
+            )
+            optional_archives = object_value(library_report["libraries"])
+            commands.extend(
+                [str_value(part) for part in list_value(command)]
+                for command in list_value(library_report["commands"])
+            )
+        for row in app_rows:
             test_only = bool_value(row.get("test_only", False), "test_only")
             if test_only and not args.include_test_fixtures:
                 continue
@@ -139,6 +177,11 @@ def main() -> None:
                 for item in list_value(row.get("sources", [row.get("source")]), "sources")
             ]
             standard_c = bool_value(row.get("standard_c", False), "standard_c")
+            sdk_names = requested_libraries(row.get("sdk_libraries", []))
+            sdk_archives = [
+                out / "sdk-libraries" / str_value(object_value(optional_archives[name])["archive"])
+                for name in sdk_names
+            ]
             extra_flags, libraries = [], []
             linker_script = ROOT / "apps/app.ld"
             if standard_c:
@@ -189,10 +232,11 @@ def main() -> None:
                     "-mfloat-abi=soft",
                     "-nostdlib",
                     "-Wl,--emit-relocs,--build-id=none,--no-undefined,--fatal-warnings,-z,max-page-size=4",
-                    *(["-Wl,--gc-sections,--target1-abs"] if standard_c else []),
+                    *(["-Wl,--gc-sections,--target1-abs"] if standard_c or sdk_names else []),
                     "-Wl,-T," + str(linker_script),
                     "-Wl,-Map," + str(out / (name + ".map")),
                     *objects,
+                    *sdk_archives,
                     *libraries,
                     "-o",
                     elf,
@@ -214,6 +258,7 @@ def main() -> None:
                 object_sha256={obj.name: digest(obj) for obj in objects},
                 core_link_inputs=[],
                 standard_c=standard_c,
+                sdk_libraries={name: optional_archives[name] for name in sdk_names},
             )
             if standard_c:
                 record["newlib_archive_sha256"] = digest(library)

@@ -34,6 +34,8 @@ from tests.test_catalog_control import compile_command
 from tests.test_finalizer_fence import compile_command as fence_compile_command
 from tests.test_msc_tree_native import compile_command as msc_tree_compile_command
 from tests.test_platform import platform_compile_command
+from tests.test_sdk_extensions import compile_command as extension_compile_command
+from tests.test_sdk_unicode import compile_command as unicode_compile_command
 from tests.test_shell import shell_compile_command
 from tools.json_data import list_value, load_object, object_value, str_value
 
@@ -71,6 +73,8 @@ RECEIPTS = (
     "sdk-checks/verification.json",
     "reader-build/build.json",
     "finalizer-build/build.json",
+    "optional-sdk/build.json",
+    "optional-example/build-report.json",
 )
 
 
@@ -124,6 +128,20 @@ def build(output: Path, env: dict[str, str]) -> None:
     )
     run(
         [sys.executable, "-m", "finalizer.build", "--output", str(output / "finalizer-build")],
+        env,
+    )
+    run([sys.executable, "-m", "sdk.build_libraries", "--out", str(output / "optional-sdk")], env)
+    run(
+        [
+            sys.executable,
+            "apps/build.py",
+            "--manifest",
+            "sdk/examples/optional-libraries/manifest.json",
+            "--out",
+            str(output / "optional-example"),
+            "--dist",
+            str(output / "optional-example/dist"),
+        ],
         env,
     )
 
@@ -184,6 +202,9 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(reader_compile_command(output / "analysis-reader.so"))
     result.append(reader_target_compile_command(output / "analysis-reader-driver"))
     result.append(fence_compile_command(output / "analysis-finalizer-fence"))
+    result.append(unicode_compile_command(output / "analysis-unicode"))
+    for name in ("softgfx", "mathui"):
+        result.append(extension_compile_command(output / ("analysis-" + name), name))
     compiler = next(command[0] for command in result if "-mcpu=arm926ej-s" in command)
     for mode in ("legacy", "uninstall", "archive", "archive-v2"):
         result.append(helper_compile_command(output / ("analysis-helper-" + mode), mode, compiler))
@@ -296,6 +317,17 @@ def main() -> None:
     if args.task in ("cpp-tidy", "cpp-check"):
         tidy(output, env)
     if args.task in ("cpp-test", "cpp-check"):
+        run(
+            [
+                sys.executable,
+                "sdk/tests/check_optional_example.py",
+                "--axf",
+                str(output / "optional-example/dist/optional-sdk-0.1.0.axf"),
+                "--out",
+                str(output / "optional-example/arm-contract.json"),
+            ],
+            env,
+        )
         run(
             [
                 sys.executable,

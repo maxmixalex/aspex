@@ -50,7 +50,16 @@ SDK_FILES = (
     "apps/graphpad-update.json",
     "apps/resources/sdk.txt",
     "sdk/app.ld",
+    "sdk/build_libraries.py",
     "sdk/src/newlib_port.c",
+    "sdk/src/unicode.c",
+    "sdk/src/ax_softgfx.c",
+    "sdk/src/ax_font.c",
+    "sdk/src/ax_mathui.c",
+    "sdk/examples/optional-libraries/manifest.json",
+    "sdk/examples/optional-libraries/main.c",
+    "sdk/examples/optional-libraries/README.md",
+    "sdk/optional-libraries.md",
     "services/include/aspex.h",
     "runtime/tools/axf.py",
     "runtime/tools/icons.py",
@@ -337,6 +346,20 @@ are excluded from normal application distributions.
 English tutorial: https://github.com/maxmixalex/aspex/blob/main/docs/development/hello-world.md
 Chinese tutorial: https://github.com/maxmixalex/aspex/blob/main/docs/zh-CN/hello-world.md
 File API: https://github.com/maxmixalex/aspex/blob/main/docs/development/file-services.md
+
+Optional application libraries: `sdk/optional-libraries.md` (English / 中文).
+Select `unicode`, `softgfx` or `mathui` with the manifest's `sdk_libraries`
+array. The SDK contains their complete MIT source, headers and independent
+archive builder; they are not linked into the resident Runtime. Build the
+separate six-template example using its own manifest:
+
+```sh
+python apps/build.py --manifest sdk/examples/optional-libraries/manifest.json \\
+  --out build/optional-example --dist dist/optional-example
+```
+
+The Gray8 software image does not imply 256 physical LCD gray levels. See the
+library contracts for text, matrix and depth limits and verification scope.
 
 Keep the notices in `sdk/licenses/` with distributed linked applications.
 No compiler archive, HP firmware or emulator is included. Build and unit-test

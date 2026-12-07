@@ -1,0 +1,141 @@
+# Optional application libraries / 可选应用静态库
+
+These libraries compile into ordinary ARM archives and are linked only by an
+application that selects them. They do not add resident code to the Runtime,
+require a newer Runtime ABI, or contain a CAS engine. All three are MIT-licensed
+Aspex source; the compact ASCII font is included as source. Keep the root
+`LICENSE` and the notices for any linked newlib/GCC routines with a distribution.
+
+这些库独立编译为 ARM 静态库，仅链接到选择使用它们的应用中，不增加 Runtime
+常驻代码，不提高 Runtime ABI 要求，也不包含 CAS 引擎。三个库及紧凑 ASCII
+字体均为 MIT 许可的 Aspex 源码。发行时保留根目录 `LICENSE`，并保留实际链接的
+newlib/GCC 运行库所要求的声明。
+
+| Selection / 名称 | Archive / 静态库 | Public header / 公开头文件 |
+| --- | --- | --- |
+| `unicode` | `libaspex_unicode.a` | `aspex_unicode.h` |
+| `softgfx` | `libaspex_softgfx.a` | `ax_softgfx.h` |
+| `mathui` | `libaspex_mathui.a` | `ax_mathui.h` |
+
+## Build and select / 编译与选择
+
+Use the repository's pinned ARM GCC/newlib installation. From the SDK root:
+
+使用项目固定版本的 ARM GCC/newlib 工具链，在 SDK 根目录执行：
+
+```sh
+python -m sdk.build_libraries --out build/optional-sdk
+python -m sdk.build_libraries --out build/unicode --library unicode
+python apps/build.py --manifest sdk/examples/optional-libraries/manifest.json \
+  --out build/optional-example --dist dist/optional-example
+```
+
+The builder accepts `--toolchain-prefix` and `--newlib-include`. Each manifest
+application may name a distinct subset with `"sdk_libraries": ["unicode",
+"softgfx", "mathui"]`. Unknown or duplicate names are rejected. The application
+builder compiles those archives, links them after application objects, and uses
+section garbage collection. `softgfx` and `mathui` require `standard_c: true`
+for their C-library/compiler runtime dependencies. `unicode` can also be used
+from a freestanding application. Direct linker users must supply those support
+routines and use the same ARM, soft-float and relocation configuration.
+
+构建器支持 `--toolchain-prefix` 和 `--newlib-include`。每个应用在 manifest 中用
+`sdk_libraries` 选择需要的库；未知名称或重复名称会被拒绝。应用构建器先生成
+对应静态库，再链接并删除未引用的代码节。`softgfx` 和 `mathui` 需要
+`standard_c: true`，以提供其 C 库和编译器运行库依赖；`unicode` 也可用于不链接
+newlib 的应用。自行调用链接器时，必须提供这些依赖并保持 ARM、软浮点及重定位
+配置一致。
+
+An archive is rebuilt from its exact current member list, so rebuilding does
+not retain removed object files. `build.json` records input hashes, commands,
+archive hashes and the compilation scope. A successful archive build is not
+evidence that an application ran on the original OS or a physical calculator.
+
+静态库每次均由当前完整成员列表重新生成，避免旧目标文件残留。`build.json`
+记录输入哈希、命令、产物哈希和编译范围。编译成功不代表应用已在原厂系统或
+实体计算器上运行通过。
+
+## Unicode
+
+The zero-allocation helpers validate Unicode scalar values, encode/decode UTF-8
+and UTF-16, and convert bounded strings in two passes. A malformed suffix or
+insufficient output capacity leaves both output and result values unchanged.
+Lengths exclude terminators; embedded U+0000 is preserved. Surrogates and values
+above U+10FFFF are rejected. UTF-16 here is an array of native `ax_u16` code
+units, not a file byte-order convention. Buffers/results must not overlap.
+
+Unicode 辅助函数不分配内存，提供标量校验、UTF-8/UTF-16 编解码及有界转换。
+完整转换先校验和计数，再写入；后缀非法或输出容量不足时，输出及结果参数保持
+不变。长度不包含隐含终止符，保留字符串内的 U+0000；拒绝代理码点和超过
+U+10FFFF 的值。UTF-16 表示本机 `ax_u16` 代码单元数组，并非文件字节序约定。
+输入、输出和结果指针不得重叠。
+
+These functions do not normalize, case-fold, shape, select fonts, or render
+text. Conversion success does not imply that the original font has a glyph.
+
+这些函数不负责规范化、大小写折叠、文字塑形、字体选择或文字渲染。编码转换成功
+不代表原厂字体包含对应字形。
+
+## Software images / 软件图像
+
+`softgfx` operates on caller-owned Gray8 or MSB-first Mono1 buffers. Gray8 uses
+0 for white and 255 for black; Mono1 uses 1 for black. It supports clipped
+fills, pixels, blits, uniform alpha, a transparency key, a compact ASCII font,
+and optional spatial dithering when exporting logical shades. Dimensions,
+strides and extents are checked; padding remains unchanged. Overlapping copies
+of the same image have memmove semantics. Aliased different views are rejected.
+
+`softgfx` 操作由调用者持有的 Gray8 或高位优先 Mono1 缓冲区。Gray8 中 0 为白、
+255 为黑；Mono1 中 1 为黑。支持裁剪填充、像素、区域复制、统一透明度、透明色键、
+紧凑 ASCII 字体，以及导出逻辑灰度时的空间抖动。尺寸、步幅和缓冲区范围经过
+检查，填充字节保持不变。同一图像的重叠复制具有 memmove 语义；重叠的不同视图
+会被拒绝。
+
+Gray8 is a software representation. It does **not** enable or claim 256 physical
+LCD gray levels, asynchronous refresh, DMA, a display driver, or double buffering.
+The example adapts the image to existing ABI 1.7 line calls. A display service
+can consume these buffers separately when its capability is available.
+
+Gray8 是软件像素表示，不表示已实现 256 级物理 LCD 灰度、异步刷新、DMA、显示
+驱动或双缓冲。示例通过现有 ABI 1.7 的线段接口显示图像；后续经过能力查询的
+显示服务可以独立接收这些缓冲区。
+
+## Mathematical layout / 数学排版
+
+`mathui` uses caller-owned nodes, layout boxes and traversal workspace. It
+supports ASCII leaves, rows, fractions, powers, square roots, 2×2 matrices,
+definite-integral and summation templates. Editing, measurement, rendering and
+serialization are separate. Text measurement and drawing are callbacks, so an
+application can use a different font. The layout pass rejects cycles, repeated
+nodes, malformed indices, excessive depth and geometry overflow.
+
+`mathui` 使用调用者持有的节点、布局框和遍历工作区，支持 ASCII 文本叶节点、行、
+分数、乘方、根式、2×2 矩阵、定积分和求和模板。编辑、测量、绘制及文本序列化
+相互分离；文字测量与绘制采用回调，可接入其他字体。布局过程拒绝循环、重复
+节点、无效索引、过深结构及几何范围溢出。
+
+The current limits are 1,024 nodes, depth 64 and 31 bytes in one text leaf. This
+is a small optional building block, not a complete Unicode mathematical editor,
+arbitrary-size matrix editor or CAS result parser. Node storage and validated
+layout must remain unchanged during rendering. It performs no allocation and
+does not understand any CAS engine's private expression representation.
+
+当前限制为 1,024 个节点、64 层深度、每个文本叶节点 31 字节。这是可选的轻量
+组件，尚不构成完整 Unicode 数学编辑器、任意尺寸矩阵编辑器或 CAS 结果解析器。
+绘制期间节点和已验证的布局必须保持不变。库不分配内存，也不依赖任何 CAS
+引擎的私有表达式结构。
+
+## Verification / 验证
+
+Host tests compare UTF encodings for every Unicode scalar against an independent
+Python reference, exercise invalid encodings and atomic error behavior, compare
+6,000 image copies against snapshot-based references, and check all mathematical
+templates and malformed trees under address/undefined-behavior sanitizers.
+The maintained ARM build compiles all three archives and the standalone example;
+Clang checks both host and ARM compilation contexts. Original-OS, LCD and physical
+device acceptance must be recorded separately for a particular AXF.
+
+主机测试逐个比较全部 Unicode 标量与独立 Python 编码结果，检查非法编码及错误
+原子性，以快照参考实现比较 6,000 次图像复制，并在地址和未定义行为检测器下
+检查各数学模板及畸形树。正式 ARM 构建覆盖三个静态库及独立示例，Clang 覆盖
+主机与 ARM 编译配置。原厂系统、LCD 和实体设备验收需对具体 AXF 另行记录。

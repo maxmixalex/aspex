@@ -475,6 +475,11 @@ class PlatformDistribution(unittest.TestCase):
             "apps/generate_resources.py",
             "sdk/include/aspex_sdk.h",
             "sdk/include/aspex_text.h",
+            "sdk/include/aspex_unicode.h",
+            "sdk/include/ax_softgfx.h",
+            "sdk/include/ax_mathui.h",
+            "sdk/examples/optional-libraries/main.c",
+            "sdk/optional-libraries.md",
             "services/examples/storage.c",
         ):
             self.assertTrue(entries[name], name)
@@ -494,6 +499,7 @@ class PlatformDistribution(unittest.TestCase):
             for script in (
                 "apps/build.py",
                 "apps/generate_resources.py",
+                "sdk/build_libraries.py",
                 "runtime/tools/axf.py",
                 "tools/axrt.py",
                 "toolchain/install.py",

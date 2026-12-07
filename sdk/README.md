@@ -13,6 +13,11 @@ graphical C application, produces an independent AXF, copies it into the Aspex
 FAT volume and runs it from the resident Shell. A [Simplified Chinese edition](../docs/zh-CN/hello-world.md)
 is also available. Continue below for the full service and C-library contract.
 
+The [optional application libraries](optional-libraries.md) provide bounded
+Unicode conversion, software images and mathematical layout without increasing
+Runtime residency. Their [standalone example](examples/optional-libraries/README.md)
+is built from its own manifest and remains compatible with ABI 1.7.
+
 Aspex 3.0 exposes ABI 1.7, preserving the existing API prefixes while adding
 storage capacity services and file metadata thumbnails. Standard C applications
 use ordinary FAT files for private data and shared resources. Tally demonstrates
