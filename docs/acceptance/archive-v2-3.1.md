@@ -58,6 +58,11 @@ The host did not normalize that observation into a stronger identity claim.
 通过记录的别名读取，并保留原始目录字节；主机没有把别名升级为更强的名称身份保证。
 设备完成、主机复制及读回、资源关闭和普通 OFF 分别核验，不能互相替代。
 
+The separate [original saved-data cases](original-data-3.1.md) track newly
+created typed sentinels. Their individual results do not change this archive
+receipt's authority. 新建类型哨兵见[原厂保存数据案例](original-data-3.1.md)，
+各项结果不会更改本归档回执的权限。
+
 ## Scope and retained failure / 边界与保留的失败
 
 The first `archive-v2-export-run` completed device export but failed at the host

@@ -62,6 +62,11 @@ This is not real-time video or measured frame rate. [MP4](docs/media/3.1/shell-t
 
 [Actual diagnostic, explicit-paging and Standard C states](docs/media/3.1-diagnostics/README.md)
 are recorded in separate audited runs, with their own artifact identities.
+See also [English/Chinese Settings, Unicode and capacity](docs/media/3.1-settings/README.md),
+[SDK math editing and graphics](docs/media/3.1-sdk/README.md), and
+[original-data archive copying](docs/media/3.1-archive/README.md).
+The [104-launch / 52-workload run](docs/acceptance/long-sequence-3.1.md) has its
+own time-bound LCD and allocation audit; later Runtime candidates remain separate.
 
 ## Guides for each task
 

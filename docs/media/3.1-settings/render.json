@@ -1,0 +1,56 @@
+{
+  "schema": "aspex.model-gallery-render.v1",
+  "source_manifest_sha256": "15388d5cb3f6f4d8f913212baa1d8e58f9ee21e3b7dbc5e814ceb4cf5c7980b2",
+  "renderer_sha256": "bd4770e12d5a096a5e2244aad9f05c1a394fa178776e987c89c5101ec6f9fc61",
+  "shared_renderer_sha256": "bb852cc4d581daf783eae56d8dbf560c5450a1088d08c7845d144eb3bd1d41d5",
+  "pillow_version": "13.0.0",
+  "lcd_pixels": [
+    256,
+    127
+  ],
+  "scale": 2,
+  "sampling": "nearest-neighbor; no changes inside the LCD",
+  "timing": "selected operation states, fixed 2500 ms holds; not capture timing",
+  "gif_rgb_pixels_verified": true,
+  "physical_device": false,
+  "frames_per_group": {
+    "languages-settings": 6,
+    "unicode": 2,
+    "capacity": 2,
+    "cold-update": 3
+  },
+  "artifacts": {
+    "capacity.gif": {
+      "bytes": 8534,
+      "sha256": "54452f11ac95911bd5b14438ca23f9d1ea206aeea7a9af11015ff78cc10d7b50"
+    },
+    "capacity.png": {
+      "bytes": 2985,
+      "sha256": "acc00f4721143d90ea3be17febdaa9160a1839cb6e4d1609927ec1c65bf3e5e6"
+    },
+    "cold-update.gif": {
+      "bytes": 14375,
+      "sha256": "fdc8374ce88d70e175359328ae6b3b3117c14621565a61ab4193a0e93b18fe7b"
+    },
+    "cold-update.png": {
+      "bytes": 3594,
+      "sha256": "1c03767c71ca0048f63be7f9925ae771edd7aa09fc9eb6a00792d157860232c6"
+    },
+    "languages-settings.gif": {
+      "bytes": 28650,
+      "sha256": "bef639003087eeef1eff7057e64647b09ba851635dc610529ae8ea780f1e3680"
+    },
+    "languages-settings.png": {
+      "bytes": 3215,
+      "sha256": "d471d88572deaf8e1dc27cf95958c455458e69c15b450e49d00fca700bd8a1c1"
+    },
+    "unicode.gif": {
+      "bytes": 11034,
+      "sha256": "ebb951bcd91d3dc0711f0432f9cb7b4adeb1662842172dde94aefe22298cd2db"
+    },
+    "unicode.png": {
+      "bytes": 4231,
+      "sha256": "b02433aec184a8feb631f493ad80ee2d7d95cc9768a7e3ca7cce0c421cb68c4c"
+    }
+  }
+}

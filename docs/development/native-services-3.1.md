@@ -136,6 +136,13 @@ a fake loaded image within the exhausted budget: scope cleanup alone cannot
 fund redraw, whereas releasing the image can. They also cover repeated busy
 returns, error completion, empty surfaces and maintenance caller ownership.
 
+Consumed file and directory close errors are retained in invocation state while
+a later volume-end operation returns busy. Once ownership drains, cleanup still
+returns the original I/O failure; it never retries an already consumed handle.
+Both immediate and deferred restoration contracts exercise three busy retries
+after a consumed close failure. A newly initialized scope starts without a stale
+error. This internal scope field does not change the public application ABI.
+
 This is an extension constraint, not a reproduced fault in normal synchronous
 AXF launch. That child cannot create child scopes or enter USB through the
 public table; its borrowed-volume `end` detaches without closing the parent.

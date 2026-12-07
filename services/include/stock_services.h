@@ -101,6 +101,8 @@ struct ax_service_scope {
   ax_u32 child_scopes;
   struct ax_scope_directory* directories;
   int32_t (*runtime_seal)(uint32_t*);
+  /* A consumed file/directory error survives later volume-drain retries. */
+  ax_status cleanup_error;
 };
 
 void ax_resource_scope_begin(struct ax_service_scope*, ax_u32, const struct ax_resource_backend*);
@@ -114,7 +116,8 @@ ax_status ax_services_share_volume(struct ax_service_scope*, struct ax_service_s
 ax_status ax_services_volume_creation_check(struct ax_service_scope*);
 void ax_services_workspace(struct ax_service_scope*, struct ax_api*, void*,
                            const struct ax_workspace_backend*);
-/* end is idempotent; a close error is returned after every cleanup is tried.
+/* end is idempotent; a close error is returned after every cleanup is tried,
+ * including when a later volume-end BUSY requires multiple calls.
  * BUSY retains the scope and display. Restore the original UI only after
  * files, directories, the volume owner and application blocks are released. */
 ax_status ax_services_end(struct ax_service_scope*);

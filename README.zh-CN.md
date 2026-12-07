@@ -55,6 +55,11 @@ Runtime 在整个会话期间保持常驻，在 Shell 主界面按 ON/C 返回�
 
 另见[诊断、显式分页与 Standard C 的实际画面](docs/media/3.1-diagnostics/README.md#中文)，
 分别来自独立验收的运行，保留各自的构建身份和适用范围。
+新增[中英文设置、Unicode 与容量画面](docs/media/3.1-settings/README.md)、
+[SDK 数学编辑与图形](docs/media/3.1-sdk/README.md)和
+[原厂数据归档复制](docs/media/3.1-archive/README.md)。
+[104 次启动／52 次工作负载](docs/acceptance/long-sequence-3.1.md)另有绑定实际时段的
+LCD 与分配审计；后续 Runtime 候选需单独验收。
 
 ## 按任务查找文档
 

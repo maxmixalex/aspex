@@ -25,15 +25,23 @@ Git. Dates below use UTC, with UTC+08:00 shown where the date differs.
 | System Information and Benchmark / 系统信息与基准 | Four information pages and eight bounded workloads; 83 commands, 2,070 observed calls / 四页信息、八项有界测试 | [Media and interpretation](media/3.1-diagnostics/README.md#system-information), [run identities](media/3.1-diagnostics/sources.json) |
 | Explicit paging / 显式分页 | 256 KiB and 1 MiB logical workloads with 8 KiB cache, cleanup results and bounded heap trials; 40 commands, 664 calls / 两种逻辑容量、清理与分配尝试 | [Memory evidence and RAM limits](media/3.1-diagnostics/README.md#memory-benchmark) |
 | Standard C | Two workloads, private/public counters 13 and 14 matched by independent USB readback, 1 MiB resource checks; 27 commands, 1,176 calls / 两轮计数与 USB 读回、资源检查 | [Standard C evidence](media/3.1-diagnostics/README.md#standard-c) |
+| Settings and Unicode / 设置与 Unicode | English/Chinese Shell, two volume bars, long names, previews and capacity pages; 50 commands, 710 calls / 中英文、双卷条、长文件名、预览与容量页 | [Actual LCDs](media/3.1-settings/README.md), [record](acceptance/settings-3.1.md) |
+| Settings cold start and update / 设置冷启动与更新 | Separate process, ordinary Runtime update and two subsequent USB sessions; both slot hashes retained / 独立进程、普通更新及随后两次 USB，配置双槽哈希保持 | [Exact versions and persistence](acceptance/settings-3.1.md) |
+| Paged-file cleanup after cold start / 分页文件冷启动清理 | Both temporary files absent, empty directory before/after real remount, 17 retained members / 两份临时文件不存在，实际重新挂载前后目录为空，17 项保全清单匹配 | [Cold-start evidence and limits](acceptance/paged-memory-cold-3.1.md) |
+| SDK math and graphics / SDK 数学编辑与图形 | 13 structured editing states, original Unicode glyphs and packed gradient; independent MIT example / 13 个结构编辑状态、原厂 Unicode 字形与打包渐变，独立 MIT 示例 | [Actual LCDs and source](media/3.1-sdk/README.md) |
+| Original archive v2 / 原厂 v2 归档 | 89 records, 88 content files; actual read-only USB copy and independent host verification / 89 条记录、88 个内容文件，实际只读 USB 复制及独立主机验证 | [Record and remaining removal gates](acceptance/archive-v2-3.1.md), [LCDs](media/3.1-archive/README.md) |
+| 104 launches and 52 Standard C workloads / 104 次启动与 52 次 Standard C 工作负载 | Four independent AXFs × 26; counters 13–64; three USB readbacks; 182 LCD states, 106 heap captures and normal OFF on Runtime `0x30103` / 四个独立 AXF 各 26 次、三次 USB、182 幅 LCD、106 次堆快照及正常 OFF | [Time-bound independent audit](acceptance/long-sequence-3.1.md), [actual media](media/3.1-long-sequence/README.md) |
+| Original Home scalar / 原厂 Home 标量 | `Z` written through the original UI, queried, normally saved and read in a fresh process / 原厂界面写入 Z、查询、正常保存并在新进程读回 | [Exact object and cold-start scope](acceptance/original-data-3.1.md) |
 
-The latter three runs ended on 2026-12-07 UTC, or **2026-12-08 in UTC+08:00**.
+The runs after the initial Shell record ended on 2026-12-07 UTC, or
+**2026-12-08 in UTC+08:00**.
 All selected application LCD states have zero differences across 32,512 pixels
 against their real G0 backing. Each accepted run checks invocation cleanup and
 successful ordinary original OFF/save. A successful display request alone is
 not a hardware completion fence. The GIFs use fixed holds; they are neither
 real-time footage nor performance measurements.
 
-后三组运行在 UTC 12 月 7 日结束，对应中国时间 **12 月 8 日**。选用应用画面逐一核对
+首组 Shell 之后的运行在 UTC 12 月 7 日结束，对应中国时间 **12 月 8 日**。选用应用画面逐一核对
 32,512 像素，与真实 G0 零差异，并完成调用清理和原厂正常 OFF 保存。显示请求成功
 本身不是硬件完成屏障；GIF 固定停留展示，不是实时录像或性能测试。
 
@@ -64,17 +72,25 @@ See the [SDK](../sdk/README.md) and [中文 SDK](../sdk/README.zh-CN.md).
 ## Boundaries still requiring separate evidence / 仍需单独验收的边界
 
 The linked 3.1 records do not establish the final candidate's long 104-launch /
-52-Standard-C sequence, cold-start and update retention of Settings and user
-data, all typed original-user-object retention, complete uninstall/pure-stock
+52-Standard-C sequence, all typed original-user-object retention, complete uninstall/pure-stock
 restoration, large CAS execution, or physical Rev17818/Rev19148 deployment and
 recovery. No UI prototype, host decoder, archive receipt or diagnostic entry is
 counted as an implemented full-removal operation. Use the working
 [backup/recovery steps](user/backup-recovery.md) within their stated scope.
 
-上面的 3.1 记录尚不能证明最终候选的 104 次启动／52 次 Standard C 长序列、设置与用户
-数据在冷启动／升级后的保持、全部类型原厂对象保持、完整卸载与纯原厂恢复、大型 CAS
+上面的 3.1 记录尚不能证明最终候选的 104 次启动／52 次 Standard C 长序列、全部类型
+原厂对象保持、完整卸载与纯原厂恢复、大型 CAS
 实际运行，或 Rev17818／Rev19148 实体机部署及恢复。界面、宿主解码器、归档回执和诊断
 入口均不视为完整卸载实现。现有可执行操作见[备份恢复指南](zh-CN/backup-recovery.md)。
+
+The Settings cold/update, temporary-paging cleanup and 104-launch records above close those
+specific checks on their stated inputs. Later exit-path changes and a final
+release candidate still require the applicable reruns. The MIT SDK math example
+does not establish Eigenmath CAS execution or physical LCD gray-level precision.
+
+上面的设置冷启动／更新、分页临时文件与 104 次启动记录闭合了各自精确输入上的检查。后续退出路径
+变更和最终候选仍需适用复测。MIT SDK 数学示例不证明 Eigenmath CAS 已运行，也不证明
+实体 LCD 的灰度级数。
 
 ## Previous exact-build evidence / 既有精确构建证据
 

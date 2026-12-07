@@ -1,0 +1,784 @@
+{
+  "schema": "aspex.selected-model-gallery.v1",
+  "physical_device": false,
+  "crop_xyxy": [
+    32,
+    156,
+    544,
+    410
+  ],
+  "scope": "Actual original Rev19148 OS LCD frames from separately audited Settings and cold-start/update runs; exact input versions remain distinct. Fixed-hold media is not performance evidence.",
+  "firmware_sha256": "e5861be16c69043bd1606926d4c331bb2c083221f77bf8bae96b83a4a9891f15",
+  "model_sha256": "e5f85c1528b1110a0fbb04e19ac80c650c72a0edb58a4a132e05eef4bf27085d",
+  "runs": {
+    "settings-run": {
+      "status": "PASS",
+      "physical_device": false,
+      "auditor_sha256": "601d4181086095eedd00caaa0c8ef3226411528efe14c1210ecf1185f533159e",
+      "commands": 50,
+      "calls": 710,
+      "display_requests": 48,
+      "presentation_is_hardware_fence": false,
+      "post_observation_guest_writes": 0,
+      "independent_audit_sha256": "d164c5ab80fb0ce978c9e0801e8c42a15c20f31b9db2f6187c1bc64336e65bab",
+      "original_save_successful": true,
+      "normal_off_checkpoint": {
+        "raw_sha256": "be763604df321e4f52bc275ce926dbef4c0d64ab046ad2a8ff77613112c7606d",
+        "gzip_sha256": "3c16d3035727a9074074703d9b0f62cbc82ce497c22c43d617777e44f674d097"
+      },
+      "loaded_runtimes": [
+        {
+          "base": 262208,
+          "entry": 262208,
+          "version": 196866,
+          "file_sha256": "9e378979d3a4ca69f55497ee4ca350897b63ee6b10601e40c4e54d2649e1541a",
+          "image_bytes": 159816,
+          "image_sha256": "0f9581ce4a4a9534a2a4b212dd2b4b322f9072e51d4516601c8315e52a1d381c",
+          "expected_relocated_sha256": "0f9581ce4a4a9534a2a4b212dd2b4b322f9072e51d4516601c8315e52a1d381c",
+          "relocation_matches": true,
+          "bss_bytes": 16856,
+          "fresh_bss_zero": true
+        }
+      ],
+      "settings_slots": [
+        {
+          "path": "/System/Settings/shell.a",
+          "bytes": 32,
+          "sha256": "46d5d0165fb1632aa68daf03f5e89348e964e71c2f3febfc2d4151e9ad93d65f",
+          "generation": 1,
+          "language": 1,
+          "status_mode": 0,
+          "sort": 0
+        },
+        {
+          "path": "/System/Settings/shell.b",
+          "bytes": 32,
+          "sha256": "c37e91ac09ae90ed10e2d569bbabbe97001412f7a15b147dd322817ffeaa526a",
+          "generation": 2,
+          "language": 2,
+          "status_mode": 3,
+          "sort": 0
+        }
+      ],
+      "usb_readbacks": 1,
+      "retained_fat_members": 17,
+      "settings_file_bytes_exported_in_legacy_tar": false,
+      "lcd_proofs": [
+        {
+          "command": 10,
+          "shell_call": 23,
+          "request_id": 99,
+          "key_wait_call": 100,
+          "key_wait_argument": 100,
+          "frame_sha256": "7cc6ec5f1dbc37e923ddb0c9c9a03b294154404428ac28815d0bcfe917277c8c",
+          "packed_sha256": "4980f01791dc03fcd43bab22427e77a6c8fe99dfe7d80236b454a77974ec0369",
+          "verified_pixels": 32512,
+          "verified_scaled_screenshot_pixels": 130048,
+          "mismatches": 0,
+          "matching_raw_memory_read_end_sequences": [
+            24569,
+            24705,
+            26657
+          ]
+        },
+        {
+          "command": 13,
+          "shell_call": 23,
+          "request_id": 106,
+          "key_wait_call": 107,
+          "key_wait_argument": 100,
+          "frame_sha256": "3590f47d4b82112fdb49d92d508e70cbb726ed4bf9af0b4164f5122afdd4611b",
+          "packed_sha256": "16fb0bb5cc879f3a165dcbaa00e9260f7198b0ad78d27b0981bea8a672aa6dde",
+          "verified_pixels": 32512,
+          "verified_scaled_screenshot_pixels": 130048,
+          "mismatches": 0,
+          "matching_raw_memory_read_end_sequences": [
+            28723,
+            28853,
+            30911,
+            43095,
+            43231
+          ]
+        },
+        {
+          "command": 16,
+          "shell_call": 23,
+          "request_id": 154,
+          "key_wait_call": 155,
+          "key_wait_argument": 100,
+          "frame_sha256": "dbf914d64ca2fcdfdcfa3eb7a797eb83061f64b874ba9c849f0c32a2d5a3fde3",
+          "packed_sha256": "15402594451502531d3f04aa5f0f18a28701d89c1c4fd7de445b61dce0429d3a",
+          "verified_pixels": 32512,
+          "verified_scaled_screenshot_pixels": 130048,
+          "mismatches": 0,
+          "matching_raw_memory_read_end_sequences": [
+            39617,
+            39753,
+            40691
+          ]
+        },
+        {
+          "command": 20,
+          "shell_call": 23,
+          "request_id": 178,
+          "key_wait_call": 179,
+          "key_wait_argument": 100,
+          "frame_sha256": "eb1724339b93ec19ab483bf0b0956e81358eb94fc5e0dd48870f2117b61ebb5a",
+          "packed_sha256": "44171e041a9a193edafcd5264bf0622de651c3fca0327afbb585e6039ad302cb",
+          "verified_pixels": 32512,
+          "verified_scaled_screenshot_pixels": 130048,
+          "mismatches": 0,
+          "matching_raw_memory_read_end_sequences": [
+            47505,
+            47653,
+            49605
+          ]
+        },
+        {
+          "command": 23,
+          "shell_call": 23,
+          "request_id": 191,
+          "key_wait_call": 192,
+          "key_wait_argument": 100,
+          "frame_sha256": "23e65df076c70218c06a24bed6e6e71f67e8fb31468dd7a67f000b97a3759b5b",
+          "packed_sha256": "c1fcf68ea2f759043ef700d4b1ddffa6cd9e3adb6818d924b30c36da26c9fdb9",
+          "verified_pixels": 32512,
+          "verified_scaled_screenshot_pixels": 130048,
+          "mismatches": 0,
+          "matching_raw_memory_read_end_sequences": [
+            54185,
+            54321,
+            56409
+          ]
+        },
+        {
+          "command": 26,
+          "shell_call": 23,
+          "request_id": 240,
+          "key_wait_call": 241,
+          "key_wait_argument": 100,
+          "frame_sha256": "17ce5a6f4024800092206ab683aed6d8edc248da46d2f3527906c82eff6d2050",
+          "packed_sha256": "683105f798807f4976850fb97844fa3b6ab5c485fc7339734f40d7a4e93118db",
+          "verified_pixels": 32512,
+          "verified_scaled_screenshot_pixels": 130048,
+          "mismatches": 0,
+          "matching_raw_memory_read_end_sequences": [
+            65211,
+            65353,
+            66369
+          ]
+        },
+        {
+          "command": 32,
+          "shell_call": 23,
+          "request_id": 522,
+          "key_wait_call": 523,
+          "key_wait_argument": 100,
+          "frame_sha256": "8e0b698547c57d6c20a1efaddeeffeccd5b986302fe409b9e631209247e5f43c",
+          "packed_sha256": "18330b8f5af138541798c3015b848e79c9f7e1ba9ac3991d8e6855ffa2ebb58d",
+          "verified_pixels": 32512,
+          "verified_scaled_screenshot_pixels": 130048,
+          "mismatches": 0,
+          "matching_raw_memory_read_end_sequences": [
+            122589,
+            122731,
+            124081,
+            128995,
+            129135,
+            137765,
+            137901,
+            411089,
+            411225
+          ]
+        },
+        {
+          "command": 35,
+          "shell_call": 23,
+          "request_id": 531,
+          "key_wait_call": 532,
+          "key_wait_argument": 100,
+          "frame_sha256": "f348c5cc1d190a72c8611043c8ab140257c3a35c3d93adc0a6f1f75217199371",
+          "packed_sha256": "6fb5b45eaf15182d9685804d1eb0ddbccb486f31fe1a7dfd0ab39a6104815386",
+          "verified_pixels": 32512,
+          "verified_scaled_screenshot_pixels": 130048,
+          "mismatches": 0,
+          "matching_raw_memory_read_end_sequences": [
+            125457,
+            125599,
+            127605
+          ]
+        },
+        {
+          "command": 40,
+          "shell_call": 23,
+          "request_id": 547,
+          "key_wait_call": 548,
+          "key_wait_argument": 100,
+          "frame_sha256": "c582c656be90fc7a4b8d527cf26f26981a7407cfa6cbcb0698d26998a4d544d4",
+          "packed_sha256": "999f6275ad9acd624821e2444ba59520a8b4edfb9d8a2708ab46dde94a3d92d7",
+          "verified_pixels": 32512,
+          "verified_scaled_screenshot_pixels": 130048,
+          "mismatches": 0,
+          "matching_raw_memory_read_end_sequences": [
+            132521,
+            132663,
+            134663
+          ]
+        },
+        {
+          "command": 43,
+          "shell_call": 23,
+          "request_id": 550,
+          "key_wait_call": 551,
+          "key_wait_argument": 100,
+          "frame_sha256": "acb55de89c7fe693127965a1d323cd0ff0dd255f4dd5270b96641dd4c52aad95",
+          "packed_sha256": "2e348f64e21a4747a8559d71669c0412b5b7b26cd1619103e8b9255d385072ff",
+          "verified_pixels": 32512,
+          "verified_scaled_screenshot_pixels": 130048,
+          "mismatches": 0,
+          "matching_raw_memory_read_end_sequences": [
+            134931,
+            135073,
+            137227
+          ]
+        }
+      ]
+    },
+    "dynamic-stack-run2": {
+      "status": "PASS",
+      "physical_device": false,
+      "auditor_sha256": "87a5bfbf4334df1b7a2a55419c693947d85b8e6ade588f28b74e759ba4b8bf80",
+      "commands": 54,
+      "calls": 876,
+      "display_requests": 118,
+      "presentation_is_hardware_fence": false,
+      "post_observation_guest_writes": 0,
+      "independent_audit_sha256": "783d00f64e740eed8bee5e3320f007514839df2996921b5a6ad9e676bdd22ef3",
+      "original_save_successful": true,
+      "normal_off_checkpoint": {
+        "raw_sha256": "0db062877d549e7b9cd0f1ebc6730be279b5214ddf5d3923b0de8fef8b3a265d",
+        "gzip_sha256": "1076256708e997668ddc3c6f73f30ff3e2ce223b42f4ffdad1aea9316a0314f3"
+      },
+      "loaded_runtimes": [
+        {
+          "base": 262208,
+          "entry": 262208,
+          "version": 196866,
+          "file_sha256": "9e378979d3a4ca69f55497ee4ca350897b63ee6b10601e40c4e54d2649e1541a",
+          "image_bytes": 159816,
+          "image_sha256": "0f9581ce4a4a9534a2a4b212dd2b4b322f9072e51d4516601c8315e52a1d381c",
+          "expected_relocated_sha256": "0f9581ce4a4a9534a2a4b212dd2b4b322f9072e51d4516601c8315e52a1d381c",
+          "relocation_matches": true,
+          "bss_bytes": 16856,
+          "fresh_bss_zero": true
+        },
+        {
+          "base": 262208,
+          "entry": 262208,
+          "version": 196867,
+          "file_sha256": "bb489afd6ba58772efb465d22ecf0c20de5016b39cc33cf8310df8e62a8b92fd",
+          "image_bytes": 159992,
+          "image_sha256": "e513e283a498bbeb9bc067fb6aa5f184a5b0802bcf548491c14f8bae54406e86",
+          "expected_relocated_sha256": "e513e283a498bbeb9bc067fb6aa5f184a5b0802bcf548491c14f8bae54406e86",
+          "relocation_matches": true,
+          "bss_bytes": 456,
+          "fresh_bss_zero": true
+        }
+      ],
+      "settings_slots": [
+        {
+          "path": "/System/Settings/shell.a",
+          "bytes": 32,
+          "sha256": "46d5d0165fb1632aa68daf03f5e89348e964e71c2f3febfc2d4151e9ad93d65f",
+          "generation": 1,
+          "language": 1,
+          "status_mode": 0,
+          "sort": 0
+        },
+        {
+          "path": "/System/Settings/shell.b",
+          "bytes": 32,
+          "sha256": "c37e91ac09ae90ed10e2d569bbabbe97001412f7a15b147dd322817ffeaa526a",
+          "generation": 2,
+          "language": 2,
+          "status_mode": 3,
+          "sort": 0
+        },
+        {
+          "path": "/System/Settings/shell.a",
+          "bytes": 32,
+          "sha256": "46d5d0165fb1632aa68daf03f5e89348e964e71c2f3febfc2d4151e9ad93d65f",
+          "generation": 1,
+          "language": 1,
+          "status_mode": 0,
+          "sort": 0
+        },
+        {
+          "path": "/System/Settings/shell.b",
+          "bytes": 32,
+          "sha256": "c37e91ac09ae90ed10e2d569bbabbe97001412f7a15b147dd322817ffeaa526a",
+          "generation": 2,
+          "language": 2,
+          "status_mode": 3,
+          "sort": 0
+        },
+        {
+          "path": "/System/Settings/shell.a",
+          "bytes": 32,
+          "sha256": "46d5d0165fb1632aa68daf03f5e89348e964e71c2f3febfc2d4151e9ad93d65f",
+          "generation": 1,
+          "language": 1,
+          "status_mode": 0,
+          "sort": 0
+        },
+        {
+          "path": "/System/Settings/shell.b",
+          "bytes": 32,
+          "sha256": "c37e91ac09ae90ed10e2d569bbabbe97001412f7a15b147dd322817ffeaa526a",
+          "generation": 2,
+          "language": 2,
+          "status_mode": 3,
+          "sort": 0
+        }
+      ],
+      "usb_readbacks": 3,
+      "retained_fat_members": 17,
+      "settings_file_bytes_exported_in_legacy_tar": false,
+      "lcd_proofs": [
+        {
+          "command": 11,
+          "shell_call": 23,
+          "request_id": 103,
+          "key_wait_call": 104,
+          "key_wait_argument": 100,
+          "frame_sha256": "23e65df076c70218c06a24bed6e6e71f67e8fb31468dd7a67f000b97a3759b5b",
+          "packed_sha256": "c1fcf68ea2f759043ef700d4b1ddffa6cd9e3adb6818d924b30c36da26c9fdb9",
+          "verified_pixels": 32512,
+          "verified_scaled_screenshot_pixels": 130048,
+          "mismatches": 0,
+          "matching_raw_memory_read_end_sequences": [
+            25965,
+            26101,
+            28153,
+            439583,
+            439719,
+            441695,
+            987829,
+            987971,
+            990053
+          ]
+        },
+        {
+          "command": 35,
+          "shell_call": 514,
+          "request_id": 592,
+          "key_wait_call": 593,
+          "key_wait_argument": 100,
+          "frame_sha256": "23e65df076c70218c06a24bed6e6e71f67e8fb31468dd7a67f000b97a3759b5b",
+          "packed_sha256": "c1fcf68ea2f759043ef700d4b1ddffa6cd9e3adb6818d924b30c36da26c9fdb9",
+          "verified_pixels": 32512,
+          "verified_scaled_screenshot_pixels": 130048,
+          "mismatches": 0,
+          "matching_raw_memory_read_end_sequences": [
+            25965,
+            26101,
+            28153,
+            439583,
+            439719,
+            441695,
+            987829,
+            987971,
+            990053
+          ]
+        },
+        {
+          "command": 41,
+          "shell_call": 514,
+          "request_id": 720,
+          "key_wait_call": 721,
+          "key_wait_argument": 100,
+          "frame_sha256": "b9b6f61211f49d5fff82b781b8e387335a45e66973a7de95246b7e48c1650f03",
+          "packed_sha256": "c703f00145b1b977be66e3aa3fe96a7f3f01e6db154879df23a00e4aa9b7a6f9",
+          "verified_pixels": 32512,
+          "verified_scaled_screenshot_pixels": 130048,
+          "mismatches": 0,
+          "matching_raw_memory_read_end_sequences": [
+            21545,
+            21681,
+            30039,
+            30181,
+            310227,
+            310363,
+            435189,
+            435331,
+            443481,
+            443617,
+            710889,
+            711025,
+            713117,
+            982817,
+            982959,
+            991911,
+            992063
+          ]
+        },
+        {
+          "command": 48,
+          "shell_call": 514,
+          "request_id": 852,
+          "key_wait_call": 853,
+          "key_wait_argument": 100,
+          "frame_sha256": "23e65df076c70218c06a24bed6e6e71f67e8fb31468dd7a67f000b97a3759b5b",
+          "packed_sha256": "c1fcf68ea2f759043ef700d4b1ddffa6cd9e3adb6818d924b30c36da26c9fdb9",
+          "verified_pixels": 32512,
+          "verified_scaled_screenshot_pixels": 130048,
+          "mismatches": 0,
+          "matching_raw_memory_read_end_sequences": [
+            25965,
+            26101,
+            28153,
+            439583,
+            439719,
+            441695,
+            987829,
+            987971,
+            990053
+          ]
+        }
+      ]
+    }
+  },
+  "groups": [
+    {
+      "name": "languages-settings",
+      "run": "settings-run",
+      "frames": [
+        {
+          "file": "settings-run/010-settings-follow-original-lcd.png",
+          "sha256": "7cc6ec5f1dbc37e923ddb0c9c9a03b294154404428ac28815d0bcfe917277c8c",
+          "lcd_check": {
+            "command": 10,
+            "shell_call": 23,
+            "request_id": 99,
+            "key_wait_call": 100,
+            "key_wait_argument": 100,
+            "frame_sha256": "7cc6ec5f1dbc37e923ddb0c9c9a03b294154404428ac28815d0bcfe917277c8c",
+            "packed_sha256": "4980f01791dc03fcd43bab22427e77a6c8fe99dfe7d80236b454a77974ec0369",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0,
+            "matching_raw_memory_read_end_sequences": [
+              24569,
+              24705,
+              26657
+            ]
+          }
+        },
+        {
+          "file": "settings-run/013-settings-explicit-english-lcd.png",
+          "sha256": "3590f47d4b82112fdb49d92d508e70cbb726ed4bf9af0b4164f5122afdd4611b",
+          "lcd_check": {
+            "command": 13,
+            "shell_call": 23,
+            "request_id": 106,
+            "key_wait_call": 107,
+            "key_wait_argument": 100,
+            "frame_sha256": "3590f47d4b82112fdb49d92d508e70cbb726ed4bf9af0b4164f5122afdd4611b",
+            "packed_sha256": "16fb0bb5cc879f3a165dcbaa00e9260f7198b0ad78d27b0981bea8a672aa6dde",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0,
+            "matching_raw_memory_read_end_sequences": [
+              28723,
+              28853,
+              30911,
+              43095,
+              43231
+            ]
+          }
+        },
+        {
+          "file": "settings-run/016-english-browser-saved-lcd.png",
+          "sha256": "dbf914d64ca2fcdfdcfa3eb7a797eb83061f64b874ba9c849f0c32a2d5a3fde3",
+          "lcd_check": {
+            "command": 16,
+            "shell_call": 23,
+            "request_id": 154,
+            "key_wait_call": 155,
+            "key_wait_argument": 100,
+            "frame_sha256": "dbf914d64ca2fcdfdcfa3eb7a797eb83061f64b874ba9c849f0c32a2d5a3fde3",
+            "packed_sha256": "15402594451502531d3f04aa5f0f18a28701d89c1c4fd7de445b61dce0429d3a",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0,
+            "matching_raw_memory_read_end_sequences": [
+              39617,
+              39753,
+              40691
+            ]
+          }
+        },
+        {
+          "file": "settings-run/020-settings-explicit-chinese-lcd.png",
+          "sha256": "eb1724339b93ec19ab483bf0b0956e81358eb94fc5e0dd48870f2117b61ebb5a",
+          "lcd_check": {
+            "command": 20,
+            "shell_call": 23,
+            "request_id": 178,
+            "key_wait_call": 179,
+            "key_wait_argument": 100,
+            "frame_sha256": "eb1724339b93ec19ab483bf0b0956e81358eb94fc5e0dd48870f2117b61ebb5a",
+            "packed_sha256": "44171e041a9a193edafcd5264bf0622de651c3fca0327afbb585e6039ad302cb",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0,
+            "matching_raw_memory_read_end_sequences": [
+              47505,
+              47653,
+              49605
+            ]
+          }
+        },
+        {
+          "file": "settings-run/023-settings-dual-bars-lcd.png",
+          "sha256": "23e65df076c70218c06a24bed6e6e71f67e8fb31468dd7a67f000b97a3759b5b",
+          "lcd_check": {
+            "command": 23,
+            "shell_call": 23,
+            "request_id": 191,
+            "key_wait_call": 192,
+            "key_wait_argument": 100,
+            "frame_sha256": "23e65df076c70218c06a24bed6e6e71f67e8fb31468dd7a67f000b97a3759b5b",
+            "packed_sha256": "c1fcf68ea2f759043ef700d4b1ddffa6cd9e3adb6818d924b30c36da26c9fdb9",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0,
+            "matching_raw_memory_read_end_sequences": [
+              54185,
+              54321,
+              56409
+            ]
+          }
+        },
+        {
+          "file": "settings-run/026-chinese-browser-saved-lcd.png",
+          "sha256": "17ce5a6f4024800092206ab683aed6d8edc248da46d2f3527906c82eff6d2050",
+          "lcd_check": {
+            "command": 26,
+            "shell_call": 23,
+            "request_id": 240,
+            "key_wait_call": 241,
+            "key_wait_argument": 100,
+            "frame_sha256": "17ce5a6f4024800092206ab683aed6d8edc248da46d2f3527906c82eff6d2050",
+            "packed_sha256": "683105f798807f4976850fb97844fa3b6ab5c485fc7339734f40d7a4e93118db",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0,
+            "matching_raw_memory_read_end_sequences": [
+              65211,
+              65353,
+              66369
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "unicode",
+      "run": "settings-run",
+      "frames": [
+        {
+          "file": "settings-run/032-unicode-name-clipped-lcd.png",
+          "sha256": "8e0b698547c57d6c20a1efaddeeffeccd5b986302fe409b9e631209247e5f43c",
+          "lcd_check": {
+            "command": 32,
+            "shell_call": 23,
+            "request_id": 522,
+            "key_wait_call": 523,
+            "key_wait_argument": 100,
+            "frame_sha256": "8e0b698547c57d6c20a1efaddeeffeccd5b986302fe409b9e631209247e5f43c",
+            "packed_sha256": "18330b8f5af138541798c3015b848e79c9f7e1ba9ac3991d8e6855ffa2ebb58d",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0,
+            "matching_raw_memory_read_end_sequences": [
+              122589,
+              122731,
+              124081,
+              128995,
+              129135,
+              137765,
+              137901,
+              411089,
+              411225
+            ]
+          }
+        },
+        {
+          "file": "settings-run/035-unicode-text-preview-lcd.png",
+          "sha256": "f348c5cc1d190a72c8611043c8ab140257c3a35c3d93adc0a6f1f75217199371",
+          "lcd_check": {
+            "command": 35,
+            "shell_call": 23,
+            "request_id": 531,
+            "key_wait_call": 532,
+            "key_wait_argument": 100,
+            "frame_sha256": "f348c5cc1d190a72c8611043c8ab140257c3a35c3d93adc0a6f1f75217199371",
+            "packed_sha256": "6fb5b45eaf15182d9685804d1eb0ddbccb486f31fe1a7dfd0ab39a6104815386",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0,
+            "matching_raw_memory_read_end_sequences": [
+              125457,
+              125599,
+              127605
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "capacity",
+      "run": "settings-run",
+      "frames": [
+        {
+          "file": "settings-run/040-aspex-capacity-lcd.png",
+          "sha256": "c582c656be90fc7a4b8d527cf26f26981a7407cfa6cbcb0698d26998a4d544d4",
+          "lcd_check": {
+            "command": 40,
+            "shell_call": 23,
+            "request_id": 547,
+            "key_wait_call": 548,
+            "key_wait_argument": 100,
+            "frame_sha256": "c582c656be90fc7a4b8d527cf26f26981a7407cfa6cbcb0698d26998a4d544d4",
+            "packed_sha256": "999f6275ad9acd624821e2444ba59520a8b4edfb9d8a2708ab46dde94a3d92d7",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0,
+            "matching_raw_memory_read_end_sequences": [
+              132521,
+              132663,
+              134663
+            ]
+          }
+        },
+        {
+          "file": "settings-run/043-original-capacity-lcd.png",
+          "sha256": "acb55de89c7fe693127965a1d323cd0ff0dd255f4dd5270b96641dd4c52aad95",
+          "lcd_check": {
+            "command": 43,
+            "shell_call": 23,
+            "request_id": 550,
+            "key_wait_call": 551,
+            "key_wait_argument": 100,
+            "frame_sha256": "acb55de89c7fe693127965a1d323cd0ff0dd255f4dd5270b96641dd4c52aad95",
+            "packed_sha256": "2e348f64e21a4747a8559d71669c0412b5b7b26cd1619103e8b9255d385072ff",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0,
+            "matching_raw_memory_read_end_sequences": [
+              134931,
+              135073,
+              137227
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "cold-update",
+      "run": "dynamic-stack-run2",
+      "frames": [
+        {
+          "file": "dynamic-stack-run2/011-cold-persisted-chinese-dual-bars-lcd.png",
+          "sha256": "23e65df076c70218c06a24bed6e6e71f67e8fb31468dd7a67f000b97a3759b5b",
+          "lcd_check": {
+            "command": 11,
+            "shell_call": 23,
+            "request_id": 103,
+            "key_wait_call": 104,
+            "key_wait_argument": 100,
+            "frame_sha256": "23e65df076c70218c06a24bed6e6e71f67e8fb31468dd7a67f000b97a3759b5b",
+            "packed_sha256": "c1fcf68ea2f759043ef700d4b1ddffa6cd9e3adb6818d924b30c36da26c9fdb9",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0,
+            "matching_raw_memory_read_end_sequences": [
+              25965,
+              26101,
+              28153,
+              439583,
+              439719,
+              441695,
+              987829,
+              987971,
+              990053
+            ]
+          }
+        },
+        {
+          "file": "dynamic-stack-run2/041-new-runtime-usb-browser-lcd.png",
+          "sha256": "b9b6f61211f49d5fff82b781b8e387335a45e66973a7de95246b7e48c1650f03",
+          "lcd_check": {
+            "command": 41,
+            "shell_call": 514,
+            "request_id": 720,
+            "key_wait_call": 721,
+            "key_wait_argument": 100,
+            "frame_sha256": "b9b6f61211f49d5fff82b781b8e387335a45e66973a7de95246b7e48c1650f03",
+            "packed_sha256": "c703f00145b1b977be66e3aa3fe96a7f3f01e6db154879df23a00e4aa9b7a6f9",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0,
+            "matching_raw_memory_read_end_sequences": [
+              21545,
+              21681,
+              30039,
+              30181,
+              310227,
+              310363,
+              435189,
+              435331,
+              443481,
+              443617,
+              710889,
+              711025,
+              713117,
+              982817,
+              982959,
+              991911,
+              992063
+            ]
+          }
+        },
+        {
+          "file": "dynamic-stack-run2/048-final-persisted-chinese-dual-bars-lcd.png",
+          "sha256": "23e65df076c70218c06a24bed6e6e71f67e8fb31468dd7a67f000b97a3759b5b",
+          "lcd_check": {
+            "command": 48,
+            "shell_call": 514,
+            "request_id": 852,
+            "key_wait_call": 853,
+            "key_wait_argument": 100,
+            "frame_sha256": "23e65df076c70218c06a24bed6e6e71f67e8fb31468dd7a67f000b97a3759b5b",
+            "packed_sha256": "c1fcf68ea2f759043ef700d4b1ddffa6cd9e3adb6818d924b30c36da26c9fdb9",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0,
+            "matching_raw_memory_read_end_sequences": [
+              25965,
+              26101,
+              28153,
+              439583,
+              439719,
+              441695,
+              987829,
+              987971,
+              990053
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

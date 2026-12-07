@@ -874,9 +874,9 @@ ax_status ax_app_managed_redraw(void* context) {
   return AX_OK;
 }
 static ax_status end_scope(struct ax_service_scope* s, struct ax_display_restore* restore) {
-  ax_status result = AX_OK;
   if (!scope(s))
     return AX_OK;
+  ax_status result = s->cleanup_error;
   if (restore && (restore->surface || restore->redraw))
     return AX_E_BUSY; /* A pending ticket belongs to its existing owner. */
   if (s->child_scopes)
@@ -885,14 +885,14 @@ static ax_status end_scope(struct ax_service_scope* s, struct ax_display_restore
   while (*link) {
     struct ax_scope_file* f = *link;
     if (f->raw == TRANSIENT_RETIRED_RAW) {
-      result = AX_E_IO;
+      s->cleanup_error = result = AX_E_IO;
       link = &f->next;
       continue;
     }
     int transient = f->raw == TRANSIENT_RAW;
     ax_status closed = ax_app_file_close(s, f->token);
     if (closed != AX_OK)
-      result = AX_E_IO;
+      s->cleanup_error = result = AX_E_IO;
     if (transient && closed != AX_OK) {
       if (f->external)
         return AX_E_BUSY; /* Genuinely live ownership cannot be retired. */
@@ -909,13 +909,13 @@ static ax_status end_scope(struct ax_service_scope* s, struct ax_display_restore
   }
   while (s->directories)
     if (directory_close(s, s->directories->token) != AX_OK)
-      result = AX_E_IO;
+      s->cleanup_error = result = AX_E_IO;
   if (s->paths) {
     ax_status ended = s->paths->end(s);
     if (ended == AX_E_BUSY)
       return ended; /* Retain the scope and owner until a later safe retry. */
     if (ended != AX_OK)
-      result = AX_E_IO;
+      s->cleanup_error = result = AX_E_IO;
   }
   while (s->files) {
     struct ax_scope_file* retired = s->files;

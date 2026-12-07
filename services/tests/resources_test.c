@@ -13,6 +13,7 @@ static int fail_close, fail_alloc, fail_open, bad_count, fail_sync;
 static unsigned fail_at_allocation;
 static unsigned restore_allocation_bytes;
 static int volume_end_busy;
+static unsigned directory_closes;
 static ax_u16 opened_name[512];
 static unsigned char data[32];
 static unsigned pos, length;
@@ -423,6 +424,60 @@ static void check_restore_after_image_release(void) {
   restore_allocation_bytes = 0;
 }
 
+static ax_status cleanup_directory_open(void* context, const char* path, void** output) {
+  assert(ax_resource_scope(context) && !strcmp(path, "/"));
+  *output = data;
+  return AX_OK;
+}
+static ax_status cleanup_directory_close(void* handle) {
+  assert(handle == data);
+  ++directory_closes;
+  return AX_E_IO; /* The backend consumes this directory even on error. */
+}
+static void check_cleanup_error_across_busy(void) {
+  const struct ax_path_backend paths = {
+      .dir_open = cleanup_directory_open, .dir_close = cleanup_directory_close, .end = end_volume};
+  for (int deferred = 0; deferred < 2; ++deferred) {
+    for (int directory = 0; directory < 2; ++directory) {
+      struct ax_service_scope s;
+      struct ax_display_restore restore = {0};
+      ax_resource_scope_begin(&s, 8, &backend);
+      if (!directory)
+        assert(ax_app_file_open(&s, 0, AX_FILE_READ) > 0);
+      s.paths = &paths;
+      if (directory)
+        assert(ax_path_services.dir_open(&s, "/") > 0);
+      unsigned char* held = ax_app_mem_alloc(&s, 256);
+      assert(held && ax_app_managed_surface(&s) == data);
+      held[0] = 0xA5;
+      unsigned before = redraws;
+      unsigned closed_before = directory ? directory_closes : closes;
+      fail_close = 1;
+      volume_end_busy = 1;
+      for (int retry = 0; retry < 3; ++retry) {
+        ax_status status = deferred ? ax_services_end_deferred(&s, &restore) : ax_services_end(&s);
+        assert(status == AX_E_BUSY);
+        assert(s.magic && s.surface == data && held[0] == 0xA5 && s.blocks);
+        assert(!s.files && !s.directories && !restore.surface && !restore.redraw);
+        assert(redraws == before);
+        assert((directory ? directory_closes : closes) == closed_before + 1);
+        fail_close = 0; /* The consumed close cannot be retried to recreate its error. */
+      }
+      volume_end_busy = 0;
+      ax_status status = deferred ? ax_services_end_deferred(&s, &restore) : ax_services_end(&s);
+      assert(status == AX_E_IO);
+      assert(!s.magic && !live_bytes && allocations == releases);
+      if (deferred) {
+        assert(restore.surface == data && redraws == before);
+        ax_services_restore_display(&restore);
+      }
+      assert(redraws == before + 1 && ax_services_end(&s) == AX_OK);
+      ax_resource_scope_begin(&s, 9, &backend);
+      assert(ax_services_end(&s) == AX_OK); /* No stale error in a new invocation. */
+    }
+  }
+}
+
 int main(void) {
   struct ax_service_scope s;
   ax_resource_scope_begin(&s, 0x1234ABCD, &backend);
@@ -515,6 +570,7 @@ int main(void) {
   check_random_access();
   check_restore_after_release();
   check_restore_after_image_release();
+  check_cleanup_error_across_busy();
   puts("PASS: dynamic allocation/handles, OS exhaustion, realloc, UTF-8 namespaces, stale "
        "tokens, failure cleanup, writable-close durability errors, workspace snapshots and aborts");
   return 0;
