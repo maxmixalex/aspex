@@ -93,7 +93,12 @@ HISTORICAL_C_SOURCES = frozenset(
 # The dedicated workflow builds/runs the SDK probe with x86 and x64 MSVC,
 # then compares its layout and populated native fixtures with the C# decoder.
 # Keep them in cpp-format; Linux/ARM compile commands cannot cover that ABI.
-WINDOWS_C_SOURCES = frozenset({ROOT / "hardware/reader/csharp-metadata-v2/abi-probe.c"})
+WINDOWS_C_SOURCES = frozenset(
+    {
+        ROOT / "hardware/reader/csharp-metadata-v2/abi-probe.c",
+        ROOT / "hardware/reader/csharp-reader-v2/abi-features.c",
+    }
+)
 RECEIPTS = (
     "bootstrap/build.json",
     "runtime-build/build.json",

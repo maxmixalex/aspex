@@ -23,7 +23,9 @@ SOURCES = tuple(
 INPUTS = (*SOURCES, *(HERE / name for name in ("device.h", "usb.h", "protocol.h", "reader.ld")))
 
 
-def compile_command(output: Path, compiler: str, generated: Path) -> list[str]:
+def compile_command(
+    output: Path, compiler: str, generated: Path, windows_feature_v2: bool = False
+) -> list[str]:
     """One production command, reused by C analysis coverage."""
     return [
         compiler,
@@ -47,6 +49,7 @@ def compile_command(output: Path, compiler: str, generated: Path) -> list[str]:
         "-Wall",
         "-Wextra",
         "-Werror",
+        *(["-DANR_WINDOWS_FEATURE_V2=1"] if windows_feature_v2 else []),
         "-I" + str(generated),
         *map(str, SOURCES),
         "-nostdlib",
@@ -58,18 +61,23 @@ def compile_command(output: Path, compiler: str, generated: Path) -> list[str]:
     ]
 
 
-def build(output: Path, compiler: str | None = None) -> dict[str, object]:
+def build(
+    output: Path, compiler: str | None = None, windows_feature_v2: bool = False
+) -> dict[str, object]:
     cc = compiler or shutil.which(os.environ.get("CROSS_COMPILE", "arm-none-eabi-") + "gcc")
     if not cc:
         raise FileNotFoundError("Select the pinned ARM GCC toolchain with --compiler")
     output.mkdir(parents=True, exist_ok=False)
     hashes = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in INPUTS}
-    build_id = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).digest()[:16]
+    identity = (
+        {"sources": hashes, "profile": "windows-feature-v2"} if windows_feature_v2 else hashes
+    )
+    build_id = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).digest()[:16]
     (output / "reader_build_id.h").write_text(
         "#define ANR_BUILD_ID {" + ",".join(str(v) for v in build_id) + "}\n"
     )
     elf = output / "aspex-nand-reader.elf"
-    args = compile_command(elf, cc, output)
+    args = compile_command(elf, cc, output, windows_feature_v2)
     result = subprocess.run(args, cwd=ROOT, text=True, capture_output=True, check=False)
     (output / "compile.log").write_text(result.stdout + result.stderr)
     if result.returncode:
@@ -101,6 +109,10 @@ def build(output: Path, compiler: str | None = None) -> dict[str, object]:
         "status": "built-unvalidated-on-physical-hardware",
         "physical_device_acceptance": False,
         "rom_policy_acceptance": False,
+        "protocol_version": 2 if windows_feature_v2 else 1,
+        "transport_profile": "windows-feature-v2" if windows_feature_v2 else "libusb-feature-v1",
+        "feature_command_bytes": 2145 if windows_feature_v2 else 33,
+        "feature_response_bytes": 2145,
         "build_id": build_id.hex(),
         "source_sha256": hashes,
         "load_address": START,
@@ -130,8 +142,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--compiler")
+    parser.add_argument("--windows-feature-v2", action="store_true")
     options = parser.parse_args()
-    print(json.dumps(build(options.out, options.compiler), indent=2))
+    print(json.dumps(build(options.out, options.compiler, options.windows_feature_v2), indent=2))
 
 
 if __name__ == "__main__":

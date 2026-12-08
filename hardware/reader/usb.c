@@ -18,11 +18,19 @@
 #define EP0_BOTH 0x00010001u
 enum stage { IDLE, DATA_IN, DATA_OUT, STATUS_IN, STATUS_OUT };
 /* pid.codes 1209:0001 is private-testing only, not a unique/product identity. */
+#if defined(ANR_WINDOWS_FEATURE_V2)
+static const uint8_t device[] = {18, 1, 0, 2, 0, 0, 0, 64, 0x09, 0x12, 1, 0, 0, 2, 1, 2, 0, 1};
+static const uint8_t report[] = {0x06, 0x00, 0xff, 0x09, 1, 0xa1, 1,    0x15, 0,    0x26, 0xff,
+                                 0,    0x75, 8,    0x85, 1, 0x09, 1,    0x96, 0x60, 8,    0xb1,
+                                 2,    0x85, 2,    0x09, 2, 0x96, 0x60, 8,    0xb1, 2,    0x85,
+                                 3,    0x09, 3,    0x95, 1, 0x81, 2,    0xc0};
+#else
 static const uint8_t device[] = {18, 1, 0, 2, 0, 0, 0, 64, 0x09, 0x12, 1, 0, 0, 1, 1, 2, 0, 1};
 static const uint8_t report[] = {0x06, 0x00, 0xff, 0x09, 1,    0xa1, 1,    0x15, 0,    0x26,
                                  0xff, 0,    0x75, 8,    0x85, 1,    0x09, 1,    0x95, 32,
                                  0xb1, 2,    0x85, 2,    0x09, 2,    0x96, 0x60, 8,    0xb1,
                                  2,    0x85, 3,    0x09, 3,    0x95, 1,    0x81, 2,    0xc0};
+#endif
 static const uint8_t configuration[] = {
     9, 2,    34,   0, 1, 1, 0,    0x80,           50, 9, 4, 0,    0, 1, 3, 0, 0, 0,
     9, 0x21, 0x11, 1, 0, 1, 0x22, sizeof(report), 0,  7, 5, 0x81, 3, 2, 0, 10};
@@ -101,7 +109,11 @@ static int string(struct anr_usb* usb, unsigned index, uint32_t length) {
     static const uint8_t language[] = {4, 3, 9, 4};
     return send(usb, language, sizeof(language), length);
   }
+#if defined(ANR_WINDOWS_FEATURE_V2)
+  const char* value = index == 1 ? "Aspex" : "SRAM NAND Reader v2";
+#else
   const char* value = index == 1 ? "Aspex" : "SRAM NAND Reader";
+#endif
   uint32_t bytes = 2;
   while (*value && bytes + 2u <= sizeof(usb->control)) {
     usb->control[bytes++] = (uint8_t)*value++;
@@ -289,6 +301,13 @@ int anr_usb_poll(struct anr_usb* usb) {
         usb->response_valid = 0;
         stall(usb);
         return 0;
+      }
+      for (uint32_t i = ANR_REQUEST_BYTES + 1u; i < ANR_USB_REQUEST_BYTES; ++i) {
+        if (usb->request[i]) {
+          usb->response_valid = 0;
+          stall(usb);
+          return 0;
+        }
       }
       usb->response[0] = 2;
       anr_handle(usb->reader, usb->request + 1, ANR_REQUEST_BYTES, usb->response + 1);

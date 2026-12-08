@@ -1,0 +1,81 @@
+name: Reader v2 ARM and Windows CSharp contracts
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'hardware/reader/**'
+      - 'toolchain/packages.json'
+      - '.github/workflows/reader-v2-contracts.yml'
+  pull_request:
+    paths:
+      - 'hardware/reader/**'
+      - 'toolchain/packages.json'
+      - '.github/workflows/reader-v2-contracts.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  arm:
+    name: ASan and linked ARM926 reader contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Install pinned contract dependencies and ARM compiler
+        run: |
+          python -m pip install -r hardware/reader/requirements-checks.txt
+          python toolchain/install.py --download
+      - name: Exercise exact linked v2 profile without physical USB
+        run: python hardware/reader/v2/check.py --out build/reader-v2 --compiler "$PWD/toolchain/sysroot/usr/bin/arm-none-eabi-gcc"
+      - name: Preserve default v1 host and ARM contract
+        run: |
+          python hardware/reader/check_target.py --out build/reader-v1 --compiler "$PWD/toolchain/sysroot/usr/bin/arm-none-eabi-gcc"
+          cp build/reader-v1/checks.json build/reader-v2/legacy-v1-checks.json
+      - name: Retain ARM response vectors and checked build identities
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: reader-v2-arm-contracts
+          path: |
+            build/reader-v2/arm-vectors.json
+            build/reader-v2/checks.json
+            build/reader-v2/host.log
+            build/reader-v2/legacy-v1-checks.json
+            build/reader-v2/payload/build.json
+          if-no-files-found: error
+          retention-days: 7
+  windows:
+    name: CSharp x86/x64 cross-vectors and official SDK signatures
+    needs: arm
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          name: reader-v2-arm-contracts
+          path: arm-contracts
+      - name: Compile offline Framework executable and run contracts
+        shell: pwsh
+        run: ./hardware/reader/csharp-reader-v2/build-ci.ps1 -ArmContracts ./arm-contracts
+      - name: Retain offline EXE and exact receipts; no SRAM payload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: reader-v2-windows-offline-contracts
+          path: |
+            dist/windows-reader-v2-contracts/aspex-reader-v2-offline-contracts.zip
+            dist/windows-reader-v2-contracts/aspex-reader-v2-offline-contracts.zip.sha256
+            dist/windows-reader-v2-contracts/build-receipt.json
+            dist/windows-reader-v2-contracts/validation/*.json
+            dist/windows-reader-v2-contracts/validation/abi-features.c
+          if-no-files-found: error
+          retention-days: 7

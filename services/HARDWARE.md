@@ -61,9 +61,18 @@ For a real application call through service discovery, build
 record through ordinary app file APIs. This is independent of the original-OS
 register observer; the two kinds of evidence must be identified separately.
 
-Integration proposal: System Information can show configured CPU, HBUS and XBUS
-rates when their valid bits are set, and a separate auto-slow indicator. Benchmark
-can label elapsed time in microseconds only after successful timer discovery,
-keeping its explicit firmware-unit fallback otherwise. Shell should keep its
-clock and battery fields unavailable until calendar/battery evidence exists;
-RTC raw counts belong in a diagnostics view rather than a wall-clock display.
+System Information now shows configured CPU, HBUS, XBUS and slow-HBUS rates only
+when their valid bits are set, with a separate auto-slow indicator. Its fifth
+page holds raw counters. Benchmark selects nominal microseconds after successful
+timer discovery and the initial read, keeping the explicit firmware-unit
+fallback otherwise. If the final hardware read fails, it retains completed work
+but reports no elapsed value; it never subtracts readings from different clocks.
+Shell keeps clock and battery fields unavailable until calendar/battery evidence
+exists. Raw RTC counts are diagnostics, not a wall-clock display.
+
+The [closed original-OS model Benchmark record](../docs/development/performance-evidence-3.1.md)
+binds eight observed measurements to one exact AXF and Runtime. It does not
+calibrate the physical oscillator, establish a general application speedup, or
+transfer acceptance to a later Runtime. For application timing, keep both reads
+within the same running timer lifetime and less than one 32-bit wrap; include
+polling and any observation overhead when interpreting the difference.

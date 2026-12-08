@@ -40,6 +40,7 @@ each SDK extraction. Ordinary C builds do not require the optional C++ inputs.
 | Experiment with owned computation tasks | [Original task lifecycle](../docs/development/original-threads.md), [probe source](examples/threads/main.c) |
 | Coordinate computation workers with queues, signals and periodic events | [Optional synchronization](synchronization.md), [background tasks example](examples/sync-progress/README.md) |
 | Observe configured clocks and raw counters | [Read-only hardware contract](../services/HARDWARE.md), [hardware example](examples/hardware/README.md) |
+| Interpret timing and drawing measurements | [Benchmark counter and ARM instruction evidence](../docs/development/performance-evidence-3.1.md) |
 
 The [Hello World tutorial](../docs/development/hello-world.md) builds a standalone
 graphical C application, produces an independent AXF, copies it into the Aspex

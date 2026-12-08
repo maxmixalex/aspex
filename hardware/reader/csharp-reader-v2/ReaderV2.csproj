@@ -1,0 +1,18 @@
+<Project ToolsVersion="4.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType><TargetFrameworkVersion>v4.5.2</TargetFrameworkVersion>
+    <AssemblyName>Aspex.ReaderV2.Contracts</AssemblyName><RootNamespace>Aspex.ReaderV2</RootNamespace>
+    <StartupObject>Aspex.ReaderV2.Program</StartupObject><PlatformTarget>AnyCPU</PlatformTarget>
+    <OutputPath>bin\</OutputPath><ApplicationManifest>app.manifest</ApplicationManifest>
+    <MetadataRoot>..\csharp-metadata-v2</MetadataRoot>
+    <MetadataRoot Condition="Exists('MetadataV2.cs')">.</MetadataRoot>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors><LangVersion>5</LangVersion>
+  </PropertyGroup>
+  <ItemGroup><Reference Include="System"/><Reference Include="System.Core"/><Reference Include="System.Web.Extensions"/></ItemGroup>
+  <ItemGroup>
+    <Compile Include="Protocol.cs"/><Compile Include="Session.cs"/><Compile Include="NativeFeatures.cs"/>
+    <Compile Include="Contracts.cs"/><Compile Include="Program.cs"/>
+    <Compile Include="$(MetadataRoot)\MetadataV2.cs"/><Compile Include="$(MetadataRoot)\ValueCaps.cs"/>
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets"/>
+</Project>

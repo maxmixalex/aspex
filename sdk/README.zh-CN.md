@@ -49,6 +49,7 @@ glibc 2.38+。完整源码中的测试任务另外需要开发依赖。正常清
 | 原厂计算任务 | [任务生命周期](../docs/development/original-threads.md)，可选实验 ID6 |
 | 计算任务间的队列、信号与周期通知 | [可选同步库](synchronization.md)、[后台任务示例](examples/sync-progress/README.md) |
 | 只读硬件观测 | [硬件契约](../services/HARDWARE.md)、[独立例程](examples/hardware/README.md)，可选实验 ID7 |
+| 正确解读计时与绘图测量 | [Benchmark 计数器与 ARM 指令证据](../docs/development/performance-evidence-3.1.md#中文) |
 | 查询能力与测试 | [默认诊断源](../apps/diagnostics/)、[Memory Benchmark](examples/memory-benchmark/README.md) |
 
 无前缀 UTF-8 文件名是应用私有目录中的单个文件名，不接受目录分隔符或越界路径。

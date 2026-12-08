@@ -1,0 +1,40 @@
+# C# reader v2 — local protocol contracts
+
+This development executable runs **offline contracts only**. It contains no command-line path to enumerate/open a calculator, load SRAM code, send ROM download commands, or read physical NAND. The older twelve-API C# preflight and the metadata-v2 program remain separate and unchanged. The C# session/acquisition implementation and Windows feature adapter are prepared for a later reviewed host; they do not establish physical-device acceptance.
+
+The actual Rev17818 ROM report observed earlier had collection maximum input/output/feature sizes 65/49/0. Those collection maxima do not establish individual report-ID wire lengths, ROM BLTC padding behavior, ROM-policy acceptance, available SRAM or the MMU/cache handoff. This implementation does not guess or expose that ROM transport. A reader payload still requires independent physical entry/handoff acceptance; its existing startup continues to refuse MMU/data-cache handoff.
+
+The optional `--windows-feature-v2` payload build selects an explicit new protocol and USB descriptor while leaving the default v1 ABI in place:
+
+| Field | v1 default | Windows feature v2 |
+|---|---:|---:|
+| Protocol version | 1 | 2 |
+| Private-test VID:PID | 1209:0001 | 1209:0001 |
+| bcdDevice | 0x0100 | 0x0200 |
+| Feature ID 1 command, including ID | 33 B | 2145 B |
+| Feature ID 2 response, including ID | 2145 B | 2145 B |
+| Input ID 3, including ID | 2 B | 2 B |
+| Command header | 32 B | 32 B |
+| Required command zero padding | none | 2112 B |
+
+The private-test VID:PID is not globally unique and is not device authentication. Before feature I/O the developer adapter rechecks attributes, usage, aggregate lengths and per-ID value-capability shapes. Before any page read the C# session requires the exact expected build ID, known NAND ID/geometry and v2 transport fields from INFO. This is still software identity matching, not a physical trust attestation.
+
+Microsoft specifies `FeatureReportByteLength` as the user-mode feature buffer length and includes the report ID. V2 gives both feature IDs the same length so the firmware does not depend on unverified Windows shortening of a collection-sized buffer. The C driver requires that exact setup/data length and rejects every nonzero command-tail byte before a NAND callback. The Windows API contract does not, by itself, prove what this device/driver pair sends on a physical USB wire.
+
+The protocol exposes only INFO, bounded READ_PAGE and STOP. It has no arbitrary address, register, generic NAND opcode, program or erase operation. Host and target check version, page, declared lengths, CRC and zero padding as applicable to commands and responses. The target echoes the sequence; the host checks exact operation/sequence/page correlation. The target does not implement authentication or replay prevention. The C# session uses one thread, refuses reentry and sequence wrap, latches transport/protocol failure and never retries silently. STOP remains latched across USB reset. Unknown geometry is never guessed. The NAND layer still issues only RESET(FF), READ_ID(90), and READ(00,30).
+
+`Acquisition.TwoPass` performs two independent sequential raw reads into separate streams, checks counters/identity between passes, hashes whole/main/spare data and each group of 64 pages, and requires equality before returning a content-match receipt. It preserves spare bytes and bad-block pages; it does not correct ECC. Partial ranges never claim a complete NAND image. A mismatch, stream error or cancellation produces no successful receipt. Cancellation is checked between complete commands. Stream `Flush` is not a claim of durable storage; the receipt explicitly leaves durable-file verification to the later host. Disposal sends no hidden device command.
+
+`WindowsFeatures.OpenInReviewedWorker` is an internal developer adapter with no CLI caller. It opens only an explicit private-reader HID path with desired access 0, rechecks the descriptor on the same handle, and permits only validated ID1/ID2 feature operations. Its `HidD_SetFeature`/`HidD_GetFeature` calls are synchronous and must be placed in an externally supervised worker with a deadline before any live route is enabled. The offline executable never invokes them. No Python, administrator rights or driver replacement is required to run the Windows contract EXE.
+
+Local native validation builds the exact linked ARM926 payload in a bounded register fixture and exports its real request/response bytes. It tests boundary pages including page 65535, non-FF spare data, bad lengths and padding, v1 refusal, unknown NAND and STOP after reset. ASan/UBSan exercises the actual C driver, including all 2112 padding positions and existing bounded NAND/USB faults. This is an instruction/register contract, not STMP3770 silicon, real NAND timing, ROM or Windows-wire acceptance. The 8 KiB stack reservation is retained.
+
+The dedicated CI passes those linked-ARM vectors to both x86 and x64 C# executables, compares serialized commands byte-for-byte, validates responses and uses official Windows SDK headers to check BOOLEAN/ULONG/pointer ABI and the two native feature signatures. It does not call a physical device. The artifact intentionally contains the offline EXE, matching source and contract receipts, **no SRAM payload or physical execution launcher**.
+
+Primary references:
+
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_setfeature
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_getfeature
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidpi/ns-hidpi-_hidp_caps
+
+These contracts are the next reviewable implementation boundary. Physical reader entry, ROM report lengths, supervised host cancellation, durable file manifests, repeated physical acquisition and recovery remain separate gates.

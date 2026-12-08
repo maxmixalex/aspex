@@ -6,7 +6,14 @@
 
 /* RAM-only acquisition protocol. No address, register, or NAND-command field. */
 #define ANR_MAGIC 0x31524e41u
+#if defined(ANR_WINDOWS_FEATURE_V2)
+#if ANR_WINDOWS_FEATURE_V2 != 1
+#error Unsupported reader transport profile
+#endif
+#define ANR_VERSION 2u
+#else
 #define ANR_VERSION 1u
+#endif
 #define ANR_REQUEST_BYTES 32u
 #define ANR_HEADER_BYTES 32u
 #define ANR_MAIN_BYTES 2048u

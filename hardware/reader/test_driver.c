@@ -234,8 +234,8 @@ static void put(uint8_t* p, uint32_t value) {
 static uint32_t get(const uint8_t* p) {
   return p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
-static void request(uint8_t bytes[33], uint32_t op, uint32_t page) {
-  for (unsigned i = 0; i < 33; ++i)
+static void request(uint8_t bytes[ANR_USB_REQUEST_BYTES], uint32_t op, uint32_t page) {
+  for (unsigned i = 0; i < ANR_USB_REQUEST_BYTES; ++i)
     bytes[i] = 0;
   bytes[0] = 1;
   put(bytes + 1, ANR_MAGIC);
@@ -246,10 +246,10 @@ static void request(uint8_t bytes[33], uint32_t op, uint32_t page) {
   put(bytes + 29, anr_crc32(bytes + 1, 28));
 }
 static void exchange(uint32_t op, uint32_t page) {
-  uint8_t bytes[33];
+  uint8_t bytes[ANR_USB_REQUEST_BYTES];
   request(bytes, op, page);
-  setup(0x21, 9, 0x301, 0, 33);
-  complete(0, bytes, 33);
+  setup(0x21, 9, 0x301, 0, ANR_USB_REQUEST_BYTES);
+  complete(0, bytes, ANR_USB_REQUEST_BYTES);
   complete(1, NULL, 0);
   setup(0xa1, 1, 0x302, 0, ANR_USB_RESPONSE_BYTES);
   assert(state.usb.expected == ANR_USB_RESPONSE_BYTES);
@@ -273,18 +273,38 @@ static void usb_contract(void) {
     setup(0x40, (uint8_t)value, 0xffff, 0xffff, 0xffff);
     assert((REG(USB(0x1c0)) & 0x10001u) == 0x10001u);
   }
+#if defined(ANR_WINDOWS_FEATURE_V2)
+  const uint16_t invalid[] = {0, 1, 31, 32, 33, 34, 2144, 2146, 65535};
+#else
   const uint16_t invalid[] = {0, 1, 31, 32, 34, 65535};
+#endif
   for (unsigned i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
     setup(0x21, 9, 0x301, 0, invalid[i]);
     assert((REG(USB(0x1c0)) & 0x10001u) == 0x10001u);
   }
   assert(state.transfers == before);
-  uint8_t bytes[33];
+  uint8_t bytes[ANR_USB_REQUEST_BYTES];
   request(bytes, 1, 0);
-  setup(0x21, 9, 0x301, 0, 33);
-  complete(0, bytes, 32);
+  setup(0x21, 9, 0x301, 0, ANR_USB_REQUEST_BYTES);
+  complete(0, bytes, ANR_USB_REQUEST_BYTES - 1u);
   assert(!state.usb.response_valid && state.transfers == before);
+#if defined(ANR_WINDOWS_FEATURE_V2)
+  /* Every command padding byte is checked before any NAND callback. */
+  for (unsigned i = ANR_REQUEST_BYTES + 1u; i < ANR_USB_REQUEST_BYTES; ++i) {
+    request(bytes, 1, 0);
+    bytes[i] = 1;
+    setup(0x21, 9, 0x301, 0, ANR_USB_REQUEST_BYTES);
+    complete(0, bytes, ANR_USB_REQUEST_BYTES);
+    assert(!state.usb.response_valid && state.transfers == before);
+    assert((REG(USB(0x1c0)) & 0x10001u) == 0x10001u);
+  }
+#endif
   exchange(1, 0);
+#if defined(ANR_WINDOWS_FEATURE_V2)
+  assert(get(state.usb.response + 33 + 52) == 2145);
+  assert(get(state.usb.response + 33 + 56) == 2);
+  assert(get(state.usb.response + 33 + 60) == 0);
+#endif
   assert(!get(state.usb.response + 13) && state.reader.known_geometry);
   exchange(2, 65535);
   assert(!get(state.usb.response + 13) && get(state.usb.response + 21) == ANR_PAGE_BYTES);
@@ -293,7 +313,7 @@ static void usb_contract(void) {
   exchange(65535, 0);
   assert((int32_t)get(state.usb.response + 13) == ANR_BAD_OPERATION);
   before = state.transfers;
-  setup(0x21, 9, 0x301, 0, 33);
+  setup(0x21, 9, 0x301, 0, ANR_USB_REQUEST_BYTES);
   state.tick += 2000001u;
   assert(!anr_usb_poll(&state.usb));
   assert(!state.usb.response_valid && state.transfers == before);

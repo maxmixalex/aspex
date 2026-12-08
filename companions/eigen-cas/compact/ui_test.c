@@ -15,6 +15,7 @@
 static unsigned char raster[127][256];
 static ax_u32 keys[96];
 static unsigned key_count, key_at, draws, presents, presented_draws, restored, surface_calls;
+static unsigned canvas_blank_rows;
 static int display_error, surface_error, token;
 static unsigned native_fonts, native_calls, chinese_calls, text_error, native_height = 12;
 static unsigned information_shape, preference_reads;
@@ -41,6 +42,9 @@ static void line(void* target, ax_i32 left, ax_i32 top, ax_i32 right, ax_i32 bot
          top == bottom && top < 127 && (shade == 0 || shade == 2 || shade == 4 || shade == 7));
   for (ax_i32 x = left; x <= right; ++x)
     raster[top][x] = (unsigned char)(shade == 0 ? 255 : shade == 2 ? 170 : shade == 4 ? 85 : 0);
+  /* Row 101 is blank canvas below either result pane and above status chrome. */
+  if (top == 101 && left == 0 && right == 255 && shade == 0)
+    ++canvas_blank_rows;
   ++draws;
 }
 static void pixel(void* target, ax_i32 x, ax_i32 y, ax_u32 shade) {
@@ -320,10 +324,82 @@ static void exact_result_rows(const char* source, size_t offset, unsigned top, u
       ++offset;
   }
 }
+static const char factorial[] =
+    "933262154439441526816992388562667004907159682643816214685929638952175999932299156089414639"
+    "76156518286253697920827223758251185210916864000000000000000000000000\n";
+static void same_as_fresh_panes(struct cas_view* value, const char* label) {
+  unsigned char before[sizeof(raster)];
+  /* Both arrays have exactly sizeof(raster) bytes. */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+  memcpy(before, raster, sizeof(before));
+  if (!native_fonts)
+    capture(label);
+  const ax_u32 save[] = {AX_KEY_F5};
+  assert(run(value, save, 1) == CAS_UI_SAVE);
+  /* F5 clears the transient status message before returning. Compare every
+   * input/result/title/footer pixel, excluding only that 12-pixel status row. */
+  if (memcmp(before, raster, 103u * 256u) ||
+      memcmp(before + 115u * 256u, raster[115], 12u * 256u)) {
+    /* A fixed format prints only the short literal label supplied by this test. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+    fprintf(stderr, "Panes differ from fresh repaint: %s\n", label);
+    capture("unexpected-fresh-frame");
+    assert(0);
+  }
+}
+static void pane_transitions(void) {
+  const ax_u32 reuse[] = {AX_KEY_F2, AX_KEY_F5};
+  const ax_u32 clear[] = {AX_KEY_ON_C, AX_KEY_F5};
+  const ax_u32 menu_cancel[] = {AX_KEY_F4, AX_KEY_UP, AX_KEY_F6, AX_KEY_F5};
+  const ax_u32 edit_input[] = {AX_KEY_F4,   AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_DOWN,
+                               AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_F1,   AX_KEY_F5};
+  for (unsigned mode = 0; mode <= 2; ++mode) {
+    native_fonts = mode;
+    native_height = 12;
+    struct cas_view value = fresh();
+    natural_view(&value, AXM_FRACTION);
+    for (size_t i = 0; i < sizeof(factorial); ++i)
+      value.answer[i] = factorial[i];
+    value.function_mode = 2;
+    value.answer_page = 1;
+    /* F2 changes the pane from 38 to 24 inside this call, after the first
+     * natural frame has painted its Result band at y=62..73. */
+    assert(run(&value, reuse, 2) == CAS_UI_SAVE && !value.natural && !value.function_mode &&
+           value.cursor == 158 && !value.answer_page);
+    exact_result_rows(factorial, 0, 60, 4);
+    if (!mode)
+      capture("result-reuse-repaints-old-band");
+    same_as_fresh_panes(&value, "pane-reuse");
+    unsigned full_rows = canvas_blank_rows;
+    const ax_u32 cursor[] = {AX_KEY_LEFT, AX_KEY_F5};
+    assert(run(&value, cursor, 2) == CAS_UI_SAVE && value.cursor == 157);
+    /* The unchanged-height cursor frame still uses the differential path. */
+    assert(canvas_blank_rows == full_rows + 1);
+    same_as_fresh_panes(&value, "pane-cursor");
+
+    assert(run(&value, menu_cancel, 4) == CAS_UI_SAVE);
+    same_as_fresh_panes(&value, "pane-menu-short");
+    assert(run(&value, edit_input, 8) == CAS_UI_SAVE && value.function_mode == 5);
+    same_as_fresh_panes(&value, "pane-edit-input"); /* 24 -> 38 through the native-font menu */
+
+    value = fresh();
+    strcpy(value.expression, "1");
+    value.cursor = 1;
+    value.function_mode = 3;
+    assert(run(&value, reuse, 2) == CAS_UI_SAVE && value.natural);
+    same_as_fresh_panes(&value, "pane-template"); /* 24 -> 38 directly on template insertion */
+    value.function_mode = 0;
+    for (size_t i = 0; i < sizeof(factorial); ++i)
+      value.answer[i] = factorial[i];
+    assert(run(&value, menu_cancel, 4) == CAS_UI_SAVE && value.natural);
+    same_as_fresh_panes(&value, "pane-menu-natural"); /* native menu over taller input */
+    assert(run(&value, clear, 2) == CAS_UI_SAVE && !value.natural && !value.expression[0]);
+    exact_result_rows(factorial, 0, 60, 4);
+    same_as_fresh_panes(&value, "pane-clear-natural"); /* 38 -> 24 directly on ON */
+  }
+  native_fonts = 0;
+}
 static void long_results(void) {
-  static const char factorial[] =
-      "933262154439441526816992388562667004907159682643816214685929638952175999932299156089414639"
-      "76156518286253697920827223758251185210916864000000000000000000000000\n";
   assert(strlen(factorial) == 159); /* 100!: all 158 digits plus the engine newline. */
   const ax_u32 save[] = {AX_KEY_F5}, down[] = {AX_KEY_DOWN, AX_KEY_F5};
   const ax_u32 up[] = {AX_KEY_UP, AX_KEY_F5}, first[] = {AX_KEY_F3, AX_KEY_F5};
@@ -607,6 +683,7 @@ int main(void) {
   assert(run(&view, text_pages, 5) == CAS_UI_SAVE && view.answer_page == 3);
   capture("natural-result-text-page");
   long_results();
+  pane_transitions();
 
   /* Both optional native-font languages cover every tool at the maximum
    * accepted line height. Drawing and service failures cannot escape to a

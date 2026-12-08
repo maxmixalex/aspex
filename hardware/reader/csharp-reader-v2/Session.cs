@@ -1,0 +1,242 @@
+// MIT. Sequential reader session and two independent streaming passes.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Security.Cryptography;
+using System.Threading;
+
+namespace Aspex.ReaderV2
+{
+internal interface IFeatureReports : IDisposable
+{
+    void Set(byte[] report);
+    byte[] Get();
+}
+internal sealed class Session : IDisposable
+{
+    private readonly IFeatureReports reports;
+    private readonly string buildId;
+    private readonly int owner;
+    private uint sequence;
+    private bool busy, faulted, stopped, disposed, identified;
+    internal bool Faulted
+    {
+        get {
+            return faulted;
+        }
+    }
+    internal bool Stopped
+    {
+        get {
+            return stopped;
+        }
+    }
+    internal Session(IFeatureReports reports, string expectedBuild, uint initialSequence)
+    {
+        if (reports == null)
+            throw new ArgumentNullException("reports");
+        buildId = Wire.Hex(Wire.Unhex(expectedBuild, 16));
+        if (initialSequence == UInt32.MaxValue)
+            throw new ArgumentOutOfRangeException("initialSequence");
+        this.reports = reports;
+        sequence = initialSequence;
+        owner = Thread.CurrentThread.ManagedThreadId;
+    }
+    internal void Poison()
+    {
+        faulted = true;
+        identified = false;
+    }
+    private byte[] Exchange(Operation operation, uint page)
+    {
+        if (Thread.CurrentThread.ManagedThreadId != owner || busy)
+            throw new InvalidOperationException(
+                "Reader session is sequential and owned by one worker");
+        if (disposed || stopped || faulted)
+            throw new InvalidOperationException(
+                "Reader session is closed, stopped or faulted; no retry");
+        if (sequence == UInt32.MaxValue)
+        {
+            Poison();
+            throw new OverflowException("Reader sequence exhausted");
+        }
+        byte[] command = Wire.Request(operation, sequence + 1, page);
+        busy = true;
+        sequence++;
+        try
+        {
+            reports.Set(command);
+            return Wire.Response(operation, sequence, page, reports.Get());
+        }
+        catch
+        {
+            Poison();
+            throw;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+    internal Identity Info()
+    {
+        byte[] payload = Exchange(Operation.Info, 0);
+        try
+        {
+            Identity identity = new Identity(payload);
+            identity.Require(buildId);
+            identified = true;
+            return identity;
+        }
+        catch
+        {
+            Poison();
+            throw;
+        }
+    }
+    internal byte[] Page(uint page)
+    {
+        if (!identified)
+            throw new InvalidOperationException(
+                "A verified INFO response is required before any page read");
+        return Exchange(Operation.ReadPage, page);
+    }
+    internal void Stop()
+    {
+        if (!identified)
+            throw new InvalidOperationException("An unverified device cannot receive STOP");
+        Exchange(Operation.Stop, 0);
+        stopped = true;
+    }
+    public void Dispose()
+    {
+        if (!disposed)
+        {
+            disposed = true;
+            reports.Dispose();
+        }
+        // Disposal closes owned host resources only. No surprise device command.
+    }
+}
+internal sealed class PassDigest
+{
+    internal uint StartPage, PageCount;
+    internal long Bytes;
+    internal string RawSha256, MainSha256, SpareSha256;
+    internal List<string> BlockSha256 = new List<string>();
+    internal Dictionary<string, object> Record()
+    {
+        return new Dictionary<string, object> { { "start_page", StartPage },
+                                                { "page_count", PageCount },
+                                                { "raw_bytes", Bytes },
+                                                { "raw_sha256", RawSha256 },
+                                                { "main_sha256", MainSha256 },
+                                                { "spare_sha256", SpareSha256 },
+                                                { "chunks_64_pages_sha256", BlockSha256 } };
+    }
+    internal bool Same(PassDigest other)
+    {
+        if (StartPage != other.StartPage || PageCount != other.PageCount || Bytes != other.Bytes ||
+            RawSha256 != other.RawSha256 || MainSha256 != other.MainSha256 ||
+            SpareSha256 != other.SpareSha256 || BlockSha256.Count != other.BlockSha256.Count)
+            return false;
+        for (int i = 0; i < BlockSha256.Count; ++i)
+            if (BlockSha256[i] != other.BlockSha256[i])
+                return false;
+        return true;
+    }
+}
+internal static class Acquisition
+{
+    private static void Add(HashAlgorithm hash, byte[] data, int offset, int count)
+    {
+        hash.TransformBlock(data, offset, count, data, offset);
+    }
+    private static string Finish(HashAlgorithm hash)
+    {
+        hash.TransformFinalBlock(new byte[0], 0, 0);
+        return Wire.Hex(hash.Hash);
+    }
+    private static PassDigest Pass(Session session, Stream output, uint first, uint count,
+                                   Func<bool> cancelled, Action<uint> progress)
+    {
+        PassDigest digest = new PassDigest { StartPage = first, PageCount = count };
+        using (SHA256 raw = SHA256.Create()) using (SHA256 main = SHA256.Create()) using (
+            SHA256 spare = SHA256.Create()) using (SHA256 block = SHA256.Create())
+        {
+            for (uint i = 0; i < count; ++i)
+            {
+                if (cancelled != null && cancelled())
+                    throw new OperationCanceledException(
+                        "Cancelled between complete reader commands");
+                byte[] page = session.Page(first + i);
+                output.Write(page, 0, page.Length);
+                digest.Bytes += page.Length;
+                Add(raw, page, 0, page.Length);
+                Add(main, page, 0, 2048);
+                Add(spare, page, 2048, 64);
+                Add(block, page, 0, page.Length);
+                if ((i + 1) % 64 == 0 || i + 1 == count)
+                {
+                    digest.BlockSha256.Add(Finish(block));
+                    block.Initialize();
+                }
+                if (progress != null)
+                    progress(i + 1);
+            }
+            output.Flush();
+            digest.RawSha256 = Finish(raw);
+            digest.MainSha256 = Finish(main);
+            digest.SpareSha256 = Finish(spare);
+        }
+        return digest;
+    }
+    internal static Dictionary<string, object> TwoPass(Session session, Stream firstOutput,
+                                                       Stream secondOutput, uint first, uint count,
+                                                       Func<bool> cancelled,
+                                                       Action<int, uint> progress)
+    {
+        if (session == null || firstOutput == null || secondOutput == null)
+            throw new ArgumentNullException("output");
+        if (Object.ReferenceEquals(firstOutput, secondOutput) || !firstOutput.CanWrite ||
+            !secondOutput.CanWrite)
+            throw new ArgumentException("Two separate writable outputs are required");
+        if (first >= Wire.Pages || count == 0 || count > Wire.Pages - first)
+            throw new ArgumentOutOfRangeException("count");
+        try
+        {
+            Identity identity = session.Info();
+            uint afterFirst = checked(identity.PagesRead + count),
+                 afterSecond = checked(afterFirst + count);
+            PassDigest a = Pass(session, firstOutput, first, count, cancelled,
+                                progress == null ? (Action<uint>)null : n => progress(1, n));
+            session.Info().RequireSame(identity, afterFirst);
+            PassDigest b = Pass(session, secondOutput, first, count, cancelled,
+                                progress == null ? (Action<uint>)null : n => progress(2, n));
+            session.Info().RequireSame(identity, afterSecond);
+            if (!a.Same(b))
+                throw new IOException("Two raw NAND read passes differ; neither is accepted as a " +
+                                      "verified acquisition");
+            session.Stop();
+            return new Dictionary<string, object> { { "schema", "aspex.reader-v2.two-pass.v1" },
+                                                    { "status", "two-pass-content-match" },
+                                                    { "complete_raw_nand",
+                                                      first == 0 && count == Wire.Pages },
+                                                    { "nand_id", identity.NandId },
+                                                    { "reader_build_id", identity.BuildId },
+                                                    { "pass1", a.Record() },
+                                                    { "pass2", b.Record() },
+                                                    { "stopped", session.Stopped },
+                                                    { "output_durability_verified", false },
+                                                    { "physical_device_acceptance", false },
+                                                    { "ecc_corrected", false },
+                                                    { "bad_blocks_skipped", false } };
+        }
+        catch
+        {
+            session.Poison();
+            throw;
+        }
+    }
+}
+}

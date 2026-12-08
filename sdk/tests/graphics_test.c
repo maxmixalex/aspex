@@ -182,8 +182,8 @@ static unsigned packed_fill_edges(void) {
       for (unsigned width = 0; width <= 16; ++width)
         for (unsigned s = 0; s < sizeof(shades); ++s) {
           unsigned char actual[128], expected[128];
-          memset(actual, 0xa5, sizeof(actual));
-          memset(expected, 0xa5, sizeof(expected));
+          for (unsigned i = 0; i < sizeof(actual); ++i)
+            actual[i] = expected[i] = 0xa5;
           size_t stride = row_bytes(13, format) + 3u;
           struct axg_image image = {actual + 8, 2u * stride + row_bytes(13, format),
                                     stride,     13,

@@ -27,6 +27,7 @@
 static unsigned char pixels[32u * 127u];
 static unsigned char previous_pixels[32u * 127u];
 static int previous_valid;
+static int previous_input_height;
 static struct axg_image canvas = {pixels, sizeof(pixels), 32, 256, 127, AXG_MONO1};
 static const char characters[] = "0123456789+-*/^(),.=<>![] "
                                  "xyzabcdefghijklmnopqrstuvwABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -709,6 +710,12 @@ static void draw_chrome(void) {
   axui_softkeys(&chrome, keys);
 }
 static void draw(void) {
+  int height = input_height();
+  /* Chrome is painted after the mono canvas. Moving the Result band must
+   * erase its old gray/text pixels, including unchanged canvas whitespace. */
+  if (height != previous_input_height)
+    previous_valid = 0;
+  previous_input_height = height;
   axg_fill(&canvas, (struct axg_rect){0, 0, 256, 127}, 0);
   if (!tools_open && !objects_open) {
     draw_input();

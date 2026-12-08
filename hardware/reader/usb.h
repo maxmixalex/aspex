@@ -1,8 +1,14 @@
 #ifndef ASPEX_READER_USB_H
 #define ASPEX_READER_USB_H
 #include "device.h"
-#define ANR_USB_REQUEST_BYTES (ANR_REQUEST_BYTES + 1u)
 #define ANR_USB_RESPONSE_BYTES (ANR_RESPONSE_BYTES + 1u)
+#if defined(ANR_WINDOWS_FEATURE_V2)
+/* Windows collection-wide feature length, including the report ID. The
+ * command retains its 32-byte header and requires an all-zero tail. */
+#define ANR_USB_REQUEST_BYTES ANR_USB_RESPONSE_BYTES
+#else
+#define ANR_USB_REQUEST_BYTES (ANR_REQUEST_BYTES + 1u)
+#endif
 /* Acquisition uses only EP0 HID feature reports. EP1 IN is the HID endpoint. */
 struct anr_usb {
   volatile uint32_t qh[10][16] __attribute__((aligned(2048)));

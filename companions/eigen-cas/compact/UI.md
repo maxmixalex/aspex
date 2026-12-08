@@ -132,6 +132,9 @@ complete repaint on the next frame, preventing stale selection pixels when a
 menu closes. Every completed frame is presented before the next key wait or
 evaluation request. The supervisor alone owns final original-screen restoration;
 UI phase returns never call `managed_redraw`.
+Switching between the 24- and 38-pixel input panes also repaints the complete
+canvas, so the old gray Result band cannot remain over mathematical digits.
+Frames with an unchanged pane height retain differential canvas drawing.
 
 Run the focused check from the repository root:
 
@@ -149,6 +152,11 @@ locked ALPHA, and a case change across reentry. It also covers maximum-length
 history, invalid state, drawing failures, and English/Chinese native-font
 requests at the maximum supported line height. Each key wait checks that all
 drawing, including native text, preceded the latest presentation.
+Within one UI invocation, the fixture reuses a long result, clears natural
+input, inserts a template, and opens/closes the native-font Tools overlay.
+Every input/result/title/footer pixel must equal a fresh complete repaint, with
+every long-value glyph checked; only the transient status message cleared by
+Save is excluded. A same-height cursor movement must retain differential drawing.
 The copied-object contracts cover malformed discovery, exact decimal/complex
 text, list/matrix shape, every failed element read and bounded atomic output.
 The ARM926 and Thumb fixtures execute both the production serializer and the

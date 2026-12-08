@@ -55,6 +55,10 @@ static int identify(struct anr_reader* reader, uint8_t* payload) {
   for (unsigned i = 0; i < 16; ++i)
     payload[32 + i] = reader->build_id[i];
   put32(payload + 48, ANR_PAGE_BYTES);
+#if defined(ANR_WINDOWS_FEATURE_V2)
+  put32(payload + 52, ANR_RESPONSE_BYTES + 1u); /* fixed feature length incl. ID */
+  put32(payload + 56, 2);                       /* symmetric zero-padded command transport */
+#endif
   return ANR_OK;
 }
 
