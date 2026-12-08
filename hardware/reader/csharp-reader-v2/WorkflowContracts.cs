@@ -292,6 +292,35 @@ internal static partial class Contracts
                            method.GetParameters()[2].ParameterType == typeof(uint),
                        "BOOLEAN/ULONG output ABI");
              });
+        Case(() =>
+             {
+                 string message = "往返测试/\U0001f600";
+                 string json = WorkerText.Handshake(Data.Map("text", message));
+                 foreach (char c in json)
+                     Check(c < 128, "parent handshake is ASCII regardless of source paths");
+                 foreach (Encoding encoding in new Encoding[] { new UTF8Encoding(false, true),
+                                                                new UTF8Encoding(true, true),
+                                                                Encoding.Unicode })
+                 {
+                     byte[] preamble = encoding.GetPreamble(),
+                            body = encoding.GetBytes(json + "\n");
+                     using (var raw = new MemoryStream())
+                     {
+                         raw.Write(preamble, 0, preamble.Length);
+                         raw.Write(body, 0, body.Length);
+                         raw.Position = 0;
+                         using (var reader = WorkerText.Input(raw))
+                         {
+                             var value = Data.Serializer().DeserializeObject(reader.ReadLine())
+                                             as Dictionary<string, object>;
+                             Check(value != null && Object.Equals(value["text"], message),
+                                   "one writer plus BOM-aware child preserves BMP/surrogate-pair " +
+                                   "JSON");
+                         }
+                     }
+                 }
+                 Reject(() => WorkerText.Handshake(Data.Map("text", new string('中', 1000))));
+             });
         if (Environment.OSVersion.Platform == PlatformID.Win32NT)
             Case(() =>
                  {

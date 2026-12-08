@@ -133,12 +133,37 @@ internal sealed class WorkerLines
 }
 internal static class WorkerText
 {
+    internal static StreamReader Input(Stream stream)
+    {
+        return new StreamReader(stream, new UTF8Encoding(false, true), true, 1024, true);
+    }
+    internal static string Handshake(Dictionary<string, object> request)
+    {
+        string json = Data.Serializer().Serialize(request);
+        var ascii = new StringBuilder();
+        foreach (char value in json)
+        {
+            if (value <= 127)
+                ascii.Append(value);
+            else
+            {
+                ascii.Append("\\u");
+                ascii.Append(
+                    ((int)value).ToString("x4", System.Globalization.CultureInfo.InvariantCulture));
+            }
+            if (ascii.Length > 4096)
+                throw new IOException("Parent handshake exceeds its bound");
+        }
+        return ascii.ToString();
+    }
     internal static void Bind()
     {
         // Framework Console.*Encoding setters call SetConsoleCP/SetConsoleOutputCP,
         // which fail in a CREATE_NO_WINDOW child. Configure redirected streams only.
         var encoding = new UTF8Encoding(false, true);
-        Console.SetIn(new StreamReader(Console.OpenStandardInput(), encoding, false, 1024, true));
+        // Process.Start's own StandardInput writer may already have emitted a
+        // preamble when it enabled AutoFlush. Honor it; do not treat U+FEFF as JSON.
+        Console.SetIn(Input(Console.OpenStandardInput()));
         Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), encoding, 1024,
                                         true) { AutoFlush = true });
         Console.SetError(new StreamWriter(Console.OpenStandardError(), encoding, 1024,
@@ -195,14 +220,10 @@ internal static class WorkerSupervisor
                 throw new IOException("Worker job attachment failed; no handshake sent");
             lines = new WorkerLines(worker.StandardOutput, log, progress, clock);
             errors = new Capture(worker.StandardError.BaseStream);
-            string handshake = Data.Serializer().Serialize(request);
-            if (handshake.Length > 4096)
-                throw new IOException("Parent handshake exceeds its bound");
-            using (var input = new StreamWriter(worker.StandardInput.BaseStream,
-                                                new UTF8Encoding(false, true), 1024, true))
-            {
-                input.WriteLine(handshake);
-            }
+            // Framework owns this writer and may have already written its encoding
+            // preamble. ASCII-escaped JSON uses one writer/encoding/close owner and
+            // preserves Unicode paths independently of the parent's console code page.
+            worker.StandardInput.WriteLine(WorkerText.Handshake(request));
             worker.StandardInput.Close();
             while (!(exited = worker.WaitForExit(50)))
             {
