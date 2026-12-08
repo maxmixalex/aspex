@@ -250,6 +250,7 @@ ui = HERE / "ui.c"
 if ui.exists():
     sources = [
         ui,
+        HERE / "objects.c",
         HERE / "format.c",
         PORT / "history.c",
         *[

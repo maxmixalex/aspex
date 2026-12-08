@@ -7,6 +7,19 @@ use a 2× bitmap painter when the whole expression fits. Selection and longer
 results use the normal scale and pan to the selected field. The source string
 is unchanged by layout or scaling.
 
+A single value wider than the 240-pixel mathematical pane automatically wraps
+at 40 characters. All 158 digits of `100!` fit in four rows with ordinary input;
+natural input leaves three rows, so the same result has two pages. The Result
+band shows current/total pages. Up/Down pages directly from Calculate when there
+is more than one page; Use result offers First to return to the beginning.
+F2 still reuses the exact original source. Wrapping does not change the saved
+answer, the Text/2D preference, or compound-expression selection and panning.
+
+超过数学区域宽度的单个数值会自动按每行40个字符换行。普通输入布局可用四行
+完整显示 `100!` 的158位；自然输入布局保留三行，因此分为两页。结果栏显示
+当前页与总页，多页时可直接在计算页用上下键翻页；“使用结果”中可按“首页”返回
+开头。自动换行保留原始结果、保存内容和文本/二维偏好，复合式仍可二维选取和平移。
+
 Result parsing accepts the engine's space-separated products, including the
 actual output `1/3 x^3` from `integral(x^2,x)`. These retain two-dimensional
 fractions and powers instead of silently falling back to linear text. An
@@ -20,7 +33,9 @@ spans, including those spaces, remain available for selection and reuse.
 
 The default Calculate screen offers a compact symbol strip. F4 opens a visible
 Tools menu; Up/Down chooses Calculate, Functions, Use result, Templates, History,
-Edit input, or Matrix. F1 or Enter selects. F4, F6, or ON backs out of this menu
+Edit input, Matrix, or Original objects. Seven menu rows remain visible; the
+window scrolls to the eighth item without covering the softkeys. F1 or Enter selects.
+F4, F6, or ON backs out of this menu
 without clearing the expression or exiting. Function, template, and history
 pickers show two or three entries and their position in the list. Natural input
 and structural editing retain a 38-pixel pane so integral and sum bounds remain
@@ -31,13 +46,13 @@ and function names keep their exact case, including with the ASCII fallback.
 | --- | --- |
 | F1 / Enter | Evaluate; return to Calculate so the new result is visible |
 | F2 | Insert symbol/function/template, reuse result, recall history, edit selection, or build matrix |
-| F3 / Delete | Delete input; F3 in Use result switches Text / 2D |
+| F3 / Delete | Delete input; F3 in Use result switches Text / 2D, or First for a long single value |
 | F4 | Open Tools |
 | F5 | Save session and history |
 | F6 | Save and exit; after a reported save failure, exit without saving |
 | ON | Clear the expression |
 | Left / Right | Move the input cursor or selected mathematical field |
-| Up / Down | Choose a picker item; in result Text view, change page |
+| Up / Down | Choose a picker item; multi-page results page directly in Calculate or Use result |
 
 Use result retains exact source spans for subexpression reuse. Arrows traverse
 its expression tree; F2 copies the selected source into the expression. Edit
@@ -46,6 +61,32 @@ matrix builder accepts 2–6 rows and columns: Up/Down changes rows, Left/Right
 changes columns, and Build creates the editable matrix. Natural fractions,
 powers, roots, 2×2 matrices, integrals, and sums use `ax_mathui`; result documents
 use `ax_mathdoc`.
+
+Original objects reads the original OS's current A–Z/theta, Z0–Z9, M0–M9,
+L0–L9 and Ans roots through optional public service ID9. Up/Down chooses a root;
+Left/Right or F3 changes the group. F1/Enter or F2 copies the selected value into
+the Expression field. F4 returns to Tools; F6 or ON cancels the picker. Copying
+does not evaluate, write a variable, call a stock allocator, or trigger lazy
+loading. A lazy list is explicitly shown as not loaded in the original OS.
+If the service is absent, the other CAS tools continue to work.
+
+Supported values are finite real/integer/complex scalars, flat numeric lists
+with 2–16 elements, and numeric matrices containing at most 16 elements with
+both dimensions at least two. The complete literal must fit the existing
+256-character expression limit. Empty lists, singleton dimensions, nested or
+mixed-type lists and other original object types are rejected. In particular,
+`(x)` and `zero(1)` are scalars in this Eigenmath grammar; the importer never
+silently changes a one-element container into a scalar. Exact copied decimal
+digits become integers and powers of ten, not rounded binary floating point.
+Complex values use `sqrt(-1)` so a user binding of `i` cannot change the value.
+
+All object reads build a complete temporary literal before the input is
+replaced. A failed read, malformed value, unsupported shape, cancellation or
+capacity error preserves the expression and the original value. No original
+object pointer is exposed by ID9. Its scoped Core table is borrowed only during
+the UI phase and cleared at every return; this adds no supervisor state,
+resident allocation or callback. Importing a value does not guarantee that a
+later expensive calculation will fit the unchanged engine budget.
 
 Physical digits, decimal, addition, subtraction, multiplication, division,
 parentheses, comma, power, negative, Delete, Enter, ALPHA, and Shift are enabled.
@@ -96,6 +137,7 @@ Run the focused check from the repository root:
 
 ```sh
 python companions/eigen-cas/compact/check_ui.py --captures build/cas-ui-fixtures
+python companions/eigen-cas/compact/check_objects.py --out build/cas-object-contract
 ```
 
 The ASan/UBSan fixture relocates the POD state and poisons its old address,
@@ -107,6 +149,12 @@ locked ALPHA, and a case change across reentry. It also covers maximum-length
 history, invalid state, drawing failures, and English/Chinese native-font
 requests at the maximum supported line height. Each key wait checks that all
 drawing, including native text, preceded the latest presentation.
+The copied-object contracts cover malformed discovery, exact decimal/complex
+text, list/matrix shape, every failed element read and bounded atomic output.
+The ARM926 and Thumb fixtures execute both the production serializer and the
+UI Copy/Cancel paths with the existing 16 KiB stack, including the eighth-menu
+row's actual raster bounds. Providers and framebuffer are synthetic; they do
+not replace actual original-OS acceptance of a matched candidate.
 
 Optional PGM images are production C renderer fixtures on a synthetic public
 surface. They are not original-OS LCD captures. The optional-font fixture checks

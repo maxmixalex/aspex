@@ -40,6 +40,15 @@ int main(void) {
   equal("inv(((1,2),(3,4)))", "((-2,1),(3/2,-1/2))\n");
   equal("inner(((1,2),(3,4)),((5,6),(7,8)))", "((19,22),(43,50))\n");
   equal("float(sqrt(2))", "1.414213562\n");
+  /* The optional read-only original-object importer emits these exact forms.
+   * Verify value and rank; ordinary parentheses must never stand for a
+   * singleton container. No original object service is called by the engine. */
+  equal("314159", "314159\n");
+  equal("(1/10^1)", "1/10\n");
+  equal("(1+(-2)*sqrt(-1))", "1 - 2 i\n");
+  equal("rank((2,4,8))", "1\n");
+  equal("dim(((1,2,3),(4,5,6)),1)", "2\n");
+  equal("dim(((1,2,3),(4,5,6)),2)", "3\n");
 #ifdef EIGEN_COMPACT_PROFILE
   equal("solve(x^2-2,x)", "(-2^(1/2),2^(1/2))\n");
   equal("integral(integral(x,x),x)", "1/6 x^3\n");

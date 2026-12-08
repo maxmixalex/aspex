@@ -19,8 +19,6 @@
 
 struct usb_session {
   struct ax_exchange* volume;
-  ax_u32 saved_platform;
-  ax_u32 saved_table[38];
   ax_u32 platform[10];
   ax_u32 device[5];
   ax_u32 config[3];
@@ -632,9 +630,11 @@ static void worker_handoff(ax_u32 argument) {
       if (quiet.owned)
         quiet.ready = 0;
     } else {
-      write_word(USB_PLATFORM, usb.saved_platform);
+      /* Admission verified the complete original platform/table identity.
+       * Restore that same immutable image; no per-session copy is needed. */
+      write_word(USB_PLATFORM, DEFAULT_PLATFORM);
       for (ax_u32 i = 0; i < 38; ++i)
-        write_word(SCSI_TABLE + i * 4, usb.saved_table[i]);
+        write_word(SCSI_TABLE + i * 4, expected_table[i]);
       clear_lifecycle_flags();
       usb.active = 0;
       if (quiet.owned) {
@@ -762,11 +762,8 @@ ax_status ax_usb_msc_start(struct ax_exchange* volume) {
   usb.volume = volume;
   usb.sectors = status.sector_count;
   usb.initial_dirty = status.dirty;
-  usb.saved_platform = DEFAULT_PLATFORM;
-  for (ax_u32 i = 0; i < 38; ++i)
-    usb.saved_table[i] = expected_table[i];
   for (ax_u32 i = 0; i < 10; ++i)
-    usb.platform[i] = read_word(usb.saved_platform + i * 4);
+    usb.platform[i] = read_word(DEFAULT_PLATFORM + i * 4);
   for (ax_u32 i = 0; i < 5; ++i)
     usb.device[i] = read_word(usb.platform[7] + i * 4);
   for (ax_u32 i = 0; i < 3; ++i)

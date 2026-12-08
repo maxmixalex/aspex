@@ -11,6 +11,7 @@
 #include "history.h"
 #include "ax_softgfx.h"
 #include "ax_ui.h"
+#include "objects.h"
 #include <string.h>
 
 /* Verified Rev19148 physical events; ALPHA translation takes precedence. */
@@ -38,6 +39,10 @@ static struct cas_view* view;
 static int display_failed;
 static struct axui chrome;
 static unsigned tools_open, tool_choice, calculating;
+static unsigned objects_open, object_choice;
+static struct cas_object_provider original_objects;
+/* Rebuilt for each result frame; no preference or borrowed pointer survives. */
+static unsigned result_pages, result_can_2d;
 /* Natural input and source documents are laid out at separate times. The
  * selected editable nodes live in cas_view; these rebuilt layouts never do. */
 static union {
@@ -60,9 +65,10 @@ static const char* math_names[] = {"Fraction",          "Power", "Square root", 
 static const char* math_names_zh[] = {"分式",   "乘方", "平方根",  "二阶矩阵",
                                       "定积分", "求和", "连接输入"};
 static const char* mode_names[] = {"Calculate", "Functions",  "Use result", "Templates",
-                                   "History",   "Edit input", "Matrix"};
+                                   "History",   "Edit input", "Matrix",     "Original objects"};
 static const char* mode_names_zh[] = {"计算", "函数",     "使用结果", "数学模板",
-                                      "历史", "编辑输入", "矩阵"};
+                                      "历史", "编辑输入", "矩阵",     "原厂变量"};
+#define TOOL_COUNT (sizeof(mode_names) / sizeof(mode_names[0]))
 static const char* function_names[] = {
     "Factor", "Expand",        "Simplify",    "Derivative",  "Integral",       "Definite integral",
     "Roots",  "Numeric roots", "Inverse",     "Determinant", "Inner product",  "Decimal",
@@ -165,6 +171,22 @@ static size_t page_offset(size_t page) {
   }
   return at;
 }
+static unsigned page_count(void) {
+  size_t at = 0;
+  unsigned rows = 0;
+  while (view->answer[at]) {
+    unsigned n = 0;
+    while (view->answer[at] && view->answer[at] != '\n' && n < 40) {
+      ++at;
+      ++n;
+    }
+    if (view->answer[at] == '\n')
+      ++at;
+    ++rows;
+  }
+  unsigned per_page = (unsigned)result_height() / 9u;
+  return rows ? (rows + per_page - 1u) / per_page : 1u;
+}
 static void text(int x, int y, const char* s) {
   axg_text(&canvas, x, y, s, strlen(s), 255);
 }
@@ -217,16 +239,13 @@ static int load_document(const char* source, uint16_t* selection) {
     *selection = scratch.source.doc.root;
   return 1;
 }
-static int draw_document(const char* source, uint16_t* selection, int top, int height,
-                         int highlight, int right_align) {
-  if (!load_document(source, selection))
-    return 0;
+static int paint_document(uint16_t selection, int top, int height, int highlight, int right_align) {
   struct axg_image view = {
       pixels + (unsigned)top * 32u, (size_t)height * 32u, 32, 256, (uint16_t)height, AXG_MONO1};
   const struct axd_box* box = &scratch.source.boxes[scratch.source.doc.root];
-  const struct axd_box* focus = &scratch.source.boxes[*selection];
+  const struct axd_box* focus = &scratch.source.boxes[selection];
   int32_t fx = 0, fy = 0;
-  if (axd_position(&scratch.source.doc, scratch.source.boxes, *selection, &fx, &fy))
+  if (axd_position(&scratch.source.doc, scratch.source.boxes, selection, &fx, &fy))
     return 0;
   /* Short answers use the available result area. Selection stays at 1x so
    * every cursor/source-span coordinate retains the original layout units. */
@@ -251,6 +270,11 @@ static int draw_document(const char* source, uint16_t* selection, int top, int h
              255);
   }
   return 1;
+}
+static int draw_document(const char* source, uint16_t* selection, int top, int height,
+                         int highlight, int right_align) {
+  return load_document(source, selection) &&
+         paint_document(*selection, top, height, highlight, right_align);
 }
 static void navigate_document(const char* source, uint16_t* selection, ax_u32 key) {
   if (!load_document(source, selection)) {
@@ -340,14 +364,24 @@ static int result_empty(void) {
   return !view->answer[0] || !strncmp(view->answer, "Try ", 4);
 }
 static void draw_result(void) {
+  result_pages = result_can_2d = 0;
   if (picker() || view->function_mode == 6 || result_empty())
     return;
-  if (!view->result_text && draw_document(view->answer, &view->result_selection, result_top(),
-                                          result_height(), view->function_mode == 2, 1))
+  if (load_document(view->answer, &view->result_selection)) {
+    uint16_t root = scratch.source.doc.root;
+    /* A single wide value has no smaller field to select and pan to. Show
+     * every original digit in rows; compound results retain natural layout. */
+    result_can_2d =
+        scratch.source.nodes[root].kind != AXD_TEXT || scratch.source.boxes[root].width <= 240;
+  }
+  if (!view->result_text && result_can_2d &&
+      paint_document(view->result_selection, result_top(), result_height(),
+                     view->function_mode == 2, 1))
     return;
+  result_pages = page_count();
+  if (view->answer_page >= result_pages)
+    view->answer_page = result_pages - 1u;
   size_t at = page_offset(view->answer_page), limit = strlen(view->answer);
-  if (at > limit)
-    at = 0;
   for (unsigned row = 0; row < (unsigned)result_height() / 9u; ++row) {
     char line[41];
     size_t n = 0;
@@ -366,6 +400,120 @@ static void section(int y, const char* title, const char* detail) {
     chrome_text(188, y, 64, detail, AX_LCD_BLACK);
 }
 static void literal_text(int x, int y, unsigned width, const char* value, unsigned shade);
+static ax_status object_name(unsigned ordinal, char name[10]) {
+  struct ax_object_root root;
+  ax_status status = cas_objects_root(&original_objects, ordinal, &root);
+  if (status)
+    return status;
+  unsigned at = 0;
+  for (unsigned i = 0; i < 3 && root.name[i]; ++i) {
+    ax_u32 unit = root.name[i];
+    if (unit >= 0xd800u && unit <= 0xdfffu)
+      return AX_E_TYPE;
+    if (unit < 0x80u)
+      name[at++] = (char)unit;
+    else {
+      if (unit >= 0x800u) {
+        name[at++] = (char)(0xe0u | (unit >> 12));
+        name[at++] = (char)(0x80u | ((unit >> 6) & 63u));
+      } else
+        name[at++] = (char)(0xc0u | (unit >> 6));
+      name[at++] = (char)(0x80u | (unit & 63u));
+    }
+  }
+  name[at] = 0;
+  return AX_OK;
+}
+static void close_objects(void) {
+  objects_open = 0;
+  original_objects = (struct cas_object_provider){0};
+}
+static void object_error(enum cas_object_issue issue) {
+  if (issue == CAS_OBJECT_LAZY)
+    message("Load this value in the original OS first", "请先在原厂系统中打开此值");
+  else if (issue == CAS_OBJECT_ABSENT)
+    message("This original value is not set", "此原厂变量尚未设置");
+  else if (issue == CAS_OBJECT_SHAPE)
+    message("2-16 numbers; matrix sides must be >=2", "限2至16个数；矩阵至少2行2列");
+  else if (issue == CAS_OBJECT_KIND)
+    message("Numeric scalars, flat lists or matrices only", "仅支持数值、数值列表和矩阵");
+  else if (issue == CAS_OBJECT_CAPACITY)
+    message("This value exceeds the 256-character input", "此值超过256字符算式上限");
+  else
+    message("Original value could not be copied", "无法复制原厂变量");
+}
+static void import_object(void) {
+  char name[10];
+  if (object_name(object_choice, name)) {
+    object_error(CAS_OBJECT_READ);
+    return;
+  }
+  enum cas_object_issue issue;
+  if (cas_objects_literal(&original_objects, object_choice, view->expression,
+                          sizeof(view->expression), &issue)) {
+    object_error(issue);
+    return;
+  }
+  view->cursor = (uint32_t)strlen(view->expression);
+  view->natural = view->replace_end = view->function_mode = view->selected = 0;
+  view->input_selection = AXD_NONE;
+  eigen_snprintf(view->message, sizeof(view->message),
+                 label("Copied %s into expression", "已复制%s到算式"), name);
+  close_objects();
+}
+static void draw_objects(void) {
+  axui_fill(&chrome, 0, 24, 256, 90, AX_LCD_WHITE);
+  section(12, label("Original values / Read only", "原厂变量／只读"), NULL);
+  unsigned first = object_choice > 2 ? object_choice - 2 : 0;
+  if (first > AX_OBJECT_ROOT_COUNT - 6u)
+    first = AX_OBJECT_ROOT_COUNT - 6u;
+  for (unsigned row = 0; row < 6; ++row) {
+    unsigned index = first + row, selected = index == object_choice;
+    int y = 26 + (int)row * 12;
+    char name[10];
+    if (object_name(index, name))
+      eigen_snprintf(name, sizeof(name), "?");
+    axui_fill(&chrome, 4, y, 248, 12, selected ? AX_LCD_DARK : AX_LCD_WHITE);
+    chrome_text(8, y, 240, name, selected ? AX_LCD_WHITE : AX_LCD_BLACK);
+  }
+  if (view->message[0])
+    chrome_text(4, 102, 248, view->message, AX_LCD_DARK);
+  else {
+    struct ax_object_info info = {.size = sizeof(info)};
+    ax_status status = cas_objects_inspect(&original_objects, object_choice, &info);
+    const char* value = label("Number", "数值");
+    char detail[48];
+    if (status == AX_E_UNAVAILABLE && info.state == AX_OBJECT_LAZY)
+      value = label("Not loaded in original OS", "原厂系统尚未加载");
+    else if (status == AX_E_NOT_FOUND)
+      value = label("Not set", "尚未设置");
+    else if (status)
+      value = label("Read unavailable", "暂不可读取");
+    else if (info.kind == AX_OBJECT_LIST) {
+      eigen_snprintf(detail, sizeof(detail), label("List: %u elements", "列表：%u项"), info.count);
+      value = detail;
+    } else if (info.kind == AX_OBJECT_MATRIX) {
+      eigen_snprintf(detail, sizeof(detail), label("Matrix: %u x %u", "矩阵：%u×%u"), info.rows,
+                     info.columns);
+      value = detail;
+    } else if (info.kind == AX_OBJECT_COMPLEX)
+      value = label("Complex number", "复数");
+    else if (info.kind != AX_VALUE_REAL && info.kind != AX_VALUE_INTEGER)
+      value = label("Unsupported value type", "暂不支持此类型");
+    chrome_text(4, 102, 248, value, AX_LCD_DARK);
+  }
+  const char* keys[6] = {label("Copy", "复制"), "", label("Group", "分组"),
+                         label("Back", "返回"), "", label("Cancel", "取消")};
+  axui_softkeys(&chrome, keys);
+}
+static void object_group(int right) {
+  static const unsigned groups[] = {0, AX_OBJECT_ROOT_COMPLEX, AX_OBJECT_ROOT_MATRIX,
+                                    AX_OBJECT_ROOT_LIST, AX_OBJECT_ROOT_ANS};
+  unsigned group = 0;
+  while (group + 1u < sizeof(groups) / sizeof(groups[0]) && groups[group + 1u] <= object_choice)
+    ++group;
+  object_choice = groups[(group + (right ? 1u : 4u)) % 5u];
+}
 static void draw_picker(void) {
   unsigned count = view->function_mode == 4   ? view->command_history.count
                    : view->function_mode == 3 ? sizeof(math_kinds) / sizeof(math_kinds[0])
@@ -444,6 +592,8 @@ static void draw_status(void) {
     chrome_text(180, 102, 72, label("ON: Cancel", "ON：取消"), AX_LCD_DARK);
   } else if (message) {
     chrome_text(4, 102, 248, message, AX_LCD_DARK);
+  } else if (result_pages > 1 && (view->function_mode == 0 || view->function_mode == 2)) {
+    chrome_text(4, 102, 248, label("Up/Down: pages", "上下翻页"), AX_LCD_DARK);
   } else if (view->function_mode == 0) {
     chrome_text(4, 102, 60, label("Symbols", "符号"), AX_LCD_DARK);
     if (characters[view->selected] == ' ')
@@ -467,8 +617,8 @@ static void draw_status(void) {
             ? label("Up/Down: rows   Left/Right: columns", "上下调整行数，左右调整列数")
         : view->function_mode == 5 ? label("Choose a field then Edit", "选择输入区域后编辑")
         : view->function_mode == 2
-            ? (view->result_text ? label("Up/Down: pages", "上下翻页")
-                                 : label("Choose a part to reuse", "选择要使用的结果部分"))
+            ? (result_pages ? label("Reuse selected result", "使用所选结果")
+                            : label("Choose a part to reuse", "选择要使用的结果部分"))
             : label("Up/Down: choose", "上下选择");
     chrome_text(4, 102, 248, hint, AX_LCD_DARK);
   }
@@ -476,16 +626,23 @@ static void draw_status(void) {
 static void draw_chrome(void) {
   axui_header(&chrome, "Eigen CAS");
   chrome_text(168, 0, 84,
-              tools_open
+              objects_open ? label("Original objects", "原厂变量")
+              : tools_open
                   ? label("Tools", "工具")
                   : label(mode_names[view->function_mode], mode_names_zh[view->function_mode]),
               AX_LCD_WHITE);
   axui_fill(&chrome, 0, 115, 256, 12, AX_LCD_WHITE);
+  if (objects_open) {
+    draw_objects();
+    return;
+  }
   if (tools_open) {
     axui_fill(&chrome, 0, 24, 256, 90, AX_LCD_WHITE);
     section(12, label("Choose a tool", "选择工具"), NULL);
-    for (unsigned i = 0; i < 7; ++i) {
-      int y = 26 + (int)i * 12;
+    unsigned first = tool_choice >= 7 ? tool_choice - 6u : 0;
+    for (unsigned row = 0; row < 7; ++row) {
+      unsigned i = first + row;
+      int y = 26 + (int)row * 12;
       axui_fill(&chrome, 4, y, 248, 12, i == tool_choice ? AX_LCD_DARK : AX_LCD_WHITE);
       chrome_text(8, y, 240, label(mode_names[i], mode_names_zh[i]),
                   i == tool_choice ? AX_LCD_WHITE : AX_LCD_BLACK);
@@ -511,8 +668,8 @@ static void draw_chrome(void) {
                                                 : sizeof(functions) / sizeof(functions[0]);
     eigen_snprintf(detail, sizeof(detail), "%u / %u", count ? view->selected + 1 : 0, count);
     result_detail = detail;
-  } else if (view->result_text) {
-    eigen_snprintf(detail, sizeof(detail), "%s %u", label("Page", "页"), view->answer_page + 1);
+  } else if (result_pages) {
+    eigen_snprintf(detail, sizeof(detail), "%u / %u", view->answer_page + 1, result_pages);
     result_detail = detail;
   }
   const char* result_title =
@@ -542,7 +699,9 @@ static void draw_chrome(void) {
                          : view->function_mode == 6 ? label("Build", "创建")
                                                     : label("Insert", "插入"),
                          view->function_mode == 2
-                             ? (view->result_text ? label("2D", "二维") : label("Text", "文本"))
+                             ? (result_can_2d
+                                    ? (result_pages ? label("2D", "二维") : label("Text", "文本"))
+                                    : (result_pages > 1 ? label("First", "首页") : ""))
                              : label("Delete", "删除"),
                          label("Tools", "工具"),
                          label("Save", "保存"),
@@ -551,7 +710,7 @@ static void draw_chrome(void) {
 }
 static void draw(void) {
   axg_fill(&canvas, (struct axg_rect){0, 0, 256, 127}, 0);
-  if (!tools_open) {
+  if (!tools_open && !objects_open) {
     draw_input();
     draw_result();
   }
@@ -561,7 +720,7 @@ static void draw(void) {
   draw_chrome();
   /* Native-font lists and placeholders overlap the mono canvas. Repaint the
    * next frame completely so leaving them cannot retain gray or text pixels. */
-  if (tools_open || picker() || view->function_mode == 6 || result_empty())
+  if (tools_open || objects_open || picker() || view->function_mode == 6 || result_empty())
     previous_valid = 0;
   if (chrome.status) {
     display_failed = 1;
@@ -653,6 +812,7 @@ static int bounded(const char* value, size_t capacity) {
   return 0;
 }
 static int32_t leave(int32_t request) {
+  close_objects();
   view->math_used = math_tree.used;
   view->math_root = math_tree.root;
   view->math_selected = math_tree.selected;
@@ -737,6 +897,8 @@ int32_t cas_ui_entry(const struct ax_api* input_api, struct cas_view* state) {
     return leave(AX_E_UNAVAILABLE);
   previous_valid = display_failed = 0;
   tools_open = tool_choice = calculating = 0;
+  objects_open = object_choice = 0;
+  original_objects = (struct cas_object_provider){0};
   int redraw = 1;
   for (;;) {
     if (redraw) {
@@ -749,10 +911,35 @@ int32_t cas_ui_entry(const struct ax_api* input_api, struct cas_view* state) {
     if (key == AX_KEY_NONE || key == AX_KEY_INTERNAL)
       continue;
     redraw = 1;
+    if (objects_open) {
+      if (key == AX_KEY_F1 || key == AX_KEY_F2 || key == KEY_ENTER)
+        import_object();
+      else if (key == AX_KEY_F4 || key == AX_KEY_F6 || key == AX_KEY_ON_C) {
+        close_objects();
+        tools_open = key == AX_KEY_F4;
+      } else if (key == AX_KEY_UP || key == AX_KEY_DOWN) {
+        object_choice = (object_choice + (key == AX_KEY_DOWN ? 1u : AX_OBJECT_ROOT_COUNT - 1u)) %
+                        AX_OBJECT_ROOT_COUNT;
+        view->message[0] = 0;
+      } else if (key == AX_KEY_LEFT || key == AX_KEY_RIGHT || key == AX_KEY_F3) {
+        object_group(key != AX_KEY_LEFT);
+        view->message[0] = 0;
+      }
+      continue;
+    }
     if (tools_open) {
       if (key == AX_KEY_UP || key == AX_KEY_DOWN)
-        tool_choice = (tool_choice + (key == AX_KEY_DOWN ? 1u : 6u)) % 7u;
+        tool_choice = (tool_choice + (key == AX_KEY_DOWN ? 1u : TOOL_COUNT - 1u)) % TOOL_COUNT;
       else if (key == AX_KEY_F1 || key == KEY_ENTER) {
+        if (tool_choice == 7) {
+          tools_open = 0;
+          view->message[0] = 0;
+          if (cas_objects_open(api, &original_objects))
+            message("Original objects service unavailable", "原厂变量读取服务不可用");
+          else
+            objects_open = 1;
+          continue;
+        }
         view->function_mode = tool_choice;
         view->selected =
             tool_choice == 4 && view->command_history.count ? view->command_history.count - 1u : 0;
@@ -805,7 +992,7 @@ int32_t cas_ui_entry(const struct ax_api* input_api, struct cas_view* state) {
       message("Expression cleared", "已清空算式");
     } else if ((key == AX_KEY_LEFT || key == AX_KEY_RIGHT || key == AX_KEY_UP ||
                 key == AX_KEY_DOWN) &&
-               (view->function_mode == 5 || (view->function_mode == 2 && !view->result_text))) {
+               (view->function_mode == 5 || (view->function_mode == 2 && !result_pages))) {
       if (view->function_mode == 5 && view->natural) {
         move_natural(key == AX_KEY_LEFT    ? AXM_LEFT
                      : key == AX_KEY_RIGHT ? AXM_RIGHT
@@ -836,10 +1023,11 @@ int32_t cas_ui_entry(const struct ax_api* input_api, struct cas_view* state) {
       else if (key == AX_KEY_RIGHT && view->cursor < strlen(view->expression))
         ++view->cursor;
     } else if (key == AX_KEY_UP || key == AX_KEY_DOWN) {
-      if (view->function_mode == 2) {
+      if (result_pages &&
+          (view->function_mode == 2 || (view->function_mode == 0 && result_pages > 1))) {
         if (key == AX_KEY_UP && view->answer_page)
           --view->answer_page;
-        if (key == AX_KEY_DOWN && view->answer[page_offset(view->answer_page + 1)])
+        if (key == AX_KEY_DOWN && view->answer_page + 1u < result_pages)
           ++view->answer_page;
       } else {
         size_t count = view->function_mode == 4   ? view->command_history.count
@@ -931,7 +1119,10 @@ int32_t cas_ui_entry(const struct ax_api* input_api, struct cas_view* state) {
       }
     } else if (key == AX_KEY_F3) {
       if (view->function_mode == 2) {
-        view->result_text = !view->result_text;
+        if (result_can_2d)
+          view->result_text = !view->result_text;
+        else
+          view->answer_page = 0;
         continue;
       }
       if (view->replace_end > view->cursor) {

@@ -5,6 +5,8 @@
 #include "aspex_text_service.h"
 #include "aspex_system_information_service.h"
 #include "ax_mathdoc.h"
+#include "objects.h"
+#include "ax_softgfx.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,7 +18,11 @@ static unsigned key_count, key_at, draws, presents, presented_draws, restored, s
 static int display_error, surface_error, token;
 static unsigned native_fonts, native_calls, chinese_calls, text_error, native_height = 12;
 static unsigned information_shape, preference_reads;
+static unsigned page_hints, page_markers;
 static ax_u32 preferred_language;
+static unsigned objects_enabled, original_reads, original_lazy;
+static unsigned unavailable_object_messages, lazy_object_messages;
+int cas_objects_test(void);
 static const char* waiting_capture;
 static unsigned capture_key;
 static void capture(const char* name);
@@ -98,6 +104,14 @@ static ax_status native_draw(void* context, const char* value, ax_u32 bytes,
   if (!strcmp(value, "算式") || !strcmp(value, "结果") || !strcmp(value, "工具") ||
       !strcmp(value, "计算"))
     ++chinese_calls;
+  if (strstr(value, "objects service unavailable"))
+    ++unavailable_object_messages;
+  if (strstr(value, "Load this value in the original OS"))
+    ++lazy_object_messages;
+  if (!strcmp(value, "Up/Down: pages") || !strcmp(value, "上下翻页"))
+    ++page_hints;
+  if (!strcmp(value, "1 / 2") || !strcmp(value, "2 / 2"))
+    ++page_markers;
   ++native_calls;
   ++draws;
   return text_error ? AX_E_IO : AX_OK;
@@ -112,6 +126,67 @@ static ax_status preference(void* context, ax_u32* output) {
 }
 static struct ax_system_information_api information = {.size = sizeof(information),
                                                        .ui_language = preference};
+static ax_status object_root(void* context, ax_u32 ordinal, struct ax_object_root* out) {
+  assert(context == &token && ordinal < AX_OBJECT_ROOT_COUNT && out->size == sizeof(*out));
+  *out = (struct ax_object_root){sizeof(*out), ordinal, {0, 0, 0, 0}};
+  if (ordinal < 26)
+    out->name[0] = (ax_u16)('A' + ordinal);
+  else if (ordinal == 26)
+    out->name[0] = 0x3b8;
+  else if (ordinal == AX_OBJECT_ROOT_ANS) {
+    out->name[0] = 'A';
+    out->name[1] = 'n';
+    out->name[2] = 's';
+  } else {
+    out->name[0] = ordinal < AX_OBJECT_ROOT_MATRIX ? 'Z'
+                   : ordinal < AX_OBJECT_ROOT_LIST ? 'M'
+                                                   : 'L';
+    out->name[1] = (ax_u16)('0' + (ordinal - AX_OBJECT_ROOT_COMPLEX) % 10u);
+  }
+  return AX_OK;
+}
+static ax_status object_inspect(void* context, const struct ax_object_path* path,
+                                struct ax_object_info* out) {
+  assert(context == &token && path && !path->depth && !path->indices && out->size == sizeof(*out));
+  *out = (struct ax_object_info){.size = sizeof(*out), .kind = AX_VALUE_INTEGER};
+  if (path->root >= AX_OBJECT_ROOT_LIST && path->root < AX_OBJECT_ROOT_ANS) {
+    out->kind = AX_OBJECT_LIST;
+    out->count = 3;
+    if (original_lazy) {
+      out->state = AX_OBJECT_LAZY;
+      return AX_E_UNAVAILABLE;
+    }
+  }
+  return AX_OK;
+}
+static ax_status object_number(void* context, const struct ax_object_path* path,
+                               struct ax_object_number* out) {
+  assert(context == &token && out->size == sizeof(*out));
+  ++original_reads;
+  *out = (struct ax_object_number){.size = sizeof(*out), .kind = AX_VALUE_INTEGER};
+  out->real.sign = 1;
+  if (path->depth) {
+    assert(path->depth == 1 && path->indices && path->indices[0] < 3);
+    out->real.digits[0] = (ax_u8)(2u << path->indices[0]);
+  } else {
+    static const ax_u8 digits[] = {3, 1, 4, 1, 5, 9};
+    out->real.exponent = 5;
+    for (unsigned i = 0; i < sizeof(digits); ++i)
+      out->real.digits[i] = digits[i];
+  }
+  return AX_OK;
+}
+static ax_status object_matrix(void* context, const struct ax_object_path* path, ax_u32 row,
+                               ax_u32 column, struct ax_object_number* out) {
+  (void)context;
+  (void)path;
+  (void)row;
+  (void)column;
+  (void)out;
+  return AX_E_TYPE;
+}
+static const struct ax_objects_api object_table = {
+    sizeof(object_table), object_root, object_inspect, object_number, object_matrix, NULL};
 static ax_status query(void* context, ax_u32 id, ax_u32 version, struct ax_service* out) {
   assert(context == &token && version == 1 && out->size == sizeof(*out));
   if (id == AX_SERVICE_TEXT) {
@@ -129,6 +204,14 @@ static ax_status query(void* context, ax_u32 id, ax_u32 version, struct ax_servi
     information.size = bytes;
     *out = (struct ax_service){sizeof(*out), id,           version, AX_SERVICE_UI_THREAD,
                                bytes,        &information, context};
+    return AX_OK;
+  }
+  if (id == AX_SERVICE_ORIGINAL_OBJECTS) {
+    if (!objects_enabled)
+      return AX_E_UNAVAILABLE;
+    *out = (struct ax_service){
+        sizeof(*out),  id,     version, AX_SERVICE_UI_THREAD, sizeof(object_table),
+        &object_table, context};
     return AX_OK;
   }
   assert(id == AX_SERVICE_DISPLAY);
@@ -215,7 +298,119 @@ static int complete_bound_glyph(const unsigned char rows[7]) {
     }
   return 0;
 }
+static void exact_result_rows(const char* source, size_t offset, unsigned top, unsigned rows) {
+  /* Inspect every mathematical cell, including all glyph edges and spaces.
+   * Fixed expected page offsets exercise complete source coverage; matching
+   * only the first visible prefix would miss the former clipping defect. */
+  for (unsigned row = 0; row < rows; ++row) {
+    for (unsigned column = 0; column < 40; ++column) {
+      unsigned char bits[7] = {0};
+      struct axg_image glyph = {bits, sizeof(bits), 1, 8, 7, AXG_MONO1};
+      char value = source[offset];
+      if (value && value != '\n') {
+        assert(!axg_text(&glyph, 0, 0, &value, 1, 255));
+        ++offset;
+      }
+      for (unsigned y = 0; y < 7; ++y)
+        for (unsigned x = 0; x < 6; ++x)
+          assert(raster[top + row * 9 + y][8 + column * 6 + x] ==
+                 ((bits[y] & (0x80u >> x)) ? 0 : 255));
+    }
+    if (source[offset] == '\n')
+      ++offset;
+  }
+}
+static void long_results(void) {
+  static const char factorial[] =
+      "933262154439441526816992388562667004907159682643816214685929638952175999932299156089414639"
+      "76156518286253697920827223758251185210916864000000000000000000000000\n";
+  assert(strlen(factorial) == 159); /* 100!: all 158 digits plus the engine newline. */
+  const ax_u32 save[] = {AX_KEY_F5}, down[] = {AX_KEY_DOWN, AX_KEY_F5};
+  const ax_u32 up[] = {AX_KEY_UP, AX_KEY_F5}, first[] = {AX_KEY_F3, AX_KEY_F5};
+  for (unsigned fonts_mode = 0; fonts_mode <= 2; ++fonts_mode) {
+    native_fonts = fonts_mode;
+    native_height = 12; /* Maximum supported chrome font; math remains 6x7. */
+    struct cas_view value = fresh();
+    strcpy(value.expression, "100!");
+    value.cursor = 4;
+    for (size_t i = 0; i < sizeof(factorial); ++i)
+      value.answer[i] = factorial[i];
+    assert(run(&value, save, 1) == CAS_UI_SAVE && !value.result_text && !value.answer_page);
+    exact_result_rows(factorial, 0, 60, 4);
+    if (!fonts_mode)
+      capture("result-100-factorial-all-digits");
+    assert(!strcmp(value.answer, factorial));
+    value.function_mode = 2;
+    const ax_u32 reuse[] = {AX_KEY_F2, AX_KEY_F5};
+    assert(run(&value, reuse, 2) == CAS_UI_SAVE && value.cursor == 158 &&
+           !strncmp(value.expression, factorial, 158) && !value.expression[158] &&
+           !strcmp(value.answer, factorial) && !value.result_text);
+    natural_view(&value, AXM_FRACTION);
+    for (size_t i = 0; i < sizeof(factorial); ++i)
+      value.answer[i] = factorial[i];
+    value.message[0] = 0;
+    unsigned hints = page_hints, markers = page_markers;
+    assert(run(&value, save, 1) == CAS_UI_SAVE && !value.function_mode && !value.answer_page);
+    exact_result_rows(factorial, 0, 74, 3);
+    assert(run(&value, down, 2) == CAS_UI_SAVE && value.answer_page == 1 && !value.selected);
+    exact_result_rows(factorial, 120, 74, 3);
+    if (!fonts_mode)
+      capture("result-100-factorial-natural-last-page");
+    assert(run(&value, down, 2) == CAS_UI_SAVE && value.answer_page == 1);
+    assert(run(&value, up, 2) == CAS_UI_SAVE && value.answer_page == 0);
+    exact_result_rows(factorial, 0, 74, 3);
+    assert(run(&value, up, 2) == CAS_UI_SAVE && value.answer_page == 0);
+    assert(run(&value, down, 2) == CAS_UI_SAVE && value.answer_page == 1);
+    value.function_mode = 2;
+    assert(run(&value, first, 2) == CAS_UI_SAVE && !value.answer_page && !value.result_text);
+    assert(run(&value, down, 2) == CAS_UI_SAVE && value.answer_page == 1);
+    value.function_mode = 0;
+    value.natural = 0; /* A larger pane clamps the old page to the only valid page. */
+    assert(run(&value, save, 1) == CAS_UI_SAVE && !value.answer_page && !value.result_text);
+    exact_result_rows(factorial, 0, 60, 4);
+    assert(!strcmp(value.answer, factorial));
+    if (fonts_mode)
+      assert(page_hints > hints && page_markers > markers);
+  }
+  native_fonts = 0;
+  struct cas_view maximum = fresh();
+  natural_view(&maximum, AXM_FRACTION);
+  for (unsigned i = 0; i < sizeof(maximum.answer) - 1; ++i)
+    maximum.answer[i] = (char)('0' + i % 10);
+  maximum.answer[sizeof(maximum.answer) - 1] = 0;
+  unsigned seen = 0;
+  for (unsigned page = 0; page < 35; ++page) {
+    assert(run(&maximum, page ? down : save, page ? 2 : 1) == CAS_UI_SAVE &&
+           maximum.answer_page == page && !maximum.result_text);
+    exact_result_rows(maximum.answer, page * 120u, 74, 3);
+    seen += page < 34 ? 120 : 15;
+  }
+  assert(seen == 4095 && run(&maximum, down, 2) == CAS_UI_SAVE && maximum.answer_page == 34);
+  struct cas_view restored = maximum;
+  assert(run(&restored, up, 2) == CAS_UI_SAVE && restored.answer_page == 33 &&
+         !strcmp(restored.answer, maximum.answer));
+  restored.answer_page = 0;
+  restored.result_text = 1;
+  assert(run(&restored, down, 2) == CAS_UI_SAVE && restored.answer_page == 1 &&
+         restored.result_text);
+  assert(!strcmp(restored.answer, maximum.answer));
+  struct cas_view compound = fresh();
+  compound.function_mode = 2;
+  strcpy(compound.answer, "12345678901234567890123456789012345678901234567890+(1/2)");
+  const ax_u32 selected_fraction[] = {AX_KEY_DOWN, AX_KEY_RIGHT, AX_KEY_F5};
+  assert(run(&compound, selected_fraction, 3) == CAS_UI_SAVE && !compound.result_text &&
+         !compound.answer_page);
+  capture("result-wide-compound-selection");
+  const ax_u32 reuse_fraction[] = {AX_KEY_F2, AX_KEY_F5};
+  assert(run(&compound, reuse_fraction, 2) == CAS_UI_SAVE && !strcmp(compound.expression, "(1/2)"));
+}
 int main(void) {
+  int object_contract = cas_objects_test();
+  /* The fixture prints only a fixed format and its bounded source line. */
+  if (object_contract)
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+    fprintf(stderr, "Original-object contract failed at line %d\n", object_contract);
+  assert(!object_contract);
   struct ax_service unavailable = {sizeof(unavailable), 99, 98, 97, 96, &fonts, &token};
   struct ax_service unchanged = unavailable;
   assert(query(&token, AX_SERVICE_SYSTEM_INFORMATION, 1, &unavailable) == AX_E_UNAVAILABLE);
@@ -411,6 +606,7 @@ int main(void) {
   const ax_u32 text_pages[] = {AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_F5};
   assert(run(&view, text_pages, 5) == CAS_UI_SAVE && view.answer_page == 3);
   capture("natural-result-text-page");
+  long_results();
 
   /* Both optional native-font languages cover every tool at the maximum
    * accepted line height. Drawing and service failures cannot escape to a
@@ -443,6 +639,35 @@ int main(void) {
                                                         : chinese_calls == chinese_before);
   }
   information_shape = 0;
+  native_fonts = 1;
+  view = fresh();
+  const ax_u32 open_objects[] = {AX_KEY_F4, AX_KEY_UP, AX_KEY_F1, AX_KEY_F5};
+  assert(run(&view, open_objects, 4) == CAS_UI_SAVE && !strcmp(view.expression, "1/3+1/6"));
+  assert(unavailable_object_messages == 1 && !original_reads);
+  objects_enabled = 1;
+  view = fresh();
+  const ax_u32 import_scalar[] = {AX_KEY_F4, AX_KEY_UP, AX_KEY_F1, AX_KEY_F1, AX_KEY_F5};
+  assert(run(&view, import_scalar, 5) == CAS_UI_SAVE && !strcmp(view.expression, "314159"));
+  assert(original_reads == 1 && !view.natural && !view.function_mode && view.cursor == 6);
+  view = fresh();
+  const ax_u32 import_list[] = {AX_KEY_F4,    AX_KEY_UP,   AX_KEY_F1, AX_KEY_RIGHT, AX_KEY_RIGHT,
+                                AX_KEY_RIGHT, AX_KEY_DOWN, AX_KEY_F1, AX_KEY_F5};
+  assert(run(&view, import_list, 9) == CAS_UI_SAVE && !strcmp(view.expression, "(2,4,8)"));
+  assert(original_reads == 4);
+  original_lazy = 1;
+  view = fresh();
+  natural_view(&view, AXM_FRACTION);
+  const ax_u32 lazy_list[] = {AX_KEY_F4,    AX_KEY_UP, AX_KEY_F1, AX_KEY_RIGHT, AX_KEY_RIGHT,
+                              AX_KEY_RIGHT, AX_KEY_F1, AX_KEY_F6, AX_KEY_F5};
+  unsigned reads_before = original_reads;
+  assert(run(&view, lazy_list, 9) == CAS_UI_SAVE && !strcmp(view.expression, "1/3+1/6"));
+  assert(view.natural && original_reads == reads_before && lazy_object_messages >= 1);
+  original_lazy = 0;
+  /* Reentry reconstructs the optional provider; no borrowed table or object
+   * pointer is stored in the phase's pointer-free view. */
+  objects_enabled = 0;
+  view = fresh();
+  assert(run(&view, open_objects, 4) == CAS_UI_SAVE && unavailable_object_messages == 2);
   native_fonts = 2;
   native_height = 16;
   unsigned calls_before = native_calls;

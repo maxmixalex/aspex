@@ -1,0 +1,35 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef EIGEN_COMPACT_OBJECTS_H
+#define EIGEN_COMPACT_OBJECTS_H
+#include "aspex_objects.h"
+#include <stddef.h>
+
+#define CAS_OBJECT_ELEMENTS 16u
+#define CAS_OBJECT_LITERAL_BYTES 257u
+enum cas_object_issue {
+  CAS_OBJECT_NONE,
+  CAS_OBJECT_SERVICE,
+  CAS_OBJECT_LAZY,
+  CAS_OBJECT_ABSENT,
+  CAS_OBJECT_KIND,
+  CAS_OBJECT_SHAPE,
+  CAS_OBJECT_CAPACITY,
+  CAS_OBJECT_READ
+};
+/* This provider only borrows the live Core table for the current UI phase.
+ * Object callbacks copy plain values; no original pointer is ever retained. */
+struct cas_object_provider {
+  const struct ax_objects_api* table;
+  void* context;
+};
+ax_status cas_objects_open(const struct ax_api*, struct cas_object_provider*);
+ax_status cas_objects_root(const struct cas_object_provider*, ax_u32 ordinal,
+                           struct ax_object_root*);
+ax_status cas_objects_inspect(const struct cas_object_provider*, ax_u32 ordinal,
+                              struct ax_object_info*);
+/* Preserve output on every failure. Lists must contain numeric scalars;
+ * matrix shape is retained. Empty/singleton dimensions are rejected because
+ * this Eigenmath grammar cannot express them as literal tensors. */
+ax_status cas_objects_literal(const struct cas_object_provider*, ax_u32 ordinal, char* output,
+                              size_t capacity, enum cas_object_issue*);
+#endif

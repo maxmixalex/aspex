@@ -20,6 +20,8 @@ ROOT = Path(
 ).resolve()
 SOURCES = (
     HERE / "ui.c",
+    HERE / "objects.c",
+    HERE / "objects_test.c",
     HERE / "ui_test.c",
     HERE / "format.c",
     COMPANION / "eigenmath-port/history.c",

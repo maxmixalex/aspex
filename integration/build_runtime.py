@@ -193,7 +193,14 @@ def main() -> None:
     fetch_fatfs(ROOT / "external/fatfs")
     compiler_root = Path(cc).resolve().parents[1]
     newlib_include = compiler_root / "include/newlib"
-    newlib_library = compiler_root / "lib/arm-none-eabi/newlib/libc.a"
+    newlib_directory = compiler_root / "lib/arm-none-eabi/newlib"
+    if args.instruction_set == "arm-thumb-v5tej":
+        # The pinned Thumb multilib reduces bounded string/byte helpers while
+        # retaining its tuned ARM strcmp. Firmware adapters remain opaque ARM
+        # objects. Keep the ARM libgcc link selection: its measured image is
+        # smaller than selecting the Thumb link-driver multilib wholesale.
+        newlib_directory /= "thumb/nofp"
+    newlib_library = newlib_directory / "libc.a"
     if not (newlib_include / "string.h").is_file() or not newlib_library.is_file():
         parser.error("Pinned newlib headers/library missing; run toolchain/install.py")
     flags = [
@@ -383,6 +390,9 @@ def main() -> None:
             compiler=run([cc, "--version"]).splitlines()[0],
             compiler_sha256=hashlib.sha256(Path(cc).read_bytes()).hexdigest(),
             newlib_archive_sha256=hashlib.sha256(newlib_library.read_bytes()).hexdigest(),
+            newlib_instruction_set=(
+                "thumb" if args.instruction_set == "arm-thumb-v5tej" else "arm"
+            ),
             elf_sha256=hashlib.sha256(elf.read_bytes()).hexdigest(),
             applications_linked=[],
             commands=commands,
