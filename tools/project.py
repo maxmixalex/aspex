@@ -965,17 +965,18 @@ def test_contracts(output: Path, env: dict[str, str]) -> None:
     )
     run([sys.executable, "storage/check.py", "--out", str(output / "storage-checks")], env)
     run(["make", "test-catalog", f"PYTHON={sys.executable}"], env)
-    run(
-        [
-            sys.executable,
-            "bootstrap/tests/check_runtime_gate.py",
-            "--build-dir",
-            str(output / "bootstrap"),
-            "--out",
-            str(output / "bootstrap/runtime-gate.json"),
-        ],
-        env,
-    )
+    for bootstrap in ("bootstrap", "bootstrap-home"):
+        run(
+            [
+                sys.executable,
+                "bootstrap/tests/check_runtime_gate.py",
+                "--build-dir",
+                str(output / bootstrap),
+                "--out",
+                str(output / bootstrap / "runtime-gate.json"),
+            ],
+            env,
+        )
     run(
         [
             sys.executable,

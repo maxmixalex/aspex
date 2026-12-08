@@ -9,29 +9,28 @@
 #include <stddef.h>
 #include <stdio.h>
 
-static BOOLEAN(__stdcall* volatile set_feature)(HANDLE, PVOID, ULONG) = HidD_SetFeature;
-static BOOLEAN(__stdcall* volatile get_feature)(HANDLE, PVOID, ULONG) = HidD_GetFeature;
-static BOOLEAN(__stdcall* volatile set_output)(HANDLE, PVOID, ULONG) = HidD_SetOutputReport;
-static BOOL(__stdcall* volatile read_file)(HANDLE, LPVOID, DWORD, LPDWORD, LPOVERLAPPED) = ReadFile;
-static BOOL(__stdcall* volatile cancel_io)(HANDLE, LPOVERLAPPED) = CancelIoEx;
-static BOOL(__stdcall* volatile overlapped)(HANDLE, LPOVERLAPPED, LPDWORD,
-                                            BOOL) = GetOverlappedResult;
-static DWORD(__stdcall* volatile wait_one)(HANDLE, DWORD) = WaitForSingleObject;
-static BOOL(__stdcall* volatile set_job)(HANDLE, JOBOBJECTINFOCLASS, LPVOID,
-                                         DWORD) = SetInformationJobObject;
-static BOOL(__stdcall* volatile assign_job)(HANDLE, HANDLE) = AssignProcessToJobObject;
-static BOOL(__stdcall* volatile in_job)(HANDLE, HANDLE, PBOOL) = IsProcessInJob;
-static BOOL(__stdcall* volatile open_interface)(
-    HDEVINFO, PCWSTR, DWORD, PSP_DEVICE_INTERFACE_DATA) = SetupDiOpenDeviceInterfaceW;
-static BOOL(__stdcall* volatile detail)(HDEVINFO, PSP_DEVICE_INTERFACE_DATA,
-                                        PSP_DEVICE_INTERFACE_DETAIL_DATA_W, DWORD, PDWORD,
-                                        PSP_DEVINFO_DATA) = SetupDiGetDeviceInterfaceDetailW;
-static CONFIGRET(__stdcall* volatile device_id)(DEVINST, PWSTR, ULONG, ULONG) = CM_Get_Device_IDW;
-static CONFIGRET(__stdcall* volatile parent)(PDEVINST, DEVINST, ULONG) = CM_Get_Parent;
-static CONFIGRET(__stdcall* volatile property)(DEVINST, const DEVPROPKEY*, DEVPROPTYPE*, PBYTE,
-                                               PULONG, ULONG) = CM_Get_DevNode_PropertyW;
-
 int main(void) {
+  BOOLEAN(__stdcall* volatile set_feature)(HANDLE, PVOID, ULONG) = HidD_SetFeature;
+  BOOLEAN(__stdcall* volatile get_feature)(HANDLE, PVOID, ULONG) = HidD_GetFeature;
+  BOOLEAN(__stdcall* volatile set_output)(HANDLE, PVOID, ULONG) = HidD_SetOutputReport;
+  BOOL(__stdcall* volatile read_file)(HANDLE, LPVOID, DWORD, LPDWORD, LPOVERLAPPED) = ReadFile;
+  BOOL(__stdcall* volatile cancel_io)(HANDLE, LPOVERLAPPED) = CancelIoEx;
+  BOOL(__stdcall* volatile overlapped)(HANDLE, LPOVERLAPPED, LPDWORD, BOOL) = GetOverlappedResult;
+  DWORD(__stdcall* volatile wait_one)(HANDLE, DWORD) = WaitForSingleObject;
+  BOOL(__stdcall* volatile set_job)(HANDLE, JOBOBJECTINFOCLASS, LPVOID, DWORD) =
+      SetInformationJobObject;
+  BOOL(__stdcall* volatile assign_job)(HANDLE, HANDLE) = AssignProcessToJobObject;
+  BOOL(__stdcall* volatile in_job)(HANDLE, HANDLE, PBOOL) = IsProcessInJob;
+  BOOL(__stdcall* volatile open_interface)(HDEVINFO, PCWSTR, DWORD, PSP_DEVICE_INTERFACE_DATA) =
+      SetupDiOpenDeviceInterfaceW;
+  BOOL(__stdcall* volatile detail)(HDEVINFO, PSP_DEVICE_INTERFACE_DATA,
+                                   PSP_DEVICE_INTERFACE_DETAIL_DATA_W, DWORD, PDWORD,
+                                   PSP_DEVINFO_DATA) = SetupDiGetDeviceInterfaceDetailW;
+  CONFIGRET(__stdcall* volatile device_id)(DEVINST, PWSTR, ULONG, ULONG) = CM_Get_Device_IDW;
+  CONFIGRET(__stdcall* volatile parent)(PDEVINST, DEVINST, ULONG) = CM_Get_Parent;
+  CONFIGRET(__stdcall* volatile property)(DEVINST, const DEVPROPKEY*, DEVPROPTYPE*, PBYTE, PULONG,
+                                          ULONG) = CM_Get_DevNode_PropertyW;
+
   int wide = sizeof(HANDLE) == 8;
   if (sizeof(BOOLEAN) != 1 || sizeof(ULONG) != 4 || !set_feature || !get_feature || !set_output ||
       !read_file || !cancel_io || !overlapped || !wait_one || !set_job || !assign_job || !in_job ||

@@ -82,6 +82,10 @@ class Stock:
     """Strict boundary fixtures; all Bootstrap decision logic is real ARM code."""
 
     def __init__(self, image: bytes, symbols: dict[str, int]) -> None:
+        self.home_input = "ax_boot_home_capture" in symbols
+        self.bootstrap_abi = 0x10006 if self.home_input else 0x10005
+        self.bootstrap_bytes = 48 if self.home_input else 44
+        self.home_capability = 64 if self.home_input else 0
         self.uc = create_arm_machine(UC_ARCH_ARM, UC_MODE_ARM)
         for address, size in (
             (0x9000, 0x1000),  # A null original G0 has no Catalog cache to invalidate.
@@ -242,8 +246,8 @@ class Stock:
             api = struct.unpack("<8I", uc.mem_read(b, 32))
             assert api[:5] == (
                 0x31544241,
-                0x10005,
-                44,
+                self.bootstrap_abi,
+                self.bootstrap_bytes,
                 19148,
                 self.symbols["ax_catalog_class"],
             )
@@ -269,7 +273,12 @@ class Stock:
             source = self.files[f"AXRT{bank}.bin"]
             metadata = parse(source)
             paired = metadata["format"] == 2
-            assert api[5] == (44 if paired else 12)
+            assert api[5] == ((44 if paired else 12) | self.home_capability)
+            if self.home_input:
+                descriptor = struct.unpack("<3I", uc.mem_read(self.word(b + 44), 12))
+                assert descriptor[0] == 12
+                assert descriptor[2] == self.symbols["ax_boot_home_capture"] | 1
+                assert uc.reg_read(UC_ARM_REG_SP) <= descriptor[1] < STACK
             reader = self.word(b + 40)
             if paired:
                 fields = struct.unpack("<7I", uc.mem_read(reader, 28))
@@ -430,11 +439,18 @@ class RuntimeGate(unittest.TestCase):
         self.assertEqual(stock.manage(3), (0, SUPPORTED))
         self.assertEqual(stock.writes, ["AXRT0.bin", "AXRJ0.dat"])
         self.assertEqual(stock.syncs, 2)
-        self.assertEqual(stock.manage(0, 6), (0, 0x10005))
+        self.assertEqual(stock.manage(0, 6), (0, stock.bootstrap_abi))
         self.assertEqual(stock.manage(0, 0), (0, SUPPORTED))
         self.assertEqual(stock.dispatch(), 42)
         self.assertEqual(
-            stock.dispatched, [{"version": SUPPORTED, "abi": 0x10005, "capabilities": 12}]
+            stock.dispatched,
+            [
+                {
+                    "version": SUPPORTED,
+                    "abi": stock.bootstrap_abi,
+                    "capabilities": 12 | stock.home_capability,
+                }
+            ],
         )
 
     def test_rollback_to_supported_previous_bank_still_works(self) -> None:
@@ -641,7 +657,7 @@ class RuntimeGate(unittest.TestCase):
         self.assertEqual(stock.files["AXRT0.bin"], pair)
         self.assertEqual(stock.dispatch(), 42)
         self.assertEqual(stock.allocation_requests, [64 + 4 + 16 + 7])
-        self.assertEqual(stock.dispatched[0]["capabilities"], 44)
+        self.assertEqual(stock.dispatched[0]["capabilities"], 44 | stock.home_capability)
 
     def test_pair_rejects_invalid_child_before_commit_or_execution(self) -> None:
         valid = package(module_version=SUPPORTED)
@@ -832,6 +848,15 @@ def main() -> None:
         fields = line.split()
         if len(fields) == 3:
             symbols[fields[2]] = int(fields[0], 16)
+    receipt = json.loads((build_dir / "build.json").read_text())
+    home_input = "ax_boot_home_capture" in symbols
+    expected_abi = {"major": 1, "minor": 6 if home_input else 5, "bytes": 48 if home_input else 44}
+    if (
+        receipt["binary_sha256"] != hashlib.sha256(image).hexdigest()
+        or receipt["abi"] != expected_abi
+        or bool(receipt.get("experimental_home_input", False)) != home_input
+    ):
+        parser.error("Bootstrap binary, build receipt and compiled ABI must agree")
     RuntimeGate.image, RuntimeGate.symbols = image, symbols
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(RuntimeGate)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
@@ -841,6 +866,8 @@ def main() -> None:
         "original_os_acceptance": False,
         "device_acceptance": False,
         "binary_sha256": hashlib.sha256(image).hexdigest(),
+        "bootstrap_abi": expected_abi,
+        "shell_home_capability": 64 if home_input else 0,
         "minimum_runtime": SUPPORTED,
         "rejected_runtime": OLD,
         "tests": result.testsRun,

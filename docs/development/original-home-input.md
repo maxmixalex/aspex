@@ -69,16 +69,20 @@ release candidates:
 ```sh
 python bootstrap/build.py --out build/home-bootstrap --experimental-home-input
 python integration/build_runtime.py --out build/home-core --dist dist/home-core \
-  --version 0x30117 --experimental-home-input --experimental-services \
+  --version 0x30118 --experimental-home-input --experimental-services \
   --experimental-threads --experimental-objects --experimental-hardware \
   --instruction-set arm-thumb-v5tej --optimize-size z --lto --split-shell
 ```
 
-Initial measured paired Core image is 93,880 bytes plus 328 bytes BSS, requesting
+The initial isolated paired Core image was 93,880 bytes plus 328 bytes BSS, requesting
 94,279 bytes with header/alignment: **24 pages**, 71 bytes above the 23-page
-boundary. The frozen 23-page Core requests 94,055 bytes. The optional portable
+boundary. The earlier frozen 23-page Core requests 94,055 bytes. The optional portable
 tail validation is Thumb code; no original call boundary was relaxed to obtain
-this measurement. The extra page is explicit and is not a release default.
+this measurement. The combined `0x30118` candidate now includes the Shell USB
+presentation and requests **94,199 bytes, 23 pages**, after compacting the
+resident error mapping and fallback text. See [the measured combined
+budget](usb-shell-presentation.md#combined-home-input-candidate). Neither
+measurement substitutes for acceptance of the actual changed binary.
 Bootstrap text storage is on the existing foreground stack, with no mutable BSS.
 
 ## Maintained bounded checks
@@ -87,6 +91,8 @@ Bootstrap text storage is on the existing foreground stack, with no mutable BSS.
 python -m unittest tests.test_home_input tests.test_catalog_control
 python bootstrap/tests/check_runtime_gate.py --build-dir build/home-bootstrap-default \
   --out build/home-bootstrap-default/runtime-contract.json
+python bootstrap/tests/check_runtime_gate.py --build-dir build/home-bootstrap \
+  --out build/home-bootstrap/runtime-contract.json
 python bootstrap/tests/check_home_input_arm.py build/home-bootstrap \
   --output build/home-bootstrap/home-contract.json
 ```
@@ -97,6 +103,10 @@ negative inspection/cleanup outcomes and the capability-absent UI. The compiled
 Bootstrap ARM/Thumb fixture verifies copy-before-unload, commit-after-unload,
 stack/register preservation and no extra allocation. Its Runtime return and
 native editor are explicit boundary mocks: no original firmware executes.
+The full 24-case loading/update/rollback gate runs on both Bootstrap ABI 1.5
+and the optional ABI 1.6. It binds the binary hash, build receipt, compiled
+feature and exact ABI extent; the optional Shell capability and stack-owned
+descriptor are checked without weakening the older prefix assertions.
 
 Before product integration, a healthy original-OS run must verify the exact
 compiled pair and AXF: original Home input remains unchanged for nonempty input,
