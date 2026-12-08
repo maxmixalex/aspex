@@ -17,6 +17,11 @@ HERE = Path(__file__).resolve().parent
 
 def package(manifest: Path, output: Path) -> dict[str, object]:
     image, record = load_checked(manifest)
+    if (
+        record.get("protocol_version", 1) != 1
+        or record.get("transport_profile", "libusb-feature-v1") != "libusb-feature-v1"
+    ):
+        raise ValueError("The legacy development kit requires the default v1 payload")
     source_hashes = object_value(record["source_sha256"])
     for name, expected in source_hashes.items():
         relative = Path(name)
@@ -29,6 +34,24 @@ def package(manifest: Path, output: Path) -> dict[str, object]:
         for path in HERE.iterdir()
         if path.is_file() and not path.name.startswith(".")
     }
+    # Include the Windows/local-contract source closure. No generated EXE or
+    # v2 SRAM image is added to this default-v1 development kit.
+    source_suffixes = {
+        ".cs",
+        ".csproj",
+        ".c",
+        ".py",
+        ".md",
+        ".ps1",
+        ".cmd",
+        ".json",
+        ".manifest",
+        ".config",
+    }
+    for directory in ("csharp", "csharp-metadata-v2", "csharp-reader-v2", "v2"):
+        for path in (HERE / directory).iterdir():
+            if path.is_file() and not path.is_symlink() and path.suffix in source_suffixes:
+                entries[str(path.relative_to(ROOT))] = path.read_bytes()
     for name in (
         "firmware/sb_gate.py",
         "tools/json_data.py",

@@ -42,6 +42,28 @@ class NativeSourceIdentity(unittest.TestCase):
             receipt = json.loads((root / "build/stable/source-identity.json").read_text())
             self.assertEqual(receipt["result"], "unchanged")
 
+    def test_windows_reader_build_inputs_are_guarded(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aspex-windows-source-identity-") as temporary:
+            root = Path(temporary)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            names = (
+                "Protocol.cs",
+                "ReaderV2.csproj",
+                "build-ci.ps1",
+                "build.cmd",
+                "app.manifest",
+                "Reader.exe.config",
+            )
+            for name in names:
+                (root / name).write_text("input\n")
+            initial = source_identity(root)
+            self.assertEqual(set(initial), set(names))
+            with self.assertRaisesRegex(RuntimeError, "invalidated"):
+                with source_guard(root / "output", root):
+                    (root / "Protocol.cs").write_text("changed\n")
+            receipt = json.loads((root / "output/source-identity.json").read_text())
+            self.assertEqual(receipt["changed"], ["Protocol.cs"])
+
 
 if __name__ == "__main__":
     unittest.main()

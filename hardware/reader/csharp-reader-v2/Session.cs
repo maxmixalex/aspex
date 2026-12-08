@@ -1,6 +1,7 @@
 // MIT. Sequential reader session and two independent streaming passes.
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
 using System.Threading;
@@ -12,11 +13,27 @@ internal interface IFeatureReports : IDisposable
     void Set(byte[] report);
     byte[] Get();
 }
+internal interface ICommandClock
+{
+    long Milliseconds { get; }
+}
+internal sealed class MonotonicClock : ICommandClock
+{
+    private readonly Stopwatch elapsed = Stopwatch.StartNew();
+    public long Milliseconds
+    {
+        get {
+            return elapsed.ElapsedMilliseconds;
+        }
+    }
+}
 internal sealed class Session : IDisposable
 {
     private readonly IFeatureReports reports;
     private readonly string buildId;
     private readonly int owner;
+    private readonly ICommandClock clock;
+    private readonly int timeoutMilliseconds;
     private uint sequence;
     private bool busy, faulted, stopped, disposed, identified;
     internal bool Faulted
@@ -32,20 +49,39 @@ internal sealed class Session : IDisposable
         }
     }
     internal Session(IFeatureReports reports, string expectedBuild, uint initialSequence)
+        : this(reports, expectedBuild, initialSequence, new MonotonicClock(), 5000)
     {
-        if (reports == null)
+    }
+    internal Session(IFeatureReports reports, string expectedBuild, uint initialSequence,
+                     ICommandClock clock, int timeoutMilliseconds)
+    {
+        if (reports == null || clock == null)
             throw new ArgumentNullException("reports");
+        if (timeoutMilliseconds < 1 || timeoutMilliseconds > 60000)
+            throw new ArgumentOutOfRangeException("timeoutMilliseconds");
         buildId = Wire.Hex(Wire.Unhex(expectedBuild, 16));
         if (initialSequence == UInt32.MaxValue)
             throw new ArgumentOutOfRangeException("initialSequence");
         this.reports = reports;
         sequence = initialSequence;
         owner = Thread.CurrentThread.ManagedThreadId;
+        this.clock = clock;
+        this.timeoutMilliseconds = timeoutMilliseconds;
     }
     internal void Poison()
     {
         faulted = true;
         identified = false;
+    }
+    private void CheckDeadline(long started)
+    {
+        long now = clock.Milliseconds;
+        if (started < 0 || now < started)
+            throw new InvalidOperationException("Command clock moved backwards");
+        if (now - started >= timeoutMilliseconds)
+            throw new TimeoutException("Reader command exceeded its response deadline");
+        // This rejects late responses. A blocked synchronous native call still
+        // requires an externally supervised process before live use is enabled.
     }
     private byte[] Exchange(Operation operation, uint page)
     {
@@ -65,8 +101,13 @@ internal sealed class Session : IDisposable
         sequence++;
         try
         {
+            long started = clock.Milliseconds;
+            CheckDeadline(started);
             reports.Set(command);
-            return Wire.Response(operation, sequence, page, reports.Get());
+            CheckDeadline(started);
+            byte[] response = reports.Get();
+            CheckDeadline(started);
+            return Wire.Response(operation, sequence, page, response);
         }
         catch
         {
@@ -110,6 +151,9 @@ internal sealed class Session : IDisposable
     }
     public void Dispose()
     {
+        if (Thread.CurrentThread.ManagedThreadId != owner || busy)
+            throw new InvalidOperationException(
+                "Only the idle owning worker can dispose a session");
         if (!disposed)
         {
             disposed = true;
@@ -148,6 +192,11 @@ internal sealed class PassDigest
 }
 internal static class Acquisition
 {
+    internal static void CheckCancelled(Func<bool> cancelled)
+    {
+        if (cancelled != null && cancelled())
+            throw new OperationCanceledException("Cancelled between complete reader commands");
+    }
     private static void Add(HashAlgorithm hash, byte[] data, int offset, int count)
     {
         hash.TransformBlock(data, offset, count, data, offset);
@@ -166,16 +215,16 @@ internal static class Acquisition
         {
             for (uint i = 0; i < count; ++i)
             {
-                if (cancelled != null && cancelled())
-                    throw new OperationCanceledException(
-                        "Cancelled between complete reader commands");
+                CheckCancelled(cancelled);
                 byte[] page = session.Page(first + i);
-                output.Write(page, 0, page.Length);
-                digest.Bytes += page.Length;
+                // Hash our owned response before handing it to an output
+                // implementation; a stream cannot change the receipt digest.
                 Add(raw, page, 0, page.Length);
                 Add(main, page, 0, 2048);
                 Add(spare, page, 2048, 64);
                 Add(block, page, 0, page.Length);
+                output.Write(page, 0, page.Length);
+                digest.Bytes += page.Length;
                 if ((i + 1) % 64 == 0 || i + 1 == count)
                 {
                     digest.BlockSha256.Add(Finish(block));
@@ -184,6 +233,7 @@ internal static class Acquisition
                 if (progress != null)
                     progress(i + 1);
             }
+            CheckCancelled(cancelled);
             output.Flush();
             digest.RawSha256 = Finish(raw);
             digest.MainSha256 = Finish(main);
@@ -205,19 +255,24 @@ internal static class Acquisition
             throw new ArgumentOutOfRangeException("count");
         try
         {
+            CheckCancelled(cancelled);
             Identity identity = session.Info();
             uint afterFirst = checked(identity.PagesRead + count),
                  afterSecond = checked(afterFirst + count);
             PassDigest a = Pass(session, firstOutput, first, count, cancelled,
                                 progress == null ? (Action<uint>)null : n => progress(1, n));
+            CheckCancelled(cancelled);
             session.Info().RequireSame(identity, afterFirst);
             PassDigest b = Pass(session, secondOutput, first, count, cancelled,
                                 progress == null ? (Action<uint>)null : n => progress(2, n));
+            CheckCancelled(cancelled);
             session.Info().RequireSame(identity, afterSecond);
             if (!a.Same(b))
                 throw new IOException("Two raw NAND read passes differ; neither is accepted as a " +
                                       "verified acquisition");
+            CheckCancelled(cancelled);
             session.Stop();
+            CheckCancelled(cancelled);
             return new Dictionary<string, object> { { "schema", "aspex.reader-v2.two-pass.v1" },
                                                     { "status", "two-pass-content-match" },
                                                     { "complete_raw_nand",

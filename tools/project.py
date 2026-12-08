@@ -106,6 +106,7 @@ RECEIPTS = (
     "loader-checks/build.json",
     "sdk-checks/verification.json",
     "reader-build/build.json",
+    "reader-v2-checks/checks.json",
     "finalizer-build/build.json",
     "optional-sdk/build.json",
     "optional-example/build-report.json",
@@ -155,6 +156,12 @@ def source_identity(root: Path = ROOT, *, output: Path | None = None) -> dict[st
         ".cfg",
         ".yaml",
         ".yml",
+        ".cs",
+        ".csproj",
+        ".ps1",
+        ".cmd",
+        ".manifest",
+        ".config",
     }
     names = {"Makefile", "poetry.lock", ".clang-format", ".clang-tidy"}
     paths = {Path(os.fsdecode(name)) for name in listed.stdout.split(b"\0") if name}
@@ -303,6 +310,19 @@ def build(output: Path, env: dict[str, str]) -> None:
     run(["make", "build", f"OUT={output}", f"PYTHON={sys.executable}"], env)
     run(
         [sys.executable, "-m", "hardware.reader", "build", "--out", str(output / "reader-build")],
+        env,
+    )
+    # Compile and execute the opt-in target profile once, retaining its actual
+    # host and ARM GCC argv for Clang. The default reader-build remains v1.
+    run(
+        [
+            sys.executable,
+            "hardware/reader/v2/check.py",
+            "--out",
+            str(output / "reader-v2-checks"),
+            "--compiler",
+            env.get("CROSS_COMPILE", "arm-none-eabi-") + "gcc",
+        ],
         env,
     )
     run(

@@ -10,9 +10,9 @@
   </PropertyGroup>
   <ItemGroup><Reference Include="System"/><Reference Include="System.Core"/><Reference Include="System.Web.Extensions"/></ItemGroup>
   <ItemGroup>
-    <Compile Include="Protocol.cs"/><Compile Include="Session.cs"/><Compile Include="NativeFeatures.cs"/>
-    <Compile Include="Contracts.cs"/><Compile Include="Program.cs"/>
-    <Compile Include="$(MetadataRoot)\MetadataV2.cs"/><Compile Include="$(MetadataRoot)\ValueCaps.cs"/>
+    <Compile Include="*.cs"/>
+    <Compile Include="$(MetadataRoot)\MetadataV2.cs" Condition="'$(MetadataRoot)' != '.'"/>
+    <Compile Include="$(MetadataRoot)\ValueCaps.cs" Condition="'$(MetadataRoot)' != '.'"/>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets"/>
 </Project>

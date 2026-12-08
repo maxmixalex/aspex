@@ -19,7 +19,7 @@ $legacy = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../csharp-metadata-
 foreach ($file in $legacy.files.PSObject.Properties) { if ((Hash (Join-Path $repo $file.Name)) -ne $file.Value) { throw "Legacy preflight changed: $($file.Name)" } }
 $compiler = Join-Path $env:WINDIR "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 if (!(Test-Path $compiler)) { throw "In-box Framework compiler missing" }
-$sources = @('Protocol.cs','Session.cs','NativeFeatures.cs','Contracts.cs','Program.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$sources = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' -File | Sort-Object Name | ForEach-Object { $_.FullName })
 $sources += @((Join-Path $PSScriptRoot '../csharp-metadata-v2/MetadataV2.cs'),(Join-Path $PSScriptRoot '../csharp-metadata-v2/ValueCaps.cs'))
 $commands = [Collections.Generic.List[object]]::new()
 function Compile([string]$Target, [string]$Platform) {

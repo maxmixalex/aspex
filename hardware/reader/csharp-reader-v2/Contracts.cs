@@ -20,6 +20,7 @@ internal sealed class FixtureReports : IFeatureReports
     internal bool Stopped, Disposed, Unknown, BreakSecondPass;
     internal Action<byte[]> Mutate;
     internal Action OnSet;
+    internal byte[] LastResponse;
     private byte[] request;
     public void Set(byte[] report)
     {
@@ -77,6 +78,7 @@ internal sealed class FixtureReports : IFeatureReports
             Stopped = true;
         byte[] result = Response(operation, sequence, page, status, payload);
         request = null;
+        LastResponse = result;
         if (Mutate != null)
             Mutate(result);
         return result;
@@ -122,6 +124,24 @@ internal sealed class FailingOutput : MemoryStream
         base.Flush();
     }
 }
+internal sealed class FixtureClock : ICommandClock
+{
+    internal long Now;
+    public long Milliseconds
+    {
+        get {
+            return Now;
+        }
+    }
+}
+internal sealed class MutatingOutput : MemoryStream
+{
+    public override void Write(byte[] buffer, int offset, int count)
+    {
+        base.Write(buffer, offset, count);
+        Array.Clear(buffer, offset, count);
+    }
+}
 internal static class Contracts
 {
     private static int cases, assertions;
@@ -141,7 +161,7 @@ internal static class Contracts
         catch (Exception e)
         {
             if (e is IOException || e is ArgumentException || e is InvalidOperationException ||
-                e is OverflowException || e is OperationCanceledException)
+                e is OverflowException || e is OperationCanceledException || e is TimeoutException)
                 return;
             throw;
         }
@@ -472,7 +492,7 @@ internal static class Contracts
                      Reject(() => Acquisition.TwoPass(s, a, b, 65535, 2, null, null));
                      Check(f.Sets == 0, "bad output/range before I/O");
                      Reject(() => Acquisition.TwoPass(s, a, b, 0, 6, () => true, null));
-                     Check(f.Sets == 1 && s.Faulted && f.Reads == 0,
+                     Check(f.Sets == 0 && s.Faulted && f.Reads == 0,
                            "cancel between commands with no hidden STOP/retry");
                  }
              });
@@ -512,6 +532,208 @@ internal static class Contracts
                                parameters[1].ParameterType == typeof(byte[]) &&
                                parameters[2].ParameterType == typeof(uint),
                            "pointer/buffer/ULONG layout");
+                 }
+             });
+        Case(() =>
+             {
+                 foreach (bool afterGet in new bool[] { false, true })
+                 {
+                     var clock = new FixtureClock();
+                     var f = new FixtureReports();
+                     if (afterGet)
+                         f.Mutate = r => clock.Now = 10;
+                     else
+                         f.OnSet = () => clock.Now = 10;
+                     using (var s = new Session(f, FixtureReports.Build, 0, clock, 10))
+                     {
+                         Reject(() => s.Info());
+                         Reject(() => s.Info());
+                         Check(s.Faulted && f.Sets == 1 && f.Gets == (afterGet ? 1 : 0),
+                               "late set/get cannot produce a response or hidden retry");
+                     }
+                 }
+                 var backwards = new FixtureClock();
+                 var bad = new FixtureReports();
+                 bad.OnSet = () => backwards.Now = -1;
+                 using (var s = new Session(bad, FixtureReports.Build, 0, backwards, 10))
+                 {
+                     Reject(() => s.Info());
+                     Check(s.Faulted && bad.Gets == 0, "clock reversal rejected");
+                 }
+             });
+        Case(() =>
+             {
+                 var f = new FixtureReports();
+                 using (var s = new Session(f, FixtureReports.Build, 0))
+                 {
+                     Exception error = null;
+                     Thread thread = new Thread(() =>
+                                                {
+                                                    try
+                                                    {
+                                                        s.Dispose();
+                                                    }
+                                                    catch (Exception e)
+                                                    {
+                                                        error = e;
+                                                    }
+                                                });
+                     thread.Start();
+                     thread.Join();
+                     Check(error is InvalidOperationException && !f.Disposed,
+                           "foreign thread cannot close handle");
+                     f.OnSet = () => s.Dispose();
+                     Reject(() => s.Info());
+                     Check(s.Faulted && !f.Disposed,
+                           "reentrant disposal cannot close busy transport");
+                 }
+                 Check(f.Disposed, "owning idle worker closes transport");
+             });
+        Case(() =>
+             {
+                 var f = new FixtureReports();
+                 using (var s = new Session(f, FixtureReports.Build, 0))
+                 {
+                     s.Info();
+                     byte[] page = s.Page(0);
+                     byte first = page[0];
+                     f.LastResponse[33] ^= 1;
+                     Check(page[0] == first, "page owns a copy of transport response");
+                 }
+                 var reports = new FixtureReports();
+                 using (var s = new Session(reports, FixtureReports.Build, 0)) using (
+                     var a = new MutatingOutput()) using (var b = new MutatingOutput())
+                 {
+                     var receipt = Acquisition.TwoPass(s, a, b, 0, 2, null, null);
+                     var digest = (Dictionary<string, object>)receipt["pass1"];
+                     using (SHA256 sha = SHA256.Create())
+                         Check(Object.Equals(digest["raw_sha256"],
+                                             Wire.Hex(sha.ComputeHash(a.ToArray()))),
+                               "stream cannot mutate the acquired digest");
+                 }
+             });
+        Case(() =>
+             {
+                 for (int boundary = 0; boundary < 4; ++boundary)
+                 {
+                     int selected = boundary;
+                     bool cancel = false;
+                     var f = new FixtureReports();
+                     f.Mutate = r =>
+                     {
+                         if ((selected == 2 && f.Reads == 4 && Wire.Get(r, 5) == 0x20001) ||
+                             (selected == 3 && f.Stopped))
+                             cancel = true;
+                     };
+                     using (var s = new Session(f, FixtureReports.Build, 0)) using (
+                         var a = new MemoryStream()) using (var b = new MemoryStream())
+                     {
+                         Reject(() => Acquisition.TwoPass(s, a, b, 0, 2, () => cancel,
+                                                          (pass, page) =>
+                                                          {
+                                                              if (selected < 2 &&
+                                                                  pass == selected + 1 && page == 2)
+                                                                  cancel = true;
+                                                          }));
+                         Check(s.Faulted && f.Reads == (selected == 0 ? 2u : 4u),
+                               "final page cancellation preserved");
+                         Check(f.Stopped == (selected == 3),
+                               "no hidden STOP before cancellation boundary");
+                     }
+                 }
+             });
+        Case(() =>
+             {
+                 string root = Path.Combine(Path.GetTempPath(),
+                                            "aspex-reader-v2-" + Guid.NewGuid().ToString("N"));
+                 Directory.CreateDirectory(root);
+                 try
+                 {
+                     string output = Path.Combine(root, "saved");
+                     var f = new FixtureReports();
+                     using (var s = new Session(f, FixtureReports.Build, 0))
+                     {
+                         var receipt = FileAcquisition.Run(s, output, 60, 6, null, null);
+                         var disk = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(
+                             Path.Combine(output, "receipt.json"))) as Dictionary<string, object>;
+                         Check(Object.Equals(disk["status"], "saved-two-pass-content-match") &&
+                                   (bool)disk["files_read_back_verified"] &&
+                                   !(bool)disk["output_durability_verified"],
+                               "committed receipt reflects verified local files only");
+                         Check(f.Reads == 12 && s.Stopped &&
+                                   !File.Exists(Path.Combine(output, "receipt.json.partial")),
+                               "manifest is committed last");
+                         foreach (string name in new string[] { "pass1.raw", "pass2.raw" })
+                             FileAcquisition.VerifyFile(
+                                 Path.Combine(output, name),
+                                 (Dictionary<string, object>)receipt["pass1"]);
+                         string firstFile = Path.Combine(output, "pass1.raw");
+                         byte[] bytes = File.ReadAllBytes(firstFile);
+                         bytes[2048] ^= 1;
+                         File.WriteAllBytes(firstFile, bytes);
+                         Reject(() => FileAcquisition.VerifyFile(
+                                    firstFile, (Dictionary<string, object>)receipt["pass1"]));
+                     }
+                     var other = new FixtureReports();
+                     using (var s = new Session(other, FixtureReports.Build, 0))
+                     {
+                         Reject(() => FileAcquisition.Run(s, output, 0, 1, null, null));
+                         Check(other.Sets == 0,
+                               "existing directory rejected before device commands");
+                     }
+                 }
+                 finally
+                 {
+                     Directory.Delete(root, true);
+                 }
+             });
+        Case(() =>
+             {
+                 string root = Path.Combine(Path.GetTempPath(),
+                                            "aspex-reader-v2-" + Guid.NewGuid().ToString("N"));
+                 Directory.CreateDirectory(root);
+                 try
+                 {
+                     for (int collision = 0; collision < 2; ++collision)
+                     {
+                         int chosen = collision;
+                         string output = Path.Combine(root, "failed-" + collision);
+                         var f = new FixtureReports();
+                         using (var s = new Session(f, FixtureReports.Build, 0))
+                         {
+                             Reject(() => FileAcquisition.Run(
+                                        s, output, 0, 2, null,
+                                        (pass, page) =>
+                                        {
+                                            if (pass == 2 && page == 2)
+                                            {
+                                                if (chosen == 0)
+                                                    File.WriteAllText(
+                                                        Path.Combine(output, "receipt.json"),
+                                                        "existing sentinel");
+                                                else
+                                                    Directory.CreateDirectory(
+                                                        Path.Combine(output, "pass2.raw"));
+                                            }
+                                        }));
+                             Check(s.Faulted && s.Stopped && f.Reads == 4,
+                                   "storage commit error produces no success return");
+                             if (chosen == 0)
+                                 Check(
+                                     File.ReadAllText(Path.Combine(output, "receipt.json")) ==
+                                             "existing sentinel" &&
+                                         File.Exists(Path.Combine(output, "receipt.json.partial")),
+                                     "existing manifest preserved after rename failure");
+                             else
+                                 Check(!File.Exists(Path.Combine(output, "receipt.json")) &&
+                                           File.Exists(Path.Combine(output, "pass2.raw.partial")),
+                                       "partial output preserved without final manifest");
+                         }
+                     }
+                 }
+                 finally
+                 {
+                     Directory.Delete(root, true);
                  }
              });
         int arm = vectorPath == null ? 0 : ArmVectors(vectorPath);

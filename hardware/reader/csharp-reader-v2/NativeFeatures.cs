@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
+using System.Threading;
 using Aspex.MetadataV2;
 
 namespace Aspex.ReaderV2
@@ -71,9 +72,16 @@ internal sealed class WindowsFeatures : IFeatureReports
     private IntPtr handle;
     private byte[] pending;
     private bool faulted;
+    private readonly int owner;
     private WindowsFeatures(IntPtr ownedHandle)
     {
         handle = ownedHandle;
+        owner = Thread.CurrentThread.ManagedThreadId;
+    }
+    private void CheckOwner()
+    {
+        if (Thread.CurrentThread.ManagedThreadId != owner)
+            throw new InvalidOperationException("Feature handle belongs to one reviewed worker");
     }
     internal static WindowsFeatures OpenInReviewedWorker(string exactPath)
     {
@@ -130,16 +138,20 @@ internal sealed class WindowsFeatures : IFeatureReports
     }
     public void Set(byte[] report)
     {
+        CheckOwner();
         if (handle == IntPtr.Zero || pending != null || faulted)
             throw new InvalidOperationException("Invalid feature transaction state");
-        Wire.ValidateRequest(report);
+        byte[] command = report == null ? null : (byte[])report.Clone();
+        Wire.ValidateRequest(command);
         try
         {
-            byte[] copy = (byte[])report.Clone();
+            // Own the validated command before crossing the native boundary.
+            // Neither a caller nor the native buffer can change correlation.
+            byte[] copy = (byte[])command.Clone();
             if (FeatureNative.HidD_SetFeature(handle, copy, Wire.FeatureBytes) == 0)
                 throw new IOException("SetFeature failed",
                                       unchecked((int)NativeMethods.GetLastError()));
-            pending = (byte[])report.Clone();
+            pending = command;
         }
         catch
         {
@@ -149,6 +161,7 @@ internal sealed class WindowsFeatures : IFeatureReports
     }
     public byte[] Get()
     {
+        CheckOwner();
         if (handle == IntPtr.Zero || pending == null || faulted)
             throw new InvalidOperationException("No pending feature command");
         try
@@ -171,6 +184,7 @@ internal sealed class WindowsFeatures : IFeatureReports
     }
     public void Dispose()
     {
+        CheckOwner();
         IntPtr h = handle;
         handle = IntPtr.Zero;
         pending = null;
