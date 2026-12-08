@@ -7,6 +7,17 @@ use a 2× bitmap painter when the whole expression fits. Selection and longer
 results use the normal scale and pan to the selected field. The source string
 is unchanged by layout or scaling.
 
+Result parsing accepts the engine's space-separated products, including the
+actual output `1/3 x^3` from `integral(x^2,x)`. These retain two-dimensional
+fractions and powers instead of silently falling back to linear text. An
+immediately adjacent opening parenthesis denotes a function call; a space
+before it denotes multiplication, matching the engine's scanner. Exact source
+spans, including those spaces, remain available for selection and reuse.
+
+结果解析支持引擎以空格分隔的乘积，例如 `integral(x^2,x)` 实际输出的 `1/3 x^3`，
+保留分式与幂的二维排版。名称紧邻左括号时表示函数调用；中间有空格时表示乘法，
+与引擎扫描器一致。选取和复用子表达式时保留原始文本及空格。
+
 The default Calculate screen offers a compact symbol strip. F4 opens a visible
 Tools menu; Up/Down chooses Calculate, Functions, Use result, Templates, History,
 Edit input, or Matrix. F1 or Enter selects. F4, F6, or ON backs out of this menu

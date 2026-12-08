@@ -208,7 +208,8 @@ static int load_document(const char* source, uint16_t* selection) {
   size_t length = strlen(source);
   while (length && source[length - 1] == '\n')
     --length;
-  if (axd_parse(&scratch.source.doc, source, length, scratch.source.nodes, AXD_MAX_NODES) ||
+  if (axd_parse_ex(&scratch.source.doc, source, length, scratch.source.nodes, AXD_MAX_NODES,
+                   AXD_PARSE_SPACED_PRODUCTS) ||
       axd_layout(&scratch.source.doc, scratch.source.boxes, AXD_MAX_NODES, scratch.source.workspace,
                  sizeof(scratch.source.workspace)))
     return 0;

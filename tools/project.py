@@ -89,6 +89,11 @@ HISTORICAL_C_SOURCES = frozenset(
         "catalog/src/shim_transfer.c",
     )
 )
+# These sources require official Windows SDK headers and the Windows ABI.
+# The dedicated workflow builds/runs the SDK probe with x86 and x64 MSVC,
+# then compares its layout and populated native fixtures with the C# decoder.
+# Keep them in cpp-format; Linux/ARM compile commands cannot cover that ABI.
+WINDOWS_C_SOURCES = frozenset({ROOT / "hardware/reader/csharp-metadata-v2/abi-probe.c"})
 RECEIPTS = (
     "bootstrap/build.json",
     "runtime-build/build.json",
@@ -638,7 +643,7 @@ def tidy(output: Path, env: dict[str, str]) -> None:
             if key not in seen:
                 entries.append(entry)
                 seen.add(key)
-    expected = set(sources((".c",))) - HISTORICAL_C_SOURCES
+    expected = set(sources((".c",))) - HISTORICAL_C_SOURCES - WINDOWS_C_SOURCES
     covered = {Path(entry["file"]) for entry in entries}
     if expected != covered:
         missing = sorted(str(path.relative_to(ROOT)) for path in expected - covered)

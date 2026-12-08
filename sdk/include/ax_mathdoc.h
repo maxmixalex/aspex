@@ -56,6 +56,13 @@ struct axd_document {
  * tensor axes, strings, non-ASCII tokens and higher-rank tensors are rejected.
  * Any failure invalidates the document; a partial parse is never successful. */
 int axd_parse(struct axd_document*, const char*, size_t length, struct axd_node*, size_t capacity);
+enum axd_parse_flags { AXD_PARSE_SPACED_PRODUCTS = 1u };
+/* Optional Eigenmath-style output dialect: a space between factors means
+ * multiplication, and only an immediately adjacent '(' starts a function
+ * call. Thus "x (y+1)" is a product and "x(y+1)" remains a call. Source spans
+ * remain exact. Zero flags preserves axd_parse's existing grammar. */
+int axd_parse_ex(struct axd_document*, const char*, size_t length, struct axd_node*,
+                 size_t capacity, unsigned flags);
 int axd_validate(const struct axd_document*, uint8_t* workspace, size_t bytes);
 int axd_layout(const struct axd_document*, struct axd_box*, size_t count, uint8_t* workspace,
                size_t bytes);

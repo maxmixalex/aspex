@@ -8,6 +8,7 @@ struct parser {
   uint16_t at;
   unsigned depth;
   int status;
+  unsigned flags;
 };
 static void spaces(struct parser* p) {
   while (p->at < p->d->length && p->d->source[p->at] == ' ')
@@ -113,8 +114,10 @@ static uint16_t factor(struct parser* p) {
     ++p->at;
     while (p->at < p->d->length && (name_char(p->d->source[p->at]) || digit(p->d->source[p->at])))
       ++p->at;
-    id = node(p, AXD_TEXT, begin, p->at);
-    if (!p->status && peek(p) == '(') {
+    uint16_t name_end = p->at;
+    id = node(p, AXD_TEXT, begin, name_end);
+    if (!p->status && peek(p) == '(' &&
+        (!(p->flags & AXD_PARSE_SPACED_PRODUCTS) || p->at == name_end)) {
       uint16_t name = id;
       ++p->at;
       id = node(p, AXD_CALL, begin, p->at);
@@ -226,9 +229,16 @@ static uint16_t power(struct parser* p) {
 }
 static uint16_t term(struct parser* p) {
   uint16_t left = power(p);
-  while (!p->status && (peek(p) == '*' || peek(p) == '/')) {
+  while (!p->status) {
     int token = peek(p);
-    ++p->at;
+    int implicit = (p->flags & AXD_PARSE_SPACED_PRODUCTS) && p->at > p->d->nodes[left].end &&
+                   (name_char(token) || digit(token) || token == '.' || token == '(');
+    if (token != '*' && token != '/' && !implicit)
+      break;
+    if (implicit)
+      token = '*';
+    else
+      ++p->at;
     uint16_t right = power(p);
     if (!p->status) {
       uint16_t parent = node(p, token == '/' ? AXD_FRACTION : AXD_INFIX, p->d->nodes[left].begin,
@@ -275,18 +285,22 @@ static uint16_t expression(struct parser* p) {
 }
 int axd_parse(struct axd_document* d, const char* source, size_t length, struct axd_node* nodes,
               size_t capacity) {
+  return axd_parse_ex(d, source, length, nodes, capacity, 0);
+}
+int axd_parse_ex(struct axd_document* d, const char* source, size_t length, struct axd_node* nodes,
+                 size_t capacity, unsigned flags) {
   if (!d)
     return AXD_INVALID;
   *d = (struct axd_document){0};
   d->root = AXD_NONE;
   if (!source || !nodes || !length || length > AXD_MAX_SOURCE || !capacity ||
-      capacity > AXD_MAX_NODES)
+      capacity > AXD_MAX_NODES || (flags & ~AXD_PARSE_SPACED_PRODUCTS))
     return AXD_INVALID;
   for (size_t i = 0; i < length; ++i)
     if ((unsigned char)source[i] < 32 || (unsigned char)source[i] > 126 || source[i] == '"')
       return AXD_UNSUPPORTED;
   *d = (struct axd_document){source, nodes, (uint16_t)length, (uint16_t)capacity, 0, AXD_NONE};
-  struct parser p = {d, 0, 0, AXD_OK};
+  struct parser p = {d, 0, 0, AXD_OK, flags};
   uint16_t root = expression(&p);
   if (!p.status && peek(&p))
     p.status = AXD_SYNTAX;

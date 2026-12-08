@@ -235,6 +235,24 @@ int main(void) {
   strcpy(moved.answer, "1/2");
   assert(run(&moved, save, 1) == CAS_UI_SAVE && !strcmp(moved.answer, "1/2"));
   capture("result-fraction");
+  /* Exact native-engine output, including its implicit product and newline.
+   * A linear fallback starts at x=8 and is seven pixels tall; the actual
+   * fraction/power layout must occupy the right side and more than one row. */
+  strcpy(moved.answer, "1/3 x^3\n");
+  assert(run(&moved, save, 1) == CAS_UI_SAVE && !moved.result_text);
+  unsigned min_x = 256, min_y = 127, max_y = 0;
+  for (unsigned y = 60; y < 102; ++y)
+    for (unsigned x = 0; x < 256; ++x)
+      if (raster[y][x] == 0) {
+        if (x < min_x)
+          min_x = x;
+        if (y < min_y)
+          min_y = y;
+        if (y > max_y)
+          max_y = y;
+      }
+  assert(min_x > 128 && min_x < 256 && max_y >= min_y + 15);
+  capture("result-spaced-integral");
   assert(run(&moved, exit, 1) == CAS_UI_SAVE_EXIT);
   moved.save_failed = 1;
   assert(run(&moved, exit, 1) == CAS_UI_EXIT_UNSAVED);

@@ -323,18 +323,28 @@ it directly when parsing, capacity, depth or layout limits reject a result.
 The document limit is 4,095 source bytes, 192 nodes, parser depth 24 and a
 4,096-pixel extent per box. The font is fixed 6×7 ASCII with baseline callbacks;
 there is no Unicode shaping. Source and nodes remain immutable through layout
-and drawing. Explicit `*` is required; assignments, strings, implicit products,
+and drawing. The existing `axd_parse` entry point requires explicit `*`;
+`axd_parse_ex(..., AXD_PARSE_SPACED_PRODUCTS)` additionally accepts the
+space-separated products printed by Eigenmath, including `1/3 x^3` and
+`(-1+x) (1+x)`. In this optional dialect, `x (y+1)` is a product while
+`x(y+1)` is a function call. Source spans keep the original spaces; `2x`
+without a separator remains unsupported. Zero flags preserves the original
+grammar, and unknown flags invalidate the document. Assignments, strings,
 singleton tensor axes and tensors above rank two are unsupported. Parentheses
 and algebraic precedence are preserved. `x^(-2)` is supported; `x^-2` falls
 back to text. The strict host contract checks callback geometry, source-exact
-reuse, malformed graphs, resource limits and 10,000 malformed parser inputs
+reuse, malformed graphs, resource limits and 10,000 malformed inputs in each grammar
 under address/undefined-behavior sanitizers.
 
 `axm_move` adds cursor movement across natural fields. Left/right cross field edges; up/down use the validated layout to select a nearby field and clamp the text cursor. The API performs no allocation and requires the same unchanged layout used for drawing.
 
 数学文档上限为 4,095 字节源码、192 个节点、24 层解析深度及每框 4,096 像素范围。
-通过基线回调绘制固定 6×7 ASCII；不提供 Unicode 塑形。必须显式写 `*`；赋值、字符串、
-隐式乘法、单元素张量轴和二维以上张量不支持。`x^(-2)` 可解析，`x^-2` 应保留为文本。
+通过基线回调绘制固定 6×7 ASCII；不提供 Unicode 塑形。原有 `axd_parse` 仍要求显式写
+`*`；`axd_parse_ex(..., AXD_PARSE_SPACED_PRODUCTS)` 可选择接受 Eigenmath 输出的
+空格乘法，例如 `1/3 x^3` 和 `(-1+x) (1+x)`。此模式把 `x (y+1)` 视为乘积，
+把紧邻括号的 `x(y+1)` 视为函数调用；原始文本区间保留空格，无分隔的 `2x` 仍不支持。
+零标志保留原语法，未知标志使文档失效。赋值、字符串、单元素张量轴和二维以上张量
+不支持。`x^(-2)` 可解析，`x^-2` 应保留为文本。
 源码和节点在布局／绘制期间不可变。`axm_move` 左右跨字段，上下按已验证布局选择
 邻近字段并限制光标；它不分配内存，调用时使用的布局须与绘制时一致。
 
