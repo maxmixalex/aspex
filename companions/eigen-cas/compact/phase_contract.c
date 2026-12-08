@@ -17,16 +17,23 @@ struct block {
 };
 static struct block* first;
 static struct {
-  ax_u32 index, position, used;
+  ax_u32 index, position, used, rule;
 } files[4];
 static ax_u32 current_key, unavailable, corrupt, close_failed;
+static ax_u32 rule_failure, cancel_rule_after;
 ax_u32 fixture_live, fixture_peak, fixture_calls, fixture_cases, fixture_publish;
 ax_u32 fixture_file_open, fixture_file_peak, fixture_reads, fixture_phase_peak;
 ax_u32 fixture_arena_offset;
 ax_u32 fixture_heap_budget;
+ax_u32 fixture_io_checks;
 struct record {
   ax_u32 api_peak, engine_peak, polls, publish, reads, status, allocations;
 } fixture_records[32];
+/* Total and rule-only operations, copied after every complete evaluation. */
+struct io_record {
+  ax_u32 opens, seeks, reads, bytes, closes, sizes;
+  ax_u32 rule_opens, rule_seeks, rule_reads, rule_bytes, rule_closes, rule_sizes;
+} fixture_io, fixture_io_records[32];
 static void* allocate(void* context, ax_u32 bytes) {
   (void)context;
   if (bytes > UINT32_MAX - 15)
@@ -48,6 +55,8 @@ static void* allocate(void* context, ax_u32 bytes) {
       fixture_peak = fixture_live;
     if (fixture_live > fixture_phase_peak)
       fixture_phase_peak = fixture_live;
+    // Exactly the owned block extent, split from the bounded fixture arena above.
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     memset(p + 1, 0, p->bytes);
     return p + 1;
   }
@@ -61,6 +70,8 @@ static ax_i32 release(void* context, void* value) {
   if (p->available)
     return AX_E_ARGUMENT;
   fixture_live -= p->bytes;
+  // Poison exactly the block being released to detect stale fixture ownership.
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memset(value, 0xdd, p->bytes);
   p->available = 1;
   for (p = first; p && p->next;) {
@@ -79,11 +90,16 @@ static ax_i32 open_path(void* context, const char* path, ax_u32 mode) {
   for (ax_u32 index = 0; index < FIXTURE_RESOURCE_COUNT; ++index) {
     if (strcmp(path, fixture_resources[index].path))
       continue;
+    if (rule_failure == 1 && !strcmp(path, "/Resources/CAS/integral-rules.bin"))
+      return AX_E_IO;
     for (unsigned slot = 0; slot < 4; ++slot)
       if (!files[slot].used) {
         files[slot].used = 1;
         files[slot].index = index;
         files[slot].position = 0;
+        files[slot].rule = !strcmp(path, "/Resources/CAS/integral-rules.bin");
+        ++fixture_io.opens;
+        fixture_io.rule_opens += files[slot].rule;
         if (++fixture_file_open > fixture_file_peak)
           fixture_file_peak = fixture_file_open;
         return slot;
@@ -97,21 +113,42 @@ static ax_i32 read_file(void* context, ax_i32 file, void* destination, ax_u32 by
   if ((ax_u32)file >= 4 || !files[file].used)
     return AX_E_HANDLE;
   const struct fixture_resource* resource = &fixture_resources[files[file].index];
+  if (files[file].rule) {
+    if (rule_failure == 4)
+      return 0;
+    if (rule_failure == 5)
+      return AX_E_IO;
+    if (rule_failure == 6)
+      return (ax_i32)bytes + 1;
+  }
   ax_u32 left = resource->bytes - files[file].position;
   if (bytes > left)
     bytes = left;
   /* Exercise short reads during image, relocation, and rule loading. */
   if (bytes > 271)
     bytes = 271;
+  // bytes is bounded by both the requested destination capacity and source remainder.
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(destination, resource->data + files[file].position, bytes);
+  if (files[file].rule && rule_failure == 7 && bytes)
+    ((unsigned char*)destination)[0] ^= 1;
   if (corrupt && files[file].position <= 100 && files[file].position + bytes > 100)
     ((unsigned char*)destination)[100 - files[file].position] ^= 1;
   files[file].position += bytes;
   ++fixture_reads;
+  ++fixture_io.reads;
+  fixture_io.bytes += bytes;
+  fixture_io.rule_reads += files[file].rule;
+  fixture_io.rule_bytes += files[file].rule ? bytes : 0;
   return bytes;
 }
 static ax_i32 size_file(void* context, ax_i32 file) {
   (void)context;
+  ++fixture_io.sizes;
+  if ((ax_u32)file < 4 && files[file].used)
+    fixture_io.rule_sizes += files[file].rule;
+  if ((ax_u32)file < 4 && files[file].used && files[file].rule && rule_failure == 2)
+    return (ax_i32)fixture_resources[files[file].index].bytes - 1;
   return (ax_u32)file < 4 && files[file].used ? (ax_i32)fixture_resources[files[file].index].bytes
                                               : AX_E_HANDLE;
 }
@@ -120,7 +157,11 @@ static ax_i32 seek_file(void* context, ax_i32 file, ax_i32 position, ax_u32 orig
   if ((ax_u32)file >= 4 || !files[file].used || origin != AX_SEEK_SET || position < 0 ||
       (ax_u32)position > fixture_resources[files[file].index].bytes)
     return AX_E_RANGE;
+  if (files[file].rule && rule_failure == 3)
+    return AX_E_IO;
   files[file].position = position;
+  ++fixture_io.seeks;
+  fixture_io.rule_seeks += files[file].rule;
   return position;
 }
 static ax_i32 close_file(void* context, ax_i32 file) {
@@ -128,11 +169,15 @@ static ax_i32 close_file(void* context, ax_i32 file) {
   if ((ax_u32)file >= 4 || !files[file].used)
     return AX_E_HANDLE;
   files[file].used = 0;
+  ++fixture_io.closes;
+  fixture_io.rule_closes += files[file].rule;
   --fixture_file_open;
-  return close_failed ? AX_E_IO : AX_OK;
+  return close_failed || (files[file].rule && rule_failure == 8) ? AX_E_IO : AX_OK;
 }
 static ax_u32 key_wait(ax_u32 wait) {
   (void)wait;
+  if (cancel_rule_after && fixture_io.rule_reads >= cancel_rule_after)
+    return AX_KEY_ON_C;
   return current_key;
 }
 static ax_i32 publish(void* context, void* data, ax_u32 bytes) {
@@ -205,7 +250,12 @@ static const struct {
              {"f(x)=x^2+1\nb=quote(a)\ns=\"hello world\"\nq=float(1/7)\nm=((1/3,2),(3,4))", ""},
              {"a=9\nb\nf(a)\nq==float(1/7)\ns\nm[1,1]", "9\n82\n1\nhello world\n1/3\n"}};
 static int evaluate(const char* expression, unsigned budget, unsigned expected) {
-  strcpy(view.expression, expression);
+  size_t length = strlen(expression);
+  if (length >= sizeof(view.expression))
+    return 3;
+  // Include the terminator only after checking the complete fixed output extent.
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+  memcpy(view.expression, expression, length + 1);
   fixture_phase_peak = 0;
   struct cas_evaluation request = {CAS_PHASE_VERSION,
                                    sizeof(request),
@@ -220,12 +270,28 @@ static int evaluate(const char* expression, unsigned budget, unsigned expected) 
                                    0,
                                    0};
   ax_u32 published = fixture_publish, reads = fixture_reads, allocations = fixture_calls;
+  struct io_record io_before = fixture_io;
   ax_i32 status = cas_evaluate_phase(&api, &request);
-  if (fixture_cases < 32)
+  if (fixture_cases < 32) {
     fixture_records[fixture_cases] =
         (struct record){fixture_phase_peak,          request.peak_bytes,    request.polls,
                         fixture_publish - published, fixture_reads - reads, request.status,
                         fixture_calls - allocations};
+#define IO_DELTA(field) fixture_io_records[fixture_cases].field = fixture_io.field - io_before.field
+    IO_DELTA(opens);
+    IO_DELTA(seeks);
+    IO_DELTA(reads);
+    IO_DELTA(bytes);
+    IO_DELTA(closes);
+    IO_DELTA(sizes);
+    IO_DELTA(rule_opens);
+    IO_DELTA(rule_seeks);
+    IO_DELTA(rule_reads);
+    IO_DELTA(rule_bytes);
+    IO_DELTA(rule_closes);
+    IO_DELTA(rule_sizes);
+#undef IO_DELTA
+  }
   if (status || request.live_bytes || fixture_live || fixture_file_open)
     return 1;
   if ((unsigned)request.status != expected)
@@ -263,8 +329,11 @@ int cas_contract_entry(void) {
     return 203;
   ++fixture_cases;
   char deep[160];
+  // Fixed test segments occupy [0,70) and [71,141) of this 160-byte local array.
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memset(deep, '(', 70);
   deep[70] = '1';
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memset(deep + 71, ')', 70);
   deep[141] = 0;
   if (evaluate(deep, CAS_ENGINE_HEAP_BUDGET, EIGEN_LIMIT))
@@ -286,5 +355,28 @@ int cas_contract_entry(void) {
       fixture_publish != before)
     return 206;
   close_failed = 0;
+  /* Read and final-close failures happen inside the evaluator, before it
+   * can publish the new a=99 binding. Do not just fail engine loading. */
+  for (unsigned failure = 1; failure <= 8; ++failure) {
+    if (failure == 3) /* Out-of-order seek is covered by the direct I/O test. */
+      continue;
+    rule_failure = failure;
+    if (evaluate("a=99\nintegral(sin(x),x)", CAS_ENGINE_HEAP_BUDGET, EIGEN_ERROR) ||
+        !strstr(session, "a=quote(9)"))
+      return 210 + failure;
+    ++fixture_io_checks;
+  }
+  rule_failure = 0;
+  cancel_rule_after = fixture_io.rule_reads + 3;
+  if (evaluate("a=99\nintegral(sin(x),x)", CAS_ENGINE_HEAP_BUDGET, EIGEN_CANCELLED) ||
+      !strstr(session, "a=quote(9)"))
+    return 219;
+  cancel_rule_after = 0;
+  ++fixture_io_checks;
+  unsigned opened = fixture_io.rule_opens;
+  if (evaluate("a=99\nintegral(sin(x),x)", 8192, EIGEN_OOM) || fixture_io.rule_opens <= opened ||
+      !strstr(session, "a=quote(9)"))
+    return 220;
+  ++fixture_io_checks;
   return 0;
 }

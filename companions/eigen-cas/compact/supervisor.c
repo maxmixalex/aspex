@@ -9,6 +9,20 @@
 #include "session.h"
 #include "aspex_sdk.h"
 #include <string.h>
+struct phase_io {
+  const struct ax_api* api;
+  int32_t rules;
+  uint32_t position;
+};
+static int32_t close_rules(struct phase_io* io) {
+  if (io->rules < 0)
+    return AX_OK;
+  int32_t file = io->rules;
+  io->rules = -1;
+  /* The scoped read-only close consumes its stream even when it reports an
+   * error. Never retry a released token or retain it across phase return. */
+  return io->api->file_close(io->api->context, file);
+}
 static uint32_t checksum(const unsigned char* data, uint32_t bytes) {
   uint32_t value = ~0u;
   for (uint32_t i = 0; i < bytes; ++i) {
@@ -19,42 +33,61 @@ static uint32_t checksum(const unsigned char* data, uint32_t bytes) {
   return ~value;
 }
 static int32_t rule(void* context, uint32_t index, char* buffer, uint32_t capacity) {
-  const struct ax_api* api = context;
+  struct phase_io* io = context;
+  const struct ax_api* api = io->api;
   if (index >= CAS_RULE_COUNT)
-    return 0;
+    return close_rules(io);
   const struct cas_rule_identity* identity = &cas_rules[index];
-  if (capacity < identity->bytes || !api->file_seek)
+  if (!buffer || capacity < identity->bytes || !api->file_seek)
     return AX_E_RANGE;
-  int32_t file = api->paths->open(api->context, CAS_RULE_PATH, AX_PATH_READ);
-  if (file < 0)
-    return file;
+  if (io->rules < 0) {
+    io->rules = api->paths->open(api->context, CAS_RULE_PATH, AX_PATH_READ);
+    io->position = 0;
+    if (io->rules < 0)
+      return io->rules;
+    if (api->file_size(api->context, io->rules) != CAS_RULE_BYTES) {
+      close_rules(io);
+      return AX_E_IO;
+    }
+  }
   int32_t status = AX_E_IO;
-  if (api->file_size(api->context, file) == CAS_RULE_BYTES &&
-      api->file_seek(api->context, file, identity->offset, AX_SEEK_SET) ==
+  if (io->position == identity->offset ||
+      api->file_seek(api->context, io->rules, identity->offset, AX_SEEK_SET) ==
           (int32_t)identity->offset) {
+    io->position = identity->offset;
     uint32_t read = 0;
     while (read < identity->bytes) {
-      int32_t received = api->file_read(api->context, file, buffer + read, identity->bytes - read);
+      int32_t received =
+          api->file_read(api->context, io->rules, buffer + read, identity->bytes - read);
       if (received <= 0 || (uint32_t)received > identity->bytes - read)
         break;
       read += received;
+      io->position += received;
     }
-    if (read == identity->bytes && !buffer[read - 1] &&
+    if (read && read == identity->bytes && !buffer[read - 1] &&
         checksum((const unsigned char*)buffer, read) == identity->crc32)
       status = 1;
   }
-  if (api->file_close(api->context, file) != AX_OK)
-    status = AX_E_IO;
+  if (status != 1)
+    close_rules(io);
   return status;
 }
 static int32_t numeric(void* context, uint32_t operation, double a, double b, double* output) {
-  const struct ax_api* api = context;
+  struct phase_io* io = context;
+  const struct ax_api* api = io->api;
   if (operation >= CAS_MATH_COUNT || !output)
     return AX_E_ARGUMENT;
+  /* No file stream or original file buffer is held while publishing another
+   * executable module. The next rule reopens and seeks to its checked offset. */
+  int32_t closed = close_rules(io);
+  if (closed != AX_OK)
+    return closed;
   struct ax_overlay module = {0};
   const struct cas_asset* asset = &cas_math_assets[operation];
   int32_t result = ax_overlay_load(api, asset->path, &asset->identity, &module);
   if (result == AX_OK)
+    // AXRT loader checked the pinned image and published this owned entry.
+    // NOLINTNEXTLINE(performance-no-int-to-ptr)
     result = ((cas_math_fn)module.entry)(a, b, output);
   /* The numeric function has returned and no pointer to its code/data escapes. */
   int32_t released = ax_overlay_unload(api, &module);
@@ -62,11 +95,20 @@ static int32_t numeric(void* context, uint32_t operation, double a, double b, do
 }
 int32_t cas_evaluate_phase(const struct ax_api* api, struct cas_evaluation* evaluation) {
   struct ax_overlay module = {0};
+  struct phase_io io = {api, -1, 0};
   int32_t status = ax_overlay_load(api, cas_engine_asset.path, &cas_engine_asset.identity, &module);
   if (status == AX_OK) {
-    const struct cas_host host = {CAS_PHASE_VERSION, sizeof(host), (void*)api, numeric, rule};
+    const struct cas_host host = {CAS_PHASE_VERSION, sizeof(host), &io, numeric, rule};
+    // AXRT loader checked the pinned image and published this owned entry.
+    // NOLINTNEXTLINE(performance-no-int-to-ptr)
     status = ((cas_engine_fn)module.entry)(api, &host, evaluation);
   }
+  /* A cancelled or failed evaluator may unwind over transform's normal
+   * close marker. Its bindings were not exported; consume that remaining
+   * read-only handle before unloading the engine. */
+  int32_t closed = close_rules(&io);
+  if (closed != AX_OK)
+    status = closed;
   /* The engine clears callbacks and destroys every AST before this boundary. */
   int32_t released = ax_overlay_unload(api, &module);
   return released == AX_OK ? status : released;
@@ -114,6 +156,8 @@ int main(void) {
         ++end;
       if (strncmp(read, "#H:", 3)) {
         size_t n = (size_t)(end - read);
+        // Both ranges are within the same terminated session buffer; write <= read.
+        // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
         memmove(write, read, n);
         write += n;
       }
@@ -130,6 +174,8 @@ int main(void) {
   for (;;) {
     struct ax_overlay module = {0};
     result = ax_overlay_load(api, cas_ui_asset.path, &cas_ui_asset.identity, &module);
+    // AXRT loader checked the pinned image and published this owned entry.
+    // NOLINTNEXTLINE(performance-no-int-to-ptr)
     int32_t request = result == AX_OK ? ((cas_ui_fn)module.entry)(api, &view) : result;
     int32_t released = ax_overlay_unload(api, &module);
     if (released != AX_OK || request < 0) {

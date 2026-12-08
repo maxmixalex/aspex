@@ -82,7 +82,7 @@ internal sealed class WindowsFeatures : IFeatureReports
         if (Thread.CurrentThread.ManagedThreadId != owner)
             throw new InvalidOperationException("Feature handle belongs to one reviewed worker");
     }
-    internal static WindowsFeatures OpenInReviewedWorker(string exactPath)
+    internal static WindowsFeatures OpenInReviewedWorker(string exactPath, Action<Dictionary<string, object>> log = null)
     {
         // Offline Contracts never calls this. No ROM identity is accepted.
         if (Environment.OSVersion.Platform != PlatformID.Win32NT)
@@ -116,9 +116,10 @@ internal sealed class WindowsFeatures : IFeatureReports
                     throw new IOException("HID capabilities unavailable");
                 bool complete;
                 var values = ValueInspection.Inspect(new WindowsNative(), data, caps, out complete);
-                Profile.Require(new Descriptor { Attributes = attributes, Caps = caps,
-                                                 ValuesComplete = complete,
-                                                 ValueCapabilities = values });
+                var descriptor = new Descriptor { Attributes = attributes, Caps = caps,
+                                                  ValuesComplete = complete, ValueCapabilities = values };
+                DescriptorLog.Write("reader-handle", descriptor, log);
+                Profile.Require(descriptor);
             }
             finally
             {

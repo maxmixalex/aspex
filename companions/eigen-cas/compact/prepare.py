@@ -206,6 +206,15 @@ def transform(root: Path) -> dict[str, object]:
         "\t\tif (f_equals_a(h)) {\n\t\t\tfound = 1;\n\t\t\tbreak;\n\t\t}\n\n\t\t++index;",
     )
     change("src/transform.cpp", "\tif (*s) {", "\tif (found) {")
+    # End this rule scan before applying its result or exporting bindings.
+    # The existing out-of-range/end callback takes no destination; it closes
+    # the phase-local stream and can fail through the evaluator's usual error
+    # path. Nested scans and numeric overlays may already have closed it.
+    change(
+        "src/transform.cpp",
+        "\ttos = h;",
+        "\teigen_read_rule(~0u, NULL, 0);\n\ttos = h;",
+    )
     # A failed pattern is no longer needed. F and X remain in p3/p4, candidate
     # constants and caller registers remain on the evaluator stack, and all
     # symbol bindings are collector roots. Drop only the finished pattern and

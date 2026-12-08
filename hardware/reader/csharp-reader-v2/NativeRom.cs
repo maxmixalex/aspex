@@ -38,7 +38,8 @@ internal static class RomNative
 }
 internal static class SameHandle
 {
-    internal static void Require(IntPtr handle, bool rom)
+    internal static void Require(IntPtr handle, bool rom,
+                                 Action<System.Collections.Generic.Dictionary<string, object>> log)
     {
         Attributes attributes = new Attributes { Size = (uint)Marshal.SizeOf(typeof(Attributes)) };
         if (NativeMethods.HidD_GetAttributes(handle, ref attributes) == 0)
@@ -59,6 +60,7 @@ internal static class SameHandle
             var descriptor =
                 new Descriptor { Attributes = attributes, Caps = caps, ValuesComplete = complete,
                                  ValueCapabilities = values };
+            DescriptorLog.Write(rom ? "rom-handle" : "reader-handle", descriptor, log);
             if (rom)
                 RomProfile.Require(descriptor);
             else
@@ -100,7 +102,7 @@ internal sealed class WindowsRom : IRomReports
             throw Error("Open ROM collection");
         try
         {
-            SameHandle.Require(h, true);
+            SameHandle.Require(h, true, log);
             WindowsRom result = new WindowsRom(h, log);
             h = IntPtr.Zero;
             return result;
@@ -200,8 +202,10 @@ internal sealed class WindowsRom : IRomReports
                     byte[] lateBuffer = new byte[65];
                     Marshal.Copy(buffer, lateBuffer, 0, lateBuffer.Length);
                     log(Data.Map("event", "rom-read-cancelled-completion", "api_buffer_bytes", 65,
-                                 "completed_bytes", lateBytes, "win32_error", lateError,
-                                 "api_buffer_hex", Wire.Hex(lateBuffer), "accepted", false));
+                                 "completed_bytes", late != 0 ? (object)lateBytes : null,
+                                 "api_reported_bytes", lateBytes, "completion_succeeded", late != 0,
+                                 "win32_error", lateError, "api_buffer_hex", Wire.Hex(lateBuffer),
+                                 "accepted", false));
                     throw new TimeoutException("ROM status deadline; no download retry");
                 }
             }
@@ -212,7 +216,9 @@ internal sealed class WindowsRom : IRomReports
             byte[] bytes = new byte[65];
             Marshal.Copy(buffer, bytes, 0, bytes.Length);
             log(Data.Map("event", "rom-read-completion", "api_buffer_bytes", 65, "completed_bytes",
-                         completed, "win32_error", code, "api_buffer_hex", Wire.Hex(bytes)));
+                         ok != 0 ? (object)completed : null, "api_reported_bytes", completed,
+                         "completion_succeeded", ok != 0, "win32_error", code, "api_buffer_hex",
+                         Wire.Hex(bytes)));
             if (ok == 0)
                 throw new IOException("ROM status completion failed", code);
             if (completed > 65)

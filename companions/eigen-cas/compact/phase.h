@@ -44,7 +44,9 @@ struct cas_host {
   void* context;
   int32_t (*math)(void*, uint32_t operation, double a, double b, double* result);
   /* A full bounded rule is copied into the caller's own frame. 1=rule, 0=end,
-   * negative=I/O/identity failure. Nested transform calls use separate frames. */
+   * negative=I/O/identity failure. Nested transform calls use separate frames.
+   * UINT32_MAX with NULL/0 closes a completed scan before result evaluation
+   * or session export; the phase also closes after an interrupted scan. */
   int32_t (*rule)(void*, uint32_t index, char*, uint32_t capacity);
 };
 struct cas_evaluation {

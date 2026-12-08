@@ -111,6 +111,24 @@ internal static partial class Contracts
         var logs = new List<Dictionary<string, object>>();
         Case(() =>
              {
+                 var records = new List<Dictionary<string, object>>();
+                 DescriptorLog.Write("rom-test", GoodRomDescriptor(), records.Add);
+                 Check(records.Count == 12,
+                       "ROM logs one caps record, three types and eight bounded fields");
+                 foreach (var item in records)
+                     Check(Data.Serializer().Serialize(item).Length < 16384,
+                           "each metadata record fits the worker pipe bound");
+                 var descriptor = GoodDescriptor();
+                 var fields = (List<object>)descriptor.ValueCapabilities[2]["value_caps"];
+                 ((Dictionary<string, object>)fields[0])["report_count"] = 1;
+                 records.Clear();
+                 DescriptorLog.Write("reader-test", descriptor, records.Add);
+                 Check(records.Count == 7,
+                       "unknown reader field shape is recorded before rejection");
+                 Reject(() => Profile.Require(descriptor));
+             });
+        Case(() =>
+             {
                  RomProfile.Require(GoodRomDescriptor());
                  var bad = GoodRomDescriptor();
                  bad.Caps.OutputBytes = 32;
@@ -315,7 +333,7 @@ internal static partial class Contracts
                                              as Dictionary<string, object>;
                              Check(value != null && Object.Equals(value["text"], message),
                                    "one writer plus BOM-aware child preserves BMP/surrogate-pair " +
-                                   "JSON");
+                                       "JSON");
                          }
                      }
                  }

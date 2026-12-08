@@ -90,7 +90,7 @@ internal sealed class WindowsReaderPlatform : IReaderPlatform
     }
     public IFeatureReports OpenReader(ReaderEndpoint endpoint)
     {
-        return WindowsFeatures.OpenInReviewedWorker(endpoint.Path);
+        return WindowsFeatures.OpenInReviewedWorker(endpoint.Path, log);
     }
     public void Sleep(int milliseconds)
     {

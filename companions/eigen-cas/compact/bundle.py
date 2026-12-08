@@ -157,6 +157,9 @@ def phase_evidence(build: Path, receipt: dict[str, object]) -> list[dict[str, ob
             or evidence.get("original_os_execution") is not False
             or evidence.get("physical_hardware_execution") is not False
             or len(list_value(evidence.get("cases"))) != 28
+            or evidence.get("io_failure_checks") != 9
+            or len(list_value(evidence.get("io_cases"))) != 28
+            or len(list_value(evidence.get("phase_execution"))) != 40
         ):
             raise ValueError(f"Missing or mismatched successful ARM phase evidence: {offset}")
         # Publish only this fixture's structured facts, never incidental paths,
@@ -185,6 +188,9 @@ def phase_evidence(build: Path, receipt: dict[str, object]) -> list[dict[str, ob
             "file_handles_peak",
             "publications",
             "cases",
+            "io_cases",
+            "io_failure_checks",
+            "phase_execution",
             "basic_blocks",
         )
         results.append({key: evidence[key] for key in keys})
@@ -243,6 +249,7 @@ Rebuild on Linux x86-64 with Python 3.12 or later and the pinned GCC 14.2.1/newl
     aspex-sdk-snapshot/.venv/bin/python compact/check_session.py
     aspex-sdk-snapshot/.venv/bin/python compact/check_ui.py
     aspex-sdk-snapshot/.venv/bin/python compact/check_engine.py build/rebuilt
+    aspex-sdk-snapshot/.venv/bin/python compact/check_rule_io.py build/rebuilt
 
 Set POETRY_VIRTUALENVS_IN_PROJECT=true before poetry sync to use the paths above.
 The compiler packages need glibc 2.38 or later and host libisl23, libmpc3,
@@ -279,7 +286,13 @@ def source_members(build: Path, receipt: dict[str, object]) -> dict[str, bytes]:
     ):
         for name, data in pinned_files(root, identities).items():
             source_member(members, prefix + name, data)
-    for name in ("UPSTREAM.json", "eigenmath-port/LICENSE", "compact/README.md", "compact/UI.md"):
+    for name in (
+        "UPSTREAM.json",
+        "eigenmath-port/LICENSE",
+        "compact/README.md",
+        "compact/UI.md",
+        "compact/IO.md",
+    ):
         source_member(members, name, (COMPANION / name).read_bytes())
     for name in SDK_SUPPORT:
         source_member(members, "aspex-sdk-snapshot/" + name, (PROJECT / name).read_bytes())
@@ -336,6 +349,7 @@ def rebuild_source(archive: bytes, receipt: dict[str, object], sysroot: Path) ->
                 for name in ("check_format", "check_runtime", "check_session", "check_ui")
             ],
             ("check_engine", [str(restored / "compact/check_engine.py"), str(build)]),
+            ("check_rule_io", [str(restored / "compact/check_rule_io.py"), str(build)]),
         ]
         for name, command in commands:
             result = subprocess.run(

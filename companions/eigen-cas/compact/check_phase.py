@@ -79,11 +79,32 @@ def execute(output: Path, offset: int) -> dict[str, object]:
     u.reg_write(UC_ARM_REG_LR, stop)
     u.mem_write(symbols["fixture_arena_offset"], struct.pack("<I", offset))
     metrics = {"min_sp": initial_sp, "blocks": 0}
+    active_phase: dict[str, int] | None = None
+    phase_metrics: list[dict[str, int]] = []
 
     def block(machine: ArmMachine, address: int, size: int, opaque: object) -> None:
-        del address, size, opaque
+        nonlocal active_phase
+        del size, opaque
         metrics["blocks"] += 1
-        metrics["min_sp"] = min(metrics["min_sp"], machine.reg_read(UC_ARM_REG_SP))
+        sp = machine.reg_read(UC_ARM_REG_SP)
+        metrics["min_sp"] = min(metrics["min_sp"], sp)
+        if active_phase is not None:
+            active_phase["min_sp"] = min(active_phase["min_sp"], sp)
+            if address == active_phase["return_pc"]:
+                phase_metrics.append(
+                    {
+                        "basic_blocks": metrics["blocks"] - active_phase["start_block"],
+                        "stack_observed_bytes": initial_sp - active_phase["min_sp"],
+                        "return": machine.reg_read(UC_ARM_REG_R0),
+                    }
+                )
+                active_phase = None
+        if address == symbols["cas_evaluate_phase"]:
+            active_phase = {
+                "start_block": metrics["blocks"],
+                "min_sp": sp,
+                "return_pc": machine.reg_read(UC_ARM_REG_LR) & ~1,
+            }
 
     u.hook_add(UC_HOOK_BLOCK, block)
     started = time.monotonic()
@@ -117,6 +138,29 @@ def execute(output: Path, offset: int) -> dict[str, object]:
         )
         for index in range(cases)
     ]
+    io_rows = [
+        dict(
+            zip(
+                (
+                    "opens",
+                    "seeks",
+                    "reads",
+                    "bytes",
+                    "closes",
+                    "sizes",
+                    "rule_opens",
+                    "rule_seeks",
+                    "rule_reads",
+                    "rule_bytes",
+                    "rule_closes",
+                    "rule_sizes",
+                ),
+                struct.unpack("<12I", u.mem_read(symbols["fixture_io_records"] + index * 48, 48)),
+                strict=True,
+            )
+        )
+        for index in range(cases)
+    ]
     result = u.reg_read(UC_ARM_REG_R0)
     live, files = scalar("fixture_live"), scalar("fixture_file_open")
     heap_budget = scalar("fixture_heap_budget")
@@ -131,6 +175,8 @@ def execute(output: Path, offset: int) -> dict[str, object]:
         and files == 0
         and heap_budget == 32768
         and engine_peak <= heap_budget
+        and scalar("fixture_io_checks") == 9
+        and len(phase_metrics) == CASE_COUNT + 12
         and stack <= metrics["min_sp"] <= initial_sp
     )
     report: dict[str, object] = {
@@ -157,6 +203,9 @@ def execute(output: Path, offset: int) -> dict[str, object]:
         "file_handles_peak": scalar("fixture_file_peak"),
         "publications": scalar("fixture_publish"),
         "cases": rows,
+        "io_cases": io_rows,
+        "io_failure_checks": scalar("fixture_io_checks"),
+        "phase_execution": phase_metrics,
         "basic_blocks": metrics["blocks"],
         "host_seconds": round(time.monotonic() - started, 3),
     }

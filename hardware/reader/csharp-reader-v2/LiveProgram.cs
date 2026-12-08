@@ -58,8 +58,10 @@ internal static class LiveProgram
                 if (mode == "inspect")
                 {
                     ReaderEndpoint rom = DevicePath.RequireRom(DevicePath.Inventory());
-                    RomProfile.Require(new WindowsDescriptors(new WindowsNative())
-                                           .Describe(rom.Path, rom.Identity));
+                    Descriptor descriptor = new WindowsDescriptors(new WindowsNative())
+                                                .Describe(rom.Path, rom.Identity);
+                    DescriptorLog.Write("rom-inspection", descriptor, Log);
+                    RomProfile.Require(descriptor);
                     Log(Data.Map("event", "result", "status", "rom-inspected-no-commands",
                                  "path_sha256", ReaderWorkflow.PathHash(rom.Path),
                                  "usb_port_sha256", rom.Port, "input_api_capacity", 65,
