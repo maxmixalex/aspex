@@ -6,6 +6,7 @@
 #include "aspex_transient_service.h"
 #include "aspex_system_information_service.h"
 #include "aspex_display.h"
+#include "aspex_executable_memory_service.h"
 
 ax_status ax_system_query(void*, ax_u32, ax_u32, struct ax_service*);
 extern const struct ax_text_service ax_scoped_text;

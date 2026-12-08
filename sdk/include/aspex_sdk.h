@@ -5,8 +5,10 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* The API is borrowed until main/exit returns. The application must not keep
- * it across invocations. This SDK has no threads or recursive application run. */
+/* The API is borrowed for this invocation; never retain it across invocations.
+ * The C library and this facade belong to the foreground. Optional computation
+ * tasks have a separate restricted contract in aspex_threads.h. No recursive
+ * application run is provided. */
 const struct ax_api* aspex_api(void);
 /* Optional stdout/stderr sink; return bytes accepted, or a negative error.
  * With no sink, standard streams report ENOSYS instead of pretending to print. */

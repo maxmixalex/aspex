@@ -4,7 +4,10 @@
   "apps": [
     {
       "artifact": "system-information-0.1.0",
-      "sources": ["system_info.c", "common.c"],
+      "sources": [
+        "system_info.c",
+        "common.c"
+      ],
       "name": "SYSTEM_INFORMATION",
       "display_name": "System Information",
       "description": "Verified API, firmware and logical-volume capacity. Unknown hardware fields remain unavailable.",
@@ -14,11 +17,17 @@
       "stack_bytes": 8192,
       "heap_bytes": 0,
       "entry_kind": "gui",
-      "standard_c": true
+      "standard_c": true,
+      "sdk_libraries": [
+        "uikit"
+      ]
     },
     {
       "artifact": "bounded-benchmark-0.1.0",
-      "sources": ["benchmark.c", "common.c"],
+      "sources": [
+        "benchmark.c",
+        "common.c"
+      ],
       "name": "BOUNDED_BENCHMARK",
       "display_name": "Benchmark",
       "description": "User-started bounded arithmetic, copy, allocation and drawing workloads. Original raw timer units with cancellation.",
@@ -28,7 +37,10 @@
       "stack_bytes": 8192,
       "heap_bytes": 0,
       "entry_kind": "gui",
-      "standard_c": true
+      "standard_c": true,
+      "sdk_libraries": [
+        "uikit"
+      ]
     }
   ]
 }

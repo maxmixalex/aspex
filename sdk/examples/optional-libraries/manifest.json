@@ -18,7 +18,8 @@
       "sdk_libraries": [
         "unicode",
         "softgfx",
-        "mathui"
+        "mathui",
+        "uikit"
       ]
     }
   ]

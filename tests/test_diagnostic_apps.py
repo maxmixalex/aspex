@@ -37,6 +37,7 @@ def compile_command(binary: Path) -> list[str]:
             str(ROOT / "apps/diagnostics" / name)
             for name in ("common.c", "system_info.c", "benchmark.c", "tests/contract.c")
         ],
+        str(ROOT / "sdk/src/ax_ui.c"),
         "-o",
         str(binary),
     ]

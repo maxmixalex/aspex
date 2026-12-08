@@ -40,6 +40,8 @@ SOURCES = [
     "migration/src/environment.c",
     "migration/src/native.c",
     "services/src/stock19148.c",
+    "services/src/threads.c",
+    "services/src/threads19148.c",
     "services/src/system_services.c",
     "services/src/text_scope.c",
     "services/src/text.c",
@@ -82,6 +84,7 @@ ARM_BOUNDARIES = {
     *(source for source in SOURCES if source.startswith("integration/")),
     "migration/src/native.c",
     "services/src/stock19148.c",
+    "services/src/threads19148.c",
     "services/src/text19148.c",
     "services/src/graphics19148.c",
     "storage/src/stock19148.c",
@@ -109,6 +112,11 @@ def main() -> None:
         "--version", type=lambda x: int(x, 0), default=project_versions(ROOT).runtime_module
     )
     parser.add_argument("--toolchain-prefix", default=os.getenv("CROSS_COMPILE", "arm-none-eabi-"))
+    parser.add_argument(
+        "--experimental-threads",
+        action="store_true",
+        help="enable development original-OS computation tasks; acceptance required",
+    )
     parser.add_argument(
         "--experimental-services",
         action="store_true",
@@ -187,6 +195,8 @@ def main() -> None:
     ]
     if args.experimental_services:
         flags.append("-DASPEX_EXPERIMENTAL_SERVICES=1")
+    if args.experimental_threads:
+        flags.append("-DASPEX_EXPERIMENTAL_THREADS=1")
     if args.experimental_memory_reserve:
         flags.append("-DASPEX_EXPERIMENTAL_MEMORY_RESERVE=1")
     if args.split_shell:
@@ -332,6 +342,7 @@ def main() -> None:
             sources=source_hashes,
             source_snapshot="source-snapshot",
             experimental_system_services=args.experimental_services,
+            experimental_threads=args.experimental_threads,
             instruction_set=args.instruction_set,
             split_shell=args.split_shell,
             shell_elf_sha256=(

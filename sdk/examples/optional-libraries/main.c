@@ -7,6 +7,7 @@
 #include "ax_mathdoc.h"
 #include "ax_mathui.h"
 #include "ax_softgfx.h"
+#include "ax_ui.h"
 #include <string.h>
 
 #define EDIT_NODES 16u
@@ -38,6 +39,7 @@ struct drawing {
   void *surface, *graphics_context, *text_context;
   int32_t cursor_x, cursor_y;
   unsigned cursor_found;
+  struct axui controls;
 };
 
 static void label(int32_t x, int32_t y, const char* text) {
@@ -194,17 +196,28 @@ static ax_status submit(struct drawing* drawing) {
       return status;
     font_missing_count = metrics.missing_count;
   }
+  axui_header(&drawing->controls,
+              axui_label(&drawing->controls, document_mode ? "Math results" : "Math editor",
+                         document_mode ? "数学结果" : "数学编辑"));
+  const char* keys[6];
+  const char* const edit_en[6] = {"Next", "Result", "Digit", "Type", "Delete", "Exit"};
+  const char* const edit_zh[6] = {"下项", "结果", "数字", "输入", "删除", "退出"};
+  const char* const result_en[6] = {"Next", "Edit", "Reuse", "", "All", "Exit"};
+  const char* const result_zh[6] = {"下项", "编辑", "复用", "", "整体", "退出"};
+  for (unsigned i = 0; i < 6; ++i)
+    keys[i] = axui_label(&drawing->controls, document_mode ? result_en[i] : edit_en[i],
+                         document_mode ? result_zh[i] : edit_zh[i]);
+  axui_softkeys(&drawing->controls, keys);
+  if (drawing->controls.status)
+    return drawing->controls.status;
   ax_status status = aspex_display_present(api);
   return status == AX_E_UNAVAILABLE ? AX_OK : status;
 }
 static ax_status draw(struct drawing* drawing) {
   (void)axg_fill(&canvas, (struct axg_rect){0, 0, 256, 127}, 0);
-  label(4, 2, document_mode ? "SDK DOCUMENT / SELECT SUBEXPRESSION" : "SDK MATH / EDIT FIELDS");
-  if (!document_mode)
-    label(160, 2, template_names[page]);
   if (!drawing->text)
     label(4, 17, "Unicode round trip OK; font unavailable");
-  label(78, 32, drawing->graphics ? "BATCH GRAPHICS" : "LINE ADAPTER");
+  label(78, 32, document_mode ? "RESULT" : template_names[page]);
   if (font_missing_count)
     label(166, 32, "FONT SUB");
   drawing->cursor_found = 0;
@@ -256,9 +269,6 @@ static ax_status draw(struct drawing* drawing) {
     char digit = (char)('0' + input_digit);
     (void)axg_text(&canvas, 190, 106, &digit, 1, 255);
   }
-  label(4, 118,
-        document_mode ? "F1 NEXT F2 EDIT F3 REUSE F5 ROOT F6 EXIT"
-                      : "F1 NEXT F2 DOC F4 TYPE F5 DEL F6 EXIT");
   return submit(drawing);
 }
 static int action(ax_u32 key) {
@@ -318,7 +328,7 @@ int main(void) {
   const struct ax_api* api = aspex_api();
   struct drawing drawing = {.api = api, .surface = api->managed_surface(api->context)};
   int result = 0;
-  if (!drawing.surface)
+  if (!drawing.surface || axui_init(&drawing.controls, api, drawing.surface))
     return 1;
   if (!unicode_roundtrip() || !set_template() || !set_document() || setup_services(&drawing)) {
     result = 2;

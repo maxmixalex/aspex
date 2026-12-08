@@ -392,7 +392,7 @@ and [AXF distribution](docs/development/native-app-distribution.md)
 ([中文](docs/zh-CN/native-app-distribution.md)).
 
 Optional application libraries: [English / 中文](sdk/optional-libraries.md).
-Select `unicode`, `softgfx`, `mathui` or `paged` with the manifest's `sdk_libraries`
+Select `unicode`, `softgfx`, `mathui`, `uikit` or `paged` with the manifest's `sdk_libraries`
 array. The SDK contains their complete MIT source, headers and independent
 archive builder; they are not linked into the resident Runtime. Build the
 separate six-template example using its own manifest:
@@ -469,12 +469,12 @@ poetry run python apps/build.py --manifest sdk/examples/cpp-hello/manifest.json 
 
 | 要完成的工作 | 包内入口 |
 |---|---|
-| Unicode 编解码、软件图形、数学排版与原文子表达式导航 | [四个可选 MIT 库](sdk/optional-libraries.md)、[数学图形示例](sdk/examples/optional-libraries/README.md) |
+| Unicode 编解码、软件图形、数学排版、屏幕控件与原文子表达式导航 | [五个可选 MIT 库](sdk/optional-libraries.md)、[数学图形示例](sdk/examples/optional-libraries/README.md) |
 | 有界缓存处理较大的逻辑数据 | [显式分页](sdk/paged-memory.md)、[Memory Benchmark](sdk/examples/memory-benchmark/README.md) |
 | 查询字体、批量绘图、显示、临时文件与只读存储服务 | [版本化服务与生命周期](sdk/native-services.md) |
 | 独立 C++17 容器、文件和 RAII | [C++ Hello](sdk/examples/cpp-hello/README.md) |
 
-`unicode`、`softgfx`、`mathui`、`paged` 仅链接到显式选择它们的应用。数学库不求值，
+`unicode`、`softgfx`、`mathui`、`uikit`、`paged` 仅链接到显式选择它们的应用。数学库不求值，
 不是 CAS 或原厂数学对象接口。分页通过偏移与短期 view 使用缓存，不改变 malloc/new、
 MMU 或原厂 pager，也不能使大型 AXF 自动装入 RAM。Gray8 不代表 256 个物理灰阶。
 服务 ID1/2/5 在默认 Runtime 中关闭；ID3/4 分别提供临时文件与只读存储信息。

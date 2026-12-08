@@ -13,6 +13,7 @@ SOURCES = {
     "softgfx": ("sdk/src/ax_softgfx.c", "sdk/src/ax_font.c", "sdk/tests/graphics_test.c"),
     "mathui": ("sdk/src/ax_mathui.c", "sdk/tests/mathui_test.c"),
     "mathdoc": ("sdk/src/ax_mathdoc.c", "sdk/tests/mathdoc_test.c"),
+    "uikit": ("sdk/src/ax_ui.c", "sdk/tests/ui_test.c"),
 }
 
 
@@ -30,6 +31,8 @@ def compile_command(output: Path, name: str) -> list[str]:
         "-no-pie",
         "-I",
         str(ROOT / "sdk/include"),
+        "-I",
+        str(ROOT / "services/include"),
         *[str(ROOT / source) for source in SOURCES[name]],
         "-o",
         str(output),
@@ -61,6 +64,9 @@ class ExtensionContracts(unittest.TestCase):
 
     def test_math_documents_and_exact_reuse(self) -> None:
         self.verify("mathdoc")
+
+    def test_lcd_controls_and_optional_fonts(self) -> None:
+        self.verify("uikit")
 
 
 if __name__ == "__main__":

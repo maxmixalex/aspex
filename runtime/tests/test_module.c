@@ -20,6 +20,8 @@ static int32_t read_source(void* context, uint32_t offset, void* output, uint32_
   ++requests;
   if (requests == fail_read)
     return (int32_t)bytes - 1;
+  /* The exact source span was checked above; loader supplies this output span. */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(output, source_bytes + offset, bytes);
   return (int32_t)bytes;
 }
@@ -30,6 +32,8 @@ static void* allocate(void* context, uint32_t bytes) {
   raw_bytes = bytes;
   owned = malloc(bytes + 32);
   assert(owned);
+  /* Fill the whole allocation, including both independently checked canaries. */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memset(owned, 0xA5, bytes + 32);
   raw = owned + alignment;
   ++allocations;
@@ -64,10 +68,13 @@ static void setup(void) {
   assert(!owned);
   requests = fail_read = allocations = releases = publishes = alignment = raw_bytes = 0;
   fail_allocate = fail_publish = 0;
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memset(source_bytes, 0, sizeof(source_bytes));
   struct axrt_header header = {AXRT_MAGIC,  AXRT_FORMAT, 64, AX_REV19148, 0x3010a,
                                IMAGE_BYTES, BSS_BYTES,   0,  RELOCATIONS, sizeof(source_bytes),
                                0,           0,           {0}};
+  /* This fixed-size header is smaller than the fixture source array. */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(source_bytes, &header, sizeof(header));
   for (uint32_t i = 0; i < RELOCATIONS; ++i) {
     axl_w32(source_bytes + 64 + 4 + 4 * i, IMAGE_BYTES + 1);

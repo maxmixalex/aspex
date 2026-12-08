@@ -4,6 +4,7 @@
 #include "stock19148_profile.h"
 #include <assert.h>
 #include <string.h>
+#include <stdlib.h>
 
 static ax_u32 surface[12];
 static unsigned borrowed, restored, painted, prepared, begun, ended;
@@ -12,6 +13,14 @@ static ax_status language_status;
 static unsigned status_calls, space_calls;
 static ax_status information_failure;
 static unsigned display_requests;
+static unsigned code_publications;
+void ax_stock_publish_code(void* memory, unsigned int bytes) {
+  assert(memory && bytes);
+  ++code_publications;
+}
+static void* allocate(ax_u32 bytes) {
+  return malloc(bytes);
+}
 ax_status ax_services_display_present(void* context) {
   struct ax_service_scope* scope = ax_resource_scope(context);
   if (!scope)
@@ -60,8 +69,8 @@ static void surface_restore(void* p) {
   assert(p == surface);
   restored++;
 }
-static const struct ax_resource_backend resources = {.surface = surface_get,
-                                                     .redraw = surface_restore};
+static const struct ax_resource_backend resources = {
+    .allocate = allocate, .release = free, .surface = surface_get, .redraw = surface_restore};
 static ax_status unused_open(void* context, const char* path, ax_u32 flags, void** output) {
   (void)context;
   (void)path;
@@ -181,6 +190,7 @@ int main(void) {
   assert(aspex_query_service(&api, AX_SERVICE_DISPLAY, 2, &result) == AX_E_ABI);
   assert(aspex_display_present(NULL) == AX_E_UNAVAILABLE);
   assert(aspex_query_service(&api, AX_SERVICE_TRANSIENT_FILES, 1, &result) == AX_E_UNAVAILABLE);
+  assert(aspex_query_service(&api, AX_SERVICE_THREADS, 1, &result) == AX_E_UNAVAILABLE);
   scope.paths = &query_paths;
   assert(aspex_query_service(&api, AX_SERVICE_TRANSIENT_FILES, 2, &result) == AX_E_ABI);
   assert(aspex_query_service(&api, AX_SERVICE_TRANSIENT_FILES, 1, &result) == AX_OK);
@@ -218,6 +228,17 @@ int main(void) {
   assert(information->original_space(NULL, &space) == AX_E_HANDLE);
   result = unchanged;
 #ifdef ASPEX_EXPERIMENTAL_SERVICES
+  assert(aspex_query_service(&api, AX_SERVICE_EXECUTABLE_MEMORY, 1, &result) == AX_OK);
+  const struct ax_executable_memory_api* executable = result.table;
+  assert(executable->size == sizeof(*executable) && executable->version == 1);
+  void* code = ax_app_mem_alloc(&scope, 64);
+  assert(code && executable->publish(&scope, code, 64) == AX_OK && code_publications == 1);
+  assert(executable->publish(&scope, code, 65) != AX_OK && code_publications == 1);
+  assert(executable->publish(&scope, &scope, sizeof(scope)) != AX_OK);
+  assert(executable->publish(&scope, code, 0) != AX_OK);
+  assert(executable->publish(NULL, code, 1) != AX_OK);
+  ax_app_mem_free(&scope, code);
+  assert(executable->publish(&scope, code, 1) != AX_OK && code_publications == 1);
   assert(aspex_query_service(&api, AX_SERVICE_TEXT, 1, &result) == AX_OK);
   assert(result.id == AX_SERVICE_TEXT && result.version == 1 && result.context == &scope);
   assert(result.table == &ax_scoped_text && result.table_bytes == sizeof(ax_scoped_text));

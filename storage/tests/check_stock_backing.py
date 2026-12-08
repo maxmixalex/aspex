@@ -47,6 +47,7 @@ NAMES = (
     "ax_exchange_open_readonly_reserved",
     "ax_exchange_read_begin",
     "ax_exchange_read_end",
+    "ax_exchange_resize_probe",
 )
 BOUNDARIES = {name: 0x400100 + i * 4 for i, name in enumerate(NAMES)}
 
@@ -104,6 +105,7 @@ class Stock:
         self.mutate_selector_on_sync = False
         self.close_volume_error = 0
         self.read_lease = 0
+        self.resize_probe_error = 0
         self.uc.hook_add(UC_HOOK_CODE, self.hook)
 
     def string(self, pointer: int, wide: bool = False) -> str:
@@ -208,6 +210,8 @@ class Stock:
             elif name == "ax_exchange_read_end":
                 assert a == HEAP + 8192 and self.read_lease == b
                 self.read_lease = 0
+            elif name == "ax_exchange_resize_probe":
+                result = self.resize_probe_error
             elif name == "ax_exchange_get_status":
                 assert a == HEAP + 8192
                 self.uc.mem_write(b, words(*self.volume_status))
@@ -311,6 +315,33 @@ class BackingContract(unittest.TestCase):
             self.assertEqual(reserve, 4 * 1024 * 1024)
             self.assertNotIn("write", [name for name, _ in stock.events])
             self.assertEqual(len(stock.handles), 1)
+            self.assertEqual(stock.invoke("ax_exchange_stock_close", HEAP + 8192), 0)
+
+    def test_plan_includes_original_cluster_rounding_and_retained_copy(self) -> None:
+        stock = self.fixture()
+        self.assertEqual(stock.invoke("ax_exchange_stock_plan", 0, 65536, 0, HEAP + 256), 0)
+        allocated, additional, free_after, reserve = struct.unpack(
+            "<4I", stock.uc.mem_read(HEAP + 256, 16)
+        )
+        self.assertEqual((allocated, additional), (2049 * 16384, 2049 * 16384))
+        self.assertEqual(free_after + additional, 6000 * 16384)
+        self.assertEqual(reserve, 4 * 1024 * 1024)
+        self.assertFalse(stock.files or stock.handles)
+        for copy in (False, True):
+            stock = self.fixture()
+            stock.files["ASPEXUSB.DAT"] = 4096 + 8192 * 512
+            self.assertEqual(stock.invoke("ax_exchange_stock_open", 0, HEAP), 0)
+            stock.resize_probe_error = -6 if copy else 0
+            self.assertEqual(
+                stock.invoke("ax_exchange_stock_plan", HEAP + 8192, 65536, 1, HEAP + 256), 0
+            )
+            allocated, additional, free_after, reserve = struct.unpack(
+                "<4I", stock.uc.mem_read(HEAP + 256, 16)
+            )
+            self.assertEqual(allocated, 2049 * 16384)
+            self.assertEqual(additional, (2049 if copy else 2049 - 257) * 16384)
+            self.assertEqual(free_after + additional, 6000 * 16384)
+            self.assertNotIn("write", [name for name, _ in stock.events])
             self.assertEqual(stock.invoke("ax_exchange_stock_close", HEAP + 8192), 0)
 
     def test_usage_rejects_inconsistent_allocation_counts_and_other_open_error(self) -> None:

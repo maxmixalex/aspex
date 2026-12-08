@@ -484,6 +484,20 @@ int main(void) {
   assert(!ax_app_mem_alloc(&s, 0));
   assert(!ax_app_mem_alloc(&s, UINT32_MAX));
   unsigned char* p = ax_app_mem_alloc(&s, 16);
+  assert(ax_resource_owned_memory(&s, p, 16) == AX_OK);
+  assert(ax_resource_owned_memory(&s, p + 3, 13) == AX_OK);
+  assert(ax_resource_owned_memory(&s, p + 3, 14) == AX_E_HANDLE);
+  assert(ax_resource_owned_memory(&s, p + 16, 1) == AX_E_HANDLE);
+  assert(ax_resource_owned_memory(&s, p, 0) == AX_E_ARGUMENT);
+  assert(ax_resource_owned_memory(&s, NULL, 1) == AX_E_ARGUMENT);
+  /* Deliberately invalid sentinel verifies rejection before dereference. */
+  // NOLINTNEXTLINE(performance-no-int-to-ptr)
+  assert(ax_resource_owned_memory(&s, (void*)UINTPTR_MAX, 2) == AX_E_ARGUMENT);
+  struct ax_service_scope foreign;
+  ax_resource_scope_begin(&foreign, s.app_id, &backend);
+  assert(ax_resource_owned_memory(&foreign, p, 16) == AX_E_HANDLE);
+  assert(ax_services_end(&foreign) == AX_OK);
+  assert(ax_resource_owned_memory(&foreign, p, 1) == AX_E_HANDLE);
   assert(p && (uintptr_t)p % 8 == 0);
   assert(!memcmp(p, (char[16]){0}, 16));
   /* Exactly the 16 bytes successfully allocated above are initialized. */
@@ -499,6 +513,7 @@ int main(void) {
   assert(p && p[7] == 0xA5 && s.bytes == 8);
   assert(ax_app_mem_free(&s, (void*)1) == AX_E_HANDLE);
   assert(ax_app_mem_free(&s, p) == 0);
+  assert(ax_resource_owned_memory(&s, p, 1) == AX_E_HANDLE);
   assert(ax_app_mem_free(&s, p) == AX_E_HANDLE);
   p = ax_app_mem_alloc(&s, 128 * 1024);
   assert(p);

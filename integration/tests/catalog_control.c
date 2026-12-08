@@ -495,6 +495,13 @@ ax_status ax_exchange_stock_usage(struct ax_exchange* volume, struct ax_exchange
   *out = (struct ax_exchange_stock_usage){100, 50, 10, 20, 10, 20, 5};
   return AX_OK;
 }
+ax_status ax_exchange_stock_plan(struct ax_exchange* volume, ax_u32 sectors, int grow,
+                                 struct ax_exchange_stock_plan* out) {
+  assert(volume == (grow ? (struct ax_exchange*)fixture.parent : NULL));
+  assert(sectors == 65536);
+  *out = (struct ax_exchange_stock_plan){64, 32, 16, 4};
+  return AX_OK;
+}
 ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops) {
 #if defined(ASPEX_SPLIT_SHELL)
   assert(fixture.modules_live == 1);
@@ -516,6 +523,11 @@ ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops)
   assert(ops->storage_usage(ops->context, &usage) == AX_OK);
   assert(usage.known == 15 && usage.active_bytes == 20 && usage.backup_bytes == 10 &&
          usage.other_bytes == 20 && usage.reserve_bytes == 5);
+  struct ax_shell_storage_plan plan = {.size = sizeof(plan)};
+  assert(ops->storage_plan && ops->storage_plan(NULL, 65536, 1, &plan) == AX_E_ARGUMENT);
+  assert(ops->storage_plan(ops->context, 65536, 1, &plan) == AX_OK);
+  assert(plan.known == 15 && plan.requested_sectors == 65536 && plan.allocated_bytes == 64 &&
+         plan.additional_bytes == 32 && plan.original_free_after == 16 && plan.reserve_bytes == 4);
   fixture.operations = ops;
   ++fixture.runs;
   if (fixture.scenario == DEFERRED || fixture.scenario == DEFERRED_ORPHAN ||
@@ -539,7 +551,10 @@ ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops)
       fixture.handoff_fail = 0;
       assert(ops->defer_launch(ops->context, path, snapshot, sizeof(snapshot)) == AX_OK);
       assert(ops->defer_launch(ops->context, path, snapshot, sizeof(snapshot)) == AX_E_BUSY);
+      /* Destroy bounded source arrays to prove the handoff owns copies. */
+      // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
       memset(path, 'X', sizeof(path));
+      // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
       memset(snapshot, 0, sizeof(snapshot));
     } else if (fixture.runs == 2) {
       const unsigned expected[] = {0x1234, 0x5678};

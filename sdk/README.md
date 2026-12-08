@@ -33,7 +33,7 @@ each SDK extraction. Ordinary C builds do not require the optional C++ inputs.
 | Write C with `main` or the direct ABI | The example and C-library contract below |
 | Add containers and RAII | [Optional synchronous C++17](cpp-profile.md) |
 | Discover text, batch graphics and display requests | [Versioned native services](native-services.md) |
-| Convert Unicode or compose software images/math layout | [Application-side static libraries](optional-libraries.md) |
+| Convert Unicode or draw images, math and LCD controls | [Application-side static libraries](optional-libraries.md) |
 | Process larger data with a bounded cache | [Explicit paged storage](paged-memory.md), [Memory Benchmark](examples/memory-benchmark/README.md) |
 
 The [Hello World tutorial](../docs/development/hello-world.md) builds a standalone

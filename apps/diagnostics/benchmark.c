@@ -9,9 +9,11 @@
 #endif
 
 static ax_u8 source[1024], destination[1024];
-static const char* const names[DIAG_WORK_COUNT] = {
-    "INTEGER ARITHMETIC", "SOFT FLOAT ARITHMETIC", "NEWLIB MEMCPY",    "RUNTIME ALLOC / FREE",
-    "BASIC PIXELS",       "OPTIONAL BATCH DRAW",   "BASIC ASCII TEXT", "OPTIONAL FONT DRAW"};
+static const char* const names[DIAG_WORK_COUNT] = {"Integer math",  "Decimal math", "Memory copy",
+                                                   "Memory blocks", "Pixels",       "Image draw",
+                                                   "Simple text",   "System text"};
+static const char* const chinese_names[DIAG_WORK_COUNT] = {
+    "整数运算", "小数运算", "内存复制", "内存分配", "像素绘制", "图像绘制", "简易文字", "系统文字"};
 static ax_status batch(const struct diag_optional* optional) {
 #ifdef AX_API_V1_8_BYTES
   struct ax_graphics_blit request = {sizeof(request),
@@ -147,43 +149,51 @@ void diag_measure(const struct diag_ui* ui, enum diag_work work, struct diag_mea
   output->ended = api->time_now();
   output->delta = output->ended - output->started;
 }
-static void draw(const struct diag_ui* ui, enum diag_work work,
-                 const struct diag_measurement* result, int measured) {
-  diag_clear(ui);
-  diag_text(ui, 4, "ASPEX BOUNDED BENCHMARK");
-  diag_text(ui, 19, names[work]);
+static void draw(struct diag_ui* ui, enum diag_work work, const struct diag_measurement* result,
+                 int measured, int detail) {
+  diag_begin(ui, "Benchmark", "性能测试");
+  axui_section(&ui->controls, 15, diag_label(ui, names[work], chinese_names[work]));
+  const char* unit = work == DIAG_COPY       ? diag_label(ui, "Bytes copied", "复制字节")
+                     : work >= DIAG_TEXT     ? diag_label(ui, "Characters", "字符数")
+                     : work >= DIAG_PIXELS   ? diag_label(ui, "Pixels", "像素数")
+                     : work == DIAG_ALLOCATE ? diag_label(ui, "Memory blocks", "内存块数")
+                                             : diag_label(ui, "Iterations", "循环次数");
   if (!measured) {
-    diag_text(ui, 36, "READY - PRESS F3 TO START");
-    diag_text(ui, 51, "F6 OR ON CANCELS WHILE RUNNING");
-    diag_text(ui, 69, "TIME: ORIGINAL RAW UNITS");
-    diag_text(ui, 83, "NO MS / HZ / CPU SPEED CLAIM");
-    diag_text(ui, 97, "FIXED WORKLOAD. POLLING INCLUDED.");
+    const ax_u32 counts[] = {16384, 4096, 524288, 256, 8192, 8192, 256, 256};
+    diag_row(ui, 34, diag_label(ui, "Status", "状态"), diag_label(ui, "Ready", "就绪"));
+    diag_value(ui, 54, unit, counts[work]);
+    diag_row(ui, 74, diag_label(ui, "Time unit", "计时单位"),
+             diag_label(ui, "System ticks", "系统计时单位"));
+  } else if (detail) {
+    diag_value(ui, 32, diag_label(ui, "Start ticks", "开始计时值"), result->started);
+    diag_value(ui, 48, diag_label(ui, "End ticks", "结束计时值"), result->ended);
+    diag_value(ui, 64, diag_label(ui, "Elapsed ticks", "计时差值"), result->delta);
+    diag_value(ui, 80, diag_label(ui, "Checksum", "校验值"), result->checksum);
+    if (result->status)
+      diag_value(ui, 96, diag_label(ui, "Status code", "状态代码"),
+                 (uint64_t)-(int64_t)result->status);
   } else {
-    diag_text(ui, 34,
-              result->status == AX_OK              ? "COMPLETE"
-              : result->status == AX_E_CANCELLED   ? "CANCELLED - PARTIAL WORK"
-              : result->status == AX_E_UNAVAILABLE ? "UNAVAILABLE"
-                                                   : "STOPPED WITH ERROR");
-    diag_field(ui, 47,
-               work == DIAG_COPY       ? "BYTES: "
-               : work >= DIAG_TEXT     ? "CHARACTERS: "
-               : work >= DIAG_PIXELS   ? "PIXELS: "
-               : work == DIAG_ALLOCATE ? "ALLOC / FREE PAIRS: "
-                                       : "ITERATIONS: ",
-               result->completed);
-    if (result->timed) {
-      diag_field(ui, 59, "RAW START: ", result->started);
-      diag_field(ui, 71, "RAW END: ", result->ended);
-      diag_field(ui, 83, "RAW DELTA: ", result->delta);
-    } else
-      diag_text(ui, 65, "NO TIMING COLLECTED");
-    if (result->status != AX_OK && result->status != AX_E_CANCELLED)
-      diag_field(ui, 97, "ERROR CODE MAGNITUDE: ", (uint64_t)-(int64_t)result->status);
+    const char* state = result->status == AX_OK            ? diag_label(ui, "Complete", "完成")
+                        : result->status == AX_E_CANCELLED ? diag_label(ui, "Cancelled", "已取消")
+                        : result->status == AX_E_UNAVAILABLE
+                            ? diag_label(ui, "Unavailable", "不可用")
+                            : diag_label(ui, "Stopped", "已停止");
+    diag_row(ui, 34, diag_label(ui, "Status", "状态"), state);
+    diag_value(ui, 54, unit, result->completed);
+    if (result->timed)
+      diag_value(ui, 74, diag_label(ui, "Elapsed ticks", "计时差值"), result->delta);
     else
-      diag_hex(ui, 97, "CHECKSUM: ", result->checksum);
-    diag_text(ui, 107, "U32 DELTA. ORIGINAL UNITS. POLL IN.");
+      diag_row(ui, 74, diag_label(ui, "Elapsed ticks", "计时差值"), "--");
+    axui_text(&ui->controls, 5, 98, 246, diag_label(ui, "Includes key checks", "含按键检查耗时"),
+              5);
   }
-  diag_text(ui, 119, "F1 NEXT   F3 RUN   F6 EXIT");
+  const char* const keys[6] = {
+      "Next", measured ? (detail ? "Back" : "Info") : "", measured ? "Again" : "Run", "", "",
+      "Exit"};
+  const char* const zh[6] = {
+      "下项", measured ? (detail ? "返回" : "详情") : "", measured ? "再测" : "开始", "", "",
+      "退出"};
+  diag_keys(ui, keys, zh);
 }
 int diag_benchmark_main(const struct ax_api* api) {
   struct diag_ui ui;
@@ -191,23 +201,28 @@ int diag_benchmark_main(const struct ax_api* api) {
     return 1;
   enum diag_work work = DIAG_INTEGER;
   struct diag_measurement result = {0};
-  int measured = 0;
+  int measured = 0, detail = 0;
   for (;;) {
-    draw(&ui, work, &result, measured);
+    draw(&ui, work, &result, measured, detail);
     ax_u32 key = diag_key(&ui);
     if (key == AX_KEY_F6 || key == AX_KEY_ON_C)
       return diag_close(&ui);
     if (key == AX_KEY_F1 || key == AX_KEY_RIGHT) {
       work = (enum diag_work)((work + 1) % DIAG_WORK_COUNT);
-      measured = 0;
+      measured = detail = 0;
     } else if (key == AX_KEY_LEFT) {
       work = (enum diag_work)((work + DIAG_WORK_COUNT - 1) % DIAG_WORK_COUNT);
-      measured = 0;
+      measured = detail = 0;
+    } else if (key == AX_KEY_F2 && measured) {
+      detail = !detail;
     } else if (key == AX_KEY_F3) {
-      diag_clear(&ui);
-      diag_text(&ui, 8, names[work]);
-      diag_text(&ui, 27, "RUNNING - F6 OR ON TO CANCEL");
-      diag_text(&ui, 43, "BOUNDED WORK. PLEASE WAIT.");
+      detail = 0;
+      diag_begin(&ui, "Benchmark", "性能测试");
+      axui_section(&ui.controls, 15, diag_label(&ui, names[work], chinese_names[work]));
+      axui_text(&ui.controls, 5, 39, 246, diag_label(&ui, "Running...", "正在测试"), 7);
+      const char* const cancel[6] = {"", "", "", "", "", "Cancel"};
+      const char* const zh[6] = {"", "", "", "", "", "取消"};
+      diag_keys(&ui, cancel, zh);
       ax_status presented = diag_present(&ui);
       if (presented != AX_OK && presented != AX_E_UNAVAILABLE)
         return diag_close(&ui);

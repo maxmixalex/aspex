@@ -588,6 +588,45 @@ static ax_status reopen_selected(struct ax_exchange** volume, ax_status operatio
   ax_status opened = ax_exchange_stock_open(0, volume);
   return operation ? operation : closed ? closed : opened;
 }
+ax_status ax_exchange_stock_plan(struct ax_exchange* volume, ax_u32 sectors, int grow,
+                                 struct ax_exchange_stock_plan* output) {
+  if (!output)
+    return AX_E_ARGUMENT;
+  *output = (struct ax_exchange_stock_plan){0};
+  if (sectors < 128u || sectors > (0x7fffffffu - AX_EXCHANGE_HEADER_BYTES) / 512u)
+    return AX_E_RANGE;
+  struct ax_exchange_stock_space space;
+  ax_status status = ax_exchange_stock_space(&space);
+  if (status)
+    return status;
+  ax_u32 existing = 0;
+  if (grow) {
+    struct ax_exchange_stock_identity identity;
+    status = ax_exchange_stock_identity(volume, &identity);
+    if (status)
+      return status;
+    status = ax_exchange_resize_probe(volume, sectors);
+    if (!status)
+      existing = identity.backing_bytes;
+    else if (status != AX_E_UNAVAILABLE || identity.bank)
+      return status;
+    /* Copied migration retains the source, so the full target needs new
+     * clusters. The actual operation still checks target-name availability. */
+  } else if (volume || stock_volume || stock.descriptor >= 0) {
+    return AX_E_BUSY;
+  }
+  ax_u32 cluster = space.bytes_per_sector * space.sectors_per_cluster;
+  ax_u32 required = AX_EXCHANGE_HEADER_BYTES + sectors * 512u;
+  ax_u32 after = (required / cluster + (required % cluster != 0)) * cluster;
+  ax_u32 before = (existing / cluster + (existing % cluster != 0)) * cluster;
+  if (after < before || after - before > space.free_bytes ||
+      space.free_bytes - (after - before) < AX_EXCHANGE_ORIGINAL_RESERVE_BYTES)
+    return AX_EXCHANGE_E_NO_SPACE;
+  *output =
+      (struct ax_exchange_stock_plan){after, after - before, space.free_bytes - (after - before),
+                                      AX_EXCHANGE_ORIGINAL_RESERVE_BYTES};
+  return AX_OK;
+}
 ax_status ax_exchange_stock_resize(struct ax_exchange** volume, ax_u32 sectors) {
   if (!volume || !*volume || *volume != stock_volume)
     return AX_E_HANDLE;

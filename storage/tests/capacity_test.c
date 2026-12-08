@@ -134,6 +134,9 @@ static void interrupted_growth(void) {
   struct ax_exchange* volume;
   assert(ax_exchange_open(&io, &volume) == AX_OK);
   seed(volume);
+  ax_u32 writes_before_probe = medium.writes, syncs_before_probe = medium.syncs;
+  assert(ax_exchange_resize_probe(volume, 32 * 2048) == AX_OK);
+  assert(medium.writes == writes_before_probe && medium.syncs == syncs_before_probe);
   assert(ax_exchange_resize_prepare(volume, 32 * 2048) == AX_OK);
   assert(ax_exchange_host_begin(volume) == AX_E_BUSY);
   medium.size += 8192 + 17; /* Interrupted short allocation, including a partial sector. */
@@ -201,6 +204,9 @@ static void copied_legacy(void) {
   struct ax_exchange* volume;
   assert(ax_exchange_open(&before, &volume) == AX_OK);
   seed(volume);
+  ax_u32 writes_before_probe = old.writes, syncs_before_probe = old.syncs;
+  assert(ax_exchange_resize_probe(volume, 32 * 2048) == AX_E_UNAVAILABLE);
+  assert(old.writes == writes_before_probe && old.syncs == syncs_before_probe);
   assert(ax_exchange_resize_prepare(volume, 32 * 2048) == AX_E_UNAVAILABLE);
   next.fail_write = 7;
   assert(ax_exchange_copy(volume, &after, 32 * 2048) != AX_OK);

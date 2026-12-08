@@ -103,10 +103,20 @@ struct ax_service_scope {
   int32_t (*runtime_seal)(uint32_t*);
   /* A consumed file/directory error survives later volume-drain retries. */
   ax_status cleanup_error;
+#ifdef ASPEX_EXPERIMENTAL_THREADS
+  const struct ax_thread_backend* thread_backend;
+  void* foreground_thread;
+  struct ax_scope_thread* threads;
+  struct ax_scope_mutex* mutexes;
+  ax_u32 threads_closing;
+#endif
 };
 
 void ax_resource_scope_begin(struct ax_service_scope*, ax_u32, const struct ax_resource_backend*);
 struct ax_service_scope* ax_resource_scope(void*);
+/* Internal lifecycle validation; only the threads provider may accept a
+ * background caller. Ordinary resource entry points use ax_resource_scope. */
+struct ax_service_scope* ax_resource_scope_any(void*);
 /* begin makes an invocation-local API copy with its own context. */
 void ax_services_begin(struct ax_service_scope*, ax_u32, struct ax_api*);
 ax_status ax_services_share_volume(struct ax_service_scope*, struct ax_service_scope*);
@@ -149,6 +159,10 @@ extern const struct ax_storage_api ax_storage_services;
 void* ax_app_mem_alloc(void*, ax_u32);
 void* ax_app_mem_realloc(void*, void*, ax_u32);
 ax_status ax_app_mem_free(void*, void*);
+/* Validate a nonempty subspan of this foreground invocation's live managed
+ * allocation before a provider publishes executable bytes. No dereference of
+ * the candidate pointer and no address-space isolation claim. */
+ax_status ax_resource_owned_memory(void*, const void*, ax_u32);
 void* ax_app_managed_surface(void*);
 ax_status ax_app_managed_redraw(void*);
 #endif

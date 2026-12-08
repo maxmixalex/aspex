@@ -270,6 +270,9 @@ def check(axf: Path, elf: Path, output: Path, scenario: str, base: int) -> dict[
                 pixel(x, c, shade)
         elif offset == 64:
             raise AssertionError("Legacy redraw must not submit an application frame")
+        elif offset == 56:
+            assert a == SURFACE and borrowed
+            pixel(b, c, d)
         elif offset == 96:
             assert a == CONTEXT
             borrowed = scenario != "no_surface"
@@ -335,18 +338,57 @@ def check(axf: Path, elf: Path, output: Path, scenario: str, base: int) -> dict[
                         )
                         pixel(dx + x, dy + y, shade)
                 batch_calls += 1
-        elif offset == 0x208:
+        elif offset == 0x20C:
+            assert a == CONTEXT and u32(b) == 12
+            uc.mem_write(b, words(12) + b"en\0\0\0\0\0\0")
+        elif offset in (0x204, 0x208):
             assert a == CONTEXT and borrowed
             text = bytes(uc.mem_read(b, c)).decode("utf-8")
-            assert text == "Unicode: A中π" and bytes(uc.mem_read(d, 20)) == words(20, 1, 7, 1, 0)
-            rect, metrics = struct.unpack("<II", uc.mem_read(uc.reg_read(UC_ARM_REG_SP), 8))
-            assert bytes(uc.mem_read(rect, 20)) == words(20, 4, 14, 248, 16) and u32(metrics) == 56
-            if scenario == "text_error":
+            style = struct.unpack("<5I", uc.mem_read(d, 20))
+            assert style[:2] == (20, 1) and style[2] <= 7 and style[3] == 1
+            request, metrics = struct.unpack("<II", uc.mem_read(uc.reg_read(UC_ARM_REG_SP), 8))
+            assert u32(metrics) == 56
+            if offset == 0x204:
+                assert style[4] == 0 and request
+                uc.mem_write(
+                    metrics,
+                    words(
+                        56,
+                        len(text),
+                        len(text),
+                        0,
+                        len(text) * 6,
+                        0,
+                        0,
+                        len(text) * 6,
+                        7,
+                        len(text),
+                        c,
+                        len(text) * 6,
+                        len(text) * 6,
+                        0,
+                    ),
+                )
+            elif scenario == "text_error":
                 value = -7
             else:
-                x = 4
-                for char in text:
-                    # Explicit synthetic service glyphs, never claimed as original font pixels.
+                size, left, top, width, height = struct.unpack("<5I", uc.mem_read(request, 20))
+                assert size == 20 and left + width <= 256 and top + height <= 127
+                if not style[4]:
+                    assert text == "Unicode: A中π" and (left, top, width, height) == (
+                        4,
+                        14,
+                        248,
+                        16,
+                    )
+                else:
+                    assert style[4] == 1
+                fit = min(len(text), width // 6)
+                retained = text[:fit]
+                if fit < len(text) and fit >= 3:
+                    retained = retained[:-3] + "..."
+                for index, char in enumerate(retained):
+                    # Explicit synthetic service glyphs, never original font pixels.
                     bitmap = (
                         (31, 17, 31, 4, 31, 17, 31)
                         if char == "中"
@@ -356,9 +398,8 @@ def check(axf: Path, elf: Path, output: Path, scenario: str, base: int) -> dict[
                     )
                     for y, row in enumerate(bitmap):
                         for column in range(5):
-                            if row & (16 >> column):
-                                pixel(x + column, 16 + y, 7)
-                    x += 6
+                            if row & (16 >> column) and y + 2 < height:
+                                pixel(left + index * 6 + column, top + 2 + y, style[2])
                 missing = int(scenario == "font_substitution")
                 uc.mem_write(
                     metrics,
@@ -367,16 +408,16 @@ def check(axf: Path, elf: Path, output: Path, scenario: str, base: int) -> dict[
                         len(text),
                         len(text),
                         missing,
-                        x - 4,
+                        len(text) * 6,
                         0,
                         2,
-                        x - 4,
+                        len(text) * 6,
                         9,
-                        len(text),
-                        c,
-                        x - 4,
-                        x - 4,
-                        0,
+                        fit,
+                        len(text[:fit].encode("utf-8")),
+                        fit * 6,
+                        fit * 6,
+                        3 if fit < len(text) else 0,
                     ),
                 )
                 font_calls += 1

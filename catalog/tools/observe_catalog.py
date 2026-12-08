@@ -44,6 +44,7 @@ from emulator.input_keys import BUTTONS
 from emulator.observe import Observer, save, sha, signed, text_actions
 from emulator.observer_transport import ObservedRSP
 from firmware.sb_gate import inspect
+from tools.axrt import parse as parse_runtime
 from tools.json_data import float_value, int_value, list_value, load_object, object_value, str_value
 from tools.model_identity import check_model
 from tools.model_install import qemu_host_command
@@ -65,9 +66,8 @@ def load_runtime(binary: str | Path, build_dir: str | Path) -> RuntimeInput:
     binary = Path(binary).resolve(strict=True)
     build_dir = Path(build_dir).resolve(strict=True)
     data = binary.read_bytes()
+    parse_runtime(data)
     h = struct.unpack_from("<16I", data)
-    if h[0] != 0x54525841 or h[1] != 1 or h[2] != 64 or h[9] != len(data):
-        raise ValueError("invalid AXRT observation input")
     receipt = load_object(build_dir / "build.json")
     if receipt["sha256"] != sha(binary):
         raise ValueError("AXRT differs from its build receipt")

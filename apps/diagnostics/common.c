@@ -23,7 +23,7 @@ int diag_open(struct diag_ui* ui, const struct ax_api* api) {
     return 0;
   ui->api = api;
   ui->surface = api->managed_surface(api->context);
-  return ui->surface != (void*)0;
+  return ui->surface && axui_init(&ui->controls, api, ui->surface) == AX_OK;
 }
 int diag_close(struct diag_ui* ui) {
   ax_status result = ui->api->managed_redraw(ui->api->context);
@@ -34,6 +34,26 @@ int diag_close(struct diag_ui* ui) {
 void diag_clear(const struct diag_ui* ui) {
   for (ax_i32 y = 0; y < 127; ++y)
     ui->api->line(ui->surface, 0, y, 255, y, 0);
+}
+void diag_begin(struct diag_ui* ui, const char* english, const char* chinese) {
+  axui_begin(&ui->controls, axui_label(&ui->controls, english, chinese));
+}
+const char* diag_label(const struct diag_ui* ui, const char* english, const char* chinese) {
+  return axui_label(&ui->controls, english, chinese);
+}
+void diag_keys(struct diag_ui* ui, const char* const english[6], const char* const chinese[6]) {
+  const char* labels[6];
+  for (unsigned i = 0; i < 6u; ++i)
+    labels[i] = diag_label(ui, english[i], chinese[i]);
+  axui_softkeys(&ui->controls, labels);
+}
+void diag_row(struct diag_ui* ui, ax_i32 y, const char* label, const char* value) {
+  axui_row(&ui->controls, y, label, value, 0);
+}
+void diag_value(struct diag_ui* ui, ax_i32 y, const char* label, uint64_t value) {
+  char digits[21];
+  diag_decimal(digits, value);
+  diag_row(ui, y, label, digits);
 }
 void diag_text(const struct diag_ui* ui, ax_i32 y, const char* text) {
   aspex_draw_text(ui->api, ui->surface, 4, y, text, 7);
@@ -81,6 +101,8 @@ void diag_status(const struct diag_ui* ui, ax_i32 y, const char* label, ax_statu
   diag_text(ui, y, text);
 }
 ax_status diag_present(const struct diag_ui* ui) {
+  if (ui->controls.status)
+    return ui->controls.status;
 #ifdef AX_API_V1_8_BYTES
   return aspex_display_present(ui->api);
 #else

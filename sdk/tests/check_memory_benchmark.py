@@ -177,9 +177,9 @@ def run(path: Path, folder: Path, scenario: str) -> dict[str, object]:
             if not allocations:
                 next_allocation = HEAP
         elif offset == 132:
-            assert a == CONTEXT and b in (3, 5) and c == 1 and minor == 8
+            assert a == CONTEXT and b in (1, 3, 5) and c == 1 and minor == 8
             assert struct.unpack("<I", uc.mem_read(d, 4))[0] == 28
-            if b == 5 and scenario == "display-unavailable":
+            if b == 1 or (b == 5 and scenario == "display-unavailable"):
                 value = -6
             else:
                 uc.mem_write(d, words(28, b, 1, 2, 8, TEMP + (16 if b == 5 else 0), CONTEXT))

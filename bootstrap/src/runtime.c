@@ -168,7 +168,6 @@ static int32_t inspect_payload(int32_t fd, uint32_t start, struct axrt_header* h
     if (count > sizeof(block))
       count = sizeof(block);
     if (read_file(fd, block, count) != (int32_t)count) {
-      status = AX_BOOT_E_IO;
       return AX_BOOT_E_IO;
     }
     crc = crc_update(crc, (const uint8_t*)block, count, offset, 40);

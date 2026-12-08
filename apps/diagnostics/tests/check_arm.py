@@ -156,13 +156,13 @@ def check(path: Path, output: Path, scenario: str, api_minor: int) -> dict[str, 
 
     def line_text(y: int) -> str:
         text = ""
-        for x in range(4, 250, 6):
+        for x in range(5, 251, 6):
             glyph = tuple(
                 sum((16 >> column) for column in range(5) if canvas[(y + row) * 256 + x + column])
                 for row in range(7)
             )
             text += " " if not any(glyph) else glyphs.get(glyph, "~")
-        return text.rstrip()
+        return re.sub(r" +", " ", text.rstrip())
 
     def frame() -> None:
         index = len(frames)
@@ -172,7 +172,7 @@ def check(path: Path, output: Path, scenario: str, api_minor: int) -> dict[str, 
             {
                 "sha256": hashlib.sha256(canvas).hexdigest(),
                 "time_calls": times,
-                "lines": {str(y): line_text(y) for y in ROWS},
+                "lines": {str(y): line_text(y) for y in range(121)},
             }
         )
 
@@ -191,7 +191,7 @@ def check(path: Path, output: Path, scenario: str, api_minor: int) -> dict[str, 
         value = 0
         if offset == 32:
             if not times % 2:
-                assert "RUNNING" in line_text(27), (
+                assert "RUNNING" in line_text(39), (
                     "Timing began before the RUNNING raster was drawn"
                 )
                 if expects_request:
@@ -221,8 +221,8 @@ def check(path: Path, output: Path, scenario: str, api_minor: int) -> dict[str, 
         elif offset == 60:
             assert a == SURFACE
             y2, shade = struct.unpack("<II", uc.mem_read(uc.reg_read(UC_ARM_REG_SP), 8))
-            assert b == 0 and d == 255 and c == y2 and shade == 0
-            for x in range(256):
+            assert b <= d < 256 and c == y2 and shade <= 7
+            for x in range(b, d + 1):
                 pixel(x, c, shade)
         elif offset == 64:
             raise AssertionError(
@@ -298,6 +298,11 @@ def check(path: Path, output: Path, scenario: str, api_minor: int) -> dict[str, 
                 for x in range(64):
                     pixel(96 + x, 62 + y, (source[y * 64 + x] * 7 + 127) // 255)
             graphics_calls += 1
+        elif offset == 0x210:
+            # Keep this execution fixture on the ordinary ASCII fallback;
+            # the host control contract independently checks native fonts.
+            assert a == CONTEXT and b == 1 and bytes(uc.mem_read(c, 4)) == words(16)
+            value = -6
         elif offset == 0x218:
             assert a == CONTEXT and c == 8 and bytes(uc.mem_read(b, c)) == b"ASPEX 31"
             assert bytes(uc.mem_read(d, 20)) == words(20, 1, 7, 0, 0)
@@ -341,41 +346,32 @@ def check(path: Path, output: Path, scenario: str, api_minor: int) -> dict[str, 
     assert menu_frames[0]["time_calls"] == 0, "Work started without the F3 action"
     text_frames = [json.dumps(item["lines"]) for item in menu_frames]
     if is_system:
-        assert "CPU FREQUENCY: UNAVAILABLE" in text_frames[-1]
-        assert "RTC DATE / TIME: UNAVAILABLE" in text_frames[-1]
-        assert "BATTERY LEVEL: UNAVAILABLE" in text_frames[-1]
+        assert "CPU --" in text_frames[-1]
+        assert "CLOCK --" in text_frames[-1]
+        assert "BATTERY --" in text_frames[-1]
         if api_minor < 8 or scenario in ("service_unavailable", "short_query_prefix"):
-            assert (
-                "FAT QUERY: UNAVAILABLE" in text_frames[1]
-                and "SPACE QUERY: UNAVAILABLE" in text_frames[1]
-            )
+            assert "CAPACITY --" in text_frames[1] and "FREE --" in text_frames[1]
             assert storage_calls == 0
         elif scenario in ("short_information", "bad_information_flags"):
-            assert "FAT QUERY: ERROR" in text_frames[1] and storage_calls == 0
+            assert "CAPACITY --" in text_frames[1] and storage_calls == 0
         elif scenario == "storage_failure":
-            assert "FAT QUERY: ERROR" in text_frames[1] and "SPACE QUERY: ERROR" in text_frames[1]
-            assert "TOTAL: 0" not in text_frames[1]
+            assert "CAPACITY --" in text_frames[1] and "FREE --" in text_frames[1]
+            assert "CAPACITY 0" not in text_frames[1]
         else:
-            assert "TOTAL: 33554432" in text_frames[1] and "FREE: 64000000" in text_frames[1]
-            assert (
-                "FREE: UNKNOWN" if scenario == "unknown_free" else "FREE: 16777216"
-            ) in text_frames[1]
+            assert "CAPACITY 32 MIB" in text_frames[1] and "FREE 61 MIB" in text_frames[1]
+            assert ("FREE --" if scenario == "unknown_free" else "FREE 16 MIB") in text_frames[1]
     elif scenario == "cancel":
-        assert (
-            "CANCELLED - PARTIAL WORK" in text_frames[-1] and "ITERATIONS: 768" in text_frames[-1]
-        )
+        assert "STATUS CANCELLED" in text_frames[-1] and "ITERATIONS 768" in text_frames[-1]
     elif scenario == "allocation_failure":
-        assert (
-            "STOPPED WITH ERROR" in text_frames[-1] and "ALLOC / FREE PAIRS: 6" in text_frames[-1]
-        )
+        assert "STATUS STOPPED" in text_frames[-1] and "MEMORY BLOCKS 6" in text_frames[-1]
     else:
         for index, text in enumerate(text_frames[1::2]):
             if index in (5, 7) and api_minor < 8:
-                assert "UNAVAILABLE" in text and "NO TIMING COLLECTED" in text
+                assert "UNAVAILABLE" in text and "ELAPSED TICKS --" in text
             else:
-                assert "COMPLETE" in text and "RAW DELTA: 32" in text
+                assert "COMPLETE" in text and "ELAPSED TICKS 32" in text
             if index in (6, 7) and (index == 6 or api_minor >= 8):
-                assert "CHARACTERS: 256" in text
+                assert "CHARACTERS 256" in text
         assert graphics_calls == (8 if api_minor >= 8 else 0)
         assert text_calls == (32 if api_minor >= 8 else 0)
     assert not allocations, "Application left owned allocations after normal/OOM/cancel exit"

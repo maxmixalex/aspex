@@ -16,6 +16,13 @@ sys.path.insert(0, str(ROOT))
 from tests.test_shell import shell_compile_command
 
 
+def compile_command(binary: Path) -> list[str]:
+    return [
+        value.replace("runtime/tests/test_shell.c", "runtime/tests/render_shell.c")
+        for value in shell_compile_command(binary)
+    ]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "build/shell-fixtures")
@@ -25,10 +32,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="aspex-shell-render-") as temporary:
         work = Path(temporary)
         binary = work / "render-shell"
-        command = [
-            value.replace("runtime/tests/test_shell.c", "runtime/tests/render_shell.c")
-            for value in shell_compile_command(binary)
-        ]
+        command = compile_command(binary)
         subprocess.run(command, check=True)
         subprocess.run(
             [str(binary), str(work)],

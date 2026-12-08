@@ -46,11 +46,14 @@ from tests.test_sdk_paged_runtime import compile_command as paged_runtime_compil
 from tests.test_sdk_unicode import compile_command as unicode_compile_command
 from tests.test_shell import shell_compile_command
 from tests.test_shell_localization import compile_command as localization_compile_command
+from tests.test_shell_module import compile_command as shell_module_compile_command
 from tests.test_shell_settings import compile_command as settings_compile_command
 from tests.test_system_services import compile_command as system_services_compile_command
 from tests.test_text_services import compile_command as text_services_compile_command
 from tests.test_text_services_arm import build_command as text_arm_compile_command
+from tests.test_threads import compile_command as threads_compile_command
 from tools.json_data import list_value, load_object, object_value, str_value
+from tools.render_shell_fixture import compile_command as shell_renderer_compile_command
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENTS = (
@@ -91,6 +94,8 @@ RECEIPTS = (
     "memory-benchmark/build-report.json",
     "graphics-arm/build.json",
     "runtime-experimental/build.json",
+    "runtime-paired/build.json",
+    "threads-example/build-report.json",
 )
 
 
@@ -283,6 +288,7 @@ def build(output: Path, env: dict[str, str]) -> None:
             sys.executable,
             "integration/build_runtime.py",
             "--experimental-services",
+            "--experimental-threads",
             "--out",
             str(output / "runtime-experimental"),
             "--dist",
@@ -306,6 +312,21 @@ def build(output: Path, env: dict[str, str]) -> None:
     run(
         [
             sys.executable,
+            "integration/build_runtime.py",
+            "--experimental-services",
+            "--instruction-set",
+            "arm-thumb-v5tej",
+            "--split-shell",
+            "--out",
+            str(output / "runtime-paired"),
+            "--dist",
+            str(output / "runtime-paired/dist"),
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
             "apps/build.py",
             "--manifest",
             "sdk/examples/memory-benchmark/manifest.json",
@@ -313,6 +334,19 @@ def build(output: Path, env: dict[str, str]) -> None:
             str(output / "memory-benchmark"),
             "--dist",
             str(output / "memory-benchmark/dist"),
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "apps/build.py",
+            "--manifest",
+            "sdk/examples/threads/manifest.json",
+            "--out",
+            str(output / "threads-example"),
+            "--dist",
+            str(output / "threads-example/dist"),
         ],
         env,
     )
@@ -379,6 +413,9 @@ def recorded_commands(output: Path) -> list[list[str]]:
     )
     result.append(localization_compile_command(output / "analysis-shell-localization"))
     result.append(settings_compile_command(output / "analysis-shell-settings"))
+    result.append(shell_module_compile_command(output / "analysis-shell-module"))
+    result.append(shell_renderer_compile_command(output / "analysis-shell-renderer"))
+    result.append(threads_compile_command(output / "analysis-threads"))
     result.append(reader_compile_command(output / "analysis-reader.so"))
     result.append(reader_target_compile_command(output / "analysis-reader-driver"))
     result.append(fence_compile_command(output / "analysis-finalizer-fence"))
@@ -386,7 +423,7 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(paged_compile_command(output / "analysis-paged"))
     result.append(paged_runtime_compile_command(output / "analysis-paged-runtime"))
     result.append(diagnostic_compile_command(output / "analysis-diagnostics"))
-    for name in ("softgfx", "mathui", "mathdoc"):
+    for name in ("softgfx", "mathui", "mathdoc", "uikit"):
         result.append(extension_compile_command(output / ("analysis-" + name), name))
     result.append(text_services_compile_command(output / "analysis-text"))
     result.append(text_arm_compile_command(output / "analysis-text-arm.elf"))
@@ -513,6 +550,28 @@ def check_task(task: str, output: Path, env: dict[str, str]) -> None:
     if task in ("cpp-tidy", "cpp-check"):
         tidy(output, env)
     if task in ("cpp-test", "cpp-check"):
+        run([sys.executable, "-m", "unittest", "tests.test_shell_module", "-v"], env)
+        run([sys.executable, "-m", "unittest", "tests.test_threads", "-v"], env)
+        run(
+            [
+                sys.executable,
+                "tools/render_shell_fixture.py",
+                "--out",
+                str(output / "shell-layout-fixtures"),
+            ],
+            env,
+        )
+        run(
+            [
+                sys.executable,
+                "integration/tests/check_shell_module.py",
+                "--build-dir",
+                str(output / "runtime-paired"),
+                "--out",
+                str(output / "runtime-paired/arm-contract.json"),
+            ],
+            env,
+        )
         for first_count in (1, 4294967292):
             run(
                 [

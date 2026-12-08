@@ -2,6 +2,7 @@
 #ifndef ASPEX_DIAGNOSTICS_H
 #define ASPEX_DIAGNOSTICS_H
 #include "aspex.h"
+#include "ax_ui.h"
 #include <stdint.h>
 
 struct ax_graphics_api;
@@ -9,6 +10,7 @@ struct ax_text_service;
 struct diag_ui {
   const struct ax_api* api;
   void* surface;
+  struct axui controls;
 };
 struct diag_optional {
   ax_status text_status, graphics_status;
@@ -42,6 +44,11 @@ struct diag_measurement {
 int diag_open(struct diag_ui*, const struct ax_api*);
 int diag_close(struct diag_ui*);
 void diag_clear(const struct diag_ui*);
+void diag_begin(struct diag_ui*, const char* english, const char* chinese);
+void diag_keys(struct diag_ui*, const char* const english[6], const char* const chinese[6]);
+const char* diag_label(const struct diag_ui*, const char* english, const char* chinese);
+void diag_row(struct diag_ui*, ax_i32 y, const char* label, const char* value);
+void diag_value(struct diag_ui*, ax_i32 y, const char* label, uint64_t value);
 void diag_text(const struct diag_ui*, ax_i32 y, const char*);
 void diag_field(const struct diag_ui*, ax_i32 y, const char*, uint64_t);
 void diag_hex(const struct diag_ui*, ax_i32 y, const char*, ax_u32);

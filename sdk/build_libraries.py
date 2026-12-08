@@ -22,12 +22,20 @@ LIBRARIES = {
     "unicode": ("sdk/src/unicode.c",),
     "softgfx": ("sdk/src/ax_softgfx.c", "sdk/src/ax_font.c"),
     "mathui": ("sdk/src/ax_mathui.c", "sdk/src/ax_mathdoc.c"),
+    "uikit": ("sdk/src/ax_ui.c",),
     "paged": ("sdk/src/paged.c", "sdk/src/paged_api.c"),
 }
 HEADERS = {
     "unicode": ("sdk/include/aspex_unicode.h", "services/include/aspex.h"),
     "softgfx": ("sdk/include/ax_softgfx.h",),
     "mathui": ("sdk/include/ax_mathui.h", "sdk/include/ax_mathdoc.h"),
+    "uikit": (
+        "sdk/include/ax_ui.h",
+        "sdk/include/aspex_text.h",
+        "sdk/include/aspex_text_service.h",
+        "sdk/include/aspex_services.h",
+        "services/include/aspex.h",
+    ),
     "paged": (
         "sdk/include/aspex_paged.h",
         "sdk/include/aspex_services.h",

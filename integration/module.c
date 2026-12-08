@@ -187,6 +187,29 @@ static ax_status storage_usage(void* context, struct ax_shell_storage_usage* out
   }
   return status;
 }
+static ax_status storage_plan(void* context, ax_u32 sectors, int grow,
+                              struct ax_shell_storage_plan* output) {
+  struct environment* environment = context;
+  if (!environment || !environment->shell || !output || output->size != sizeof(*output))
+    return AX_E_ARGUMENT;
+  *output = (struct ax_shell_storage_plan){.size = sizeof(*output), .requested_sectors = sectors};
+  if (environment->running || environment->diagnostic_armed)
+    return AX_E_BUSY;
+  struct ax_exchange* volume = 0;
+  ax_status status = grow ? ax_exchange_scope_volume(environment->shell, &volume) : AX_OK;
+  struct ax_exchange_stock_plan plan;
+  if (!status)
+    status = ax_exchange_stock_plan(volume, sectors, grow, &plan);
+  if (!status) {
+    output->known = AX_SHELL_PLAN_ALLOCATED | AX_SHELL_PLAN_ADDITIONAL | AX_SHELL_PLAN_FREE_AFTER |
+                    AX_SHELL_PLAN_RESERVE;
+    output->allocated_bytes = plan.allocated_bytes;
+    output->additional_bytes = plan.additional_bytes;
+    output->original_free_after = plan.free_after_bytes;
+    output->reserve_bytes = plan.reserve_bytes;
+  }
+  return status;
+}
 static ax_status arm_diagnostic(void* context, const char* path) {
   struct environment* environment = context;
   if (!environment || !environment->shell || !path)
@@ -294,6 +317,8 @@ static ax_status run_shell(const struct ax_boot_api* boot, const struct ax_api* 
   ax_status status = loader_status(ax_module_load(&ax_stock_io, boot->shell_module, &image));
   if (status)
     return status;
+  /* The validated ARM image entry includes its original instruction-state bit. */
+  // NOLINTNEXTLINE(performance-no-int-to-ptr)
   status = ((ax_status (*)(const struct ax_api*, const struct ax_shell_ops*))image.entry)(
       api, operations);
   /* No Shell frame or pointer survives the synchronous return. The opaque
@@ -339,7 +364,8 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api* boot,
       .text_context = text.context,
       .stock_language = stock_language,
       .defer_launch = defer_launch,
-      .storage_usage = storage_usage};
+      .storage_usage = storage_usage,
+      .storage_plan = storage_plan};
   struct shell_handoff resume = {0};
   ax_status status;
   for (;;) {
@@ -347,7 +373,6 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api* boot,
     /* Every Shell stack frame and heap owner has retired before an AXF load.
      * A prior immutable snapshot is borrowed only by the completed call. */
     ax_stock_release(resume.allocation);
-    resume = (struct shell_handoff){0};
     operations.resume = 0;
     operations.resume_bytes = 0;
     if (status != AX_SHELL_LAUNCH)

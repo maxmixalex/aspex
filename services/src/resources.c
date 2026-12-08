@@ -1,5 +1,8 @@
 #include "stock_services.h"
 #include <stddef.h>
+#ifdef ASPEX_EXPERIMENTAL_THREADS
+#include "threads.h"
+#endif
 #define SCOPE_MAGIC 0x34534341u
 /* external FAT handles never use raw. This tag distinguishes a larger private
  * transient descriptor without changing the ordinary descriptor/RAM layout. */
@@ -12,9 +15,17 @@ struct transient_file {
   char path[40];
 };
 
-static struct ax_service_scope* scope(void* context) {
+struct ax_service_scope* ax_resource_scope_any(void* context) {
   struct ax_service_scope* s = context;
   return s && s->magic == SCOPE_MAGIC ? s : (void*)0;
+}
+static struct ax_service_scope* scope(void* context) {
+  struct ax_service_scope* s = ax_resource_scope_any(context);
+#ifdef ASPEX_EXPERIMENTAL_THREADS
+  if (s && s->thread_backend && s->thread_backend->current() != s->foreground_thread)
+    return (void*)0;
+#endif
+  return s;
 }
 struct ax_service_scope* ax_resource_scope(void* context) {
   return scope(context);
@@ -809,6 +820,20 @@ void* ax_app_mem_alloc(void* context, ax_u32 bytes) {
     b->data[j] = 0;
   return b->data;
 }
+ax_status ax_resource_owned_memory(void* context, const void* pointer, ax_u32 bytes) {
+  struct ax_service_scope* s = scope(context);
+  if (!s)
+    return AX_E_HANDLE;
+  if (!pointer || !bytes || (uintptr_t)pointer > UINTPTR_MAX - bytes)
+    return AX_E_ARGUMENT;
+  for (const struct ax_scope_block* b = s->blocks; b; b = b->next) {
+    uintptr_t start = (uintptr_t)b->data;
+    uintptr_t address = (uintptr_t)pointer;
+    if (address >= start && address - start <= b->bytes && bytes <= b->bytes - (address - start))
+      return AX_OK;
+  }
+  return AX_E_HANDLE;
+}
 ax_status ax_app_mem_free(void* context, void* pointer) {
   struct ax_service_scope* s = scope(context);
   if (!s)
@@ -881,6 +906,10 @@ static ax_status end_scope(struct ax_service_scope* s, struct ax_display_restore
     return AX_E_BUSY; /* A pending ticket belongs to its existing owner. */
   if (s->child_scopes)
     return AX_E_BUSY;
+#ifdef ASPEX_EXPERIMENTAL_THREADS
+  if (ax_threads_end(s) != AX_OK)
+    return AX_E_BUSY; /* Original tasks retain the AXF, stack and every resource. */
+#endif
   struct ax_scope_file** link = &s->files;
   while (*link) {
     struct ax_scope_file* f = *link;

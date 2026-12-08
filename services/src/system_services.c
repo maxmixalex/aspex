@@ -1,9 +1,21 @@
 #include "system_services.h"
 #include "ax_transfer.h"
+#include "stock_memory.h"
+#ifdef ASPEX_EXPERIMENTAL_THREADS
+#include "threads.h"
+#endif
 
 static const struct ax_transient_api transient = {sizeof(transient), ax_app_transient_open};
 #ifdef ASPEX_EXPERIMENTAL_SERVICES
 static const struct ax_display_api display = {sizeof(display), ax_services_display_present};
+static ax_status publish_owned(void* context, void* memory, ax_u32 bytes) {
+  ax_status status = ax_resource_owned_memory(context, memory, bytes);
+  if (!status)
+    ax_stock_publish_code(memory, bytes);
+  return status;
+}
+static const struct ax_executable_memory_api executable_memory = {
+    sizeof(executable_memory), AX_EXECUTABLE_MEMORY_VERSION, publish_owned};
 #endif
 
 static ax_status information_status(void* context, struct ax_storage_status* out) {
@@ -31,10 +43,18 @@ ax_status ax_system_query(void* context, ax_u32 id, ax_u32 version, struct ax_se
   if (!ax_resource_scope(context))
     return AX_E_HANDLE;
   if (id != AX_SERVICE_TEXT && id != AX_SERVICE_GRAPHICS && id != AX_SERVICE_TRANSIENT_FILES &&
-      id != AX_SERVICE_SYSTEM_INFORMATION && id != AX_SERVICE_DISPLAY)
+      id != AX_SERVICE_SYSTEM_INFORMATION && id != AX_SERVICE_DISPLAY &&
+      id != AX_SERVICE_EXECUTABLE_MEMORY && id != AX_SERVICE_THREADS)
     return AX_E_UNAVAILABLE;
   if (version != 1u)
     return AX_E_ABI;
+  if (id == AX_SERVICE_THREADS) {
+#ifdef ASPEX_EXPERIMENTAL_THREADS
+    return ax_threads_query(context, result);
+#else
+    return AX_E_UNAVAILABLE;
+#endif
+  }
   if (id == AX_SERVICE_SYSTEM_INFORMATION) {
     *result = (struct ax_service){sizeof(*result),     id,           version, AX_SERVICE_UI_THREAD,
                                   sizeof(information), &information, context};
@@ -50,6 +70,16 @@ ax_status ax_system_query(void* context, ax_u32 id, ax_u32 version, struct ax_se
     return AX_OK;
   }
 #ifdef ASPEX_EXPERIMENTAL_SERVICES
+  if (id == AX_SERVICE_EXECUTABLE_MEMORY) {
+    *result = (struct ax_service){sizeof(*result),
+                                  id,
+                                  version,
+                                  AX_SERVICE_EXPERIMENTAL | AX_SERVICE_UI_THREAD,
+                                  sizeof(executable_memory),
+                                  &executable_memory,
+                                  context};
+    return AX_OK;
+  }
   if (id == AX_SERVICE_DISPLAY) {
     *result = (struct ax_service){
         sizeof(*result), id,       version, AX_SERVICE_EXPERIMENTAL | AX_SERVICE_UI_THREAD,

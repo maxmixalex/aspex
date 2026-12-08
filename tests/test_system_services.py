@@ -26,6 +26,7 @@ def compile_command(output: Path, experimental: bool) -> list[str]:
         *(["-DASPEX_EXPERIMENTAL_SERVICES=1"] if experimental else []),
         "-I" + str(ROOT / "services/include"),
         "-I" + str(ROOT / "sdk/include"),
+        "-I" + str(ROOT / "integration"),
         *[
             str(ROOT / name)
             for name in (

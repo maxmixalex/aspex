@@ -2,14 +2,14 @@
 
 These libraries compile into ordinary ARM archives and are linked only by an
 application that selects them. They do not add resident code to the Runtime,
-or contain a CAS engine. All four are MIT-licensed
+or contain a CAS engine. All five are MIT-licensed
 Aspex source; the compact ASCII font is included as source. Keep the root
 `LICENSE` and the notices for any linked newlib/GCC routines with a distribution.
 The paging core accepts an injected backend; its default runtime adapter needs
 the ABI 1.8 optional transient-file service and reports unavailable without it.
 
 这些库独立编译为 ARM 静态库，仅链接到选择使用它们的应用中，不增加 Runtime
-常驻代码，也不包含 CAS 引擎。四个库及紧凑 ASCII
+常驻代码，也不包含 CAS 引擎。五个库及紧凑 ASCII
 字体均为 MIT 许可的 Aspex 源码。发行时保留根目录 `LICENSE`，并保留实际链接的
 newlib/GCC 运行库所要求的声明。
 分页核心可注入后端；默认后端需要 ABI 1.8 的可选临时文件服务，缺少时报告不可用。
@@ -19,6 +19,7 @@ newlib/GCC 运行库所要求的声明。
 | `unicode` | `libaspex_unicode.a` | `aspex_unicode.h` |
 | `softgfx` | `libaspex_softgfx.a` | `ax_softgfx.h` |
 | `mathui` | `libaspex_mathui.a` | `ax_mathui.h`, `ax_mathdoc.h` |
+| `uikit` | `libaspex_uikit.a` | `ax_ui.h` |
 | `paged` | `libaspex_paged.a` | `aspex_paged.h` |
 
 ## Build and select / 编译与选择
@@ -40,14 +41,14 @@ application may name a distinct subset with `"sdk_libraries": ["unicode",
 builder compiles those archives, links them after application objects, and uses
 section garbage collection. `softgfx`, `mathui` and `paged` require `standard_c: true`
 for their C-library/compiler runtime dependencies. `unicode` can also be used
-from a freestanding application. Direct linker users must supply those support
+from a freestanding application, as can `uikit`. Direct linker users must supply those support
 routines and use the same ARM, soft-float and relocation configuration.
 
 构建器支持 `--toolchain-prefix` 和 `--newlib-include`。每个应用在 manifest 中用
 `sdk_libraries` 选择需要的库；未知名称或重复名称会被拒绝。应用构建器先生成
 对应静态库，再链接并删除未引用的代码节。`softgfx`、`mathui` 和 `paged` 需要
 `standard_c: true`，以提供其 C 库和编译器运行库依赖；`unicode` 也可用于不链接
-newlib 的应用。自行调用链接器时，必须提供这些依赖并保持 ARM、软浮点及重定位
+newlib 的应用，`uikit` 也可以。自行调用链接器时，必须提供这些依赖并保持 ARM、软浮点及重定位
 配置一致。
 
 An archive is rebuilt from its exact current member list, so rebuilding does
@@ -58,6 +59,31 @@ evidence that an application ran on the original OS or a physical calculator.
 静态库每次均由当前完整成员列表重新生成，避免旧目标文件残留。`build.json`
 记录输入哈希、命令、产物哈希和编译范围。编译成功不代表应用已在原厂系统或
 实体计算器上运行通过。
+
+## LCD controls / 屏幕控件
+
+`uikit` draws compact headers, section bands, label/value rows, selections,
+capacity bars and six softkeys through the public drawing API. The caller owns
+one `struct axui` (28 bytes on ARM), supplies the current managed surface, and
+keeps its own event loop. It allocates no heap, canvas or resident service.
+Rectangles clip to 256×127; progress uses bounded arithmetic even at UINT32_MAX.
+Only applications selecting `uikit` carry its code and fallback ASCII glyphs.
+
+When a valid original text service is present, labels use the original small
+font and follow its language setting. `axui_label(ui, "Files", "文件")` chooses
+Chinese only when that font service is available; callers can also set
+`ui.language` explicitly. Otherwise it selects English and the compact ASCII
+font. Text is bounded to 255 scalars/1020 UTF-8 bytes and clipped with ellipsis.
+Drawing errors latch in `ui.status`; applications check it before presenting.
+Presentation and stock-screen restoration remain separate caller operations.
+
+`uikit` 提供标题栏、分类标题、标签与数值、选中行、容量条和六个软键。调用者
+持有 ARM 上 28 字节的 `struct axui`、当前绘图表面及事件循环；库不分配堆、
+画布或常驻服务。矩形裁剪到 256×127，容量计算覆盖 32 位无符号整数范围。
+仅显式选择该库的应用携带代码与 ASCII 字体。有原厂字体服务时使用小字体，
+并按原系统语言选择中英文；也可设置 `ui.language`。没有字体服务时使用英文
+ASCII 回退。单行上限为 255 个 Unicode 标量／1020 字节，过长显示省略号。
+绘制错误保存在 `ui.status`，应用应在提交前检查；显示提交与退出恢复由应用负责。
 
 ## Unicode
 
@@ -146,13 +172,13 @@ Host tests compare UTF encodings for every Unicode scalar against an independent
 Python reference, exercise invalid encodings and atomic error behavior, compare
 6,000 image copies against snapshot-based references, and check all mathematical
 templates and malformed trees under address/undefined-behavior sanitizers.
-The maintained ARM build compiles all four archives and the standalone examples;
+The maintained ARM build compiles all five archives and the standalone examples;
 Clang checks both host and ARM compilation contexts. Original-OS, LCD and physical
 device acceptance must be recorded separately for a particular AXF.
 
 主机测试逐个比较全部 Unicode 标量与独立 Python 编码结果，检查非法编码及错误
 原子性，以快照参考实现比较 6,000 次图像复制，并在地址和未定义行为检测器下
-检查各数学模板及畸形树。正式 ARM 构建覆盖四个静态库及独立示例，Clang 覆盖
+检查各数学模板及畸形树。正式 ARM 构建覆盖五个静态库及独立示例，Clang 覆盖
 主机与 ARM 编译配置。原厂系统、LCD 和实体设备验收需对具体 AXF 另行记录。
 
 ## Source-based math documents / 数学文档与结果复用

@@ -67,7 +67,8 @@ static void pixel(void* screen, ax_i32 x, ax_i32 y, ax_u32 shade) {
   ++draws;
 }
 static void line(void* screen, ax_i32 x, ax_i32 y, ax_i32 x2, ax_i32 y2, ax_u32 shade) {
-  CHECK(screen == &surface_token && x == 0 && x2 == 255 && y == y2 && y >= 0 && y < 127 && !shade);
+  CHECK(screen == &surface_token && x >= 0 && x2 >= x && x2 < 256 && y == y2 && y >= 0 && y < 127 &&
+        shade <= 7);
   ++draws;
 }
 static void* allocate(void* context, ax_u32 bytes) {
@@ -159,18 +160,27 @@ static ax_status font_info(void* context, ax_u32 font, struct ax_text_font_info*
 static ax_status text_measure(void* context, const char* value, ax_u32 bytes,
                               const struct ax_text_style* style, ax_u32 width,
                               struct ax_text_metrics* output) {
-  CHECK(context == &scope_token && bytes == 8 && !memcmp(value, "ASPEX 31", bytes));
-  CHECK(style->size == sizeof(*style) && style->font == AX_TEXT_FONT_SMALL && width == 160);
-  *output = (struct ax_text_metrics){
-      .size = sizeof(*output), .scalar_count = 8, .fit_scalars = 8, .draw_advance = 48};
+  CHECK(context == &scope_token && bytes <= AX_TEXT_MAX_BYTES && value);
+  CHECK(style->size == sizeof(*style) && style->font == AX_TEXT_FONT_SMALL && width);
+  *output = (struct ax_text_metrics){.size = sizeof(*output),
+                                     .scalar_count = bytes,
+                                     .fit_scalars = bytes,
+                                     .draw_advance = bytes * 6u,
+                                     .advance = bytes * 6u};
   return AX_OK;
 }
 static ax_status text_draw(void* context, const char* value, ax_u32 bytes,
                            const struct ax_text_style* style, const struct ax_text_rect* rectangle,
                            struct ax_text_metrics* output) {
-  CHECK(rectangle->size == sizeof(*rectangle) && rectangle->x == 96 && rectangle->y == 62 &&
-        rectangle->height == 16);
-  ++text_draws;
+  CHECK(rectangle->size == sizeof(*rectangle) && rectangle->x >= 0 && rectangle->y >= 0 &&
+        rectangle->x + rectangle->width <= 256 && rectangle->y + rectangle->height <= 127);
+  if (!style->flags) {
+    CHECK(rectangle->x == 96 && rectangle->y == 62 && rectangle->height == 16 &&
+          rectangle->width == 160 && bytes == 8 && !memcmp(value, "ASPEX 31", bytes));
+    ++text_draws;
+  } else
+    CHECK(style->flags == AX_TEXT_ELLIPSIS);
+  ++draws;
   return text_measure(context, value, bytes, style, rectangle->width, output);
 }
 static struct ax_text_service text_api = {.size =

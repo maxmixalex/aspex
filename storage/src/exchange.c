@@ -1065,8 +1065,8 @@ static ax_status unmount_for_resize(struct ax_exchange* volume) {
     volume->registered = volume->mounted = 0;
   return result;
 }
-ax_status ax_exchange_resize_prepare(struct ax_exchange* volume, ax_u32 sectors) {
-  ax_status result = device_access(volume, 1);
+static ax_status resize_probe(struct ax_exchange* volume, ax_u32 sectors, ax_u8* boot) {
+  ax_status result = device_access(volume, 0);
   if (result)
     return result;
   if (volume->files || volume->directories || volume->grow_target || staging)
@@ -1075,11 +1075,22 @@ ax_status ax_exchange_resize_prepare(struct ax_exchange* volume, ax_u32 sectors)
       !valid_geometry(sectors, AX_EXCHANGE_HEADER_BYTES + sectors * 512u) ||
       volume->backend.size(volume->backend.context) > AX_EXCHANGE_HEADER_BYTES + sectors * 512u)
     return AX_EXCHANGE_E_RANGE;
-  ax_u8 boot[512];
-  result =
-      volume->backend.read_at(volume->backend.context, AX_EXCHANGE_HEADER_BYTES, boot, sizeof boot);
+  if (volume->dirty || volume->owner != AX_EXCHANGE_OWNER_DEVICE)
+    return AX_EXCHANGE_E_DIRTY;
+  result = volume->backend.read_at(volume->backend.context, AX_EXCHANGE_HEADER_BYTES, boot, 512);
   if (!result)
     result = resize_geometry(boot, volume->sectors, sectors);
+  return result;
+}
+ax_status ax_exchange_resize_probe(struct ax_exchange* volume, ax_u32 sectors) {
+  ax_u8 boot[512];
+  return resize_probe(volume, sectors, boot);
+}
+ax_status ax_exchange_resize_prepare(struct ax_exchange* volume, ax_u32 sectors) {
+  ax_status result = device_access(volume, 1);
+  ax_u8 boot[512];
+  if (!result)
+    result = resize_probe(volume, sectors, boot);
   if (!result)
     result = unmount_for_resize(volume);
   /* Both rollback copies precede the intent record. A failed backup leaves
