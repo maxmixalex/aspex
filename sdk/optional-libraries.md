@@ -2,14 +2,14 @@
 
 These libraries compile into ordinary ARM archives and are linked only by an
 application that selects them. They do not add resident code to the Runtime,
-or contain a CAS engine. All six are MIT-licensed
+or contain a CAS engine. All seven are MIT-licensed
 Aspex source; the compact ASCII font is included as source. Keep the root
 `LICENSE` and the notices for any linked newlib/GCC routines with a distribution.
 The paging core accepts an injected backend; its default runtime adapter needs
 the ABI 1.8 optional transient-file service and reports unavailable without it.
 
 这些库独立编译为 ARM 静态库，仅链接到选择使用它们的应用中，不增加 Runtime
-常驻代码，也不包含 CAS 引擎。六个库及紧凑 ASCII
+常驻代码，也不包含 CAS 引擎。七个库及紧凑 ASCII
 字体均为 MIT 许可的 Aspex 源码。发行时保留根目录 `LICENSE`，并保留实际链接的
 newlib/GCC 运行库所要求的声明。
 分页核心可注入后端；默认后端需要 ABI 1.8 的可选临时文件服务，缺少时报告不可用。
@@ -20,6 +20,7 @@ newlib/GCC 运行库所要求的声明。
 | `softgfx` | `libaspex_softgfx.a` | `ax_softgfx.h` |
 | `mathui` | `libaspex_mathui.a` | `ax_mathui.h`, `ax_mathdoc.h` |
 | `uikit` | `libaspex_uikit.a` | `ax_ui.h` |
+| `sync` | `libaspex_sync.a` | `ax_sync.h` |
 | `paged` | `libaspex_paged.a` | `aspex_paged.h` |
 | `overlay` | `libaspex_overlay.a` | `ax_overlay.h` |
 
@@ -42,14 +43,14 @@ application may name a distinct subset with `"sdk_libraries": ["unicode",
 builder compiles those archives, links them after application objects, and uses
 section garbage collection. `softgfx`, `mathui` and `paged` require `standard_c: true`
 for their C-library/compiler runtime dependencies. `unicode` can also be used
-from a freestanding application, as can `uikit` and `overlay`. Direct linker users must supply those support
+from a freestanding application, as can `uikit`, `sync` and `overlay`. Direct linker users must supply those support
 routines and use the same ARM, soft-float and relocation configuration.
 
 构建器支持 `--toolchain-prefix` 和 `--newlib-include`。每个应用在 manifest 中用
 `sdk_libraries` 选择需要的库；未知名称或重复名称会被拒绝。应用构建器先生成
 对应静态库，再链接并删除未引用的代码节。`softgfx`、`mathui` 和 `paged` 需要
 `standard_c: true`，以提供其 C 库和编译器运行库依赖；`unicode` 也可用于不链接
-newlib 的应用，`uikit` 与 `overlay` 也可以。自行调用链接器时，必须提供这些依赖并保持 ARM、软浮点及重定位
+newlib 的应用，`uikit`、`sync` 与 `overlay` 也可以。自行调用链接器时，必须提供这些依赖并保持 ARM、软浮点及重定位
 配置一致。
 
 An archive is rebuilt from its exact current member list, so rebuilding does
@@ -112,6 +113,27 @@ Presentation and stock-screen restoration remain separate caller operations.
 调用者也可设置 `ui.language`。没有字体服务时使用英文 ASCII 回退。单行上限为
 255 个 Unicode 标量／1020 字节，过长显示省略号。
 绘制错误保存在 `ui.status`，应用应在提交前检查；显示提交与退出恢复由应用负责。
+
+## Task synchronization / 任务同步
+
+The optional [`sync` library](synchronization.md) provides caller-owned counting
+semaphores, fixed-item FIFO queues, event bits and an explicitly started periodic
+event worker using the existing ID6 original tasks/mutex/sleep service. It adds
+no Runtime code, scheduler, background allocation or worker C-library access.
+Waits have one finite cumulative sleep-request budget; they are not wall-clock
+deadlines. Close cancels pending waits on their next retry. All workers must
+join before the foreground destroys handles or releases buffers.
+
+The separate [background tasks example](examples/sync-progress/README.md)
+retains the existing `thread-progress` example for comparison. It demonstrates
+two computation workers, a four-item progress queue, a startup semaphore and
+a third explicitly owned timer worker. Repeated event notifications coalesce.
+
+可选 [`sync` 库](synchronization.md) 在现有 ID6 原厂任务／互斥锁／休眠接口上提供
+调用者持有的计数信号量、固定项 FIFO 队列、事件位及显式启动的周期事件任务。
+没有第二套调度器或新增 Runtime 常驻代码，也不扩大后台 C 库、文件、UI 权限。
+有限等待累计原厂 sleep 请求预算，不是绝对时钟期限。关闭后在下一次重试退出；
+全部 worker 完成 join 后，前台才能销毁句柄和释放用户缓冲区。
 
 ## Unicode
 

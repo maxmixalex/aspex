@@ -182,8 +182,8 @@ def check(elf_path: Path, *, thumb: bool) -> dict[str, object]:
     assert not machine.reg_read(UC_ARM_REG_CPSR) & 0x20, "ARM return state changed"
     assert machine.reg_read(UC_ARM_REG_SP) == STACK + STACK_BYTES
     assert [machine.reg_read(r) for r in SAVED] == preserved
-    result = struct.unpack("<4I", bytes(machine.mem_read(symbols["axg_contract_result"], 16)))
-    assert result == (0x41584750, 4800, 36, 17408), result
+    result = struct.unpack("<5I", bytes(machine.mem_read(symbols["axg_contract_result"], 20)))
+    assert result == (0x41584750, 4800, 36, 17408, 10880), result
     stack = bytes(machine.mem_read(STACK, STACK_BYTES))
     first = next(i for i, value in enumerate(stack) if value != 0xA5)
     return {
@@ -198,6 +198,7 @@ def check(elf_path: Path, *, thumb: bool) -> dict[str, object]:
         "snapshot_reference_blits": result[1],
         "alpha_coverage_pairs": result[2],
         "quantization_padding_cases": result[3],
+        "packed_fill_rectangles": result[4],
         "directed_same_image_overlap_cases": 200,
         "hardware_io": False,
         "original_os_execution": False,

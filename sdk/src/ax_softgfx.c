@@ -74,14 +74,38 @@ int axg_fill(struct axg_image* i, struct axg_rect r, uint8_t shade) {
     return AXG_INVALID;
   int64_t x0 = max64(0, r.x), y0 = max64(0, r.y), x1 = min64(i->width, (int64_t)r.x + r.width),
           y1 = min64(i->height, (int64_t)r.y + r.height);
-  for (int64_t y = y0; y < y1; ++y) {
-    if (i->format == AXG_GRAY8 && x1 > x0)
-      /* Validated extent plus clipped row/columns bounds this complete run. */
-      // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
-      memset(i->pixels + (size_t)y * i->stride + (size_t)x0, shade, (size_t)(x1 - x0));
-    else
-      for (int64_t x = x0; x < x1; ++x)
-        put(i, (uint32_t)x, (uint32_t)y, shade);
+  if (x0 >= x1 || y0 >= y1)
+    return AXG_OK;
+  unsigned shift = i->format == AXG_MONO1   ? 3u
+                   : i->format == AXG_GRAY2 ? 2u
+                   : i->format == AXG_GRAY4 ? 1u
+                                            : 0u;
+  unsigned depth = 8u >> shift, per_byte = 1u << shift;
+  uint8_t value = i->format == AXG_MONO1   ? (shade >= 128u ? 255u : 0u)
+                  : i->format == AXG_GRAY2 ? (uint8_t)((((unsigned)shade + 42u) / 85u) * 85u)
+                  : i->format == AXG_GRAY4 ? (uint8_t)((((unsigned)shade + 8u) / 17u) * 17u)
+                                           : shade;
+  size_t first = (size_t)x0 >> shift, last = (size_t)x1 >> shift;
+  unsigned left = ((unsigned)x0 & (per_byte - 1u)) * depth;
+  unsigned right = ((unsigned)x1 & (per_byte - 1u)) * depth;
+  uint8_t left_mask = (uint8_t)(255u >> left);
+  uint8_t right_mask = (uint8_t)(255u << (8u - right));
+  size_t begin = first + (left != 0u);
+  for (uint32_t y = (uint32_t)y0; y < (uint32_t)y1; ++y) {
+    uint8_t* row = i->pixels + (size_t)y * i->stride;
+    if (first == last) {
+      uint8_t mask = (uint8_t)(left_mask & right_mask);
+      row[first] = (uint8_t)((row[first] & ~mask) | (value & mask));
+      continue;
+    }
+    if (left)
+      row[first] = (uint8_t)((row[first] & ~left_mask) | (value & left_mask));
+    /* Quantize once, fill complete packed bytes, and preserve both edge
+     * pixels and row padding. The validated extent bounds the clipped span. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+    memset(row + begin, value, last - begin);
+    if (right)
+      row[last] = (uint8_t)((row[last] & ~right_mask) | (value & right_mask));
   }
   return AXG_OK;
 }

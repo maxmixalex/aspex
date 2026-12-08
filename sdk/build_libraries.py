@@ -23,6 +23,7 @@ LIBRARIES = {
     "softgfx": ("sdk/src/ax_softgfx.c", "sdk/src/ax_font.c"),
     "mathui": ("sdk/src/ax_mathui.c", "sdk/src/ax_mathdoc.c"),
     "uikit": ("sdk/src/ax_ui.c",),
+    "sync": ("sdk/src/ax_sync.c",),
     "paged": ("sdk/src/paged.c", "sdk/src/paged_api.c"),
     "overlay": ("sdk/src/ax_overlay.c",),
 }
@@ -37,6 +38,12 @@ HEADERS = {
         "sdk/include/aspex_text_service.h",
         "sdk/include/aspex_services.h",
         "sdk/include/aspex_system_information_service.h",
+        "services/include/aspex.h",
+    ),
+    "sync": (
+        "sdk/include/ax_sync.h",
+        "sdk/include/aspex_threads.h",
+        "sdk/include/aspex_services.h",
         "services/include/aspex.h",
     ),
     "paged": (

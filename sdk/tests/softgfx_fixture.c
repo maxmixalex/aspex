@@ -8,7 +8,7 @@ _Static_assert(sizeof(struct axg_rect) == 16, "Existing ARM rectangle layout");
 _Static_assert(sizeof(struct axg_blend) == 8, "Existing ARM blend layout");
 _Static_assert(sizeof(struct axg_mask) == 12, "Additive ARM mask layout");
 
-volatile uint32_t axg_contract_result[4];
+volatile uint32_t axg_contract_result[5];
 int printf(const char* format, ...) {
   (void)format;
   va_list arguments;
@@ -17,6 +17,7 @@ int printf(const char* format, ...) {
   axg_contract_result[1] = va_arg(arguments, unsigned);
   axg_contract_result[2] = va_arg(arguments, unsigned);
   axg_contract_result[3] = 17408;
+  axg_contract_result[4] = va_arg(arguments, unsigned);
   va_end(arguments);
   return 0;
 }

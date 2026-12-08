@@ -174,6 +174,32 @@ static void quantization_padding(void) {
         assert(shades[7] == 0xa5 && shades[8 + 3u * (width + 1u)] == 0xa5);
       }
 }
+static unsigned packed_fill_edges(void) {
+  static const unsigned char shades[] = {0, 1, 42, 43, 84, 127, 128, 212, 213, 255};
+  unsigned trials = 0;
+  for (int format = 1; format <= 4; ++format)
+    for (int x = -1; x <= 14; ++x)
+      for (unsigned width = 0; width <= 16; ++width)
+        for (unsigned s = 0; s < sizeof(shades); ++s) {
+          unsigned char actual[128], expected[128];
+          memset(actual, 0xa5, sizeof(actual));
+          memset(expected, 0xa5, sizeof(expected));
+          size_t stride = row_bytes(13, format) + 3u;
+          struct axg_image image = {actual + 8, 2u * stride + row_bytes(13, format),
+                                    stride,     13,
+                                    3,          (enum axg_format)format};
+          struct axg_rect r = {x, (int)((unsigned)(x + 1) + width) % 5 - 1, width, 2};
+          for (unsigned yy = 0; yy < 3; ++yy)
+            for (unsigned xx = 0; xx < 13; ++xx)
+              if ((int64_t)xx >= r.x && (int64_t)xx - r.x < r.width && (int64_t)yy >= r.y &&
+                  (int64_t)yy - r.y < r.height)
+                assign(expected + 8, stride, format, xx, yy, shades[s]);
+          assert(axg_fill(&image, r, shades[s]) == AXG_OK);
+          assert(!memcmp(actual, expected, sizeof(actual)));
+          ++trials;
+        }
+  return trials;
+}
 static unsigned alpha_coverage(void) {
   unsigned trials = 0;
   unsigned char source = 171, coverage, destination;
@@ -330,11 +356,12 @@ int main(void) {
   assert(AXG_GRAY8 == 1 && AXG_MONO1 == 2);
   unsigned blits = random_blits();
   quantization_padding();
+  unsigned fills = packed_fill_edges();
   unsigned alpha = alpha_coverage();
   directed_overlap_and_key();
   errors_and_extremes();
   printf("{\"status\":\"passed\",\"snapshot_reference_blits\":%u,\"alpha_coverage_pairs\":%u,"
-         "\"quantization_padding_cases\":17408}\n",
-         blits, alpha);
+         "\"quantization_padding_cases\":17408,\"packed_fill_rectangles\":%u}\n",
+         blits, alpha, fills);
   return 0;
 }

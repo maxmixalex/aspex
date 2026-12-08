@@ -1,5 +1,10 @@
 # Original-OS computation tasks
 
+The optional application-side [synchronization library](../../sdk/synchronization.md)
+builds bounded semaphores, queues, event bits and an explicitly owned periodic
+event worker on this unchanged service. It does not extend worker permissions
+or introduce another scheduler. The original direct-table examples remain available.
+
 `--experimental-threads` builds the optional service ID 6, version 1. The
 36-byte table is declared in `sdk/include/aspex_threads.h`. It uses the existing
 revision19148 scheduler; it does not install a second RTOS, interrupt handler,

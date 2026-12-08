@@ -48,6 +48,8 @@ from tests.test_platform import platform_compile_command
 from tests.test_sdk_extensions import compile_command as extension_compile_command
 from tests.test_sdk_paged import compile_command as paged_compile_command
 from tests.test_sdk_paged_runtime import compile_command as paged_runtime_compile_command
+from tests.test_sdk_sync import compile_command as sync_compile_command
+from tests.test_sdk_sync_arm import build_command as sync_arm_compile_command
 from tests.test_sdk_unicode import compile_command as unicode_compile_command
 from tests.test_shell import shell_compile_command
 from tests.test_shell_localization import compile_command as localization_compile_command
@@ -103,6 +105,7 @@ RECEIPTS = (
     "runtime-paired/build.json",
     "threads-example/build-report.json",
     "thread-progress-example/build-report.json",
+    "sync-progress-example/build-report.json",
     "original-objects-example/build-report.json",
     "hardware-example/build-report.json",
     "hardware-arm/contract.json",
@@ -408,6 +411,19 @@ def build(output: Path, env: dict[str, str]) -> None:
             sys.executable,
             "apps/build.py",
             "--manifest",
+            "sdk/examples/sync-progress/manifest.json",
+            "--out",
+            str(output / "sync-progress-example"),
+            "--dist",
+            str(output / "sync-progress-example/dist"),
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "apps/build.py",
+            "--manifest",
             "sdk/examples/hardware/manifest.json",
             "--out",
             str(output / "hardware-example"),
@@ -513,6 +529,10 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(shell_module_compile_command(output / "analysis-shell-module"))
     result.append(shell_renderer_compile_command(output / "analysis-shell-renderer"))
     result.append(threads_compile_command(output / "analysis-threads"))
+    result.append(sync_compile_command(output / "analysis-sync"))
+    result.append(sync_compile_command(output / "analysis-sync-example", example=True))
+    result.append(sync_arm_compile_command(output / "analysis-sync-ownership.elf"))
+    result.append(sync_arm_compile_command(output / "analysis-sync-baseline.elf", baseline=True))
     result.append(objects_compile_command(output / "analysis-objects"))
     result.append(graphpad_objects_compile_command(output / "analysis-graphpad-objects"))
     result.append(reader_compile_command(output / "analysis-reader.so"))
@@ -665,6 +685,7 @@ def test_contracts(output: Path, env: dict[str, str]) -> None:
     """Run the maintained contracts against an already completed build."""
     run([sys.executable, "-m", "unittest", "tests.test_shell_module", "-v"], env)
     run([sys.executable, "-m", "unittest", "tests.test_threads", "-v"], env)
+    run([sys.executable, "-m", "unittest", "tests.test_sdk_sync", "-v"], env)
     run([sys.executable, "-m", "unittest", "tests.test_objects", "-v"], env)
     run([sys.executable, "-m", "unittest", "tests.test_graphpad_objects", "-v"], env)
     run([sys.executable, "-m", "unittest", "tests.test_sdk_overlay", "-v"], env)
@@ -727,6 +748,7 @@ def test_contracts(output: Path, env: dict[str, str]) -> None:
             "tests.test_display_services_arm",
             "tests.test_lcd_services_arm",
             "tests.test_shell_paging_arm",
+            "tests.test_sdk_sync_arm",
             "-v",
         ],
         env,
