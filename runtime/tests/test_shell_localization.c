@@ -10,7 +10,7 @@ static ax_status language_result, font_result, draw_result;
 static unsigned native_draws, native_measures, language_reads;
 static int text_cookie, language_cookie;
 static char last_draw[AX_TEXT_MAX_BYTES + 1u];
-static char capacity_rows[3][128];
+static char capacity_summary[128], capacity_free[128], capacity_values[5][32];
 static int saw_chinese, saw_cpu, saw_battery, saw_clock;
 
 static ax_status native_language(void* context, ax_u32* out) {
@@ -70,10 +70,13 @@ static ax_status native_draw(void* context, const char* data, ax_u32 bytes,
   assert(native_measure(context, data, bytes, style, rect->width, out) == AX_OK);
   copy_bytes(last_draw, data, bytes);
   last_draw[bytes] = 0;
-  if (rect->x == 4 && (rect->y == 27 || rect->y == 45 || rect->y == 63)) {
-    assert(bytes < sizeof(capacity_rows[0]));
-    copy_bytes(capacity_rows[(rect->y - 27) / 18], last_draw, bytes + 1u);
-  }
+  if (rect->x == 5 && rect->y == 17)
+    fixture_copy(capacity_summary, sizeof(capacity_summary), last_draw);
+  if (rect->x == 5 && rect->y == 48)
+    fixture_copy(capacity_free, sizeof(capacity_free), last_draw);
+  for (unsigned i = 0; i < 5; ++i)
+    if (rect->x > 170 && rect->y == 44 + (int)i * 14)
+      fixture_copy(capacity_values[i], sizeof(capacity_values[i]), last_draw);
   if (strstr(last_draw, "设置"))
     saw_chinese = 1;
   if (!strcmp(last_draw, ax_shell_string(2, AXS_CPU_LOAD_UNAVAILABLE)))
@@ -257,7 +260,7 @@ static void persistent_page(const char* directory) {
   END_KEYS;
   assert(s->preferences.language == 0 && s->preferences.status == 3 && s->preferences.sort == 3);
   assert(s->settings.active_slot == 0 && s->settings.generation == 1 && s->sort == 3);
-  assert(saw_chinese && saw_cpu && saw_battery && saw_clock);
+  assert(saw_chinese && !saw_cpu && !saw_battery && !saw_clock);
   assert(!strcmp(s->notice, ax_shell_string(2, AXS_SETTINGS_SAVED)));
   assert(exists("/System/Settings/shell.a") && !exists("/System/Settings/shell.b"));
   /* Cancelling previewed language changes restores the session preference. */
@@ -328,7 +331,7 @@ static void capacity_cache(const char* directory) {
   unsigned before = native_draws;
   status_bar(s);
   assert(native_draws == before);
-  for (ax_u32 mode = 0; mode <= AX_SHELL_STATUS_HIDDEN; ++mode) {
+  for (ax_u32 mode = 0; mode <= AX_SHELL_STATUS_MAX; ++mode) {
     s->preferences.status = mode;
     draw(s, 0);
   }
@@ -374,46 +377,148 @@ static void utf8_preview(const char* directory) {
   shell_free(s);
 }
 
+static struct ax_shell_storage_usage usage_fixture;
+static ax_status usage_result;
+static ax_status test_usage(void* context, struct ax_shell_storage_usage* out) {
+  assert(context == &language_cookie && out->size == sizeof(*out));
+  *out = usage_fixture;
+  return usage_result;
+}
 static void capacity_details(const char* directory) {
   setup(directory, "capacity-details");
   struct shell* s = shell_new();
-  s->ops = &native_ops;
+  struct ax_shell_ops providers = native_ops;
+  providers.storage_usage = test_usage;
+  s->ops = &providers;
   s->preferences.language = AX_SHELL_LANGUAGE_ENGLISH;
   presentation(s);
   capacity(s, 1);
   disk_information_frame(s, 0);
-  assert(!strcmp(capacity_rows[0], "Capacity KiB 32768"));
-  assert(!strcmp(capacity_rows[1], "Used KiB 8768"));
-  assert(!strcmp(capacity_rows[2], "Free KiB 24000"));
+  assert(!strcmp(capacity_summary, "Used 8.5M / 32.0M"));
+  assert(!strcmp(capacity_free, "Free 23.4M"));
+  usage_fixture = (struct ax_shell_storage_usage){
+      sizeof(usage_fixture), 15u, 32u << 20, 16u << 20, 20u << 20, 4u << 20};
+  read_storage_usage(s);
+  assert(s->usage.known == 15u);
   disk_information_frame(s, 1);
-  assert(!strcmp(capacity_rows[0], "Capacity KiB 131072"));
-  assert(!strcmp(capacity_rows[1], "Used KiB 69632"));
-  assert(!strcmp(capacity_rows[2], "Free KiB 61440"));
+  assert(!strcmp(capacity_summary, "Used 68.0M / 128.0M"));
+  const char* expected[] = {"32.0M", "16.0M", "20.0M", "60.0M", "4.0M"};
+  for (unsigned i = 0; i < 5; ++i)
+    assert(!strcmp(capacity_values[i], expected[i]));
+  assert(screens[screen_index][35][10] == 7);
+  assert(screens[screen_index][35][75] == 4);
+  assert(screens[screen_index][35][110] == 2);
+  assert(screens[screen_index][35][200] == 0);
+  assert(screens[screen_index][48][7] == 7 && screens[screen_index][62][7] == 4 &&
+         screens[screen_index][76][7] == 2);
+  /* Container usage is nested: original occupied categories total 68 MiB,
+   * never 68 MiB plus the 8.5 MiB already counted inside the active file. */
+  assert(s->usage.active_bytes + s->usage.backup_bytes + s->usage.other_bytes ==
+         s->original_space.total_bytes - s->original_space.free_bytes);
+  usage_fixture.known &= ~AX_SHELL_USAGE_BACKUPS;
+  usage_fixture.backup_bytes = 0xFFFFFFFFu;
+  read_storage_usage(s);
+  disk_information_frame(s, 1);
+  assert(!strcmp(capacity_values[1], "--") && !strcmp(capacity_values[0], "32.0M"));
+  assert(screens[screen_index][35][75] == 6); /* No invented partial partition. */
+  usage_fixture.known = 15u;
+  read_storage_usage(s);
+  assert(!(s->usage.known & 7u)); /* Inconsistent totals are not displayed. */
+  usage_result = AX_E_IO;
+  read_storage_usage(s);
+  assert(!s->usage.known);
+  usage_result = AX_OK;
   s->disk.free_sectors = AX_STORAGE_UNKNOWN_FREE;
   disk_information_frame(s, 0);
-  assert(!strcmp(capacity_rows[0], "Capacity KiB 32768"));
-  assert(!strcmp(capacity_rows[1], "Used KiB ?"));
-  assert(!strcmp(capacity_rows[2], "Free KiB ?"));
+  assert(!strcmp(capacity_summary, "Used -- / 32.0M"));
+  assert(!strcmp(capacity_free, "Free --"));
   s->disk_status = AX_E_RANGE;
   disk_information_frame(s, 0);
-  assert(!strcmp(capacity_rows[0], "Capacity KiB ?"));
-  assert(!strcmp(capacity_rows[1], "Used KiB ?"));
+  assert(!strcmp(capacity_summary, "Used -- / --"));
   s->original_space_status = AX_E_UNAVAILABLE;
   disk_information_frame(s, 1);
-  assert(!strcmp(capacity_rows[0], "Capacity KiB ?"));
-  assert(!strcmp(capacity_rows[1], "Used KiB ?"));
-  assert(!strcmp(capacity_rows[2], "Free KiB ?"));
+  assert(!strcmp(capacity_summary, "Used -- / --"));
+  assert(!strcmp(capacity_values[3], "--"));
   s->original_space_status = AX_OK;
   s->original_space.total_bytes = s->original_space.free_bytes = 0;
   disk_information_frame(s, 1);
-  assert(!strcmp(capacity_rows[0], "Capacity KiB ?"));
+  assert(!strcmp(capacity_summary, "Used -- / --"));
   KEYS(AX_KEY_F2, AX_KEY_F1, AX_KEY_F2, AX_KEY_F6);
   disk_information(s);
   END_KEYS;
-  assert(!strcmp(capacity_rows[0], "Capacity KiB 131072"));
-  assert(!strcmp(capacity_rows[1], "Used KiB 69632"));
-  assert(!strcmp(capacity_rows[2], "Free KiB 61440"));
+  assert(!strcmp(capacity_summary, "Used 68.0M / 128.0M"));
   assert(status_count == 2 && space_count == 2);
+  shell_free(s);
+}
+static struct ax_shell_telemetry telemetry_fixture;
+static ax_status telemetry_result;
+static unsigned telemetry_reads;
+static ax_status test_telemetry(void* context, struct ax_shell_telemetry* out) {
+  assert(context == &language_cookie && out->size == sizeof(*out));
+  ++telemetry_reads;
+  *out = telemetry_fixture;
+  return telemetry_result;
+}
+static void telemetry_headers(const char* directory) {
+  setup(directory, "telemetry-headers");
+  struct shell* s = shell_new();
+  struct ax_shell_ops providers = native_ops;
+  providers.telemetry = test_telemetry;
+  s->ops = &providers;
+  s->preferences.language = AX_SHELL_LANGUAGE_ENGLISH;
+  presentation(s);
+  telemetry_fixture = (struct ax_shell_telemetry){
+      sizeof(telemetry_fixture),
+      AX_SHELL_TELEMETRY_BATTERY_MV | AX_SHELL_TELEMETRY_CPU_HZ | AX_SHELL_TELEMETRY_CLOCK,
+      0,
+      0,
+      13u * 3600u + 7u * 60u,
+      2900u,
+      66000000u};
+  struct ax_shell_telemetry data;
+  read_telemetry(s, &data);
+  char line[64];
+  s->preferences.status = AX_SHELL_STATUS_BATTERY;
+  telemetry_text(s, line, &data);
+  assert(!strcmp(line, "Battery 2.90V"));
+  s->preferences.status = AX_SHELL_STATUS_CPU;
+  telemetry_text(s, line, &data);
+  assert(!strcmp(line, "CPU 66MHz"));
+  s->preferences.status = AX_SHELL_STATUS_CLOCK;
+  telemetry_text(s, line, &data);
+  assert(!strcmp(line, "Clock 13:07"));
+  telemetry_fixture.known = 7u;
+  telemetry_fixture.battery_percent = 84;
+  telemetry_fixture.cpu_percent = 101;
+  telemetry_fixture.clock_seconds = 86400;
+  read_telemetry(s, &data);
+  assert(data.known == AX_SHELL_TELEMETRY_BATTERY);
+  s->preferences.status = AX_SHELL_STATUS_BATTERY;
+  telemetry_text(s, line, &data);
+  assert(!strcmp(line, "Battery 84%"));
+  s->preferences.status = AX_SHELL_STATUS_CPU;
+  telemetry_text(s, line, &data);
+  assert(!strcmp(line, "CPU --"));
+  telemetry_result = AX_E_UNAVAILABLE;
+  read_telemetry(s, &data);
+  assert(!data.known);
+  telemetry_result = AX_OK;
+  telemetry_reads = 0;
+  s->preferences.status = AX_SHELL_STATUS_REMAINING;
+  draw(s, 0);
+  header_tick(s);
+  assert(!telemetry_reads);
+  s->preferences.status = AX_SHELL_STATUS_CLOCK;
+  draw(s, 0);
+  assert(telemetry_reads == 1);
+  KEYS(AX_KEY_NONE, AX_KEY_NONE, AX_KEY_NONE, AX_KEY_NONE, AX_KEY_NONE, AX_KEY_NONE, AX_KEY_NONE,
+       AX_KEY_NONE, AX_KEY_NONE, AX_KEY_NONE, AX_KEY_ON_C);
+  assert(key(s) == AX_KEY_ON_C);
+  END_KEYS;
+  assert(telemetry_reads == 2);
+  clear(s); /* A dialog does not receive file-browser header ticks. */
+  header_tick(s);
+  assert(telemetry_reads == 2);
   shell_free(s);
 }
 
@@ -424,6 +529,7 @@ int main(int argc, char** argv) {
   persistent_page(argv[1]);
   capacity_cache(argv[1]);
   capacity_details(argv[1]);
+  telemetry_headers(argv[1]);
   utf8_preview(argv[1]);
   assert(opened == closed && !live_handles && !live_allocations);
   puts("Shell localization, UTF-8 layout, settings failures and cached capacity: PASS");

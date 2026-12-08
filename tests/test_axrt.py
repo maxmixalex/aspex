@@ -8,7 +8,7 @@ import unittest
 import zlib
 
 from apps.tools.make_installer import make_chunk_source, make_stream_sources
-from tools.axrt import HEADER, MAGIC, parse
+from tools.axrt import HEADER, MAGIC, SHELL_MODULE_ABI, parse
 
 
 def package(
@@ -17,21 +17,55 @@ def package(
     bss: int = 0,
     sites: tuple[int, ...] = (),
     module_version: int = 0x20100,
+    shell: bytes | bytearray | None = None,
 ) -> bytearray:
     image = bytes.fromhex("1eff2fe1") if image is None else image
-    n = 64 + len(image) + 4 * len(sites)
+    n = 64 + len(image) + 4 * len(sites) + (len(shell) if shell is not None else 0)
     data = bytearray(
         HEADER.pack(
-            MAGIC, 1, 64, 19148, module_version, len(image), bss, 0, len(sites), n, 0, 0, 0, 0, 0, 0
+            MAGIC,
+            2 if shell is not None else 1,
+            64,
+            19148,
+            module_version,
+            len(image),
+            bss,
+            0,
+            len(sites),
+            n,
+            0,
+            0,
+            len(shell) if shell is not None else 0,
+            struct.unpack_from("<I", shell, 40)[0] if shell is not None else 0,
+            SHELL_MODULE_ABI if shell is not None else 0,
+            0,
         )
         + image
         + struct.pack(f"<{len(sites)}I", *sites)
+        + (shell or b"")
     )
     struct.pack_into("<I", data, 40, zlib.crc32(data))
     return data
 
 
 class RuntimeContainer(unittest.TestCase):
+    def test_pair_covers_both_modules_and_binds_their_identity(self) -> None:
+        child = package(image=bytes.fromhex("1eff2fe100000000"), bss=8, sites=(4,))
+        data = package(shell=child)
+        metadata = parse(data)
+        self.assertEqual(metadata["format"], 2)
+        self.assertEqual(metadata["shell"], parse(child))
+        for child_data in (package(module_version=0x20101), package(shell=child)):
+            with self.assertRaises(ValueError):
+                parse(package(shell=child_data))
+        for offset in (4, 40, 64, len(child) - 1):
+            changed = bytearray(data)
+            changed[68 + offset] ^= 1
+            struct.pack_into("<I", changed, 40, 0)
+            struct.pack_into("<I", changed, 40, zlib.crc32(changed))
+            with self.subTest(child_offset=offset), self.assertRaises(ValueError):
+                parse(changed)
+
     def test_format_parser_can_inspect_pre_workspace_runtime(self) -> None:
         # The execution floor belongs to Bootstrap. Inspection and migration
         # tools must still identify an otherwise valid earlier AXRT container.

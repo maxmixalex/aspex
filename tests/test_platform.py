@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 from runtime.tools.axf import checksum
+from tests.test_axrt import package as runtime_package
 from tests.test_catalog_control import ROOT, compile_command
 from tests.test_distribution import executable
 
@@ -42,6 +43,18 @@ class FileInstallation(unittest.TestCase):
             first = directory / "first.axf"
             large = directory / "large.axf"
             preview = directory / "preview.axf"
+            runtime = directory / "runtime.axrt"
+            runtime.write_bytes(
+                runtime_package(
+                    module_version=0x3010A,
+                    shell=runtime_package(
+                        image=bytes.fromhex("1eff2fe109000000"),
+                        bss=8,
+                        sites=(4,),
+                        module_version=0x3010A,
+                    ),
+                )
+            )
             first.write_bytes(executable())
             data = bytearray(executable())
             struct.pack_into("<I", data, 68, 1024 * 1024)
@@ -64,7 +77,7 @@ class FileInstallation(unittest.TestCase):
             struct.pack_into("<I", data, 84, checksum(data))
             preview.write_bytes(data)
             result = subprocess.run(
-                [str(binary), str(first), str(large), str(preview)],
+                [str(binary), str(first), str(large), str(preview), str(runtime)],
                 check=False,
                 capture_output=True,
                 text=True,

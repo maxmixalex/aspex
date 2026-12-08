@@ -235,17 +235,17 @@ class Stock:
             result = -1 if self.syncs == self.fail_sync_on else 0
         elif address == self.symbols["ax_stock_publish_code"]:
             assert any(start <= a < start + count for start, count in self.live.items())
+            assert not self.handles, "Runtime published before its input was closed"
             self.published.append((a, b))
             result = 0
         elif address == self.symbols["ax_boot_call"]:
             api = struct.unpack("<8I", uc.mem_read(b, 32))
-            assert api[:6] == (
+            assert api[:5] == (
                 0x31544241,
-                0x10004,
-                40,
+                0x10005,
+                44,
                 19148,
                 self.symbols["ax_catalog_class"],
-                12,
             )
             assert api[7] == 0
             assert struct.unpack("<2I", uc.mem_read(b + 32, 8)) == (
@@ -263,6 +263,42 @@ class Stock:
             assert struct.unpack_from("<I", self.files[f"AXRJ{slot}.dat"], 16)[0] == version
             image_bytes, bss_bytes = self.word(base - 44), self.word(base - 40)
             assert bytes(uc.mem_read(base + image_bytes, bss_bytes)) == bytes(bss_bytes)
+            # Compare every relocated byte with the closed, journal-selected
+            # source. The load allocation must not retain the relocation table.
+            bank = struct.unpack_from("<I", self.files[f"AXRJ{slot}.dat"], 12)[0]
+            source = self.files[f"AXRT{bank}.bin"]
+            metadata = parse(source)
+            paired = metadata["format"] == 2
+            assert api[5] == (44 if paired else 12)
+            reader = self.word(b + 40)
+            if paired:
+                fields = struct.unpack("<7I", uc.mem_read(reader, 28))
+                assert fields[:5] == (
+                    28,
+                    0x10000,
+                    metadata["shell"]["file_bytes"],
+                    version,
+                    metadata["shell"]["crc32"],
+                )
+                assert fields[6] == self.symbols["read_shell_module"] | 1
+                bank_identity, start, expected_header = struct.unpack(
+                    "<3I", uc.mem_read(fields[5], 12)
+                )
+                assert (
+                    bank_identity == bank
+                    and start == 64 + image_bytes + 4 * metadata["reloc_count"]
+                )
+                assert bytes(uc.mem_read(expected_header, 64)) == source[:64]
+            else:
+                assert not reader
+            expected = bytearray(source[64 : 64 + image_bytes])
+            for site in struct.unpack_from(
+                f"<{metadata['reloc_count']}I", source, 64 + image_bytes
+            ):
+                target = struct.unpack_from("<I", expected, site)[0]
+                struct.pack_into("<I", expected, site, base + target)
+            assert bytes(uc.mem_read(base, image_bytes)) == expected
+            assert next(iter(self.live.values())) == 64 + image_bytes + bss_bytes + 7
             self.dispatched.append({"version": version, "abi": api[1], "capabilities": api[5]})
             if self.callback_updates:
                 self.callback_address = api[6]
@@ -394,11 +430,11 @@ class RuntimeGate(unittest.TestCase):
         self.assertEqual(stock.manage(3), (0, SUPPORTED))
         self.assertEqual(stock.writes, ["AXRT0.bin", "AXRJ0.dat"])
         self.assertEqual(stock.syncs, 2)
-        self.assertEqual(stock.manage(0, 6), (0, 0x10004))
+        self.assertEqual(stock.manage(0, 6), (0, 0x10005))
         self.assertEqual(stock.manage(0, 0), (0, SUPPORTED))
         self.assertEqual(stock.dispatch(), 42)
         self.assertEqual(
-            stock.dispatched, [{"version": SUPPORTED, "abi": 0x10004, "capabilities": 12}]
+            stock.dispatched, [{"version": SUPPORTED, "abi": 0x10005, "capabilities": 12}]
         )
 
     def test_rollback_to_supported_previous_bank_still_works(self) -> None:
@@ -546,6 +582,111 @@ class RuntimeGate(unittest.TestCase):
         before = stock.snapshot()
         self.assertEqual(stock.manage(3), (-7, 0))
         self.assertEqual(stock.snapshot(), before)
+
+    def test_streamed_relocations_do_not_enlarge_resident_allocation(self) -> None:
+        # The table is larger than BSS and crosses three stream batches. Both
+        # aligned and unaligned raw allocations preserve exact output and wipe.
+        image = words(0xE12FFF1E, 2049) + bytes(2040)
+        sites = tuple(range(4, 1536, 4))
+        blob = package(image=image, bss=8, sites=sites, module_version=SUPPORTED)
+        expected = 64 + len(image) + 8 + 7
+        for alignment in (0, 1, 7):
+            with self.subTest(alignment=alignment):
+                stock = Stock(self.image, self.symbols)
+                stock.next_allocation += alignment
+                stock.files["AXRT0.bin"] = bytearray(blob)
+                stock.files["AXRJ0.dat"] = bytearray(journal(blob, sequence=1, bank=0))
+                self.assertEqual(stock.dispatch(), 42)
+                self.assertEqual(stock.allocation_requests, [expected])
+                self.assertLess(expected, len(blob) + 7)
+                table_reads = [
+                    count
+                    for name, offset, count in stock.reads
+                    if name == "AXRT0.bin" and offset >= 64 + len(image) and count > 1
+                ]
+                self.assertEqual(table_reads, [512, 512, 508])
+
+    def test_streamed_execution_failure_never_publishes_partial_relocations(self) -> None:
+        image = words(0xE12FFF1E, 1025) + bytes(1016)
+        blob = package(image=image, bss=4, sites=tuple(range(4, 524, 4)), module_version=SUPPORTED)
+        table = 64 + len(image)
+        for fault in ("short_image", "short_batch", "short_final", "eof_io", "close", "crc"):
+            with self.subTest(fault=fault):
+                stock = Stock(self.image, self.symbols)
+                stock.files["AXRT0.bin"] = bytearray(blob)
+                stock.files["AXRJ0.dat"] = bytearray(journal(blob, sequence=1, bank=0))
+                if fault == "short_image":
+                    stock.read_limits[("AXRT0.bin", 64)] = len(image) - 1
+                elif fault == "short_batch":
+                    stock.read_limits[("AXRT0.bin", table)] = 508
+                elif fault == "short_final":
+                    stock.read_limits[("AXRT0.bin", table + 512)] = 4
+                elif fault == "eof_io":
+                    stock.read_failures.add(("AXRT0.bin", len(blob)))
+                elif fault == "close":
+                    stock.close_failures.add("AXRT0.bin")
+                else:
+                    # This also makes the last site invalid. Integrity failure
+                    # must still take precedence over the relocation error.
+                    stock.files["AXRT0.bin"][-1] ^= 0x80
+                self.assertEqual(stock.dispatch(), -6 if fault == "crc" else -5)
+                self.assertFalse(stock.published or stock.dispatched or stock.live)
+
+    def test_pair_is_published_atomically_and_only_core_is_resident(self) -> None:
+        child = package(image=words(0xE12FFF1E, 9), bss=8, sites=(4,), module_version=SUPPORTED)
+        pair = package(bss=16, module_version=SUPPORTED, shell=child)
+        stock = self.stock
+        stock.files["AXRTSTG.bin"] = pair
+        self.assertEqual(stock.manage(3), (0, SUPPORTED))
+        self.assertEqual(stock.files["AXRT0.bin"], pair)
+        self.assertEqual(stock.dispatch(), 42)
+        self.assertEqual(stock.allocation_requests, [64 + 4 + 16 + 7])
+        self.assertEqual(stock.dispatched[0]["capabilities"], 44)
+
+    def test_pair_rejects_invalid_child_before_commit_or_execution(self) -> None:
+        valid = package(module_version=SUPPORTED)
+        invalid = (
+            package(module_version=SUPPORTED + 1),
+            package(module_version=SUPPORTED, shell=valid),
+            package(image=words(0xE12FFF1E, 8), sites=(4,), module_version=SUPPORTED),
+        )
+        for child in invalid:
+            with self.subTest(child=hashlib.sha256(child).hexdigest()):
+                stock = Stock(self.image, self.symbols)
+                pair = package(module_version=SUPPORTED, shell=child)
+                stock.files["AXRTSTG.bin"] = pair
+                self.assertIn(stock.manage(3)[0], (-2, -7))
+                self.assertFalse(stock.writes or stock.allocations)
+                stock.files["AXRT0.bin"] = pair
+                prefix = words(
+                    0x4A525841, 1, 1, 0, SUPPORTED, struct.unpack_from("<I", pair, 40)[0], len(pair)
+                )
+                stock.files["AXRJ0.dat"] = bytearray(prefix + words(zlib.crc32(prefix)))
+                self.assertIn(stock.dispatch(), (-2, -7))
+                self.assertFalse(stock.published or stock.dispatched)
+
+    def test_module_reader_checks_extent_identity_io_and_closes_each_call(self) -> None:
+        child = package(image=words(0xE12FFF1E, 1), sites=(4,), module_version=SUPPORTED)
+        pair = package(module_version=SUPPORTED, shell=child)
+        stock = self.stock
+        stock.files["AXRT1.bin"] = pair
+        context, header, output = SCRATCH + 128, SCRATCH + 192, SCRATCH + 512
+        stock.uc.mem_write(context, words(1, 68, header))
+        stock.uc.mem_write(header, bytes(pair[:64]))
+        for offset, count in ((0, 64), (64, 8), (72, 4)):
+            self.assertEqual(
+                stock.invoke("read_shell_module", context, offset, output, count), count
+            )
+            self.assertEqual(
+                bytes(stock.uc.mem_read(output, count)), child[offset : offset + count]
+            )
+        for offset, count in ((len(child), 1), (0, 0), (0xFFFFFFFF, 2)):
+            self.assertEqual(stock.invoke("read_shell_module", context, offset, output, count), -1)
+        stock.close_failures.add("AXRT1.bin")
+        self.assertEqual(stock.invoke("read_shell_module", context, 0, output, 8), -5)
+        stock.close_failures.clear()
+        stock.files["AXRT1.bin"][16] ^= 1
+        self.assertEqual(stock.invoke("read_shell_module", context, 0, output, 8), -11)
 
     def test_short_reads_and_seek_errors_never_publish(self) -> None:
         blob = package(image=words(0xE12FFF1E, 0), sites=(4,), module_version=SUPPORTED)

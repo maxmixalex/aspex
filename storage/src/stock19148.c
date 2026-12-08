@@ -13,6 +13,8 @@ static struct ax_exchange* stock_volume;
 static ax_u32 selected_bank;
 static ax_u32 selection_generation;
 static ax_u32 selection_record;
+static struct ax_exchange_read_access usage_access;
+static ax_u32 usage_close_uncertain;
 static const ax_u16 alternate_name[] = {'A', 'S', 'P', 'E', 'X', 'A', 'L',
                                         'T', '.', 'D', 'A', 'T', 0};
 static const ax_u16 backing_name[] = {'A', 'S', 'P', 'E', 'X', 'U', 'S',
@@ -188,7 +190,12 @@ static ax_status check_allocation(ax_u32 existing, ax_u32 required) {
   ax_u32 cluster = space.bytes_per_sector * space.sectors_per_cluster;
   ax_u32 before = existing / cluster + (existing % cluster != 0);
   ax_u32 after = required / cluster + (required % cluster != 0);
-  return after >= before && after - before <= space.free_clusters ? AX_OK : AX_EXCHANGE_E_NO_SPACE;
+  ax_u32 reserve = AX_EXCHANGE_ORIGINAL_RESERVE_BYTES / cluster +
+                   (AX_EXCHANGE_ORIGINAL_RESERVE_BYTES % cluster != 0);
+  return after >= before && space.free_clusters >= reserve &&
+                 after - before <= space.free_clusters - reserve
+             ? AX_OK
+             : AX_EXCHANGE_E_NO_SPACE;
 }
 static ax_status append_allocation(struct stock_exchange* file, ax_u32 length) {
   if (file->length > length || ax_stock_file_seek(file->descriptor, (ax_i32)file->length, 0))
@@ -500,6 +507,79 @@ ax_status ax_exchange_stock_identity(struct ax_exchange* volume,
   const ax_u16* name = selected_bank ? alternate_name : backing_name;
   for (ax_u32 i = 0; name[i]; ++i)
     out->name[i] = name[i];
+  return AX_OK;
+}
+ax_status ax_exchange_stock_usage(struct ax_exchange* volume,
+                                  struct ax_exchange_stock_usage* output) {
+  if (!output)
+    return AX_E_ARGUMENT;
+  *output = (struct ax_exchange_stock_usage){0};
+  if (usage_close_uncertain)
+    return AX_E_IO;
+  struct ax_exchange_stock_identity identity;
+  ax_status result = ax_exchange_stock_identity(volume, &identity);
+  if (result)
+    return result;
+  struct ax_exchange_stock_space space;
+  result = ax_exchange_stock_space(&space);
+  if (result)
+    return result;
+  if (space.total_sectors > 0xffffffffu / space.bytes_per_sector)
+    return AX_E_RANGE;
+  ax_u32 retained = 0;
+  const ax_u16* other = identity.bank ? backing_name : alternate_name;
+  /* A retained-bank descriptor is outside the inner FAT namespace. Keep a
+   * volume read lease until its close is certain, so an error cannot falsely
+   * authorize USB ownership or unload the Runtime holding this responsibility.
+   * An uncertain original close is never retried on a possibly recycled fd. */
+  result = ax_exchange_read_begin(volume, &usage_access);
+  if (result)
+    return result;
+  ax_i32 descriptor = ax_stock_file_open(other, "r");
+  if (descriptor >= 0) {
+    ax_i32 bytes = ax_stock_file_size(descriptor);
+    ax_i32 closed = ax_stock_file_close(descriptor);
+    if (closed) {
+      usage_close_uncertain = 1;
+      return AX_E_IO;
+    }
+    if (bytes < 0)
+      result = AX_E_IO;
+    else
+      retained = (ax_u32)bytes;
+  } else if ((ax_u32)descriptor != 0xF030500Cu) {
+    result = AX_E_IO;
+  }
+  ax_status ended = ax_exchange_read_end(volume, &usage_access);
+  if (result || ended)
+    return result ? result : ended;
+  struct ax_exchange_stock_space after;
+  result = ax_exchange_stock_space(&after);
+  if (result)
+    return result;
+  if (after.bytes_per_sector != space.bytes_per_sector ||
+      after.sectors_per_cluster != space.sectors_per_cluster ||
+      after.total_sectors != space.total_sectors || after.free_clusters != space.free_clusters)
+    return AX_E_BUSY;
+  ax_u32 cluster = space.bytes_per_sector * space.sectors_per_cluster;
+  ax_u32 active = identity.backing_bytes;
+  if (active > 0xffffffffu - (cluster - 1u) || retained > 0xffffffffu - (cluster - 1u))
+    return AX_E_RANGE;
+  active = (active + cluster - 1u) / cluster * cluster;
+  retained = (retained + cluster - 1u) / cluster * cluster;
+  ax_u32 total = space.total_sectors * space.bytes_per_sector;
+  if (space.free_bytes > total || active > total - space.free_bytes ||
+      retained > total - space.free_bytes - active)
+    return AX_E_IO;
+  *output = (struct ax_exchange_stock_usage){total,
+                                             space.free_bytes,
+                                             cluster,
+                                             active,
+                                             retained,
+                                             total - space.free_bytes - active - retained,
+                                             space.free_bytes < AX_EXCHANGE_ORIGINAL_RESERVE_BYTES
+                                                 ? space.free_bytes
+                                                 : AX_EXCHANGE_ORIGINAL_RESERVE_BYTES};
   return AX_OK;
 }
 static ax_status reopen_selected(struct ax_exchange** volume, ax_status operation) {

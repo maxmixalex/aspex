@@ -45,6 +45,8 @@ NAMES = (
     "ax_exchange_inspection_reserve",
     "ax_exchange_inspection_release",
     "ax_exchange_open_readonly_reserved",
+    "ax_exchange_read_begin",
+    "ax_exchange_read_end",
 )
 BOUNDARIES = {name: 0x400100 + i * 4 for i, name in enumerate(NAMES)}
 
@@ -101,6 +103,7 @@ class Stock:
         self.close_consumes_on_error = False
         self.mutate_selector_on_sync = False
         self.close_volume_error = 0
+        self.read_lease = 0
         self.uc.hook_add(UC_HOOK_CODE, self.hook)
 
     def string(self, pointer: int, wide: bool = False) -> str:
@@ -198,7 +201,13 @@ class Stock:
                     self.uc.mem_write(b, words(HEAP + 8192))
             elif name == "ax_exchange_close":
                 self.events.append(("unmount", 0))
-                result = self.close_volume_error
+                result = -11 if self.read_lease else self.close_volume_error
+            elif name == "ax_exchange_read_begin":
+                assert a == HEAP + 8192 and not self.read_lease
+                self.read_lease = b
+            elif name == "ax_exchange_read_end":
+                assert a == HEAP + 8192 and self.read_lease == b
+                self.read_lease = 0
             elif name == "ax_exchange_get_status":
                 assert a == HEAP + 8192
                 self.uc.mem_write(b, words(*self.volume_status))
@@ -271,6 +280,72 @@ class BackingContract(unittest.TestCase):
         self.assertEqual([e for e in stock.events if e[0] == "allocate"], [("allocate", 4096)])
         self.assertEqual(stock.invoke("ax_exchange_stock_close", HEAP + 8192), 0)
         self.assertFalse(stock.handles)
+
+    def test_creation_keeps_explicit_original_space_reserve(self) -> None:
+        for clusters, expected in ((2304, -18), (2305, 0)):
+            stock = self.fixture()
+            stock.uc.mem_write(0x1A6B4 + 32, words(clusters))
+            self.assertEqual(stock.invoke("ax_exchange_stock_open", 65536, HEAP), expected)
+            if expected:
+                self.assertFalse(stock.files or stock.handles)
+                self.assertNotIn("write", [name for name, _ in stock.events])
+            else:
+                self.assertEqual(stock.invoke("ax_exchange_stock_close", HEAP + 8192), 0)
+
+    def test_usage_counts_outer_clusters_and_retained_bank_once(self) -> None:
+        for retained in (0, 8193):
+            stock = self.fixture()
+            stock.uc.mem_write(0x1A6B4 + 32, words(3000))
+            stock.files["ASPEXUSB.DAT"] = 4096 + 8192 * 512
+            if retained:
+                stock.files["ASPEXALT.DAT"] = retained
+            self.assertEqual(stock.invoke("ax_exchange_stock_open", 0, HEAP), 0)
+            self.assertEqual(stock.invoke("ax_exchange_stock_usage", HEAP + 8192, HEAP + 256), 0)
+            total, free, unit, active, backup, other, reserve = struct.unpack(
+                "<7I", stock.uc.mem_read(HEAP + 256, 28)
+            )
+            self.assertEqual((total, free, unit), (49632 * 2048, 3000 * 16384, 16384))
+            self.assertEqual(active, 257 * 16384)
+            self.assertEqual(backup, 16384 if retained else 0)
+            self.assertEqual(active + backup + other + free, total)
+            self.assertEqual(reserve, 4 * 1024 * 1024)
+            self.assertNotIn("write", [name for name, _ in stock.events])
+            self.assertEqual(len(stock.handles), 1)
+            self.assertEqual(stock.invoke("ax_exchange_stock_close", HEAP + 8192), 0)
+
+    def test_usage_rejects_inconsistent_allocation_counts_and_other_open_error(self) -> None:
+        for failure in ("counts", "open"):
+            stock = self.fixture()
+            stock.files["ASPEXUSB.DAT"] = 4096 + 8192 * 512
+            self.assertEqual(stock.invoke("ax_exchange_stock_open", 0, HEAP), 0)
+            if failure == "open":
+                stock.uc.mem_write(0x1A6B4 + 32, words(3000))
+                stock.open_error = -1
+            self.assertEqual(stock.invoke("ax_exchange_stock_usage", HEAP + 8192, HEAP + 256), -7)
+            self.assertFalse(any(stock.uc.mem_read(HEAP + 256, 28)))
+            self.assertEqual(len(stock.handles), 1)
+            self.assertNotIn("write", [name for name, _ in stock.events])
+            self.assertEqual(stock.invoke("ax_exchange_stock_close", HEAP + 8192), 0)
+
+    def test_usage_close_uncertainty_keeps_lease_and_never_retries_descriptor(self) -> None:
+        for consumed in (False, True):
+            stock = self.fixture()
+            stock.uc.mem_write(0x1A6B4 + 32, words(3000))
+            stock.files["ASPEXUSB.DAT"] = 4096 + 8192 * 512
+            stock.files["ASPEXALT.DAT"] = 8193
+            self.assertEqual(stock.invoke("ax_exchange_stock_open", 0, HEAP), 0)
+            stock.fail_close = stock.close_count + 1
+            stock.close_consumes_on_error = consumed
+            self.assertEqual(stock.invoke("ax_exchange_stock_usage", HEAP + 8192, HEAP + 256), -7)
+            self.assertTrue(stock.read_lease)
+            self.assertFalse(any(stock.uc.mem_read(HEAP + 256, 28)))
+            self.assertEqual(len(stock.handles), 1 if consumed else 2)
+            before = len(stock.events)
+            self.assertEqual(stock.invoke("ax_exchange_stock_usage", HEAP + 8192, HEAP + 256), -7)
+            self.assertEqual(len(stock.events), before)
+            closes = stock.close_count
+            self.assertEqual(stock.invoke("ax_exchange_stock_close", HEAP + 8192), -11)
+            self.assertEqual(stock.close_count, closes)
 
     def test_existing_invalid_or_unreadable_container_never_formats(self) -> None:
         for unreadable in (False, True):

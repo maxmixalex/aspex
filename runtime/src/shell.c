@@ -23,7 +23,7 @@ struct shell_name {
   char text[];
 };
 struct shell {
-  int maintenance, exiting;
+  int maintenance, exiting, header_live;
   const struct ax_api* api;
   const struct ax_shell_ops* ops;
   void* screen;
@@ -34,6 +34,7 @@ struct shell {
   char* icon_path;
   struct ax_storage_status disk;
   struct ax_storage_space original_space;
+  struct ax_shell_storage_usage usage;
   struct ax_shell_settings settings;
   struct ax_shell_preferences preferences;
   const struct ax_text_service* text_service;
@@ -232,6 +233,12 @@ static char* number(char* out, ax_u32 value) {
   *out = 0;
   return out;
 }
+static char* two_digits(char* out, ax_u32 value) {
+  *out++ = (char)('0' + value / 10u);
+  *out++ = (char)('0' + value % 10u);
+  *out = 0;
+  return out;
+}
 static char* append(char* out, const char* text) {
   while (*text)
     *out++ = *text++;
@@ -294,6 +301,7 @@ static void present(struct shell* s) {
       s->text_status = status;
   }
 }
+static void header_tick(struct shell* s);
 static ax_u32 key(struct shell* s) {
   /* Finish the frame before blocking for input. Drawing only changes G0's
    * backing. Legacy managed_redraw restores the original UI and must not be
@@ -301,9 +309,15 @@ static ax_u32 key(struct shell* s) {
   present(s);
   if (s->text_status)
     return AX_KEY_ON_C;
-  ax_u32 value;
+  ax_u32 value, idle = 0;
   do {
     value = s->api->key_wait(100);
+    if (value == AX_KEY_NONE && ++idle == 10u) {
+      idle = 0;
+      header_tick(s);
+      if (s->text_status)
+        return AX_KEY_ON_C;
+    }
   } while (value == AX_KEY_NONE || value == AX_KEY_INTERNAL);
   return value;
 }
@@ -371,6 +385,7 @@ static void rule(struct shell* s, ax_i32 y) {
   s->api->line(s->screen, 0, y, 255, y, 7);
 }
 static int clear(struct shell* s) {
+  s->header_live = 0;
   s->screen = s->api->managed_surface(s->api->context);
   if (!s->screen)
     return 0;
@@ -387,6 +402,8 @@ static void softkeys(struct shell* s, const char* const labels[6]) {
     ax_i32 x = (ax_i32)(i * 256u / 6u);
     ax_i32 right = (ax_i32)((i + 1u) * 256u / 6u);
     ax_i32 top = s->text_service ? 115 : 117;
+    if (!*labels[i])
+      continue;
     fill(s, x + 1, top, right - x - 2, 127 - top, 7);
     ax_i32 width = (ax_i32)text_width(s, labels[i]);
     if (width > right - x - 2)
@@ -725,9 +742,10 @@ static void selected_metadata(struct shell* s) {
   s->icon_info.size = sizeof(s->icon_info);
   if (s->ops->preview(s->ops->context, path, &s->icon_info))
     zero(&s->icon_info, sizeof(s->icon_info));
+  s->icon_info.name[AX_PACKAGE_NAME_BYTES - 1u] = 0;
 }
 /* Exact floor(value * scale / total), without a 32-bit multiply overflow.
- * The small display scale is at most 100. Unknown capacity has no ratio. */
+ * The small display scale is at most 242. Unknown capacity has no ratio. */
 static ax_u32 capacity_ratio(ax_u32 value, ax_u32 total, ax_u32 scale) {
   if (!total)
     return 0;
@@ -759,6 +777,62 @@ static void capacity_bar(struct shell* s, ax_i32 x, ax_u32 free, ax_u32 total, i
   } else
     text_box(s, x + 25, s->text_service ? 0 : 2, 8, 12, "?", 0);
 }
+static void read_telemetry(struct shell* s, struct ax_shell_telemetry* data) {
+  zero(data, sizeof(*data));
+  data->size = sizeof(*data);
+  if (!s->ops ||
+      s->ops->size <
+          __builtin_offsetof(struct ax_shell_ops, telemetry) + sizeof(s->ops->telemetry) ||
+      !s->ops->telemetry || s->ops->telemetry(s->ops->context, data) ||
+      data->size != sizeof(*data)) {
+    data->known = 0;
+    return;
+  }
+  if (data->battery_percent > 100u)
+    data->known &= ~AX_SHELL_TELEMETRY_BATTERY;
+  if (data->cpu_percent > 100u)
+    data->known &= ~AX_SHELL_TELEMETRY_CPU;
+  if (data->clock_seconds >= 86400u)
+    data->known &= ~AX_SHELL_TELEMETRY_CLOCK;
+  if (!data->battery_millivolts || data->battery_millivolts > 20000u)
+    data->known &= ~AX_SHELL_TELEMETRY_BATTERY_MV;
+  if (!data->cpu_hz)
+    data->known &= ~AX_SHELL_TELEMETRY_CPU_HZ;
+}
+static void telemetry_text(struct shell* s, char* line, const struct ax_shell_telemetry* data) {
+  ax_u32 mode = s->preferences.status;
+  char* p = append(line, tr(s, mode == AX_SHELL_STATUS_BATTERY ? AXS_BATTERY
+                               : mode == AX_SHELL_STATUS_CPU   ? AXS_CPU
+                                                               : AXS_CLOCK));
+  p = append(p, " ");
+  if (mode == AX_SHELL_STATUS_BATTERY && (data->known & AX_SHELL_TELEMETRY_BATTERY))
+    append(number(p, data->battery_percent), "%");
+  else if (mode == AX_SHELL_STATUS_BATTERY && (data->known & AX_SHELL_TELEMETRY_BATTERY_MV)) {
+    p = append(number(p, data->battery_millivolts / 1000u), ".");
+    *p++ = (char)('0' + (data->battery_millivolts / 100u) % 10u);
+    *p++ = (char)('0' + (data->battery_millivolts / 10u) % 10u);
+    append(p, "V");
+  } else if (mode == AX_SHELL_STATUS_CPU && (data->known & AX_SHELL_TELEMETRY_CPU))
+    append(number(p, data->cpu_percent), "%");
+  else if (mode == AX_SHELL_STATUS_CPU && (data->known & AX_SHELL_TELEMETRY_CPU_HZ)) {
+    p = number(p, data->cpu_hz / 1000000u);
+    ax_u32 tenth = (data->cpu_hz / 100000u) % 10u;
+    if (tenth) {
+      *p++ = '.';
+      *p++ = (char)('0' + tenth);
+    }
+    append(p, "MHz");
+  } else if (mode == AX_SHELL_STATUS_CLOCK && (data->known & AX_SHELL_TELEMETRY_CLOCK)) {
+    ax_u32 hour = data->clock_seconds / 3600u, minute = data->clock_seconds / 60u % 60u;
+    *p++ = (char)('0' + hour / 10u);
+    *p++ = (char)('0' + hour % 10u);
+    *p++ = ':';
+    *p++ = (char)('0' + minute / 10u);
+    *p++ = (char)('0' + minute % 10u);
+    *p = 0;
+  } else
+    append(p, "--");
+}
 static void status_bar(struct shell* s) {
   if (s->preferences.status == AX_SHELL_STATUS_HIDDEN)
     return;
@@ -774,7 +848,11 @@ static void status_bar(struct shell* s) {
     return;
   }
   char line[128];
-  if (!known || (s->preferences.status == AX_SHELL_STATUS_PERCENT && !s->disk.sectors))
+  if (s->preferences.status >= AX_SHELL_STATUS_BATTERY) {
+    struct ax_shell_telemetry data;
+    read_telemetry(s, &data);
+    telemetry_text(s, line, &data);
+  } else if (!known || (s->preferences.status == AX_SHELL_STATUS_PERCENT && !s->disk.sectors))
     append(line, tr(s, AXS_CAPACITY_UNAVAILABLE));
   else if (s->preferences.status == AX_SHELL_STATUS_PERCENT)
     append(number(append(line, tr(s, AXS_FREE_PREFIX)),
@@ -791,6 +869,13 @@ static void status_bar(struct shell* s) {
   if (width > 194u)
     width = 194u;
   text_box(s, 254 - (ax_i32)width, s->text_service ? 0 : 2, width, 12, line, 0);
+}
+static void header_tick(struct shell* s) {
+  if (!s->header_live || s->preferences.status < AX_SHELL_STATUS_BATTERY)
+    return;
+  fill(s, 60, 0, 196, 12, 7);
+  status_bar(s);
+  present(s);
 }
 static void draw(struct shell* s, int tree) {
   const char* const labels[3][6] = {{tr(s, AXS_OPEN), tr(s, AXS_MARK), tr(s, AXS_COPY),
@@ -809,21 +894,26 @@ static void draw(struct shell* s, int tree) {
   title(s, tree ? tr(s, AXS_TREE) : tr(s, AXS_APP_TITLE));
   char line[256];
   status_bar(s);
+  s->header_live = !tree;
   ax_i32 path_y = s->text_service ? 13 : 15;
-  text(s, 2, path_y, "ASPEX:", 7);
-  ax_i32 path_x = 4 + (ax_i32)text_width(s, "ASPEX:");
-  text_tail(s, path_x, path_y, 254u - (ax_u32)path_x, s->path, 7);
+  text_tail(s, 4, path_y, 246, s->path, 7);
   ax_i32 heading_y = s->text_service ? 25 : 27;
+  fill(s, 0, heading_y, 250, s->text_service ? 12 : 8, 1);
   text(s, 18, heading_y, tree ? tr(s, AXS_FOLDERS) : tr(s, AXS_NAME), 7);
   text(s, 166, heading_y, tr(s, AXS_TYPE), 7);
   text(s, 214, heading_y, tr(s, AXS_SIZE), 7);
-  rule(s, s->text_service ? 37 : 35);
+  if (!tree && s->sort < 3u) {
+    ax_i32 x = s->sort == 0 ? 153 : s->sort == 1 ? 199 : 244;
+    s->api->line(s->screen, x, heading_y + 5, x + 4, heading_y + 5, 5);
+    s->api->line(s->screen, x + 1, heading_y + 4, x + 3, heading_y + 4, 5);
+    s->api->pixel(s->screen, x + 2, heading_y + 3, 5);
+  }
   ax_i32 first_y = s->text_service ? 39 : 38;
   for (ax_u32 i = 0; i < s->rows; ++i) {
     ax_i32 y = first_y + (ax_i32)(i * row_step(s));
     ax_u32 shade = i == s->selected ? 0 : 7;
     if (i == s->selected)
-      fill(s, 0, s->text_service ? y : y - 1, 250, (ax_i32)row_step(s), 7);
+      fill(s, 0, s->text_service ? y : y - 1, 250, (ax_i32)row_step(s), 6);
     if (is_marked(s, s->entries[i].name)) {
       fill(s, 1, y + 1, 5, 5, shade);
       s->api->pixel(s->screen, 3, y + 3, 7u - shade);
@@ -846,8 +936,8 @@ static void draw(struct shell* s, int tree) {
   if (!s->rows)
     text(s, 8, 58,
          s->directory_status ? error_text(s, s->directory_status) : tr(s, AXS_EMPTY_DIRECTORY), 7);
-  s->api->line(s->screen, 252, first_y, 252, first_y + 60, 3);
-  if (s->count) {
+  if (s->count > row_limit(s)) {
+    s->api->line(s->screen, 252, first_y, 252, first_y + 60, 2);
     ax_u32 visible = row_limit(s);
     ax_u32 height = s->count <= visible ? 61u : 61u * visible / s->count;
     if (height < 3)
@@ -857,26 +947,31 @@ static void draw(struct shell* s, int tree) {
       offset = 61u - height;
     fill(s, 251, first_y + (ax_i32)offset, 3, (ax_i32)height, 7);
   }
-  rule(s, 101);
+  s->api->line(s->screen, 0, 101, 255, 101, 3);
   if (s->notice[0])
     text(s, 2, s->text_service ? 102 : 105, s->notice, 7);
   else {
-    char* p = number(line, s->count ? s->first + s->selected + 1 : 0);
-    p = append(p, "/");
-    p = number(p, s->count);
+    char* p = line;
     if (s->marked) {
-      p = append(p, tr(s, AXS_MARKED));
-      number(p, s->marked);
+      append(number(p, s->marked), tr(s, AXS_SELECTED_SUFFIX));
     } else if (s->clipboard)
       append(p, s->moving ? tr(s, AXS_MOVE_READY) : tr(s, AXS_COPY_READY));
     else if (s->disk.dirty)
       append(p, tr(s, AXS_REPAIR_DISK));
-    else if (!tree && s->rows && !(s->entries[s->selected].info.attributes & AX_PATH_DIRECTORY) &&
-             type_is(s->entries[s->selected].name, "AXF"))
-      append(p, tr(s, AXS_UNVERIFIED_PREVIEW));
+    else if (!tree && s->icon_info.name[0])
+      append(p, s->icon_info.name);
+    else if (s->rows)
+      shorten(p, s->entries[s->selected].name, sizeof(line) - 1u, 0);
     else
-      append(p, tr(s, AXS_PAGE));
-    text(s, 2, s->text_service ? 102 : 105, line, 7);
+      *p = 0;
+    char position[32];
+    p = number(position, s->count ? s->first + s->selected + 1 : 0);
+    number(append(p, "/"), s->count);
+    ax_u32 width = text_width(s, position);
+    if (width > 76u)
+      width = 76u;
+    text_box(s, 2, s->text_service ? 102 : 105, 246u - width, 12, line, 7);
+    text_box(s, 254 - (ax_i32)width, s->text_service ? 102 : 105, width, 12, position, 5);
   }
   if (tree)
     softkeys(s, tree_labels);
@@ -884,6 +979,8 @@ static void draw(struct shell* s, int tree) {
     const char* current[6];
     for (ax_u32 i = 0; i < 6; ++i)
       current[i] = labels[s->menu][i];
+    const char* const pages[] = {"1/3 >", "2/3 >", "3/3 >"};
+    current[5] = pages[s->menu];
     if (!s->menu && s->rows && !(s->entries[s->selected].info.attributes & AX_PATH_DIRECTORY)) {
       if (type_is(s->entries[s->selected].name, "AXF"))
         current[0] = tr(s, AXS_RUN);
@@ -943,9 +1040,11 @@ static void parent_directory(struct shell* s, int tree) {
     parent[n - 1] = 0;
   change_path(s, parent, tree);
 }
-static int choice(struct shell* s, const char* heading, const char* const* items, ax_u32 count) {
+static int choice_at(struct shell* s, const char* heading, const char* const* items, ax_u32 count,
+                     ax_u32 selected) {
   const char* const labels[6] = {tr(s, AXS_OK), "", "", "", "", tr(s, AXS_BACK)};
-  ax_u32 selected = 0;
+  if (selected >= count)
+    selected = 0;
   for (;;) {
     if (!clear(s))
       return -1;
@@ -974,6 +1073,9 @@ static int choice(struct shell* s, const char* heading, const char* const* items
     if (k == AX_KEY_RIGHT && count)
       selected = selected + rows < count ? selected + rows : count - 1;
   }
+}
+static int choice(struct shell* s, const char* heading, const char* const* items, ax_u32 count) {
+  return choice_at(s, heading, items, count, 0);
 }
 static char physical_character(ax_u32 k, int alpha, int lower) {
   static const ax_u8 letter_keys[26] = {16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29,
@@ -1110,6 +1212,161 @@ static void focus_name(struct shell* s, const char* name) {
   capacity(s, 0);
   release(s, s->icon_path);
   s->icon_path = 0;
+}
+/* Transient, pointer-free state handed to the resident dispatcher. This is not
+ * a disk format: the version rejects a snapshot from a different Shell. The
+ * variable region contains path, page anchor, focus, marks, clipboard, in that
+ * order, with every UTF-8 string NUL terminated inside the declared extent. */
+#define SNAPSHOT_MAGIC 0x31534841u
+struct shell_snapshot {
+  ax_u32 magic, bytes, version;
+  struct ax_shell_preferences preferences;
+  ax_u32 sort, menu, moving, marked, clipboard_count;
+  ax_status migration_status;
+};
+static int snapshot_add(ax_u32* bytes, const char* value) {
+  ax_u32 n = length(value) + 1u;
+  if (n > 0x7FFFFFFFu - *bytes)
+    return 0;
+  *bytes += n;
+  return 1;
+}
+static char* snapshot_string(char* out, const char* value) {
+  ax_u32 n = length(value) + 1u;
+  copy_bytes(out, value, n);
+  return out + n;
+}
+static ax_status defer_application(struct shell* s, const char* path) {
+  struct shell_snapshot header = {.magic = SNAPSHOT_MAGIC,
+                                  .bytes = sizeof(header),
+                                  .version = 1,
+                                  .preferences = s->preferences,
+                                  .sort = s->sort,
+                                  .menu = s->menu,
+                                  .moving = s->moving,
+                                  .migration_status = s->migration_status};
+  const char* anchor = s->rows ? s->entries[0].name : "";
+  const char* focus = s->rows ? s->entries[s->selected].name : "";
+  if (!snapshot_add(&header.bytes, s->path) || !snapshot_add(&header.bytes, anchor) ||
+      !snapshot_add(&header.bytes, focus))
+    return AX_E_RESOURCE;
+  for (struct shell_name* name = s->marks; name; name = name->next) {
+    if (!snapshot_add(&header.bytes, name->text))
+      return AX_E_RESOURCE;
+    ++header.marked;
+  }
+  for (struct shell_name* name = s->clipboard; name; name = name->next) {
+    if (!snapshot_add(&header.bytes, name->text))
+      return AX_E_RESOURCE;
+    ++header.clipboard_count;
+  }
+  void* snapshot = allocate(s, header.bytes);
+  if (!snapshot)
+    return AX_E_RESOURCE;
+  copy_bytes(snapshot, &header, sizeof(header));
+  char* next = (char*)snapshot + sizeof(header);
+  next = snapshot_string(next, s->path);
+  next = snapshot_string(next, anchor);
+  next = snapshot_string(next, focus);
+  for (struct shell_name* name = s->marks; name; name = name->next)
+    next = snapshot_string(next, name->text);
+  for (struct shell_name* name = s->clipboard; name; name = name->next)
+    next = snapshot_string(next, name->text);
+  ax_status status = s->ops->defer_launch(s->ops->context, path, snapshot, header.bytes);
+  release(s, snapshot);
+  return status;
+}
+static const char* snapshot_next(const char** next, ax_u32* remaining) {
+  const char* result = *next;
+  ax_u32 n = 0;
+  while (n < *remaining && result[n])
+    ++n;
+  if (n == *remaining)
+    return 0;
+  *next += n + 1u;
+  *remaining -= n + 1u;
+  return result;
+}
+static int snapshot_leaf(const char* name, int empty) {
+  return name && ((!*name && empty) || (length(name) < AX_PATH_NAME_BYTES && valid_leaf(name)));
+}
+static ax_status restore_snapshot(struct shell* s, const void* data, ax_u32 bytes) {
+  if (!data || bytes < sizeof(struct shell_snapshot) + 3u || bytes > 0x7FFFFFFFu)
+    return AX_E_TYPE;
+  struct shell_snapshot header;
+  copy_bytes(&header, data, sizeof(header));
+  if (header.magic != SNAPSHOT_MAGIC || header.version != 1u || header.bytes != bytes ||
+      header.preferences.language > AX_SHELL_LANGUAGE_CHINESE ||
+      header.preferences.status > AX_SHELL_STATUS_MAX || header.preferences.sort > 3u ||
+      header.sort > 3u || header.menu > 2u || header.moving > 1u ||
+      header.marked > bytes - sizeof(header) || header.clipboard_count > bytes - sizeof(header))
+    return AX_E_TYPE;
+  const char* next = (const char*)data + sizeof(header);
+  ax_u32 remaining = bytes - sizeof(header);
+  const char* path = snapshot_next(&next, &remaining);
+  const char* anchor = snapshot_next(&next, &remaining);
+  const char* focus = snapshot_next(&next, &remaining);
+  if (!path || path[0] != '/' || !snapshot_leaf(anchor, 1) || !snapshot_leaf(focus, 1))
+    return AX_E_TYPE;
+  /* Validate the complete extent before allocating or publishing any state. */
+  const char* names = next;
+  ax_u32 names_bytes = remaining;
+  for (ax_u32 i = 0; i < header.marked; ++i)
+    if (!snapshot_leaf(snapshot_next(&next, &remaining), 0))
+      return AX_E_TYPE;
+  for (ax_u32 i = 0; i < header.clipboard_count; ++i) {
+    const char* item = snapshot_next(&next, &remaining);
+    if (!item || item[0] != '/')
+      return AX_E_TYPE;
+  }
+  if (remaining)
+    return AX_E_TYPE;
+  char* restored_path = duplicate(s, path);
+  struct shell_name *marks = 0, *clipboard = 0;
+  next = names;
+  remaining = names_bytes;
+  if (!restored_path)
+    return AX_E_RESOURCE;
+  for (ax_u32 list = 0; list < 2u; ++list) {
+    ax_u32 count = list ? header.clipboard_count : header.marked;
+    struct shell_name** link = list ? &clipboard : &marks;
+    for (ax_u32 i = 0; i < count; ++i) {
+      *link = new_name(s, snapshot_next(&next, &remaining));
+      if (!*link) {
+        free_names(s, &marks);
+        free_names(s, &clipboard);
+        release(s, restored_path);
+        return AX_E_RESOURCE;
+      }
+      link = &(*link)->next;
+    }
+  }
+  release(s, s->path);
+  free_names(s, &s->marks);
+  free_names(s, &s->clipboard);
+  s->path = restored_path;
+  s->marks = marks;
+  s->clipboard = clipboard;
+  s->marked = header.marked;
+  s->preferences = header.preferences;
+  s->sort = header.sort;
+  s->menu = header.menu;
+  s->moving = header.moving;
+  s->migration_status = header.migration_status;
+  resolve_language(s);
+  refresh(s, 0, 0);
+  if (*anchor)
+    focus_name(s, anchor);
+  int found = !*focus;
+  for (ax_u32 i = 0; i < s->rows; ++i)
+    if (!compare_text(s->entries[i].name, focus)) {
+      s->selected = i;
+      found = 1;
+      break;
+    }
+  if (!found)
+    focus_name(s, focus);
+  return AX_OK;
 }
 static void create_directory(struct shell* s) {
   char* name = input_name(s, tr(s, AXS_NEW_DIRECTORY), "");
@@ -1630,6 +1887,22 @@ static void update_runtime(struct shell* s, const char* path) {
   else
     message(s, tr(s, AXS_UPDATE_COMMITTED), tr(s, AXS_EXIT_AND_REOPEN_ASPEX_TO_ACTIVATE), AX_OK);
 }
+static void application_returned(struct shell* s, ax_status status, ax_i32 result) {
+  invalidate_capacity(s);
+  original_language(s);
+  s->screen = s->api->managed_surface(s->api->context);
+  if (status)
+    message(s, tr(s, AXS_APPLICATION_COULD_NOT_START), error_text(s, status), status);
+  else if (result) {
+    char line[128];
+    char* p = append(line, tr(s, AXS_APPLICATION_RETURNED));
+    if (result < 0)
+      p = append(p, "-");
+    number(p, result < 0 ? 0u - (ax_u32)result : (ax_u32)result);
+    notice(s, line);
+  } else
+    notice(s, tr(s, AXS_APPLICATION_FINISHED));
+}
 static void run_application(struct shell* s, const char* path) {
   struct ax_install_info info;
   zero(&info, sizeof(info));
@@ -1678,29 +1951,28 @@ static void run_application(struct shell* s, const char* path) {
               s->migration_status);
     return;
   }
-  if (!s->ops || !s->ops->launch) {
+  int deferred = s->ops &&
+                 s->ops->size >= __builtin_offsetof(struct ax_shell_ops, defer_launch) +
+                                     sizeof(s->ops->defer_launch) &&
+                 s->ops->defer_launch;
+  if (!s->ops || (!s->ops->launch && !deferred)) {
     message(s, tr(s, AXS_RUN), tr(s, AXS_APPLICATION_LOADER_UNAVAILABLE), AX_E_UNAVAILABLE);
     return;
   }
   busy(s, tr(s, AXS_STARTING_APPLICATION), path);
+  if (deferred) {
+    ax_status status = defer_application(s, path);
+    if (status)
+      message(s, tr(s, AXS_APPLICATION_COULD_NOT_START), path, status);
+    else
+      s->maintenance = AX_SHELL_LAUNCH;
+    return;
+  }
   ax_i32 result = 0;
   ax_status status = s->ops->launch(s->ops->context, path, &result);
-  invalidate_capacity(s);
-  original_language(s);
   /* The child may have changed pixels, resources and FAT contents. Reacquire
    * the borrowed surface and rescan around the same path and selected name. */
-  s->screen = s->api->managed_surface(s->api->context);
-  if (status)
-    message(s, tr(s, AXS_APPLICATION_COULD_NOT_START), path, status);
-  else if (result) {
-    char line[256];
-    char* p = append(line, tr(s, AXS_APPLICATION_RETURNED));
-    if (result < 0)
-      p = append(p, "-");
-    number(p, result < 0 ? 0u - (ax_u32)result : (ax_u32)result);
-    notice(s, line);
-  } else
-    notice(s, tr(s, AXS_APPLICATION_FINISHED));
+  application_returned(s, status, result);
   refresh(s, 1, 0);
 }
 static void requirements(struct shell* s, const struct ax_package_info* package) {
@@ -1715,8 +1987,6 @@ static void requirements(struct shell* s, const struct ax_package_info* package)
   text(s, 4, 42, line, 7);
   version_text(append(line, tr(s, AXS_BOOTSTRAP)), package->minimum_bootstrap, 1);
   text(s, 4, 60, line, 7);
-  number(append(line, tr(s, AXS_CAPABILITIES)), package->required_capabilities);
-  text(s, 4, 78, line, 7);
   softkeys(s, labels);
   ax_u32 k;
   do {
@@ -1748,6 +2018,7 @@ static void details(struct shell* s, const char* path) {
       break;
     title(s, tr(s, AXS_FILE_DETAILS));
     char line[256];
+    fill(s, 0, 15, 256, 13, 1);
     shorten(line, leaf_name(path), sizeof(line) - 1u, 0);
     text(s, 4, 16, line, 7);
     if (package && package->name[0]) {
@@ -1764,10 +2035,10 @@ static void details(struct shell* s, const char* path) {
                                                : tr(s, AXS_FILE),
          7);
     char* p = number(append(line, tr(s, AXS_MODIFIED)), 1980u + (info.modified_date >> 9));
-    p = number(append(p, "-"), (info.modified_date >> 5) & 15u);
-    p = number(append(p, "-"), info.modified_date & 31u);
-    p = number(append(p, " "), info.modified_time >> 11);
-    number(append(p, ":"), (info.modified_time >> 5) & 63u);
+    p = two_digits(append(p, "-"), (info.modified_date >> 5) & 15u);
+    p = two_digits(append(p, "-"), info.modified_date & 31u);
+    p = two_digits(append(p, " "), info.modified_time >> 11);
+    two_digits(append(p, ":"), (info.modified_time >> 5) & 63u);
     text(s, 4, 58, info.modified_date ? line : tr(s, AXS_MODIFIED_DATE_UNAVAILABLE), 7);
     if (package) {
       version_text(append(line, tr(s, AXS_VERSION)), package->package.version, 0);
@@ -1776,8 +2047,7 @@ static void details(struct shell* s, const char* path) {
            package_status ? error_text(s, package_status) : tr(s, AXS_VALIDATED_FOR_THIS_RUNTIME),
            7);
     } else {
-      shorten(line, path, 41, 1);
-      text(s, 4, 80, line, 7);
+      text_tail(s, 4, 80, 248, path, 7);
     }
     const char* labels[6] = {app       ? tr(s, AXS_RUN)
                              : runtime ? tr(s, AXS_UPDATE)
@@ -1903,27 +2173,46 @@ static void settings_page(struct shell* s) {
     title(s, tr(s, AXS_SETTINGS));
     const char* const languages[] = {tr(s, AXS_FOLLOW_ORIGINAL_OS), tr(s, AXS_ENGLISH),
                                      tr(s, AXS_SIMPLIFIED_CHINESE)};
-    const char* const statuses[] = {tr(s, AXS_FREE_CAPACITY), tr(s, AXS_FREE_PERCENTAGE),
-                                    tr(s, AXS_AVAILABLE_TOTAL), tr(s, AXS_TWO_VOLUME_BARS),
-                                    tr(s, AXS_HIDDEN)};
+    const char* const statuses[] = {tr(s, AXS_FREE_CAPACITY),
+                                    tr(s, AXS_FREE_PERCENTAGE),
+                                    tr(s, AXS_AVAILABLE_TOTAL),
+                                    tr(s, AXS_TWO_VOLUME_BARS),
+                                    tr(s, AXS_HIDDEN),
+                                    tr(s, AXS_BATTERY),
+                                    tr(s, AXS_CPU),
+                                    tr(s, AXS_CLOCK)};
     const char* const sorts[] = {tr(s, AXS_NAME_A_Z), tr(s, AXS_FILE_TYPE),
                                  tr(s, AXS_SIZE_SMALL_TO_LARGE), tr(s, AXS_NEWEST_FIRST)};
     const char* const names[] = {tr(s, AXS_LANGUAGE), tr(s, AXS_STATUS_BAR), tr(s, AXS_SORT_ORDER)};
     const char* const values[] = {languages[s->preferences.language],
                                   statuses[s->preferences.status], sorts[s->preferences.sort]};
+    fill(s, 0, 15, 256, 12, 1);
+    fill(s, 0, 63, 256, 12, 1);
+    text(s, 5, 15, tr(s, AXS_APPEARANCE), 5);
+    text(s, 5, 63, tr(s, AXS_FILES_CATEGORY), 5);
+    const ax_i32 rows[] = {29, 45, 77};
     for (ax_u32 i = 0; i < 3u; ++i) {
-      ax_i32 y = 19 + (ax_i32)i * 20;
+      ax_i32 y = rows[i];
       if (i == selected)
-        fill(s, 1, y - 2, 254, 16, 7);
+        fill(s, 1, y - 1, 254, 14, 6);
       ax_u32 shade = i == selected ? 0u : 7u;
-      text_box(s, 5, y, 99, 14, names[i], shade);
-      text_box(s, 108, y, 142, 14, values[i], shade);
+      text_box(s, 5, y, 89, 14, names[i], shade);
+      text_box(s, 98, y, 143, 14, values[i], shade);
+      text_box(s, 246, y, 8, 14, ">", shade);
     }
-    /* There are no verified CPU load, battery or wall-clock providers. */
-    text(s, 5, 76, tr(s, AXS_CPU_LOAD_UNAVAILABLE), 4);
-    text(s, 5, 89, tr(s, AXS_BATTERY_UNAVAILABLE), 4);
-    text(s, 5, 102, tr(s, AXS_CLOCK_UNAVAILABLE), 4);
-    const char* const labels[] = {tr(s, AXS_CHANGE), tr(s, AXS_REFRESH), "", "",
+    if (selected == 1 && s->preferences.status >= AX_SHELL_STATUS_BATTERY) {
+      struct ax_shell_telemetry data;
+      char line[64];
+      read_telemetry(s, &data);
+      telemetry_text(s, line, &data);
+      text(s, 5, 98, line, 5);
+    } else if (s->preferences.language != s->settings.values.language ||
+               s->preferences.status != s->settings.values.status ||
+               s->preferences.sort != s->settings.values.sort)
+      text(s, 5, 98, tr(s, AXS_UNSAVED_CHANGES), 5);
+    else if (selected == 2)
+      text(s, 5, 98, tr(s, AXS_FOLDERS_FIRST), 5);
+    const char* const labels[] = {tr(s, AXS_CHANGE), tr(s, AXS_REVERT), "", "",
                                   tr(s, AXS_SAVE),   tr(s, AXS_BACK)};
     softkeys(s, labels);
     ax_u32 k = key(s);
@@ -1939,7 +2228,14 @@ static void settings_page(struct shell* s) {
     }
     if (k == AX_KEY_F1 || k == KEY_ENTER || k == AX_KEY_RIGHT) {
       const char* const* items = selected == 0 ? languages : selected == 1 ? statuses : sorts;
-      int value = choice(s, names[selected], items, selected == 0 ? 3u : selected == 1 ? 5u : 4u);
+      ax_u32 current = selected == 0   ? s->preferences.language
+                       : selected == 1 ? s->preferences.status
+                                       : s->preferences.sort;
+      int value = choice_at(s, names[selected], items,
+                            selected == 0   ? 3u
+                            : selected == 1 ? 8u
+                                            : 4u,
+                            current);
       if (value >= 0) {
         if (!selected) {
           s->preferences.language = (ax_u32)value;
@@ -2009,56 +2305,216 @@ static ax_u32 disk_size_choice(struct shell* s, int grow) {
   }
   return mib * 2048u;
 }
+static void storage_row(struct shell*, ax_i32, enum ax_shell_string_id, int, ax_u32, int);
+static ax_status confirm_storage_plan(struct shell* s, ax_u32 sectors, int grow) {
+  struct ax_shell_storage_plan plan = {.size = sizeof(plan), .requested_sectors = sectors};
+  ax_status status = AX_E_UNAVAILABLE;
+  if (s->ops &&
+      s->ops->size >=
+          __builtin_offsetof(struct ax_shell_ops, storage_plan) + sizeof(s->ops->storage_plan) &&
+      s->ops->storage_plan)
+    status = s->ops->storage_plan(s->ops->context, sectors, grow, &plan);
+  if (status == AX_E_UNAVAILABLE)
+    plan.known = 0;
+  else if (status)
+    return status;
+  else if (plan.size != sizeof(plan) || plan.requested_sectors != sectors)
+    return AX_E_TYPE;
+  if ((plan.known & (AX_SHELL_PLAN_FREE_AFTER | AX_SHELL_PLAN_RESERVE)) ==
+          (AX_SHELL_PLAN_FREE_AFTER | AX_SHELL_PLAN_RESERVE) &&
+      plan.original_free_after < plan.reserve_bytes)
+    return AX_E_NO_SPACE;
+  if (!clear(s))
+    return AX_E_UNAVAILABLE;
+  title(s, tr(s, grow ? AXS_GROW_ASPEX_DISK_QUESTION : AXS_CREATE_ASPEX_DISK_QUESTION));
+  char line[32];
+  append(number(line, sectors / 2048u), " MiB");
+  text(s, 5, 18, tr(s, AXS_CAPACITY), 7);
+  ax_u32 width = text_width(s, line);
+  text_box(s, 250 - (ax_i32)width, 18, width, 12, line, 7);
+  const enum ax_shell_string_id names[] = {AXS_DEVICE_FOOTPRINT, AXS_ADDITIONAL_SPACE,
+                                           AXS_DEVICE_FREE_AFTER, AXS_PROTECTED_RESERVE};
+  const ax_u32 amounts[] = {plan.allocated_bytes, plan.additional_bytes, plan.original_free_after,
+                            plan.reserve_bytes};
+  for (ax_u32 i = 0; i < 4u; ++i) {
+    if (plan.known & (1u << i))
+      append(number(line, amounts[i] / 1024u), " KiB");
+    else
+      append(line, "--");
+    ax_i32 y = 34 + (ax_i32)i * 16;
+    width = text_width(s, line);
+    text_box(s, i == 3u ? 15 : 5, y, 164, 12, tr(s, names[i]), i == 3u ? 5 : 7);
+    text_box(s, 250 - (ax_i32)width, y, width, 12, line, 7);
+  }
+  text(s, 5, 100,
+       tr(s, grow ? AXS_EXISTING_FILES_WILL_BE_RETAINED : AXS_NEW_FILESYSTEM_FOR_APPS_AND_DATA), 5);
+  const char* const labels[6] = {tr(s, AXS_YES), "", "", "", "", tr(s, AXS_CANCEL)};
+  softkeys(s, labels);
+  for (;;) {
+    ax_u32 k = key(s);
+    if (k == AX_KEY_F1 || k == KEY_ENTER)
+      return AX_OK;
+    if (k == AX_KEY_F6 || k == AX_KEY_ON_C)
+      return AX_E_CANCELLED;
+  }
+}
 static ax_status create_volume(struct shell* s) {
   ax_u32 sectors = disk_size_choice(s, 0);
   if (!sectors)
     return AX_MIGRATION_NEEDS_VOLUME;
   char description[128];
   append(number(append(description, tr(s, AXS_CAPACITY)), sectors / 2048u), " MiB");
-  if (!confirm(s, tr(s, AXS_CREATE_ASPEX_DISK_QUESTION), description,
-               tr(s, AXS_NEW_FILESYSTEM_FOR_APPS_AND_DATA)))
-    return AX_MIGRATION_NEEDS_VOLUME;
+  ax_status status = confirm_storage_plan(s, sectors, 0);
+  if (status)
+    return status == AX_E_CANCELLED ? AX_MIGRATION_NEEDS_VOLUME : status;
   busy(s, tr(s, AXS_CREATING_ASPEX_DISK), description);
   invalidate_capacity(s);
   return s->api->storage->create(s->api->context, sectors);
 }
-static void capacity_line(struct shell* s, ax_i32 y, enum ax_shell_string_id label, int known,
-                          ax_u32 kib) {
-  char line[128];
-  char* value = append(line, tr(s, label));
+static void read_storage_usage(struct shell* s) {
+  zero(&s->usage, sizeof(s->usage));
+  s->usage.size = sizeof(s->usage);
+  if (!s->ops ||
+      s->ops->size <
+          __builtin_offsetof(struct ax_shell_ops, storage_usage) + sizeof(s->ops->storage_usage) ||
+      !s->ops->storage_usage || s->ops->storage_usage(s->ops->context, &s->usage) ||
+      s->usage.size != sizeof(s->usage)) {
+    s->usage.known = 0;
+    return;
+  }
+  if (!s->original_space_status) {
+    ax_u32 left = s->original_space.total_bytes - s->original_space.free_bytes;
+    const ax_u32 amounts[] = {s->usage.active_bytes, s->usage.backup_bytes, s->usage.other_bytes};
+    int valid = 1;
+    for (ax_u32 i = 0; i < 3u; ++i)
+      if (s->usage.known & (1u << i)) {
+        if (amounts[i] > left)
+          valid = 0;
+        else
+          left -= amounts[i];
+      }
+    if (!valid || ((s->usage.known & 7u) == 7u && left))
+      s->usage.known &= ~7u;
+    if (s->usage.reserve_bytes > s->original_space.free_bytes)
+      s->usage.known &= ~AX_SHELL_USAGE_RESERVE;
+  }
+}
+static void storage_row(struct shell* s, ax_i32 y, enum ax_shell_string_id label, int known,
+                        ax_u32 value, int nested) {
+  char line[32];
   if (known)
-    number(value, kib);
+    size_text(line, value);
   else
-    append(value, "?");
-  text(s, 4, y, line, 7);
+    append(line, "--");
+  ax_i32 x = nested == 1 ? 25 : nested == 2 ? 15 : 5;
+  text_box(s, x, y, 181u - (ax_u32)x, 12, tr(s, label), nested == 1 ? 5 : 7);
+  ax_u32 width = text_width(s, line);
+  text_box(s, 250 - (ax_i32)width, y, width, 12, line, 7);
+}
+static void storage_bar(struct shell* s, ax_u32 free, ax_u32 total, int known) {
+  fill(s, 5, 32, 246, 8, 3);
+  fill(s, 6, 33, 244, 6, 0);
+  if (known && total) {
+    ax_u32 width = capacity_ratio(total - free, total, 242);
+    if (width)
+      fill(s, 7, 34, (ax_i32)width, 4, 6);
+  } else
+    text_box(s, 121, 30, 16, 12, "--", 5);
+}
+static int storage_segments(struct shell* s) {
+  if (s->original_space_status || !s->original_space.total_bytes || (s->usage.known & 7u) != 7u)
+    return 0;
+  const ax_u32 amounts[] = {s->usage.active_bytes, s->usage.backup_bytes, s->usage.other_bytes};
+  const ax_u32 shades[] = {7, 4, 2};
+  ax_u32 total = s->original_space.total_bytes, remaining = total, cumulative = 0, previous = 0;
+  for (ax_u32 i = 0; i < 3u; ++i) {
+    if (amounts[i] > remaining)
+      return 0;
+    remaining -= amounts[i];
+  }
+  if (remaining != s->original_space.free_bytes)
+    return 0;
+  for (ax_u32 i = 0; i < 3u; ++i) {
+    cumulative += amounts[i];
+    ax_u32 edge = capacity_ratio(cumulative, total, 242);
+    if (edge > previous)
+      fill(s, 7 + (ax_i32)previous, 34, (ax_i32)(edge - previous), 4, shades[i]);
+    fill(s, 5, 47 + (ax_i32)i * 14, 6, 6, shades[i]);
+    previous = edge;
+  }
+  fill(s, 5, 89, 6, 6, 3);
+  fill(s, 6, 90, 4, 4, 0);
+  return 1;
 }
 static void disk_information_frame(struct shell* s, int original) {
   if (!clear(s))
     return;
-  title(s, original ? tr(s, AXS_ORIGINAL_OS) : tr(s, AXS_ASPEX_DISK));
+  title(s, original ? tr(s, AXS_ORIGINAL_VOLUME) : tr(s, AXS_ASPEX_CONTAINER));
+  text_box(s, 232, s->text_service ? 0 : 2, 22, 12, original ? "2/2" : "1/2", 0);
   int total_known = original ? !s->original_space_status && s->original_space.total_bytes
                              : !s->disk_status && s->disk.sectors;
   int free_known =
       original ? total_known : total_known && s->disk.free_sectors != AX_STORAGE_UNKNOWN_FREE;
-  ax_u32 total = original ? s->original_space.total_bytes / 1024u : s->disk.sectors / 2u;
-  ax_u32 free = original ? s->original_space.free_bytes / 1024u : s->disk.free_sectors / 2u;
+  ax_u32 total = original ? s->original_space.total_bytes : s->disk.sectors;
+  ax_u32 free = original ? s->original_space.free_bytes : s->disk.free_sectors;
   ax_u32 used = !free_known ? 0
-                : original  ? (s->original_space.total_bytes - s->original_space.free_bytes) / 1024u
-                            : (s->disk.sectors - s->disk.free_sectors) / 2u;
-  capacity_line(s, 27, AXS_CAPACITY_KIB, total_known, total);
-  capacity_line(s, 45, AXS_USED_KIB, free_known, used);
-  capacity_line(s, 63, AXS_FREE_KIB, free_known, free);
+                : original  ? s->original_space.total_bytes - s->original_space.free_bytes
+                            : s->disk.sectors - s->disk.free_sectors;
+  char line[128], amount[24];
+  char* p = append(line, tr(s, AXS_USED));
+  p = append(p, " ");
+  if (free_known) {
+    if (original)
+      size_text(amount, used);
+    else
+      sector_size(amount, used);
+  } else
+    append(amount, "--");
+  p = append(p, amount);
+  p = append(p, " / ");
+  if (total_known) {
+    if (original)
+      size_text(amount, total);
+    else
+      sector_size(amount, total);
+  } else
+    append(amount, "--");
+  append(p, amount);
+  text_box(s, 5, 17, 200, 12, line, 7);
+  if (free_known) {
+    append(number(amount, capacity_ratio(used, total, 100)), "%");
+    ax_u32 width = text_width(s, amount);
+    text_box(s, 250 - (ax_i32)width, 17, width, 12, amount, 5);
+  }
+  storage_bar(s, free, total, free_known);
   if (original) {
-    text(s, 4, 82, tr(s, AXS_INCLUDES_ASPEX_CONTAINERS), 7);
-    text(s, 4, 100, tr(s, AXS_BACKUPS_RESERVE_NOT_ITEMIZED), 7);
-  } else if (s->disk_status)
-    text(s, 4, 82, error_text(s, s->disk_status), 7);
-  else {
-    text(s, 4, 82, s->disk.dirty ? tr(s, AXS_REPAIR_DISK_ON_COMPUTER) : tr(s, AXS_FILESYSTEM_CLEAN),
+    storage_row(s, 44, AXS_ASPEX_CONTAINER, s->usage.known & AX_SHELL_USAGE_ACTIVE,
+                s->usage.active_bytes, 2);
+    storage_row(s, 58, AXS_OLD_BACKUPS, s->usage.known & AX_SHELL_USAGE_BACKUPS,
+                s->usage.backup_bytes, 2);
+    storage_row(s, 72, AXS_OTHER_DATA, s->usage.known & AX_SHELL_USAGE_OTHER, s->usage.other_bytes,
+                2);
+    storage_row(s, 86, AXS_FREE_WITH_RESERVE, free_known, free, 2);
+    storage_row(s, 100, AXS_PROTECTED_RESERVE, s->usage.known & AX_SHELL_USAGE_RESERVE,
+                s->usage.reserve_bytes, 1);
+    (void)storage_segments(s);
+  } else {
+    /* Values inside the container are a nested view. They are never added to
+     * original-volume occupancy, where the whole backing file is counted. */
+    p = append(line, tr(s, AXS_FREE_PREFIX));
+    if (free_known)
+      sector_size(p, free);
+    else
+      append(p, "--");
+    text(s, 5, 48, line, 7);
+    text(s, 5, 68,
+         s->disk_status  ? error_text(s, s->disk_status)
+         : s->disk.dirty ? tr(s, AXS_REPAIR_DISK_ON_COMPUTER)
+                         : tr(s, AXS_FILESYSTEM_CLEAN),
          7);
-    text(s, 4, 100,
-         s->disk.host_owned ? tr(s, AXS_USB_COMPUTER_OWNS_DISK) : tr(s, AXS_CALCULATOR_OWNS_DISK),
-         7);
+    if (!s->disk_status && s->disk.host_owned)
+      text(s, 5, 84, tr(s, AXS_USB_COMPUTER_OWNS_DISK), 5);
+    text(s, 5, 101, tr(s, AXS_PART_OF_ORIGINAL), 5);
   }
   const char* const labels[6] = {tr(s, AXS_PREV), tr(s, AXS_NEXT), "", "", "", tr(s, AXS_BACK)};
   softkeys(s, labels);
@@ -2066,6 +2522,7 @@ static void disk_information_frame(struct shell* s, int original) {
 static void disk_information(struct shell* s) {
   invalidate_capacity(s);
   capacity(s, 1);
+  read_storage_usage(s);
   int original = 0;
   for (;;) {
     disk_information_frame(s, original);
@@ -2136,9 +2593,12 @@ static void disk_menu(struct shell* s) {
         return;
       char description[128];
       append(number(append(description, tr(s, AXS_CAPACITY)), sectors / 2048u), " MiB");
-      if (!confirm(s, tr(s, AXS_GROW_ASPEX_DISK_QUESTION), description,
-                   tr(s, AXS_EXISTING_FILES_WILL_BE_RETAINED)))
+      status = confirm_storage_plan(s, sectors, 1);
+      if (status) {
+        if (status != AX_E_CANCELLED)
+          message(s, tr(s, AXS_GROW_DISK), error_text(s, status), status);
         return;
+      }
       busy(s, tr(s, AXS_GROWING_ASPEX_DISK), description);
       invalidate_capacity(s);
       status = s->api->storage->resize(s->api->context, sectors);
@@ -2253,8 +2713,21 @@ ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops)
     release(s, s);
     return AX_E_RESOURCE;
   }
-  migrate_data(s, 0);
-  load_settings(s);
+  int resumed = ops &&
+                ops->size >= __builtin_offsetof(struct ax_shell_ops, launch_result) +
+                                 sizeof(ops->launch_result) &&
+                (ops->resume || ops->resume_bytes);
+  ax_status status = AX_OK;
+  if (resumed) {
+    load_settings(s);
+    status = restore_snapshot(s, ops->resume, ops->resume_bytes);
+    if (status)
+      goto finish;
+    application_returned(s, ops->launch_status, ops->launch_result);
+  } else {
+    migrate_data(s, 0);
+    load_settings(s);
+  }
   if (s->settings_status && !s->notice[0])
     notice(s, s->settings_status == AX_E_ABI ? tr(s, AXS_UNSUPPORTED_SETTINGS_VERSION)
               : s->settings.valid_slots      ? tr(s, AXS_SETTINGS_READ_FAILED)
@@ -2263,10 +2736,10 @@ ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops)
       ax_shell_resolve_language(s->preferences.language, s->stock_language_status,
                                 s->stock_language) == AX_SHELL_LANGUAGE_CHINESE)
     notice(s, tr(s, AXS_CHINESE_FONT_UNAVAILABLE));
-  refresh(s, 0, 0);
+  if (!resumed)
+    refresh(s, 0, 0);
   if (s->directory_status == AX_E_NOT_FOUND && !s->disk_status)
     change_path(s, duplicate(s, "/"), 0);
-  ax_status status = AX_OK;
   while (!s->maintenance && !s->exiting) {
     draw(s, 0);
     if (s->text_status) {
@@ -2345,6 +2818,7 @@ ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops)
     status = s->maintenance;
   if (s->text_status)
     status = s->text_status;
+finish:
   free_names(s, &s->marks);
   free_names(s, &s->clipboard);
   release(s, s->path);

@@ -5,20 +5,24 @@
 
 #define AXRT_MAGIC 0x54525841u
 #define AXRT_FORMAT 1u
+#define AXRT_PAIR_FORMAT 2u
+#define AXRT_SHELL_MODULE_ABI 0x00010000u
 #define AXRT_HEADER_BYTES 64u
 #define AX_BOOT_MAGIC 0x31544241u
-#define AX_BOOT_ABI 0x00010004u
+#define AX_BOOT_ABI 0x00010005u
 #define AX_BOOT_CAP_WORKSPACE 1u
 #define AX_BOOT_CAP_DISTRIBUTION 2u
 #define AX_BOOT_CAP_RUNTIME_UPDATE 4u
 #define AX_BOOT_CAP_ENVIRONMENT 8u
 #define AX_BOOT_CAP_COLD_MAINTENANCE 16u
+#define AX_BOOT_CAP_SHELL_MODULE 32u
 #define AX_PLATFORM_APP_ID 0x41535058u
 #define AX_BOOT_MIN_RUNTIME 0x00030000u
 #define AX_BOOT_REVISION 19148u
 #define AX_BOOT_CHUNK_BYTES 256u
 #define AX_BOOT_API_V1_3_BYTES 32u
 #define AX_BOOT_API_V1_4_BYTES 40u
+#define AX_BOOT_API_V1_5_BYTES 44u
 
 /* All AXRT fields and relocation words are little-endian u32. CRC32 is the
  * IEEE polynomial over the complete file with crc32 (offset 40) treated as
@@ -29,6 +33,19 @@ struct axrt_header {
   uint32_t magic, format, header_bytes, firmware_revision, module_version;
   uint32_t image_bytes, bss_bytes, entry_offset, reloc_count, file_bytes, crc32, flags;
   uint32_t reserved[4];
+};
+/* AXRT v2 keeps the same Core header/image/relocation prefix and appends one
+ * AXRT v1 Shell module. flags stays zero; reserved[] is {Shell file bytes,
+ * Shell CRC32, AXRT_SHELL_MODULE_ABI, 0}. Both module versions must match.
+ * The outer CRC covers the complete pair. Only the Core is resident while an
+ * application runs. Format 1 remains readable and independently updateable. */
+struct ax_boot_module_source {
+  uint32_t size, abi_version, bytes, version, crc32;
+  void* context;
+  /* Borrowed only during the enclosing Runtime invocation. Reads are bounded
+   * to the selected protected bank's immutable Shell extent and close the
+   * original file before returning. No callback may escape this lifetime. */
+  int32_t (*read)(void*, uint32_t offset, void*, uint32_t count);
 };
 
 enum ax_boot_request_op {
@@ -71,6 +88,8 @@ struct ax_boot_api {
    * synchronous and never calls SAVE or starts the staged tool. */
   int32_t (*maintenance_arm)(const struct ax_boot_maintenance_source*);
   int32_t (*maintenance_cancel)(void);
+  /* ABI 1.5 tail, null for a monolithic v1 Runtime. */
+  const struct ax_boot_module_source* shell_module;
 };
 
 #define AX_BOOT_COLD_CONTEXT_MAGIC 0x314D4341u /* ACM1 */
@@ -183,7 +202,9 @@ _Static_assert(sizeof(struct axrt_header) == 64, "AXRT header");
 _Static_assert(sizeof(struct ax_boot_request) == 32, "bootstrap request");
 _Static_assert(offsetof(struct ax_boot_api, maintenance_arm) == AX_BOOT_API_V1_3_BYTES,
                "Bootstrap 1.3 prefix");
-_Static_assert(sizeof(struct ax_boot_api) == AX_BOOT_API_V1_4_BYTES, "bootstrap API");
+_Static_assert(offsetof(struct ax_boot_api, shell_module) == AX_BOOT_API_V1_4_BYTES,
+               "Bootstrap 1.4 prefix");
+_Static_assert(sizeof(struct ax_boot_api) == AX_BOOT_API_V1_5_BYTES, "bootstrap API");
 _Static_assert(sizeof(struct ax_boot_cold_context) == AX_BOOT_MAINTENANCE_CONTEXT_BYTES,
                "startup maintenance context");
 #endif

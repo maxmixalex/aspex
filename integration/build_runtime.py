@@ -66,6 +66,13 @@ SOURCES = [
     "external/fatfs/ff.c",
     "external/fatfs/ffunicode.c",
 ]
+SHELL_SOURCES = {
+    "runtime/src/shell.c",
+    "runtime/src/shell_settings.c",
+    "runtime/src/shell_locale.c",
+    "runtime/src/shell_strings_en.c",
+    "runtime/src/shell_strings_zh_cn.c",
+}
 
 # Keep the current original-OS adapters and AXRT entry in ARM state. In the
 # optional mixed profile, also disable sibling calls in these C units so a
@@ -79,6 +86,7 @@ ARM_BOUNDARIES = {
     "services/src/graphics19148.c",
     "storage/src/stock19148.c",
     "storage/src/usb_msc19148.c",
+    "integration/shell_entry.c",
 }
 
 
@@ -113,12 +121,20 @@ def main() -> None:
         help="experimental mixed-code size profile; original-OS acceptance required",
     )
     parser.add_argument(
+        "--split-shell",
+        action="store_true",
+        help="build an AXRT v2 Core/Shell pair; requires Bootstrap ABI 1.5",
+    )
+    parser.add_argument(
         "--experimental-memory-reserve",
         action="store_true",
         help="experimentally reject new allocations below seven original not-locked pages; "
         "not a general original-service memory guarantee",
     )
     args = parser.parse_args()
+    sources = [*SOURCES]
+    if args.split_shell:
+        sources += ["runtime/src/module.c", "integration/shell_entry.c"]
     out, dist = args.out.resolve(), args.dist.resolve()
     out.mkdir(parents=True, exist_ok=True)
     dist.mkdir(parents=True, exist_ok=True)
@@ -173,8 +189,10 @@ def main() -> None:
         flags.append("-DASPEX_EXPERIMENTAL_SERVICES=1")
     if args.experimental_memory_reserve:
         flags.append("-DASPEX_EXPERIMENTAL_MEMORY_RESERVE=1")
+    if args.split_shell:
+        flags.append("-DASPEX_SPLIT_SHELL=1")
     tracked = {
-        *SOURCES,
+        *sources,
         "integration/module.ld",
         "integration/build_runtime.py",
         "tools/axrt.py",
@@ -187,7 +205,7 @@ def main() -> None:
     }
     # Quoted includes also search each source's own directory, even when that
     # directory is absent from -I. Preserve those private headers for replay.
-    for directory in {*includes, *(str(Path(source).parent) for source in SOURCES)}:
+    for directory in {*includes, *(str(Path(source).parent) for source in sources)}:
         tracked.update(str(path.relative_to(ROOT)) for path in (ROOT / directory).glob("*.h"))
     source_hashes = {}
     for relative in sorted(tracked):
@@ -218,8 +236,8 @@ def main() -> None:
                 raise RuntimeError(result.stdout)
             return result.stdout
 
-        objects = []
-        for index, src in enumerate(SOURCES):
+        objects = {}
+        for index, src in enumerate(sources):
             obj = out / f"{index}-{Path(src).stem}.o"
             # The default ARM profile retains its exact flags.
             source_flags = source_compiler_flags(src, args.instruction_set, flags)
@@ -235,30 +253,65 @@ def main() -> None:
                     obj,
                 ]
             )
-            objects.append(obj)
+            objects[src] = obj
         elf = out / "aspex-runtime.elf"
-        run(
-            [
-                cc,
-                *flags,
-                "-nostdlib",
-                "-Wl,--emit-relocs,--build-id=none,--no-undefined,--gc-sections",
-                "-Wl,-T,integration/module.ld",
-                "-Wl,-Map," + str(out / "aspex-runtime.map"),
-                *objects,
-                "-L" + str(newlib_library.parent),
-                "-Wl,--start-group",
-                "-lc",
-                "-lgcc",
-                "-Wl,--end-group",
-                "-o",
+
+        def link(image: Path, selected: Sequence[Path]) -> None:
+            run(
+                [
+                    cc,
+                    *flags,
+                    "-nostdlib",
+                    "-Wl,--emit-relocs,--build-id=none,--no-undefined,--gc-sections",
+                    "-Wl,-T,integration/module.ld",
+                    "-Wl,-Map," + str(image.with_suffix(".map")),
+                    *selected,
+                    "-L" + str(newlib_library.parent),
+                    "-Wl,--start-group",
+                    "-lc",
+                    "-lgcc",
+                    "-Wl,--end-group",
+                    "-o",
+                    image,
+                ]
+            )
+
+        shell_data = None
+        if args.split_shell:
+            shell_elf = out / "aspex-shell.elf"
+            link(
+                shell_elf,
+                [
+                    obj
+                    for source, obj in objects.items()
+                    if source in SHELL_SOURCES
+                    or source in ("integration/support.c", "integration/shell_entry.c")
+                ],
+            )
+            shell_package = out / "aspex-shell.axrt"
+            pack(shell_elf, shell_package, args.version, instruction_set=args.instruction_set)
+            (out / "shell-symbols.txt").write_text(
+                run([args.toolchain_prefix + "nm", "-n", shell_elf])
+            )
+            shell_data = shell_package.read_bytes()
+            link(
                 elf,
-            ]
-        )
+                [
+                    obj
+                    for source, obj in objects.items()
+                    if source not in SHELL_SOURCES and source != "integration/shell_entry.c"
+                ],
+            )
+        else:
+            link(elf, list(objects.values()))
         (out / "symbols.txt").write_text(run([args.toolchain_prefix + "nm", "-n", elf]))
         report: dict[str, object] = dict(
             pack(
-                elf, dist / "aspex-runtime.axrt", args.version, instruction_set=args.instruction_set
+                elf,
+                dist / "aspex-runtime.axrt",
+                args.version,
+                instruction_set=args.instruction_set,
+                shell=shell_data,
             )
         )
         if any(
@@ -280,6 +333,12 @@ def main() -> None:
             source_snapshot="source-snapshot",
             experimental_system_services=args.experimental_services,
             instruction_set=args.instruction_set,
+            split_shell=args.split_shell,
+            shell_elf_sha256=(
+                hashlib.sha256((out / "aspex-shell.elf").read_bytes()).hexdigest()
+                if args.split_shell
+                else None
+            ),
             arm_boundary_sources=sorted(ARM_BOUNDARIES),
             experimental_memory_reserve_pages=2 if args.experimental_memory_reserve else 0,
         )

@@ -6,6 +6,8 @@
 #include "ax_diagnostic.h"
 #include "ax_shell.h"
 #include "system_services.h"
+#include "ax_module.h"
+#include "ax_exchange.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +18,9 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api*, const struct ax_boot_re
    AX_CAP_MANAGED_GRAPHICS | AX_CAP_REALLOC)
 enum scenario {
   ORDINARY,
+  DEFERRED,
+  DEFERRED_ORPHAN,
+  DEFERRED_ABANDON,
   TOOL_SUCCESS,
   TOOL_CANCEL,
   TOOL_LOAD_FAILURE,
@@ -51,8 +56,52 @@ static struct session_fixture {
   struct axl_image* waiting_image;
   struct ax_display_restore* pending_restore;
   int text_available;
+  unsigned handoff_allocations, handoff_releases, handoff_live;
+  int handoff_fail, shell_active;
+  unsigned modules_live, modules_loaded, modules_unloaded;
   const struct ax_boot_cold_context* cold;
 } fixture;
+#if defined(ASPEX_SPLIT_SHELL)
+static const struct ax_boot_module_source module_source = {.size = sizeof(module_source),
+                                                           .abi_version = AXRT_SHELL_MODULE_ABI};
+int32_t ax_module_load(const struct axl_io* io, const struct ax_boot_module_source* source,
+                       struct ax_module_image* image) {
+  assert(io == &ax_stock_io && source == &module_source && !image->allocation &&
+         !fixture.modules_live && !fixture.live);
+  image->allocation = malloc(8);
+  assert(image->allocation);
+  image->entry = (uintptr_t)ax_shell_run;
+  ++fixture.modules_loaded;
+  ++fixture.modules_live;
+  return AXL_OK;
+}
+void ax_module_unload(const struct axl_io* io, struct ax_module_image* image) {
+  assert(io == &ax_stock_io && image->allocation && fixture.modules_live == 1 &&
+         !fixture.shell_active && !fixture.live);
+  free(image->allocation);
+  *image = (struct ax_module_image){0};
+  --fixture.modules_live;
+  ++fixture.modules_unloaded;
+}
+#endif
+void* ax_stock_allocate(ax_mem_u32 bytes) {
+  assert(bytes && !fixture.live && fixture.shell_active);
+  if (fixture.handoff_fail)
+    return NULL;
+  void* block = malloc(bytes);
+  assert(block);
+  ++fixture.handoff_allocations;
+  ++fixture.handoff_live;
+  return block;
+}
+void ax_stock_release(void* block) {
+  if (!block)
+    return;
+  assert(!fixture.live && !fixture.shell_active && fixture.handoff_live);
+  --fixture.handoff_live;
+  ++fixture.handoff_releases;
+  free(block);
+}
 static void assert_busy(void);
 const struct ax_text_service ax_scoped_text = {.size = sizeof(ax_scoped_text),
                                                .version = AX_TEXT_VERSION};
@@ -267,6 +316,8 @@ int32_t ax_platform_load(void* context, const char* path, const struct ax_api* a
                          struct axl_image* image) {
   assert(context == fixture.parent && fixture.parent && api == &ax_services);
   assert(!image->allocation && !fixture.live);
+  if (fixture.scenario == DEFERRED)
+    assert(!fixture.shell_active && !fixture.modules_live && fixture.handoff_live == 1);
   int ordinary = !strcmp(path, "/Apps/Hello.axf");
   int diagnostic = !strcmp(path, "/Apps/Diagnostics.axf");
   assert(ordinary || diagnostic || !strcmp(path, "/Apps/Maintenance.axf"));
@@ -344,6 +395,9 @@ static void assert_busy(void) {
   assert(ops->migrate(ops->context) == AX_E_BUSY);
   struct ax_package_info package = {.size = sizeof(package)};
   assert(ops->preview(ops->context, "/Apps/Hello.axf", &package) == AX_E_BUSY);
+  const unsigned snapshot = 1;
+  assert(ops->defer_launch(ops->context, "/Apps/Hello.axf", &snapshot, sizeof(snapshot)) ==
+         AX_E_BUSY);
 }
 int32_t axl_invoke(struct axl_image* image, const struct ax_api* api, const struct ax_call* call,
                    struct ax_result* result, struct axl_trace* trace) {
@@ -431,7 +485,20 @@ static ax_status ordinary_calls(const struct ax_api* api, const struct ax_shell_
   assert(fixture.invoked == invoked && fixture.begins == begins && !fixture.live);
   return AX_OK;
 }
+ax_status ax_exchange_scope_volume(struct ax_service_scope* scope, struct ax_exchange** out) {
+  assert(scope == fixture.parent);
+  *out = (struct ax_exchange*)scope;
+  return AX_OK;
+}
+ax_status ax_exchange_stock_usage(struct ax_exchange* volume, struct ax_exchange_stock_usage* out) {
+  assert(volume == (struct ax_exchange*)fixture.parent);
+  *out = (struct ax_exchange_stock_usage){100, 50, 10, 20, 10, 20, 5};
+  return AX_OK;
+}
 ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops) {
+#if defined(ASPEX_SPLIT_SHELL)
+  assert(fixture.modules_live == 1);
+#endif
   assert(api->context == fixture.parent && ops->size == sizeof(*ops));
   assert(fixture.queries == 1);
   assert(ops->text == (fixture.text_available ? &ax_scoped_text : NULL));
@@ -444,8 +511,58 @@ ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops)
   assert(ops->preview && ops->preview(NULL, "/Apps/Hello.axf", &preview) == AX_E_ARGUMENT);
   assert(ops->preview(ops->context, "/Apps/Hello.axf", &preview) == AX_OK);
   assert(preview.icon_width == 7);
+  struct ax_shell_storage_usage usage = {.size = sizeof(usage)};
+  assert(ops->storage_usage && ops->storage_usage(NULL, &usage) == AX_E_ARGUMENT);
+  assert(ops->storage_usage(ops->context, &usage) == AX_OK);
+  assert(usage.known == 15 && usage.active_bytes == 20 && usage.backup_bytes == 10 &&
+         usage.other_bytes == 20 && usage.reserve_bytes == 5);
   fixture.operations = ops;
   ++fixture.runs;
+  if (fixture.scenario == DEFERRED || fixture.scenario == DEFERRED_ORPHAN ||
+      fixture.scenario == DEFERRED_ABANDON) {
+    fixture.shell_active = 1;
+    assert(ops->defer_launch && !fixture.live);
+    if (fixture.runs == 1) {
+      assert(!ops->resume && !ops->resume_bytes && !fixture.handoff_live);
+      if (fixture.scenario == DEFERRED_ORPHAN) {
+        fixture.shell_active = 0;
+        return AX_SHELL_LAUNCH;
+      }
+      char path[] = "/Apps/Hello.axf";
+      unsigned snapshot[] = {0x1234, 0x5678};
+      assert(ops->defer_launch(NULL, path, snapshot, sizeof(snapshot)) == AX_E_ARGUMENT);
+      assert(ops->defer_launch(ops->context, path, snapshot, 0) == AX_E_ARGUMENT);
+      assert(ops->defer_launch(ops->context, path, snapshot, UINT32_MAX) == AX_E_ARGUMENT);
+      fixture.handoff_fail = 1;
+      assert(ops->defer_launch(ops->context, path, snapshot, sizeof(snapshot)) == AX_E_RESOURCE);
+      assert(!fixture.handoff_live);
+      fixture.handoff_fail = 0;
+      assert(ops->defer_launch(ops->context, path, snapshot, sizeof(snapshot)) == AX_OK);
+      assert(ops->defer_launch(ops->context, path, snapshot, sizeof(snapshot)) == AX_E_BUSY);
+      memset(path, 'X', sizeof(path));
+      memset(snapshot, 0, sizeof(snapshot));
+    } else if (fixture.runs == 2) {
+      const unsigned expected[] = {0x1234, 0x5678};
+      assert(ops->resume_bytes == sizeof(expected) && fixture.handoff_live == 1);
+      assert(!memcmp(ops->resume, expected, sizeof(expected)));
+      assert(ops->launch_status == AX_OK && ops->launch_result == 42);
+      unsigned snapshot = 0x4321;
+      assert(ops->defer_launch(ops->context, "/Apps/Hello.axf", &snapshot, sizeof(snapshot)) ==
+             AX_OK);
+      assert(fixture.handoff_live == 2); /* Current borrow and next copied owner. */
+      fixture.load_error = AXL_E_RESOURCE;
+    } else {
+      const unsigned expected = 0x4321;
+      assert(fixture.runs == 3 && fixture.handoff_live == 1);
+      assert(ops->resume_bytes == sizeof(expected) &&
+             !memcmp(ops->resume, &expected, sizeof(expected)));
+      assert(ops->launch_status == AX_E_RESOURCE && ops->launch_result == 0);
+      fixture.shell_active = 0;
+      return AX_OK;
+    }
+    fixture.shell_active = 0;
+    return fixture.scenario == DEFERRED_ABANDON ? AX_E_IO : AX_SHELL_LAUNCH;
+  }
   if (fixture.scenario >= DIAGNOSTIC_ARM) {
     if (fixture.scenario == DIAGNOSTIC_ORPHAN)
       return AX_SHELL_RESTART;
@@ -472,6 +589,10 @@ int main(void) {
                              .firmware_revision = AX_REV19148,
                              .capabilities = AX_BOOT_CAP_ENVIRONMENT | AX_BOOT_CAP_RUNTIME_UPDATE};
   struct ax_boot_request request = {.op = AX_BOOT_SHELL};
+#if defined(ASPEX_SPLIT_SHELL)
+  boot.capabilities |= AX_BOOT_CAP_SHELL_MODULE;
+  boot.shell_module = &module_source;
+#endif
   fixture.parent_busy_left = 2;
   assert(ax_runtime_dispatch(&boot, &request) == 0);
   assert(fixture.cleanup_waits > 2 && !fixture.parent_busy_left && !fixture.waiting_scope);
@@ -492,9 +613,29 @@ int main(void) {
   fixture.text_available = 1;
   boot.bytes = offsetof(struct ax_boot_api, maintenance_arm);
   boot.abi_version = 0x10003u;
+#if defined(ASPEX_SPLIT_SHELL)
+  assert((int32_t)ax_runtime_dispatch(&boot, &request) == AX_E_ABI && !fixture.runs);
+#else
   assert(ax_runtime_dispatch(&boot, &request) == 0 && fixture.runs == 1);
+#endif
   boot.bytes = sizeof(boot);
   boot.abi_version = AX_BOOT_ABI;
+  for (unsigned scenario = DEFERRED; scenario <= DEFERRED_ABANDON; ++scenario) {
+    fixture = (struct session_fixture){.scenario = (enum scenario)scenario};
+    ax_status expected = scenario == DEFERRED_ORPHAN    ? AX_E_ARGUMENT
+                         : scenario == DEFERRED_ABANDON ? AX_E_IO
+                                                        : AX_OK;
+    assert((int32_t)ax_runtime_dispatch(&boot, &request) == expected);
+    assert(fixture.runs == (scenario == DEFERRED ? 3u : 1u));
+    assert(!fixture.handoff_live && fixture.handoff_allocations == fixture.handoff_releases);
+    assert(!fixture.live && fixture.loaded == fixture.unloaded);
+    assert(fixture.invoked == (scenario == DEFERRED ? 1u : 0u));
+    assert(fixture.begins == fixture.ends && fixture.syncs == 1);
+    assert(!fixture.modules_live && fixture.modules_loaded == fixture.modules_unloaded);
+#if defined(ASPEX_SPLIT_SHELL)
+    assert(fixture.modules_loaded == fixture.runs);
+#endif
+  }
   boot.maintenance_cancel = cancelled;
   static const struct {
     enum scenario scenario;

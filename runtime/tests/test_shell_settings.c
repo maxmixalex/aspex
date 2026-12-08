@@ -140,6 +140,15 @@ static void record_contract(void) {
   }
   assert(ax_shell_settings_decode(record, 32, &values, &generation) == AX_OK);
   assert(generation == 0xFFFFFFFEu && !memcmp(&values, &chinese, sizeof(values)));
+  for (ax_u32 mode = 0; mode <= AX_SHELL_STATUS_MAX; ++mode) {
+    struct ax_shell_preferences preference = {2, mode, 3};
+    assert(ax_shell_settings_encode(&preference, mode + 1u, record) == AX_OK);
+    assert(ax_shell_settings_decode(record, 32, &values, &generation) == AX_OK);
+    assert(values.language == 2 && values.status == mode && values.sort == 3);
+    assert(generation == mode + 1u);
+  }
+  values.status = AX_SHELL_STATUS_MAX + 1u;
+  assert(ax_shell_settings_encode(&values, 1, record) == AX_E_ARGUMENT);
 }
 
 static void alternating_slots(void) {

@@ -1,0 +1,69 @@
+/* Production Shell renderer with host file fixtures and the SDK ASCII font.
+ * These frames are layout fixtures, not original-OS or physical-LCD evidence. */
+#define main shell_regression_main
+#include "test_shell.c"
+#undef main
+
+static const char* output_directory;
+static const char* pending_frame;
+static void save_frame(const char* name) {
+  char path[4096];
+  fixture_format(path, sizeof(path), "%s/%s.pgm", output_directory, name);
+  FILE* file = fopen(path, "wb");
+  assert(file);
+  const char header[] = "P5\n256 127\n255\n";
+  assert(fwrite(header, 1, sizeof(header) - 1u, file) == sizeof(header) - 1u);
+  for (unsigned y = 0; y < 127; ++y)
+    for (unsigned x = 0; x < 256; ++x)
+      assert(fputc(255 - screens[screen_index][y][x] * 255 / 7, file) != EOF);
+  assert(!fclose(file));
+}
+static ax_u32 capture_key(ax_u32 timeout) {
+  assert(timeout == 100 && pending_frame && !display_pending);
+  save_frame(pending_frame);
+  pending_frame = 0;
+  return AX_KEY_ON_C;
+}
+int main(int argc, char** argv) {
+  assert(argc == 2);
+  output_directory = argv[1];
+  setup(argv[1], "files");
+  assert(!mock_mkdir(0, "/Apps/Games"));
+  assert(!mock_mkdir(0, "/Apps/Notes"));
+  file_data("/Apps/Graphpad.AXF", "app", 3);
+  file_data("/Apps/Notebook.AXF", "app", 3);
+  file_data("/Apps/Readme.txt", "Useful notes", 12);
+  file_data("/Apps/Sample.csv", "1,2,3", 5);
+  file_data("/Apps/Tally.AXF", "app", 3);
+  file_data("/Apps/Update.AXRT", "update", 6);
+  struct shell* s = shell_new();
+  s->selected = 2;
+  draw(s, 0);
+  save_frame("01-files");
+  mark(s);
+  ++s->selected;
+  mark(s);
+  draw(s, 0);
+  save_frame("02-selection");
+  assert(!mock_mkdir(0, "/Apps/Notes/Mathematics"));
+  assert(!mock_mkdir(0, "/Apps/Notes/Mathematics/Linear algebra"));
+  file_data("/Apps/Notes/Mathematics/Linear algebra/Matrix notes.txt", "notes", 5);
+  change_path(s, duplicate(s, "/Apps/Notes/Mathematics/Linear algebra"), 0);
+  draw(s, 0);
+  save_frame("03-path");
+  struct ax_api capture_api = api;
+  capture_api.key_wait = capture_key;
+  s->api = &capture_api;
+  pending_frame = "04-settings";
+  settings_page(s);
+  capacity(s, 1);
+  disk_information_frame(s, 0);
+  save_frame("05-container");
+  s->usage = (struct ax_shell_storage_usage){sizeof(s->usage), 15,        32u << 20,
+                                             16u << 20,        20u << 20, 4u << 20};
+  disk_information_frame(s, 1);
+  save_frame("06-original");
+  shell_free(s);
+  puts("Rendered six production Shell layout fixtures (host ASCII fallback).");
+  return 0;
+}

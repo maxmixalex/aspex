@@ -371,6 +371,12 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(archive_v2_compile_command(output / "analysis-archive-v2-codec"))
     result.append(msc_tree_compile_command(output / "analysis-msc-tree"))
     result.append(shell_compile_command(output / "analysis-shell"))
+    result.append(
+        [
+            argument.replace("runtime/tests/test_shell.c", "runtime/tests/render_shell.c")
+            for argument in shell_compile_command(output / "analysis-shell-render")
+        ]
+    )
     result.append(localization_compile_command(output / "analysis-shell-localization"))
     result.append(settings_compile_command(output / "analysis-shell-settings"))
     result.append(reader_compile_command(output / "analysis-reader.so"))

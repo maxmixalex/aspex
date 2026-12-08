@@ -12,6 +12,10 @@ struct source {
   struct ax_exchange_file* file;
   ax_u32 bytes;
   ax_u32 position;
+  /* Physical FAT cursor; separate from the loader's logical stream position.
+   * A failed/short read invalidates it until a checked seek restores it. */
+  ax_u32 file_position;
+  int file_position_known;
   int open;
   ax_install_progress progress;
   void* progress_context;
@@ -33,10 +37,17 @@ static int32_t read_source(void* context, uint32_t offset, void* data, uint32_t 
     return AXL_E_IO;
   {
     ax_u32 position = 0, count = 0;
-    if (ax_exchange_file_seek(source->file, (int32_t)offset, AX_SEEK_SET, &position) ||
-        position != offset || ax_exchange_file_read(source->file, data, bytes, &count) ||
-        count != bytes)
+    if (!source->file_position_known || source->file_position != offset) {
+      source->file_position_known = 0;
+      if (ax_exchange_file_seek(source->file, (int32_t)offset, AX_SEEK_SET, &position) ||
+          position != offset)
+        return AXL_E_IO;
+    }
+    source->file_position_known = 0;
+    if (ax_exchange_file_read(source->file, data, bytes, &count) || count != bytes)
       return AXL_E_IO;
+    source->file_position = offset + bytes;
+    source->file_position_known = 1;
   }
   report(source, source->phase, offset + bytes, source->bytes);
   return (int32_t)bytes;
@@ -159,20 +170,34 @@ static int32_t inspect_app(struct source* source, struct ax_install_info* info,
   axl_metadata_free(&io, &metadata);
   return status;
 }
-static int32_t inspect_runtime(struct source* source, struct ax_install_info* info) {
+static int32_t inspect_runtime_payload(struct source* source, uint32_t start,
+                                       const struct axrt_header* parent,
+                                       struct axrt_header* output) {
   struct axrt_header header;
-  if (source->bytes < sizeof(header))
+  if (start > source->bytes || source->bytes - start < sizeof(header))
     return AX_BOOT_E_FORMAT;
-  if (read_source(source, 0, &header, sizeof(header)) != sizeof(header))
+  if (read_source(source, start, &header, sizeof(header)) != sizeof(header))
     return AX_BOOT_E_IO;
-  if (header.magic != AXRT_MAGIC || header.format != AXRT_FORMAT ||
-      header.header_bytes != AXRT_HEADER_BYTES || header.file_bytes != source->bytes ||
-      header.flags || header.reserved[0] || header.reserved[1] || header.reserved[2] ||
-      header.reserved[3] || header.image_bytes < 4 || (header.image_bytes & 3) ||
-      (header.bss_bytes & 3) || header.image_bytes > UINT32_MAX - header.bss_bytes ||
+  if (header.magic != AXRT_MAGIC ||
+      (header.format != AXRT_FORMAT && header.format != AXRT_PAIR_FORMAT) ||
+      header.header_bytes != AXRT_HEADER_BYTES || header.flags ||
+      header.file_bytes != (parent ? parent->reserved[0] : source->bytes) ||
+      header.file_bytes > source->bytes - start ||
+      (header.format == AXRT_FORMAT &&
+       (header.reserved[0] || header.reserved[1] || header.reserved[2] || header.reserved[3])) ||
+      (header.format == AXRT_PAIR_FORMAT &&
+       (header.reserved[0] < 64 || header.reserved[2] != AXRT_SHELL_MODULE_ABI ||
+        header.reserved[3])) ||
+      (parent && (header.format != AXRT_FORMAT || header.module_version != parent->module_version ||
+                  header.crc32 != parent->reserved[1])) ||
+      header.image_bytes < 4 || (header.image_bytes & 3) || (header.bss_bytes & 3) ||
+      header.image_bytes > UINT32_MAX - header.bss_bytes ||
       header.image_bytes > UINT32_MAX - AXRT_HEADER_BYTES ||
       header.reloc_count > (UINT32_MAX - AXRT_HEADER_BYTES - header.image_bytes) / 4 ||
-      header.file_bytes != AXRT_HEADER_BYTES + header.image_bytes + 4 * header.reloc_count ||
+      header.reserved[0] >
+          UINT32_MAX - AXRT_HEADER_BYTES - header.image_bytes - 4 * header.reloc_count ||
+      header.file_bytes !=
+          AXRT_HEADER_BYTES + header.image_bytes + 4 * header.reloc_count + header.reserved[0] ||
       header.reloc_count > header.image_bytes / 4 ||
       (header.entry_offset & ~1u) >= header.image_bytes ||
       (!(header.entry_offset & 1) && (header.entry_offset & 3)))
@@ -183,11 +208,11 @@ static int32_t inspect_runtime(struct source* source, struct ax_install_info* in
     return AX_BOOT_E_VERSION;
   uint8_t buffer[512];
   uint32_t checksum = ~0u;
-  for (uint32_t offset = 0; offset < source->bytes;) {
-    uint32_t count = source->bytes - offset;
+  for (uint32_t offset = 0; offset < header.file_bytes;) {
+    uint32_t count = header.file_bytes - offset;
     if (count > sizeof(buffer))
       count = sizeof(buffer);
-    if (read_source(source, offset, buffer, count) != (int32_t)count)
+    if (read_source(source, start + offset, buffer, count) != (int32_t)count)
       return AX_BOOT_E_IO;
     if (!offset)
       axl_w32(buffer + 40, 0);
@@ -199,18 +224,34 @@ static int32_t inspect_runtime(struct source* source, struct ax_install_info* in
   uint32_t previous = 0;
   for (uint32_t index = 0; index < header.reloc_count; ++index) {
     uint32_t site, value;
-    if (read_source(source, AXRT_HEADER_BYTES + header.image_bytes + index * 4, &site, 4) != 4)
+    if (read_source(source, start + AXRT_HEADER_BYTES + header.image_bytes + index * 4, &site, 4) !=
+        4)
       return AX_BOOT_E_IO;
     if ((site & 3) || site > header.image_bytes - 4 || (index && site <= previous))
       return AX_BOOT_E_RELOC;
-    if (read_source(source, AXRT_HEADER_BYTES + site, &value, 4) != 4)
+    if (read_source(source, start + AXRT_HEADER_BYTES + site, &value, 4) != 4)
       return AX_BOOT_E_IO;
     if ((value & ~1u) >= header.image_bytes + header.bss_bytes)
       return AX_BOOT_E_RELOC;
     previous = site;
   }
-  info->version = header.module_version;
+  if (header.format == AXRT_PAIR_FORMAT) {
+    int32_t status = inspect_runtime_payload(
+        source, start + AXRT_HEADER_BYTES + header.image_bytes + 4 * header.reloc_count, &header,
+        0);
+    if (status)
+      return status;
+  }
+  if (output)
+    *output = header;
   return AX_OK;
+}
+static int32_t inspect_runtime(struct source* source, struct ax_install_info* info) {
+  struct axrt_header header;
+  int32_t status = inspect_runtime_payload(source, 0, 0, &header);
+  if (!status)
+    info->version = header.module_version;
+  return status;
 }
 static ax_status package_status(const struct ax_install_info* info) {
   if (!info->detail)
@@ -268,6 +309,8 @@ static ax_status open_source(void* context, const char* path, struct source* sou
   ax_status status = ax_exchange_scope_volume(scope, &volume);
   if (!status)
     status = ax_exchange_file_open(volume, path, AX_EXCHANGE_OPEN_READ, &source->file);
+  if (!status)
+    source->file_position_known = 1; /* A newly opened read handle starts at zero. */
   if (!status)
     status = ax_exchange_file_size(source->file, &source->bytes);
   if (!status && source->bytes > 0x7FFFFFFFu)

@@ -76,6 +76,15 @@ struct ax_exchange_stock_space {
   ax_u32 free_clusters;
   ax_u32 free_bytes;
 };
+/* Aspex creation/growth policy, not an estimate of the original OS's needs.
+ * Keep this much original allocator space available after a new allocation. */
+#define AX_EXCHANGE_ORIGINAL_RESERVE_BYTES (4u * 1024u * 1024u)
+struct ax_exchange_stock_usage {
+  ax_u32 total_bytes, free_bytes, allocation_unit;
+  /* Disjoint categories in the original filesystem. The active file includes
+   * its header, inner FAT free space, integrity area and any retained tail. */
+  ax_u32 active_bytes, retained_bytes, other_bytes, reserve_bytes;
+};
 /* Internal mounted-container identity for explicit self-exclusion during an
  * original-file archive. Includes the integrity area and allocated tail;
  * sector_count below still describes only the inner Mass Storage volume. */
@@ -167,6 +176,9 @@ ax_status ax_exchange_stock_resize(struct ax_exchange**, ax_u32 sectors);
 /* Snapshot the original allocator's current free-cluster count under its
  * filesystem mutex. This does not scan NAND or reserve space for a caller. */
 ax_status ax_exchange_stock_space(struct ax_exchange_stock_space*);
+/* Read only; all streams must be closed and device ownership retained. Never
+ * add inner FAT usage to these outer-filesystem allocation categories. */
+ax_status ax_exchange_stock_usage(struct ax_exchange*, struct ax_exchange_stock_usage*);
 ax_status ax_exchange_stock_identity(struct ax_exchange*, struct ax_exchange_stock_identity*);
 
 #endif

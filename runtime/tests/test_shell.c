@@ -315,7 +315,7 @@ static ax_u32 mock_key(ax_u32 timeout) {
   assert(timeout == 100);
   assert(!display_pending && surface_acquired); /* Input must see a submitted frame. */
   if (check_after_launch && launch_count) {
-    assert(screens[screen_index][46][100] == 7); /* selected second row */
+    assert(screens[screen_index][46][100] == 6); /* selected second row */
     assert(screens[screen_index][37][100] == 0);
     check_after_launch = 0;
   }
@@ -972,6 +972,143 @@ static void maintenance_test(const char* directory) {
   END_KEYS;
   assert(!prepare_count && !launch_count && !live_allocations && !live_handles);
 }
+static void* deferred_snapshot;
+static ax_u32 deferred_bytes;
+static ax_status deferred_status;
+static ax_status mock_defer(void* context, const char* path, const void* snapshot, ax_u32 bytes) {
+  (void)context;
+  assert(!live_handles && live_allocations);
+  if (deferred_status)
+    return deferred_status;
+  void* copy = malloc(bytes);
+  assert(copy);
+  copy_bytes(copy, snapshot, bytes);
+  free(deferred_snapshot);
+  deferred_snapshot = copy;
+  deferred_bytes = bytes;
+  fixture_copy(launched, sizeof(launched), path);
+  return AX_OK;
+}
+static struct ax_shell_storage_plan plan_fixture;
+static ax_status plan_result;
+static unsigned plan_calls;
+static int planned_grow;
+static ax_status mock_storage_plan(void* context, ax_u32 sectors, int grow,
+                                   struct ax_shell_storage_plan* out) {
+  (void)context;
+  assert(out->size == sizeof(*out) && out->requested_sectors == sectors && !live_handles);
+  ++plan_calls;
+  planned_grow = grow;
+  *out = plan_fixture;
+  return plan_result;
+}
+static void storage_plan_test(const char* directory) {
+  setup(directory, "storage-plan");
+  unsigned before_resize = resize_count;
+  struct shell* s = shell_new();
+  struct ax_shell_ops providers = ops;
+  providers.storage_plan = mock_storage_plan;
+  s->ops = &providers;
+  plan_fixture = (struct ax_shell_storage_plan){
+      sizeof(plan_fixture), 15u,     65536u, (32u << 20) + 4096u, (32u << 20) + 4096u,
+      (28u << 20) - 4096u,  4u << 20};
+  KEYS(AX_KEY_F6);
+  assert(confirm_storage_plan(s, 65536u, 0) == AX_E_CANCELLED);
+  END_KEYS;
+  assert(plan_calls == 1 && !planned_grow && !create_count && resize_count == before_resize);
+  KEYS(AX_KEY_F1);
+  assert(confirm_storage_plan(s, 65536u, 1) == AX_OK);
+  END_KEYS;
+  assert(planned_grow && !create_count && resize_count == before_resize); /* Read-only. */
+  plan_fixture.original_free_after = plan_fixture.reserve_bytes - 1u;
+  assert(confirm_storage_plan(s, 65536u, 1) == AX_E_NO_SPACE);
+  plan_fixture.requested_sectors = 32768u;
+  assert(confirm_storage_plan(s, 65536u, 1) == AX_E_TYPE);
+  plan_result = AX_E_IO;
+  assert(confirm_storage_plan(s, 65536u, 1) == AX_E_IO);
+  plan_result = AX_E_UNAVAILABLE;
+  KEYS(AX_KEY_F1);
+  assert(confirm_storage_plan(s, 65536u, 0) == AX_OK);
+  END_KEYS;
+  plan_result = AX_OK;
+  plan_fixture.requested_sectors = 65536u;
+  plan_fixture.original_free_after = 8u << 20;
+  create_result = AX_OK;
+  KEYS(AX_KEY_F1, AX_KEY_F1);
+  assert(create_volume(s) == AX_OK);
+  END_KEYS;
+  assert(create_count == 1 && create_sectors == 65536u && !planned_grow);
+  shell_free(s);
+}
+static void deferred_launch_test(const char* directory) {
+  setup(directory, "deferred-launch");
+  file_data("/Apps/ALPHA.AXF", "a", 1);
+  file_data("/Apps/BETA.AXF", "b", 1);
+  struct ax_shell_ops dispatch = {
+      .size = sizeof(dispatch), .migrate = mock_migrate, .defer_launch = mock_defer};
+  struct shell* s = shell_new();
+  s->ops = &dispatch;
+  mark(s);
+  s->selected = 1;
+  mark(s);
+  capture(s, 1);
+  s->menu = 2;
+  s->preferences.status = AX_SHELL_STATUS_DUAL_BARS;
+  size_t retained = live_bytes;
+  deferred_status = AX_E_RESOURCE;
+  KEYS(AX_KEY_F6);
+  run_application(s, "/Apps/BETA.AXF");
+  END_KEYS;
+  assert(!s->maintenance && s->marked == 2 && live_bytes == retained && !deferred_snapshot);
+  deferred_status = AX_OK;
+  run_application(s, "/Apps/BETA.AXF");
+  assert(s->maintenance == AX_SHELL_LAUNCH && !launch_count && !live_handles);
+  shell_free(s);
+  printf("Shell deferred: host struct=%zu, state_before=%zu, snapshot=%u, state_after=%zu\n",
+         sizeof(struct shell), retained, deferred_bytes, live_bytes);
+  /* The resident-owned copy is the only surviving state while the app runs. */
+  assert(!live_bytes && !live_allocations && !strcmp(launched, "/Apps/BETA.AXF"));
+  s = shell_new();
+  retained = live_bytes;
+  for (int budget = 0; budget < 5; ++budget) {
+    allocation_budget = budget;
+    assert(restore_snapshot(s, deferred_snapshot, deferred_bytes) == AX_E_RESOURCE);
+    assert(live_bytes == retained && !s->marks && !s->clipboard);
+  }
+  allocation_budget = -1;
+  for (ax_u32 bytes = 0; bytes < deferred_bytes; ++bytes)
+    assert(restore_snapshot(s, deferred_snapshot, bytes) == AX_E_TYPE);
+  assert(restore_snapshot(s, deferred_snapshot, deferred_bytes) == AX_OK);
+  assert(s->selected == 1 && !strcmp(s->entries[s->selected].name, "BETA.AXF"));
+  assert(s->marked == 2 && is_marked(s, "ALPHA.AXF") && is_marked(s, "BETA.AXF"));
+  assert(s->menu == 2 && s->moving && s->preferences.status == AX_SHELL_STATUS_DUAL_BARS);
+  assert(!strcmp(s->clipboard->text, "/Apps/ALPHA.AXF"));
+  assert(!strcmp(s->clipboard->next->text, "/Apps/BETA.AXF"));
+  shell_free(s);
+  dispatch.resume = deferred_snapshot;
+  dispatch.resume_bytes = deferred_bytes;
+  dispatch.launch_result = -3;
+  KEYS(AX_KEY_ON_C);
+  assert(ax_shell_run(&api, &dispatch) == AX_OK);
+  END_KEYS;
+  assert(!migration_count && !launch_count && !live_allocations && !live_handles);
+  /* A missing terminator cannot cause a partial restore or startup writes. */
+  ((char*)deferred_snapshot)[deferred_bytes - 1u] = 'x';
+  assert(ax_shell_run(&api, &dispatch) == AX_E_TYPE);
+  assert(!migration_count && !live_allocations && !live_handles);
+  free(deferred_snapshot);
+  deferred_snapshot = 0;
+  /* The production loop leaves directly after RUN, with every Shell object
+   * released before the dispatcher receives the launch request. */
+  dispatch.resume = 0;
+  dispatch.resume_bytes = 0;
+  KEYS(AX_KEY_F2, AX_KEY_F3, AX_KEY_F1);
+  assert(ax_shell_run(&api, &dispatch) == AX_SHELL_LAUNCH);
+  END_KEYS;
+  assert(migration_count == 1 && !live_allocations && !live_handles && !launch_count);
+  free(deferred_snapshot);
+  deferred_snapshot = 0;
+}
 int main(int argc, char** argv) {
   assert(argc == 2);
   paging_test(argv[1]);
@@ -984,6 +1121,8 @@ int main(int argc, char** argv) {
   first_capacity_test(argv[1]);
   directory_failure_test(argv[1]);
   maintenance_test(argv[1]);
+  deferred_launch_test(argv[1]);
+  storage_plan_test(argv[1]);
   assert(opened == closed && !live_handles && !live_allocations);
   printf("Shell paging, file operations, physical keys, resident return, maintenance, update and "
          "USB: PASS\n");

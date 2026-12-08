@@ -10,13 +10,14 @@ import struct
 import sys
 import zlib
 from pathlib import Path
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.arm_image import read_arm_image
 
 HEADER = struct.Struct("<16I")
 MAGIC = 0x54525841
+SHELL_MODULE_ABI = 0x10000
 
 
 class RuntimeMetadata(TypedDict):
@@ -30,6 +31,7 @@ class RuntimeMetadata(TypedDict):
     file_bytes: int
     crc32: int
     sha256: str
+    shell: NotRequired[RuntimeMetadata]
 
 
 def parse(data: bytes | bytearray) -> RuntimeMetadata:
@@ -50,9 +52,19 @@ def parse(data: bytes | bytearray) -> RuntimeMetadata:
         flags,
         *reserved,
     ) = HEADER.unpack_from(data)
-    if (magic, fmt, header) != (MAGIC, 1, 64) or flags or any(reserved):
+    if magic != MAGIC or fmt not in (1, 2) or header != 64 or flags:
         raise ValueError("unsupported AXRT header")
-    if revision != 19148 or not version or size != len(data) or size != 64 + image + 4 * count:
+    shell_bytes, shell_crc, shell_abi, unused = reserved
+    if (fmt == 1 and any(reserved)) or (
+        fmt == 2 and (shell_bytes < 64 or shell_abi != SHELL_MODULE_ABI or unused)
+    ):
+        raise ValueError("unsupported AXRT module layout")
+    if (
+        revision != 19148
+        or not version
+        or size != len(data)
+        or size != 64 + image + 4 * count + shell_bytes
+    ):
         raise ValueError("AXRT identity or extent")
     if image < 4 or image % 4 or bss % 4 or image + bss > 0xFFFFFFF0:
         raise ValueError("AXRT image extent")
@@ -69,7 +81,7 @@ def parse(data: bytes | bytearray) -> RuntimeMetadata:
         if (target & ~1) >= image + bss:
             raise ValueError("AXRT relocation target")
         previous = site
-    return {
+    result: RuntimeMetadata = {
         "format": fmt,
         "firmware_revision": revision,
         "module_version": version,
@@ -81,15 +93,38 @@ def parse(data: bytes | bytearray) -> RuntimeMetadata:
         "crc32": crc,
         "sha256": hashlib.sha256(data).hexdigest(),
     }
+    if fmt == 2:
+        shell_data = data[64 + image + 4 * count :]
+        # Reject nesting before recursion so hostile pairs cannot grow the
+        # parser stack. An independently linked Shell is always format 1.
+        if struct.unpack_from("<I", shell_data, 4)[0] != 1:
+            raise ValueError("nested AXRT pair")
+        shell = parse(shell_data)
+        if shell["module_version"] != version or shell["crc32"] != shell_crc:
+            raise ValueError("AXRT Core/Shell identity mismatch")
+        result["shell"] = shell
+    return result
 
 
-def pack(elf: Path, output: Path, version: int, *, instruction_set: str = "arm") -> RuntimeMetadata:
+def pack(
+    elf: Path,
+    output: Path,
+    version: int,
+    *,
+    instruction_set: str = "arm",
+    shell: bytes | None = None,
+) -> RuntimeMetadata:
     obj = read_arm_image(elf, entry_symbol="ax_runtime_dispatch", instruction_set=instruction_set)
     payload, relocations = obj["payload"], obj["relocations"]
     size = 64 + len(payload) + len(relocations) * 4
+    shell_metadata = parse(shell) if shell is not None else None
+    if shell_metadata and (
+        shell_metadata["format"] != 1 or shell_metadata["module_version"] != version
+    ):
+        raise ValueError("AXRT Core/Shell identity mismatch")
     words = [
         MAGIC,
-        1,
+        2 if shell_metadata else 1,
         64,
         19148,
         version,
@@ -97,16 +132,19 @@ def pack(elf: Path, output: Path, version: int, *, instruction_set: str = "arm")
         obj["bss"],
         obj["entry"],
         len(relocations),
-        size,
+        size + (len(shell) if shell is not None else 0),
         0,
         0,
-        0,
-        0,
-        0,
+        len(shell) if shell is not None else 0,
+        shell_metadata["crc32"] if shell_metadata else 0,
+        SHELL_MODULE_ABI if shell_metadata else 0,
         0,
     ]
     data = bytearray(
-        HEADER.pack(*words) + payload + struct.pack(f"<{len(relocations)}I", *relocations)
+        HEADER.pack(*words)
+        + payload
+        + struct.pack(f"<{len(relocations)}I", *relocations)
+        + (shell or b"")
     )
     struct.pack_into("<I", data, 40, zlib.crc32(data))
     report = parse(data)

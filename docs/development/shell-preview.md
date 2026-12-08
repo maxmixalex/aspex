@@ -18,9 +18,9 @@ Shell 移动光标时的工作量不应随可执行文件大小增加。旧列�
 
 A preview is display data, not execution approval. It does not verify the body
 CRC or relocation entries, allocate an executable image/BSS/stack, install an
-application, or grant its requested capabilities. The list identifies AXF
-metadata as an `UNVERIFIED PREVIEW`. A file with an invalid body may still have
-a valid preview; details and RUN must reject the invalid executable.
+application, or grant its requested capabilities. The list uses metadata only for the selected icon and descriptive footer; it
+does not label the file as validated. A file with an invalid body may still
+have a valid preview; details and RUN must reject the invalid executable.
 
 预览只提供显示数据，不代表文件已经通过运行验证。它不检查正文 CRC 或重定位项，
 不分配应用映像、BSS 或栈，不安装应用，也不授予申请的能力。正文损坏的文件仍可能

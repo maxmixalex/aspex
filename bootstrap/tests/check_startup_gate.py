@@ -203,7 +203,7 @@ class StartupStock(Stock):
             return
         elif address == self.symbols["ax_boot_call"] and self.word(c) == 7:
             api = struct.unpack("<10I", uc.mem_read(b, 40))
-            assert api[:4] == (0x31544241, 0x10004, 40, 19148)
+            assert api[:4] == (0x31544241, 0x10005, 44, 19148)
             assert api[5] == 28 and api[7] == 0
             request = struct.unpack("<8I", uc.mem_read(c, 32))
             assert request[:6] == (7, 1, 0, APP_ID, 0, 0) and request[7] == 0

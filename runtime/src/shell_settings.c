@@ -20,7 +20,7 @@ static ax_u32 checksum(const ax_u8* p) {
   return ~crc;
 }
 static int valid(const struct ax_shell_preferences* p) {
-  return p && p->language <= AX_SHELL_LANGUAGE_CHINESE && p->status <= AX_SHELL_STATUS_HIDDEN &&
+  return p && p->language <= AX_SHELL_LANGUAGE_CHINESE && p->status <= AX_SHELL_STATUS_MAX &&
          p->sort <= 3u;
 }
 static int equal(const struct ax_shell_preferences* a, const struct ax_shell_preferences* b) {

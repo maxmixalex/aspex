@@ -6,14 +6,24 @@
 #include "ax_shell.h"
 #include "ax_native_migration.h"
 #include "system_services.h"
+#include "ax_exchange.h"
+#if defined(ASPEX_SPLIT_SHELL)
+#include "ax_module.h"
+#endif
 
 /* One AXRT allocation owns this complete synchronous environment session.
  * App allocations and services are children; no callback escapes to stock. */
+struct shell_handoff {
+  void* allocation;
+  const char* path;
+  uint32_t bytes;
+};
 struct environment {
   struct ax_service_scope* shell;
   const struct ax_boot_api* boot;
   uint32_t running;
   uint32_t diagnostic_armed;
+  struct shell_handoff pending;
 };
 /* A busy cleanup still owns the invocation's scope, API, stack and image.
  * Keep this complete call frame alive while the original scheduler drains its
@@ -70,6 +80,31 @@ static ax_status loader_status(int32_t status) {
       status == AXL_E_CAP)
     return AX_E_ABI;
   return AX_E_TYPE;
+}
+static ax_status defer_launch(void* context, const char* path, const void* snapshot, ax_u32 bytes) {
+  struct environment* environment = context;
+  if (!environment || !environment->shell || !path || path[0] != '/' || !snapshot || !bytes ||
+      bytes == UINT32_MAX)
+    return AX_E_ARGUMENT;
+  if (environment->running || environment->diagnostic_armed || environment->pending.allocation)
+    return AX_E_BUSY;
+  uint32_t path_bytes = 1;
+  while (path[path_bytes - 1]) {
+    if (path_bytes == UINT32_MAX - bytes)
+      return AX_E_RESOURCE;
+    ++path_bytes;
+  }
+  uint8_t* copy = ax_stock_allocate(bytes + path_bytes);
+  if (!copy)
+    return AX_E_RESOURCE;
+  for (uint32_t i = 0; i < bytes; ++i)
+    copy[i] = ((const uint8_t*)snapshot)[i];
+  for (uint32_t i = 0; i < path_bytes; ++i)
+    copy[bytes + i] = (uint8_t)path[i];
+  /* The Shell's temporary snapshot and path can now be released. This raw
+   * allocation belongs to the resident frame, not either service scope. */
+  environment->pending = (struct shell_handoff){copy, (const char*)copy + bytes, bytes};
+  return AX_OK;
 }
 static ax_status launch(void* context, const char* path, ax_i32* app_result) {
   struct environment* environment = context;
@@ -129,6 +164,28 @@ static ax_status preview(void* context, const char* path, struct ax_package_info
   if (environment->running || environment->diagnostic_armed)
     return AX_E_BUSY;
   return ax_platform_preview(environment->shell, path, package);
+}
+static ax_status storage_usage(void* context, struct ax_shell_storage_usage* output) {
+  struct environment* environment = context;
+  if (!environment || !environment->shell || !output || output->size != sizeof(*output))
+    return AX_E_ARGUMENT;
+  *output = (struct ax_shell_storage_usage){.size = sizeof(*output)};
+  if (environment->running || environment->diagnostic_armed)
+    return AX_E_BUSY;
+  struct ax_exchange* volume = 0;
+  ax_status status = ax_exchange_scope_volume(environment->shell, &volume);
+  struct ax_exchange_stock_usage usage;
+  if (!status)
+    status = ax_exchange_stock_usage(volume, &usage);
+  if (!status) {
+    output->known = AX_SHELL_USAGE_ACTIVE | AX_SHELL_USAGE_BACKUPS | AX_SHELL_USAGE_OTHER |
+                    AX_SHELL_USAGE_RESERVE;
+    output->active_bytes = usage.active_bytes;
+    output->backup_bytes = usage.retained_bytes;
+    output->other_bytes = usage.other_bytes;
+    output->reserve_bytes = usage.reserve_bytes;
+  }
+  return status;
 }
 static ax_status arm_diagnostic(void* context, const char* path) {
   struct environment* environment = context;
@@ -204,7 +261,7 @@ static ax_status maintenance_execute(struct axl_image* image,
 }
 static uintptr_t startup_diagnostic(const struct ax_boot_api* boot,
                                     const struct ax_boot_request* request) {
-  if (boot->abi_version < 0x10004u || boot->bytes < sizeof(*boot) ||
+  if (boot->abi_version < 0x10004u || boot->bytes < offsetof(struct ax_boot_api, shell_module) ||
       !(boot->capabilities & AX_BOOT_CAP_COLD_MAINTENANCE))
     return (uintptr_t)AX_E_ABI;
   const struct ax_boot_cold_context* cold = request->self;
@@ -226,6 +283,27 @@ static uintptr_t startup_diagnostic(const struct ax_boot_api* boot,
     status = loader_status(unloaded);
   ax_services_restore_display(&restore);
   return (uintptr_t)status;
+}
+static ax_status run_shell(const struct ax_boot_api* boot, const struct ax_api* api,
+                           const struct ax_shell_ops* operations) {
+#if defined(ASPEX_SPLIT_SHELL)
+  if (boot->abi_version < 0x10005u || boot->bytes < sizeof(*boot) ||
+      !(boot->capabilities & AX_BOOT_CAP_SHELL_MODULE) || !boot->shell_module)
+    return AX_E_ABI;
+  struct ax_module_image image = {0};
+  ax_status status = loader_status(ax_module_load(&ax_stock_io, boot->shell_module, &image));
+  if (status)
+    return status;
+  status = ((ax_status (*)(const struct ax_api*, const struct ax_shell_ops*))image.entry)(
+      api, operations);
+  /* No Shell frame or pointer survives the synchronous return. The opaque
+   * resume snapshot contains data only and belongs to the resident caller. */
+  ax_module_unload(&ax_stock_io, &image);
+  return status;
+#else
+  (void)boot;
+  return ax_shell_run(api, operations);
+#endif
 }
 uintptr_t ax_runtime_dispatch(const struct ax_boot_api* boot,
                               const struct ax_boot_request* request) {
@@ -250,7 +328,7 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api* boot,
   struct environment environment = {.shell = &scope, .boot = boot};
   struct ax_service text = {.size = sizeof(text)};
   ax_status text_status = ax_system_query(&scope, AX_SERVICE_TEXT, AX_TEXT_VERSION, &text);
-  const struct ax_shell_ops operations = {
+  struct ax_shell_ops operations = {
       .size = sizeof(operations),
       .context = &environment,
       .launch = launch,
@@ -259,8 +337,35 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api* boot,
       .preview = preview,
       .text = !text_status && text.table_bytes >= sizeof(ax_scoped_text) ? text.table : 0,
       .text_context = text.context,
-      .stock_language = stock_language};
-  ax_status status = ax_shell_run(&api, &operations);
+      .stock_language = stock_language,
+      .defer_launch = defer_launch,
+      .storage_usage = storage_usage};
+  struct shell_handoff resume = {0};
+  ax_status status;
+  for (;;) {
+    status = run_shell(boot, &api, &operations);
+    /* Every Shell stack frame and heap owner has retired before an AXF load.
+     * A prior immutable snapshot is borrowed only by the completed call. */
+    ax_stock_release(resume.allocation);
+    resume = (struct shell_handoff){0};
+    operations.resume = 0;
+    operations.resume_bytes = 0;
+    if (status != AX_SHELL_LAUNCH)
+      break;
+    if (!environment.pending.allocation) {
+      status = AX_E_ARGUMENT;
+      break;
+    }
+    resume = environment.pending;
+    environment.pending = (struct shell_handoff){0};
+    operations.launch_status = launch(&environment, resume.path, &operations.launch_result);
+    operations.resume = resume.allocation;
+    operations.resume_bytes = resume.bytes;
+  }
+  /* A failed or interrupted Shell call cannot leak a queued launch or cause
+   * it to execute without the explicit, completed handoff status. */
+  ax_stock_release(environment.pending.allocation);
+  environment.pending = (struct shell_handoff){0};
   environment.running = 1;
   ax_status cleaned = finish_scope(&scope, 0);
   environment.shell = 0;

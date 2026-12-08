@@ -104,11 +104,15 @@ static void unload(struct module* m) {
   zero(m, sizeof(*m));
 }
 static int32_t header_check(const struct axrt_header* h, uint32_t* allocation) {
-  if (h->magic != AXRT_MAGIC || h->format != AXRT_FORMAT || h->header_bytes != 64 || h->flags ||
-      h->reserved[0] || h->reserved[1] || h->reserved[2] || h->reserved[3] || !h->module_version ||
-      h->image_bytes < 4 || (h->image_bytes & 3) || (h->bss_bytes & 3) ||
-      (h->entry_offset & ~1u) >= h->image_bytes ||
+  if (h->magic != AXRT_MAGIC || (h->format != AXRT_FORMAT && h->format != AXRT_PAIR_FORMAT) ||
+      h->header_bytes != 64 || h->flags || !h->module_version || h->image_bytes < 4 ||
+      (h->image_bytes & 3) || (h->bss_bytes & 3) || (h->entry_offset & ~1u) >= h->image_bytes ||
       (!(h->entry_offset & 1) && (h->entry_offset & 3)))
+    return AX_BOOT_E_FORMAT;
+  if ((h->format == AXRT_FORMAT &&
+       (h->reserved[0] || h->reserved[1] || h->reserved[2] || h->reserved[3])) ||
+      (h->format == AXRT_PAIR_FORMAT &&
+       (h->reserved[0] < 64 || h->reserved[2] != AXRT_SHELL_MODULE_ABI || h->reserved[3])))
     return AX_BOOT_E_FORMAT;
   if (h->firmware_revision != AX_BOOT_REVISION)
     return AX_BOOT_E_FIRMWARE;
@@ -119,11 +123,13 @@ static int32_t header_check(const struct axrt_header* h, uint32_t* allocation) {
   if (h->image_bytes > UINT32_MAX - 64 || h->bss_bytes > UINT32_MAX - 64 - h->image_bytes ||
       h->reloc_count > h->image_bytes / 4 ||
       h->reloc_count > (UINT32_MAX - 64 - h->image_bytes) / 4 ||
-      h->file_bytes != 64 + h->image_bytes + 4 * h->reloc_count || h->file_bytes > INT32_MAX)
+      h->reserved[0] > UINT32_MAX - 64 - h->image_bytes - 4 * h->reloc_count ||
+      h->file_bytes != 64 + h->image_bytes + 4 * h->reloc_count + h->reserved[0] ||
+      h->file_bytes > INT32_MAX)
     return AX_BOOT_E_FORMAT;
+  /* Relocation records are load-time input, not resident Runtime state.
+   * read_module consumes them in bounded batches before publishing code. */
   uint32_t n = 64 + h->image_bytes + h->bss_bytes;
-  if (n < h->file_bytes)
-    n = h->file_bytes;
   if (n > UINT32_MAX - 32)
     return AX_BOOT_E_FORMAT;
   *allocation = n + 7;
@@ -141,17 +147,21 @@ static int relocation_target(const struct axrt_header* h, uint32_t target) {
  * seek/read then checks each relocation's image word against the same predicates
  * used by the executing loader. A short read is an I/O failure, never permission
  * to overwrite a potentially valid recovery bank. */
-static int32_t inspect_module(uint32_t file, struct axrt_header* header) {
-  int32_t fd = open_file(file, 0);
-  if (fd < 0)
-    return (uint32_t)fd == MISSING_FILE ? AX_BOOT_E_ABSENT : AX_BOOT_E_IO;
+static int32_t inspect_payload(int32_t fd, uint32_t start, struct axrt_header* header,
+                               const struct axrt_header* parent) {
   int32_t status = AX_BOOT_E_IO;
   uint32_t block[STREAM_BYTES / 4], allocation;
+  if (start && seek_file(fd, start))
+    return AX_BOOT_E_IO;
   if (read_file(fd, header, sizeof(*header)) != (int32_t)sizeof(*header))
-    goto closed;
+    return AX_BOOT_E_IO;
   status = header_check(header, &allocation);
   if (status)
-    goto closed;
+    return status;
+  if (parent &&
+      (header->format != AXRT_FORMAT || header->module_version != parent->module_version ||
+       header->file_bytes != parent->reserved[0] || header->crc32 != parent->reserved[1]))
+    return AX_BOOT_E_FORMAT;
   uint32_t crc = crc_update(~0u, (const uint8_t*)header, sizeof(*header), 0, 40);
   for (uint32_t offset = sizeof(*header); offset < header->file_bytes;) {
     uint32_t count = header->file_bytes - offset;
@@ -159,51 +169,55 @@ static int32_t inspect_module(uint32_t file, struct axrt_header* header) {
       count = sizeof(block);
     if (read_file(fd, block, count) != (int32_t)count) {
       status = AX_BOOT_E_IO;
-      goto closed;
+      return AX_BOOT_E_IO;
     }
     crc = crc_update(crc, (const uint8_t*)block, count, offset, 40);
     offset += count;
   }
-  uint8_t extra;
-  int32_t end = read_file(fd, &extra, 1);
-  if (end) {
-    status = end < 0 ? AX_BOOT_E_IO : AX_BOOT_E_FORMAT;
-    goto closed;
+  if (!parent) {
+    uint8_t extra;
+    int32_t end = read_file(fd, &extra, 1);
+    if (end)
+      return end < 0 ? AX_BOOT_E_IO : AX_BOOT_E_FORMAT;
   }
   if (~crc != header->crc32) {
-    status = AX_BOOT_E_CRC;
-    goto closed;
+    return AX_BOOT_E_CRC;
   }
   uint32_t previous = 0;
   for (uint32_t index = 0; index < header->reloc_count;) {
     uint32_t count = header->reloc_count - index;
     if (count > STREAM_BYTES / 4)
       count = STREAM_BYTES / 4;
-    if (seek_file(fd, 64 + header->image_bytes + 4 * index) ||
+    if (seek_file(fd, start + 64 + header->image_bytes + 4 * index) ||
         read_file(fd, block, 4 * count) != (int32_t)(4 * count)) {
-      status = AX_BOOT_E_IO;
-      goto closed;
+      return AX_BOOT_E_IO;
     }
     for (uint32_t i = 0; i < count; ++i, ++index) {
       uint32_t site = block[i], target;
       if (!relocation_site(header, index, previous, site)) {
-        status = AX_BOOT_E_RELOC;
-        goto closed;
+        return AX_BOOT_E_RELOC;
       }
-      if (seek_file(fd, 64 + site) ||
+      if (seek_file(fd, start + 64 + site) ||
           read_file(fd, &target, sizeof(target)) != (int32_t)sizeof(target)) {
-        status = AX_BOOT_E_IO;
-        goto closed;
+        return AX_BOOT_E_IO;
       }
       if (!relocation_target(header, target)) {
-        status = AX_BOOT_E_RELOC;
-        goto closed;
+        return AX_BOOT_E_RELOC;
       }
       previous = site;
     }
   }
-  status = AX_BOOT_OK;
-closed:
+  if (header->format == AXRT_PAIR_FORMAT) {
+    struct axrt_header shell;
+    return inspect_payload(fd, 64 + header->image_bytes + 4 * header->reloc_count, &shell, header);
+  }
+  return AX_BOOT_OK;
+}
+static int32_t inspect_module(uint32_t file, struct axrt_header* header) {
+  int32_t fd = open_file(file, 0);
+  if (fd < 0)
+    return (uint32_t)fd == MISSING_FILE ? AX_BOOT_E_ABSENT : AX_BOOT_E_IO;
+  int32_t status = inspect_payload(fd, 0, header, 0);
   if (close_file(fd))
     status = AX_BOOT_E_IO;
   return status;
@@ -254,30 +268,64 @@ static int32_t read_module(uint32_t file, struct module* m) {
   }
   m->raw = (uint8_t*)m->allocation + ((0u - (uintptr_t)m->allocation) & 7u);
   copy(m->raw, &m->header, 64);
-  if (read_file(fd, m->raw + 64, m->header.file_bytes - 64) !=
-      (int32_t)(m->header.file_bytes - 64)) {
+  if (read_file(fd, m->raw + 64, m->header.image_bytes) != (int32_t)m->header.image_bytes) {
     status = AX_BOOT_E_IO;
     goto closed;
   }
-  uint8_t extra;
-  if (read_file(fd, &extra, 1) != 0) {
-    status = AX_BOOT_E_FORMAT;
-    goto closed;
-  }
-  status =
-      crc_bytes(m->raw, m->header.file_bytes, 40) == m->header.crc32 ? AX_BOOT_OK : AX_BOOT_E_CRC;
-  if (!status) {
-    const uint32_t* rel = (const uint32_t*)(m->raw + 64 + m->header.image_bytes);
-    uint32_t previous = 0;
-    for (uint32_t i = 0; i < m->header.reloc_count; i++) {
-      uint32_t site = rel[i];
-      if (!relocation_site(&m->header, i, previous, site) ||
+  uint32_t crc = crc_update(~0u, m->raw, 64 + m->header.image_bytes, 0, 40);
+  uint32_t block[STREAM_BYTES / 4], previous = 0;
+  int32_t relocation_status = AX_BOOT_OK;
+  /* The owned image remains private and unexecutable throughout validation.
+   * Hash the original image first, then each unmodified relocation batch.
+   * Strictly increasing sites mean no relocated word can be read again as a
+   * later site's original target. On any error unload erases the whole block.
+   * Keep consuming the stream after a bad relocation so CRC retains its
+   * existing precedence; neither error can reach code publication. */
+  for (uint32_t index = 0; index < m->header.reloc_count;) {
+    uint32_t count = m->header.reloc_count - index;
+    if (count > STREAM_BYTES / 4)
+      count = STREAM_BYTES / 4;
+    if (read_file(fd, block, count * 4) != (int32_t)(count * 4)) {
+      status = AX_BOOT_E_IO;
+      goto closed;
+    }
+    crc = crc_update(crc, (const uint8_t*)block, count * 4, 64 + m->header.image_bytes + index * 4,
+                     40);
+    for (uint32_t i = 0; i < count; ++i, ++index) {
+      uint32_t site = block[i];
+      if (relocation_status)
+        continue;
+      if (!relocation_site(&m->header, index, previous, site) ||
           !relocation_target(&m->header, *(const uint32_t*)(m->raw + 64 + site))) {
-        status = AX_BOOT_E_RELOC;
-        break;
+        relocation_status = AX_BOOT_E_RELOC;
+        continue;
       }
+      *(uint32_t*)(m->raw + 64 + site) += (uint32_t)(uintptr_t)(m->raw + 64);
       previous = site;
     }
+  }
+  uint32_t overlay_offset = 64 + m->header.image_bytes + 4 * m->header.reloc_count;
+  for (uint32_t offset = overlay_offset; offset < m->header.file_bytes;) {
+    uint32_t count = m->header.file_bytes - offset;
+    if (count > sizeof(block))
+      count = sizeof(block);
+    if (read_file(fd, block, count) != (int32_t)count) {
+      status = AX_BOOT_E_IO;
+      goto closed;
+    }
+    crc = crc_update(crc, (const uint8_t*)block, count, offset, 40);
+    offset += count;
+  }
+  uint8_t extra;
+  int32_t end = read_file(fd, &extra, 1);
+  if (end) {
+    status = end < 0 ? AX_BOOT_E_IO : AX_BOOT_E_FORMAT;
+    goto closed;
+  }
+  status = ~crc == m->header.crc32 ? relocation_status : AX_BOOT_E_CRC;
+  if (!status && m->header.format == AXRT_PAIR_FORMAT) {
+    struct axrt_header shell;
+    status = inspect_payload(fd, overlay_offset, &shell, &m->header);
   }
 closed:
   if (close_file(fd))
@@ -688,6 +736,38 @@ int32_t ax_boot_rollback(uint32_t* version) {
   ax_catalog_invalidate_view();
   return status ? status : synced ? AX_BOOT_E_IO : AX_BOOT_OK;
 }
+struct module_source {
+  uint32_t bank, offset;
+  const struct axrt_header* expected;
+};
+static int32_t read_shell_module(void* context, uint32_t offset, void* data, uint32_t bytes) {
+  const struct module_source* source = context;
+  if (!source || !source->expected || !data || !bytes || offset > source->expected->reserved[0] ||
+      bytes > source->expected->reserved[0] - offset)
+    return AX_BOOT_E_ARGUMENT;
+  int32_t fd = open_file(1 + source->bank, 0);
+  if (fd < 0)
+    return AX_BOOT_E_IO;
+  struct axrt_header actual;
+  int32_t status = AX_BOOT_E_IO;
+  if (read_file(fd, &actual, sizeof(actual)) != (int32_t)sizeof(actual))
+    goto done;
+  /* The enclosing journal callback protects this exact selected bank across
+   * repeated updates. Refuse replaced/damaged backing before copying bytes;
+   * the Shell loader independently checks the complete nested CRC each time. */
+  for (uint32_t i = 0; i < sizeof(actual); ++i)
+    if (((const uint8_t*)&actual)[i] != ((const uint8_t*)source->expected)[i]) {
+      status = AX_BOOT_E_STATE;
+      goto done;
+    }
+  if (seek_file(fd, source->offset + offset) || read_file(fd, data, bytes) != (int32_t)bytes)
+    goto done;
+  status = (int32_t)bytes;
+done:
+  if (close_file(fd))
+    status = AX_BOOT_E_IO;
+  return status;
+}
 static int32_t dispatch(const struct ax_boot_request* request, uint32_t extra_capabilities,
                         uintptr_t* result) {
   struct journals j;
@@ -699,22 +779,27 @@ static int32_t dispatch(const struct ax_boot_request* request, uint32_t extra_ca
   if (status)
     return status;
   uint8_t* base = m.raw + 64;
-  const uint32_t* rel = (const uint32_t*)(base + m.header.image_bytes);
-  for (uint32_t i = 0; i < m.header.reloc_count; i++)
-    *(uint32_t*)(base + rel[i]) += (uint32_t)(uintptr_t)base;
   zero(base + m.header.image_bytes, m.header.bss_bytes);
   ax_stock_publish_code(base, m.header.image_bytes);
+  struct module_source source = {j.record[selected].bank,
+                                 64 + m.header.image_bytes + 4 * m.header.reloc_count, &m.header};
+  const struct ax_boot_module_source shell = {sizeof(shell),        AXRT_SHELL_MODULE_ABI,
+                                              m.header.reserved[0], m.header.module_version,
+                                              m.header.reserved[1], &source,
+                                              read_shell_module};
+  int paired = m.header.format == AXRT_PAIR_FORMAT;
   const struct ax_boot_api api = {AX_BOOT_MAGIC,
                                   AX_BOOT_ABI,
                                   sizeof(api),
                                   AX_BOOT_REVISION,
                                   &ax_catalog_class,
                                   AX_BOOT_CAP_ENVIRONMENT | AX_BOOT_CAP_RUNTIME_UPDATE |
-                                      extra_capabilities,
+                                      extra_capabilities | (paired ? AX_BOOT_CAP_SHELL_MODULE : 0),
                                   selected == 0 ? runtime_seal0 : runtime_seal1,
                                   0,
                                   ax_boot_maintenance_arm,
-                                  ax_boot_maintenance_cancel};
+                                  ax_boot_maintenance_cancel,
+                                  paired ? &shell : 0};
   *result = ax_boot_call((uintptr_t)base + m.header.entry_offset, &api, request);
   unload(&m);
   return AX_BOOT_OK;

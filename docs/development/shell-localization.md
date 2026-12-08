@@ -1,7 +1,7 @@
 # Localized Shell development / Shell 本地化开发
 
 This increment connects the resident Shell to the optional scoped text service
-and separates 235 English/Chinese strings from its file-operation logic. It
+and separates English/Chinese strings from its file-operation logic. It
 does not contain an extracted font. The development provider uses the original
 firmware fonts; a default build retains the English ASCII recovery path.
 The same launch, file validation, USB and resource cleanup paths remain in use.
@@ -25,11 +25,28 @@ Settings are available from the file menu or the third softkey page. Language
 choices are automatic, English and Simplified Chinese. Automatic uses the
 verified raw original setting; an unavailable setting falls back to English.
 A saved Chinese preference is preserved when fonts are unavailable, with a
-visible English notice. The current preference record covers language, sort
-order and five status modes: available capacity, available percentage,
-available/total, two volume bars, and hidden. Battery, clock and CPU values
-are unavailable; no estimate is presented as a calibrated measurement.
-This first settings page does not yet cover every requested 3.1 setting.
+visible English notice. The preference record covers language, sort order and eight header modes.
+Display preferences and file sorting occupy separate groups; pickers focus the
+current value. Empty softkey slots remain empty. The browser uses a compact
+path, Name/Type/Size columns, separate selection and position indicators, and a
+light column band. Its descriptive footer never implies that an AXF is valid.
+
+| Stored mode | Header |
+|---|---|
+| 0 | Available capacity |
+| 1 | Available percentage |
+| 2 | Available / total |
+| 3 | Separate Aspex and original-volume bars |
+| 4 | Hidden |
+| 5 | Battery percentage if verified, otherwise measured voltage |
+| 6 | CPU load if verified, otherwise measured frequency |
+| 7 | Clock |
+
+The optional internal telemetry callback reports explicit known bits. Unknown,
+failed or out-of-range readings display `--`; voltage is never converted into
+an invented percentage, and frequency is never labelled as CPU load. A selected
+telemetry header refreshes at most once per second while the file browser is
+idle. Other pages and capacity modes do not request telemetry.
 
 Opening the page is read-only. Changes are previews until Save; Back cancels
 them. `/System/Settings/shell.a` and `shell.b` hold a 32-byte little-endian record:
@@ -63,10 +80,27 @@ USB return, creation/growth and update invalidate the cache. Original-volume
 space is queried only for a view that needs it. The Aspex container is already
 part of original-volume use; the two totals are never added. Unknown capacity
 has no percentage or invented zero-size bar.
-Disk information pages show each volume's own total, used and free KiB. A missing
-or invalid free count leaves used/free unknown. Historical containers, migration
-backups and original reserve are not itemized by this API; the UI and user guide
-identify that boundary without inventing separate amounts.
+Storage pages show used/total, free capacity and a bar for each volume. The
+optional `storage_usage` callback supplies original-allocator occupied bytes for
+the active backing file, old containers/backups, and other data. These occupied
+categories must sum to original used when all are known. Protected reserve is
+an indented subset of original free, not another occupied category. The inner
+Aspex page explicitly says it is part of original storage. Missing categories
+display `--`, and inconsistent partitions are suppressed rather than summed.
+
+The internal deferred-launch tail in `ax_shell_ops` copies a versioned,
+pointer-free snapshot into resident-owned memory, then releases all Shell
+allocations before returning `AX_SHELL_LAUNCH`. The snapshot preserves the path,
+page anchor, focus, marks, clipboard, sort, menu and preferences. Resume validates
+the complete extent before publishing state, rolls back on allocation failure,
+and does not repeat startup migration. Old providers retain synchronous launch.
+This boundary releases Shell data; unloading Shell code requires a separate
+module lifecycle and is not implied by this contract.
+
+`python tools/render_shell_fixture.py` generates six frames using the production
+C renderer, real host file operations and SDK ASCII fallback. The image manifest
+labels synthetic fixture data explicitly. These are layout review aids, not
+original-OS or Chinese-font acceptance screenshots.
 
 Host tests inject short reads/writes, corruption, record truncation/extension,
 generation wrap/conflicts, unknown versions, occupied paths, changed baselines,
@@ -80,7 +114,7 @@ acceptance gates.
 
 ## 中文
 
-本增量把常驻 Shell 接入同一作用域文字服务，将 235 条英文／中文资源从业务逻辑
+本增量把常驻 Shell 接入同一作用域文字服务，将英文／中文资源从业务逻辑
 分离。没有嵌入原厂字体；开发提供程序复用原固件字库，默认构建保留英文 ASCII
 回退路径。文件校验、应用启动、USB 和资源清理仍使用现有平台路径。
 
@@ -90,9 +124,14 @@ Shell 核对小字体度量后使用五行文件、七行选项及六个完整�
 现有非 ASCII 名称，但尚未提供中文输入法、组合字符编辑或原厂输入控件适配。
 
 设置页位于文件菜单及第三组软键。支持跟随原厂、英文、简体中文，以及排序和
-五种状态栏：剩余、可用百分比、可用／总量、双卷容量条、隐藏。未知原厂语言
-回退英文；缺少字库时保留已选中文偏好并显示提示。CPU、电池和时钟没有伪造数值。
-该页仍是增量实现，未覆盖用户要求的全部 3.1 设置。
+八种顶部信息：剩余、可用百分比、可用／总量、两个存储空间、隐藏、电池、CPU、
+时间。未知原厂语言回退英文；缺少字库时保留已选中文偏好并显示提示。
+设置按“显示”和“文件”分组，选项打开时定位当前值。文件列表显示紧凑路径、
+名称／类型／大小、选择数量及独立位置计数；页脚描述不表示应用已经验证。
+
+电池百分比、CPU 负载、电压、频率和时间均通过独立的已知位标记。缺失、失败或
+越界数据显示 `--`。电压不换算成未经标定的电量百分比，频率不冒充负载。
+仅当文件浏览器选中相应顶部信息时，每秒最多刷新一次；其他页面不持续采样。
 
 打开设置不写盘，Save 才提交，Back 放弃预览。两个 32 字节小端记录位于
 `/System/Settings/shell.a` 和 `shell.b`；具体字段宽度以编解码器为准。提交先
@@ -103,7 +142,15 @@ Shell 核对小字体度量后使用五行文件、七行选项及六个完整�
 容量查询的成功与失败都会缓存。光标、重绘和普通目录切换不反复查询原厂卷。
 刷新、设置／磁盘页、文件修改、应用／USB 返回、创建、扩容及更新会使缓存失效。
 仅需要原厂容量的页面才触发原厂查询。原厂已用空间已包含 Aspex 容器，两卷总量
-不相加；未知容量不显示伪造百分比。
+不相加；未知容量不显示伪造百分比。原系统页分别显示当前 Aspex 磁盘、旧容器／
+备份、其他数据以及可用空间；受保护余量缩进显示，属于可用空间。所有已知占用
+分类之和必须等于原系统已用容量。缺失分类显示 `--`，不一致数据不作为有效占用
+展示。Aspex 内部占用在另一页显示，不与外层占用再次相加。
+
+延后启动接口把不含指针的快照交给常驻调度器，然后释放 Shell 全部数据，才返回
+应用启动请求。恢复保留目录、页面、焦点、多选、剪贴板和偏好，不重复数据迁移；
+非法快照及分配失败不会部分覆盖会话。此接口释放 Shell 数据，并不等同于卸载
+Shell 代码。宿主 C 绘图夹具明确标为 ASCII 布局预览，实际 LCD 验收单独进行。
 
 宿主回归覆盖截断、错误写入、校验错误、序号回绕与冲突、未知版本、关闭失败、
 读回不一致和满盘等情况，也覆盖本地化、回退、错误退出及缓存规则。私有原厂

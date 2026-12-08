@@ -125,8 +125,8 @@ ax_status ax_platform_arm_diagnostic(void* context, const char* path,
   struct ax_service_scope* scope = ax_resource_scope(context);
   if (!scope || !path || !boot)
     return AX_E_ARGUMENT;
-  if (boot->abi_version < 0x10004u || boot->bytes < sizeof(*boot) || !boot->maintenance_arm ||
-      !boot->maintenance_cancel)
+  if (boot->abi_version < 0x10004u || boot->bytes < offsetof(struct ax_boot_api, shell_module) ||
+      !boot->maintenance_arm || !boot->maintenance_cancel)
     return AX_E_UNAVAILABLE;
   struct diagnostic_source source = {.original = -1};
   struct ax_exchange* volume;

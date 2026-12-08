@@ -29,6 +29,7 @@ static struct {
   unsigned live, writes, projections, source_closes, phases;
   unsigned maximum_live, prepare_calls;
   unsigned source_reads, source_bytes, source_highest, read_failure_call, short_read_call;
+  unsigned source_seeks;
   uint32_t allocation_limit, maximum_allocation;
   int projection_failure, read_failure, container_mode, import_failure, prepare_failure;
   unsigned arms, cancels, original_opens, original_closes;
@@ -180,6 +181,7 @@ ax_status ax_exchange_file_read(struct ax_exchange_file* f, void* data, ax_u32 b
 ax_status ax_exchange_file_seek(struct ax_exchange_file* f, ax_i32 offset, ax_u32 origin,
                                 ax_u32* position) {
   assert(f == &input && f->opened && origin == AX_SEEK_SET && offset >= 0);
+  ++state.source_seeks;
   if ((ax_u32)offset > f->bytes)
     return AX_E_RANGE;
   *position = f->at = (ax_u32)offset;
@@ -463,10 +465,12 @@ static void preview_tests(const char* path) {
   load(path);
   struct ax_package_info package = {.size = sizeof(package)};
   state.source_reads = state.source_bytes = state.source_highest = state.maximum_allocation = 0;
+  state.source_seeks = 0;
   state.allocation_limit = AXL_PREVIEW_METADATA_MAX;
   unsigned closed_before = state.source_closes;
   assert(ax_platform_preview(&state.scope, "/Apps/preview.axf", &package) == AX_OK);
   assert(state.source_reads == 2 && state.source_bytes == 4224 && state.source_highest == 4224);
+  assert(state.source_seeks == 0); /* Header and metadata are one sequential stream. */
   assert(state.maximum_allocation == 4096 && state.source_closes == closed_before + 1);
   assert(!state.live && !input.opened && !state.writes);
   assert(package.package.app_id == 9 && package.package.file_bytes == input.bytes);
@@ -514,8 +518,33 @@ static void preview_tests(const char* path) {
   assert(!state.source_reads);
   preview_empty(&package);
 }
+static void runtime_pair_tests(const char* path) {
+  load(path);
+  struct ax_install_info info;
+  state.maximum_allocation = 0;
+  assert(ax_storage_services.inspect(&state.scope, "/Runtime.axrt", &info) == AX_OK);
+  assert(info.kind == AX_INSTALL_AXRT && info.version == 0x3010au);
+  assert(!state.maximum_allocation && !input.opened && !state.live);
+  input.data[input.bytes - 1] ^= 1;
+  assert(ax_storage_services.inspect(&state.scope, "/Runtime.axrt", &info) == AX_E_TYPE &&
+         info.detail == AX_BOOT_E_CRC);
+  load(path);
+  /* A fully checksummed child with an external relocation target must still
+   * fail before staging. Recompute both identities to reach that check. */
+  uint8_t* shell = input.data + 68;
+  axl_w32(shell + 68, 16);
+  axl_w32(shell + 40, 0);
+  uint32_t crc = ~axl_crc(~0u, shell, input.bytes - 68);
+  axl_w32(shell + 40, crc);
+  axl_w32(input.data + 52, crc);
+  axl_w32(input.data + 40, 0);
+  axl_w32(input.data + 40, ~axl_crc(~0u, input.data, input.bytes));
+  assert(ax_storage_services.inspect(&state.scope, "/Runtime.axrt", &info) == AX_E_TYPE &&
+         info.detail == AX_BOOT_E_RELOC);
+  assert(!input.opened && !state.live && !state.writes);
+}
 int main(int argc, char** argv) {
-  assert(argc == 4);
+  assert(argc == 5);
   preview_tests(argv[3]);
   state.maximum_allocation = 0;
   load(argv[2]);
@@ -574,6 +603,7 @@ int main(int argc, char** argv) {
                                               &state) == AX_E_TYPE);
   assert(!(state.phases & (1u << AX_INSTALL_COMPLETE)) && !state.writes);
   diagnostic_tests(argv[1], argv[2]);
+  runtime_pair_tests(argv[4]);
   free(input.data);
   puts("PASS: direct FAT loader, bounded metadata, old ABI bounds, OOM, CRC and read cleanup");
   return 0;

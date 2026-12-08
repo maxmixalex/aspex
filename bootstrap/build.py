@@ -189,7 +189,7 @@ def build(out: Path, recovery_runtime: Path | None = None) -> None:
             "sha256": hashlib.sha256(recovery_bytes).hexdigest(),
             "immutable": True,
         },
-        "abi": {"major": 1, "minor": 4, "bytes": 40},
+        "abi": {"major": 1, "minor": 5, "bytes": 44},
         "minimum_runtime": 0x30000,
         "mutable_storage": "caller stack and original owned heap",
         "original_firmware_sha256": "1eed3bed373d8721d7ba79aa9d217a18fe40e475dff5395ccf532e0d15b26cc5",

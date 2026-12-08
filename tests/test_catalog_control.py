@@ -34,6 +34,7 @@ def compile_command(sources: Sequence[str], defines: Sequence[str], binary: Path
         "bootstrap/include",
         "migration/include",
         "sdk/include",
+        "storage/include",
     ):
         command += ["-I", str(ROOT / directory)]
     command += [*[str(ROOT / source) for source in sources], "-o", str(binary)]
@@ -57,6 +58,12 @@ class CatalogManagement(unittest.TestCase):
 
     def test_resident_session_recovers_each_child_scope(self) -> None:
         self.check_sources(["integration/module.c", "integration/tests/catalog_control.c"])
+
+    def test_shell_module_is_unloaded_before_deferred_application_entry(self) -> None:
+        self.check_sources(
+            ["integration/module.c", "integration/tests/catalog_control.c"],
+            defines=["ASPEX_SPLIT_SHELL"],
+        )
 
     def test_command_commit_projection_and_barrier_order(self) -> None:
         self.check_sources(
