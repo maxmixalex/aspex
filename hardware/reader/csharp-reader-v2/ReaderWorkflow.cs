@@ -73,17 +73,20 @@ internal interface IReaderPlatform
 internal sealed class WindowsReaderPlatform : IReaderPlatform
 {
     private readonly Action<Dictionary<string, object>> log;
+    private ReaderEndpoint departing;
     internal WindowsReaderPlatform(Action<Dictionary<string, object>> logger)
     {
         log = logger;
     }
     public List<ReaderEndpoint> Inventory()
     {
-        return DevicePath.Inventory();
+        return DevicePath.Inventory(departing);
     }
     public IRomReports OpenRom(ReaderEndpoint endpoint)
     {
-        return WindowsRom.Open(endpoint.Path, log);
+        IRomReports result = WindowsRom.Open(endpoint.Path, log);
+        departing = endpoint;
+        return result;
     }
     public IFeatureReports OpenReader(ReaderEndpoint endpoint)
     {

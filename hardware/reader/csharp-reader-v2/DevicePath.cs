@@ -144,15 +144,31 @@ internal static class DevicePath
                 throw new IOException("Device-tree snapshot release failed");
         }
     }
-    internal static List<ReaderEndpoint> Inventory()
+    internal static List<ReaderEndpoint> Inventory(ReaderEndpoint departing = null)
     {
+        return Snapshot(new WindowsDescriptors(new WindowsNative()).Inventory().Paths, departing,
+                        Port);
+    }
+    internal static List<ReaderEndpoint> Snapshot(IList<string> paths, ReaderEndpoint departing,
+                                                  Func<string, uint, string> location)
+    {
+        if (paths == null || paths.Count > Data.MaxMatches || location == null)
+            throw new IOException("Invalid bounded HID snapshot");
         var result = new List<ReaderEndpoint>();
-        foreach (string path in new WindowsDescriptors(new WindowsNative()).Inventory().Paths)
+        foreach (string path in paths)
         {
             uint identity = Data.Identity(path);
-            result.Add(
-                new ReaderEndpoint { Path = path, Identity = identity,
-                                     Port = identity == 0x03f0d507 ? null : Port(path, identity) });
+            if (identity == 0)
+                throw new IOException("Unexpected interface in the filtered snapshot");
+            bool leaving = departing != null && identity == 0x066f3770 &&
+                           String.Equals(path, departing.Path, StringComparison.OrdinalIgnoreCase);
+            // Once its BLTS is accepted, an old ROM devnode can disappear between
+            // enumeration and CM lookup. Its cached physical port cannot authorize
+            // a reader: the new reader still requires its own complete location lookup.
+            string port = identity == 0x03f0d507 ? null
+                          : leaving              ? departing.Port
+                                                 : location(path, identity);
+            result.Add(new ReaderEndpoint { Path = path, Identity = identity, Port = port });
         }
         return result;
     }
@@ -171,7 +187,9 @@ internal static class DevicePath
         if (endpoints.Count == 0)
             return null;
         ReaderEndpoint one = endpoints[0];
-        if (one.Identity == 0x066f3770 && one.Path == rom.Path && one.Port == rom.Port)
+        if (one.Identity == 0x066f3770 &&
+            String.Equals(one.Path, rom.Path, StringComparison.OrdinalIgnoreCase) &&
+            one.Port == rom.Port)
             return null;
         if (one.Identity != 0x12090001 || one.Port != rom.Port || one.Path == rom.Path)
             throw new IOException("Reader did not appear on the same physical USB port");

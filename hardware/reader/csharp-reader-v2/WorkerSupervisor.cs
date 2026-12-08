@@ -131,6 +131,20 @@ internal sealed class WorkerLines
         }
     }
 }
+internal static class WorkerText
+{
+    internal static void Bind()
+    {
+        // Framework Console.*Encoding setters call SetConsoleCP/SetConsoleOutputCP,
+        // which fail in a CREATE_NO_WINDOW child. Configure redirected streams only.
+        var encoding = new UTF8Encoding(false, true);
+        Console.SetIn(new StreamReader(Console.OpenStandardInput(), encoding, false, 1024, true));
+        Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), encoding, 1024,
+                                        true) { AutoFlush = true });
+        Console.SetError(new StreamWriter(Console.OpenStandardError(), encoding, 1024,
+                                          true) { AutoFlush = true });
+    }
+}
 internal static class WorkerSupervisor
 {
     internal static Dictionary<string, object> Run(string executable, string arguments,

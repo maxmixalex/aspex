@@ -41,8 +41,12 @@ foreach ($platform in @('x86','x64')) {
     $target = Join-Path $evidence "Contracts-$platform.exe"
     Compile $target $platform
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Aspex.ReaderV2.Contracts.exe.config') -Destination ($target+'.config')
-    $managed = (& $target --arm-vectors $vectors | Out-String) | ConvertFrom-Json
-    if ($LASTEXITCODE -ne 0 -or $managed.status -ne 'passed' -or $managed.native_device_calls -ne 0 -or $managed.arm_vectors -ne 9 -or $managed.synthetic_rom_vectors -ne 5 -or $managed.physical_device_acceptance) { throw "Managed/ARM contract failed: $platform" }
+    $raw = (& $target --arm-vectors $vectors 2>&1 | Out-String)
+    $managedExit = $LASTEXITCODE
+    [IO.File]::WriteAllText((Join-Path $evidence "contracts-$platform.log"), $raw, [Text.UTF8Encoding]::new($false))
+    if ($managedExit -ne 0) { Write-Host $raw; throw "Managed/ARM contract failed: $platform" }
+    $managed = $raw | ConvertFrom-Json
+    if ($managedExit -ne 0 -or $managed.status -ne 'passed' -or $managed.native_device_calls -ne 0 -or $managed.arm_vectors -ne 9 -or $managed.synthetic_rom_vectors -ne 5 -or $managed.physical_device_acceptance) { throw "Managed/ARM contract failed: $platform" }
     Json (Join-Path $evidence "contracts-$platform.json") $managed
     $probe = Join-Path $PSScriptRoot 'abi-features.c'
     $nativeExe = Join-Path $evidence "abi-$platform.exe"

@@ -231,23 +231,44 @@ internal static partial class Contracts
                          Check(p.Clock.Now == 15000, "re-enumeration budget is finite");
                  }
              });
-        Case(() =>
-             {
-                 string a = DevicePath.LocationList(
-                     Encoding.Unicode.GetBytes("PCIROOT(0)#USBROOT(0)#USB(2)\0\0"));
-                 string b = DevicePath.LocationList(
-                     Encoding.Unicode.GetBytes("pciroot(0)#usbroot(0)#usb(2)\0\0"));
-                 Check(a == b, "same physical USB path is stable across case");
-                 Check(a != DevicePath.LocationList(
-                                Encoding.Unicode.GetBytes("PCIROOT(0)#USBROOT(0)#USB(3)\0\0")),
-                       "other port rejected");
-                 foreach (string value in new[] { "", "USB(2)\0", "USB(2)\0\0\0",
-                                                  "USB(2)\0USB(2)\0\0", "PCIROOT(0)\0\0" })
-                     Reject(() => DevicePath.LocationList(Encoding.Unicode.GetBytes(value)));
-                 var p = new FixturePlatform();
-                 Reject(() =>
-                            DevicePath.RequireRom(new List<ReaderEndpoint> { p.Before, p.After }));
-             });
+        Case(
+            () =>
+            {
+                string a = DevicePath.LocationList(
+                    Encoding.Unicode.GetBytes("PCIROOT(0)#USBROOT(0)#USB(2)\0\0"));
+                string b = DevicePath.LocationList(
+                    Encoding.Unicode.GetBytes("pciroot(0)#usbroot(0)#usb(2)\0\0"));
+                Check(a == b, "same physical USB path is stable across case");
+                var transition = new FixturePlatform();
+                int lookups = 0;
+                var old = DevicePath.Snapshot(new List<string> { transition.Before.Path },
+                                              transition.Before,
+                                              (path, id) =>
+                                              {
+                                                  lookups++;
+                                                  throw new IOException("Old ROM has already gone");
+                                              });
+                Check(lookups == 0 && DevicePath.FindReader(old, transition.Before) == null,
+                      "departing ROM uses no racy device-tree lookup and authorizes no reader");
+                var current = DevicePath.Snapshot(new List<string> { transition.After.Path },
+                                                  transition.Before,
+                                                  (path, id) =>
+                                                  {
+                                                      lookups++;
+                                                      return transition.After.Port;
+                                                  });
+                Check(lookups == 1 && DevicePath.FindReader(current, transition.Before).Path ==
+                                          transition.After.Path,
+                      "new reader still requires its own physical-port lookup");
+                Check(a != DevicePath.LocationList(
+                               Encoding.Unicode.GetBytes("PCIROOT(0)#USBROOT(0)#USB(3)\0\0")),
+                      "other port rejected");
+                foreach (string value in new[] { "", "USB(2)\0", "USB(2)\0\0\0",
+                                                 "USB(2)\0USB(2)\0\0", "PCIROOT(0)\0\0" })
+                    Reject(() => DevicePath.LocationList(Encoding.Unicode.GetBytes(value)));
+                var p = new FixturePlatform();
+                Reject(() => DevicePath.RequireRom(new List<ReaderEndpoint> { p.Before, p.After }));
+            });
         Case(() =>
              {
                  Check(Marshal.SizeOf(typeof(ReaderOverlapped)) == (IntPtr.Size == 8 ? 32 : 20),
@@ -281,13 +302,23 @@ internal static partial class Contracts
                          var elapsed = Stopwatch.StartNew();
                          if (mode == "success")
                          {
-                             var result = WorkerSupervisor.Run(exe, "--contract-child success",
+                             Dictionary<string, object> result;
+                             try
+                             {
+                                 result = WorkerSupervisor.Run(exe, "--contract-child success",
                                                                Data.Map("test", "往返测试"), output,
                                                                () => false, null, 5000);
+                             }
+                             catch
+                             {
+                                 Console.Error.WriteLine("Supervised success-case raw records:\n" +
+                                                         output.ToString());
+                                 throw;
+                             }
                              Check(Object.Equals(result["status"], "fake-success") &&
                                        Object.Equals(result["message"], "往返测试"),
                                    "real Windows supervised child completes with Unicode " +
-                                   "handshake/logs");
+                                       "handshake/logs");
                          }
                          else
                          {
@@ -307,8 +338,7 @@ internal static partial class Contracts
     }
     internal static int ContractChild(string mode)
     {
-        Console.InputEncoding = new UTF8Encoding(false, true);
-        Console.OutputEncoding = new UTF8Encoding(false, true);
+        WorkerText.Bind();
         string line = Console.ReadLine(); // Same pre-job handshake, without a device API.
         if (mode == "success")
         {

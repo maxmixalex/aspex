@@ -98,3 +98,15 @@ jobs:
             dist/windows-reader-v2-candidate/validation/*.json
           if-no-files-found: error
           retention-days: 7
+
+      - name: Retain Windows diagnostics even when a contract fails
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: reader-v2-windows-diagnostics
+          path: |
+            dist/windows-reader-v2-contracts/validation/*.log
+            dist/windows-reader-v2-contracts/validation/*.json
+            dist/windows-reader-v2-candidate/validation/*.json
+          if-no-files-found: ignore
+          retention-days: 7

@@ -31,8 +31,7 @@ internal static class LiveProgram
     {
         try
         {
-            Console.InputEncoding = new UTF8Encoding(false, true);
-            Console.OutputEncoding = new UTF8Encoding(false, true);
+            WorkerText.Bind();
             int inJob;
             if (SupervisorNative.IsProcessInJob(Process.GetCurrentProcess().Handle, IntPtr.Zero,
                                                 out inJob) == 0 ||

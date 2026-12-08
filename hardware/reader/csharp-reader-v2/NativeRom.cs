@@ -128,13 +128,14 @@ internal sealed class WindowsRom : IRomReports
         byte[] api = RomProfile.ApiOutput(semantic);
         try
         {
-            log(Data.Map("event", "rom-output-begin", "report_id", api[0],
-                         "semantic_bytes", semantic.Length, "api_buffer_bytes", api.Length));
+            log(Data.Map("event", "rom-output-begin", "report_id", api[0], "semantic_bytes",
+                         semantic.Length, "api_buffer_bytes", api.Length));
             byte sent = RomNative.HidD_SetOutputReport(handle, api, (uint)api.Length);
             int code = sent == 0 ? Marshal.GetLastWin32Error() : 0;
-            log(Data.Map("event", "rom-output-return", "report_id", api[0],
-                         "success", sent != 0, "win32_error", code));
-            if (sent == 0) throw new IOException("ROM SetOutputReport failed", code);
+            log(Data.Map("event", "rom-output-return", "report_id", api[0], "success", sent != 0,
+                         "win32_error", code));
+            if (sent == 0)
+                throw new IOException("ROM SetOutputReport failed", code);
         }
         catch
         {
@@ -186,12 +187,21 @@ internal sealed class WindowsRom : IRomReports
                 if (wait != 0)
                 {
                     log(Data.Map("event", "rom-read-cancel", "wait_result", wait));
-                    RomNative.CancelIoEx(handle, overlap);
-                    uint ignored;
+                    int cancelled = RomNative.CancelIoEx(handle, overlap);
+                    int cancelError = cancelled == 0 ? Marshal.GetLastWin32Error() : 0;
+                    log(Data.Map("event", "rom-read-cancel-request", "success", cancelled != 0,
+                                 "win32_error", cancelError));
+                    uint lateBytes;
                     // Cancellation is only a request. Retain buffer/event/OVERLAPPED
                     // until completion; an unresponsive driver is bounded by the parent job.
-                    Complete(overlap, out ignored);
+                    int late = Complete(overlap, out lateBytes);
+                    int lateError = late == 0 ? Marshal.GetLastWin32Error() : 0;
                     pending = false;
+                    byte[] lateBuffer = new byte[65];
+                    Marshal.Copy(buffer, lateBuffer, 0, lateBuffer.Length);
+                    log(Data.Map("event", "rom-read-cancelled-completion", "api_buffer_bytes", 65,
+                                 "completed_bytes", lateBytes, "win32_error", lateError,
+                                 "api_buffer_hex", Wire.Hex(lateBuffer), "accepted", false));
                     throw new TimeoutException("ROM status deadline; no download retry");
                 }
             }
