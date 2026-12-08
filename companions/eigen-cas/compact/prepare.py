@@ -10,6 +10,10 @@ import re
 import struct
 from pathlib import Path
 
+# Internal build policy, deliberately not a runtime or command-line option.
+# Compare changes with the matched ARM phase contracts and original-OS run.
+ATOM_COLLECTION_INTERVAL = 64
+
 EXCLUDED = (
     "BESSELJ",
     "BESSELY",
@@ -88,6 +92,26 @@ def transform(root: Path) -> dict[str, object]:
     # ordinary upstream caller only collected at free_count==0, when the head
     # was implicitly NULL. Rebuilding requires clearing that old list first.
     change("src/alloc.cpp", "\tfree_count = 0;\n", "\tfree_count = 0;\n\tfree_list = NULL;\n")
+    # An atom pool can still contain unused slots while unreachable rationals
+    # retain enough separately allocated bignums to exhaust the original heap.
+    # Every alloc() is already a GC-safe boundary in the upstream evaluator:
+    # its live registers, saved frames and symbols are collector roots. Collect
+    # periodically at that same boundary, without changing those roots or the
+    # arbitrary-precision representation. The interval bounds scan frequency.
+    change("src/alloc.cpp", "int free_count;", "int free_count;\nstatic unsigned compact_since_gc;")
+    change(
+        "src/alloc.cpp",
+        "\teigen_poll();\n\tif (free_count == 0)",
+        "\teigen_poll();\n\tif (mcount && ++compact_since_gc >= "
+        + str(ATOM_COLLECTION_INTERVAL)
+        + ") {\n"
+        "\t\tgc();\n\t\tcompact_since_gc = 0;\n\t}\n\tif (free_count == 0)",
+    )
+    change(
+        "src/alloc.cpp",
+        "mcount = free_count = 0; free_list = NULL;",
+        "mcount = free_count = 0; free_list = NULL; compact_since_gc = 0;",
+    )
     change("port.cpp", "static char input_copy[4097];", "")
     change("port.cpp", "sizeof(input_copy)", "4097u")
     change("port.cpp", "  if (output && capacity)\n    output[0] = 0;\n", "")
@@ -198,6 +222,7 @@ def transform(root: Path) -> dict[str, object]:
         "small_integer_cache_entries": 32,
         "prime_indices": len(values),
         "atom_growth": "only after collection recovers no free atoms",
+        "atom_collection_interval": ATOM_COLLECTION_INTERVAL,
         "integral_rules": len(rules),
         "integral_resource_bytes": len(data),
         "stack_bytes": 16384,

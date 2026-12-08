@@ -24,6 +24,14 @@ to individual call frames, including nested integration. A failed pattern is
 collected after dropping only its finished temporary roots. Atom blocks grow
 only when collection cannot recover a free atom.
 
+The engine also collects at every 64th atom allocation, at the existing
+`alloc()` collection boundary. This reclaims unreachable rationals and their
+separate big-integer allocations before an atom block becomes full. The same
+registers, saved evaluator frames, operand stack and symbol bindings remain
+roots; allocation failures do not initiate collection from arbitrary `malloc`
+call sites. The counter resets with the engine. This internal build policy does
+not change numeric precision, supported operations or the allocation budget.
+
 This profile explicitly rejects Bessel functions, eigensystems, erf/erfc,
 gamma, Hermite/Laguerre/Legendre polynomials, differential-equation solving and
 `invg`. Plot-range and vector helper startup definitions are omitted. Rules
@@ -64,6 +72,7 @@ python companions/eigen-cas/compact/check_format.py
 python companions/eigen-cas/compact/check_runtime.py
 python companions/eigen-cas/compact/check_session.py
 python companions/eigen-cas/compact/check_ui.py
+python companions/eigen-cas/compact/check_engine.py build/cas-compact
 python sdk/tests/check_overlay.py
 python companions/eigen-cas/compact/check_phase.py build/cas-compact
 python companions/eigen-cas/compact/check_phase.py build/cas-compact --offset 4096
@@ -82,7 +91,7 @@ The builder refuses an existing output directory, records commands in a stable
 order, and limits both compilation and LTO to the selected 1–4 jobs. Build receipts
 bind the fixture ELF and all resource bytes; the ARM checker rejects an ELF from
 another build. CI downloads only the checksum-pinned public source, then runs the
-same build, all four host contracts and both ARM allocation bases in a separate
+same build, all five host contracts and both ARM allocation bases in a separate
 companion lane. It does not publish CAS binaries in the platform package.
 
 The ARM contract runs actual ARM926 instructions, actual AXRT parsing,
@@ -110,6 +119,23 @@ misaligned provider addresses, failed expansion, coalescing, repeated lifecycle
 cleanup, provider release errors and 50,000 bounded randomized operations.
 Ordinary contract evaluations use the same 32 KiB engine allocation budget as
 the supervisor; the deliberate 256-byte allocation-failure case remains separate.
+
+The generated-engine host contract separately applies AddressSanitizer and
+UndefinedBehaviorSanitizer to exact mathematics, matrices, nested calculus,
+typed session export/replay, cancellation and successive allocation-failure
+positions with recovery. Host pointers and libc differ from ARM, so that
+contract uses the port's 512 KiB host budget and host libm; its memory figures
+are not target-memory measurements. The ARM phase contract uses the actual
+compact allocator and leaf math modules with the 32 KiB production budget.
+
+On the 28-case ARM phase fixture, collection intervals 16, 32 and 64 all pass.
+For `expand((x+1)^4)`, intervals 32 and 64 both lower peak public allocations
+from 111,952 to 108,032 bytes (including the engine module), while interval 16
+uses 106,048 bytes. Their total executed basic-block counts rise by 39.8%,
+18.0% and 7.7%, respectively, over collection only at exhausted atom slots.
+The selected 64 interval retains the same overall peak public allocation as
+32, with fewer scans. These are deterministic instruction-emulator counts,
+not hardware timing, original-OS allocation guarantees or physical-page counts.
 
 After both ARM checks pass, create a matched binary and corresponding-source
 distribution with a fresh output directory:

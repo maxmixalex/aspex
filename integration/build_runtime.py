@@ -90,7 +90,6 @@ ARM_BOUNDARIES = {
         for source in SOURCES
         if source.startswith("integration/") and source != "integration/stock_hardware.c"
     ),
-    "migration/src/native.c",
     "services/src/stock19148.c",
     "services/src/threads19148.c",
     "services/src/objects19148.c",
@@ -101,6 +100,9 @@ ARM_BOUNDARIES = {
     "storage/src/usb_msc19148.c",
     "integration/shell_entry.c",
 }
+# migration/src/native.c only calls the public backend and ax_native_stock_ops
+# adapters. Their original-OS calls stay in opaque ARM units (legacy.c and
+# stock19148.c), so the portable inventory/retirement logic can use Thumb/LTO.
 
 
 def source_compiler_flags(

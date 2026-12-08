@@ -84,6 +84,24 @@ metadata enumerator on the Windows CI host. `build-receipt.json` records exact
 compiler/source/EXE hashes and observed results. This is Windows process and
 ABI validation, **not a physical calculator acceptance test**.
 
+### Observed calculator descriptors
+
+On 8 December 2026 the owner ran the distributed C# tool on 64-bit Windows 10
+19045 with the stock calculator previously identified as Rev 17818. Ordinary
+mode reported `03f0:d507`, release `0001`, usage `ff00:0001`, and maximum
+input/output/feature lengths `64/64/0`. After the documented battery-free
+ON/C + USB entry, ROM mode reported `066f:3770`, release `0001`, the same usage,
+and lengths `65/49/0`. Both enumerations completed with access zero and no
+input, output or feature reports sent. The owner then confirmed ordinary
+original-system startup and the continued presence of existing data.
+
+These are Windows collection lengths, not the wire length of each report ID.
+The reports do not identify firmware, authenticate the executed EXE, test a ROM
+download or read NAND. The return observation is the owner's confirmation,
+not a full data hash comparison. The delivered preflight still labels the ROM
+transport unverified; no report match authorizes a transfer. See the compact
+[observation record](../../../docs/hardware/windows-hid-observations.json).
+
 | Native object | x86 bytes | x64 bytes | Selected offsets |
 | --- | ---: | ---: | --- |
 | `GUID` | 16 | 16 | — |

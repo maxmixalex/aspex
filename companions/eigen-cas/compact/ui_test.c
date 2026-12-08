@@ -3,6 +3,7 @@
 #include "aspex_display.h"
 #include "aspex_services.h"
 #include "aspex_text_service.h"
+#include "aspex_system_information_service.h"
 #include "ax_mathdoc.h"
 #include <assert.h>
 #include <stdio.h>
@@ -14,6 +15,8 @@ static ax_u32 keys[96];
 static unsigned key_count, key_at, draws, presents, presented_draws, restored, surface_calls;
 static int display_error, surface_error, token;
 static unsigned native_fonts, native_calls, chinese_calls, text_error, native_height = 12;
+static unsigned information_shape, preference_reads;
+static ax_u32 preferred_language;
 static const char* waiting_capture;
 static unsigned capture_key;
 static void capture(const char* name);
@@ -92,8 +95,8 @@ static ax_status native_draw(void* context, const char* value, ax_u32 bytes,
   assert(rect->x >= 0 && rect->y >= 0 && rect->width && rect->height &&
          rect->x + rect->width <= 256 && rect->y + rect->height <= 127);
   assert(style->shade == 0 || style->shade == 2 || style->shade == 4 || style->shade == 7);
-  if (native_fonts == 2 && (!strcmp(value, "算式") || !strcmp(value, "结果") ||
-                            !strcmp(value, "工具") || !strcmp(value, "计算")))
+  if (!strcmp(value, "算式") || !strcmp(value, "结果") || !strcmp(value, "工具") ||
+      !strcmp(value, "计算"))
     ++chinese_calls;
   ++native_calls;
   ++draws;
@@ -101,6 +104,14 @@ static ax_status native_draw(void* context, const char* value, ax_u32 bytes,
 }
 static const struct ax_text_service fonts = {sizeof(fonts), AX_TEXT_VERSION, font_info,
                                              measure,       native_draw,     language};
+static ax_status preference(void* context, ax_u32* output) {
+  assert(context == &token && output);
+  ++preference_reads;
+  *output = preferred_language;
+  return AX_OK;
+}
+static struct ax_system_information_api information = {.size = sizeof(information),
+                                                       .ui_language = preference};
 static ax_status query(void* context, ax_u32 id, ax_u32 version, struct ax_service* out) {
   assert(context == &token && version == 1 && out->size == sizeof(*out));
   if (id == AX_SERVICE_TEXT) {
@@ -108,6 +119,16 @@ static ax_status query(void* context, ax_u32 id, ax_u32 version, struct ax_servi
       return AX_E_UNAVAILABLE;
     *out = (struct ax_service){sizeof(*out),  id,     version, AX_SERVICE_UI_THREAD,
                                sizeof(fonts), &fonts, context};
+    return AX_OK;
+  }
+  if (id == AX_SERVICE_SYSTEM_INFORMATION) {
+    if (!information_shape)
+      return AX_E_UNAVAILABLE; /* Older provider; descriptor must remain untouched. */
+    ax_u32 bytes =
+        information_shape == 1 ? AX_SYSTEM_INFORMATION_STORAGE_BYTES : sizeof(information);
+    information.size = bytes;
+    *out = (struct ax_service){sizeof(*out), id,           version, AX_SERVICE_UI_THREAD,
+                               bytes,        &information, context};
     return AX_OK;
   }
   assert(id == AX_SERVICE_DISPLAY);
@@ -195,6 +216,10 @@ static int complete_bound_glyph(const unsigned char rows[7]) {
   return 0;
 }
 int main(void) {
+  struct ax_service unavailable = {sizeof(unavailable), 99, 98, 97, 96, &fonts, &token};
+  struct ax_service unchanged = unavailable;
+  assert(query(&token, AX_SERVICE_SYSTEM_INFORMATION, 1, &unavailable) == AX_E_UNAVAILABLE);
+  assert(!memcmp(&unavailable, &unchanged, sizeof(unavailable)));
   struct cas_view original = fresh();
   assert(original.initialized && !strcmp(original.expression, "1/3+1/6") && original.cursor == 7);
   const ax_u32 evaluate[] = {AX_KEY_F1}, save[] = {AX_KEY_F5}, exit[] = {AX_KEY_F6};
@@ -385,6 +410,21 @@ int main(void) {
     assert(native_calls > calls_before);
     assert(native_fonts == 2 ? chinese_calls > chinese_before : chinese_calls == chinese_before);
   }
+  /* The storage-only v1 prefix preserves original-language fallback; a valid
+   * optional tail overrides it in both directions through the real CAS UI. */
+  for (native_fonts = 1; native_fonts <= 2; ++native_fonts) {
+    information_shape = 1;
+    unsigned chinese_before = chinese_calls, reads_before = preference_reads;
+    assert(run(&view, save, 1) == CAS_UI_SAVE && preference_reads == reads_before);
+    assert(native_fonts == 2 ? chinese_calls > chinese_before : chinese_calls == chinese_before);
+    information_shape = 2;
+    preferred_language = native_fonts == 1 ? AX_UI_LANGUAGE_CHINESE : AX_UI_LANGUAGE_ENGLISH;
+    chinese_before = chinese_calls;
+    assert(run(&view, save, 1) == CAS_UI_SAVE && preference_reads == reads_before + 1);
+    assert(preferred_language == AX_UI_LANGUAGE_CHINESE ? chinese_calls > chinese_before
+                                                        : chinese_calls == chinese_before);
+  }
+  information_shape = 0;
   native_fonts = 2;
   native_height = 16;
   unsigned calls_before = native_calls;

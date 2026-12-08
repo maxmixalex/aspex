@@ -18,6 +18,21 @@ FLAGS = ("-mcpu=arm926ej-s", "-marm", "-mfloat-abi=soft", "-Os", "-ffreestanding
 
 
 class RuntimeBoundaryCalls(unittest.TestCase):
+    def test_native_migration_keeps_its_stock_adapters_opaque(self) -> None:
+        flags = (*FLAGS, "-flto")
+        portable = source_compiler_flags(
+            "migration/src/native.c", "arm-thumb-v5tej", flags, lto=True
+        )
+        self.assertIn("-mthumb", portable)
+        self.assertNotIn("-marm", portable)
+        self.assertNotIn("-fno-lto", portable)
+        for source in ("integration/legacy.c", "services/src/stock19148.c"):
+            with self.subTest(source=source):
+                adapter = source_compiler_flags(source, "arm-thumb-v5tej", flags, lto=True)
+                self.assertIn("-marm", adapter)
+                self.assertIn("-fno-lto", adapter)
+                self.assertIn("-fno-optimize-sibling-calls", adapter)
+
     def test_default_flags_and_unknown_profiles(self) -> None:
         for source in ("integration/io.c", "runtime/src/shell.c", "runtime/src/call.S"):
             self.assertEqual(source_compiler_flags(source, "arm", FLAGS), list(FLAGS))
@@ -51,7 +66,10 @@ class RuntimeBoundaryCalls(unittest.TestCase):
             )
             portable = folder / "portable.c"
             portable.write_text(
-                "extern unsigned boundary(void);\nunsigned portable(void) { return boundary(); }\n"
+                "extern unsigned boundary(void);\n"
+                "unsigned portable(void) {\n"
+                " unsigned (*volatile stock_callback)(void) = boundary;\n"
+                " return stock_callback();\n}\n"
             )
             common = [
                 *FLAGS,
@@ -71,7 +89,7 @@ class RuntimeBoundaryCalls(unittest.TestCase):
                     (
                         portable,
                         source_compiler_flags(
-                            "runtime/src/loader.c", "arm-thumb-v5tej", compile_flags, lto=lto
+                            "migration/src/native.c", "arm-thumb-v5tej", compile_flags, lto=lto
                         ),
                     ),
                 ):

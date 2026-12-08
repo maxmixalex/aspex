@@ -63,6 +63,16 @@ owner reported that the ordinary Program ran. The transport report does not
 verify the numeric LCD result, and no photograph was supplied. This establishes
 the tested event path without claiming native Aspex execution.
 
+On 8 December 2026 the owner also ran the delivered standalone C# metadata
+inspector on Windows 10 19045 x64. It observed ordinary HID `03f0:d507` with
+maximum report lengths `64/64/0`, then ROM HID `066f:3770` with `65/49/0` after
+the documented battery-free ON/C + USB entry. The tool sent no report or code.
+The owner confirmed returning to the original Home screen with existing data
+still present after unplugging USB and reinstalling the batteries. The
+[structured observation](windows-hid-observations.json) preserves the exact
+scope: descriptor enumeration and an owner-observed return, without ROM
+download, NAND readback, independent data hashes or physical Aspex execution.
+
 ## Rev 17818 or official Rev 19148?
 
 The maintained [dependency manifest](../../firmware/inputs.lock.json) identifies

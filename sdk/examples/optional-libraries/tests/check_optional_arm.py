@@ -294,9 +294,13 @@ def check(axf: Path, elf: Path, output: Path, scenario: str, base: int) -> dict[
             assert a == CONTEXT and b in allocations
             del allocations[b]
         elif offset == 132:
-            assert a == CONTEXT and b in (1, 2, 5) and c == 1 and u32(d) == 28
+            assert a == CONTEXT and b in (1, 2, 4, 5) and c == 1 and u32(d) == 28
             query_ids.append(b)
-            if (b, scenario) in (
+            if b == 4:
+                # This older provider has no invocation UI preference. Leave
+                # the entire caller descriptor untouched on UNAVAILABLE.
+                value = -6
+            elif (b, scenario) in (
                 (1, "font_unavailable"),
                 (2, "graphics_unavailable"),
                 (5, "display_unavailable"),
@@ -473,6 +477,10 @@ def check(axf: Path, elf: Path, output: Path, scenario: str, base: int) -> dict[
         assert len(str(frames[-1]["leaf"])) == 30 and not frames[-1]["message"]
     if minor == 7:
         assert not query_ids and not font_calls and not batch_calls and not requests
+    if scenario in ("editing", "short_text"):
+        assert 4 in query_ids  # Valid native-font prefix reaches the optional preference probe.
+    if scenario == "font_unavailable":
+        assert 4 not in query_ids  # ASCII fallback never claims a native Chinese preference.
     if scenario == "font_substitution":
         assert all(frame["font_missing_count"] == 1 for frame in frames)
     memory = bytes(machine.mem_read(STACK, stack_bytes))

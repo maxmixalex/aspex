@@ -242,10 +242,11 @@ Rebuild on Linux x86-64 with Python 3.12 or later and the pinned GCC 14.2.1/newl
     aspex-sdk-snapshot/.venv/bin/python compact/check_runtime.py
     aspex-sdk-snapshot/.venv/bin/python compact/check_session.py
     aspex-sdk-snapshot/.venv/bin/python compact/check_ui.py
+    aspex-sdk-snapshot/.venv/bin/python compact/check_engine.py build/rebuilt
 
 Set POETRY_VIRTUALENVS_IN_PROJECT=true before poetry sync to use the paths above.
 The compiler packages need glibc 2.38 or later and host libisl23, libmpc3,
-libmpfr6, libgmp10, zlib and libzstd. The host contracts also need a C compiler.
+libmpfr6, libgmp10, zlib and libzstd. The host contracts also need C and C++ compilers.
 ARM_SYSROOT may point at another verified toolchain/sysroot/usr. No firmware,
 NAND image or original-OS model is needed for this rebuild or these contracts.
 
@@ -269,6 +270,11 @@ def source_members(build: Path, receipt: dict[str, object]) -> dict[str, bytes]:
             build / "source/eigenmath-port/src",
             receipt["generated_engine_sources"],
             "generated/eigenmath-port/src/",
+        ),
+        (
+            build / "source/eigenmath-port",
+            receipt["generated_port_files"],
+            "generated/eigenmath-port/",
         ),
     ):
         for name, data in pinned_files(root, identities).items():
@@ -329,6 +335,7 @@ def rebuild_source(archive: bytes, receipt: dict[str, object], sysroot: Path) ->
                 (name, [str(restored / "compact" / (name + ".py"))])
                 for name in ("check_format", "check_runtime", "check_session", "check_ui")
             ],
+            ("check_engine", [str(restored / "compact/check_engine.py"), str(build)]),
         ]
         for name, command in commands:
             result = subprocess.run(
@@ -345,7 +352,13 @@ def rebuild_source(archive: bytes, receipt: dict[str, object], sysroot: Path) ->
                 )
             outputs[name] = result.stdout.strip() if name != "build" else "passed"
         rebuilt = load_object(build / "build.json")
-        for key in ("resources", "generated_engine_sources", "profile", "contract_elf_sha256"):
+        for key in (
+            "resources",
+            "generated_engine_sources",
+            "generated_port_files",
+            "profile",
+            "contract_elf_sha256",
+        ):
             if rebuilt.get(key) != receipt.get(key):
                 raise ValueError(f"Isolated source rebuild changed {key}")
         old_app, new_app = (

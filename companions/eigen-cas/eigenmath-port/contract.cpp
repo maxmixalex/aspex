@@ -40,7 +40,13 @@ int main(void) {
   equal("inv(((1,2),(3,4)))", "((-2,1),(3/2,-1/2))\n");
   equal("inner(((1,2),(3,4)),((5,6),(7,8)))", "((19,22),(43,50))\n");
   equal("float(sqrt(2))", "1.414213562\n");
-  equal("solve(x^2-2,x)", "solve(x^2 - 2,x)\n");             /* unsupported, remains symbolic */
+#ifdef EIGEN_COMPACT_PROFILE
+  equal("solve(x^2-2,x)", "(-2^(1/2),2^(1/2))\n");
+  equal("integral(integral(x,x),x)", "1/6 x^3\n");
+  equal("simplify(d(integral(x*sin(x),x),x)-x*sin(x))", "0\n");
+#else
+  equal("solve(x^2-2,x)", "solve(x^2 - 2,x)\n"); /* unsupported, remains symbolic */
+#endif
   equal("simplify((x^2-1)/(x-1))", "(x^2 - 1) / (x - 1)\n"); /* real limitation */
   equal("a=7", "");
   equal("a+1", "8\n");

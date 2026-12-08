@@ -491,6 +491,9 @@ report["sdk_sources"] = {str(p.relative_to(PROJECT)): digest(p) for p in sorted(
 report["generated_engine_sources"] = {
     p.name: digest(p) for p in sorted((PORT / "src").iterdir()) if p.is_file()
 }
+report["generated_port_files"] = {
+    name: digest(PORT / name) for name in ("port.cpp", "include/eigen_cas.h")
+}
 report["runtime_libraries"] = {
     str(p): digest(p)
     for p in [
