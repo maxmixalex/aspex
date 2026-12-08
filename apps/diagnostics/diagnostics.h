@@ -46,6 +46,8 @@ enum diag_work {
 struct diag_measurement {
   ax_status status;
   ax_u32 timed, started, ended, delta, completed, checksum;
+  /* Zero means the original API's unspecified raw scale, never CPU cycles. */
+  ax_u32 timer_hz;
 };
 
 int diag_open(struct diag_ui*, const struct ax_api*);

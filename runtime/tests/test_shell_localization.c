@@ -12,6 +12,12 @@ static int text_cookie, language_cookie;
 static char last_draw[AX_TEXT_MAX_BYTES + 1u];
 static char capacity_summary[128], capacity_free[128], capacity_values[5][32];
 static int saw_chinese, saw_cpu, saw_battery, saw_clock;
+static int record_header;
+static unsigned header_labels;
+static struct {
+  char value[64];
+  struct ax_text_rect rect;
+} header_label[6];
 
 static ax_status native_language(void* context, ax_u32* out) {
   assert(context == &language_cookie);
@@ -70,6 +76,12 @@ static ax_status native_draw(void* context, const char* data, ax_u32 bytes,
   assert(native_measure(context, data, bytes, style, rect->width, out) == AX_OK);
   copy_bytes(last_draw, data, bytes);
   last_draw[bytes] = 0;
+  if (record_header && rect->y == 0 && bytes) {
+    assert(header_labels < sizeof(header_label) / sizeof(header_label[0]));
+    fixture_copy(header_label[header_labels].value, sizeof(header_label[header_labels].value),
+                 last_draw);
+    header_label[header_labels++].rect = *rect;
+  }
   if (rect->x == 5 && rect->y == 17)
     fixture_copy(capacity_summary, sizeof(capacity_summary), last_draw);
   if (rect->x == 5 && rect->y == 48)
@@ -300,6 +312,61 @@ static void persistent_page(const char* directory) {
   assert(!live_handles && !live_allocations);
 }
 
+static void dual_volume_header(const char* directory) {
+  setup(directory, "dual-volume-header");
+  struct shell* s = shell_new();
+  s->text_service = &native_text;
+  s->text_context = &text_cookie;
+  s->font_height = 12;
+  s->preferences.status = AX_SHELL_STATUS_DUAL_BARS;
+  s->capacity_cached = 3;
+  s->disk.sectors = 4096;
+  s->original_space.total_bytes = 4096;
+  record_header = 1;
+  for (ax_u32 language = 1; language <= 2; ++language) {
+    s->language = language;
+    s->disk_status = s->original_space_status = AX_OK;
+    s->disk.free_sectors = 1024;
+    s->original_space.free_bytes = 3072;
+    header_labels = 0;
+    draw(s, 0);
+    /* Two volume identities, not an app title followed by its duplicate. */
+    assert(header_labels == 2 && !strcmp(header_label[0].value, tr(s, AXS_ASPEX)) &&
+           !strcmp(header_label[1].value, tr(s, AXS_OS)));
+    assert(header_label[0].rect.x == 3 && header_label[1].rect.x == 131);
+    for (unsigned i = 0; i < 2; ++i) {
+      assert(text_width(s, header_label[i].value) <= header_label[i].rect.width);
+      unsigned left = i ? 166 : 38, whites = 0;
+      for (unsigned x = left; x < left + 88; ++x)
+        assert(screens[screen_index][2][x] == 0); /* equal full-width outlines */
+      for (unsigned x = left + 2; x < left + 86; ++x)
+        whites += screens[screen_index][5][x] == 0;
+      assert(whites == (i ? 63u : 21u)); /* independent 75% and 25% free */
+    }
+    s->disk.free_sectors = AX_STORAGE_UNKNOWN_FREE;
+    s->original_space_status = AX_E_UNAVAILABLE;
+    header_labels = 0;
+    draw(s, 0);
+    assert(header_labels == 4 && !strcmp(header_label[1].value, "?") &&
+           !strcmp(header_label[3].value, "?"));
+    assert(header_label[1].rect.x == 78 && header_label[3].rect.x == 206);
+    /* Unknown values remain explicit, never rendered as a zero-capacity ratio. */
+    s->disk.free_sectors = 1024;
+    s->original_space_status = AX_OK;
+    header_labels = 0;
+    draw(s, 1);
+    assert(header_labels == 3 && !strcmp(header_label[0].value, tr(s, AXS_TREE)) &&
+           !strcmp(header_label[1].value, tr(s, AXS_ASPEX)) &&
+           !strcmp(header_label[2].value, tr(s, AXS_OS)));
+  }
+  s->preferences.status = AX_SHELL_STATUS_HIDDEN;
+  header_labels = 0;
+  draw(s, 0);
+  assert(header_labels == 1 && !strcmp(header_label[0].value, tr(s, AXS_APP_TITLE)));
+  record_header = 0;
+  shell_free(s);
+}
+
 static void capacity_cache(const char* directory) {
   setup(directory, "capacity-cache");
   struct shell* s = shell_new();
@@ -321,15 +388,15 @@ static void capacity_cache(const char* directory) {
   s->font_height = 12;
   s->disk.free_sectors = AX_STORAGE_UNKNOWN_FREE;
   s->preferences.status = AX_SHELL_STATUS_PERCENT;
-  status_bar(s);
+  status_bar(s, 0);
   assert(!strcmp(last_draw, ax_shell_string(s->language, AXS_CAPACITY_UNAVAILABLE)));
   s->disk.sectors = s->disk.free_sectors = 0;
   s->preferences.status = AX_SHELL_STATUS_AVAILABLE_TOTAL;
-  status_bar(s);
+  status_bar(s, 0);
   assert(!strcmp(last_draw, ax_shell_string(s->language, AXS_CAPACITY_UNAVAILABLE)));
   s->preferences.status = AX_SHELL_STATUS_HIDDEN;
   unsigned before = native_draws;
-  status_bar(s);
+  status_bar(s, 0);
   assert(native_draws == before);
   for (ax_u32 mode = 0; mode <= AX_SHELL_STATUS_MAX; ++mode) {
     s->preferences.status = mode;
@@ -579,6 +646,7 @@ int main(int argc, char** argv) {
   strings_and_language();
   bridge_and_layout(argv[1]);
   persistent_page(argv[1]);
+  dual_volume_header(argv[1]);
   capacity_cache(argv[1]);
   capacity_details(argv[1]);
   telemetry_headers(argv[1]);

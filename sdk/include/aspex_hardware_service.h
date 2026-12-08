@@ -54,11 +54,11 @@ struct ax_hardware_api {
   ax_status (*microseconds)(void* context, ax_u32* output);
 };
 
-/* Optional discovery for clients whose minimum ABI remains 1.7. A missing,
- * malformed or failed provider does not change the caller's output. */
-static inline ax_status aspex_hardware_snapshot(const struct ax_api* api,
-                                                struct ax_hardware_snapshot* output) {
-  if (!output || output->size < sizeof(*output))
+/* Optional discovery for clients whose minimum ABI remains 1.7. A missing or
+ * malformed provider does not change the caller's output. The borrowed table
+ * and context remain valid only during this foreground application scope. */
+static inline ax_status aspex_hardware_query(const struct ax_api* api, struct ax_service* output) {
+  if (!output)
     return AX_E_ARGUMENT;
   struct ax_service service;
   service.size = sizeof(service);
@@ -75,6 +75,20 @@ static inline ax_status aspex_hardware_snapshot(const struct ax_api* api,
   if (table->size < sizeof(*table) || table->version != AX_HARDWARE_VERSION || !table->snapshot ||
       !table->microseconds)
     return AX_E_ABI;
+  *output = service;
+  return AX_OK;
+}
+
+/* Failed reads also preserve the caller's snapshot. */
+static inline ax_status aspex_hardware_snapshot(const struct ax_api* api,
+                                                struct ax_hardware_snapshot* output) {
+  if (!output || output->size < sizeof(*output))
+    return AX_E_ARGUMENT;
+  struct ax_service service;
+  ax_status status = aspex_hardware_query(api, &service);
+  if (status)
+    return status;
+  const struct ax_hardware_api* table = service.table;
   struct ax_hardware_snapshot value = {0};
   value.size = sizeof(value);
   status = table->snapshot(service.context, &value);

@@ -169,7 +169,7 @@
       ],
       "name": "BOUNDED_BENCHMARK",
       "display_name": "Benchmark",
-      "description": "User-started bounded arithmetic, copy, allocation and drawing workloads. Original raw timer units with cancellation.",
+      "description": "Bounded arithmetic, copy, allocation and drawing with cancellation. Hardware microseconds when available; explicit raw-tick fallback.",
       "app_id": 1096305732,
       "sdk_libraries": ["uikit"],
       "app_version": 256,

@@ -11,6 +11,7 @@
 #define CAS_ANSWER_BYTES 4096u
 #define CAS_SESSION_BYTES 4096u
 #define CAS_MATH_NODES 64u
+#define CAS_ENGINE_HEAP_BUDGET 32768u
 /* Only plain values survive a module return. No AST, module pointer,
  * surface lease, callback, or math-tree node pointer is stored here. */
 struct cas_view {

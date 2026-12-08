@@ -254,7 +254,7 @@ if ui.exists():
         PORT / "history.c",
         *[
             PROJECT / "sdk/src" / name
-            for name in ("ax_softgfx.c", "ax_font.c", "ax_mathui.c", "ax_mathdoc.c")
+            for name in ("ax_softgfx.c", "ax_font.c", "ax_mathui.c", "ax_mathdoc.c", "ax_ui.c")
         ],
     ]
     objects = [compile_source(p, OUT / "ui") for p in sources]
@@ -474,6 +474,7 @@ sdk_paths = [
             "sdk/src/ax_font.c",
             "sdk/src/ax_mathui.c",
             "sdk/src/ax_mathdoc.c",
+            "sdk/src/ax_ui.c",
             "tools/arm_image.py",
             "tools/axrt.py",
             "tools/json_data.py",

@@ -124,7 +124,7 @@ int main(void) {
   eigen_snprintf(view.message, sizeof(view.message),
                  restored > 0   ? "Session restored"
                  : restored < 0 ? "Session read failed"
-                                : "ON clears input; F4 cycles modes");
+                                : "ON clears input; F4 opens tools");
   eigen_snprintf(view.answer, sizeof(view.answer), "Try 1/3+1/6, factor(x^4-1), d(x^3,x)");
   int result = 0;
   for (;;) {
@@ -142,7 +142,7 @@ int main(void) {
                                           &view,
                                           session,
                                           sizeof(session),
-                                          32768u,
+                                          CAS_ENGINE_HEAP_BUDGET,
                                           1000000u,
                                           0,
                                           0,

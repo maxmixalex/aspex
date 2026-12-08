@@ -23,8 +23,9 @@ static ax_u32 current_key, unavailable, corrupt, close_failed;
 ax_u32 fixture_live, fixture_peak, fixture_calls, fixture_cases, fixture_publish;
 ax_u32 fixture_file_open, fixture_file_peak, fixture_reads, fixture_phase_peak;
 ax_u32 fixture_arena_offset;
+ax_u32 fixture_heap_budget;
 struct record {
-  ax_u32 api_peak, engine_peak, polls, publish, reads, status;
+  ax_u32 api_peak, engine_peak, polls, publish, reads, status, allocations;
 } fixture_records[32];
 static void* allocate(void* context, ax_u32 bytes) {
   (void)context;
@@ -218,12 +219,13 @@ static int evaluate(const char* expression, unsigned budget, unsigned expected) 
                                    0,
                                    0,
                                    0};
-  ax_u32 published = fixture_publish, reads = fixture_reads;
+  ax_u32 published = fixture_publish, reads = fixture_reads, allocations = fixture_calls;
   ax_i32 status = cas_evaluate_phase(&api, &request);
   if (fixture_cases < 32)
     fixture_records[fixture_cases] =
         (struct record){fixture_phase_peak,          request.peak_bytes,    request.polls,
-                        fixture_publish - published, fixture_reads - reads, request.status};
+                        fixture_publish - published, fixture_reads - reads, request.status,
+                        fixture_calls - allocations};
   if (status || request.live_bytes || fixture_live || fixture_file_open)
     return 1;
   if ((unsigned)request.status != expected)
@@ -231,6 +233,7 @@ static int evaluate(const char* expression, unsigned budget, unsigned expected) 
   return 0;
 }
 int cas_contract_entry(void) {
+  fixture_heap_budget = CAS_ENGINE_HEAP_BUDGET;
   if (fixture_arena_offset > 4096 || (fixture_arena_offset & 15))
     return 99;
   first = (struct block*)(arena.bytes + fixture_arena_offset);
@@ -240,23 +243,23 @@ int cas_contract_entry(void) {
   view.version = CAS_PHASE_VERSION;
   view.bytes = sizeof(view);
   for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
-    int error = evaluate(cases[i].expression, 65536, EIGEN_OK);
+    int error = evaluate(cases[i].expression, CAS_ENGINE_HEAP_BUDGET, EIGEN_OK);
     if (error || strcmp(view.answer, cases[i].answer))
       return 100 + i;
     ++fixture_cases;
   }
-  if (evaluate("a=99\n1/0", 65536, EIGEN_ERROR) || !strstr(session, "a=quote(9)"))
+  if (evaluate("a=99\n1/0", CAS_ENGINE_HEAP_BUDGET, EIGEN_ERROR) || !strstr(session, "a=quote(9)"))
     return 200;
   ++fixture_cases;
   current_key = AX_KEY_ON_C;
-  if (evaluate("expand((x+1)^9)", 65536, EIGEN_CANCELLED))
+  if (evaluate("expand((x+1)^9)", CAS_ENGINE_HEAP_BUDGET, EIGEN_CANCELLED))
     return 201;
   current_key = AX_KEY_NONE;
   ++fixture_cases;
   if (evaluate("expand((x+1)^9)", 256, EIGEN_OOM))
     return 202;
   ++fixture_cases;
-  if (evaluate("a+1", 65536, EIGEN_OK) || strcmp(view.answer, "10\n"))
+  if (evaluate("a+1", CAS_ENGINE_HEAP_BUDGET, EIGEN_OK) || strcmp(view.answer, "10\n"))
     return 203;
   ++fixture_cases;
   char deep[160];
@@ -264,22 +267,22 @@ int cas_contract_entry(void) {
   deep[70] = '1';
   memset(deep + 71, ')', 70);
   deep[141] = 0;
-  if (evaluate(deep, 65536, EIGEN_LIMIT))
+  if (evaluate(deep, CAS_ENGINE_HEAP_BUDGET, EIGEN_LIMIT))
     return 207;
   ++fixture_cases;
   unsigned before = fixture_publish;
   unavailable = 1;
-  if (!evaluate("1+1", 65536, EIGEN_OK) || fixture_live || fixture_file_open ||
+  if (!evaluate("1+1", CAS_ENGINE_HEAP_BUDGET, EIGEN_OK) || fixture_live || fixture_file_open ||
       fixture_publish != before)
     return 204;
   unavailable = 0;
   corrupt = 1;
-  if (!evaluate("1+1", 65536, EIGEN_OK) || fixture_live || fixture_file_open ||
+  if (!evaluate("1+1", CAS_ENGINE_HEAP_BUDGET, EIGEN_OK) || fixture_live || fixture_file_open ||
       fixture_publish != before)
     return 205;
   corrupt = 0;
   close_failed = 1;
-  if (!evaluate("1+1", 65536, EIGEN_OK) || fixture_live || fixture_file_open ||
+  if (!evaluate("1+1", CAS_ENGINE_HEAP_BUDGET, EIGEN_OK) || fixture_live || fixture_file_open ||
       fixture_publish != before)
     return 206;
   close_failed = 0;

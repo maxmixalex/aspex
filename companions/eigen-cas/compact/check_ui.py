@@ -25,6 +25,7 @@ SOURCES = (
     COMPANION / "eigenmath-port/history.c",
     ROOT / "sdk/src/ax_softgfx.c",
     ROOT / "sdk/src/ax_font.c",
+    ROOT / "sdk/src/ax_ui.c",
     ROOT / "sdk/src/ax_mathui.c",
     ROOT / "sdk/src/ax_mathdoc.c",
 )

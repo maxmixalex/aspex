@@ -46,6 +46,20 @@ int main(int argc, char** argv) {
   s->selected = 2;
   draw(s, 0);
   save_frame("01-files");
+  s->preferences.status = AX_SHELL_STATUS_DUAL_BARS;
+  draw(s, 0);
+  save_frame("07-dual-volumes");
+  s->disk.free_sectors = AX_STORAGE_UNKNOWN_FREE;
+  s->original_space_status = AX_E_UNAVAILABLE;
+  draw(s, 0);
+  save_frame("08-dual-unknown");
+  invalidate_capacity(s);
+  refresh(s, 0, 1);
+  draw(s, 1);
+  save_frame("09-tree-volumes");
+  s->preferences.status = AX_SHELL_STATUS_REMAINING;
+  refresh(s, 0, 0);
+  s->selected = 2;
   mark(s);
   ++s->selected;
   mark(s);
@@ -70,6 +84,6 @@ int main(int argc, char** argv) {
   disk_information_frame(s, 1);
   save_frame("06-original");
   shell_free(s);
-  puts("Rendered six production Shell layout fixtures (host ASCII fallback).");
+  puts("Rendered nine production Shell layout fixtures (host ASCII fallback).");
   return 0;
 }

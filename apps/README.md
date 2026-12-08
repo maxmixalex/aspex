@@ -57,7 +57,7 @@ Choose a new stable ID for a genuinely separate application.
 | `hello-world-3.0.0.axf` | 7 | Small graphical standard C application; F6 or ON returns to Shell |
 | `tally-3.0.0.axf` | 8 | Independent private and public counters; F1/F2 add, F5 saves, F6 returns to Shell |
 | `system-information-0.1.0.axf` | 1096305731 | API, firmware and separate logical-volume readings; unknown hardware values remain unavailable |
-| `bounded-benchmark-0.1.0.axf` | 1096305732 | Eight bounded workloads started explicitly by the user; raw timer units, cancellation and exact work counts |
+| `bounded-benchmark-0.1.0.axf` | 1096305732 | Eight bounded workloads; hardware microseconds or labeled raw ticks, cancellation and exact work counts |
 
 GraphPad uses the original arrow keys and its six displayed softkeys. Its
 private page files remain under `/Data/00000005/` across launches and AXF

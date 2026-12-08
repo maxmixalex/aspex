@@ -151,6 +151,7 @@ def phase_evidence(build: Path, receipt: dict[str, object]) -> list[dict[str, ob
             or evidence.get("actual_axrt_loader") is not True
             or evidence.get("stack_reserved_bytes") != 16384
             or evidence.get("stack_balanced_at_return") is not True
+            or evidence.get("engine_heap_budget_bytes") != 32768
             or evidence.get("app_allocator_live_at_return") != 0
             or evidence.get("file_handles_live_at_return") != 0
             or evidence.get("original_os_execution") is not False
@@ -176,6 +177,9 @@ def phase_evidence(build: Path, receipt: dict[str, object]) -> list[dict[str, ob
             "stack_observed_bytes",
             "stack_balanced_at_return",
             "app_allocator_peak_bytes",
+            "app_allocator_calls",
+            "engine_heap_budget_bytes",
+            "engine_allocator_peak_bytes",
             "app_allocator_live_at_return",
             "file_handles_live_at_return",
             "file_handles_peak",
@@ -235,6 +239,7 @@ Rebuild on Linux x86-64 with Python 3.12 or later and the pinned GCC 14.2.1/newl
     aspex-sdk-snapshot/.venv/bin/python compact/check_phase.py build/rebuilt
     aspex-sdk-snapshot/.venv/bin/python compact/check_phase.py build/rebuilt --offset 4096
     aspex-sdk-snapshot/.venv/bin/python compact/check_format.py
+    aspex-sdk-snapshot/.venv/bin/python compact/check_runtime.py
     aspex-sdk-snapshot/.venv/bin/python compact/check_session.py
     aspex-sdk-snapshot/.venv/bin/python compact/check_ui.py
 
@@ -322,7 +327,7 @@ def rebuild_source(archive: bytes, receipt: dict[str, object], sysroot: Path) ->
             ),
             *[
                 (name, [str(restored / "compact" / (name + ".py"))])
-                for name in ("check_format", "check_session", "check_ui")
+                for name in ("check_format", "check_runtime", "check_session", "check_ui")
             ],
         ]
         for name, command in commands:

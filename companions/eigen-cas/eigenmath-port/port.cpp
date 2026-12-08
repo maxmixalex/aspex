@@ -11,11 +11,12 @@
 __attribute__((analyzer_noreturn)) void stop(char*);
 #endif
 
-struct allocation {
+struct alignas(max_align_t) allocation {
   allocation *next, *prev;
   size_t charged;
-  max_align_t alignment;
 };
+static_assert(sizeof(allocation) % alignof(max_align_t) == 0,
+              "Every tracked payload must retain malloc alignment");
 static allocation* owned;
 static size_t memory_budget = 512u * 1024u, work_limit = 1000000u;
 static size_t fail_after = SIZE_MAX;

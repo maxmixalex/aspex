@@ -14,6 +14,45 @@ static const char* const names[DIAG_WORK_COUNT] = {"Integer math",  "Decimal mat
                                                    "Simple text",   "System text"};
 static const char* const chinese_names[DIAG_WORK_COUNT] = {
     "整数运算", "小数运算", "内存复制", "内存分配", "像素绘制", "图像绘制", "简易文字", "系统文字"};
+
+struct measurement_clock {
+  ax_status (*read)(void*, ax_u32*);
+  void* context;
+};
+static struct measurement_clock start_clock(const struct ax_api* api,
+                                            struct diag_measurement* result) {
+  struct measurement_clock clock = {NULL, NULL};
+  result->timed = 1;
+#ifdef AX_SERVICE_HARDWARE
+  struct ax_service service;
+  if (aspex_hardware_query(api, &service) == AX_OK) {
+    const struct ax_hardware_api* hardware = service.table;
+    if (hardware->microseconds(service.context, &result->started) == AX_OK) {
+      clock.read = hardware->microseconds;
+      clock.context = service.context;
+      result->timer_hz = 1000000;
+      return clock;
+    }
+  }
+#endif
+  result->started = api->time_now();
+  return clock;
+}
+static void finish_clock(const struct ax_api* api, struct measurement_clock clock,
+                         struct diag_measurement* result) {
+  if (clock.read) {
+    if (clock.read(clock.context, &result->ended) != AX_OK) {
+      /* Preserve the completed workload, but never subtract unlike counters or
+       * manufacture an elapsed time after a timer becomes unavailable. */
+      result->timed = 0;
+      result->ended = result->delta = 0;
+      return;
+    }
+  } else {
+    result->ended = api->time_now();
+  }
+  result->delta = result->ended - result->started;
+}
 static ax_status batch(const struct diag_optional* optional) {
 #ifdef AX_API_V1_8_BYTES
   struct ax_graphics_blit request = {sizeof(request),
@@ -75,8 +114,7 @@ void diag_measure(const struct diag_ui* ui, enum diag_work work, struct diag_mea
   float real = 0.125f;
   unsigned chunks = work >= DIAG_PIXELS ? 8u : 64u;
   output->status = AX_OK;
-  output->timed = 1;
-  output->started = api->time_now();
+  struct measurement_clock clock = start_clock(api, output);
   for (unsigned chunk = 0; chunk < chunks; ++chunk) {
     ax_u32 key = api->key_wait(0);
     if (key == AX_KEY_F6 || key == AX_KEY_ON_C) {
@@ -146,8 +184,7 @@ void diag_measure(const struct diag_ui* ui, enum diag_work work, struct diag_mea
     if (output->status != AX_OK)
       break;
   }
-  output->ended = api->time_now();
-  output->delta = output->ended - output->started;
+  finish_clock(api, clock, output);
 }
 static void draw(struct diag_ui* ui, enum diag_work work, const struct diag_measurement* result,
                  int measured, int detail) {
@@ -162,12 +199,24 @@ static void draw(struct diag_ui* ui, enum diag_work work, const struct diag_meas
     const ax_u32 counts[] = {16384, 4096, 524288, 256, 8192, 8192, 256, 256};
     diag_row(ui, 34, diag_label(ui, "Status", "状态"), diag_label(ui, "Ready", "就绪"));
     diag_value(ui, 54, unit, counts[work]);
-    diag_row(ui, 74, diag_label(ui, "Time unit", "计时单位"),
-             diag_label(ui, "System ticks", "系统计时单位"));
+    diag_row(ui, 74, diag_label(ui, "Timer", "计时方式"), diag_label(ui, "Automatic", "自动选择"));
   } else if (detail) {
-    diag_value(ui, 32, diag_label(ui, "Start ticks", "开始计时值"), result->started);
-    diag_value(ui, 48, diag_label(ui, "End ticks", "结束计时值"), result->ended);
-    diag_value(ui, 64, diag_label(ui, "Elapsed ticks", "计时差值"), result->delta);
+    int microseconds = result->timer_hz == 1000000;
+    const char* start = microseconds ? diag_label(ui, "Start (us)", "开始(微秒)")
+                                     : diag_label(ui, "Start ticks", "开始计时值");
+    const char* end = microseconds ? diag_label(ui, "End (us)", "结束(微秒)")
+                                   : diag_label(ui, "End ticks", "结束计时值");
+    const char* elapsed = microseconds ? diag_label(ui, "Elapsed (us)", "耗时(微秒)")
+                                       : diag_label(ui, "Elapsed ticks", "计时差值");
+    if (result->timed) {
+      diag_value(ui, 32, start, result->started);
+      diag_value(ui, 48, end, result->ended);
+      diag_value(ui, 64, elapsed, result->delta);
+    } else {
+      diag_row(ui, 32, start, "--");
+      diag_row(ui, 48, end, "--");
+      diag_row(ui, 64, elapsed, "--");
+    }
     diag_value(ui, 80, diag_label(ui, "Checksum", "校验值"), result->checksum);
     if (result->status)
       diag_value(ui, 96, diag_label(ui, "Status code", "状态代码"),
@@ -180,10 +229,12 @@ static void draw(struct diag_ui* ui, enum diag_work work, const struct diag_meas
                             : diag_label(ui, "Stopped", "已停止");
     diag_row(ui, 34, diag_label(ui, "Status", "状态"), state);
     diag_value(ui, 54, unit, result->completed);
+    const char* elapsed = result->timer_hz == 1000000 ? diag_label(ui, "Elapsed (us)", "耗时(微秒)")
+                                                      : diag_label(ui, "Elapsed ticks", "计时差值");
     if (result->timed)
-      diag_value(ui, 74, diag_label(ui, "Elapsed ticks", "计时差值"), result->delta);
+      diag_value(ui, 74, elapsed, result->delta);
     else
-      diag_row(ui, 74, diag_label(ui, "Elapsed ticks", "计时差值"), "--");
+      diag_row(ui, 74, elapsed, "--");
     axui_text(&ui->controls, 5, 98, 246, diag_label(ui, "Includes key checks", "含按键检查耗时"),
               AX_LCD_DARK);
   }

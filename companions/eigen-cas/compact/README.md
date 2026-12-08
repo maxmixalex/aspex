@@ -61,6 +61,7 @@ and a fresh output directory:
 ```sh
 python companions/eigen-cas/compact/build.py --output build/cas-compact --jobs 4
 python companions/eigen-cas/compact/check_format.py
+python companions/eigen-cas/compact/check_runtime.py
 python companions/eigen-cas/compact/check_session.py
 python companions/eigen-cas/compact/check_ui.py
 python sdk/tests/check_overlay.py
@@ -81,7 +82,7 @@ The builder refuses an existing output directory, records commands in a stable
 order, and limits both compilation and LTO to the selected 1–4 jobs. Build receipts
 bind the fixture ELF and all resource bytes; the ARM checker rejects an ELF from
 another build. CI downloads only the checksum-pinned public source, then runs the
-same build, all three host contracts and both ARM allocation bases in a separate
+same build, all four host contracts and both ARM allocation bases in a separate
 companion lane. It does not publish CAS binaries in the platform package.
 
 The ARM contract runs actual ARM926 instructions, actual AXRT parsing,
@@ -93,6 +94,22 @@ those environments; the fixture is not a cache-coherency or LCD acceptance test.
 Passing also requires all 28 recorded evaluation cases, a balanced stack on
 return, no live allocation and no open file. Failure-path publication checks
 remain inside the compiled C contract.
+
+The engine's private allocator groups small objects into 1,984-byte public API
+requests, with exact larger requests when necessary. It coalesces adjacent free
+blocks, grows `realloc` in place when possible, and releases an arena as soon as
+its last object is freed. The 32 KiB Eigenmath budget still charges every live
+object and its tracking header; arena alignment and spare capacity remain
+additional real memory demand. The tracking header uses explicit alignment
+instead of storing an unused `max_align_t` object. The supervisor retains its
+existing direct allocator, and the engine registers no deferred callbacks.
+Allocation failure preserves the previous session. These changes reduce public
+allocation count and metadata; they do not enlarge the budget or infer malloc
+availability from a free-page counter. The host allocator contract checks
+misaligned provider addresses, failed expansion, coalescing, repeated lifecycle
+cleanup, provider release errors and 50,000 bounded randomized operations.
+Ordinary contract evaluations use the same 32 KiB engine allocation budget as
+the supervisor; the deliberate 256-byte allocation-failure case remains separate.
 
 After both ARM checks pass, create a matched binary and corresponding-source
 distribution with a fresh output directory:

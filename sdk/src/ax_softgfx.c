@@ -5,9 +5,15 @@
 
 static int extent(const struct axg_image* i, size_t* n) {
   if (!i || !i->pixels || !i->width || !i->height || i->width > INT32_MAX ||
-      i->height > INT32_MAX || (i->format != AXG_GRAY8 && i->format != AXG_MONO1))
+      i->height > INT32_MAX ||
+      (i->format != AXG_GRAY8 && i->format != AXG_MONO1 && i->format != AXG_GRAY2 &&
+       i->format != AXG_GRAY4))
     return 0;
-  size_t row = i->format == AXG_GRAY8 ? i->width : (i->width + 7u) / 8u;
+  unsigned per_byte = i->format == AXG_GRAY8   ? 1u
+                      : i->format == AXG_MONO1 ? 8u
+                      : i->format == AXG_GRAY2 ? 4u
+                                               : 2u;
+  size_t row = (i->width + per_byte - 1u) / per_byte;
   if (i->stride < row || (i->height - 1u) > (SIZE_MAX - row) / i->stride)
     return 0;
   *n = (i->height - 1u) * i->stride + row;
@@ -19,15 +25,35 @@ int axg_valid(const struct axg_image* i) {
 }
 static uint8_t get(const struct axg_image* i, uint32_t x, uint32_t y) {
   const uint8_t* p = i->pixels + (size_t)y * i->stride;
-  return i->format == AXG_GRAY8 ? p[x] : (p[x / 8u] & (0x80u >> (x & 7u)) ? 255u : 0u);
+  if (i->format == AXG_GRAY8)
+    return p[x];
+  if (i->format == AXG_GRAY2)
+    return (uint8_t)(((p[x / 4u] >> (6u - (x & 3u) * 2u)) & 3u) * 85u);
+  if (i->format == AXG_GRAY4)
+    return (uint8_t)(((p[x / 2u] >> (4u - (x & 1u) * 4u)) & 15u) * 17u);
+  return p[x / 8u] & (0x80u >> (x & 7u)) ? 255u : 0u;
 }
 static void put(struct axg_image* i, uint32_t x, uint32_t y, uint8_t shade) {
   uint8_t* p = i->pixels + (size_t)y * i->stride;
   if (i->format == AXG_GRAY8)
     p[x] = shade;
-  else {
+  else if (i->format == AXG_MONO1) {
     uint8_t mask = (uint8_t)(0x80u >> (x & 7u));
     p[x / 8u] = (uint8_t)((p[x / 8u] & ~mask) | (shade >= 128u ? mask : 0u));
+  } else {
+    unsigned shift, sample, mask, byte;
+    if (i->format == AXG_GRAY2) {
+      byte = x / 4u;
+      shift = 6u - (x & 3u) * 2u;
+      sample = ((unsigned)shade + 42u) / 85u;
+      mask = 3u << shift;
+    } else {
+      byte = x / 2u;
+      shift = 4u - (x & 1u) * 4u;
+      sample = ((unsigned)shade + 8u) / 17u;
+      mask = 15u << shift;
+    }
+    p[byte] = (uint8_t)((p[byte] & ~mask) | (sample << shift));
   }
 }
 int axg_pixel(struct axg_image* i, int32_t x, int32_t y, uint8_t shade) {
@@ -63,8 +89,9 @@ static int overlap(const uint8_t* a, size_t an, const uint8_t* b, size_t bn) {
   uintptr_t aa = (uintptr_t)a, bb = (uintptr_t)b;
   return aa < bb + bn && bb < aa + an;
 }
-int axg_blit(struct axg_image* d, int32_t dx, int32_t dy, const struct axg_image* s,
-             struct axg_rect r, const struct axg_rect* clip, const struct axg_blend* blend) {
+int axg_blit_masked(struct axg_image* d, int32_t dx, int32_t dy, const struct axg_image* s,
+                    struct axg_rect r, const struct axg_rect* clip, const struct axg_blend* blend,
+                    const struct axg_mask* mask) {
   size_t dn, sn;
   if (!extent(d, &dn) || !extent(s, &sn))
     return AXG_INVALID;
@@ -72,6 +99,13 @@ int axg_blit(struct axg_image* d, int32_t dx, int32_t dy, const struct axg_image
              d->height == s->height && d->format == s->format;
   if (overlap(d->pixels, dn, s->pixels, sn) && !same)
     return AXG_OVERLAP;
+  if (mask) {
+    size_t mn;
+    if (!extent(mask->image, &mn))
+      return AXG_INVALID;
+    if (overlap(d->pixels, dn, mask->image->pixels, mn))
+      return AXG_OVERLAP;
+  }
   uint32_t alpha = blend ? blend->alpha : 255u;
   if (!alpha)
     return AXG_OK;
@@ -85,12 +119,18 @@ int axg_blit(struct axg_image* d, int32_t dx, int32_t dy, const struct axg_image
     x1 = min64(x1, (int64_t)clip->x + clip->width - dx);
     y1 = min64(y1, (int64_t)clip->y + clip->height - dy);
   }
+  if (mask) {
+    x0 = max64(x0, -(int64_t)mask->x);
+    y0 = max64(y0, -(int64_t)mask->y);
+    x1 = min64(x1, (int64_t)mask->image->width - mask->x);
+    y1 = min64(y1, (int64_t)mask->image->height - mask->y);
+  }
   if (x0 >= x1 || y0 >= y1)
     return AXG_OK;
   int ystep = same && (int64_t)dy > r.y ? -1 : 1;
   int xstep = same && (int64_t)dx > r.x ? -1 : 1;
   for (int64_t y = ystep > 0 ? y0 : y1 - 1; y >= y0 && y < y1; y += ystep) {
-    if (d->format == AXG_GRAY8 && s->format == AXG_GRAY8 && alpha == 255u &&
+    if (!mask && d->format == AXG_GRAY8 && s->format == AXG_GRAY8 && alpha == 255u &&
         (!blend || !blend->use_key)) {
       /* Both extents and clipped row spans were checked; same-image overlap
        * is intentional. Keep the target C library's optimized memmove. */
@@ -103,16 +143,27 @@ int axg_blit(struct axg_image* d, int32_t dx, int32_t dy, const struct axg_image
       uint8_t value = get(s, (uint32_t)(r.x + x), (uint32_t)(r.y + y));
       if (blend && blend->use_key && value == blend->key)
         continue;
-      if (alpha != 255u)
-        value =
-            (uint8_t)(((uint32_t)value * alpha +
-                       (uint32_t)get(d, (uint32_t)(dx + x), (uint32_t)(dy + y)) * (255u - alpha) +
-                       127u) /
-                      255u);
+      uint32_t coverage = alpha;
+      if (mask)
+        coverage =
+            (alpha * get(mask->image, (uint32_t)(mask->x + x), (uint32_t)(mask->y + y)) + 127u) /
+            255u;
+      if (!coverage)
+        continue;
+      if (coverage != 255u)
+        value = (uint8_t)(((uint32_t)value * coverage +
+                           (uint32_t)get(d, (uint32_t)(dx + x), (uint32_t)(dy + y)) *
+                               (255u - coverage) +
+                           127u) /
+                          255u);
       put(d, (uint32_t)(dx + x), (uint32_t)(dy + y), value);
     }
   }
   return AXG_OK;
+}
+int axg_blit(struct axg_image* d, int32_t dx, int32_t dy, const struct axg_image* s,
+             struct axg_rect r, const struct axg_rect* clip, const struct axg_blend* blend) {
+  return axg_blit_masked(d, dx, dy, s, r, clip, blend, NULL);
 }
 int axg_export_shades(const struct axg_image* s, uint8_t* d, size_t bytes, size_t stride,
                       uint8_t levels, int dither) {

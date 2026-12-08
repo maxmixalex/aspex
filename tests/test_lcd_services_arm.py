@@ -163,7 +163,11 @@ class LCDArmContracts(unittest.TestCase):
     def test_actual_adapters_all_shades_and_packed_positions(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aspex-lcd-arm-") as temporary:
             elf = Path(temporary) / "lcd.elf"
-            subprocess.run(build_command(elf), check=True, capture_output=True, text=True)
+            try:
+                command = build_command(elf)
+            except FileNotFoundError:
+                self.skipTest("ARM GCC is required; this contract is mandatory in the ARM gate")
+            subprocess.run(command, check=True, capture_output=True, text=True)
             machine = DrawingMachine(elf)
             for kind in range(3):
                 for shade in range(8):

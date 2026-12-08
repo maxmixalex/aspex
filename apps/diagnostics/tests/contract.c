@@ -18,6 +18,9 @@ static unsigned restorations, last_wait_draws, enforce_ui;
 static unsigned display_requests, requested_draws, expect_display;
 static unsigned cancel_after = UINT_MAX, fail_allocate, fail_free;
 static unsigned fat_calls, original_calls;
+#ifdef AX_SERVICE_HARDWARE
+static unsigned hardware_time_calls, hardware_time_failure;
+#endif
 static ax_status fat_error, original_error;
 static struct ax_storage_status fat_value = {65536, 32768, 0, 0};
 static struct ax_storage_space original_value = {100000000, 64000000, 4096};
@@ -110,6 +113,9 @@ static void reset_run(void) {
   cancel_after = UINT_MAX;
   fail_allocate = fail_free = key_count = key_index = 0;
   keys = NULL;
+#ifdef AX_SERVICE_HARDWARE
+  hardware_time_calls = hardware_time_failure = 0;
+#endif
 }
 
 #ifdef AX_API_V1_8_BYTES
@@ -209,7 +215,14 @@ static ax_status hardware_read(void* context, struct ax_hardware_snapshot* outpu
 }
 static ax_status hardware_time(void* context, ax_u32* output) {
   CHECK(context == &scope_token);
-  *output = 7;
+  if (enforce_ui && !(hardware_time_calls & 1u)) {
+    CHECK(draws > last_wait_draws);
+    CHECK(!expect_display || (display_requests && requested_draws == draws));
+  }
+  ++hardware_time_calls;
+  if (hardware_time_calls == hardware_time_failure)
+    return AX_E_UNAVAILABLE;
+  *output = hardware_time_calls == 1 ? 0xffffffe0u : 0x30u;
   return AX_OK;
 }
 static struct ax_hardware_api hardware_api = {sizeof(hardware_api), AX_HARDWARE_VERSION,
@@ -244,6 +257,7 @@ static ax_status query(void* context, ax_u32 id, ax_u32 version, struct ax_servi
     hardware_api.size = hardware_invalid == 9 ? sizeof(hardware_api) - 1 : sizeof(hardware_api);
     hardware_api.version = hardware_invalid == 10 ? 0 : AX_HARDWARE_VERSION;
     hardware_api.snapshot = hardware_invalid == 11 ? NULL : hardware_read;
+    hardware_api.microseconds = hardware_invalid == 15 ? NULL : hardware_time;
     return AX_OK;
   }
 #endif
@@ -405,7 +419,7 @@ int main(void) {
   CHECK(info.hardware_status == AX_OK && info.hardware.cpu_hz == 24000000);
   CHECK(info.hardware.valid ==
         (AX_HW_VALID_CPU | AX_HW_VALID_MICROSECONDS | AX_HW_VALID_RTC_SECONDS));
-  for (hardware_invalid = 1; hardware_invalid <= 14; ++hardware_invalid) {
+  for (hardware_invalid = 1; hardware_invalid <= 15; ++hardware_invalid) {
     struct ax_hardware_snapshot output = {.size = sizeof(output), .chip_id = 0xABCDEF01};
     struct ax_hardware_snapshot unchanged = output;
     unsigned calls = hardware_calls;
@@ -419,6 +433,36 @@ int main(void) {
   hardware_invalid = 0;
   diag_collect(&api, &info);
   CHECK(info.hardware_status == AX_OK && info.hardware.cpu_hz == 24000000);
+  reset_run();
+  diag_measure(&ui, DIAG_INTEGER, &result);
+  CHECK(result.status == AX_OK && result.completed == 16384 && result.timed &&
+        result.timer_hz == 1000000 && result.started == 0xffffffe0u && result.ended == 0x30u &&
+        result.delta == 80 && hardware_time_calls == 2 && !times);
+  reset_run();
+  cancel_after = 3;
+  diag_measure(&ui, DIAG_INTEGER, &result);
+  CHECK(result.status == AX_E_CANCELLED && result.completed == 768 && result.timed &&
+        result.timer_hz == 1000000 && result.delta == 80 && hardware_time_calls == 2 && !times);
+  reset_run();
+  hardware_time_failure = 1;
+  diag_measure(&ui, DIAG_INTEGER, &result);
+  CHECK(result.status == AX_OK && result.completed == 16384 && result.timed && !result.timer_hz &&
+        result.delta == 32 && hardware_time_calls == 1 && times == 2);
+  reset_run();
+  hardware_time_failure = 2;
+  diag_measure(&ui, DIAG_INTEGER, &result);
+  CHECK(result.status == AX_OK && result.completed == 16384 && !result.timed &&
+        result.timer_hz == 1000000 && !result.ended && !result.delta && hardware_time_calls == 2 &&
+        !times);
+  for (hardware_invalid = 1; hardware_invalid <= 15; ++hardware_invalid) {
+    if (hardware_invalid == 12 || hardware_invalid == 13)
+      continue; /* A failed full snapshot does not invalidate the independent fast timer. */
+    reset_run();
+    diag_measure(&ui, DIAG_INTEGER, &result);
+    CHECK(result.status == AX_OK && result.completed == 16384 && result.timed && !result.timer_hz &&
+          result.delta == 32 && !hardware_time_calls && times == 2);
+  }
+  hardware_invalid = 0;
 #endif
   for (information_invalid = 1; information_invalid <= 7; ++information_invalid) {
     before = fat_calls;

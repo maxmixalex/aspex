@@ -102,8 +102,16 @@ def execute(output: Path, offset: int) -> dict[str, object]:
     rows = [
         dict(
             zip(
-                ("api_peak", "engine_peak", "polls", "publications", "file_reads", "status"),
-                struct.unpack("<6I", u.mem_read(symbols["fixture_records"] + index * 24, 24)),
+                (
+                    "api_peak",
+                    "engine_peak",
+                    "polls",
+                    "publications",
+                    "file_reads",
+                    "status",
+                    "api_allocations",
+                ),
+                struct.unpack("<7I", u.mem_read(symbols["fixture_records"] + index * 28, 28)),
                 strict=True,
             )
         )
@@ -111,6 +119,8 @@ def execute(output: Path, offset: int) -> dict[str, object]:
     ]
     result = u.reg_read(UC_ARM_REG_R0)
     live, files = scalar("fixture_live"), scalar("fixture_file_open")
+    heap_budget = scalar("fixture_heap_budget")
+    engine_peak = max((row["engine_peak"] for row in rows), default=0)
     passed = (
         result == 0
         and u.reg_read(UC_ARM_REG_PC) == stop
@@ -119,6 +129,8 @@ def execute(output: Path, offset: int) -> dict[str, object]:
         and cases == CASE_COUNT
         and live == 0
         and files == 0
+        and heap_budget == 32768
+        and engine_peak <= heap_budget
         and stack <= metrics["min_sp"] <= initial_sp
     )
     report: dict[str, object] = {
@@ -137,6 +149,9 @@ def execute(output: Path, offset: int) -> dict[str, object]:
         "stack_observed_bytes": initial_sp - metrics["min_sp"],
         "stack_balanced_at_return": u.reg_read(UC_ARM_REG_SP) == initial_sp,
         "app_allocator_peak_bytes": scalar("fixture_peak"),
+        "app_allocator_calls": scalar("fixture_calls"),
+        "engine_heap_budget_bytes": heap_budget,
+        "engine_allocator_peak_bytes": engine_peak,
         "app_allocator_live_at_return": live,
         "file_handles_live_at_return": files,
         "file_handles_peak": scalar("fixture_file_peak"),

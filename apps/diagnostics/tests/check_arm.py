@@ -92,6 +92,8 @@ def alphabet() -> dict[tuple[int, ...], str]:
 
 
 def check(path: Path, output: Path, scenario: str, api_minor: int) -> dict[str, object]:
+    output = output / path.stem
+    output.mkdir(parents=True, exist_ok=True)
     app = parse(path.read_bytes())
     payload = bytearray(app.payload)
     for offset in app.relocations:
@@ -144,7 +146,7 @@ def check(path: Path, output: Path, scenario: str, api_minor: int) -> dict[str, 
     key_index = 0
     allocations: dict[int, int] = {}
     next_allocation, peak_heap, allocation_calls = HEAP, 0, 0
-    polls = times = redraws = graphics_calls = storage_calls = text_calls = 0
+    polls = times = hardware_times = redraws = graphics_calls = storage_calls = text_calls = 0
     display_requests = draws = requested_draws = 0
     borrowed = False
     calls: dict[int, int] = {}
@@ -175,6 +177,7 @@ def check(path: Path, output: Path, scenario: str, api_minor: int) -> dict[str, 
             {
                 "sha256": hashlib.sha256(canvas).hexdigest(),
                 "time_calls": times,
+                "microsecond_calls": hardware_times,
                 "lines": {str(y): line_text(y) for y in range(121)},
             }
         )
@@ -183,6 +186,7 @@ def check(path: Path, output: Path, scenario: str, api_minor: int) -> dict[str, 
         nonlocal next_allocation, peak_heap, allocation_calls, polls, times, redraws
         nonlocal graphics_calls, storage_calls, text_calls, key_index
         nonlocal display_requests, requested_draws, borrowed
+        nonlocal hardware_times
         del size, user
         if not TRAPS <= address < RETURN:
             return
@@ -330,6 +334,22 @@ def check(path: Path, output: Path, scenario: str, api_minor: int) -> dict[str, 
                     0,
                 ),
             )
+        elif offset == 0x224:
+            assert a == CONTEXT
+            first = hardware_times % 2 == 0
+            hardware_times += 1
+            if scenario == "timer_start_failure":
+                value = -6
+            else:
+                if first:
+                    assert "RUNNING" in line_text(39)
+                    if expects_request:
+                        assert display_requests and requested_draws == draws
+                    frame()
+                if scenario == "timer_end_failure" and not first:
+                    value = -6
+                else:
+                    uc.mem_write(b, words(0xFFFFFFE0 if first else 0x30))
         elif offset == 0x208:
             assert a == CONTEXT and bytes(uc.mem_read(b, 4)) == words(44)
             uc.mem_write(b, words(44, 1, 256, 127, 6, 1, 7, 3, 3, 3, 2))
@@ -389,6 +409,7 @@ def check(path: Path, output: Path, scenario: str, api_minor: int) -> dict[str, 
     assert len(menu_frames) == len(keys) and redraws == 1 and not borrowed
     assert bool(display_requests) == expects_request
     assert menu_frames[0]["time_calls"] == 0, "Work started without the F3 action"
+    assert menu_frames[0]["microsecond_calls"] == 0, "Timer started without the F3 action"
     text_frames = [json.dumps(item["lines"]) for item in menu_frames]
     if is_system:
         assert "BATTERY --" in text_frames[-1]
@@ -427,7 +448,20 @@ def check(path: Path, output: Path, scenario: str, api_minor: int) -> dict[str, 
             if index in (5, 7) and api_minor < 8:
                 assert "UNAVAILABLE" in text and "ELAPSED TICKS --" in text
             else:
-                assert "COMPLETE" in text and "ELAPSED TICKS 32" in text
+                high_resolution = api_minor >= 8 and scenario not in (
+                    "hardware_unavailable",
+                    "short_hardware",
+                    "short_query_prefix",
+                    "timer_start_failure",
+                )
+                elapsed = (
+                    "ELAPSED (US) --"
+                    if high_resolution and scenario == "timer_end_failure"
+                    else "ELAPSED (US) 80"
+                    if high_resolution
+                    else "ELAPSED TICKS 32"
+                )
+                assert "COMPLETE" in text and elapsed in text
             if index in (6, 7) and (index == 6 or api_minor >= 8):
                 assert "CHARACTERS 256" in text
         assert graphics_calls == (8 if api_minor >= 8 else 0)
@@ -456,6 +490,7 @@ def check(path: Path, output: Path, scenario: str, api_minor: int) -> dict[str, 
         "batch_submissions": graphics_calls,
         "storage_status_calls": storage_calls,
         "raw_timer_calls": times,
+        "hardware_microsecond_calls": hardware_times,
         "api_calls_by_offset": calls,
         "frames": frames,
         "original_os_execution": False,
@@ -490,9 +525,17 @@ def main() -> None:
         if args.api_minor >= 8
         else ("information",)
     )
+    benchmark_cases: tuple[str, ...] = ("benchmarks", "cancel", "allocation_failure")
+    if args.api_minor >= 8:
+        benchmark_cases += (
+            "hardware_unavailable",
+            "short_hardware",
+            "timer_start_failure",
+            "timer_end_failure",
+        )
     for name, cases in (
         ("system-information-0.1.0.axf", information_cases),
-        ("bounded-benchmark-0.1.0.axf", ("benchmarks", "cancel", "allocation_failure")),
+        ("bounded-benchmark-0.1.0.axf", benchmark_cases),
     ):
         for scenario in cases:
             record = check(args.dist / name, args.out, scenario, args.api_minor)

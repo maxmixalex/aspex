@@ -61,13 +61,24 @@ positional precision is checked before use; this is not a claim of physical
 eight-level or 256-level LCD output. Only the known opaque version-1 table is
 called. All data remains owned until the synchronous submission returns.
 
-Results show raw `time_now` start/end and unsigned 32-bit modulo difference.
-The timer is in original firmware units, **not calibrated milliseconds**. The
+Results use the optional hardware service's nominal 1 MHz microsecond counter
+when its validated fast path is available. They show `Elapsed (us)` and retain
+the exact start/end values on the information page. This counter is independent
+of configured CPU dividers; it does not measure CPU cycles or establish external
+clock calibration. The first and last samples use the same service table within
+one foreground invocation. If the last sample fails, timing is unavailable while
+the workload's completed count and status remain intact.
+
+Without that service, or if the first microsecond sample fails, the entire
+measurement uses the original `time_now` counter. Its result is labeled
+`Elapsed ticks`; this unknown scale is **not converted to milliseconds**.
+Both paths use unsigned 32-bit modulo subtraction and require an interval shorter
+than one wrap within one uninterrupted counter lifetime. The
 interval includes nonblocking key polling and workload bookkeeping. Setup,
 query/describe, initial UI painting and final result painting are outside the
 interval. RUNNING is drawn and a display request is issued before timing starts
-when the service is available. A zero delta is valid at the timer's unknown resolution. Multiple
-wraps or clock discontinuities cannot be resolved by this API. No CPU frequency,
+when the service is available. A zero delta is valid at the selected timer's resolution. Multiple
+wraps or clock discontinuities cannot be resolved by two samples. No CPU frequency,
 operations-per-second or bandwidth-per-second is inferred. Unsupported jobs
 show **NO TIMING COLLECTED**; cancellation and errors report partial completed
 work. Integer/float/copy/allocation checksums keep results observable. Float
@@ -98,9 +109,19 @@ python apps/diagnostics/tests/check_arm.py --dist dist/diagnostics-v18 \
 ```
 
 The ARM check relocates and executes the packaged AXFs, exercises start/cancel,
-unknown/error capacities, timer wrap, bounded allocation failure and normal
+unknown/error capacities, both timer wraps, absent/malformed hardware service,
+first/last microsecond sample failure, bounded allocation failure and normal
 resource release. Display fixtures check request ordering and retention of the
 managed surface lease; they do not simulate completed LCD transfer. Screenshots are rasters of public API fixture calls with
 synthetic timer/capacity data. They are not original OS screenshots, physical
 display observations or hardware benchmark results. Root integration still
 needs actual Runtime/model execution and physical acceptance.
+
+## 计时口径
+
+Benchmark 优先使用硬件服务提供的标称 1 MHz 微秒计数器，结果显示“耗时(微秒)”。
+它独立于 CPU 分频配置，不是 CPU 周期，也不代表已经完成外部时钟校准。服务缺失、
+描述符无效或首次读取失败时，整次测量回退到原厂原始计数，显示“计时差值”，不换算为毫秒。
+若末次微秒读取失败，保留已完成工作量，但将时间显示为不可用，绝不混用两个时钟相减。
+测量包含按键检查和工作量记账，不含服务发现、初始界面与结果绘制。一次计数回绕由无符号差值处理；
+多次回绕、计数器重启或中断生命周期不能由两个采样值辨认。

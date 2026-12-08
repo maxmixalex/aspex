@@ -128,29 +128,94 @@ text. Conversion success does not imply that the original font has a glyph.
 
 ## Software images / 软件图像
 
-`softgfx` operates on caller-owned Gray8 or MSB-first Mono1 buffers. Gray8 uses
-0 for white and 255 for black; Mono1 uses 1 for black. It supports clipped
-fills, pixels, blits, uniform alpha, a transparency key, a compact ASCII font,
-and optional spatial dithering when exporting logical shades. Dimensions,
-strides and extents are checked; padding remains unchanged. Overlapping copies
-of the same image have memmove semantics. Aliased different views are rejected.
+`softgfx` operates on caller-owned software buffers. Existing format values and
+`axg_image`, `axg_rect` and `axg_blend` layouts are unchanged. Gray2 and Gray4 are
+additive formats; they do not change any native service table or LCD mode.
 
-`softgfx` 操作由调用者持有的 Gray8 或高位优先 Mono1 缓冲区。Gray8 中 0 为白、
-255 为黑；Mono1 中 1 为黑。支持裁剪填充、像素、区域复制、统一透明度、透明色键、
-紧凑 ASCII 字体，以及导出逻辑灰度时的空间抖动。尺寸、步幅和缓冲区范围经过
-检查，填充字节保持不变。同一图像的重叠复制具有 memmove 语义；重叠的不同视图
-会被拒绝。
+| Format | Value | Pixels per byte | Decoded intensity | Minimum row bytes |
+| --- | ---: | ---: | --- | --- |
+| `AXG_GRAY8` | 1 | 1 | Stored byte, 0 white to 255 black | width |
+| `AXG_MONO1` | 2 | 8 | 0 or 255 | ceil(width/8) |
+| `AXG_GRAY2` | 3 | 4 | code × 85 | ceil(width/4) |
+| `AXG_GRAY4` | 4 | 2 | code × 17 | ceil(width/2) |
 
-Gray8 is a software representation. It does **not** enable or claim 256 physical
-LCD gray levels, asynchronous refresh, DMA, a display driver, or double buffering.
-The example submits its Mono1 canvas and Gray8 rectangle through optional graphics
-service ID 2, draws Unicode through text service ID 1, then requests presentation
-through display service ID 5. Older ABI 1.7 environments use the existing line
-adapter and periodic refresh without calling redraw for frame presentation.
+Packed samples run from the most significant bits to the least significant
+bits. Thus Gray2 byte `0x1B` represents intensities `0,85,170,255`; Gray4 byte
+`0x2D` represents `34,221`. Pixel/fill shades and transparency keys always use
+0..255 intensity, not raw packed sample codes. Packed writes round to the
+nearest sample: `floor((intensity * max_code + 127) / 255)`. Mono1 retains its
+existing threshold at 128. Conversion is logical integer intensity arithmetic,
+not a claim of photometric linearity or a calibrated physical alpha blend.
 
-Gray8 是软件像素表示，不表示已实现 256 级物理 LCD 灰度、异步刷新、DMA、显示
-驱动或双缓冲。示例通过 ID2 批量图形服务提交图像、ID1 字体服务绘制 Unicode，
-最后由 ID5 请求显示；旧 ABI 1.7 使用线段适配与周期刷新，不用 redraw 提交帧。
+Dimensions must be nonzero and at most `INT32_MAX`. The byte stride must cover
+one complete packed row; the checked extent is `(height-1)*stride + row_bytes`,
+so trailing padding after the final row is optional. Extent and pointer-range
+overflow reject before writing. Unused low bits of a partial final byte and
+all row padding remain unchanged. Fills, pixels, text, format conversion and
+logical-shade export work with all four formats.
+
+`axg_blit` retains its original opaque/uniform-alpha/color-key behavior.
+`axg_blit_masked` adds an independent `axg_mask` descriptor; a null mask is the
+same operation as `axg_blit`. Mask `(x,y)` corresponds to the requested source
+rectangle's top-left. Operation offset `(i,j)` reads source `(source.x+i,
+source.y+j)`, mask `(mask.x+i,mask.y+j)`, and destination `(dx+i,dy+j)`.
+Source bounds, destination bounds, optional destination clip and mask bounds
+intersect; they never shift these coordinate relationships.
+
+Any format may supply mask coverage. Decoded mask 0 skips the pixel, 255 gives
+full coverage, and intermediate values give partial coverage. Let uniform alpha
+be `a` (255 when the blend descriptor is null) and decoded coverage be `c`:
+
+```
+effective_alpha = floor((a*c + 127) / 255)
+intensity = floor((source*effective_alpha + destination*(255-effective_alpha) + 127) / 255)
+```
+
+The destination is then quantized to its packed precision. These two rounding
+steps are intentional. The key compares decoded source intensity before blending;
+for a Gray2 code 2, the matching key is 170, not 2. Alpha 0 and coverage 0 preserve
+the destination exactly.
+
+Same-image source/destination overlap has snapshot/memmove semantics, including
+packed sub-byte shifts, masks, keys and alpha. Different overlapping image views
+are rejected. A mask's complete checked byte extent, including inter-row padding,
+must not overlap the destination; source/mask aliasing is allowed while both
+remain read-only. Validation and overlap rejection precede writes even for
+alpha 0 or an empty clip. Descriptors themselves must remain immutable and
+outside writable destination storage for the call. Operations allocate nothing
+and use constant temporary storage; work scales with the clipped pixel count.
+Applications can split large copies into tiles when they need cancellation.
+
+```c
+struct axg_blend blend = {192, 0, 1}; /* alpha 192/255, source key = white */
+struct axg_mask coverage = {&mask_image, 0, 0};
+int status = axg_blit_masked(&canvas, 8, 4, &sprite,
+    (struct axg_rect){0, 0, sprite.width, sprite.height}, &destination_clip,
+    &blend, &coverage);
+```
+
+`axg_export_shades` keeps its existing unpacked `levels=1` or `levels=7` output,
+with optional fixed 4×4 spatial dithering. It does not return original LCD-packed
+bytes. Gray2/Gray4 images must be converted/exported before use with the existing
+native graphics API; their enum values are not native service formats. Software
+Gray2 is also distinct from the original 3/3/2 storage layout. None of these
+formats enables 16/256 physical LCD shades, asynchronous refresh, DMA, another
+display driver or double buffering.
+
+The [Packed Graphics example](examples/packed-graphics/README.md) is an independent
+AXF with format/mask/alpha/key/dither controls and clipping through arrow movement.
+The older [math/graphics example](examples/optional-libraries/README.md) keeps its
+Mono1/Gray8 interfaces and separately recorded original-OS acceptance.
+
+`softgfx` 的四种格式都属于调用者持有的软件图像：Mono1、Gray2、Gray4 按字节高位
+优先排列，分别解码为 2、4、16 个逻辑强度，Gray8 使用 0..255。填充、像素、色键
+参数仍使用 0..255，写入打包图像时舍入到最近的样本；行填充和尾字节未用低位不变。
+新增遮罩函数不改变原结构布局。遮罩原点对应请求源矩形的左上角；源、目标、裁剪
+和遮罩边界取交集，坐标关系保持不变。遮罩零为透明，255 为全覆盖，中间值与统一
+透明度相乘后再混合，最后量化目标。色键比较解码后的强度，Gray2 样本 2 的色键是
+170。相同图像支持重叠快照语义；不同重叠视图、目标与遮罩的范围重叠均在写入前拒绝。
+库不分配内存，也不修改 Runtime 或显示硬件；这些逻辑格式不代表 16/256 级实体
+LCD 输出。示例先导出逻辑灰度，通过现有 API 绘制，显示请求和退出恢复仍然分离。
 
 ## Mathematical layout / 数学排版
 
@@ -190,15 +255,22 @@ Its [Memory Benchmark](examples/memory-benchmark/README.md) is a separate AXF.
 
 Host tests compare UTF encodings for every Unicode scalar against an independent
 Python reference, exercise invalid encodings and atomic error behavior, compare
-6,000 image copies against snapshot-based references, and check all mathematical
+100,000 image copies against snapshot-based references, all 65,536 alpha/coverage
+pairs and 17,408 quantization/padding combinations, and check all mathematical
 templates and malformed trees under address/undefined-behavior sanitizers.
-The maintained ARM build compiles all five archives and the standalone examples;
+The direct ARM and Thumb contracts additionally execute 4,800 snapshot cases,
+200 directed overlapping copies and all 17,408 quantization/padding combinations
+per ISA, plus alpha boundary cases. The standalone packed example compares every
+canvas with an independent pixel oracle after relocation.
+The maintained ARM build compiles all six archives and the standalone examples;
 Clang checks both host and ARM compilation contexts. Original-OS, LCD and physical
 device acceptance must be recorded separately for a particular AXF.
 
 主机测试逐个比较全部 Unicode 标量与独立 Python 编码结果，检查非法编码及错误
-原子性，以快照参考实现比较 6,000 次图像复制，并在地址和未定义行为检测器下
-检查各数学模板及畸形树。正式 ARM 构建覆盖五个静态库及独立示例，Clang 覆盖
+原子性，以快照参考实现比较 100,000 次图像复制、全部 65,536 个透明度与覆盖率组合和
+17,408 个量化／填充组合，并在地址和未定义行为检测器下
+检查各数学模板及畸形树。实际 ARM 与 Thumb 合约另行验证复制、重叠、透明度及全部量化／填充组合。
+正式 ARM 构建覆盖六个静态库及独立示例，Clang 覆盖
 主机与 ARM 编译配置。原厂系统、LCD 和实体设备验收需对具体 AXF 另行记录。
 
 ## Source-based math documents / 数学文档与结果复用

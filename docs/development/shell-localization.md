@@ -42,6 +42,13 @@ light column band. Its descriptive footer never implies that an AXF is valid.
 | 6 | CPU load if verified, otherwise measured frequency |
 | 7 | Clock |
 
+In the browser's two-volume mode, the Aspex volume label also identifies the
+application; there is no second Aspex title. The two labelled bars use equal
+88-pixel outlines with 84-pixel ratio interiors. They show separate logical
+free-space ratios, not additive capacity. Unknown values show `?` inside their
+own bar. Tree view keeps its distinct title and narrower two-volume status
+region; the other header modes retain their existing title and layout.
+
 The optional internal telemetry callback reports explicit known bits. Unknown,
 failed or out-of-range readings display `--`; voltage is never converted into
 an invented percentage, and frequency is never labelled as CPU load. A selected
@@ -97,7 +104,7 @@ and does not repeat startup migration. Old providers retain synchronous launch.
 This boundary releases Shell data; unloading Shell code requires a separate
 module lifecycle and is not implied by this contract.
 
-`python tools/render_shell_fixture.py` generates six frames using the production
+`python tools/render_shell_fixture.py` generates nine frames using the production
 C renderer, real host file operations and SDK ASCII fallback. The image manifest
 labels synthetic fixture data explicitly. These are layout review aids, not
 original-OS or Chinese-font acceptance screenshots.
@@ -128,6 +135,11 @@ Shell 核对小字体度量后使用五行文件、七行选项及六个完整�
 时间。未知原厂语言回退英文；缺少字库时保留已选中文偏好并显示提示。
 设置按“显示”和“文件”分组，选项打开时定位当前值。文件列表显示紧凑路径、
 名称／类型／大小、选择数量及独立位置计数；页脚描述不表示应用已经验证。
+
+文件浏览器的双卷模式只显示一次 Aspex 名称，同时标识应用与内部卷。两个卷名
+各自对应等宽容量条，外框宽 88 像素、比例区域宽 84 像素。两条表示各卷独立的
+可用比例，容量不能相加；未知值在对应条内显示 `?`。目录树仍保留独立标题和
+较窄的双卷区域，其他顶部模式维持原有标题与布局。
 
 电池百分比、CPU 负载、电压、频率和时间均通过独立的已知位标记。缺失、失败或
 越界数据显示 `--`。电压不换算成未经标定的电量百分比，频率不冒充负载。

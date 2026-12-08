@@ -11,12 +11,177 @@
 #include <unwind.h>
 static const struct ax_api* current;
 static int last_errno;
+#ifdef CAS_COMPONENT
+/* Engine allocations are short lived and mostly tens of bytes. Forwarding
+ * each one to the original allocator multiplies its headers and bucket waste.
+ * These private arenas have no fixed reservation or replacement heap quota:
+ * eigen_malloc still charges its real 32 KiB budget, and every arena belongs
+ * to the application's public allocator until its last object is released.
+ * Leave headroom below 2 KiB for the public scope and original allocator;
+ * this is a request size, never a claim about available physical pages. */
+#define ARENA_REQUEST_BYTES 1984u
+#define MALLOC_ALIGNMENT _Alignof(max_align_t)
+struct arena {
+  struct arena* next;
+  void* raw;
+  size_t bytes;
+  unsigned allocations;
+};
+struct arena_block {
+  size_t span, requested;
+};
+static struct arena* arenas;
+static size_t aligned(size_t bytes) {
+  return (bytes + MALLOC_ALIGNMENT - 1) & ~(size_t)(MALLOC_ALIGNMENT - 1);
+}
+static struct arena_block* first_block(struct arena* arena) {
+  return (struct arena_block*)((unsigned char*)arena + aligned(sizeof(*arena)));
+}
+static struct arena_block* following(struct arena* arena, struct arena_block* block) {
+  unsigned char* next = (unsigned char*)block + block->span;
+  unsigned char* end = (unsigned char*)first_block(arena) + arena->bytes;
+  return next < end ? (struct arena_block*)next : NULL;
+}
+static void merge_free(struct arena* arena, struct arena_block* block) {
+  struct arena_block* next;
+  while ((next = following(arena, block)) && !next->requested)
+    block->span += next->span;
+}
+static void split_block(struct arena* arena, struct arena_block* block, size_t span) {
+  size_t rest = block->span - span;
+  if (rest >= aligned(sizeof(*block)) + MALLOC_ALIGNMENT) {
+    struct arena_block* tail = (struct arena_block*)((unsigned char*)block + span);
+    *tail = (struct arena_block){rest, 0};
+    block->span = span;
+    merge_free(arena, tail);
+  }
+}
+struct location {
+  struct arena** owner;
+  struct arena_block *block, *previous;
+};
+static int locate(void* pointer, struct location* location) {
+  for (struct arena** owner = &arenas; *owner; owner = &(*owner)->next) {
+    struct arena_block* previous = NULL;
+    for (struct arena_block* block = first_block(*owner); block;
+         previous = block, block = following(*owner, block))
+      if (block->requested && (unsigned char*)block + aligned(sizeof(*block)) == pointer) {
+        *location = (struct location){owner, block, previous};
+        return 1;
+      }
+  }
+  return 0;
+}
+void* malloc(size_t bytes) {
+  if (!bytes)
+    bytes = 1;
+  size_t header = aligned(sizeof(struct arena_block));
+  size_t overhead = aligned(sizeof(struct arena)) + header + 2 * (MALLOC_ALIGNMENT - 1);
+  if (!current || bytes > UINT32_MAX - overhead)
+    return NULL;
+  size_t span = header + aligned(bytes);
+  struct arena* arena = arenas;
+  struct arena_block* block = NULL;
+  for (; arena; arena = arena->next) {
+    for (block = first_block(arena); block; block = following(arena, block))
+      if (!block->requested && block->span >= span)
+        break;
+    if (block)
+      break;
+  }
+  if (!block) {
+    size_t request = aligned(sizeof(*arena)) + span + MALLOC_ALIGNMENT - 1;
+    if (request < ARENA_REQUEST_BYTES)
+      request = ARENA_REQUEST_BYTES;
+    void* raw = current->mem_alloc(current->context, (ax_u32)request);
+    if (!raw)
+      return NULL;
+    arena = (struct arena*)(((uintptr_t)raw + MALLOC_ALIGNMENT - 1) &
+                            ~(uintptr_t)(MALLOC_ALIGNMENT - 1));
+    size_t prefix = (size_t)((unsigned char*)arena - (unsigned char*)raw);
+    size_t usable = (request - prefix - aligned(sizeof(*arena))) & ~(size_t)(MALLOC_ALIGNMENT - 1);
+    *arena = (struct arena){arenas, raw, usable, 0};
+    arenas = arena;
+    block = first_block(arena);
+    *block = (struct arena_block){usable, 0};
+  }
+  split_block(arena, block, span);
+  block->requested = bytes;
+  ++arena->allocations;
+  return (unsigned char*)block + header;
+}
+void free(void* pointer) {
+  struct location found;
+  if (!pointer || !current || !locate(pointer, &found))
+    return;
+  struct arena* arena = *found.owner;
+  found.block->requested = 0;
+  --arena->allocations;
+  merge_free(arena, found.block);
+  if (found.previous && !found.previous->requested)
+    merge_free(arena, found.previous);
+  if (!arena->allocations) {
+    struct arena* next = arena->next;
+    if (current->mem_free(current->context, arena->raw) == AX_OK)
+      *found.owner = next;
+  }
+}
+void* realloc(void* pointer, size_t bytes) {
+  if (!pointer)
+    return malloc(bytes);
+  if (!bytes) {
+    free(pointer);
+    return NULL;
+  }
+  struct location found;
+  if (!current || !locate(pointer, &found) ||
+      bytes > UINT32_MAX - aligned(sizeof(struct arena_block)) - MALLOC_ALIGNMENT)
+    return NULL;
+  struct arena* arena = *found.owner;
+  size_t span = aligned(sizeof(struct arena_block)) + aligned(bytes);
+  size_t old = found.block->requested;
+  struct arena_block* next = following(arena, found.block);
+  if (span <= found.block->span ||
+      (next && !next->requested && span <= found.block->span + next->span)) {
+    if (span > found.block->span)
+      found.block->span += next->span;
+    split_block(arena, found.block, span);
+    found.block->requested = bytes;
+    return pointer;
+  }
+  void* result = malloc(bytes);
+  if (result) {
+    memcpy(result, pointer, old < bytes ? old : bytes);
+    free(pointer);
+  }
+  return result;
+}
+unsigned cas_runtime_end(void) {
+  unsigned retained = 0;
+  for (struct arena** owner = &arenas; *owner;) {
+    struct arena* arena = *owner;
+    struct arena* next = arena->next;
+    retained += arena->allocations;
+    if (current->mem_free(current->context, arena->raw) == AX_OK)
+      *owner = next;
+    else {
+      ++retained;
+      owner = &arena->next;
+    }
+  }
+  /* A failed release remains owned and may be retried before unloading. */
+  if (!arenas)
+    current = NULL;
+  return retained;
+}
+#else
 struct allocation {
   struct allocation *next, *previous;
   void* raw;
   size_t size;
 };
 static struct allocation* owned;
+#endif
 int cas_runtime_begin(const struct ax_api* api) {
   if (!api || api->magic != AX_API_MAGIC || api->major != 1 || api->minor < 4 ||
       api->size < AX_API_V1_4_BYTES || !api->context || !api->mem_alloc || !api->mem_free ||
@@ -32,6 +197,7 @@ const struct ax_api* aspex_api(void) {
 int* __errno(void) {
   return &last_errno;
 }
+#ifndef CAS_COMPONENT
 void* malloc(size_t bytes) {
   if (!bytes)
     bytes = 1;
@@ -70,6 +236,7 @@ unsigned cas_runtime_end(void) {
   current = NULL;
   return retained;
 }
+#endif
 void* calloc(size_t n, size_t bytes) {
   if (bytes && n > SIZE_MAX / bytes)
     return NULL;
@@ -78,6 +245,7 @@ void* calloc(size_t n, size_t bytes) {
     memset(result, 0, n * bytes);
   return result;
 }
+#ifndef CAS_COMPONENT
 void* realloc(void* pointer, size_t bytes) {
   if (!pointer)
     return malloc(bytes);
@@ -93,6 +261,8 @@ void* realloc(void* pointer, size_t bytes) {
   }
   return result;
 }
+#endif
+#if defined(__arm__)
 _Unwind_Reason_Code __aeabi_unwind_cpp_pr0(_Unwind_State state, _Unwind_Control_Block* exception,
                                            struct _Unwind_Context* context) {
   (void)state;
@@ -100,6 +270,7 @@ _Unwind_Reason_Code __aeabi_unwind_cpp_pr0(_Unwind_State state, _Unwind_Control_
   (void)context;
   return _URC_FAILURE;
 }
+#endif
 #ifndef CAS_COMPONENT
 extern int main(void);
 ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,

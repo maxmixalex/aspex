@@ -19,7 +19,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -105,6 +105,8 @@ RECEIPTS = (
     "original-objects-example/build-report.json",
     "hardware-example/build-report.json",
     "hardware-arm/contract.json",
+    "packed-graphics-example/build-report.json",
+    "softgfx-arm/contract.json",
 )
 
 
@@ -219,12 +221,18 @@ def new_output() -> Path:
 
 
 def optional_example_command(
-    build_dir: Path, dist: Path, output: Path, *, source: Path = ROOT
+    build_dir: Path,
+    dist: Path,
+    output: Path,
+    *,
+    source: Path = ROOT,
+    example: Literal["optional-libraries", "packed-graphics"] = "optional-libraries",
 ) -> list[str]:
     """Bind the optional ARM fixture to the current build's AXF and matching ELF."""
     report = load_object(build_dir / "build-report.json")
     records = list_value(report["applications"])
-    manifest = load_object(source / "sdk/examples/optional-libraries/manifest.json")
+    example_root = source / "sdk/examples" / example
+    manifest = load_object(example_root / "manifest.json")
     applications = list_value(manifest["apps"])
     if len(records) != 1 or len(applications) != 1:
         raise ValueError("Expected one optional SDK example build")
@@ -259,7 +267,10 @@ def optional_example_command(
     return [
         sys.executable,
         "-I",
-        str(source / "sdk/examples/optional-libraries/tests/check_optional_arm.py"),
+        str(
+            example_root
+            / ("tests/check_optional_arm.py" if example == "optional-libraries" else "check_arm.py")
+        ),
         "--axf",
         str(axf),
         "--elf",
@@ -409,6 +420,28 @@ def build(output: Path, env: dict[str, str]) -> None:
         ],
         env,
     )
+    run(
+        [
+            sys.executable,
+            "apps/build.py",
+            "--manifest",
+            "sdk/examples/packed-graphics/manifest.json",
+            "--out",
+            str(output / "packed-graphics-example"),
+            "--dist",
+            str(output / "packed-graphics-example/dist"),
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "sdk/tests/check_softgfx_arm.py",
+            "--out",
+            str(output / "softgfx-arm"),
+        ],
+        env,
+    )
 
 
 def recorded_commands(output: Path) -> list[list[str]]:
@@ -532,13 +565,13 @@ def compile_entries(
     flags: list[str] = []
     arguments = iter(command[1:])
     for argument in arguments:
-        if argument == "-o":
+        if argument in ("-o", "-L"):
             next(arguments)
         elif (
             argument in inputs
             or argument.endswith((".o", ".a", ".S", ".s"))
             or argument in ("-c", "-no-pie", "-nostdlib", "-shared")
-            or argument.startswith(("-Wl,", "-l"))
+            or argument.startswith(("-Wl,", "-l", "-L"))
         ):
             continue
         elif argument in ("-mthumb-interwork", "-Wa,--noexecstack"):
@@ -627,6 +660,15 @@ def test_contracts(output: Path, env: dict[str, str]) -> None:
     run([sys.executable, "-m", "unittest", "tests.test_graphpad_objects", "-v"], env)
     run([sys.executable, "-m", "unittest", "tests.test_sdk_overlay", "-v"], env)
     run([sys.executable, "services/tests/check_hardware.py"], env)
+    run(
+        optional_example_command(
+            output / "packed-graphics-example",
+            output / "packed-graphics-example/dist",
+            output / "packed-graphics-arm",
+            example="packed-graphics",
+        ),
+        env,
+    )
     run(
         [sys.executable, "tools/check_overlay_sdk.py", "--out", str(output / "overlay-sdk")],
         env,

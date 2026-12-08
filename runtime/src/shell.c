@@ -776,15 +776,16 @@ static void sector_size(char* out, ax_u32 sectors) {
   else
     append(number(out, sectors / 2048u), "M");
 }
-static void capacity_bar(struct shell* s, ax_i32 x, ax_u32 free, ax_u32 total, int known) {
-  fill(s, x, 2, 54, 8, 0);
-  fill(s, x + 1, 3, 52, 6, 7);
+static void capacity_bar(struct shell* s, ax_i32 x, ax_u32 width, ax_u32 free, ax_u32 total,
+                         int known) {
+  fill(s, x, 2, (ax_i32)width, 8, 0);
+  fill(s, x + 1, 3, (ax_i32)width - 2, 6, 7);
   if (known && total) {
-    ax_u32 width = capacity_ratio(free, total, 50);
-    if (width)
-      fill(s, x + 2, 4, (ax_i32)width, 4, 0);
+    ax_u32 available = capacity_ratio(free, total, width - 4u);
+    if (available)
+      fill(s, x + 2, 4, (ax_i32)available, 4, 0);
   } else
-    text_box(s, x + 25, s->text_service ? 0 : 2, 8, 12, "?", 0);
+    text_box(s, x + ((ax_i32)width - 8) / 2, s->text_service ? 0 : 2, 8, 12, "?", 0);
 }
 static void read_telemetry(struct shell* s, struct ax_shell_telemetry* data) {
   zero(data, sizeof(*data));
@@ -850,18 +851,22 @@ static void telemetry_text(struct shell* s, char* line, const struct ax_shell_te
   } else
     append(p, "--");
 }
-static void status_bar(struct shell* s) {
+static void status_bar(struct shell* s, int compact) {
   if (s->preferences.status == AX_SHELL_STATUS_HIDDEN)
     return;
   int known = !s->disk_status && s->disk.sectors && s->disk.free_sectors != AX_STORAGE_UNKNOWN_FREE;
   if (s->preferences.status == AX_SHELL_STATUS_DUAL_BARS) {
     /* The original allocator contains the disk backing file. These are
      * separate logical free-space ratios and must never be added together. */
-    text_box(s, 66, s->text_service ? 0 : 2, 31, 12, tr(s, AXS_ASPEX), 0);
-    capacity_bar(s, 99, s->disk.free_sectors, s->disk.sectors, known);
-    text_box(s, 168, s->text_service ? 0 : 2, 30, 12, tr(s, AXS_OS), 0);
-    capacity_bar(s, 200, s->original_space.free_bytes, s->original_space.total_bytes,
-                 !s->original_space_status);
+    /* In the browser, Aspex is already the first volume's identity. Use the
+     * whole header for two equal-width bars instead of repeating the title.
+     * Tree view retains its distinct title and the narrower status region. */
+    text_box(s, compact ? 3 : 66, s->text_service ? 0 : 2, 32, 12, tr(s, AXS_ASPEX), 0);
+    capacity_bar(s, compact ? 38 : 99, compact ? 88 : 54, s->disk.free_sectors, s->disk.sectors,
+                 known);
+    text_box(s, compact ? 131 : 168, s->text_service ? 0 : 2, 32, 12, tr(s, AXS_OS), 0);
+    capacity_bar(s, compact ? 166 : 200, compact ? 88 : 54, s->original_space.free_bytes,
+                 s->original_space.total_bytes, !s->original_space_status);
     return;
   }
   char line[128];
@@ -891,7 +896,7 @@ static void header_tick(struct shell* s) {
   if (!s->header_live || s->preferences.status < AX_SHELL_STATUS_BATTERY)
     return;
   fill(s, 60, 0, 196, 12, 7);
-  status_bar(s);
+  status_bar(s, 0);
   present(s);
 }
 static void draw(struct shell* s, int tree) {
@@ -908,9 +913,13 @@ static void draw(struct shell* s, int tree) {
   capacity(s, s->preferences.status == AX_SHELL_STATUS_DUAL_BARS);
   if (!clear(s))
     return;
-  title(s, tree ? tr(s, AXS_TREE) : tr(s, AXS_APP_TITLE));
+  int compact_header = !tree && s->preferences.status == AX_SHELL_STATUS_DUAL_BARS;
+  if (compact_header)
+    fill(s, 0, 0, 256, 12, 7);
+  else
+    title(s, tree ? tr(s, AXS_TREE) : tr(s, AXS_APP_TITLE));
   char line[256];
-  status_bar(s);
+  status_bar(s, compact_header);
   s->header_live = !tree;
   ax_i32 path_y = s->text_service ? 13 : 15;
   text_tail(s, 4, path_y, 246, s->path, 7);

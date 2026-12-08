@@ -111,6 +111,7 @@ jobs:
       - name: Check binary64, persistence and unloadable UI contracts
         run: |
           poetry run python companions/eigen-cas/compact/check_format.py
+          poetry run python companions/eigen-cas/compact/check_runtime.py
           poetry run python companions/eigen-cas/compact/check_session.py
           poetry run python companions/eigen-cas/compact/check_ui.py
       - name: Execute ARM926 phase contracts at distinct allocation bases
