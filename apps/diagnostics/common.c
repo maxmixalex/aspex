@@ -192,13 +192,14 @@ void diag_collect(const struct ax_api* api, struct diag_system* output) {
   if (queried == AX_OK) {
     if (information.size < sizeof(information) || information.id != AX_SERVICE_SYSTEM_INFORMATION ||
         information.version != 1 || !information.context || !information.table ||
-        information.table_bytes < sizeof(struct ax_system_information_api) ||
+        information.table_bytes < AX_SYSTEM_INFORMATION_STORAGE_BYTES ||
         information.flags != AX_SERVICE_UI_THREAD) {
       output->fat_status = output->original_status = AX_E_ABI;
       return;
     }
     const struct ax_system_information_api* table = information.table;
-    if (table->size < sizeof(*table) || !table->status || !table->original_space) {
+    if (table->size < AX_SYSTEM_INFORMATION_STORAGE_BYTES || !table->status ||
+        !table->original_space) {
       output->fat_status = output->original_status = AX_E_ABI;
       return;
     }

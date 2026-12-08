@@ -6,6 +6,7 @@
 #include <stdint.h>
 #ifdef AX_API_V1_8_BYTES
 #include "aspex_services.h"
+#include "aspex_system_information_service.h"
 #endif
 
 static ax_u32 character(const char* value) {
@@ -91,6 +92,22 @@ ax_status axui_init(struct axui* ui, const struct ax_api* api, void* surface) {
     if (!text->current_language(service.context, &language) && language.size >= sizeof(language) &&
         language.tag[0] == 'z' && language.tag[1] == 'h')
       ui->language = AXUI_CHINESE;
+  }
+  service = (struct ax_service){.size = sizeof(service)};
+  if (!aspex_query_service(api, AX_SERVICE_SYSTEM_INFORMATION, 1, &service) &&
+      service.size >= sizeof(service) && service.id == AX_SERVICE_SYSTEM_INFORMATION &&
+      service.version == 1 && service.flags == AX_SERVICE_UI_THREAD && service.table &&
+      service.context && service.table_bytes >= sizeof(struct ax_system_information_api)) {
+    const struct ax_system_information_api* information = service.table;
+    if (information->size >= sizeof(*information) && information->ui_language) {
+      ax_u32 language = 0;
+      if (!information->ui_language(service.context, &language)) {
+        if (language == AX_UI_LANGUAGE_ENGLISH)
+          ui->language = AXUI_ENGLISH;
+        else if (language == AX_UI_LANGUAGE_CHINESE)
+          ui->language = AXUI_CHINESE;
+      }
+    }
   }
 #endif
   return AX_OK;

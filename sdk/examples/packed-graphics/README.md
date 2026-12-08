@@ -34,7 +34,7 @@ available, otherwise the SDK's ASCII fallback.
 python apps/build.py --manifest sdk/examples/packed-graphics/manifest.json \
   --out build/packed-graphics --dist dist/packed-graphics \
   --toolchain-prefix /path/to/arm-none-eabi-
-python sdk/examples/packed-graphics/check_arm.py \
+python sdk/examples/packed-graphics/check_packed_graphics_arm.py \
   --axf dist/packed-graphics/packed-graphics-0.1.0.axf \
   --elf build/packed-graphics/packed-graphics-0.1.0.elf \
   --out build/packed-graphics/arm-contract

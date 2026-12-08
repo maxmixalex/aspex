@@ -12,8 +12,9 @@ extern "C" {
 struct ax_text_service;
 /* Caller-owned, no heap, framebuffer, event loop or resident registration.
  * The borrowed surface and service context must belong to the current app.
- * Optional original fonts follow the original OS language; callers may set
- * language explicitly. ASCII fallback always uses English labels. */
+ * With original fonts, language follows the invocation's effective Shell UI
+ * preference when available, otherwise the original OS language. Callers may
+ * set language explicitly. ASCII fallback always uses English labels. */
 struct axui {
   const struct ax_api* api;
   void* surface;

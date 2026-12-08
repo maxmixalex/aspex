@@ -270,7 +270,11 @@ def optional_example_command(
         "-I",
         str(
             example_root
-            / ("tests/check_optional_arm.py" if example == "optional-libraries" else "check_arm.py")
+            / (
+                "tests/check_optional_arm.py"
+                if example == "optional-libraries"
+                else "check_packed_graphics_arm.py"
+            )
         ),
         "--axf",
         str(axf),
@@ -532,6 +536,9 @@ def recorded_commands(output: Path) -> list[list[str]]:
         result.append(
             system_services_compile_command(output / f"analysis-services-{enabled}", enabled)
         )
+    result.append(
+        system_services_compile_command(output / "analysis-services-foreground", True, threads=True)
+    )
     compiler = next(command[0] for command in result if "-mcpu=arm926ej-s" in command)
     for mode in ("legacy", "uninstall", "archive", "archive-v2"):
         result.append(helper_compile_command(output / ("analysis-helper-" + mode), mode, compiler))

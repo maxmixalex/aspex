@@ -88,10 +88,15 @@ The current original-OS packed LCD mode has four output levels. Controls use
 storage format must not be interpreted as eight uniform LCD gray levels.
 
 When a valid original text service is present, labels use the original small
-font and follow its language setting. `axui_label(ui, "Files", "文件")` chooses
-Chinese only when that font service is available; callers can also set
-`ui.language` explicitly. Otherwise it selects English and the compact ASCII
-font. Text is bounded to 255 scalars/1020 UTF-8 bytes and clipped with ellipsis.
+font and follow the effective Shell language copied at application entry. On an
+older Runtime, or when no preference is available, they follow the original OS
+language. The optional system-information tail supplies only explicit English
+or Chinese values; invalid descriptors, short tables and failed reads preserve
+the fallback. The original text service still reports the original OS language.
+`axui_label(ui, "Files", "文件")` chooses Chinese only when that font service is
+available; callers can also set `ui.language` explicitly. Without native fonts,
+it selects English and the compact ASCII font. Text is bounded to 255
+scalars/1020 UTF-8 bytes and clipped with ellipsis.
 Drawing errors latch in `ui.status`; applications check it before presenting.
 Presentation and stock-screen restoration remain separate caller operations.
 
@@ -101,8 +106,11 @@ Presentation and stock-screen restoration remain separate caller operations.
 仅显式选择该库的应用携带代码与 ASCII 字体。
 当前原系统的打包 LCD 模式输出四级灰度；控件使用 `aspex_lcd.h` 中的
 `0/2/4/7` 合法编码，不能将 3/3/2 位存储误认为八级均匀灰度。
-有原厂字体服务时使用小字体，并按原系统语言选择中英文；也可设置 `ui.language`。没有字体服务时使用英文
-ASCII 回退。单行上限为 255 个 Unicode 标量／1020 字节，过长显示省略号。
+有原厂字体服务时使用小字体，并采用应用启动时复制的 Shell 有效语言。旧 Runtime
+或偏好不可用时跟随原系统语言；原厂文字服务的语言查询仍返回原系统设置。可选
+信息表尾部只接受明确的英文／中文值，非法描述符、短表和读取失败均保留回退结果。
+调用者也可设置 `ui.language`。没有字体服务时使用英文 ASCII 回退。单行上限为
+255 个 Unicode 标量／1020 字节，过长显示省略号。
 绘制错误保存在 `ui.status`，应用应在提交前检查；显示提交与退出恢复由应用负责。
 
 ## Unicode

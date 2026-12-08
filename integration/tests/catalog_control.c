@@ -60,6 +60,7 @@ static struct session_fixture {
   unsigned handoff_allocations, handoff_releases, handoff_live;
   int handoff_fail, shell_active;
   unsigned modules_live, modules_loaded, modules_unloaded;
+  ax_u32 expected_language;
   const struct ax_boot_cold_context* cold;
 } fixture;
 #if defined(ASPEX_SPLIT_SHELL)
@@ -400,6 +401,7 @@ static void assert_busy(void) {
   assert(ops->launch(ops->context, "/Apps/Hello.axf", &result) == AX_E_BUSY);
   assert(ops->arm_diagnostic(ops->context, "/Apps/Diagnostics.axf") == AX_E_BUSY);
   assert(ops->migrate(ops->context) == AX_E_BUSY);
+  assert(ops->set_ui_language(ops->context, AX_UI_LANGUAGE_ENGLISH) == AX_E_BUSY);
   struct ax_package_info package = {.size = sizeof(package)};
   assert(ops->preview(ops->context, "/Apps/Hello.axf", &package) == AX_E_BUSY);
   const unsigned snapshot = 1;
@@ -435,7 +437,9 @@ int32_t axl_invoke(struct axl_image* image, const struct ax_api* api, const stru
                                                                                       : AXL_OK;
   }
   assert(fixture.parent && api->paths == &dummy_paths);
+  assert(fixture.child->ui_language == fixture.expected_language);
   assert_busy();
+  assert(fixture.child->ui_language == fixture.expected_language); /* Immutable during launch. */
   trace->app_status = fixture.invoke_error ? -123 : 0;
   return fixture.invoke_error;
 }
@@ -458,6 +462,8 @@ int32_t axl_unload(const struct axl_io* io, struct axl_image* image) {
 }
 static ax_status ordinary_calls(const struct ax_api* api, const struct ax_shell_ops* ops) {
   for (unsigned index = 0; index < 200; ++index) {
+    fixture.expected_language = index & 1u ? AX_UI_LANGUAGE_ENGLISH : AX_UI_LANGUAGE_CHINESE;
+    assert(ops->set_ui_language(ops->context, fixture.expected_language) == AX_OK);
     fixture.load_error = index % 11 == 0 ? AXL_E_RESOURCE : 0;
     fixture.share_error = index % 13 == 0 ? AX_E_IO : 0;
     fixture.invoke_error = index % 17 == 0 ? AXL_E_APP : 0;
@@ -521,6 +527,12 @@ ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops)
   ax_u32 language = 0;
   assert(ops->stock_language && ops->stock_language(NULL, &language) == AX_E_ARGUMENT);
   assert(ops->stock_language(ops->context, &language) == AX_OK && language == 2);
+  assert(ops->set_ui_language &&
+         ops->set_ui_language(NULL, AX_UI_LANGUAGE_ENGLISH) == AX_E_ARGUMENT);
+  assert(ops->set_ui_language(ops->context, 0) == AX_E_ARGUMENT);
+  assert(ops->set_ui_language(ops->context, 7) == AX_E_ARGUMENT);
+  fixture.expected_language = fixture.runs & 1u ? AX_UI_LANGUAGE_ENGLISH : AX_UI_LANGUAGE_CHINESE;
+  assert(ops->set_ui_language(ops->context, fixture.expected_language) == AX_OK);
   assert(ops->migrate && ops->arm_diagnostic && ops->migrate(ops->context) == AX_OK);
   struct ax_package_info preview = {.size = sizeof(preview)};
   assert(ops->preview && ops->preview(NULL, "/Apps/Hello.axf", &preview) == AX_E_ARGUMENT);

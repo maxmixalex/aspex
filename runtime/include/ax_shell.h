@@ -90,6 +90,10 @@ struct ax_shell_ops {
    * means no estimate. Other errors stop the create/grow confirmation. */
   ax_status (*storage_plan)(void*, ax_u32 requested_sectors, int grow,
                             struct ax_shell_storage_plan*);
+  /* Optional internal bridge: copy the effective Shell language (1 English,
+   * 2 Simplified Chinese) into the Runtime session. No Shell pointer escapes.
+   * Applications only receive a frozen read-only snapshot on their next run. */
+  ax_status (*set_ui_language)(void*, ax_u32 language);
 };
 
 ax_status ax_shell_run(const struct ax_api*, const struct ax_shell_ops*);

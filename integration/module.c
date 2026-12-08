@@ -23,6 +23,7 @@ struct environment {
   const struct ax_boot_api* boot;
   uint32_t running;
   uint32_t diagnostic_armed;
+  uint32_t ui_language;
   struct shell_handoff pending;
 };
 /* A busy cleanup still owns the invocation's scope, API, stack and image.
@@ -56,6 +57,16 @@ static ax_status stock_language(void* context, ax_u32* language) {
   if (environment->running || environment->diagnostic_armed)
     return AX_E_BUSY;
   return ax_services_stock_language(environment->shell, language);
+}
+static ax_status set_ui_language(void* context, ax_u32 language) {
+  struct environment* environment = context;
+  if (!environment || !environment->shell ||
+      (language != AX_UI_LANGUAGE_ENGLISH && language != AX_UI_LANGUAGE_CHINESE))
+    return AX_E_ARGUMENT;
+  if (environment->running || environment->diagnostic_armed)
+    return AX_E_BUSY;
+  environment->ui_language = language;
+  return AX_OK;
 }
 #define MAINTENANCE_CAPS AX_PLATFORM_MAINTENANCE_CAPS
 _Static_assert(AX_DIAGNOSTIC_APP_ID == AX_BOOT_MAINTENANCE_APP_ID, "diagnostic identity");
@@ -128,6 +139,7 @@ static ax_status launch(void* context, const char* path, ax_i32* app_result) {
     status = AX_E_CAPABILITY;
   if (!status) {
     ax_services_begin(&child, image.h.app_id, &api);
+    child.ui_language = environment->ui_language;
     status = ax_services_share_volume(&child, environment->shell);
     /* App code cannot stage another Runtime or enter USB mode while its
      * execution image is live. These are Shell-owned session operations. */
@@ -365,7 +377,8 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api* boot,
       .stock_language = stock_language,
       .defer_launch = defer_launch,
       .storage_usage = storage_usage,
-      .storage_plan = storage_plan};
+      .storage_plan = storage_plan,
+      .set_ui_language = set_ui_language};
   struct shell_handoff resume = {0};
   ax_status status;
   for (;;) {

@@ -78,6 +78,41 @@ distinct from a missing or corrupt slot. A failed close may still have produced
 a valid disk record; reopening rereads it. These rules rely on the existing FAT
 close/sync durability contract and do not by themselves prove power-loss safety.
 
+## Application language snapshot
+
+The Shell publishes its resolved display language through an optional internal
+`ax_shell_ops` tail after font availability and preferences have been resolved.
+The resident environment stores one 32-bit value, and copies it into the child's
+private service scope at launch. That scope adds one 32-bit field; the public
+getter neither allocates nor reads files, settings or original firmware. No
+application setter exists. The internal setter rejects an active application
+or maintenance invocation, so reinitializing controls within an application
+observes the same value. Cleanup invalidates the scope; a new scope starts with
+an unavailable preference until the trusted launch path copies one.
+
+The existing system-information service (ID 4, version 1) gains an optional
+`ui_language` function pointer. Its storage prefix remains 12 bytes on ARM and
+the extended table is 16 bytes. Storage-only clients check
+`AX_SYSTEM_INFORMATION_STORAGE_BYTES`; language clients require the complete
+descriptor and tail. The getter applies the same live-scope, foreground-thread
+and parent/child ownership checks as other scoped observations. It writes the
+output only for `AX_UI_LANGUAGE_ENGLISH` or `AX_UI_LANGUAGE_CHINESE`; zero,
+unknown values, stale scopes and errors leave the output untouched.
+
+UIKit first resolves the original font and language, then applies a valid
+invocation preference. Old Runtime tables, missing functions, invalid values
+and failed queries retain the original-language fallback. Missing native fonts
+retain English ASCII. These public language constants are distinct from raw
+original-OS language IDs, and the text service's `current_language` keeps its
+original-OS meaning. Shared-control applications inherit a saved choice when
+next launched without reading the Shell preference files themselves.
+
+Host contracts cover both language directions, exact allocated legacy and
+malformed short tables under ASan, failed providers, absent fonts, old public
+API prefixes, parent/child exclusion, background-thread rejection, cleanup and
+200 child launches with alternating immutable snapshots. Original-OS LCD
+acceptance remains a separate check on the rebuilt Runtime and applications.
+
 ## Capacity caching and evidence
 
 The Shell caches successful and failed capacity queries. Cursor movement,
@@ -150,6 +185,14 @@ Shell 核对小字体度量后使用五行文件、七行选项及六个完整�
 重读基线，再写非活动槽、关闭、读回并精确比对，成功后更新内存设置。未来格式、
 序号歧义和不确定 I/O 不被当成“空配置”覆盖。失败关闭可能已写出有效记录，
 重开时重新读取；其掉电耐久性仍依赖既有 FAT 提交契约。
+
+Shell 在解析偏好与字体可用性后，将有效语言交给内部启动器。每个应用启动时
+复制一个 32 位值，整个调用期间不变；应用不能修改全局偏好。共享控件优先使用
+该值，旧 Runtime、缺失或错误返回回退原厂语言，缺少字体则回退英文 ASCII。
+信息服务的版本 1 保留 ARM 上 12 字节存储前缀，语言函数只是可选的 4 字节尾部。
+读取不分配内存、不读设置文件，也不修改原厂语言查询的含义。作用域清理后拒绝
+旧句柄，后台线程及正在运行子应用的父作用域也不能查询。宿主测试覆盖短表、
+旧接口、中英互换、失败回退和重复启动；实际 LCD 验收使用重新构建的组合。
 
 容量查询的成功与失败都会缓存。光标、重绘和普通目录切换不反复查询原厂卷。
 刷新、设置／磁盘页、文件修改、应用／USB 返回、创建、扩容及更新会使缓存失效。

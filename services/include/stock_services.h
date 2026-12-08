@@ -103,6 +103,8 @@ struct ax_service_scope {
   int32_t (*runtime_seal)(uint32_t*);
   /* A consumed file/directory error survives later volume-drain retries. */
   ax_status cleanup_error;
+  /* Trusted Runtime snapshot at app entry; zero means no UI preference. */
+  ax_u32 ui_language;
 #ifdef ASPEX_EXPERIMENTAL_THREADS
   const struct ax_thread_backend* thread_backend;
   void* foreground_thread;

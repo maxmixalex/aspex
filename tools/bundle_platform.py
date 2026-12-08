@@ -97,7 +97,7 @@ SDK_FILES = (
     "sdk/examples/packed-graphics/manifest.json",
     "sdk/examples/packed-graphics/main.c",
     "sdk/examples/packed-graphics/README.md",
-    "sdk/examples/packed-graphics/check_arm.py",
+    "sdk/examples/packed-graphics/check_packed_graphics_arm.py",
     "sdk/tests/graphics_test.c",
     "sdk/tests/softgfx_fixture.c",
     "sdk/tests/check_softgfx_arm.py",

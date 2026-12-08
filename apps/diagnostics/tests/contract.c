@@ -195,8 +195,10 @@ static struct ax_text_service text_api = {.size =
                                           .font_info = font_info,
                                           .measure = text_measure,
                                           .draw = text_draw};
-static struct ax_system_information_api information_api = {sizeof(information_api), fat_status,
-                                                           original_status};
+static struct ax_system_information_api information_api = {.size =
+                                                               AX_SYSTEM_INFORMATION_STORAGE_BYTES,
+                                                           .status = fat_status,
+                                                           .original_space = original_status};
 #ifdef AX_SERVICE_HARDWARE
 static unsigned hardware_invalid, hardware_calls;
 static ax_status hardware_read(void* context, struct ax_hardware_snapshot* output) {
@@ -272,9 +274,13 @@ static ax_status query(void* context, ax_u32 id, ax_u32 version, struct ax_servi
   if (id == AX_SERVICE_SYSTEM_INFORMATION) {
     if (information_unavailable)
       return AX_E_UNAVAILABLE;
-    *result = (struct ax_service){
-        sizeof(*result),  id,     version, AX_SERVICE_UI_THREAD, sizeof(information_api),
-        &information_api, context};
+    *result = (struct ax_service){sizeof(*result),
+                                  id,
+                                  version,
+                                  AX_SERVICE_UI_THREAD,
+                                  AX_SYSTEM_INFORMATION_STORAGE_BYTES,
+                                  &information_api,
+                                  context};
     if (information_invalid == 1)
       --result->table_bytes;
     if (information_invalid == 2)
@@ -473,7 +479,7 @@ int main(void) {
   information_api.size = offsetof(struct ax_system_information_api, original_space);
   diag_collect(&api, &info);
   CHECK(info.fat_status == AX_E_ABI);
-  information_api.size = sizeof(information_api);
+  information_api.size = AX_SYSTEM_INFORMATION_STORAGE_BYTES;
   information_api.status = NULL;
   diag_collect(&api, &info);
   CHECK(info.fat_status == AX_E_ABI);

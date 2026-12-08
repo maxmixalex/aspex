@@ -8,6 +8,8 @@
 static ax_u32 raw_language = 2;
 static ax_status language_result, font_result, draw_result;
 static unsigned native_draws, native_measures, language_reads;
+static ax_u32 published_language;
+static unsigned language_publications;
 static int text_cookie, language_cookie;
 static char last_draw[AX_TEXT_MAX_BYTES + 1u];
 static char capacity_summary[128], capacity_free[128], capacity_values[5][32];
@@ -24,6 +26,12 @@ static ax_status native_language(void* context, ax_u32* out) {
   ++language_reads;
   *out = raw_language;
   return language_result;
+}
+static ax_status publish_language(void* context, ax_u32 language) {
+  assert(context == &language_cookie && (language == 1 || language == 2));
+  published_language = language;
+  ++language_publications;
+  return AX_OK;
 }
 static ax_status native_font(void* context, ax_u32 font, struct ax_text_font_info* out) {
   assert(context == &text_cookie && font == 1 && out->size == sizeof(*out));
@@ -107,7 +115,8 @@ static const struct ax_shell_ops native_ops = {.size = sizeof(native_ops),
                                                .preview = mock_preview,
                                                .text = &native_text,
                                                .text_context = &text_cookie,
-                                               .stock_language = native_language};
+                                               .stock_language = native_language,
+                                               .set_ui_language = publish_language};
 
 static void strings_and_language(void) {
   for (ax_u32 language = 1; language <= 2; ++language) {
@@ -169,6 +178,7 @@ static void bridge_and_layout(const char* directory) {
   s->ops = &native_ops;
   presentation(s);
   assert(s->language == 2 && s->font_height == 12 && row_limit(s) == 5);
+  assert(published_language == 2 && language_publications);
   assert(language_reads && !native_draws);
   refresh(s, 0, 0);
   assert(s->rows == 5 && s->count == 12);
@@ -187,6 +197,7 @@ static void bridge_and_layout(const char* directory) {
   s->text_service = 0;
   presentation(s);
   assert(s->language == 1 && !s->text_service);
+  assert(published_language == 1);
   font_result = AX_OK;
   presentation(s);
   language_result = AX_E_IO;
@@ -195,11 +206,13 @@ static void bridge_and_layout(const char* directory) {
   s->preferences.language = 2;
   original_language(s);
   assert(s->language == 2);
+  assert(published_language == 2);
   language_result = AX_OK;
   s->preferences.language = 0;
   raw_language = 9;
   original_language(s);
   assert(s->language == 1 && s->stock_language_status == AX_E_UNAVAILABLE);
+  assert(published_language == 1);
   raw_language = 2;
   /* The optional locale tail is independent of the three drawing entries.
    * Allocate exactly the old text prefix so ASan checks the read boundary. */
@@ -229,7 +242,19 @@ static void bridge_and_layout(const char* directory) {
   presentation(s);
   assert(!s->text_service && s->language == 1);
   free(old);
+  /* The immediately preceding complete ops table has no language-copy tail. */
+  prefix = offsetof(struct ax_shell_ops, set_ui_language);
+  old = malloc(prefix);
+  assert(old);
+  copy_bytes(old, &native_ops, (ax_u32)prefix);
+  old->size = (ax_u32)prefix;
+  unsigned previous_publications = language_publications;
+  s->ops = old;
+  presentation(s);
+  assert(s->language == 2 && language_publications == previous_publications);
+  free(old);
   s->ops = &native_ops;
+  s->text_service = 0;
   /* ASCII fallback replaces a complete UTF-8 scalar once. */
   assert(clear(s));
   text(s, 0, 0, "中", 7);

@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def compile_command(output: Path, experimental: bool) -> list[str]:
+def compile_command(output: Path, experimental: bool, *, threads: bool = False) -> list[str]:
     return [
         os.environ.get("CC", "cc"),
         "-std=c11",
@@ -28,6 +28,7 @@ def compile_command(output: Path, experimental: bool) -> list[str]:
             if experimental
             else []
         ),
+        *(["-DASPEX_EXPERIMENTAL_THREADS=1"] if threads else []),
         "-I" + str(ROOT / "services/include"),
         "-I" + str(ROOT / "sdk/include"),
         "-I" + str(ROOT / "integration"),
@@ -52,11 +53,17 @@ def compile_command(output: Path, experimental: bool) -> list[str]:
 
 class SystemServices(unittest.TestCase):
     def test_default_and_experimental_invocation_boundaries(self) -> None:
-        for enabled in (False, True):
-            with self.subTest(experimental=enabled), tempfile.TemporaryDirectory() as temporary:
+        for enabled, threads in ((False, False), (True, False), (True, True)):
+            with (
+                self.subTest(experimental=enabled, threads=threads),
+                tempfile.TemporaryDirectory() as temporary,
+            ):
                 output = Path(temporary) / "contract"
                 compiled = subprocess.run(
-                    compile_command(output, enabled), capture_output=True, text=True, check=False
+                    compile_command(output, enabled, threads=threads),
+                    capture_output=True,
+                    text=True,
+                    check=False,
                 )
                 self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
                 checked = subprocess.run(

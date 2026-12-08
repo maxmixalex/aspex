@@ -6,6 +6,25 @@
 #include <assert.h>
 #include <string.h>
 #include <stdlib.h>
+#ifdef ASPEX_EXPERIMENTAL_THREADS
+#include "threads.h"
+static unsigned foreground_token, background_token;
+static void* running_thread = &foreground_token;
+static void* current_thread(void) {
+  return running_thread;
+}
+static const struct ax_thread_backend query_threads = {.current = current_thread};
+/* This fixture exercises the real resource foreground check, not task
+ * creation. Thread ownership/retirement has its own independent host suite. */
+ax_status ax_threads_query(void* context, struct ax_service* out) {
+  assert(ax_resource_scope(context) && out);
+  return AX_E_UNAVAILABLE;
+}
+ax_status ax_threads_end(struct ax_service_scope* scope) {
+  assert(!scope->thread_backend && !scope->threads && !scope->mutexes);
+  return AX_OK;
+}
+#endif
 
 static ax_u32 surface[12];
 static unsigned borrowed, restored, painted, prepared, begun, ended;
@@ -15,6 +34,7 @@ static unsigned status_calls, space_calls;
 static ax_status information_failure;
 static unsigned display_requests;
 static unsigned code_publications;
+static unsigned allocations, language_reads;
 #ifdef ASPEX_EXPERIMENTAL_HARDWARE
 /* Query wiring only; the provider's read-only MMIO contract runs separately. */
 ax_status ax_hardware_snapshot(void* context, struct ax_hardware_snapshot* output) {
@@ -32,6 +52,7 @@ void ax_stock_publish_code(void* memory, unsigned int bytes) {
   ++code_publications;
 }
 static void* allocate(ax_u32 bytes) {
+  ++allocations;
   return malloc(bytes);
 }
 ax_status ax_services_display_present(void* context) {
@@ -69,6 +90,7 @@ ax_status ax_storage_original_space(void* context, struct ax_storage_space* out)
 }
 ax_status ax_services_stock_language(void* context, ax_u32* output) {
   assert(ax_resource_scope(context) && output);
+  ++language_reads;
   if (language_status)
     return language_status;
   *output = language_id;
@@ -234,6 +256,38 @@ int main(void) {
   assert(result.id == AX_SERVICE_SYSTEM_INFORMATION && result.flags == AX_SERVICE_UI_THREAD &&
          result.table_bytes == sizeof(struct ax_system_information_api) && !api.storage);
   const struct ax_system_information_api* information = result.table;
+  ax_u32 preferred = 99;
+  unsigned previous_allocations = allocations, previous_languages = language_reads;
+  assert(!scope.ui_language && information->ui_language(&scope, &preferred) == AX_E_UNAVAILABLE);
+  assert(preferred == 99);
+  for (ax_u32 selected = AX_UI_LANGUAGE_ENGLISH; selected <= AX_UI_LANGUAGE_CHINESE; ++selected) {
+    scope.ui_language = selected;
+    assert(information->ui_language(&scope, &preferred) == AX_OK && preferred == selected);
+  }
+  preferred = 99;
+  scope.ui_language = 7; /* A raw original-language ID is not a UI preference. */
+  assert(information->ui_language(&scope, &preferred) == AX_E_UNAVAILABLE && preferred == 99);
+  scope.ui_language = AX_UI_LANGUAGE_CHINESE;
+  scope.child_scopes = 1;
+  assert(information->ui_language(&scope, &preferred) == AX_E_BUSY && preferred == 99);
+  scope.child_scopes = 0;
+  assert(information->ui_language(NULL, &preferred) == AX_E_HANDLE && preferred == 99);
+  assert(information->ui_language(&scope, NULL) == AX_E_ARGUMENT);
+#ifdef ASPEX_EXPERIMENTAL_THREADS
+  scope.thread_backend = &query_threads;
+  scope.foreground_thread = &foreground_token;
+  running_thread = &background_token;
+  struct ax_service rejected = unchanged;
+  assert(ax_system_query(&scope, AX_SERVICE_SYSTEM_INFORMATION, 1, &rejected) == AX_E_HANDLE);
+  assert(!memcmp(&rejected, &unchanged, sizeof(rejected)));
+  assert(information->ui_language(&scope, &preferred) == AX_E_HANDLE && preferred == 99);
+  running_thread = &foreground_token;
+  assert(information->ui_language(&scope, &preferred) == AX_OK &&
+         preferred == AX_UI_LANGUAGE_CHINESE);
+  scope.thread_backend = NULL;
+#endif
+  assert(allocations == previous_allocations && language_reads == previous_languages &&
+         !status_calls && !space_calls && !borrowed);
   struct ax_storage_status observed;
   struct ax_storage_space space;
   assert(information->size == sizeof(*information));
@@ -350,6 +404,12 @@ int main(void) {
   assert(ax_services_end(&scope) == AX_OK && !restored);
 #endif
   assert(ax_system_query(&scope, AX_SERVICE_TEXT, 1, &result) == AX_E_HANDLE);
+  preferred = 99;
+  assert(information->ui_language(&scope, &preferred) == AX_E_HANDLE && preferred == 99);
+  assert(ax_services_end(&scope) == AX_OK);
+  ax_resource_scope_begin(&scope, 124, &resources);
+  assert(!scope.ui_language && information->ui_language(&scope, &preferred) == AX_E_UNAVAILABLE &&
+         preferred == 99);
   assert(ax_services_end(&scope) == AX_OK);
   return 0;
 }

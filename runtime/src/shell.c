@@ -120,6 +120,11 @@ static void resolve_language(struct shell* s) {
   /* Keep the preference, but do not present Chinese as a row of '?' glyphs. */
   if (!s->text_service)
     s->language = AX_SHELL_LANGUAGE_ENGLISH;
+  if (s->ops &&
+      s->ops->size >= __builtin_offsetof(struct ax_shell_ops, set_ui_language) +
+                          sizeof(s->ops->set_ui_language) &&
+      s->ops->set_ui_language)
+    (void)s->ops->set_ui_language(s->ops->context, s->language);
 }
 static void original_language(struct shell* s) {
   s->stock_language_status = AX_E_UNAVAILABLE;

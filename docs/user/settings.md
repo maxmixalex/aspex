@@ -18,8 +18,9 @@ on this page and save when you want a default for later sessions.
 
 Follow original OS selects Chinese only when the original language setting is
 known to be Chinese; other or unavailable settings use English. An independent
-choice changes the Aspex Shell, not the original OS or application interfaces.
-Applications choose their own interface language.
+choice applies to the Aspex Shell and to applications using the shared controls
+when they next open. The original OS setting is unchanged. Other applications
+may provide their own language choice.
 
 Native text uses glyphs already in the original firmware. No extracted font is
 included in the package. In this development branch, the provider requires an

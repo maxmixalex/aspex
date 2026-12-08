@@ -36,6 +36,7 @@ HEADERS = {
         "sdk/include/aspex_text.h",
         "sdk/include/aspex_text_service.h",
         "sdk/include/aspex_services.h",
+        "sdk/include/aspex_system_information_service.h",
         "services/include/aspex.h",
     ),
     "paged": (

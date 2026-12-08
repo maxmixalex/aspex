@@ -42,8 +42,21 @@ static ax_status information_original_space(void* context, struct ax_storage_spa
     return AX_E_BUSY;
   return ax_storage_original_space(context, out);
 }
+static ax_status information_ui_language(void* context, ax_u32* out) {
+  const struct ax_service_scope* scope = ax_resource_scope(context);
+  if (!scope)
+    return AX_E_HANDLE;
+  if (scope->child_scopes)
+    return AX_E_BUSY;
+  if (!out)
+    return AX_E_ARGUMENT;
+  if (scope->ui_language != AX_UI_LANGUAGE_ENGLISH && scope->ui_language != AX_UI_LANGUAGE_CHINESE)
+    return AX_E_UNAVAILABLE;
+  *out = scope->ui_language;
+  return AX_OK;
+}
 static const struct ax_system_information_api information = {
-    sizeof(information), information_status, information_original_space};
+    sizeof(information), information_status, information_original_space, information_ui_language};
 
 ax_status ax_system_query(void* context, ax_u32 id, ax_u32 version, struct ax_service* result) {
   if (!result || result->size < sizeof(*result) || !id || !version)
