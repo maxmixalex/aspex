@@ -52,6 +52,7 @@ from tests.test_sdk_unicode import compile_command as unicode_compile_command
 from tests.test_shell import shell_compile_command
 from tests.test_shell_localization import compile_command as localization_compile_command
 from tests.test_shell_module import compile_command as shell_module_compile_command
+from tests.test_shell_paging_arm import build_command as shell_paging_arm_compile_command
 from tests.test_shell_settings import compile_command as settings_compile_command
 from tests.test_system_services import compile_command as system_services_compile_command
 from tests.test_text_services import compile_command as text_services_compile_command
@@ -525,6 +526,7 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(text_arm_compile_command(output / "analysis-text-arm.elf"))
     result.append(display_arm_compile_command(output / "analysis-display-arm.elf"))
     result.append(lcd_arm_compile_command(output / "analysis-lcd-arm.elf"))
+    result.append(shell_paging_arm_compile_command(output / "analysis-shell-paging-arm.elf"))
     result.append(graphics_compile_command(output / "analysis-graphics"))
     for enabled in (False, True):
         result.append(
@@ -707,7 +709,7 @@ def test_contracts(output: Path, env: dict[str, str]) -> None:
             ],
             env,
         )
-    # This lane already requires ARM GCC. Execute both target contracts
+    # This lane already requires ARM GCC. Execute the target contracts
     # here even when the portable Python matrix omits the toolchain.
     run(
         [
@@ -717,6 +719,7 @@ def test_contracts(output: Path, env: dict[str, str]) -> None:
             "tests.test_text_services_arm",
             "tests.test_display_services_arm",
             "tests.test_lcd_services_arm",
+            "tests.test_shell_paging_arm",
             "-v",
         ],
         env,

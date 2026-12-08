@@ -131,7 +131,8 @@ namespace Aspex.Preflight
         internal readonly string Operation;
         internal readonly uint? Code;
         internal InspectionError(string operation, uint? code = null) : base(operation) { Operation = operation; Code = code; }
-        internal Dictionary<string, object> Record() { return Data.Map("operation", Operation, "native_code", Code); }
+        internal Dictionary<string, object> Record()
+        { return Aspex.Preflight.Data.Map("operation", Operation, "native_code", Code); }
     }
 
     internal sealed class Inventory
@@ -331,7 +332,14 @@ namespace Aspex.Preflight
         {
             if (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal))
                 throw new InspectionError("output-must-be-an-ordinary-json-file");
-            string full = Path.GetFullPath(path), leaf = Path.GetFileName(full);
+            // Framework path normalization rejects malformed/stream paths before
+            // our leaf checks. Keep these failures in the same bounded contract.
+            string full;
+            try { full = Path.GetFullPath(path); }
+            catch (ArgumentException) { throw new InspectionError("output-must-be-an-ordinary-json-file"); }
+            catch (NotSupportedException) { throw new InspectionError("output-must-be-an-ordinary-json-file"); }
+            catch (PathTooLongException) { throw new InspectionError("output-must-be-an-ordinary-json-file"); }
+            string leaf = Path.GetFileName(full);
             string stem = leaf.Split('.')[0].TrimEnd(' ', '.').ToUpperInvariant();
             if (!leaf.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || leaf.IndexOf(':') >= 0 ||
                 stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" ||

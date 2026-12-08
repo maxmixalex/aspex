@@ -31,6 +31,9 @@ static char root[4096];
 static size_t live_bytes, peak_bytes, live_allocations;
 static int allocation_budget = -1;
 static unsigned live_handles, opened, closed;
+static unsigned directory_opens, directory_reads;
+static ax_status directory_close_status;
+static struct shell* handoff_shell;
 static int write_budget = -1, read_limit = 83, write_limit = 17;
 static int directory_budget = -1;
 static unsigned char screens[2][127][256];
@@ -120,6 +123,8 @@ static unsigned free_handle(void) {
 }
 static ax_i32 mock_open(void* context, const char* path, ax_u32 flags) {
   (void)context;
+  if (flags & AX_PATH_WRITE)
+    assert(!handoff_shell || !handoff_shell->page_cache);
   char host[4096];
   full_path(host, path);
   int mode = flags & AX_PATH_WRITE ? O_WRONLY : O_RDONLY;
@@ -208,11 +213,13 @@ static ax_i32 mock_dir_open(void* context, const char* path) {
   handles[h].directory = d;
   ++live_handles;
   ++opened;
+  ++directory_opens;
   return (ax_i32)h;
 }
 static ax_i32 mock_dir_read(void* context, ax_i32 fd, struct ax_directory_entry* out) {
   (void)context;
   assert(fd > 0 && fd < 32 && handles[fd].directory);
+  ++directory_reads;
   if (!directory_budget)
     return AX_E_IO;
   if (directory_budget > 0)
@@ -235,7 +242,7 @@ static ax_status mock_dir_close(void* context, ax_i32 fd) {
   handles[fd].directory = 0;
   --live_handles;
   ++closed;
-  return status ? AX_E_IO : AX_OK;
+  return status ? AX_E_IO : directory_close_status;
 }
 static ax_status mock_mkdir(void* context, const char* path) {
   (void)context;
@@ -253,6 +260,7 @@ static ax_status mock_unlink(void* context, const char* path) {
 static ax_status mock_rename(void* context, const char* source, const char* target) {
   (void)context;
   assert(!live_handles);
+  assert(!handoff_shell || !handoff_shell->page_cache);
   char from[4096], to[4096];
   full_path(from, source);
   full_path(to, target);
@@ -345,6 +353,7 @@ static ax_status mock_create(void* context, ax_u32 sectors) {
 static ax_status mock_transfer(void* context) {
   (void)context;
   assert(!live_handles);
+  assert(!handoff_shell || !handoff_shell->page_cache);
   ++transfer_count;
   screen_index ^= 1u;
   return AX_OK;
@@ -489,6 +498,7 @@ static void setup(const char* parent, const char* name) {
   peak_bytes = 0;
   launch_count = install_count = describe_count = 0;
   preview_count = checking_after_surface = 0;
+  transfer_count = resize_count = 0;
   preview_result = AX_OK;
   present_result = AX_OK;
   present_count = 0;
@@ -498,6 +508,7 @@ static void setup(const char* parent, const char* name) {
   write_limit = 17;
   write_budget = -1;
   directory_budget = -1;
+  directory_close_status = AX_OK;
   prepare_count = migration_count = migration_failures = 0;
   create_count = create_sectors = space_count = status_count = 0;
   disk_result = migration_result = AX_OK;
@@ -535,6 +546,7 @@ static void shell_free(struct shell* s) {
   free_names(s, &s->clipboard);
   release(s, s->icon_path);
   release(s, s->path);
+  invalidate_pages(s);
   release(s, s);
   assert(!live_handles && !live_allocations && !live_bytes && opened == closed);
 }
@@ -586,7 +598,137 @@ static void paging_test(const char* directory) {
   }
   refresh(s, 1, 0);
   assert(s->rows && s->selected < s->rows && s->first + s->rows == s->count);
-  assert(peak_bytes < 12288);
+  assert(peak_bytes < 12288 + sizeof(struct shell_page_cache));
+  shell_free(s);
+}
+static void page_reuse_test(const char* directory) {
+  setup(directory, "page-reuse");
+  char path[64];
+  for (unsigned i = 0; i < 44; ++i) {
+    fixture_format(path, sizeof(path), "/Apps/F%02u.TXT", i * 17u % 44u);
+    file_data(path, "x", 1);
+  }
+  struct shell* s = shell_new();
+  static const struct ax_text_service native_rows;
+  /* This traversal does not draw: only the native font's five-row geometry
+   * is needed to reproduce 41 Down presses in the observed 44-entry list. */
+  s->text_service = &native_rows;
+  s->font_height = 12;
+  directory_opens = directory_reads = 0;
+  refresh(s, 0, 0);
+  size_t initial_bytes = live_bytes;
+  assert(!s->page_cache && s->rows == 5 && directory_opens == 1);
+  for (unsigned i = 0; i < 41; ++i) {
+    navigate(s, AX_KEY_DOWN, 0);
+    assert(!live_handles);
+  }
+  assert(s->first == 40 && s->rows == 4 && s->selected == 1 && s->count == 44);
+  assert(!strcmp(s->entries[s->selected].name, "F41.TXT"));
+  assert(directory_opens == 5 && directory_reads == 5 * 47);
+  assert(live_bytes == initial_bytes + sizeof(struct shell_page_cache));
+  printf("Shell 44-entry/41-Down: scans=%u, reads=%u, initial=%zu, optional=%zu, peak=%zu\n",
+         directory_opens, directory_reads, initial_bytes, sizeof(struct shell_page_cache),
+         peak_bytes);
+  /* The cached partial last page must round-trip with its full predecessor. */
+  for (unsigned i = 0; i < 8; ++i) {
+    page(s, 0, 0);
+    assert(s->first == 35 && s->rows == 5 && !strcmp(s->entries[4].name, "F39.TXT"));
+    page(s, 1, 0);
+    assert(s->first == 40 && s->rows == 4 && !strcmp(s->entries[3].name, "F43.TXT"));
+  }
+  assert(directory_opens == 5);
+  while (s->first) {
+    page(s, 0, 0);
+    for (unsigned i = 0; i < s->rows; ++i) {
+      fixture_format(path, sizeof(path), "F%02u.TXT", s->first + i);
+      assert(!strcmp(s->entries[i].name, path));
+    }
+  }
+  /* A refresh drops both the old page and its allocation before enumeration.
+   * A renamed entry in a formerly cached page cannot remain visible. */
+  assert(!mock_rename(0, "/Apps/F08.TXT", "/Apps/ZZ.TXT"));
+  refresh(s, 0, 0);
+  assert(!s->page_cache && live_bytes == initial_bytes);
+  page(s, 1, 0);
+  assert(!strcmp(s->entries[3].name, "F09.TXT"));
+  /* Partial reads and close errors publish no cached entries. */
+  directory_budget = 3;
+  page(s, 1, 0); /* Cached page succeeds without consulting the directory. */
+  assert(s->directory_status == AX_OK && s->rows);
+  page(s, 1, 0); /* A cache miss exercises the failing read. */
+  assert(s->directory_status == AX_E_IO && !s->rows && !s->page_cache);
+  directory_budget = -1;
+  refresh(s, 0, 0);
+  directory_close_status = AX_E_IO;
+  page(s, 1, 0);
+  assert(s->directory_status == AX_E_IO && !s->rows && !s->page_cache);
+  directory_close_status = AX_OK;
+  refresh(s, 0, 0);
+  directory_opens = directory_reads = 0;
+  allocation_budget = 0;
+  for (unsigned i = 0; i < 41; ++i)
+    navigate(s, AX_KEY_DOWN, 0);
+  allocation_budget = -1;
+  assert(s->first == 40 && s->selected == 1 && !s->page_cache);
+  assert(directory_opens == 8 && directory_reads == 8 * 47 && live_bytes == initial_bytes);
+  /* The UI ownership path releases the optional buffer before USB takes over,
+   * and application return invalidates it before the next directory scan. */
+  s->text_service = 0;
+  refresh(s, 0, 0);
+  page(s, 1, 0);
+  assert(s->page_cache);
+  handoff_shell = s;
+  KEYS(AX_KEY_F1);
+  disk_menu(s);
+  END_KEYS;
+  handoff_shell = 0;
+  assert(!s->page_cache);
+  page(s, 1, 0);
+  assert(s->page_cache);
+  application_returned(s, AX_OK, 0);
+  assert(!s->page_cache);
+  page(s, 1, 0);
+  assert(s->page_cache);
+  KEYS(AX_KEY_F6);
+  settings_page(s);
+  END_KEYS;
+  assert(!s->page_cache);
+  page(s, 1, 0);
+  assert(s->page_cache);
+  KEYS(AX_KEY_F6);
+  disk_information(s);
+  END_KEYS;
+  assert(!s->page_cache);
+  page(s, 1, 0);
+  assert(s->page_cache);
+  KEYS(AX_KEY_F6);
+  disk_menu(s);
+  END_KEYS;
+  assert(!s->page_cache);
+  /* A path switch and both copy/move transactions invalidate before a write,
+   * even when their target folder already has an adjacent page cached. */
+  assert(!mock_mkdir(0, "/Apps/Target"));
+  for (unsigned i = 0; i < 20; ++i) {
+    fixture_format(path, sizeof(path), "/Apps/Target/T%02u.TXT", i);
+    file_data(path, "t", 1);
+  }
+  for (int moving = 0; moving < 2; ++moving) {
+    change_path(s, duplicate(s, "/Apps"), 0);
+    s->selected = (ax_u32)moving + 1u; /* Target folder sorts before F00/F01. */
+    capture(s, moving);
+    page(s, 1, 0);
+    assert(s->page_cache);
+    change_path(s, duplicate(s, "/Apps/Target"), 0);
+    assert(!s->page_cache);
+    page(s, 1, 0);
+    assert(s->page_cache);
+    handoff_shell = s;
+    paste(s);
+    handoff_shell = 0;
+    assert(!s->page_cache);
+  }
+  assert(exists("/Apps/F00.TXT") && exists("/Apps/Target/F00.TXT"));
+  assert(!exists("/Apps/F01.TXT") && exists("/Apps/Target/F01.TXT"));
   shell_free(s);
 }
 static void file_operations_test(const char* directory) {
@@ -979,6 +1121,7 @@ static ax_status deferred_status;
 static ax_status mock_defer(void* context, const char* path, const void* snapshot, ax_u32 bytes) {
   (void)context;
   assert(!live_handles && live_allocations);
+  assert(!handoff_shell || !handoff_shell->page_cache);
   if (deferred_status)
     return deferred_status;
   void* copy = malloc(bytes);
@@ -1045,6 +1188,11 @@ static void deferred_launch_test(const char* directory) {
   setup(directory, "deferred-launch");
   file_data("/Apps/ALPHA.AXF", "a", 1);
   file_data("/Apps/BETA.AXF", "b", 1);
+  for (unsigned i = 0; i < 15; ++i) {
+    char path[64];
+    fixture_format(path, sizeof(path), "/Apps/Z%02u.TXT", i);
+    file_data(path, "z", 1);
+  }
   struct ax_shell_ops dispatch = {
       .size = sizeof(dispatch), .migrate = mock_migrate, .defer_launch = mock_defer};
   struct shell* s = shell_new();
@@ -1056,14 +1204,21 @@ static void deferred_launch_test(const char* directory) {
   s->menu = 2;
   s->preferences.status = AX_SHELL_STATUS_DUAL_BARS;
   size_t retained = live_bytes;
+  page(s, 1, 0);
+  page(s, 0, 0);
+  s->selected = 1;
+  assert(s->page_cache && live_bytes == retained + sizeof(struct shell_page_cache));
+  handoff_shell = s;
   deferred_status = AX_E_RESOURCE;
   KEYS(AX_KEY_F6);
   run_application(s, "/Apps/BETA.AXF");
   END_KEYS;
   assert(!s->maintenance && s->marked == 2 && live_bytes == retained && !deferred_snapshot);
+  assert(!s->page_cache);
   deferred_status = AX_OK;
   run_application(s, "/Apps/BETA.AXF");
   assert(s->maintenance == AX_SHELL_LAUNCH && !launch_count && !live_handles);
+  handoff_shell = 0;
   shell_free(s);
   printf("Shell deferred: host struct=%zu, state_before=%zu, snapshot=%u, state_after=%zu\n",
          sizeof(struct shell), retained, deferred_bytes, live_bytes);
@@ -1153,6 +1308,7 @@ int main(int argc, char** argv) {
   assert(argc == 2);
   bounded_utf8_test();
   paging_test(argv[1]);
+  page_reuse_test(argv[1]);
   file_operations_test(argv[1]);
   ui_test(argv[1]);
   update_and_disk_test(argv[1]);

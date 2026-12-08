@@ -24,6 +24,10 @@ struct shell_name {
   struct shell_name* next;
   char text[];
 };
+struct shell_page_cache {
+  ax_u32 first, rows, kind;
+  struct ax_directory_entry entries[ROWS];
+};
 struct shell {
   int maintenance, exiting, header_live;
   const struct ax_api* api;
@@ -32,6 +36,7 @@ struct shell {
   char* path;
   struct shell_name *marks, *clipboard;
   struct ax_directory_entry entries[ROWS], work, anchor;
+  struct shell_page_cache* page_cache;
   struct ax_package_info icon_info;
   char* icon_path;
   struct ax_storage_status disk;
@@ -512,14 +517,39 @@ static int compare_entry(struct shell* s, const struct ax_directory_entry* a,
 static int dot_entry(const char* name) {
   return !name[0] || (name[0] == '.' && (!name[1] || (name[1] == '.' && !name[2])));
 }
-/* Keep seven order statistics, not the whole directory. Forward/backward
- * paging each needs one scan regardless of directory length. Handles close
- * before rendering, launching, mutating or entering the USB owner. */
+static void invalidate_pages(struct shell* s) {
+  release(s, s->page_cache);
+  s->page_cache = 0;
+}
+static ax_u32 page_kind(struct shell* s, int tree) {
+  return row_limit(s) | (s->sort << 8) | ((ax_u32)tree << 16);
+}
+static struct ax_directory_entry* page_slot(struct shell* s, ax_u32 index, ax_u32 limit) {
+  return index < limit ? &s->entries[index] : &s->page_cache->entries[index - limit];
+}
+static void reverse_slots(struct shell* s, ax_u32 first, ax_u32 end, ax_u32 limit) {
+  while (first < end && first < --end) {
+    struct ax_directory_entry* a = page_slot(s, first++, limit);
+    struct ax_directory_entry* b = page_slot(s, end, limit);
+    s->work = *a;
+    *a = *b;
+    *b = s->work;
+  }
+}
+/* Keep one visible page and, after the first page crossing, at most one
+ * adjacent page. A failed optional allocation retains the original one-page
+ * scan. Every directory handle closes before drawing or changing ownership. */
 static ax_status scan_page(struct shell* s, ax_u32 mode, int directories_only) {
+  ax_u32 limit = row_limit(s), slots = limit * (s->page_cache ? 2u : 1u);
+  if (s->page_cache)
+    s->page_cache->rows = 0;
   s->rows = s->first = s->count = 0;
   ax_i32 fd = s->api->paths->dir_open(s->api->context, s->path);
-  if (fd < 0)
+  if (fd < 0) {
+    s->selected = 0;
+    invalidate_pages(s);
     return fd;
+  }
   ax_i32 result;
   ax_u32 eligible = 0;
   while ((result = s->api->paths->dir_read(s->api->context, fd, &s->work)) > 0) {
@@ -538,36 +568,54 @@ static ax_status scan_page(struct shell* s, ax_u32 mode, int directories_only) {
     }
     ++eligible;
     ax_u32 at = 0;
-    while (at < s->rows && compare_entry(s, &s->entries[at], &s->work) < 0)
+    while (at < s->rows && compare_entry(s, page_slot(s, at, limit), &s->work) < 0)
       ++at;
-    if (s->rows < row_limit(s)) {
+    if (s->rows < slots) {
       for (ax_u32 i = s->rows; i > at; --i)
-        s->entries[i] = s->entries[i - 1];
+        *page_slot(s, i, limit) = *page_slot(s, i - 1u, limit);
       ++s->rows;
-      s->entries[at] = s->work;
+      *page_slot(s, at, limit) = s->work;
     } else if (mode == PAGE_BEFORE && at) {
       for (ax_u32 i = 1; i < at; ++i)
-        s->entries[i - 1] = s->entries[i];
-      s->entries[at - 1] = s->work;
-    } else if (mode != PAGE_BEFORE && at < row_limit(s)) {
-      for (ax_u32 i = row_limit(s) - 1; i > at; --i)
-        s->entries[i] = s->entries[i - 1];
-      s->entries[at] = s->work;
+        *page_slot(s, i - 1u, limit) = *page_slot(s, i, limit);
+      *page_slot(s, at - 1u, limit) = s->work;
+    } else if (mode != PAGE_BEFORE && at < slots) {
+      for (ax_u32 i = slots - 1u; i > at; --i)
+        *page_slot(s, i, limit) = *page_slot(s, i - 1u, limit);
+      *page_slot(s, at, limit) = s->work;
     }
   }
   ax_status closed = s->api->paths->dir_close(s->api->context, fd);
   ax_status status = result < 0 ? result : closed;
   if (status) {
     s->rows = s->first = s->count = s->selected = 0;
+    invalidate_pages(s);
     return status;
   }
+  ax_u32 extra = s->rows > limit ? s->rows - limit : 0;
+  if (mode == PAGE_BEFORE) {
+    /* Rotate [preceding page, requested page] into [requested, preceding].
+     * work is no longer an unread entry, so this needs no extra stack array. */
+    reverse_slots(s, 0, extra, limit);
+    reverse_slots(s, extra, s->rows, limit);
+    reverse_slots(s, 0, s->rows, limit);
+  }
+  s->rows -= extra;
   if (mode == PAGE_BEFORE)
     s->first = eligible - s->rows;
+  if (s->page_cache) {
+    s->page_cache->first = mode == PAGE_BEFORE ? s->first - extra : s->first + s->rows;
+    s->page_cache->kind = page_kind(s, directories_only);
+    s->page_cache->rows = extra;
+  }
   if (s->selected >= s->rows)
     s->selected = s->rows ? s->rows - 1 : 0;
   return AX_OK;
 }
 static void invalidate_capacity(struct shell* s) {
+  /* Storage mutations, application/USB handoff and explicit refresh already
+   * invalidate capacity here. Cached directory pages share that boundary. */
+  invalidate_pages(s);
   s->capacity_cached = 0;
 }
 static void capacity(struct shell* s, int original) {
@@ -592,6 +640,7 @@ static void capacity(struct shell* s, int original) {
   }
 }
 static void refresh(struct shell* s, int preserve, int tree) {
+  invalidate_pages(s);
   release(s, s->icon_path);
   s->icon_path = 0;
   s->icon_info.icon_width = s->icon_info.icon_height = 0;
@@ -1020,6 +1069,30 @@ static void draw(struct shell* s, int tree) {
 static void page(struct shell* s, int forward, int tree) {
   if (!s->rows || (forward ? s->first + s->rows >= s->count : !s->first))
     return;
+  struct shell_page_cache* cache = s->page_cache;
+  if (cache && cache->rows && cache->kind == page_kind(s, tree) &&
+      (forward ? cache->first == s->first + s->rows : cache->first + cache->rows == s->first)) {
+    ax_u32 old_first = s->first, old_rows = s->rows, rows = cache->rows;
+    for (ax_u32 i = 0; i < old_rows || i < rows; ++i) {
+      if (i < rows)
+        s->work = cache->entries[i];
+      if (i < old_rows)
+        cache->entries[i] = s->entries[i];
+      if (i < rows)
+        s->entries[i] = s->work;
+    }
+    s->first = cache->first;
+    s->rows = rows;
+    cache->first = old_first;
+    cache->rows = old_rows;
+    s->selected = forward ? 0 : rows - 1u;
+    return;
+  }
+  if (!cache) {
+    s->page_cache = allocate(s, sizeof(*cache));
+    if (s->page_cache)
+      s->page_cache->rows = 0;
+  }
   s->anchor = s->entries[forward ? s->rows - 1 : 0];
   s->directory_status = scan_page(s, forward ? PAGE_AFTER : PAGE_BEFORE, tree);
   s->selected = forward || !s->rows ? 0 : s->rows - 1;
@@ -1930,6 +2003,7 @@ static void application_returned(struct shell* s, ax_status status, ax_i32 resul
     notice(s, tr(s, AXS_APPLICATION_FINISHED));
 }
 static void run_application(struct shell* s, const char* path) {
+  invalidate_pages(s);
   struct ax_install_info info;
   zero(&info, sizeof(info));
   busy(s, tr(s, AXS_CHECKING_FILE), path);
@@ -2189,9 +2263,9 @@ static const char* settings_error(struct shell* s, ax_status status) {
 static void settings_page(struct shell* s) {
   struct ax_shell_preferences previous = s->preferences;
   s->notice[0] = 0;
+  invalidate_capacity(s);
   /* Opening/reloading is read-only. Save alone creates the settings path. */
   load_settings(s);
-  invalidate_capacity(s);
   ax_u32 selected = 0;
   for (;;) {
     if (!clear(s))
@@ -2566,6 +2640,7 @@ static void disk_information(struct shell* s) {
   }
 }
 static void disk_menu(struct shell* s) {
+  invalidate_pages(s);
   const char* items[5] = {tr(s, AXS_USB_TRANSFER), tr(s, AXS_DISK_INFORMATION),
                           tr(s, AXS_CREATE_ASPEX_DISK), 0, 0};
   int has_capacity = s->api->storage->size >= AX_STORAGE_CAPACITY_BYTES;
@@ -2851,6 +2926,7 @@ finish:
   free_names(s, &s->clipboard);
   release(s, s->path);
   release(s, s->icon_path);
+  invalidate_pages(s);
   release(s, s);
   return status;
 }
