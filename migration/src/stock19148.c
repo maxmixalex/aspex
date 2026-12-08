@@ -780,7 +780,10 @@ static ax_status archive_finish(const struct ax_api* api, void* surface, int sta
       continue;
     }
     if (key == AX_KEY_F6 || key == AX_KEY_ON_C) {
-      api->managed_redraw(api->context);
+      /* The resident transport restores the borrowed display after quiet USB
+       * cleanup and helper unload. Standalone callers still need this redraw. */
+      if (!archive_transport)
+        api->managed_redraw(api->context);
       return status ? status : AX_E_CANCELLED;
     }
   }
@@ -816,7 +819,8 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
     key = api->key_wait(100);
   } while (key != AX_KEY_F2 && key != AX_KEY_F6 && key != AX_KEY_ON_C);
   if (key != AX_KEY_F2) {
-    api->managed_redraw(api->context);
+    if (!archive_transport)
+      api->managed_redraw(api->context);
     return AX_E_CANCELLED;
   }
   if (archive_transport) {

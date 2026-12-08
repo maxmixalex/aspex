@@ -13,6 +13,8 @@ static struct ax_text_rect last_rect;
 static ax_u32 last_bytes;
 static void pixel(void* surface, ax_i32 x, ax_i32 y, ax_u32 shade) {
   assert(surface == pixels && x >= 0 && x < 256 && y >= 0 && y < 127 && shade <= 7);
+  assert(shade == AX_LCD_WHITE || shade == AX_LCD_LIGHT || shade == AX_LCD_DARK ||
+         shade == AX_LCD_BLACK);
   pixels[y][x] = (unsigned char)shade;
   ++draws;
 }
@@ -88,16 +90,16 @@ int main(void) {
   axui_progress(&ui, 30, UINT_MAX / 2u, UINT_MAX);
   unsigned filled = 0;
   for (unsigned x = 7; x < 249; ++x)
-    filled += pixels[32][x] == 6;
+    filled += pixels[32][x] == AX_LCD_DARK;
   assert(filled == 120);
   axui_progress(&ui, 30, 7, 0);
-  assert(pixels[32][7] == 0 && pixels[30][5] == 3);
+  assert(pixels[32][7] == 0 && pixels[30][5] == AX_LCD_DARK);
   axui_begin(&ui, "Test");
   const char* const keys[6] = {"Open", "", "", "", "", "Exit"};
   axui_softkeys(&ui, keys);
   assert(pixels[115][1] == 7 && pixels[115][43] == 0 && pixels[115][214] == 7);
   axui_row(&ui, 40, "Name", "Value", 1);
-  assert(pixels[39][1] == 6 && pixels[52][254] == 6);
+  assert(pixels[39][1] == AX_LCD_DARK && pixels[52][254] == AX_LCD_DARK);
   axui_text(&ui, 250, 120, UINT_MAX, "abcdef", 7);
   axui_text(&ui, 0, 100, 256, "\xf0\x9f\x98\x80", 7);
   assert(ui.status == AX_OK);

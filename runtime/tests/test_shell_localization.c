@@ -420,7 +420,7 @@ static void capacity_details(const char* directory) {
   read_storage_usage(s);
   disk_information_frame(s, 1);
   assert(!strcmp(capacity_values[1], "--") && !strcmp(capacity_values[0], "32.0M"));
-  assert(screens[screen_index][35][75] == 6); /* No invented partial partition. */
+  assert(screens[screen_index][35][75] == AX_LCD_DARK); /* No invented partial partition. */
   usage_fixture.known = 15u;
   read_storage_usage(s);
   assert(!(s->usage.known & 7u)); /* Inconsistent totals are not displayed. */
@@ -453,6 +453,37 @@ static void capacity_details(const char* directory) {
 static struct ax_shell_telemetry telemetry_fixture;
 static ax_status telemetry_result;
 static unsigned telemetry_reads;
+static unsigned hardware_reads, hardware_bad;
+static ax_status hardware_snapshot_fixture(void* context, struct ax_hardware_snapshot* output) {
+  assert(context == &surface_acquired && output->size == sizeof(*output));
+  ++hardware_reads;
+  *output = (struct ax_hardware_snapshot){.size = sizeof(*output),
+                                          .version = AX_HARDWARE_VERSION,
+                                          .valid = AX_HW_VALID_CPU | AX_HW_VALID_RTC_SECONDS,
+                                          .cpu_hz = 24000000,
+                                          .rtc_seconds = 13};
+  return AX_OK;
+}
+static ax_status hardware_time_fixture(void* context, ax_u32* output) {
+  (void)context;
+  *output = 7;
+  return AX_OK;
+}
+static const struct ax_hardware_api hardware_fixture = {
+    sizeof(hardware_fixture), AX_HARDWARE_VERSION, hardware_snapshot_fixture,
+    hardware_time_fixture};
+static ax_status hardware_query_fixture(void* context, ax_u32 id, ax_u32 version,
+                                        struct ax_service* output) {
+  if (id != AX_SERVICE_HARDWARE)
+    return mock_query(context, id, version, output);
+  assert(output->size == sizeof(*output));
+  *output = (struct ax_service){
+      sizeof(*output),   id,     version, AX_SERVICE_UI_THREAD, sizeof(hardware_fixture),
+      &hardware_fixture, context};
+  if (hardware_bad)
+    --output->table_bytes;
+  return AX_OK;
+}
 static ax_status test_telemetry(void* context, struct ax_shell_telemetry* out) {
   assert(context == &language_cookie && out->size == sizeof(*out));
   ++telemetry_reads;
@@ -483,7 +514,7 @@ static void telemetry_headers(const char* directory) {
   assert(!strcmp(line, "Battery 2.90V"));
   s->preferences.status = AX_SHELL_STATUS_CPU;
   telemetry_text(s, line, &data);
-  assert(!strcmp(line, "CPU 66MHz"));
+  assert(!strcmp(line, "CPU cfg 66MHz"));
   s->preferences.status = AX_SHELL_STATUS_CLOCK;
   telemetry_text(s, line, &data);
   assert(!strcmp(line, "Clock 13:07"));
@@ -503,6 +534,27 @@ static void telemetry_headers(const char* directory) {
   read_telemetry(s, &data);
   assert(!data.known);
   telemetry_result = AX_OK;
+  struct ax_api with_hardware = api;
+  with_hardware.query_service = hardware_query_fixture;
+  s->api = &with_hardware;
+  telemetry_fixture.known = AX_SHELL_TELEMETRY_CPU;
+  telemetry_fixture.cpu_percent = 65;
+  read_telemetry(s, &data);
+  assert(data.known == AX_SHELL_TELEMETRY_CPU_HZ && hardware_reads == 1);
+  telemetry_text(s, line, &data);
+  assert(!strcmp(line, "CPU cfg 24MHz"));
+  s->preferences.status = AX_SHELL_STATUS_CLOCK;
+  telemetry_text(s, line, &data);
+  assert(!strcmp(line, "Clock --")); /* A raw RTC count has no wall-clock epoch. */
+  hardware_bad = 1;
+  read_telemetry(s, &data);
+  assert(!data.known && hardware_reads == 1);
+  hardware_bad = 0;
+  providers.telemetry = NULL;
+  read_telemetry(s, &data);
+  assert(data.known == AX_SHELL_TELEMETRY_CPU_HZ && hardware_reads == 2);
+  providers.telemetry = test_telemetry;
+  s->api = &api;
   telemetry_reads = 0;
   s->preferences.status = AX_SHELL_STATUS_REMAINING;
   draw(s, 0);

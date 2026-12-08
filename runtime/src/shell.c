@@ -3,6 +3,8 @@
 #include "ax_shell_locale.h"
 #include "aspex_text_service.h"
 #include "aspex_display.h"
+#include "aspex_lcd.h"
+#include "aspex_hardware_service.h"
 
 /* Original Rev19148 keyboard numbering, also used by the stock USB key
  * reports. The physical ALPHA legends run A..Z over keys 16..35,37..44.
@@ -56,30 +58,30 @@ static const char* tr(const struct shell* s, enum ax_shell_string_id id) {
 }
 
 static ax_u32 length(const char* s) {
-  ax_u32 n = 0;
-  while (s[n])
-    ++n;
-  return n;
+  return (ax_u32)__builtin_strlen(s);
 }
-static ax_u32 utf8_character(const char* s) {
+static ax_u32 utf8_character(const char* s, ax_u32 available) {
+  if (!available)
+    return 0;
   const unsigned char* p = (const unsigned char*)s;
-  if (p[0] >= 0xC2u && p[0] <= 0xDFu && p[1] >= 0x80u && p[1] <= 0xBFu)
+  if (available >= 2u && p[0] >= 0xC2u && p[0] <= 0xDFu && p[1] >= 0x80u && p[1] <= 0xBFu)
     return 2;
-  if (p[0] >= 0xE0u && p[0] <= 0xEFu && p[1] >= (p[0] == 0xE0u ? 0xA0u : 0x80u) &&
-      p[1] <= (p[0] == 0xEDu ? 0x9Fu : 0xBFu) && p[2] >= 0x80u && p[2] <= 0xBFu)
+  if (available >= 3u && p[0] >= 0xE0u && p[0] <= 0xEFu &&
+      p[1] >= (p[0] == 0xE0u ? 0xA0u : 0x80u) && p[1] <= (p[0] == 0xEDu ? 0x9Fu : 0xBFu) &&
+      p[2] >= 0x80u && p[2] <= 0xBFu)
     return 3;
-  if (p[0] >= 0xF0u && p[0] <= 0xF4u && p[1] >= (p[0] == 0xF0u ? 0x90u : 0x80u) &&
-      p[1] <= (p[0] == 0xF4u ? 0x8Fu : 0xBFu) && p[2] >= 0x80u && p[2] <= 0xBFu && p[3] >= 0x80u &&
-      p[3] <= 0xBFu)
+  if (available >= 4u && p[0] >= 0xF0u && p[0] <= 0xF4u &&
+      p[1] >= (p[0] == 0xF0u ? 0x90u : 0x80u) && p[1] <= (p[0] == 0xF4u ? 0x8Fu : 0xBFu) &&
+      p[2] >= 0x80u && p[2] <= 0xBFu && p[3] >= 0x80u && p[3] <= 0xBFu)
     return 4;
   return 1;
 }
 static ax_u32 display_bytes(const char* value, ax_u32* characters) {
-  ax_u32 bytes = 0, count = 0;
+  ax_u32 bytes = 0, count = 0, available = length(value);
   /* This is the Shell's explicit single-line prefix policy for long paths;
    * the original path is retained for all file operations. */
-  while (value[bytes] && count < AX_TEXT_MAX_SCALARS) {
-    bytes += utf8_character(value + bytes);
+  while (bytes < available && count < AX_TEXT_MAX_SCALARS) {
+    bytes += utf8_character(value + bytes, available - bytes);
     ++count;
   }
   if (characters)
@@ -259,31 +261,32 @@ static void size_text(char* out, ax_u32 bytes) {
   }
 }
 static void shorten(char* out, const char* in, ax_u32 capacity, int tail) {
+  ax_u32 n = length(in), skip = 0;
   if (capacity < 2u) {
-    if (capacity && *in && utf8_character(in) == 1u)
+    if (capacity && n && utf8_character(in, n) == 1u)
       *out++ = *in;
     *out = 0;
     return;
   }
-  ax_u32 n = length(in), skip = 0;
   if (n > capacity && tail) {
     skip = n - capacity + 2u;
-    while (((unsigned char)in[skip] & 0xC0u) == 0x80u)
+    while (skip < n && ((unsigned char)in[skip] & 0xC0u) == 0x80u)
       ++skip;
     *out++ = '.';
     *out++ = '.';
     capacity -= 2;
   }
   in += skip;
-  ax_u32 used = 0;
-  while (*in && used < capacity) {
-    ax_u32 bytes = utf8_character(in);
+  ax_u32 used = 0, remaining = n - skip;
+  while (remaining && used < capacity) {
+    ax_u32 bytes = utf8_character(in, remaining);
     if (bytes > capacity - used)
       break;
     for (ax_u32 i = 0; i < bytes; ++i)
       out[used++] = *in++;
+    remaining -= bytes;
   }
-  if (*in && !tail && used >= 2) {
+  if (remaining && !tail && used >= 2) {
     while (used && used + 2u > capacity) {
       --used;
       while (used && ((unsigned char)out[used] & 0xC0u) == 0x80u)
@@ -343,13 +346,15 @@ static void text_box(struct shell* s, ax_i32 x, ax_i32 y, ax_u32 width, ax_u32 h
     ax_u32 limit = (width + 1u) / 6u;
     if (limit > 42u)
       limit = 42u;
-    ax_u32 used = 0;
-    while (*value && used < limit) {
+    ax_u32 used = 0, remaining = length(value);
+    while (remaining && used < limit) {
       unsigned char c = (unsigned char)*value;
       ascii[used++] = c >= 32u && c < 127u ? (char)c : '?';
-      value += utf8_character(value); /* One replacement per valid UTF-8 scalar. */
+      ax_u32 bytes = utf8_character(value, remaining);
+      value += bytes; /* One replacement per valid UTF-8 scalar. */
+      remaining -= bytes;
     }
-    if (*value && used >= 3u)
+    if (remaining && used >= 3u)
       ascii[used - 1] = ascii[used - 2] = ascii[used - 3] = '.';
     ascii[used] = 0;
     aspex_draw_text(s->api, s->screen, x, y, ascii, shade);
@@ -372,8 +377,12 @@ static void text_tail(struct shell* s, ax_i32 x, ax_i32 y, ax_u32 width, const c
   ax_u32 dots = text_width(s, "..");
   if (text_width(s, start) > width) {
     shortened = 1;
-    while (*start && (width < dots || text_width(s, start) > width - dots))
-      start += utf8_character(start);
+    ax_u32 remaining = length(start);
+    while (remaining && (width < dots || text_width(s, start) > width - dots)) {
+      ax_u32 bytes = utf8_character(start, remaining);
+      start += bytes;
+      remaining -= bytes;
+    }
   }
   char* out = result;
   if (shortened)
@@ -786,18 +795,27 @@ static void read_telemetry(struct shell* s, struct ax_shell_telemetry* data) {
       !s->ops->telemetry || s->ops->telemetry(s->ops->context, data) ||
       data->size != sizeof(*data)) {
     data->known = 0;
-    return;
   }
   if (data->battery_percent > 100u)
     data->known &= ~AX_SHELL_TELEMETRY_BATTERY;
-  if (data->cpu_percent > 100u)
-    data->known &= ~AX_SHELL_TELEMETRY_CPU;
+  /* The CPU status displays configured frequency only. Retain the old percent
+   * field in the internal ABI, but do not reinterpret it as a frequency. */
+  data->known &= ~AX_SHELL_TELEMETRY_CPU;
   if (data->clock_seconds >= 86400u)
     data->known &= ~AX_SHELL_TELEMETRY_CLOCK;
   if (!data->battery_millivolts || data->battery_millivolts > 20000u)
     data->known &= ~AX_SHELL_TELEMETRY_BATTERY_MV;
   if (!data->cpu_hz)
     data->known &= ~AX_SHELL_TELEMETRY_CPU_HZ;
+  if (!(data->known & AX_SHELL_TELEMETRY_CPU_HZ)) {
+    struct ax_hardware_snapshot hardware;
+    hardware.size = sizeof(hardware);
+    if (!aspex_hardware_snapshot(s->api, &hardware) && (hardware.valid & AX_HW_VALID_CPU) &&
+        hardware.cpu_hz) {
+      data->cpu_hz = hardware.cpu_hz;
+      data->known |= AX_SHELL_TELEMETRY_CPU_HZ;
+    }
+  }
 }
 static void telemetry_text(struct shell* s, char* line, const struct ax_shell_telemetry* data) {
   ax_u32 mode = s->preferences.status;
@@ -812,9 +830,8 @@ static void telemetry_text(struct shell* s, char* line, const struct ax_shell_te
     *p++ = (char)('0' + (data->battery_millivolts / 100u) % 10u);
     *p++ = (char)('0' + (data->battery_millivolts / 10u) % 10u);
     append(p, "V");
-  } else if (mode == AX_SHELL_STATUS_CPU && (data->known & AX_SHELL_TELEMETRY_CPU))
-    append(number(p, data->cpu_percent), "%");
-  else if (mode == AX_SHELL_STATUS_CPU && (data->known & AX_SHELL_TELEMETRY_CPU_HZ)) {
+  } else if (mode == AX_SHELL_STATUS_CPU && (data->known & AX_SHELL_TELEMETRY_CPU_HZ)) {
+    p = append(p, "cfg ");
     p = number(p, data->cpu_hz / 1000000u);
     ax_u32 tenth = (data->cpu_hz / 100000u) % 10u;
     if (tenth) {
@@ -898,22 +915,22 @@ static void draw(struct shell* s, int tree) {
   ax_i32 path_y = s->text_service ? 13 : 15;
   text_tail(s, 4, path_y, 246, s->path, 7);
   ax_i32 heading_y = s->text_service ? 25 : 27;
-  fill(s, 0, heading_y, 250, s->text_service ? 12 : 8, 1);
+  fill(s, 0, heading_y, 250, s->text_service ? 12 : 8, AX_LCD_LIGHT);
   text(s, 18, heading_y, tree ? tr(s, AXS_FOLDERS) : tr(s, AXS_NAME), 7);
   text(s, 166, heading_y, tr(s, AXS_TYPE), 7);
   text(s, 214, heading_y, tr(s, AXS_SIZE), 7);
   if (!tree && s->sort < 3u) {
     ax_i32 x = s->sort == 0 ? 153 : s->sort == 1 ? 199 : 244;
-    s->api->line(s->screen, x, heading_y + 5, x + 4, heading_y + 5, 5);
-    s->api->line(s->screen, x + 1, heading_y + 4, x + 3, heading_y + 4, 5);
-    s->api->pixel(s->screen, x + 2, heading_y + 3, 5);
+    s->api->line(s->screen, x, heading_y + 5, x + 4, heading_y + 5, AX_LCD_BLACK);
+    s->api->line(s->screen, x + 1, heading_y + 4, x + 3, heading_y + 4, AX_LCD_BLACK);
+    s->api->pixel(s->screen, x + 2, heading_y + 3, AX_LCD_BLACK);
   }
   ax_i32 first_y = s->text_service ? 39 : 38;
   for (ax_u32 i = 0; i < s->rows; ++i) {
     ax_i32 y = first_y + (ax_i32)(i * row_step(s));
     ax_u32 shade = i == s->selected ? 0 : 7;
     if (i == s->selected)
-      fill(s, 0, s->text_service ? y : y - 1, 250, (ax_i32)row_step(s), 6);
+      fill(s, 0, s->text_service ? y : y - 1, 250, (ax_i32)row_step(s), AX_LCD_DARK);
     if (is_marked(s, s->entries[i].name)) {
       fill(s, 1, y + 1, 5, 5, shade);
       s->api->pixel(s->screen, 3, y + 3, 7u - shade);
@@ -947,7 +964,7 @@ static void draw(struct shell* s, int tree) {
       offset = 61u - height;
     fill(s, 251, first_y + (ax_i32)offset, 3, (ax_i32)height, 7);
   }
-  s->api->line(s->screen, 0, 101, 255, 101, 3);
+  s->api->line(s->screen, 0, 101, 255, 101, AX_LCD_LIGHT);
   if (s->notice[0])
     text(s, 2, s->text_service ? 102 : 105, s->notice, 7);
   else {
@@ -971,7 +988,7 @@ static void draw(struct shell* s, int tree) {
     if (width > 76u)
       width = 76u;
     text_box(s, 2, s->text_service ? 102 : 105, 246u - width, 12, line, 7);
-    text_box(s, 254 - (ax_i32)width, s->text_service ? 102 : 105, width, 12, position, 5);
+    text_box(s, 254 - (ax_i32)width, s->text_service ? 102 : 105, width, 12, position, AX_LCD_DARK);
   }
   if (tree)
     softkeys(s, tree_labels);
@@ -1736,7 +1753,7 @@ static ax_i32 preview_page(struct shell* s, ax_i32 fd, ax_u32 offset, int render
       char candidate[5] = {0};
       ax_u32 available = bytes - used < 4u ? bytes - used : 4u;
       copy_bytes(candidate, s->transfer_buffer + used, available);
-      ax_u32 span = utf8_character(candidate);
+      ax_u32 span = utf8_character(candidate, available);
       ax_u32 wanted = c >= 0xC2u && c <= 0xDFu   ? 2u
                       : c >= 0xE0u && c <= 0xEFu ? 3u
                       : c >= 0xF0u && c <= 0xF4u ? 4u
@@ -2018,7 +2035,7 @@ static void details(struct shell* s, const char* path) {
       break;
     title(s, tr(s, AXS_FILE_DETAILS));
     char line[256];
-    fill(s, 0, 15, 256, 13, 1);
+    fill(s, 0, 15, 256, 13, AX_LCD_LIGHT);
     shorten(line, leaf_name(path), sizeof(line) - 1u, 0);
     text(s, 4, 16, line, 7);
     if (package && package->name[0]) {
@@ -2186,15 +2203,15 @@ static void settings_page(struct shell* s) {
     const char* const names[] = {tr(s, AXS_LANGUAGE), tr(s, AXS_STATUS_BAR), tr(s, AXS_SORT_ORDER)};
     const char* const values[] = {languages[s->preferences.language],
                                   statuses[s->preferences.status], sorts[s->preferences.sort]};
-    fill(s, 0, 15, 256, 12, 1);
-    fill(s, 0, 63, 256, 12, 1);
-    text(s, 5, 15, tr(s, AXS_APPEARANCE), 5);
-    text(s, 5, 63, tr(s, AXS_FILES_CATEGORY), 5);
+    fill(s, 0, 15, 256, 12, AX_LCD_LIGHT);
+    fill(s, 0, 63, 256, 12, AX_LCD_LIGHT);
+    text(s, 5, 15, tr(s, AXS_APPEARANCE), AX_LCD_BLACK);
+    text(s, 5, 63, tr(s, AXS_FILES_CATEGORY), AX_LCD_BLACK);
     const ax_i32 rows[] = {29, 45, 77};
     for (ax_u32 i = 0; i < 3u; ++i) {
       ax_i32 y = rows[i];
       if (i == selected)
-        fill(s, 1, y - 1, 254, 14, 6);
+        fill(s, 1, y - 1, 254, 14, AX_LCD_DARK);
       ax_u32 shade = i == selected ? 0u : 7u;
       text_box(s, 5, y, 89, 14, names[i], shade);
       text_box(s, 98, y, 143, 14, values[i], shade);
@@ -2205,13 +2222,13 @@ static void settings_page(struct shell* s) {
       char line[64];
       read_telemetry(s, &data);
       telemetry_text(s, line, &data);
-      text(s, 5, 98, line, 5);
+      text(s, 5, 98, line, AX_LCD_DARK);
     } else if (s->preferences.language != s->settings.values.language ||
                s->preferences.status != s->settings.values.status ||
                s->preferences.sort != s->settings.values.sort)
-      text(s, 5, 98, tr(s, AXS_UNSAVED_CHANGES), 5);
+      text(s, 5, 98, tr(s, AXS_UNSAVED_CHANGES), AX_LCD_DARK);
     else if (selected == 2)
-      text(s, 5, 98, tr(s, AXS_FOLDERS_FIRST), 5);
+      text(s, 5, 98, tr(s, AXS_FOLDERS_FIRST), AX_LCD_DARK);
     const char* const labels[] = {tr(s, AXS_CHANGE), tr(s, AXS_REVERT), "", "",
                                   tr(s, AXS_SAVE),   tr(s, AXS_BACK)};
     softkeys(s, labels);
@@ -2343,11 +2360,13 @@ static ax_status confirm_storage_plan(struct shell* s, ax_u32 sectors, int grow)
       append(line, "--");
     ax_i32 y = 34 + (ax_i32)i * 16;
     width = text_width(s, line);
-    text_box(s, i == 3u ? 15 : 5, y, 164, 12, tr(s, names[i]), i == 3u ? 5 : 7);
+    text_box(s, i == 3u ? 15 : 5, y, 164, 12, tr(s, names[i]),
+             i == 3u ? AX_LCD_DARK : AX_LCD_BLACK);
     text_box(s, 250 - (ax_i32)width, y, width, 12, line, 7);
   }
   text(s, 5, 100,
-       tr(s, grow ? AXS_EXISTING_FILES_WILL_BE_RETAINED : AXS_NEW_FILESYSTEM_FOR_APPS_AND_DATA), 5);
+       tr(s, grow ? AXS_EXISTING_FILES_WILL_BE_RETAINED : AXS_NEW_FILESYSTEM_FOR_APPS_AND_DATA),
+       AX_LCD_DARK);
   const char* const labels[6] = {tr(s, AXS_YES), "", "", "", "", tr(s, AXS_CANCEL)};
   softkeys(s, labels);
   for (;;) {
@@ -2407,25 +2426,25 @@ static void storage_row(struct shell* s, ax_i32 y, enum ax_shell_string_id label
   else
     append(line, "--");
   ax_i32 x = nested == 1 ? 25 : nested == 2 ? 15 : 5;
-  text_box(s, x, y, 181u - (ax_u32)x, 12, tr(s, label), nested == 1 ? 5 : 7);
+  text_box(s, x, y, 181u - (ax_u32)x, 12, tr(s, label), nested == 1 ? AX_LCD_DARK : AX_LCD_BLACK);
   ax_u32 width = text_width(s, line);
   text_box(s, 250 - (ax_i32)width, y, width, 12, line, 7);
 }
 static void storage_bar(struct shell* s, ax_u32 free, ax_u32 total, int known) {
-  fill(s, 5, 32, 246, 8, 3);
+  fill(s, 5, 32, 246, 8, AX_LCD_DARK);
   fill(s, 6, 33, 244, 6, 0);
   if (known && total) {
     ax_u32 width = capacity_ratio(total - free, total, 242);
     if (width)
-      fill(s, 7, 34, (ax_i32)width, 4, 6);
+      fill(s, 7, 34, (ax_i32)width, 4, AX_LCD_DARK);
   } else
-    text_box(s, 121, 30, 16, 12, "--", 5);
+    text_box(s, 121, 30, 16, 12, "--", AX_LCD_DARK);
 }
 static int storage_segments(struct shell* s) {
   if (s->original_space_status || !s->original_space.total_bytes || (s->usage.known & 7u) != 7u)
     return 0;
   const ax_u32 amounts[] = {s->usage.active_bytes, s->usage.backup_bytes, s->usage.other_bytes};
-  const ax_u32 shades[] = {7, 4, 2};
+  const ax_u32 shades[] = {AX_LCD_BLACK, AX_LCD_DARK, AX_LCD_LIGHT};
   ax_u32 total = s->original_space.total_bytes, remaining = total, cumulative = 0, previous = 0;
   for (ax_u32 i = 0; i < 3u; ++i) {
     if (amounts[i] > remaining)
@@ -2442,7 +2461,7 @@ static int storage_segments(struct shell* s) {
     fill(s, 5, 47 + (ax_i32)i * 14, 6, 6, shades[i]);
     previous = edge;
   }
-  fill(s, 5, 89, 6, 6, 3);
+  fill(s, 5, 89, 6, 6, AX_LCD_DARK);
   fill(s, 6, 90, 4, 4, 0);
   return 1;
 }
@@ -2484,7 +2503,7 @@ static void disk_information_frame(struct shell* s, int original) {
   if (free_known) {
     append(number(amount, capacity_ratio(used, total, 100)), "%");
     ax_u32 width = text_width(s, amount);
-    text_box(s, 250 - (ax_i32)width, 17, width, 12, amount, 5);
+    text_box(s, 250 - (ax_i32)width, 17, width, 12, amount, AX_LCD_DARK);
   }
   storage_bar(s, free, total, free_known);
   if (original) {
@@ -2513,8 +2532,8 @@ static void disk_information_frame(struct shell* s, int original) {
                          : tr(s, AXS_FILESYSTEM_CLEAN),
          7);
     if (!s->disk_status && s->disk.host_owned)
-      text(s, 5, 84, tr(s, AXS_USB_COMPUTER_OWNS_DISK), 5);
-    text(s, 5, 101, tr(s, AXS_PART_OF_ORIGINAL), 5);
+      text(s, 5, 84, tr(s, AXS_USB_COMPUTER_OWNS_DISK), AX_LCD_DARK);
+    text(s, 5, 101, tr(s, AXS_PART_OF_ORIGINAL), AX_LCD_DARK);
   }
   const char* const labels[6] = {tr(s, AXS_PREV), tr(s, AXS_NEXT), "", "", "", tr(s, AXS_BACK)};
   softkeys(s, labels);

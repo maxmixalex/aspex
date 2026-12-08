@@ -15,3 +15,10 @@ void* memcpy(void* destination, const void* source, size_t n) {
     d[i] = s[i];
   return destination;
 }
+
+size_t strlen(const char* value) {
+  size_t size = 0;
+  while (value[size])
+    ++size;
+  return size;
+}

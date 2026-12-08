@@ -31,6 +31,7 @@ from unicorn.arm_const import (
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from catalog.tests.check_alias_sync import SAVED, ArmMachine, create_arm_machine
 from runtime.tools.axf import parse
+from tools.lcd_fixture import gray8_raster, logical_code
 
 CODE, STACK, DATA, TRAPS, HEAP = 0x1000000, 0x2000000, 0x3000000, 0x4000000, 0x5000000
 RETURN = TRAPS + 0xFFC
@@ -105,11 +106,11 @@ def run(path: Path, folder: Path, scenario: str) -> dict[str, object]:
 
     def pixel(x: int, y: int, shade: int) -> None:
         assert 0 <= x < 256 and 0 <= y < 127 and 0 <= shade <= 7
-        canvas[y * 256 + x] = shade
+        canvas[y * 256 + x] = logical_code(shade)
 
     def capture() -> None:
         frame_hashes.append(hashlib.sha256(canvas).hexdigest())
-        raster = bytes(255 - shade * 255 // 7 for shade in canvas)
+        raster = gray8_raster(canvas)
         Image.frombytes("L", (256, 127), raster).save(folder / f"{scenario}-{menu_calls}.png")
 
     def hook(uc: ArmMachine, address: int, size: int, user: object) -> None:

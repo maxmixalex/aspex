@@ -1,0 +1,505 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Build the independent CAS phase modules from pinned corresponding source."""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+PROJECT = Path(
+    os.environ.get(
+        "ASPEX_SOURCE",
+        ROOT / "aspex-sdk-snapshot" if (ROOT / "aspex-sdk-snapshot").is_dir() else ROOT.parents[1],
+    )
+).resolve()
+sys.path.insert(0, str(PROJECT))
+from prepare import transform
+
+from tools.axrt import RuntimeMetadata, pack
+from tools.json_data import int_value, list_value, load_object, object_value, str_value
+
+
+class ModuleMetadata(RuntimeMetadata):
+    allocation_bytes: int
+    elf_sha256: str
+
+
+def copy_upstream(source: Path, destination: Path) -> dict[str, str]:
+    """Copy exactly the verified lock inputs, never an unlisted local source."""
+    index = load_object(ROOT / "SOURCE.json")
+    identities: dict[str, str] = {}
+    for item in list_value(index["files"]):
+        record = object_value(item)
+        relative = str_value(record["path"])
+        if Path(relative).is_absolute() or ".." in Path(relative).parts:
+            raise ValueError(f"Invalid pinned source path: {relative}")
+        expected = str_value(record["sha256"])
+        data = (source / relative).read_bytes()
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError(f"Pinned source missing or changed: {relative}")
+        path = destination / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        identities[relative] = expected
+    return identities
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--output", type=Path, default=PROJECT / "build/cas-compact")
+parser.add_argument("--upstream", type=Path, default=ROOT / "eigenmath-upstream")
+parser.add_argument("--jobs", type=int, choices=range(1, 5), default=4)
+args = parser.parse_args()
+OUT = args.output.resolve()
+OUT.mkdir(parents=True, exist_ok=False)
+SOURCE = OUT / "source"
+SOURCE.mkdir(exist_ok=True)
+for name in ("prepare_port.py", "prepare_upstream.py", "SOURCE.json"):
+    shutil.copyfile(ROOT / name, SOURCE / name)
+upstream_identities = copy_upstream(args.upstream, SOURCE / "eigenmath-upstream")
+shutil.copytree(
+    ROOT / "eigenmath-port",
+    SOURCE / "eigenmath-port",
+    dirs_exist_ok=True,
+    ignore=shutil.ignore_patterns("src", "build*", "__pycache__"),
+)
+commands: list[list[str]] = []
+
+
+def run(command: list[object]) -> str:
+    arguments = list(map(str, command))
+    commands.append(arguments)
+    result = subprocess.run(
+        arguments, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False
+    )
+    if result.returncode:
+        raise RuntimeError(" ".join(arguments) + "\n" + result.stdout)
+    return result.stdout
+
+
+run([sys.executable, SOURCE / "prepare_port.py"])
+profile = transform(SOURCE)
+PORT = SOURCE / "eigenmath-port"
+SYSROOT = Path(os.environ.get("ARM_SYSROOT", PROJECT / "toolchain/sysroot/usr")).resolve()
+PREFIX = str(SYSROOT / "bin/arm-none-eabi-")
+FLAGS = [
+    "-mcpu=arm926ej-s",
+    "-mthumb",
+    "-mfloat-abi=soft",
+    "-Oz",
+    f"-flto={args.jobs}",
+    "-fno-strict-aliasing",
+    "-ffunction-sections",
+    "-fdata-sections",
+    "-fno-unwind-tables",
+    "-fno-asynchronous-unwind-tables",
+    "-fno-stack-protector",
+    "-fno-pic",
+    "-fno-pie",
+    "-fstack-usage",
+    "-ffreestanding",
+    "-fno-builtin",
+    "-DLINUX",
+    "-DCAS_COMPONENT",
+    "-isystem",
+    str(SYSROOT / "include/newlib"),
+    *[
+        "-I" + str(p)
+        for p in (
+            HERE,
+            PORT / "include",
+            PORT / "src",
+            PORT,
+            PROJECT / "sdk/include",
+            PROJECT / "services/include",
+        )
+    ],
+]
+
+
+def compile_source(source: Path, directory: Path, extra: tuple[str, ...] = ()) -> Path:
+    directory.mkdir(exist_ok=True)
+    obj = directory / (source.stem + ".o")
+    cpp = source.suffix == ".cpp"
+    options = (
+        ["-std=c++11", "-fno-exceptions", "-fno-rtti", "-Wno-write-strings", "-D_DEFAULT_SOURCE"]
+        if cpp
+        else ["-std=c11"]
+    )
+    run([PREFIX + ("g++" if cpp else "gcc"), *FLAGS, *options, *extra, "-c", source, "-o", obj])
+    return obj
+
+
+def link_module(
+    name: str, objects: list[Path], declaration: str, expression: str
+) -> ModuleMetadata:
+    directory = OUT / name
+    directory.mkdir(exist_ok=True)
+    wrapper = directory / "entry.c"
+    wrapper.write_text(
+        declaration
+        + '\n__attribute__((section(".text.ax_runtime_dispatch")))\n'
+        + expression
+        + "\n"
+    )
+    entry = compile_source(wrapper, directory, ("-marm", "-fno-lto"))
+    elf = directory / (name + ".elf")
+    run(
+        [
+            PREFIX + "gcc",
+            *FLAGS[:5],
+            "-nostdlib",
+            "-Wl,--emit-relocs,--build-id=none,--no-undefined,--gc-sections,--target1-abs,-z,max-page-size=4",
+            "-Wl,-T," + str(PROJECT / "sdk/overlay.ld"),
+            "-Wl,-Map," + str(directory / (name + ".map")),
+            entry,
+            *objects,
+            "-L" + str(SYSROOT / "lib/arm-none-eabi/newlib/thumb/nofp"),
+            "-Wl,--start-group",
+            "-lm",
+            "-lc",
+            "-lgcc",
+            "-Wl,--end-group",
+            "-o",
+            elf,
+        ]
+    )
+    # A section containing only newlib's diagnostic string otherwise inherits
+    # SHF_MERGE|SHF_STRINGS. Normalize flags without changing its content.
+    run(
+        [
+            PREFIX + "objcopy",
+            "--set-section-flags",
+            ".rodata=alloc,load,readonly,data,contents",
+            elf,
+        ]
+    )
+    resource = OUT / "resources" / (name + ".axrt")
+    packed = pack(elf, resource, 0x30101, instruction_set="arm-thumb-v5tej")
+    metadata: ModuleMetadata = {
+        **packed,
+        "allocation_bytes": packed["image_bytes"] + packed["bss_bytes"] + 7,
+        "elf_sha256": hashlib.sha256(elf.read_bytes()).hexdigest(),
+    }
+    print(name, metadata["image_bytes"], metadata["bss_bytes"], flush=True)
+    return metadata
+
+
+engine_sources = [
+    *sorted((PORT / "src").glob("*.cpp")),
+    PORT / "port.cpp",
+    HERE / "engine.c",
+    HERE / "math_bridge.cpp",
+    HERE / "runtime.c",
+    HERE / "format.c",
+]
+with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+    objects = list(pool.map(lambda p: compile_source(p, OUT / "engine"), engine_sources))
+modules = {
+    "engine": link_module(
+        "engine",
+        objects,
+        '#include "phase.h"\nextern int32_t cas_engine_entry(const struct ax_api*,const struct cas_host*,struct cas_evaluation*);',
+        "int32_t ax_runtime_dispatch(const struct ax_api* a,const struct cas_host* h,struct cas_evaluation* e) { return cas_engine_entry(a,h,e); }",
+    )
+}
+
+math_names = (
+    "acos",
+    "asin",
+    "atan",
+    "cos",
+    "cosh",
+    "sin",
+    "sinh",
+    "tan",
+    "tanh",
+    "exp",
+    "log",
+    "pow",
+    "sqrt",
+    "ceil",
+    "floor",
+    "fabs",
+    "fmod",
+    "atan2",
+)
+for name in math_names:
+    directory = OUT / ("math-" + name)
+    options = ("-DCAS_MATH_FUNCTION=" + name,) + (
+        ("-DCAS_MATH_BINARY",) if name in ("pow", "fmod", "atan2") else ()
+    )
+    obj = compile_source(HERE / "math_module.c", directory, options)
+    modules["math-" + name] = link_module(
+        "math-" + name,
+        [obj],
+        "#include <stdint.h>\nextern int32_t cas_math_entry(double,double,double*);",
+        "int32_t ax_runtime_dispatch(double a,double b,double* r) { return cas_math_entry(a,b,r); }",
+    )
+
+ui = HERE / "ui.c"
+if ui.exists():
+    sources = [
+        ui,
+        HERE / "format.c",
+        PORT / "history.c",
+        *[
+            PROJECT / "sdk/src" / name
+            for name in ("ax_softgfx.c", "ax_font.c", "ax_mathui.c", "ax_mathdoc.c")
+        ],
+    ]
+    objects = [compile_source(p, OUT / "ui") for p in sources]
+    modules["ui"] = link_module(
+        "ui",
+        objects,
+        '#include "phase.h"',
+        "int32_t ax_runtime_dispatch(const struct ax_api* a,struct cas_view* v) { return cas_ui_entry(a,v); }",
+    )
+
+shutil.copyfile(SOURCE / "integral-rules.bin", OUT / "resources/integral-rules.bin")
+
+
+def asset(name: str) -> str:
+    module = modules[name]
+    return (
+        '{"/Resources/CAS/'
+        + name
+        + '.axrt", {'
+        + ",".join(
+            str(value) + "u"
+            for value in (module["module_version"], module["file_bytes"], module["crc32"])
+        )
+        + "}}"
+    )
+
+
+decoded_rules: object = json.loads((SOURCE / "integral-rules.json").read_text())
+rules = [object_value(row) for row in list_value(decoded_rules)]
+rule_data = (SOURCE / "integral-rules.bin").read_bytes()
+header = [
+    '#include "ax_overlay.h"',
+    "struct cas_asset { const char* path; struct ax_overlay_identity identity; };",
+    "static const struct cas_asset cas_engine_asset = " + asset("engine") + ";",
+    "static const struct cas_asset cas_math_assets[] = {"
+    + ",".join(asset("math-" + n) for n in math_names)
+    + "};",
+    f"#define CAS_RULE_COUNT {len(rules)}u",
+    f"#define CAS_RULE_BYTES {len(rule_data)}",
+    '#define CAS_RULE_PATH "/Resources/CAS/integral-rules.bin"',
+    "struct cas_rule_identity { uint32_t offset,bytes,crc32; };",
+    "static const struct cas_rule_identity cas_rules[] = {"
+    + ",".join(
+        "{" + ",".join(str(int_value(row[key])) + "u" for key in ("offset", "bytes", "crc32")) + "}"
+        for row in rules
+    )
+    + "};",
+]
+application: dict[str, object] | None
+if "ui" in modules:
+    header += ["static const struct cas_asset cas_ui_asset = " + asset("ui") + ";"]
+(OUT / "assets.h").write_text("\n".join(header) + "\n")
+FLAGS += ["-I" + str(OUT)]
+contract = HERE / "phase_contract.c"
+if contract.exists():
+    resources = sorted((OUT / "resources").iterdir())
+    assembly = []
+    header = [
+        "#include <stdint.h>",
+        "struct fixture_resource { const char* path; const unsigned char* data; uint32_t bytes; };",
+    ]
+    rows = []
+    for index, resource in enumerate(resources):
+        label = "fixture_resource_" + str(index)
+        assembly += [
+            '.section .rodata.fixture_resources,"a",%progbits',
+            ".balign 4",
+            ".global " + label,
+            label + ":",
+            '.incbin "' + str(resource) + '"',
+        ]
+        header += ["extern const unsigned char " + label + "[];"]
+        rows += [
+            '{"/Resources/CAS/'
+            + resource.name
+            + '",'
+            + label
+            + ","
+            + str(resource.stat().st_size)
+            + "u}"
+        ]
+    header += [
+        "#define FIXTURE_RESOURCE_COUNT " + str(len(resources)),
+        "static const struct fixture_resource fixture_resources[] = {" + ",".join(rows) + "};",
+    ]
+    (OUT / "fixture_resources.h").write_text("\n".join(header) + "\n")
+    asm = OUT / "fixture_resources.S"
+    asm.write_text("\n".join(assembly) + "\n")
+    resource_object = OUT / "fixture_resources.o"
+    run([PREFIX + "gcc", *FLAGS[:3], "-c", asm, "-o", resource_object])
+    sources = [contract, HERE / "supervisor.c", PROJECT / "sdk/src/ax_overlay.c"]
+    objects = [
+        compile_source(p, OUT / "contract", ("-DCAS_CONTRACT", "-marm", "-fno-lto"))
+        for p in sources
+    ]
+    elf = OUT / "contract/phase-contract.elf"
+    fixture_linker = OUT / "contract/fixture.ld"
+    fixture_linker.write_text(
+        (PROJECT / "sdk/app.ld").read_text().replace(". = 0;", ". = 0x10000;")
+    )
+    run(
+        [
+            PREFIX + "gcc",
+            *FLAGS[:5],
+            "-nostdlib",
+            "-Wl,--build-id=none,--no-undefined,--gc-sections,--entry=cas_contract_entry",
+            "-Wl,-T," + str(fixture_linker),
+            *objects,
+            resource_object,
+            "-L" + str(SYSROOT / "lib/arm-none-eabi/newlib/thumb/nofp"),
+            "-Wl,--start-group",
+            "-lc",
+            "-lgcc",
+            "-Wl,--end-group",
+            "-o",
+            elf,
+        ]
+    )
+if "ui" in modules:
+    sources = [
+        HERE / "supervisor.c",
+        HERE / "session.c",
+        HERE / "runtime.c",
+        HERE / "format.c",
+        PORT / "history.c",
+        PROJECT / "sdk/src/ax_overlay.c",
+    ]
+    objects = [
+        compile_source(
+            p,
+            OUT / "app",
+            ("-UCAS_COMPONENT", "-marm", "-fno-lto") if p.name == "runtime.c" else (),
+        )
+        for p in sources
+    ]
+    elf = OUT / "app/eigen-cas.elf"
+    run(
+        [
+            PREFIX + "gcc",
+            *FLAGS[:5],
+            "-nostdlib",
+            "-Wl,--emit-relocs,--build-id=none,--no-undefined,--gc-sections,--target1-abs,-z,max-page-size=4",
+            "-Wl,-T," + str(PROJECT / "sdk/app.ld"),
+            "-Wl,-Map," + str(OUT / "app/eigen-cas.map"),
+            *objects,
+            "-L" + str(SYSROOT / "lib/arm-none-eabi/newlib/thumb/nofp"),
+            "-Wl,--start-group",
+            "-lc",
+            "-lgcc",
+            "-Wl,--end-group",
+            "-o",
+            elf,
+        ]
+    )
+    from runtime.tools.axf import pack_elf
+
+    manifest = {
+        "name": "EIGEN_CAS",
+        "display_name": "Eigen CAS",
+        "description": "Independent GPL compact CAS with phase resources.",
+        "app_id": 0x43415331,
+        "app_version": 0x30101,
+        "abi": 0x10008,
+        "min_core": 0x10008,
+        "platform": 0x36435841,
+        "capabilities": 2 | 32 | 256 | 512 | 1024 | 2048 | 4096 | 16384 | 32768 | 131072,
+        "stack_bytes": 16384,
+        "heap_bytes": 0,
+        "entry_kind": "gui",
+        "standard_c": False,
+    }
+    application = pack_elf(elf, OUT / "eigen-cas.axf", manifest, instruction_set="arm-thumb-v5tej")
+else:
+    application = None
+report: dict[str, object] = {
+    "profile": profile,
+    "modules": modules,
+    "application": application,
+    "original_os_execution": False,
+    "physical_hardware_execution": False,
+    "compiler": run([PREFIX + "gcc", "--version"]).splitlines()[0],
+    "jobs": args.jobs,
+    "upstream_sources": upstream_identities,
+}
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+source_paths = [
+    *HERE.glob("*.c"),
+    *HERE.glob("*.h"),
+    *HERE.glob("*.cpp"),
+    *HERE.glob("*.py"),
+    ROOT / "prepare_port.py",
+    ROOT / "prepare_upstream.py",
+    ROOT / "SOURCE.json",
+    *[
+        p
+        for p in (ROOT / "eigenmath-port").rglob("*")
+        if p.is_file()
+        and (p.parent == ROOT / "eigenmath-port" or p.parent.name == "include")
+        and p.suffix in (".c", ".cpp", ".h")
+    ],
+]
+sdk_paths = [
+    PROJECT / "LICENSE",
+    PROJECT / "services/include/aspex.h",
+    *[
+        PROJECT / p
+        for p in (
+            "sdk/app.ld",
+            "sdk/overlay.ld",
+            "sdk/src/ax_overlay.c",
+            "sdk/src/ax_softgfx.c",
+            "sdk/src/ax_font.c",
+            "sdk/src/ax_mathui.c",
+            "sdk/src/ax_mathdoc.c",
+            "tools/arm_image.py",
+            "tools/axrt.py",
+            "tools/json_data.py",
+            "runtime/tools/axf.py",
+            "runtime/tools/icons.py",
+        )
+    ],
+    *sorted((PROJECT / "sdk/include").glob("*.h")),
+]
+report["companion_sources"] = {
+    str(p.relative_to(ROOT)): digest(p) for p in sorted(set(source_paths))
+}
+report["sdk_sources"] = {str(p.relative_to(PROJECT)): digest(p) for p in sorted(set(sdk_paths))}
+report["generated_engine_sources"] = {
+    p.name: digest(p) for p in sorted((PORT / "src").iterdir()) if p.is_file()
+}
+report["runtime_libraries"] = {
+    str(p): digest(p)
+    for p in [
+        SYSROOT / "lib/arm-none-eabi/newlib/thumb/nofp/libc.a",
+        SYSROOT / "lib/arm-none-eabi/newlib/thumb/nofp/libm.a",
+        Path(run([PREFIX + "gcc", *FLAGS[:3], "-print-libgcc-file-name"]).strip()),
+    ]
+}
+report["resources"] = {p.name: digest(p) for p in sorted((OUT / "resources").iterdir())}
+report["contract_elf_sha256"] = digest(OUT / "contract/phase-contract.elf")
+(OUT / "build.json").write_text(json.dumps(report, indent=2) + "\n")
+(OUT / "commands.json").write_text(json.dumps(sorted(commands), indent=2) + "\n")
+print(json.dumps(report))

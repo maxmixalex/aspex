@@ -291,7 +291,8 @@ int main(void) {
       axui_row(&controls, 34, label("Data file", "数据文件"), "256 KiB / 1 MiB", 0);
       axui_row(&controls, 54, label("Cache", "缓存"), "8 KiB", 0);
       axui_text(&controls, 5, 78, 245,
-                label("Temporary files are removed on exit.", "退出时删除临时测试文件。"), 5);
+                label("Temporary files are removed on exit.", "退出时删除临时测试文件。"),
+                AX_LCD_DARK);
       const char* const en[6] = {"256K", "1M", "", "Blocks", "", "Exit"};
       const char* const zh[6] = {"256K", "1M", "", "内存块", "", "退出"};
       keys(en, zh);

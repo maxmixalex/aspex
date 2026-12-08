@@ -27,6 +27,7 @@ SOURCES = [
     "integration/stock_value.c",
     "integration/io.c",
     "integration/stock_memory.c",
+    "integration/stock_hardware.c",
     "integration/stock_storage.c",
     "integration/support.c",
     "runtime/src/loader.c",
@@ -42,6 +43,9 @@ SOURCES = [
     "services/src/stock19148.c",
     "services/src/threads.c",
     "services/src/threads19148.c",
+    "services/src/objects.c",
+    "services/src/objects19148.c",
+    "services/src/hardware.c",
     "services/src/system_services.c",
     "services/src/text_scope.c",
     "services/src/text.c",
@@ -81,19 +85,27 @@ SHELL_SOURCES = {
 # final firmware call is not a BX that inherits an upstream Thumb LR. This
 # compile policy is checked against emitted call sites; it is not OS acceptance.
 ARM_BOUNDARIES = {
-    *(source for source in SOURCES if source.startswith("integration/")),
+    *(
+        source
+        for source in SOURCES
+        if source.startswith("integration/") and source != "integration/stock_hardware.c"
+    ),
     "migration/src/native.c",
     "services/src/stock19148.c",
     "services/src/threads19148.c",
+    "services/src/objects19148.c",
     "services/src/text19148.c",
-    "services/src/graphics19148.c",
+    # graphics19148 is a bounds-checked packed-memory transfer, with no
+    # original-OS function call. It can share the portable Thumb/LTO policy.
     "storage/src/stock19148.c",
     "storage/src/usb_msc19148.c",
     "integration/shell_entry.c",
 }
 
 
-def source_compiler_flags(source: str, instruction_set: str, flags: Sequence[str]) -> list[str]:
+def source_compiler_flags(
+    source: str, instruction_set: str, flags: Sequence[str], *, lto: bool = False
+) -> list[str]:
     if instruction_set not in ("arm", "arm-thumb-v5tej"):
         raise ValueError("unsupported Runtime instruction-set profile")
     mixed = instruction_set == "arm-thumb-v5tej"
@@ -101,6 +113,12 @@ def source_compiler_flags(source: str, instruction_set: str, flags: Sequence[str
     result = ["-mthumb" if thumb and flag == "-marm" else flag for flag in flags]
     if mixed and source.endswith(".c") and source in ARM_BOUNDARIES:
         result.append("-fno-optimize-sibling-calls")
+    if lto and (source in ARM_BOUNDARIES or source in SHELL_SOURCES or not source.endswith(".c")):
+        # Original-OS call and return adapters remain opaque machine-code
+        # objects. LTO must not inline or fold them into Thumb callers. The
+        # separately unloaded Shell keeps exact source-owned observation
+        # points; current LTO made it larger, so gains are pursued in Core.
+        result.append("-fno-lto")
     return result
 
 
@@ -112,6 +130,27 @@ def main() -> None:
         "--version", type=lambda x: int(x, 0), default=project_versions(ROOT).runtime_module
     )
     parser.add_argument("--toolchain-prefix", default=os.getenv("CROSS_COMPILE", "arm-none-eabi-"))
+    parser.add_argument(
+        "--optimize-size",
+        choices=("s", "z"),
+        default="s",
+        help="GCC size policy; z is an opt-in measured candidate, not OS acceptance",
+    )
+    parser.add_argument(
+        "--lto",
+        action="store_true",
+        help="opt-in LTO for portable Core C units; original-OS adapters and Shell stay opaque",
+    )
+    parser.add_argument(
+        "--experimental-hardware",
+        action="store_true",
+        help="enable read-only hardware observations; exact profile acceptance required",
+    )
+    parser.add_argument(
+        "--experimental-objects",
+        action="store_true",
+        help="enable development read-only original objects; acceptance required",
+    )
     parser.add_argument(
         "--experimental-threads",
         action="store_true",
@@ -159,7 +198,7 @@ def main() -> None:
         "-mcpu=arm926ej-s",
         "-marm",
         "-mfloat-abi=soft",
-        "-Os",
+        "-O" + args.optimize_size,
         "-g0",
         "-ffreestanding",
         "-fno-builtin",
@@ -180,6 +219,8 @@ def main() -> None:
         "-isystem",
         str(newlib_include),
     ]
+    if args.lto:
+        flags.append("-flto")
     includes = [
         "integration",
         "runtime/include",
@@ -197,6 +238,10 @@ def main() -> None:
         flags.append("-DASPEX_EXPERIMENTAL_SERVICES=1")
     if args.experimental_threads:
         flags.append("-DASPEX_EXPERIMENTAL_THREADS=1")
+    if args.experimental_objects:
+        flags.append("-DASPEX_EXPERIMENTAL_OBJECTS=1")
+    if args.experimental_hardware:
+        flags.append("-DASPEX_EXPERIMENTAL_HARDWARE=1")
     if args.experimental_memory_reserve:
         flags.append("-DASPEX_EXPERIMENTAL_MEMORY_RESERVE=1")
     if args.split_shell:
@@ -250,7 +295,7 @@ def main() -> None:
         for index, src in enumerate(sources):
             obj = out / f"{index}-{Path(src).stem}.o"
             # The default ARM profile retains its exact flags.
-            source_flags = source_compiler_flags(src, args.instruction_set, flags)
+            source_flags = source_compiler_flags(src, args.instruction_set, flags, lto=args.lto)
             run(
                 [
                     cc,
@@ -343,7 +388,16 @@ def main() -> None:
             source_snapshot="source-snapshot",
             experimental_system_services=args.experimental_services,
             experimental_threads=args.experimental_threads,
+            experimental_objects=args.experimental_objects,
+            experimental_hardware=args.experimental_hardware,
             instruction_set=args.instruction_set,
+            optimization="-O" + args.optimize_size,
+            lto=args.lto,
+            lto_excluded_sources=(
+                sorted(ARM_BOUNDARIES | SHELL_SOURCES | {s for s in sources if s.endswith(".S")})
+                if args.lto
+                else []
+            ),
             split_shell=args.split_shell,
             shell_elf_sha256=(
                 hashlib.sha256((out / "aspex-shell.elf").read_bytes()).hexdigest()

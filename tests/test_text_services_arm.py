@@ -209,6 +209,19 @@ class TextArmContracts(unittest.TestCase):
             status, _ = machine.draw(b"A")
             self.assertEqual(status, 0)
             self.assertEqual(set(machine.pixels), {(1, 0, 7), (0, 1, 7), (1, 1, 7)})
+            # The real adapter must never send reserved packed codes to the
+            # original pixel callback. Exercise every logical shade with ink
+            # in each of the three destination positions, not just black.
+            codes = (0, 0, 2, 2, 4, 4, 7, 7)
+            for shade, code in enumerate(codes):
+                machine.uc.mem_write(STYLE, words(20, 1, shade, 0, 0))
+                for origin in range(3):
+                    machine.pixels.clear()
+                    machine.uc.mem_write(RECT, words(20, origin, 0, 256 - origin, 127))
+                    status, _ = machine.draw(b"A")
+                    self.assertEqual(status, 0)
+                    self.assertEqual({p[2] for p in machine.pixels}, {code})
+                    self.assertEqual({p[0] % 3 for p in machine.pixels}, {0, 1, 2})
             self.assertGreaterEqual(machine.lowest_sp, STACK + 0xFFF0 - 2048)
 
 

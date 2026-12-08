@@ -159,3 +159,26 @@ upgrade. See the [v2 protocol](../development/original-archive-v2.md) and
 正常发行打包仍选择既有 v1 helper；本次 v2 通过属于显式 `build-helper --mode archive-v2`
 构建，不能默认为所有维护包已替换版本。可执行步骤见[归档指南](../../migration/ARCHIVE_USER.md)
 及[备份恢复指南](../zh-CN/backup-recovery.md)。
+
+## Display restoration ordering — source and host tests
+
+The resident archive helpers now leave their borrowed display with the caller
+when they return. The resident closes the archive and USB quiet lease, retires
+the service scope, unloads the helper, then restores the original display.
+Previously the helper requested that redraw before archive cleanup. The v1
+helper retains its direct redraw for the supported standalone mode without a
+resident archive transport; v2 requires that transport before acquiring a
+display. Host fixtures cover cancellation, normal export, failed capture and
+busy cleanup ownership without executing original firmware or a USB controller.
+
+This corrects the demonstrated premature redraw order. It does not identify the
+first cause of the separately retained L9 quiet-exit abort, whose saved trace
+contains a terminal nested handler fault but no first-exception register set.
+The changed helpers have no new original-OS or physical-device USB acceptance.
+
+归档工具返回时保留借用画面的所有权，由驻留调用者依次关闭归档和 USB 静默租约、
+清理服务作用域、卸载工具，最后恢复原厂画面。此前工具会在归档清理前请求重绘。
+v1 没有驻留归档传输上下文的独立调用方式仍自行重绘；v2 在借用画面前必须具有该上下文。
+主机测试覆盖取消、正常导出、采集失败与忙碌清理时的所有权保持，不执行原厂固件或 USB 控制器。
+此修正只证明恢复顺序问题已处理，未确定既有 L9 静默退出异常的首次成因，
+也不构成修改后工具的原厂系统或实体 USB 验收。

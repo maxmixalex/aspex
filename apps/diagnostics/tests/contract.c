@@ -191,9 +191,62 @@ static struct ax_text_service text_api = {.size =
                                           .draw = text_draw};
 static struct ax_system_information_api information_api = {sizeof(information_api), fat_status,
                                                            original_status};
+#ifdef AX_SERVICE_HARDWARE
+static unsigned hardware_invalid, hardware_calls;
+static ax_status hardware_read(void* context, struct ax_hardware_snapshot* output) {
+  CHECK(context == &scope_token && output->size == sizeof(*output));
+  ++hardware_calls;
+  *output = (struct ax_hardware_snapshot){.size = sizeof(*output),
+                                          .version = AX_HARDWARE_VERSION,
+                                          .valid = AX_HW_VALID_CPU | AX_HW_VALID_MICROSECONDS |
+                                                   AX_HW_VALID_RTC_SECONDS,
+                                          .cpu_hz = 24000000,
+                                          .microseconds_hz = 1000000,
+                                          .rtc_seconds = 13};
+  if (hardware_invalid == 12)
+    output->version = 0;
+  return hardware_invalid == 13 ? AX_E_IO : AX_OK;
+}
+static ax_status hardware_time(void* context, ax_u32* output) {
+  CHECK(context == &scope_token);
+  *output = 7;
+  return AX_OK;
+}
+static struct ax_hardware_api hardware_api = {sizeof(hardware_api), AX_HARDWARE_VERSION,
+                                              hardware_read, hardware_time};
+#endif
 static ax_status query(void* context, ax_u32 id, ax_u32 version, struct ax_service* result) {
   CHECK(context == &scope_token && version == 1 && result->size == sizeof(*result));
   ++queries;
+#ifdef AX_SERVICE_HARDWARE
+  if (id == AX_SERVICE_HARDWARE) {
+    if (hardware_invalid == 14)
+      return AX_E_UNAVAILABLE;
+    *result = (struct ax_service){
+        sizeof(*result), id,     version, AX_SERVICE_UI_THREAD, sizeof(hardware_api),
+        &hardware_api,   context};
+    if (hardware_invalid == 1)
+      --result->size;
+    if (hardware_invalid == 2)
+      result->id = AX_SERVICE_TEXT;
+    if (hardware_invalid == 3)
+      result->version = 2;
+    if (hardware_invalid == 4)
+      result->context = NULL;
+    if (hardware_invalid == 5)
+      result->table = NULL;
+    if (hardware_invalid == 6)
+      --result->table_bytes;
+    if (hardware_invalid == 7)
+      result->flags = 0;
+    if (hardware_invalid == 8)
+      result->flags |= 0x80000000u;
+    hardware_api.size = hardware_invalid == 9 ? sizeof(hardware_api) - 1 : sizeof(hardware_api);
+    hardware_api.version = hardware_invalid == 10 ? 0 : AX_HARDWARE_VERSION;
+    hardware_api.snapshot = hardware_invalid == 11 ? NULL : hardware_read;
+    return AX_OK;
+  }
+#endif
   if (id == AX_SERVICE_DISPLAY) {
     if (display_unavailable)
       return AX_E_UNAVAILABLE;
@@ -348,6 +401,25 @@ int main(void) {
   before = fat_calls;
   diag_collect(&api, &info);
   CHECK(info.fat_status == AX_OK && info.original_status == AX_OK && fat_calls == before + 1);
+#ifdef AX_SERVICE_HARDWARE
+  CHECK(info.hardware_status == AX_OK && info.hardware.cpu_hz == 24000000);
+  CHECK(info.hardware.valid ==
+        (AX_HW_VALID_CPU | AX_HW_VALID_MICROSECONDS | AX_HW_VALID_RTC_SECONDS));
+  for (hardware_invalid = 1; hardware_invalid <= 14; ++hardware_invalid) {
+    struct ax_hardware_snapshot output = {.size = sizeof(output), .chip_id = 0xABCDEF01};
+    struct ax_hardware_snapshot unchanged = output;
+    unsigned calls = hardware_calls;
+    ax_status status = aspex_hardware_snapshot(&api, &output);
+    CHECK(status == (hardware_invalid == 13   ? AX_E_IO
+                     : hardware_invalid == 14 ? AX_E_UNAVAILABLE
+                                              : AX_E_ABI));
+    CHECK(!memcmp(&output, &unchanged, sizeof(output)));
+    CHECK(hardware_calls == calls + (hardware_invalid == 12 || hardware_invalid == 13));
+  }
+  hardware_invalid = 0;
+  diag_collect(&api, &info);
+  CHECK(info.hardware_status == AX_OK && info.hardware.cpu_hz == 24000000);
+#endif
   for (information_invalid = 1; information_invalid <= 7; ++information_invalid) {
     before = fat_calls;
     diag_collect(&api, &info);
@@ -415,7 +487,8 @@ int main(void) {
 #ifdef AX_API_V1_8_BYTES
   expect_display = 1;
 #endif
-  const ax_u32 info_keys[] = {AX_KEY_F1, AX_KEY_F2, AX_KEY_F1, AX_KEY_F1, AX_KEY_F6};
+  const ax_u32 info_keys[] = {AX_KEY_F1, AX_KEY_F2,   AX_KEY_F1,    AX_KEY_F1,
+                              AX_KEY_F1, AX_KEY_LEFT, AX_KEY_RIGHT, AX_KEY_F6};
   keys = info_keys;
   key_count = sizeof(info_keys) / sizeof(info_keys[0]);
   before = redraws;

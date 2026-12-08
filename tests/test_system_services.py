@@ -23,7 +23,11 @@ def compile_command(output: Path, experimental: bool) -> list[str]:
         "-fsanitize=address,undefined",
         "-fno-omit-frame-pointer",
         "-no-pie",
-        *(["-DASPEX_EXPERIMENTAL_SERVICES=1"] if experimental else []),
+        *(
+            ["-DASPEX_EXPERIMENTAL_SERVICES=1", "-DASPEX_EXPERIMENTAL_HARDWARE=1"]
+            if experimental
+            else []
+        ),
         "-I" + str(ROOT / "services/include"),
         "-I" + str(ROOT / "sdk/include"),
         "-I" + str(ROOT / "integration"),

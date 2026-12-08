@@ -2,6 +2,7 @@
 #include "system_services.h"
 #include "text19148.h"
 #include "stock19148_profile.h"
+#include "hardware.h"
 #include <assert.h>
 #include <string.h>
 #include <stdlib.h>
@@ -14,6 +15,18 @@ static unsigned status_calls, space_calls;
 static ax_status information_failure;
 static unsigned display_requests;
 static unsigned code_publications;
+#ifdef ASPEX_EXPERIMENTAL_HARDWARE
+/* Query wiring only; the provider's read-only MMIO contract runs separately. */
+ax_status ax_hardware_snapshot(void* context, struct ax_hardware_snapshot* output) {
+  assert(ax_resource_scope(context) && output);
+  return AX_E_UNAVAILABLE;
+}
+ax_status ax_hardware_microseconds(void* context, ax_u32* output) {
+  assert(ax_resource_scope(context) && output);
+  *output = 123u;
+  return AX_OK;
+}
+#endif
 void ax_stock_publish_code(void* memory, unsigned int bytes) {
   assert(memory && bytes);
   ++code_publications;
@@ -191,6 +204,21 @@ int main(void) {
   assert(aspex_display_present(NULL) == AX_E_UNAVAILABLE);
   assert(aspex_query_service(&api, AX_SERVICE_TRANSIENT_FILES, 1, &result) == AX_E_UNAVAILABLE);
   assert(aspex_query_service(&api, AX_SERVICE_THREADS, 1, &result) == AX_E_UNAVAILABLE);
+  assert(aspex_query_service(&api, AX_SERVICE_ORIGINAL_OBJECTS, 1, &result) == AX_E_UNAVAILABLE);
+  assert(aspex_query_service(&api, AX_SERVICE_HARDWARE, 2, &result) == AX_E_ABI);
+#ifdef ASPEX_EXPERIMENTAL_HARDWARE
+  assert(aspex_query_service(&api, AX_SERVICE_HARDWARE, 1, &result) == AX_OK);
+  assert(result.id == AX_SERVICE_HARDWARE && result.context == &scope &&
+         result.flags == (AX_SERVICE_EXPERIMENTAL | AX_SERVICE_UI_THREAD) &&
+         result.table_bytes == sizeof(struct ax_hardware_api));
+  const struct ax_hardware_api* observed_hardware = result.table;
+  ax_u32 sample = 0;
+  assert(observed_hardware->size == sizeof(*observed_hardware) &&
+         observed_hardware->version == AX_HARDWARE_VERSION &&
+         observed_hardware->microseconds(result.context, &sample) == AX_OK && sample == 123u);
+#else
+  assert(aspex_query_service(&api, AX_SERVICE_HARDWARE, 1, &result) == AX_E_UNAVAILABLE);
+#endif
   scope.paths = &query_paths;
   assert(aspex_query_service(&api, AX_SERVICE_TRANSIENT_FILES, 2, &result) == AX_E_ABI);
   assert(aspex_query_service(&api, AX_SERVICE_TRANSIENT_FILES, 1, &result) == AX_OK);

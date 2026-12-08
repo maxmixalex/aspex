@@ -23,6 +23,8 @@
 #define AX_TEXT_USED_ELLIPSIS 2u
 
 struct ax_text_style {
+  /* Logical 0-white..7-black; the Rev19148 output adapter quantizes to the
+   * current packed LCD mode's four levels. This is not raw panel encoding. */
   ax_u32 size, font, shade, missing, flags;
 };
 struct ax_text_rect {

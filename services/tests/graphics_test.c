@@ -13,7 +13,7 @@ static struct ax_service_scope scope;
 static struct ax_graphics_binding binding;
 static ax_status borrow_error, release_error;
 static ax_u32 loan_mode, borrows, releases, saved_child = 0xdeadbeefu;
-ax_u32 fixture_checks, fixture_failure, fixture_random_cases;
+ax_u32 fixture_checks, fixture_failure, fixture_random_cases, fixture_gray8_positions;
 static ax_u32 random_state = 0x84213975u;
 #define CHECK(test)                                                                                \
   do {                                                                                             \
@@ -91,7 +91,9 @@ static void reference(const struct ax_graphics_blit* r) {
           sx < 0 || sy < 0 || (uint64_t)sx >= r->image.width || (uint64_t)sy >= r->image.height)
         continue;
       const ax_u8* row = r->image.pixels + (ax_u32)sy * r->image.stride;
-      ax_u32 value = r->image.format == AX_GRAPHICS_GRAY8 ? ((ax_u32)row[sx] * 7u + 127u) / 255u
+      const ax_u32 panel_codes[] = {0, 2, 4, 7};
+      ax_u32 value = r->image.format == AX_GRAPHICS_GRAY8
+                         ? panel_codes[((ax_u32)row[sx] * 3u + 127u) / 255u]
                      : (row[(ax_u32)sx / 8u] & (0x80u >> ((ax_u32)sx & 7u))) ? 7u
                                                                              : 0u;
       int shift = x % 3u == 0 ? 5 : x % 3u == 1 ? 2 : -1;
@@ -111,6 +113,23 @@ static int trial(struct ax_graphics_blit* r) {
   CHECK(equal(guard_after, pixels + 16 + PIXEL_BYTES, 16));
   CHECK(prefix[6] == saved_child);
   return 0;
+}
+static ax_i32 panel_level(ax_u8 packed, ax_u32 position) {
+  if (position == 2)
+    return packed & 3u;
+  ax_u32 code = position ? (packed >> 2) & 7u : packed >> 5;
+  switch (code) {
+  case 0:
+    return 0;
+  case 2:
+    return 1;
+  case 4:
+    return 2;
+  case 7:
+    return 3;
+  default:
+    return -1; /* Reserved code, never a shade. */
+  }
 }
 int fixture_run(void) {
   CHECK((uintptr_t)(pixels + 16) <= UINT32_MAX);
@@ -148,8 +167,13 @@ int fixture_run(void) {
     r.source.width = 3;
     r.source.height = 1;
     CHECK(ax_graphics_services.submit(&binding, &r) == AX_OK);
-    ax_u32 q = (gray * 7u + 127u) / 255u;
+    const ax_u32 codes[] = {0, 2, 4, 7};
+    ax_u32 level = (gray * 3u + 127u) / 255u, q = codes[level];
     CHECK(pixels[16] == (ax_u8)((q << 5) | (q << 2) | (q >> 1)));
+    for (ax_u32 position = 0; position < 3; ++position) {
+      CHECK(panel_level(pixels[16], position) == (ax_i32)level);
+      ++fixture_gray8_positions;
+    }
     CHECK(prefix[6] == saved_child);
   }
 #ifdef AX_GRAPHICS_ARM_FIXTURE

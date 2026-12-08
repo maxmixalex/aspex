@@ -24,6 +24,7 @@ LIBRARIES = {
     "mathui": ("sdk/src/ax_mathui.c", "sdk/src/ax_mathdoc.c"),
     "uikit": ("sdk/src/ax_ui.c",),
     "paged": ("sdk/src/paged.c", "sdk/src/paged_api.c"),
+    "overlay": ("sdk/src/ax_overlay.c",),
 }
 HEADERS = {
     "unicode": ("sdk/include/aspex_unicode.h", "services/include/aspex.h"),
@@ -31,6 +32,7 @@ HEADERS = {
     "mathui": ("sdk/include/ax_mathui.h", "sdk/include/ax_mathdoc.h"),
     "uikit": (
         "sdk/include/ax_ui.h",
+        "sdk/include/aspex_lcd.h",
         "sdk/include/aspex_text.h",
         "sdk/include/aspex_text_service.h",
         "sdk/include/aspex_services.h",
@@ -40,6 +42,12 @@ HEADERS = {
         "sdk/include/aspex_paged.h",
         "sdk/include/aspex_services.h",
         "sdk/include/aspex_transient_service.h",
+        "services/include/aspex.h",
+    ),
+    "overlay": (
+        "sdk/include/ax_overlay.h",
+        "sdk/include/aspex_executable_memory_service.h",
+        "sdk/include/aspex_services.h",
         "services/include/aspex.h",
     ),
 }

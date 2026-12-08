@@ -44,6 +44,10 @@ glibc 2.38+。完整源码中的测试任务另外需要开发依赖。正常清
 | 原厂字体／UTF-8 | [文字服务](native-services.md#text-and-language)，或独立 `unicode` 编解码库 |
 | 软件绘图、数学布局 | [可选库](optional-libraries.md)：`softgfx`、`mathui`；只链接应用所选库 |
 | 有界大数据 | [显式分页](paged-memory.md#中文用法与边界)，通过字节偏移与短期 page view 访问 |
+| 显式装入并卸载代码阶段 | [同步覆盖模块](overlays.md)，缺少 ID8 时返回不可用 |
+| 读取原厂变量、列表与矩阵 | [复制读取契约](../docs/development/original-objects.md)，可选实验 ID9 |
+| 原厂计算任务 | [任务生命周期](../docs/development/original-threads.md)，可选实验 ID6 |
+| 只读硬件观测 | [硬件契约](../services/HARDWARE.md)、[独立例程](examples/hardware/README.md)，可选实验 ID7 |
 | 查询能力与测试 | [默认诊断源](../apps/diagnostics/)、[Memory Benchmark](examples/memory-benchmark/README.md) |
 
 无前缀 UTF-8 文件名是应用私有目录中的单个文件名，不接受目录分隔符或越界路径。
@@ -102,7 +106,10 @@ bytes 是不同数值；底层文件、Runtime、程序映像和栈还有额外�
 
 保持稳定 ID，发布不同字节时提高应用版本，并随包保留 MIT 及实际链接的 newlib／GCC
 许可。SDK 的 `mathui` 提供布局，不是 CAS 引擎，也不是原厂数学对象接口。当前应用
-接口不提供后台线程、CPU 调频、RTC 日期时间、电量测量或直接原厂对象操作。
+另有显式开启的原厂计算任务 ID6 和原厂对象纯复制读取 ID9；它们有独立生命周期限制，
+不提供 worker 的 C 库／UI、原厂对象写回或表达式求值。ID7 可读取配置时钟、计时器与
+原始 RTC 计数，不定义日历纪元；CPU 调频、电压控制与电量测量接口仍不可用。
+服务查询成功与具体工作负载的原厂验收是不同证据。
 
 完整源码的独立 C++ 门禁是 `poetry run python tools/check_cpp_profile.py --out NEW_DIR`。
 它包括实际 ARM AXF 合约与解压 SDK 构建。宿主／ARM 夹具、原厂 OS 模型和实体机各有

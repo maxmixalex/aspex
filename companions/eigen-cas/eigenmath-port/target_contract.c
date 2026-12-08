@@ -40,6 +40,9 @@ static void* allocate(void* context, ax_u32 bytes) {
     if (fixture_live > fixture_peak)
       fixture_peak = fixture_live;
     ++fixture_calls;
+    /* Match ax_app_mem_alloc, including reused blocks. calloc intentionally
+     * relies on this public API guarantee; stale fixture bytes are not RAM. */
+    memset(p + 1, 0, bytes);
     return p + 1;
   }
   return NULL;

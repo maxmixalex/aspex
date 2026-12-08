@@ -31,6 +31,8 @@ from migration.check import environment_compile_command, native_compile_command
 from migration.check_archive_v2 import compile_command as archive_v2_compile_command
 from migration.check_removal import compile_command as removal_compile_command
 from runtime.tools.axf import parse as parse_application
+from sdk.tests.check_overlay import compile_command as overlay_compile_command
+from services.tests.check_hardware import compile_command as hardware_compile_command
 from storage.check import compile_command as storage_compile_command
 from tests.test_archive_sink import archive_compile_command
 from tests.test_catalog_control import compile_command
@@ -38,7 +40,10 @@ from tests.test_diagnostic_apps import compile_command as diagnostic_compile_com
 from tests.test_display_services_arm import build_command as display_arm_compile_command
 from tests.test_finalizer_fence import compile_command as fence_compile_command
 from tests.test_graphics_services import compile_command as graphics_compile_command
+from tests.test_graphpad_objects import compile_command as graphpad_objects_compile_command
+from tests.test_lcd_services_arm import build_command as lcd_arm_compile_command
 from tests.test_msc_tree_native import compile_command as msc_tree_compile_command
+from tests.test_objects import compile_command as objects_compile_command
 from tests.test_platform import platform_compile_command
 from tests.test_sdk_extensions import compile_command as extension_compile_command
 from tests.test_sdk_paged import compile_command as paged_compile_command
@@ -96,6 +101,10 @@ RECEIPTS = (
     "runtime-experimental/build.json",
     "runtime-paired/build.json",
     "threads-example/build-report.json",
+    "thread-progress-example/build-report.json",
+    "original-objects-example/build-report.json",
+    "hardware-example/build-report.json",
+    "hardware-arm/contract.json",
 )
 
 
@@ -289,6 +298,8 @@ def build(output: Path, env: dict[str, str]) -> None:
             "integration/build_runtime.py",
             "--experimental-services",
             "--experimental-threads",
+            "--experimental-objects",
+            "--experimental-hardware",
             "--out",
             str(output / "runtime-experimental"),
             "--dist",
@@ -347,6 +358,54 @@ def build(output: Path, env: dict[str, str]) -> None:
             str(output / "threads-example"),
             "--dist",
             str(output / "threads-example/dist"),
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "apps/build.py",
+            "--manifest",
+            "sdk/examples/original-objects/manifest.json",
+            "--out",
+            str(output / "original-objects-example"),
+            "--dist",
+            str(output / "original-objects-example/dist"),
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "apps/build.py",
+            "--manifest",
+            "sdk/examples/thread-progress/manifest.json",
+            "--out",
+            str(output / "thread-progress-example"),
+            "--dist",
+            str(output / "thread-progress-example/dist"),
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "apps/build.py",
+            "--manifest",
+            "sdk/examples/hardware/manifest.json",
+            "--out",
+            str(output / "hardware-example"),
+            "--dist",
+            str(output / "hardware-example/dist"),
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "integration/tests/check_hardware.py",
+            "--out",
+            str(output / "hardware-arm"),
         ],
         env,
     )
@@ -416,18 +475,23 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(shell_module_compile_command(output / "analysis-shell-module"))
     result.append(shell_renderer_compile_command(output / "analysis-shell-renderer"))
     result.append(threads_compile_command(output / "analysis-threads"))
+    result.append(objects_compile_command(output / "analysis-objects"))
+    result.append(graphpad_objects_compile_command(output / "analysis-graphpad-objects"))
     result.append(reader_compile_command(output / "analysis-reader.so"))
     result.append(reader_target_compile_command(output / "analysis-reader-driver"))
     result.append(fence_compile_command(output / "analysis-finalizer-fence"))
     result.append(unicode_compile_command(output / "analysis-unicode"))
     result.append(paged_compile_command(output / "analysis-paged"))
     result.append(paged_runtime_compile_command(output / "analysis-paged-runtime"))
+    result.append(overlay_compile_command(output / "analysis-overlay"))
+    result.append(hardware_compile_command(output / "analysis-hardware"))
     result.append(diagnostic_compile_command(output / "analysis-diagnostics"))
     for name in ("softgfx", "mathui", "mathdoc", "uikit"):
         result.append(extension_compile_command(output / ("analysis-" + name), name))
     result.append(text_services_compile_command(output / "analysis-text"))
     result.append(text_arm_compile_command(output / "analysis-text-arm.elf"))
     result.append(display_arm_compile_command(output / "analysis-display-arm.elf"))
+    result.append(lcd_arm_compile_command(output / "analysis-lcd-arm.elf"))
     result.append(graphics_compile_command(output / "analysis-graphics"))
     for enabled in (False, True):
         result.append(
@@ -495,7 +559,9 @@ def compile_entries(
             "arguments": ["clang", *flags, "-c", str((ROOT / source).resolve())],
         }
         for source in inputs
-        if not (ROOT / source).resolve().is_relative_to(ROOT / "external")
+        # Classify the declared build input before resolving a shared dependency
+        # symlink; otherwise external/fatfs in another worktree looks first-party.
+        if not (ROOT / source).is_relative_to(ROOT / "external")
     ]
 
 
@@ -550,212 +616,226 @@ def check_task(task: str, output: Path, env: dict[str, str]) -> None:
     if task in ("cpp-tidy", "cpp-check"):
         tidy(output, env)
     if task in ("cpp-test", "cpp-check"):
-        run([sys.executable, "-m", "unittest", "tests.test_shell_module", "-v"], env)
-        run([sys.executable, "-m", "unittest", "tests.test_threads", "-v"], env)
+        test_contracts(output, env)
+
+
+def test_contracts(output: Path, env: dict[str, str]) -> None:
+    """Run the maintained contracts against an already completed build."""
+    run([sys.executable, "-m", "unittest", "tests.test_shell_module", "-v"], env)
+    run([sys.executable, "-m", "unittest", "tests.test_threads", "-v"], env)
+    run([sys.executable, "-m", "unittest", "tests.test_objects", "-v"], env)
+    run([sys.executable, "-m", "unittest", "tests.test_graphpad_objects", "-v"], env)
+    run([sys.executable, "-m", "unittest", "tests.test_sdk_overlay", "-v"], env)
+    run([sys.executable, "services/tests/check_hardware.py"], env)
+    run(
+        [sys.executable, "tools/check_overlay_sdk.py", "--out", str(output / "overlay-sdk")],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "tools/render_shell_fixture.py",
+            "--out",
+            str(output / "shell-layout-fixtures"),
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "integration/tests/check_shell_module.py",
+            "--build-dir",
+            str(output / "runtime-paired"),
+            "--out",
+            str(output / "runtime-paired/arm-contract.json"),
+        ],
+        env,
+    )
+    for first_count in (1, 4294967292):
         run(
             [
                 sys.executable,
-                "tools/render_shell_fixture.py",
-                "--out",
-                str(output / "shell-layout-fixtures"),
-            ],
-            env,
-        )
-        run(
-            [
-                sys.executable,
-                "integration/tests/check_shell_module.py",
-                "--build-dir",
-                str(output / "runtime-paired"),
-                "--out",
-                str(output / "runtime-paired/arm-contract.json"),
-            ],
-            env,
-        )
-        for first_count in (1, 4294967292):
-            run(
-                [
-                    sys.executable,
-                    "apps/tests/check_standard_c.py",
-                    "--axf",
-                    str(output / "apps/standard-c-3.0.0.axf"),
-                    "--first-count",
-                    str(first_count),
-                    "--out",
-                    str(output / f"standard-c-arm-{first_count}.json"),
-                ],
-                env,
-            )
-        # This lane already requires ARM GCC. Execute both target contracts
-        # here even when the portable Python matrix omits the toolchain.
-        run(
-            [
-                sys.executable,
-                "-m",
-                "unittest",
-                "tests.test_text_services_arm",
-                "tests.test_display_services_arm",
-                "-v",
-            ],
-            env,
-        )
-        run(
-            [
-                sys.executable,
-                "sdk/tests/check_memory_benchmark.py",
+                "apps/tests/check_standard_c.py",
                 "--axf",
-                str(output / "memory-benchmark/dist/memory-benchmark-0.1.0.axf"),
+                str(output / "apps/standard-c-3.0.0.axf"),
+                "--first-count",
+                str(first_count),
                 "--out",
-                str(output / "memory-benchmark/arm-contract.json"),
+                str(output / f"standard-c-arm-{first_count}.json"),
             ],
             env,
         )
-        run(
-            optional_example_command(
-                output / "optional-example",
-                output / "optional-example/dist",
-                output / "optional-example/arm-contract",
-            ),
-            env,
-        )
-        run(
-            [
-                sys.executable,
-                "-m",
-                "finalizer.tests.check_arm",
-                "--build-dir",
-                str(output / "finalizer-build"),
-                "--out",
-                str(output / "finalizer-build/arm-contract.json"),
-            ],
-            env,
-        )
-        for minor in (7, 8):
-            run(
-                [
-                    sys.executable,
-                    "apps/diagnostics/tests/check_arm.py",
-                    "--dist",
-                    str(output / "apps"),
-                    "--out",
-                    str(output / ("diagnostics-abi" + str(minor))),
-                    "--api-minor",
-                    str(minor),
-                ],
-                env,
-            )
-        run([sys.executable, "-m", "unittest", "tests.test_archive_producer_arm", "-v"], env)
-        run(
-            [
-                sys.executable,
-                "-m",
-                "unittest",
-                "tests.test_arm_mixed",
-                "tests.test_runtime_mixed",
-                "tests.test_runtime_boundaries",
-                "-v",
-            ],
-            env,
-        )
-        # Build the opt-in profile without replacing the default release input.
-        # The execution contracts above cover relocated ARM/Thumb transitions;
-        # original-OS acceptance remains tied to its separately recorded image.
+    # This lane already requires ARM GCC. Execute both target contracts
+    # here even when the portable Python matrix omits the toolchain.
+    run(
+        [
+            sys.executable,
+            "-m",
+            "unittest",
+            "tests.test_text_services_arm",
+            "tests.test_display_services_arm",
+            "tests.test_lcd_services_arm",
+            "-v",
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "sdk/tests/check_memory_benchmark.py",
+            "--axf",
+            str(output / "memory-benchmark/dist/memory-benchmark-0.1.0.axf"),
+            "--out",
+            str(output / "memory-benchmark/arm-contract.json"),
+        ],
+        env,
+    )
+    run(
+        optional_example_command(
+            output / "optional-example",
+            output / "optional-example/dist",
+            output / "optional-example/arm-contract",
+        ),
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "-m",
+            "finalizer.tests.check_arm",
+            "--build-dir",
+            str(output / "finalizer-build"),
+            "--out",
+            str(output / "finalizer-build/arm-contract.json"),
+        ],
+        env,
+    )
+    for minor in (7, 8):
         run(
             [
                 sys.executable,
-                "integration/build_runtime.py",
-                "--out",
-                str(output / "runtime-mixed"),
+                "apps/diagnostics/tests/check_arm.py",
                 "--dist",
-                str(output / "runtime-mixed/dist"),
-                "--experimental-services",
-                "--instruction-set",
-                "arm-thumb-v5tej",
-            ],
-            env,
-        )
-        run(
-            [
-                sys.executable,
-                "integration/build_runtime.py",
+                str(output / "apps"),
                 "--out",
-                str(output / "runtime-memory-reserve"),
-                "--dist",
-                str(output / "runtime-memory-reserve/dist"),
-                "--experimental-services",
-                "--experimental-memory-reserve",
+                str(output / ("diagnostics-abi" + str(minor))),
+                "--api-minor",
+                str(minor),
             ],
             env,
         )
-        run(
-            [
-                sys.executable,
-                "integration/tests/check_memory_reserve.py",
-                "--build-dir",
-                str(output / "runtime-memory-reserve"),
-                "--out",
-                str(output / "runtime-memory-reserve/memory-contract.json"),
-            ],
-            env,
-        )
-        run([sys.executable, "hardware/reader/check_protocol.py"], env)
-        run(
-            [
-                sys.executable,
-                "hardware/reader/check_target.py",
-                "--out",
-                str(output / "reader-checks"),
-                "--payload",
-                str(output / "reader-build"),
-            ],
-            env,
-        )
-        run([sys.executable, "storage/check.py", "--out", str(output / "storage-checks")], env)
-        run(["make", "test-catalog", f"PYTHON={sys.executable}"], env)
-        run(
-            [
-                sys.executable,
-                "bootstrap/tests/check_runtime_gate.py",
-                "--build-dir",
-                str(output / "bootstrap"),
-                "--out",
-                str(output / "bootstrap/runtime-gate.json"),
-            ],
-            env,
-        )
-        run(
-            [
-                sys.executable,
-                "bootstrap/tests/check_startup_gate.py",
-                "--build-dir",
-                str(output / "bootstrap"),
-                "--out",
-                str(output / "bootstrap/startup-gate.json"),
-            ],
-            env,
-        )
-        run(
-            [
-                sys.executable,
-                "catalog/tests/check_environment_hooks.py",
-                "--build-dir",
-                str(output / "bootstrap"),
-                "--out",
-                str(output / "bootstrap/environment-hooks.json"),
-            ],
-            env,
-        )
-        run(
-            [
-                sys.executable,
-                "integration/tests/check_memory.py",
-                "--build-dir",
-                str(output / "bootstrap"),
-                "--out",
-                str(output / "bootstrap/memory-contract.json"),
-            ],
-            env,
-        )
+    run([sys.executable, "-m", "unittest", "tests.test_archive_producer_arm", "-v"], env)
+    run(
+        [
+            sys.executable,
+            "-m",
+            "unittest",
+            "tests.test_arm_mixed",
+            "tests.test_runtime_mixed",
+            "tests.test_runtime_boundaries",
+            "-v",
+        ],
+        env,
+    )
+    # Build the opt-in profile without replacing the default release input.
+    # The execution contracts above cover relocated ARM/Thumb transitions;
+    # original-OS acceptance remains tied to its separately recorded image.
+    run(
+        [
+            sys.executable,
+            "integration/build_runtime.py",
+            "--out",
+            str(output / "runtime-mixed"),
+            "--dist",
+            str(output / "runtime-mixed/dist"),
+            "--experimental-services",
+            "--instruction-set",
+            "arm-thumb-v5tej",
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "integration/build_runtime.py",
+            "--out",
+            str(output / "runtime-memory-reserve"),
+            "--dist",
+            str(output / "runtime-memory-reserve/dist"),
+            "--experimental-services",
+            "--experimental-memory-reserve",
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "integration/tests/check_memory_reserve.py",
+            "--build-dir",
+            str(output / "runtime-memory-reserve"),
+            "--out",
+            str(output / "runtime-memory-reserve/memory-contract.json"),
+        ],
+        env,
+    )
+    run([sys.executable, "hardware/reader/check_protocol.py"], env)
+    run(
+        [
+            sys.executable,
+            "hardware/reader/check_target.py",
+            "--out",
+            str(output / "reader-checks"),
+            "--payload",
+            str(output / "reader-build"),
+        ],
+        env,
+    )
+    run([sys.executable, "storage/check.py", "--out", str(output / "storage-checks")], env)
+    run(["make", "test-catalog", f"PYTHON={sys.executable}"], env)
+    run(
+        [
+            sys.executable,
+            "bootstrap/tests/check_runtime_gate.py",
+            "--build-dir",
+            str(output / "bootstrap"),
+            "--out",
+            str(output / "bootstrap/runtime-gate.json"),
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "bootstrap/tests/check_startup_gate.py",
+            "--build-dir",
+            str(output / "bootstrap"),
+            "--out",
+            str(output / "bootstrap/startup-gate.json"),
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "catalog/tests/check_environment_hooks.py",
+            "--build-dir",
+            str(output / "bootstrap"),
+            "--out",
+            str(output / "bootstrap/environment-hooks.json"),
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "integration/tests/check_memory.py",
+            "--build-dir",
+            str(output / "bootstrap"),
+            "--out",
+            str(output / "bootstrap/memory-contract.json"),
+        ],
+        env,
+    )
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 #include "graphics19148.h"
 #include "stock19148_profile.h"
+#include "lcd19148.h"
 #include <stdint.h>
 
 static int span(const void* p, ax_u32 n) {
@@ -25,14 +26,8 @@ ax_status ax_graphics19148_validate(const struct ax_graphics19148_lease* lease) 
     return AX_E_UNAVAILABLE;
   return AX_OK;
 }
-static ax_u32 quantize(ax_u8 value) {
-  ax_u32 scaled = (ax_u32)value * 7u + 127u;
-  /* Exact floor(scaled/255) for this bounded 127..1912 range. Avoid the
-   * ARM926 size-optimized compiler's software division call per pixel. */
-  return (scaled + 1u + (scaled >> 8)) >> 8;
-}
 static ax_u32 shade(const struct ax_graphics_image* image, const ax_u8* row, ax_u32 x) {
-  return image->format == AX_GRAPHICS_GRAY8    ? quantize(row[x])
+  return image->format == AX_GRAPHICS_GRAY8    ? ax_lcd19148_gray8(row[x])
          : (row[x / 8u] & (0x80u >> (x & 7u))) ? 7u
                                                : 0u;
 }

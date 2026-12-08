@@ -58,6 +58,7 @@ def main() -> None:
                 {
                     "kind": "production-shell-host-renderer-fixture",
                     "font": "SDK ASCII fallback",
+                    "palette": "ST7586S legal packed codes 0/2/4/7; four output levels",
                     "synthetic_data": True,
                     "original_os_acceptance": False,
                     "frames": [frame.stem + ".png" for frame in frames],

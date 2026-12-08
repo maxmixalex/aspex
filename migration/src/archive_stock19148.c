@@ -354,8 +354,8 @@ static void screen(const struct ax_api* api, void* surface, const char* title) {
 ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
                         struct ax_result* result) {
   if (!api || !call || !result || call->argc || api->magic != AX_API_MAGIC || api->major != 1 ||
-      api->minor < 7 || api->firmware_revision != 19148 || !api->managed_surface ||
-      !api->managed_redraw || !api->pixel || !api->line || !api->key_wait)
+      api->minor < 7 || api->firmware_revision != 19148 || !api->managed_surface || !api->pixel ||
+      !api->line || !api->key_wait)
     return AX_E_ARGUMENT;
   int status = startup_context(call);
   if (status)
@@ -368,6 +368,9 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
   void* surface = api->managed_surface(api->context);
   if (!surface)
     return AX_E_RESOURCE;
+  /* startup_context requires the resident archive transport. Its caller owns
+   * the borrowed display until archive/quiet cleanup and helper unload finish;
+   * returning here must not reconstruct the original UI under that lease. */
   screen(api, surface, "ASPEX ORIGINAL DATA ARCHIVE");
   aspex_draw_text(api, surface, 4, 30, "RAW DIRECTORY AND FILE CONTENT", 7);
   aspex_draw_text(api, surface, 4, 52, "F2 EXPORT  F6 CANCEL", 7);
@@ -375,10 +378,8 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
   do {
     key = api->key_wait(100);
   } while (key != AX_KEY_F2 && key != AX_KEY_F6 && key != AX_KEY_ON_C);
-  if (key != AX_KEY_F2) {
-    api->managed_redraw(api->context);
+  if (key != AX_KEY_F2)
     return AX_E_CANCELLED;
-  }
   backing = 0;
   status = transport->begin(transport->context, &backing);
   if (!status && (!backing || !equal(backing->magic, "AXMSCAP2", 8) || backing->format != 2 ||
@@ -424,9 +425,7 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
       aspex_draw_text(api, surface, 4, 72, "HOST MUST VERIFY BACKUP", 7);
       aspex_draw_text(api, surface, 4, 90, "F1 USB AGAIN  F6 RETURN", 7);
     }
-    if (key == AX_KEY_F6 || key == AX_KEY_ON_C) {
-      api->managed_redraw(api->context);
+    if (key == AX_KEY_F6 || key == AX_KEY_ON_C)
       return status ? status : AX_E_CANCELLED;
-    }
   }
 }

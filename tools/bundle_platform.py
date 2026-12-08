@@ -51,6 +51,8 @@ SDK_FILES = (
     "docs/development/file-services.md",
     "docs/zh-CN/file-services.md",
     "docs/development/icons.md",
+    "docs/development/original-objects.md",
+    "docs/development/original-threads.md",
     "docs/development/native-app-distribution.md",
     "docs/zh-CN/native-app-distribution.md",
     "apps/README.md",
@@ -78,6 +80,21 @@ SDK_FILES = (
     "sdk/optional-libraries.md",
     "sdk/native-services.md",
     "sdk/paged-memory.md",
+    "sdk/overlays.md",
+    "sdk/overlay.ld",
+    "sdk/tests/check_overlay.py",
+    "sdk/tests/overlay.c",
+    "sdk/examples/original-objects/manifest.json",
+    "sdk/examples/original-objects/main.c",
+    "sdk/examples/threads/manifest.json",
+    "sdk/examples/threads/main.c",
+    "sdk/examples/thread-progress/manifest.json",
+    "sdk/examples/thread-progress/main.c",
+    "sdk/examples/thread-progress/README.md",
+    "sdk/examples/hardware/manifest.json",
+    "sdk/examples/hardware/main.c",
+    "sdk/examples/hardware/README.md",
+    "services/HARDWARE.md",
     "sdk/examples/memory-benchmark/manifest.json",
     "sdk/examples/memory-benchmark/main.c",
     "sdk/examples/memory-benchmark/README.md",
@@ -87,6 +104,7 @@ SDK_FILES = (
     "tools/arm_image.py",
     "tools/axrt.py",
     "tools/json_data.py",
+    "tools/lcd_fixture.py",
     "toolchain/install.py",
     "toolchain/packages.json",
     "toolchain/install_cpp.py",
@@ -392,7 +410,7 @@ and [AXF distribution](docs/development/native-app-distribution.md)
 ([中文](docs/zh-CN/native-app-distribution.md)).
 
 Optional application libraries: [English / 中文](sdk/optional-libraries.md).
-Select `unicode`, `softgfx`, `mathui`, `uikit` or `paged` with the manifest's `sdk_libraries`
+Select `unicode`, `softgfx`, `mathui`, `uikit`, `paged` or `overlay` with the manifest's `sdk_libraries`
 array. The SDK contains their complete MIT source, headers and independent
 archive builder; they are not linked into the resident Runtime. Build the
 separate six-template example using its own manifest:
@@ -410,12 +428,18 @@ neither evaluates expressions. The [explicit paging guide](sdk/paged-memory.md)
 uses offsets and short-lived page views with a bounded RAM cache. It does not
 provide transparent pointer paging or make a large AXF fit ordinary RAM.
 Build its separate example with `sdk/examples/memory-benchmark/manifest.json`.
+The [synchronous overlay guide](sdk/overlays.md) describes explicit executable
+phases, their complete source/linker inputs and unload ownership. Every live
+phase still requires its complete image and BSS in ordinary RAM.
 
 [Versioned services](sdk/native-services.md) must be queried at runtime. IDs 1/2/5
 (original text, batch graphics, display request) remain disabled in default
 Runtime builds; IDs 3/4 provide scoped temporary files and read-only storage
-information. Discovery availability does not guarantee a provider. No threads,
-original mathematical objects, RTC, battery or clock-control API is exposed.
+information. Optional development providers add computation tasks (ID6), owned
+code publication (ID8), and copied original object reads (ID9). They have
+separate flags and lifecycle contracts; discovery availability does not
+guarantee a provider or acceptance. RTC, battery and clock-control APIs remain
+unavailable in this kit's provider set.
 
 The guides link exact original-OS model evidence for the SDK math/graphics and
 9-page C++ examples separately from host/ARM tests. This kit is not a completed
@@ -469,16 +493,19 @@ poetry run python apps/build.py --manifest sdk/examples/cpp-hello/manifest.json 
 
 | 要完成的工作 | 包内入口 |
 |---|---|
-| Unicode 编解码、软件图形、数学排版、屏幕控件与原文子表达式导航 | [五个可选 MIT 库](sdk/optional-libraries.md)、[数学图形示例](sdk/examples/optional-libraries/README.md) |
+| Unicode 编解码、软件图形、数学排版、屏幕控件与原文子表达式导航 | [可选 MIT 库](sdk/optional-libraries.md)、[数学图形示例](sdk/examples/optional-libraries/README.md) |
+| 按明确阶段装入并卸载可执行代码 | [同步覆盖模块](sdk/overlays.md) |
 | 有界缓存处理较大的逻辑数据 | [显式分页](sdk/paged-memory.md)、[Memory Benchmark](sdk/examples/memory-benchmark/README.md) |
 | 查询字体、批量绘图、显示、临时文件与只读存储服务 | [版本化服务与生命周期](sdk/native-services.md) |
 | 独立 C++17 容器、文件和 RAII | [C++ Hello](sdk/examples/cpp-hello/README.md) |
 
-`unicode`、`softgfx`、`mathui`、`uikit`、`paged` 仅链接到显式选择它们的应用。数学库不求值，
+`unicode`、`softgfx`、`mathui`、`uikit`、`paged`、`overlay` 仅链接到显式选择它们的应用。数学库不求值，
 不是 CAS 或原厂数学对象接口。分页通过偏移与短期 view 使用缓存，不改变 malloc/new、
 MMU 或原厂 pager，也不能使大型 AXF 自动装入 RAM。Gray8 不代表 256 个物理灰阶。
 服务 ID1/2/5 在默认 Runtime 中关闭；ID3/4 分别提供临时文件与只读存储信息。
-查询入口存在不代表具体服务可用。没有线程、原厂数学对象、RTC、电量或调频接口。
+实验提供程序另有原厂计算任务 ID6、所属内存代码发布 ID8 与原厂对象纯复制读取 ID9，
+各自有构建开关和生命周期契约。查询入口存在不代表具体服务可用或已经验收。
+当前提供程序不含 RTC、电量或调频接口。
 
 通过 Shell 普通 USB 将 AXF 复制到 `/Apps` 并安全弹出，然后选择 RUN。新应用选择未用
 稳定 ID；私有文件位于 `/Data/<八位十六进制ID>/`，AXF 移动或改名不改变数据身份。

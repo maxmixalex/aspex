@@ -1,5 +1,6 @@
 #include "aspex.h"
 #include "aspex_display.h"
+#include "aspex_objects.h"
 
 /* GraphPad: a persistent 120 x 48 sketch sheet, displayed at 2x scale.
  * All drawing, input, storage and allocations use the public application ABI.
@@ -15,7 +16,8 @@ enum {
   KEY_UP = 9,
   KEY_LEFT = 14,
   KEY_DOWN = 15,
-  KEY_RIGHT = 10
+  KEY_RIGHT = 10,
+  KEY_ONE = 42
 };
 struct page {
   ax_u32 magic, version, sequence, width, height, x, y, checksum;
@@ -24,7 +26,7 @@ struct page {
 struct state {
   struct page page, verify;
   ax_u8 undo[PIXELS];
-  ax_u32 bank, dirty, can_undo, mode;
+  ax_u32 bank, dirty, can_undo, mode, notice;
 };
 
 /* Compact original 5 x 7 glyphs; each row occupies five bits. */
@@ -65,11 +67,13 @@ static ax_u32 pixel(const struct page* p, ax_u32 x, ax_u32 y) {
   return (p->bits[bit >> 3] >> (bit & 7u)) & 1u;
 }
 static void text(const struct ax_api* api, void* surface, ax_i32 x, ax_i32 y, const char* s) {
+  static const ax_u8 one[7] = {4, 12, 4, 4, 4, 4, 14};
   while (*s) {
-    if (*s >= 'A' && *s <= 'Z')
+    const ax_u8* glyph = *s >= 'A' && *s <= 'Z' ? letters[(ax_u32)(*s - 'A')] : *s == '1' ? one : 0;
+    if (glyph)
       for (ax_u32 row = 0; row < 7; ++row)
         for (ax_u32 col = 0; col < 5; ++col)
-          if (letters[(ax_u32)(*s - 'A')][row] & (16u >> col))
+          if (glyph[row] & (16u >> col))
             api->pixel(surface, x + (ax_i32)col, y + (ax_i32)row, INK);
     ++s;
     x += 6;
@@ -88,8 +92,11 @@ static void paint(const struct ax_api* api, void* surface, const struct state* s
   for (ax_i32 y = 0; y < 127; ++y)
     api->line(surface, 0, y, 255, y, 0);
   text(api, surface, 8, 3, "GRAPHPAD");
+  text(api, surface, 66, 3, "1 L1");
   text(api, surface, 100, 3, s->mode == 1 ? "DRAW" : s->mode == 2 ? "ERASE" : "MOVE");
-  text(api, surface, 172, 3, s->dirty ? "UNSAVED" : "SAVED");
+  static const char* const notices[] = {"",         "PLOT L1", "NO API",  "L1 LAZY",
+                                        "L1 EMPTY", "L1 TYPE", "L1 ERROR"};
+  text(api, surface, 172, 3, s->notice ? notices[s->notice] : s->dirty ? "UNSAVED" : "SAVED");
   api->line(surface, 6, 14, 249, 14, INK);
   api->line(surface, 6, 113, 249, 113, INK);
   api->line(surface, 6, 14, 6, 113, INK);
@@ -152,6 +159,132 @@ static void mark(struct state* s) {
     s->page.bits[bit >> 3] &= (ax_u8) ~(1u << (bit & 7u));
 }
 
+/* Six decimal digits relative to the largest sampled exponent are sufficient
+ * for this 120x48 plot. Scaling stays in signed32-bit arithmetic even when the
+ * original finite decimals have exponents outside binary floating-point range. */
+static ax_i32 plot_value(const struct ax_decimal* value, ax_i32 exponent) {
+  if (!value->sign)
+    return 0;
+  ax_u32 shift = (ax_u32)exponent - (ax_u32)value->exponent;
+  if (shift >= 6)
+    return 0;
+  ax_i32 scaled = 0;
+  for (ax_u32 i = 0; i < 6; ++i)
+    scaled = 10 * scaled + (i < shift ? 0 : value->digits[i - shift]);
+  return value->sign < 0 ? -scaled : scaled;
+}
+static void plot_segment(struct page* page, ax_i32 x, ax_i32 y, ax_i32 to_x, ax_i32 to_y) {
+  ax_i32 dx = to_x - x, dy = to_y >= y ? y - to_y : to_y - y;
+  ax_i32 step_y = to_y > y ? 1 : -1, error = dx + dy;
+  for (;;) {
+    ax_u32 bit = (ax_u32)y * WIDTH + (ax_u32)x;
+    page->bits[bit >> 3] |= (ax_u8)(1u << (bit & 7u));
+    if (x == to_x && y == to_y)
+      return;
+    ax_i32 twice = 2 * error;
+    if (twice >= dy) {
+      error += dy;
+      ++x;
+    }
+    if (twice <= dx) {
+      error += dx;
+      y += step_y;
+    }
+  }
+}
+/* All callers have a positive divisor below two million. Keep this optional
+ * importer usable by the existing small freestanding GraphPad build. */
+static ax_u32 plot_divide(ax_u32 numerator, ax_u32 divisor) {
+  ax_u32 quotient = 0, remainder = 0;
+  for (ax_u32 bit = 32; bit--;) {
+    remainder = (remainder << 1) | ((numerator >> bit) & 1u);
+    if (remainder >= divisor) {
+      remainder -= divisor;
+      quotient |= 1u << bit;
+    }
+  }
+  return quotient;
+}
+static ax_status plot_original_list(const struct ax_api* api, struct state* s) {
+  s->notice = 2;
+  if (api->minor < 8 || api->size < AX_API_V1_8_BYTES || !api->query_service)
+    return AX_E_UNAVAILABLE;
+  struct ax_service service;
+  service.size = sizeof(service);
+  ax_status status =
+      api->query_service(api->context, AX_SERVICE_ORIGINAL_OBJECTS, AX_OBJECTS_VERSION, &service);
+  if (status)
+    return status;
+  if (!service.table || service.table_bytes < sizeof(struct ax_objects_api))
+    return AX_E_ABI;
+  const struct ax_objects_api* objects = service.table;
+  struct ax_object_path path = {AX_OBJECT_ROOT_LIST + 1u, 0, 0};
+  struct ax_object_info info;
+  info.size = sizeof(info);
+  info.state = AX_OBJECT_READY;
+  status = objects->inspect(service.context, &path, &info);
+  s->notice = info.state == AX_OBJECT_LAZY ? 3 : 6;
+  if (status)
+    return status;
+  s->notice = 5;
+  if (info.kind != AX_OBJECT_LIST || info.count > 65535u)
+    return AX_E_TYPE;
+  if (!info.count) {
+    s->notice = 4;
+    return AX_E_RANGE;
+  }
+  ax_u32 count = info.count < WIDTH ? info.count : WIDTH, index;
+  path.depth = 1;
+  path.indices = &index;
+  struct ax_object_number number;
+  number.size = sizeof(number);
+  ax_i32 exponent = 0, have_exponent = 0, values[WIDTH];
+  /* Two bounded passes avoid allocating a copied original list. Both endpoints
+   * are sampled when there are more values than horizontal plot positions. */
+  for (ax_u32 pass = 0; pass < 2; ++pass)
+    for (ax_u32 i = 0; i < count; ++i) {
+      index = count == 1 ? 0 : plot_divide(i * (info.count - 1u), count - 1u);
+      status = objects->number(service.context, &path, &number);
+      if (status) {
+        s->notice = status == AX_E_TYPE ? 5 : 6;
+        return status;
+      }
+      if (number.imaginary.sign)
+        return AX_E_TYPE;
+      if (!pass) {
+        if (number.real.sign && (!have_exponent || number.real.exponent > exponent)) {
+          exponent = number.real.exponent;
+          have_exponent = 1;
+        }
+      } else
+        values[i] = plot_value(&number.real, exponent);
+    }
+  ax_i32 low = values[0], high = values[0];
+  for (ax_u32 i = 1; i < count; ++i) {
+    if (values[i] < low)
+      low = values[i];
+    if (values[i] > high)
+      high = values[i];
+  }
+  /* Validation and every original read have completed before page mutation. */
+  remember(s);
+  zero(s->page.bits, PIXELS);
+  ax_i32 previous_x = 0, previous_y = 0;
+  for (ax_u32 i = 0; i < count; ++i) {
+    ax_i32 x = count == 1 ? WIDTH / 2 : (ax_i32)plot_divide(i * (WIDTH - 1u), count - 1u);
+    ax_i32 y = high == low ? HEIGHT / 2
+                           : HEIGHT - 1 -
+                                 (ax_i32)plot_divide((ax_u32)(values[i] - low) * (HEIGHT - 1u),
+                                                     (ax_u32)(high - low));
+    plot_segment(&s->page, i ? previous_x : x, i ? previous_y : y, x, y);
+    previous_x = x;
+    previous_y = y;
+  }
+  s->mode = 0;
+  s->notice = 1;
+  return AX_OK;
+}
+
 ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
                         struct ax_result* out) {
   const ax_u32 required = AX_CAP_TIME_KEY | AX_CAP_DIRECT_GRAPHICS | AX_CAP_MEMORY |
@@ -193,7 +326,10 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
       continue;
     if (key == AX_KEY_ON_C || key == KEY_F6)
       break;
-    if (key == KEY_F1 || key == KEY_F2) {
+    s->notice = 0;
+    if (key == KEY_ONE) {
+      (void)plot_original_list(api, s);
+    } else if (key == KEY_F1 || key == KEY_F2) {
       ax_u32 mode = key == KEY_F1 ? 1 : 2;
       s->mode = s->mode == mode ? 0 : mode;
       if (s->mode) {

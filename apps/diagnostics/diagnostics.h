@@ -3,6 +3,9 @@
 #define ASPEX_DIAGNOSTICS_H
 #include "aspex.h"
 #include "ax_ui.h"
+#ifdef AX_SERVICE_HARDWARE
+#include "aspex_hardware_service.h"
+#endif
 #include <stdint.h>
 
 struct ax_graphics_api;
@@ -24,6 +27,10 @@ struct diag_system {
   struct ax_storage_status fat;
   struct ax_storage_space original;
   struct diag_optional optional;
+#ifdef AX_SERVICE_HARDWARE
+  ax_status hardware_status;
+  struct ax_hardware_snapshot hardware;
+#endif
 };
 enum diag_work {
   DIAG_INTEGER,

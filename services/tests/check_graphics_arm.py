@@ -71,6 +71,7 @@ def build(output: Path, compiler: str) -> Path:
         "services/include/stock_services.h",
         "services/include/graphics_services.h",
         "services/include/graphics19148.h",
+        "services/include/lcd19148.h",
         "sdk/include/aspex_graphics_service.h",
         "services/src/graphics.c",
         "services/src/graphics19148.c",
@@ -210,6 +211,7 @@ def check(elf: Path) -> dict[str, object]:
     assert writes[0] == 0xDEADBEEF
     assert len(writes) > 1 and len(writes[1:]) % 2 == 0
     assert all(writes[i : i + 2] == [0, 0xDEADBEEF] for i in range(1, len(writes), 2))
+    assert word("fixture_gray8_positions") == 256 * 3
     stack = bytes(machine.mem_read(STACK, STACK_BYTES))
     first = next(i for i, value in enumerate(stack) if value != 0xA5)
     return {
@@ -217,6 +219,7 @@ def check(elf: Path) -> dict[str, object]:
         "arm926_instruction_execution": True,
         "checks": word("fixture_checks"),
         "random_clipped_blits": word("fixture_random_cases"),
+        "gray8_packed_positions_checked": word("fixture_gray8_positions"),
         "child_clear_restore_pairs": (len(writes) - 1) // 2,
         "stack_written_bytes": STACK_BYTES - 16 - first,
         "elf_sha256": hashlib.sha256(elf.read_bytes()).hexdigest(),

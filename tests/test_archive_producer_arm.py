@@ -347,6 +347,28 @@ class ArchiveProducerARM(unittest.TestCase):
             )
         )
 
+    def test_every_helper_return_leaves_display_restore_with_resident(self) -> None:
+        for scenario in ("cancel-f6", "cancel-on", "export-f6", "export-on", "begin", "finish"):
+            with self.subTest(scenario=scenario):
+                machine = self.machine()
+                if scenario.startswith("cancel"):
+                    machine.keys = [5 if scenario.endswith("f6") else 46]
+                elif scenario.startswith("export"):
+                    machine.keys = [1, 0, 5 if scenario.endswith("f6") else 46]
+                elif scenario == "begin":
+                    machine.sink_begin_error = IO_ERROR
+                else:
+                    machine.sink_finish_error = IO_ERROR
+                expected = IO_ERROR if scenario in ("begin", "finish") else -8
+                self.assertEqual(machine.enter(), expected)
+                self.assertEqual(sum(event == "display.borrow" for event, _ in machine.events), 1)
+                self.assertFalse(
+                    any(event == "display.redraw" for event, _ in machine.events),
+                    "Original UI must wait for archive/quiet cleanup and helper unload",
+                )
+                self.assertFalse(machine.handles or machine.directory_live)
+                self.assertEqual(machine.quiet, not scenario.startswith("cancel"))
+
     def test_colliding_lfn_aliases_owned_cursor_and_r1_survive_independent_host_scan(self) -> None:
         machine = self.machine()
         self.assertEqual(machine.enter(), -8)

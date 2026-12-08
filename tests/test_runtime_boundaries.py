@@ -59,15 +59,20 @@ class RuntimeBoundaryCalls(unittest.TestCase):
                 "-Wl,--emit-relocs,--build-id=none,--gc-sections",
                 "-Wl,-T," + str(ROOT / "integration/module.ld"),
             ]
-            for preserve in (False, True):
-                flags = source_compiler_flags("integration/io.c", "arm-thumb-v5tej", FLAGS)
+            for preserve, lto in ((False, False), (True, False), (True, True)):
+                compile_flags = (*FLAGS, *(["-flto"] if lto else []))
+                flags = source_compiler_flags(
+                    "integration/io.c", "arm-thumb-v5tej", compile_flags, lto=lto
+                )
                 if not preserve:
                     flags.remove("-fno-optimize-sibling-calls")
                 for path, options in (
                     (boundary, flags),
                     (
                         portable,
-                        source_compiler_flags("runtime/src/shell.c", "arm-thumb-v5tej", FLAGS),
+                        source_compiler_flags(
+                            "runtime/src/loader.c", "arm-thumb-v5tej", compile_flags, lto=lto
+                        ),
                     ),
                 ):
                     subprocess.run(
@@ -75,11 +80,12 @@ class RuntimeBoundaryCalls(unittest.TestCase):
                         check=True,
                         capture_output=True,
                     )
-                elf = folder / ("linked.elf" if preserve else "inherited.elf")
+                elf = folder / ("lto.elf" if lto else "linked.elf" if preserve else "inherited.elf")
                 subprocess.run(
                     [
                         compiler,
                         *common,
+                        *(["-flto"] if lto else []),
                         str(source),
                         str(boundary.with_suffix(".o")),
                         str(portable.with_suffix(".o")),
@@ -93,7 +99,7 @@ class RuntimeBoundaryCalls(unittest.TestCase):
                     elf, entry_symbol="ax_runtime_dispatch", instruction_set="arm-thumb-v5tej"
                 )
                 for base in (0x100000, 0x680000):
-                    with self.subTest(linked_return=preserve, base=base):
+                    with self.subTest(linked_return=preserve, lto=lto, base=base):
                         # 18 = original function received ARM LR; 19 = inherited
                         # Thumb LR. Both return successfully through both states.
                         self.assertEqual(execute(image, base), 18 if preserve else 19)

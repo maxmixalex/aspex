@@ -182,6 +182,10 @@ void diag_collect(const struct ax_api* api, struct diag_system* output) {
   *output =
       (struct diag_system){.fat_status = AX_E_UNAVAILABLE, .original_status = AX_E_UNAVAILABLE};
   diag_discover(api, &output->optional);
+#ifdef AX_SERVICE_HARDWARE
+  output->hardware.size = sizeof(output->hardware);
+  output->hardware_status = aspex_hardware_snapshot(api, &output->hardware);
+#endif
 #ifdef AX_SERVICE_SYSTEM_INFORMATION
   struct ax_service information = {.size = sizeof(information)};
   ax_status queried = aspex_query_service(api, AX_SERVICE_SYSTEM_INFORMATION, 1, &information);

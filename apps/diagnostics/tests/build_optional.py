@@ -35,6 +35,7 @@ def main() -> None:
         "sdk/include/aspex_graphics_service.h",
         "sdk/include/aspex_text_service.h",
         "sdk/include/aspex_system_information_service.h",
+        "sdk/include/aspex_hardware_service.h",
     )
     hashes = {}
     for name in headers:

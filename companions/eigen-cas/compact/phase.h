@@ -1,0 +1,59 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef EIGEN_COMPACT_PHASE_H
+#define EIGEN_COMPACT_PHASE_H
+#include "aspex.h"
+#include "ax_mathui.h"
+#include "history.h"
+#include <stdint.h>
+#define CAS_PHASE_MAGIC 0x31504345u
+#define CAS_PHASE_VERSION 0x00010000u
+#define CAS_EXPRESSION_BYTES 257u
+#define CAS_ANSWER_BYTES 4096u
+#define CAS_SESSION_BYTES 4096u
+#define CAS_MATH_NODES 64u
+/* Only plain values survive a module return. No AST, module pointer,
+ * surface lease, callback, or math-tree node pointer is stored here. */
+struct cas_view {
+  uint32_t magic, version, bytes, initialized;
+  char expression[CAS_EXPRESSION_BYTES], answer[CAS_ANSWER_BYTES], message[64];
+  uint32_t cursor, selected, answer_page, replace_end;
+  uint32_t function_mode, save_failed, result_text, natural;
+  uint32_t matrix_rows, matrix_columns;
+  uint16_t result_selection, input_selection;
+  struct history command_history;
+  struct axm_node math_nodes[CAS_MATH_NODES];
+  uint16_t math_used, math_root, math_selected;
+  /* Input flags: ALPHA active=1, locked=2, uppercase=4. */
+  uint8_t math_cursor, input_flags;
+};
+enum cas_ui_request {
+  CAS_UI_EVALUATE = 1,
+  CAS_UI_SAVE = 2,
+  CAS_UI_SAVE_EXIT = 3,
+  CAS_UI_EXIT_UNSAVED = 4
+};
+/* Rebuild all borrowed views on entry. Return a request only after the UI
+ * call stack and painter callbacks have returned. Do not restore the stock
+ * UI for an intermediate phase; the supervisor owns final restoration. */
+typedef int32_t (*cas_ui_fn)(const struct ax_api*, struct cas_view*);
+int32_t cas_ui_entry(const struct ax_api*, struct cas_view*);
+
+struct cas_host {
+  uint32_t version, bytes;
+  void* context;
+  int32_t (*math)(void*, uint32_t operation, double a, double b, double* result);
+  /* A full bounded rule is copied into the caller's own frame. 1=rule, 0=end,
+   * negative=I/O/identity failure. Nested transform calls use separate frames. */
+  int32_t (*rule)(void*, uint32_t index, char*, uint32_t capacity);
+};
+struct cas_evaluation {
+  uint32_t version, bytes;
+  struct cas_view* view;
+  char* session;
+  uint32_t session_capacity, heap_budget, work_limit;
+  int32_t status;
+  uint32_t exit_requested, live_bytes, peak_bytes, polls;
+};
+typedef int32_t (*cas_engine_fn)(const struct ax_api*, const struct cas_host*,
+                                 struct cas_evaluation*);
+#endif

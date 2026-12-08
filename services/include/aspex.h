@@ -64,7 +64,9 @@ typedef ax_i32 ax_status;
 #define AX_SERVICE_SYSTEM_INFORMATION 4u
 #define AX_SERVICE_DISPLAY 5u
 #define AX_SERVICE_THREADS 6u
+#define AX_SERVICE_HARDWARE 7u
 #define AX_SERVICE_EXECUTABLE_MEMORY 8u
+#define AX_SERVICE_ORIGINAL_OBJECTS 9u
 #define AX_SERVICE_EXPERIMENTAL 1u
 #define AX_SERVICE_UI_THREAD 2u
 #define AX_FILE_READ 1u
@@ -255,6 +257,8 @@ struct ax_api {
   ax_status (*fixed_file_sample)(ax_u32, ax_u32, struct ax_file_sample*); /* NULL here */
   /* ABI 1.2: borrowed validated G0 only. Do not free or retain surface.
    * Drawing restores the original child-layer field before returning.
+   * Shades are logical 0 white..7 black; values >7 draw nothing. Rev19148's
+   * current packed LCD mode quantizes to four levels (0/2/4/7 encoded).
    * redraw invokes original UI restoration, not a framebuffer flush. */
   void* (*surface)(void);
   void (*pixel)(void*, ax_i32, ax_i32, ax_u32);

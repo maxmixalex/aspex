@@ -156,8 +156,8 @@ void axui_begin(struct axui* ui, const char* title) {
   axui_header(ui, title);
 }
 void axui_section(struct axui* ui, ax_i32 y, const char* label) {
-  axui_fill(ui, 0, y, 256, 12, 1);
-  axui_text(ui, 4, y, 248, label, 5);
+  axui_fill(ui, 0, y, 256, 12, AX_LCD_LIGHT);
+  axui_text(ui, 4, y, 248, label, AX_LCD_BLACK);
 }
 void axui_row(struct axui* ui, ax_i32 y, const char* label, const char* value, int selected) {
   if (!ui || ui->status || y < 0 || y >= 127)
@@ -165,7 +165,7 @@ void axui_row(struct axui* ui, ax_i32 y, const char* label, const char* value, i
   ax_u32 value_width = width(ui, value);
   if (value_width > 118u)
     value_width = 118u;
-  axui_fill(ui, 1, y - 1, 254, 14, selected ? 6u : 0u);
+  axui_fill(ui, 1, y - 1, 254, 14, selected ? AX_LCD_DARK : AX_LCD_WHITE);
   ax_u32 shade = selected ? 0u : 7u;
   axui_text(ui, 5, y, 242u - value_width, label, shade);
   axui_text(ui, 250 - (ax_i32)value_width, y, value_width, value, shade);
@@ -173,7 +173,7 @@ void axui_row(struct axui* ui, ax_i32 y, const char* label, const char* value, i
 void axui_progress(struct axui* ui, ax_i32 y, ax_u32 done, ax_u32 total) {
   if (y < 0 || y >= 127)
     return;
-  axui_fill(ui, 5, y, 246, 8, 3);
+  axui_fill(ui, 5, y, 246, 8, AX_LCD_DARK);
   axui_fill(ui, 6, y + 1, 244, 6, 0);
   if (!total)
     return;
@@ -187,7 +187,7 @@ void axui_progress(struct axui* ui, ax_i32 y, ax_u32 done, ax_u32 total) {
     } else
       remainder += done;
   }
-  axui_fill(ui, 7, y + 2, amount, 4, 6);
+  axui_fill(ui, 7, y + 2, amount, 4, AX_LCD_DARK);
 }
 void axui_softkeys(struct axui* ui, const char* const labels[6]) {
   if (!ui || ui->status || !labels)

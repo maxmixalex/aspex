@@ -32,9 +32,13 @@ privileged storage management table that ordinary AXFs do not receive.
 FAT sector counts are converted to logical bytes using 512-byte sectors and
 64-bit arithmetic. Unknown free-sector counts remain **UNKNOWN**. Original data
 allocator total/free/allocation-unit values are separate from the FAT container.
-Failed or malformed queries display errors, not zero free space. CPU frequency,
-RTC date/time, battery level and physical LCD gray levels remain unavailable or
-unverified. F1/right changes page, left goes back, F2 refreshes queries, F6/ON exits.
+Failed or malformed queries display errors, not zero free space. The optional
+hardware service adds configured CPU/HBUS/XBUS rates, the slow-bus target and an
+auto-slow flag. These are nominal configuration values, not measured utilization
+or instantaneous frequencies. A separate raw-counter page shows the timer's
+nominal frequency, RTC seconds and independent RTC milliseconds, and chip ID.
+It does not interpret a raw count as calendar time. Battery remains unavailable.
+F1/right changes between five pages, left goes back, F2 refreshes queries, F6/ON exits.
 
 Benchmark waits for F3 before running. F1/right or left selects a workload;
 F6/ON cancels at a chunk boundary while running and exits from the menu/results.

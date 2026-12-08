@@ -115,7 +115,10 @@ class OriginalFiles:
         result = 0
         if address == SURFACE:
             result = OUTPUT + 0x9000
-        elif address in (LINE, REDRAW):
+            self.events.append(("display.borrow", result))
+        elif address == REDRAW:
+            self.events.append(("display.redraw", a))
+        elif address == LINE:
             pass
         elif address == KEY:
             if not self.keys:
@@ -467,6 +470,28 @@ class ArchiveContract(unittest.TestCase):
             self.assertNotIn(symbol, self.symbols)
         for original in (0x3B0829, 0x28F77, 0x1658CD):
             self.assertNotIn(words(original), self.payload)
+
+    def test_resident_owns_display_restore_but_standalone_keeps_its_restore(self) -> None:
+        for resident in (False, True):
+            for keys in ([5], [46], [1, 0, 5], [1, 0, 46]):
+                with self.subTest(resident=resident, keys=keys):
+                    machine = self.fixture()
+                    machine.files = {"USER.BIN": b"preserved"}
+                    if resident:
+                        machine.files["ASPEXUSB.DAT"] = bytes(4096 + 8192 * 512)
+                        machine.native_transport()
+                    else:
+                        machine.api(7)
+                    machine.keys = list(keys)
+                    self.assertEqual(machine.invoke("axf_app_entry", API, CALL, RESULT), -8)
+                    self.assertEqual(
+                        sum(event == "display.borrow" for event, _ in machine.events), 1
+                    )
+                    self.assertEqual(
+                        sum(event == "display.redraw" for event, _ in machine.events),
+                        0 if resident else 1,
+                    )
+                    self.assertFalse(machine.handles)
 
     def test_archive_entry_exports_then_ignores_apply_on_every_supported_api(self) -> None:
         for minor in (4, 6, 7):

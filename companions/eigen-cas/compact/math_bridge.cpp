@@ -1,0 +1,46 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "defs.h"
+#include "phase.h"
+#include "math_ops.h"
+static const struct cas_host* host;
+extern "C" void cas_set_host(const struct cas_host* value) {
+  host = value;
+}
+static double calculate(unsigned operation, double a, double b) {
+  double result;
+  if (!host || !host->math || host->math(host->context, operation, a, b, &result))
+    stop((char*)"numeric resource unavailable");
+  return result;
+}
+#define UNARY(name, code)                                                                          \
+  extern "C" double name(double a) {                                                               \
+    return calculate(code, a, 0);                                                                  \
+  }
+#define BINARY(name, code)                                                                         \
+  extern "C" double name(double a, double b) {                                                     \
+    return calculate(code, a, b);                                                                  \
+  }
+UNARY(acos, CAS_MATH_ACOS)
+UNARY(asin, CAS_MATH_ASIN)
+UNARY(atan, CAS_MATH_ATAN)
+UNARY(cos, CAS_MATH_COS)
+UNARY(cosh, CAS_MATH_COSH)
+UNARY(sin, CAS_MATH_SIN)
+UNARY(sinh, CAS_MATH_SINH)
+UNARY(tan, CAS_MATH_TAN)
+UNARY(tanh, CAS_MATH_TANH)
+UNARY(exp, CAS_MATH_EXP)
+UNARY(log, CAS_MATH_LOG)
+UNARY(sqrt, CAS_MATH_SQRT)
+UNARY(ceil, CAS_MATH_CEIL)
+UNARY(floor, CAS_MATH_FLOOR)
+UNARY(fabs, CAS_MATH_FABS)
+BINARY(pow, CAS_MATH_POW)
+BINARY(fmod, CAS_MATH_FMOD)
+BINARY(atan2, CAS_MATH_ATAN2)
+int eigen_read_rule(unsigned index, char* output, unsigned capacity) {
+  int result = !host || !host->rule ? -1 : host->rule(host->context, index, output, capacity);
+  if (result < 0)
+    stop((char*)"integral resource unavailable");
+  return result;
+}

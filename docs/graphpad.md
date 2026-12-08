@@ -16,10 +16,28 @@ Shell when finished. [中文说明](#中文)
 | F4 — CLEAR | Clear the page; undo remains available |
 | F5 — SAVE | Save and read back a complete new page |
 | F6 — EXIT, or ON/C | Return to Aspex Shell |
+| 1 — L1 | Plot the current original L1 list when the optional original-object service is available |
 
 The page has 120×48 monochrome cells displayed at twice their size. The header
 shows the current mode and unsaved changes. Exit does not silently overwrite a
 saved page: press **SAVE** to keep a change.
+
+The L1 importer reads finite real values directly from the original environment.
+It accepts integer and fractional values, scales them to the sketch page and
+connects the samples. Lists longer than120 elements are sampled evenly across
+the complete list, including both endpoints. The plot has no numeric axes and
+is intended as a quick visual sketch. It replaces the current page only after
+all reads succeed; **UNDO** restores the prior page, and **SAVE** is still
+explicit. The original L1 value is never changed.
+
+This optional path requires an ABI1.8 Runtime with the experimental original
+object provider enabled. **NO API** means that service is absent. **L1 LAZY**
+means the original list has not been loaded into memory; the importer does not
+silently load it or use an older saved file. **L1 EMPTY**, **L1 TYPE** and
+**L1 ERROR** leave the current page intact. The decimal scaler uses six digits
+relative to the largest sampled exponent and does not require a floating-point
+library. The copied-object API and its acceptance boundary are documented in
+[original object reads](development/original-objects.md).
 
 ## Files and updates
 
@@ -65,6 +83,12 @@ GraphPad 是普通原生 AXF，用于像素草图和短笔记。通过 Shell 的
 方向键移动；F1 开关绘制，F2 开关擦除，F3 撤销／重做上一步，F4 清空，F5 保存并读回
 验证，F6／ON 返回 Shell。页面为 120×48 单色格，整数放大显示；退出不会自动覆盖
 旧图，保留修改需要按 SAVE。
+
+按数字键 **1** 可通过可选原厂对象服务读取当前原厂 **L1**，把有限实数列表画成折线。
+整数、小数均可；超过120个元素时在完整列表范围内均匀取样，并保留首尾。
+所有读取成功后才替换草图，F3 可撤销，F5 才保存；不会改写原厂 L1。
+**NO API** 表示当前 Runtime 未提供对象服务；**L1 LAZY** 表示原厂列表尚未驻留，
+程序不会暗中载入或改用旧文件。空列表、非实数或读取错误均保留当前草图。
 
 应用 ID 为 5，私有文件在 `/Data/00000005/` 下，使用 `page0.dat` 与 `page1.dat`
 双份记录。启动选择序号最新且校验完整的记录；保存写另一份并读回检查。失败保留上一份，

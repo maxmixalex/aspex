@@ -1,8 +1,16 @@
 #include "system_services.h"
 #include "ax_transfer.h"
 #include "stock_memory.h"
+#ifdef ASPEX_EXPERIMENTAL_HARDWARE
+#include "hardware.h"
+static const struct ax_hardware_api hardware = {sizeof(hardware), AX_HARDWARE_VERSION,
+                                                ax_hardware_snapshot, ax_hardware_microseconds};
+#endif
 #ifdef ASPEX_EXPERIMENTAL_THREADS
 #include "threads.h"
+#endif
+#ifdef ASPEX_EXPERIMENTAL_OBJECTS
+#include "objects.h"
 #endif
 
 static const struct ax_transient_api transient = {sizeof(transient), ax_app_transient_open};
@@ -44,10 +52,28 @@ ax_status ax_system_query(void* context, ax_u32 id, ax_u32 version, struct ax_se
     return AX_E_HANDLE;
   if (id != AX_SERVICE_TEXT && id != AX_SERVICE_GRAPHICS && id != AX_SERVICE_TRANSIENT_FILES &&
       id != AX_SERVICE_SYSTEM_INFORMATION && id != AX_SERVICE_DISPLAY &&
-      id != AX_SERVICE_EXECUTABLE_MEMORY && id != AX_SERVICE_THREADS)
+      id != AX_SERVICE_EXECUTABLE_MEMORY && id != AX_SERVICE_THREADS &&
+      id != AX_SERVICE_ORIGINAL_OBJECTS && id != AX_SERVICE_HARDWARE)
     return AX_E_UNAVAILABLE;
   if (version != 1u)
     return AX_E_ABI;
+  if (id == AX_SERVICE_HARDWARE) {
+#ifdef ASPEX_EXPERIMENTAL_HARDWARE
+    *result = (struct ax_service){
+        sizeof(*result),  id,        version, AX_SERVICE_EXPERIMENTAL | AX_SERVICE_UI_THREAD,
+        sizeof(hardware), &hardware, context};
+    return AX_OK;
+#else
+    return AX_E_UNAVAILABLE;
+#endif
+  }
+  if (id == AX_SERVICE_ORIGINAL_OBJECTS) {
+#ifdef ASPEX_EXPERIMENTAL_OBJECTS
+    return ax_objects_query(context, result);
+#else
+    return AX_E_UNAVAILABLE;
+#endif
+  }
   if (id == AX_SERVICE_THREADS) {
 #ifdef ASPEX_EXPERIMENTAL_THREADS
     return ax_threads_query(context, result);

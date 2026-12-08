@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "diagnostics.h"
 #include "aspex_sdk.h"
+#define PAGE_COUNT 5u
 
 static void compact_size(char out[21], uint64_t bytes) {
   uint64_t unit = bytes >= 1048576u ? 1048576u : 1024u;
@@ -21,10 +22,68 @@ static void space_row(struct diag_ui* ui, ax_i32 y, const char* label, int known
   } else
     diag_row(ui, y, label, "--");
 }
+static void hardware_page(struct diag_ui* ui, const struct diag_system* data, unsigned page) {
+#ifdef AX_SERVICE_HARDWARE
+  const struct ax_hardware_snapshot* hardware = &data->hardware;
+  ax_u32 valid = data->hardware_status == AX_OK ? hardware->valid : 0u;
+  const ax_u32 masks[4] = {AX_HW_VALID_CPU, AX_HW_VALID_HBUS, AX_HW_VALID_XBUS,
+                           AX_HW_VALID_HBUS_SLOW};
+  const ax_u32 rates[4] = {hardware->cpu_hz, hardware->hbus_hz, hardware->xbus_hz,
+                           hardware->hbus_slow_hz};
+#else
+  (void)data;
+#endif
+  if (page == 3) {
+    const char* const labels[] = {"CPU (Hz)", "HBUS (Hz)", "XBUS (Hz)", "Slow HBUS (Hz)"};
+    const char* const chinese[] = {"CPU 频率", "HBUS 频率", "XBUS 频率", "降速 HBUS"};
+    for (unsigned i = 0; i < 4u; ++i) {
+      const char* label = diag_label(ui, labels[i], chinese[i]);
+#ifdef AX_SERVICE_HARDWARE
+      if (valid & masks[i])
+        diag_value(ui, 30 + 16 * (ax_i32)i, label, rates[i]);
+      else
+#endif
+        diag_row(ui, 30 + 16 * (ax_i32)i, label, "--");
+    }
+    const char* automatic = "--";
+#ifdef AX_SERVICE_HARDWARE
+    if (valid & AX_HW_VALID_HBUS)
+      automatic = hardware->flags & AX_HW_HBUS_AUTO_SLOW ? diag_label(ui, "On", "开启")
+                                                         : diag_label(ui, "Off", "关闭");
+#endif
+    diag_row(ui, 94, diag_label(ui, "Auto-slow", "自动降速"), automatic);
+  } else {
+    const char* const labels[] = {"Timer (Hz)", "RTC seconds", "RTC milliseconds"};
+    const char* const chinese[] = {"计时器频率", "RTC 秒计数", "RTC 毫秒计数"};
+#ifdef AX_SERVICE_HARDWARE
+    const ax_u32 counter_masks[] = {AX_HW_VALID_MICROSECONDS, AX_HW_VALID_RTC_SECONDS,
+                                    AX_HW_VALID_RTC_MILLISECONDS};
+    const ax_u32 counters[] = {hardware->microseconds_hz, hardware->rtc_seconds,
+                               hardware->rtc_milliseconds};
+#endif
+    for (unsigned i = 0; i < 3u; ++i) {
+      const char* label = diag_label(ui, labels[i], chinese[i]);
+#ifdef AX_SERVICE_HARDWARE
+      if (valid & counter_masks[i])
+        diag_value(ui, 30 + 16 * (ax_i32)i, label, counters[i]);
+      else
+#endif
+        diag_row(ui, 30 + 16 * (ax_i32)i, label, "--");
+    }
+#ifdef AX_SERVICE_HARDWARE
+    if (valid & AX_HW_VALID_CHIP)
+      diag_hex(ui, 78, diag_label(ui, "Chip: ", "芯片: "), hardware->chip_id);
+    else
+#endif
+      diag_row(ui, 78, diag_label(ui, "Chip", "芯片"), "--");
+    diag_row(ui, 94, diag_label(ui, "Battery", "电池"), "--");
+  }
+}
 static void draw(struct diag_ui* ui, const struct diag_system* data, unsigned page) {
   diag_begin(ui, "System information", "系统信息");
-  const char* const captions[] = {"Overview", "Storage", "App access", "Hardware"};
-  const char* const chinese[] = {"概览", "存储空间", "应用可用功能", "硬件"};
+  const char* const captions[] = {"Overview", "Storage", "App access", "Configured clocks",
+                                  "Raw counters"};
+  const char* const chinese[] = {"概览", "存储空间", "应用可用功能", "配置频率（Hz）", "原始计数"};
   axui_section(&ui->controls, 15, diag_label(ui, captions[page], chinese[page]));
   if (page == 0) {
     diag_row(ui, 30, diag_label(ui, "Calculator", "计算器"), "HP 39gII");
@@ -68,10 +127,7 @@ static void draw(struct diag_ui* ui, const struct diag_system* data, unsigned pa
       diag_row(ui, 30 + (ax_i32)i * 16, diag_label(ui, labels[i], translated[i]),
                (ui->api->capabilities & masks[i]) ? diag_label(ui, "Available", "可用") : "--");
   } else {
-    diag_row(ui, 30, diag_label(ui, "CPU", "CPU"), "--");
-    diag_row(ui, 46, diag_label(ui, "Battery", "电池"), "--");
-    diag_row(ui, 62, diag_label(ui, "Clock", "时间"), "--");
-    diag_row(ui, 78, diag_label(ui, "Drawing shades", "绘图灰阶"), "8");
+    hardware_page(ui, data, page);
   }
   const char* const keys[6] = {"Next", "Refresh", "", "", "", "Exit"};
   const char* const zh[6] = {"下页", "刷新", "", "", "", "退出"};
@@ -90,9 +146,9 @@ int diag_system_main(const struct ax_api* api) {
     if (key == AX_KEY_F6 || key == AX_KEY_ON_C)
       return diag_close(&ui);
     if (key == AX_KEY_F1 || key == AX_KEY_RIGHT)
-      page = (page + 1u) % 4u;
+      page = (page + 1u) % PAGE_COUNT;
     else if (key == AX_KEY_LEFT)
-      page = (page + 3u) % 4u;
+      page = (page + PAGE_COUNT - 1u) % PAGE_COUNT;
     else if (key == AX_KEY_F2)
       diag_collect(api, &data);
   }

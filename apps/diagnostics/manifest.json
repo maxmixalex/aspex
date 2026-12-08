@@ -10,7 +10,7 @@
       ],
       "name": "SYSTEM_INFORMATION",
       "display_name": "System Information",
-      "description": "Verified API, firmware and logical-volume capacity. Unknown hardware fields remain unavailable.",
+      "description": "Firmware, capacity, configured CPU/bus clocks and raw timer/RTC observations. Unverified battery and wall clock remain unavailable.",
       "app_id": 1096305731,
       "app_version": 256,
       "capabilities": 7970,

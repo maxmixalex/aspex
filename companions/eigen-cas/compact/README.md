@@ -1,0 +1,114 @@
+# Compact Eigen CAS phase profile
+
+This is a separately distributed GPL-2.0-or-later Eigenmath derivative. It uses
+the public Aspex ABI and optional executable-memory service v1. The Runtime
+does not link the GPL engine. The complete corresponding source and the GPL,
+MIT, newlib and GCC runtime notices must accompany a binary distribution.
+
+The supervisor is an ordinary independent AXF with a 16 KiB stack. It alternates
+between the natural-math UI module and a fresh engine module. Before returning,
+the UI exports plain values and clears every borrowed tree, surface and painter
+pointer. Before returning, the engine exports replayable definitions, clears
+interrupt and host callbacks, and frees every expression object. No AST, symbol
+string, function pointer or module-owned buffer survives unloading its module.
+The supervisor owns final stock-UI restoration; intermediate redraws present
+the application surface without restoring the stock UI.
+
+The engine keeps exact rational and arbitrary-precision integer arithmetic,
+expansion, supported factorization/simplification, differentiation, supported
+integration, polynomial roots, matrices and binary64 numerics. `solve(expr,x)`
+is an explicit alias of polynomial `roots`; it is not a general equation solver.
+All 10,000 original prime values are reconstructed from exact sparse anchors.
+All 161 integral rules are retained in a checked resource. Rule buffers belong
+to individual call frames, including nested integration. A failed pattern is
+collected after dropping only its finished temporary roots. Atom blocks grow
+only when collection cannot recover a free atom.
+
+This profile explicitly rejects Bessel functions, eigensystems, erf/erfc,
+gamma, Hermite/Laguerre/Legendre polynomials, differential-equation solving and
+`invg`. Plot-range and vector helper startup definitions are omitted. Rules
+whose answers require an excluded operation can therefore fail. General
+rational-expression cancellation and arbitrary integral solvability are not
+promised. The symbol table has 256 slots; the small-integer free cache retains
+32 blocks. These are bounded capacity/cache choices and do not reduce numeric
+precision. A full symbol table or large expression reports a bounded error.
+
+Each evaluation starts by replaying the previous serialized session. Its new
+definitions replace that session only after successful evaluation and export.
+Cancellation, allocation failure, parser/work limits, unrepresentable session
+values and export overflow preserve the previous serialized bindings. The
+answer buffer is reused for candidate export while a bounded copy preserves the
+computed answer. This avoids a second 4 KiB temporary checkpoint. Session files
+use alternating generations with lengths and CRCs through direct public file
+I/O; a close error never advances the live save receipt.
+
+The declared stack remains 16 KiB. Production engine allocation budget is
+32 KiB, parser nesting is 64, the evaluator stack is 500 pointers and the work
+limit is one million cooperative polls. ON/C cancels and F6 requests cancellation
+followed by save/exit. Polls occur every 64 work checks; they are not a hard
+instruction/time deadline. The allocator and original OS may refuse a request
+before the configured budget is reached.
+
+Every AXRT resource has a pinned version, extent and CRC. The SDK loader checks
+header fields, ranges, sorted unique relocation sites and targets, closes its
+file, zeroes BSS, then calls the public owned-memory cache publication service.
+Missing publication support is an error. Leaf math modules return a value and
+unload before the engine resumes. The loader owns no asynchronous callbacks.
+
+Build from the repository, with the verified upstream snapshot already present
+and a fresh output directory:
+
+```sh
+python companions/eigen-cas/compact/build.py --output build/cas-compact --jobs 4
+python companions/eigen-cas/compact/check_format.py
+python companions/eigen-cas/compact/check_session.py
+python companions/eigen-cas/compact/check_ui.py
+python sdk/tests/check_overlay.py
+python companions/eigen-cas/compact/check_phase.py build/cas-compact
+python companions/eigen-cas/compact/check_phase.py build/cas-compact --offset 4096
+```
+
+Set `ARM_SYSROOT` to the pinned GCC 14.2.1/newlib `usr` directory when it is not
+at the repository's toolchain location. The builder records source, library,
+ELF and resource identities. Install `eigen-cas.axf` under `/Apps` and every file
+from `resources/` under `/Resources/CAS`. Resources and AXF form one matched
+bundle; do not mix versions. A standalone corresponding-source archive selects
+its included `aspex-sdk-snapshot` automatically.
+
+`--upstream PATH` can select an existing verified snapshot. Only files listed in
+`SOURCE.json` are copied, and every SHA-256 must match before port preparation.
+The builder refuses an existing output directory, records commands in a stable
+order, and limits both compilation and LTO to the selected 1–4 jobs. Build receipts
+bind the fixture ELF and all resource bytes; the ARM checker rejects an ELF from
+another build. CI downloads only the checksum-pinned public source, then runs the
+same build, all three host contracts and both ARM allocation bases in a separate
+companion lane. It does not publish CAS binaries in the platform package.
+
+The ARM contract runs actual ARM926 instructions, actual AXRT parsing,
+relocations, publication calls and unloads, at distinct allocation bases, with
+an unmapped guard below the exact 16 KiB stack. Its OS allocation, file and cache
+services are modeled. It reports every phase's peak allocation and final
+ownership. Separate original-OS and physical-device evidence is required for
+those environments; the fixture is not a cache-coherency or LCD acceptance test.
+Passing also requires all 28 recorded evaluation cases, a balanced stack on
+return, no live allocation and no open file. Failure-path publication checks
+remain inside the compiled C contract.
+
+After both ARM checks pass, create a matched binary and corresponding-source
+distribution with a fresh output directory:
+
+```sh
+python companions/eigen-cas/compact/bundle.py --build build/cas-compact --out dist/cas-compact
+```
+
+The ZIP contains the AXF, all 21 resources, the full source archive and the GPL,
+MIT, newlib and GCC notices. The source archive includes the pinned upstream,
+port and compact generators, exact generated engine/rules, SDK compilation
+inputs, toolchain/dependency locks and the modeled ARM receipts. Packaging
+extracts that archive outside the repository, rebuilds with the selected pinned
+compiler, reruns its host contracts, and requires identical AXF, application and
+contract ELFs, resources, generated engine and profile before writing the final
+package. It rejects changed source, mismatched binaries and unlisted resource
+files. Public archives contain no firmware, original-OS state or raw observer
+logs. CI runs the same isolated rebuild; its companion artifact includes the
+source archive and remains separate from the platform artifact.

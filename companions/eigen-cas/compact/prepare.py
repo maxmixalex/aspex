@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Generate the explicit compact profile from the verified Eigenmath port."""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+import struct
+from pathlib import Path
+
+EXCLUDED = (
+    "BESSELJ",
+    "BESSELY",
+    "EIGEN",
+    "EIGENVAL",
+    "EIGENVEC",
+    "ERF",
+    "ERFC",
+    "GAMMA",
+    "HERMITE",
+    "LAGUERRE",
+    "LEGENDRE",
+    "DSOLVE",
+    "INVG",
+)
+
+
+def transform(root: Path) -> dict[str, object]:
+    """root contains freshly generated eigenmath-port/src; never transform twice."""
+    port = root / "eigenmath-port"
+
+    def change(name: str, old: str, new: str) -> None:
+        p = port / name
+        source = p.read_text()
+        if old not in source:
+            raise ValueError((name, old))
+        p.write_text(source.replace(old, new))
+
+    change("src/defs.h", "#define NSYM 500", "#define NSYM 256")
+    change("src/defs.h", "\tROOTS,", "\tROOTS,\n\tCOMPACT_SOLVE,")
+    change(
+        "src/init.cpp",
+        '\tstd_symbol("roots", ROOTS);',
+        '\tstd_symbol("roots", ROOTS);\n\tstd_symbol("solve", COMPACT_SOLVE);',
+    )
+    change("src/eval.cpp", "case ROOTS:", "case COMPACT_SOLVE:\n\tcase ROOTS:")
+    # The dedicated graph/vector helper definitions are absent from this profile.
+    p = port / "src/init.cpp"
+    source = p.read_text()
+    for name in ("trange", "xrange", "yrange", "cross", "curl", "div"):
+        source, count = re.subn(r'^\s*"' + name + r"[^\n]+\n", "", source, flags=re.MULTILINE)
+        if count != 1:
+            raise ValueError(("startup definition", name, count))
+    p.write_text(source)
+    p = port / "src/eval.cpp"
+    source = p.read_text()
+    for name in EXCLUDED:
+        source, count = re.subn(
+            r"(case " + name + r":\s*)eval_\w+\(\);",
+            r'\1stop("Unavailable in compact CAS");',
+            source,
+        )
+        if count != 1:
+            raise ValueError(("dispatch", name, count))
+    p.write_text(source)
+    p = port / "src/derivative.cpp"
+    source = p.read_text()
+    for name in ("HERMITE", "ERF", "ERFC", "BESSELJ", "BESSELY"):
+        start = source.index("\tif (car(p1) == symbol(" + name + ")) {")
+        end = source.index("{", start) + 1
+        depth = 1
+        while depth:
+            if source[end] == "{":
+                depth += 1
+            if source[end] == "}":
+                depth -= 1
+            end += 1
+        source = source[:start] + source[end:]
+    p.write_text(source)
+    change("src/bignum.cpp", "#define MP_MAX_FREE 500", "#define MP_MAX_FREE 32")
+    # The upstream policy grows even after collection recovers useful slots.
+    # Reuse those slots before requesting another 200-atom block. This changes
+    # collection frequency, not expression precision, roots or stack limits.
+    change("src/alloc.cpp", "if (free_count < N * mcount / 2)", "if (free_count == 0)")
+    # Permit an explicit collection while unused atoms already exist. The
+    # ordinary upstream caller only collected at free_count==0, when the head
+    # was implicitly NULL. Rebuilding requires clearing that old list first.
+    change("src/alloc.cpp", "\tfree_count = 0;\n", "\tfree_count = 0;\n\tfree_list = NULL;\n")
+    change("port.cpp", "static char input_copy[4097];", "")
+    change("port.cpp", "sizeof(input_copy)", "4097u")
+    change("port.cpp", "  if (output && capacity)\n    output[0] = 0;\n", "")
+    change("port.cpp", "while (input[len] && len < 4097u)", "while (len < 4097u && input[len])")
+    change(
+        "port.cpp",
+        "  memcpy(input_copy, input, len + 1);\n  run(input_copy);",
+        "  if ((uintptr_t)input < (uintptr_t)output + capacity &&\n"
+        "      (uintptr_t)output < (uintptr_t)input + len + 1)\n"
+        "    return EIGEN_INVALID;\n  output[0] = 0;\n  run((char*)input);",
+    )
+    change("src/defs.h", "#include <stdio.h>", '#include <stdio.h>\n#include "format.h"')
+    change(
+        "src/bignum.cpp",
+        'sprintf(buf, "%g", p->u.d);',
+        "eigen_format_double(buf, sizeof(buf), p->u.d, 6);",
+    )
+    change(
+        "src/bignum.cpp",
+        'sprintf(buf, eigen_exporting ? "%.17g" : "%.10g", p->u.d);',
+        "eigen_format_double(buf, sizeof(buf), p->u.d, eigen_exporting ? 17 : 10);",
+    )
+    change(
+        "src/mstr.cpp",
+        'sprintf(str + k, "%09d", r);',
+        "for (int digit = 8; digit >= 0; --digit) { str[k + digit] = (char)('0' + r % 10); r /= 10; }",
+    )
+    p = port / "src/primetab.cpp"
+    values = list(map(int, re.findall(r"\d+", p.read_text().split("{", 1)[1].split("}", 1)[0])))
+    if len(values) != 10000 or values[:3] != [2, 3, 5] or values[-1] != 104729:
+        raise ValueError("Pinned prime table changed")
+    anchors = values[::64]
+    p.write_text(
+        '#include "defs.h"\nstatic const unsigned int anchors[157] = {'
+        + ",".join(map(str, anchors))
+        + "};\n"
+        + """int get_prime_number(int i) {
+  if ((unsigned)i >= 10000u) stop((char*)"prime index out of range");
+  unsigned base = (unsigned)i & ~63u, n = anchors[base / 64u];
+  for (unsigned j = base; j < (unsigned)i; ++j) {
+    for (;;) {
+      n += n == 2u ? 1u : 2u;
+      unsigned d;
+      for (d = 3; d * d <= n && n % d; d += 2) {}
+      if (d * d > n) break;
+    }
+  }
+  return (int)n;
+}
+"""
+    )
+    # Preserve every integration rule byte in a separate immutable resource.
+    # Each call reads its rule into a local frame, so recursive transforms never
+    # overwrite a caller's source or keep a pointer into an unloaded module.
+    p = port / "src/itab.cpp"
+    table = p.read_text().split("char *itab[] = {", 1)[1].split("};", 1)[0]
+    literals = re.findall(r'"(?:[^"\\]|\\.)*"', table)
+    rules = [ast.literal_eval(value).encode("ascii") + b"\0" for value in literals]
+    if len(rules) != 161 or max(map(len, rules)) > 256:
+        raise ValueError(("Unexpected integral table", len(rules), max(map(len, rules))))
+    data = b"".join(rules)
+    (root / "integral-rules.bin").write_bytes(data)
+    index = []
+    offset = 0
+    import zlib
+
+    for rule in rules:
+        index.append({"offset": offset, "bytes": len(rule), "crc32": zlib.crc32(rule)})
+        offset += len(rule)
+    (root / "integral-rules.json").write_text(json.dumps(index, indent=2) + "\n")
+    p.write_text("/* All rules are retained in the versioned integral-rules resource. */\n")
+    change("src/integral.cpp", "extern char *itab[];", "")
+    change("src/integral.cpp", "transform(itab);", "transform(NULL);")
+    change(
+        "src/transform.cpp",
+        "void\ntransform(char **s)",
+        "extern int eigen_read_rule(unsigned, char*, unsigned);\nvoid\ntransform(char **unused)",
+    )
+    change(
+        "src/transform.cpp",
+        "\tint h;\n",
+        "\tint h;\n\t(void)unused;\n\tunsigned index = 0;\n\tint found = 0;\n\tchar rule[256];\n",
+    )
+    change(
+        "src/transform.cpp",
+        "\twhile (*s) {\n\n\t\tscan_meta(*s);",
+        "\twhile (eigen_read_rule(index, rule, sizeof(rule))) {\n\n\t\tscan_meta(rule);",
+    )
+    change(
+        "src/transform.cpp",
+        "\t\tif (f_equals_a(h))\n\t\t\tbreak;\n\n\t\ts++;",
+        "\t\tif (f_equals_a(h)) {\n\t\t\tfound = 1;\n\t\t\tbreak;\n\t\t}\n\n\t\t++index;",
+    )
+    change("src/transform.cpp", "\tif (*s) {", "\tif (found) {")
+    # A failed pattern is no longer needed. F and X remain in p3/p4, candidate
+    # constants and caller registers remain on the evaluator stack, and all
+    # symbol bindings are collector roots. Drop only the finished pattern and
+    # its p1/p2 temporaries, then collect before parsing the next resource rule.
+    change(
+        "src/transform.cpp",
+        "\t\t++index;",
+        "\t\tp1 = p2 = A = B = C = symbol(NIL);\n\t\tgc();\n\t\t++index;",
+    )
+    (root / "prime-reference.bin").write_bytes(struct.pack("<10000I", *values))
+    return {
+        "excluded_operations": list(EXCLUDED),
+        "symbol_slots": 256,
+        "small_integer_cache_entries": 32,
+        "prime_indices": len(values),
+        "atom_growth": "only after collection recovers no free atoms",
+        "integral_rules": len(rules),
+        "integral_resource_bytes": len(data),
+        "stack_bytes": 16384,
+        "polynomial_solve": True,
+    }

@@ -1,0 +1,17 @@
+{
+  "abi": 65544,
+  "min_core": 65544,
+  "apps": [{
+    "artifact": "original-objects-probe-0.1.0",
+    "source": "main.c",
+    "name": "ORIGINAL_OBJECTS_PROBE",
+    "display_name": "Original objects probe",
+    "description": "Read live original Z=314159 and L9={2,4,8} without PPL arguments or object allocation.",
+    "app_id": 1096307778,
+    "app_version": 256,
+    "capabilities": 131072,
+    "stack_bytes": 8192,
+    "heap_bytes": 0,
+    "entry_kind": "gui"
+  }]
+}

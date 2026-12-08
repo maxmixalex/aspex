@@ -2,6 +2,7 @@
 #ifndef AX_UI_H
 #define AX_UI_H
 #include "aspex.h"
+#include "aspex_lcd.h"
 #ifdef __cplusplus
 extern "C" {
 #endif

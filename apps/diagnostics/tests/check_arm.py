@@ -27,11 +27,13 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 from catalog.tests.check_alias_sync import SAVED, ArmMachine, create_arm_machine
 from runtime.tools.axf import parse
+from tools.lcd_fixture import gray8_code, gray8_raster, logical_code
 
 CODE, STACK, DATA, TRAPS, HEAP = 0x1000000, 0x2000000, 0x3000000, 0x4000000, 0x5000000
 RETURN = TRAPS + 0xFFC
 CONTEXT, SURFACE, RESULT = DATA + 256, DATA + 512, DATA + 768
 INFORMATION, GRAPHICS, TEXT, DISPLAY = DATA + 1536, DATA + 2048, DATA + 2304, DATA + 2560
+HARDWARE = DATA + 2816
 NONE, ON, F1, F3, F6 = 0xFFFFFFFF, 46, 0, 2, 5
 ROWS = (
     4,
@@ -125,12 +127,13 @@ def check(path: Path, output: Path, scenario: str, api_minor: int) -> dict[str, 
     machine.mem_write(TEXT, words(20, 1, TRAPS + 0x210, TRAPS + 0x214, TRAPS + 0x218))
     machine.mem_write(GRAPHICS, words(16, 1, TRAPS + 0x208, TRAPS + 0x20C))
     machine.mem_write(DISPLAY, words(8, TRAPS + 0x21C))
+    machine.mem_write(HARDWARE, words(16, 1, TRAPS + 0x220, TRAPS + 0x224))
     expects_request = api_minor >= 8 and scenario not in (
         "short_query_prefix",
         "display_unavailable",
     )
     is_system = path.name.startswith("system-information")
-    keys = [F1, 1, F1, F1, F6] if is_system else [F3, F1] * 7 + [F3, F6]
+    keys = [F1, 1, F1, F1, F1, F6] if is_system else [F3, F1] * 7 + [F3, F6]
     if scenario == "cancel":
         keys = [F3, F6]
     if scenario == "allocation_failure":
@@ -152,7 +155,7 @@ def check(path: Path, output: Path, scenario: str, api_minor: int) -> dict[str, 
         assert borrowed, "Draw outside the managed surface lease"
         draws += 1
         assert 0 <= x < 256 and 0 <= y < 127 and 0 <= shade <= 7
-        canvas[y * 256 + x] = shade
+        canvas[y * 256 + x] = logical_code(shade)
 
     def line_text(y: int) -> str:
         text = ""
@@ -166,7 +169,7 @@ def check(path: Path, output: Path, scenario: str, api_minor: int) -> dict[str, 
 
     def frame() -> None:
         index = len(frames)
-        raster = Image.frombytes("L", (256, 127), bytes(255 - value * 255 // 7 for value in canvas))
+        raster = Image.frombytes("L", (256, 127), gray8_raster(canvas))
         raster.save(output / f"{scenario}-{api_minor}-{index:02}.png")
         frames.append(
             {
@@ -263,9 +266,15 @@ def check(path: Path, output: Path, scenario: str, api_minor: int) -> dict[str, 
             uc.mem_write(b, words(100000000, 64000000, 4096))
             value = -7 if scenario == "storage_failure" else 0
         elif offset == 132:
-            assert a == CONTEXT and b in (1, 2, 4, 5) and c == 1
+            assert a == CONTEXT and b in (1, 2, 4, 5, 7) and c == 1
             assert bytes(uc.mem_read(d, 4)) == words(28)
-            if b == 5:
+            if b == 7:
+                if scenario == "hardware_unavailable":
+                    value = -6
+                else:
+                    extent = 15 if scenario == "short_hardware" else 16
+                    uc.mem_write(d, words(28, b, 1, 3, extent, HARDWARE, CONTEXT))
+            elif b == 5:
                 if scenario == "display_unavailable":
                     value = -6
                 else:
@@ -285,6 +294,42 @@ def check(path: Path, output: Path, scenario: str, api_minor: int) -> dict[str, 
             assert a == CONTEXT and borrowed
             display_requests += 1
             requested_draws = draws
+        elif offset == 0x220:
+            assert a == CONTEXT and bytes(uc.mem_read(b, 4)) == words(104)
+            version = 0 if scenario == "bad_hardware_reply" else 1
+            # Authored hardware service record; these numbers are not a model
+            # register observation or physical measurement.
+            uc.mem_write(
+                b,
+                words(
+                    104,
+                    version,
+                    255,
+                    0x66,
+                    0x37B00000,
+                    24000000,
+                    24000000,
+                    750000,
+                    12000000,
+                    1234567,
+                    1000000,
+                    13,
+                    13265,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                ),
+            )
         elif offset == 0x208:
             assert a == CONTEXT and bytes(uc.mem_read(b, 4)) == words(44)
             uc.mem_write(b, words(44, 1, 256, 127, 6, 1, 7, 3, 3, 3, 2))
@@ -296,7 +341,7 @@ def check(path: Path, output: Path, scenario: str, api_minor: int) -> dict[str, 
             assert source == bytes((i * 37 + 19) & 255 for i in range(1024))
             for y in range(16):
                 for x in range(64):
-                    pixel(96 + x, 62 + y, (source[y * 64 + x] * 7 + 127) // 255)
+                    pixel(96 + x, 62 + y, gray8_code(source[y * 64 + x]))
             graphics_calls += 1
         elif offset == 0x210:
             # Keep this execution fixture on the ordinary ASCII fallback;
@@ -346,9 +391,22 @@ def check(path: Path, output: Path, scenario: str, api_minor: int) -> dict[str, 
     assert menu_frames[0]["time_calls"] == 0, "Work started without the F3 action"
     text_frames = [json.dumps(item["lines"]) for item in menu_frames]
     if is_system:
-        assert "CPU --" in text_frames[-1]
-        assert "CLOCK --" in text_frames[-1]
         assert "BATTERY --" in text_frames[-1]
+        hardware_known = api_minor >= 8 and scenario not in (
+            "short_query_prefix",
+            "hardware_unavailable",
+            "short_hardware",
+            "bad_hardware_reply",
+        )
+        if hardware_known:
+            assert "CPU (HZ) 24000000" in text_frames[-2]
+            assert "HBUS (HZ) 24000000" in text_frames[-2]
+            assert "XBUS (HZ) 12000000" in text_frames[-2]
+            assert "TIMER (HZ) 1000000" in text_frames[-1]
+            assert "RTC SECONDS 13" in text_frames[-1]
+        else:
+            assert "CPU (HZ) --" in text_frames[-2]
+            assert "RTC SECONDS --" in text_frames[-1]
         if api_minor < 8 or scenario in ("service_unavailable", "short_query_prefix"):
             assert "CAPACITY --" in text_frames[1] and "FREE --" in text_frames[1]
             assert storage_calls == 0
@@ -425,6 +483,9 @@ def main() -> None:
             "short_information",
             "bad_information_flags",
             "display_unavailable",
+            "hardware_unavailable",
+            "short_hardware",
+            "bad_hardware_reply",
         )
         if args.api_minor >= 8
         else ("information",)

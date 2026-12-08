@@ -96,9 +96,11 @@ caller-supplied stock pointer or LCD register is accepted.
   are checked before a write.
 - The current ordinary surface reports 256 × 127 drawable pixels. That is
   separate from the 256 × 128 physical LCD specification.
-- Gray8 is quantized to the original logical 0–7 shade range. The original
-  packed layout has 3/3/2 bits across each three-pixel group; the third pixel
-  drops the shade's low bit. Inspect the returned mapping and precision.
+- Gray8 is quantized to the current Rev19148 packed mode's four LCD levels.
+  Inputs 0–42, 43–127, 128–212 and 213–255 become panel codes 0, 2, 4 and 7.
+  The 3/3/2 bits across each group describe storage, not eight output levels.
+  All three positions display the same shade; the third stores the code's
+  upper two bits. Inspect the returned mapping and precision.
 - Eight-bit source samples are **not a claim of 256 physical LCD gray levels**.
   No new LCD mode, DMA owner, interrupt handler or double buffer is installed.
 - Version 1 performs opaque copy. Alpha blending, drawing primitives, sprites
@@ -109,6 +111,14 @@ caller-supplied stock pointer or LCD register is accepted.
 - The batch call does not present implicitly. Use `aspex_display_present(api)`
   after composing the intended frame. Legacy `redraw` and `managed_redraw`
   restore the original UI and must not be used to present application pixels.
+
+Direct `pixel`/`line` and text styles keep their logical 0–7 input range.
+The Rev19148 output adapter maps those values to `0,0,2,2,4,4,7,7`; values
+outside that range do not paint. This avoids reserved panel codes without
+changing application image buffers or the original display mode. The legal
+packing follows [ST7586S v1.1a, Fig. 3, page 18](https://www.topwaydisplay.com/sites/default/files/2020-04/ST7586S.pdf).
+This is a contract for the supported original-OS packed mode, not a claim
+about every controller variant or possible drive mode.
 
 ## Display request versus UI restoration
 
@@ -157,9 +167,22 @@ unchanged G0 contents, actual LCD pixels and subsequent original-OS operation.
 |---|---|---|
 | 3, transient files | 1 | Exclusive temporary files owned by this invocation; used by the optional paged-memory library |
 | 4, system information | 1 | Read-only Aspex and original storage information; no storage-management capability is granted |
+| 6, original computation tasks | 1 | Experimental foreground-owned workers, finite joins and original mutexes; no worker C-library or UI access |
+| 7, hardware observation | 1 | Experimental read-only configured clocks, nominal 1 MHz counter, raw RTC and chip ID; no battery validity, epoch, clock or voltage writes |
+| 8, executable memory | 1 | Experimental cache publication restricted to a span inside the current invocation's owned allocation |
+| 9, original objects | 1 | Experimental copied reads of live fixed variables, lists, strings and matrices; no original pointers or writes |
 
-Both carry `AX_SERVICE_UI_THREAD`. Read their individual headers and the
+IDs3/4/7/8/9 carry `AX_SERVICE_UI_THREAD`; the experimental rows also carry
+`AX_SERVICE_EXPERIMENTAL`. The task table does not carry the blanket UI-thread
+flag because some of its methods are worker operations. Creation and lifecycle management remain
+foreground operations; only the explicitly documented worker methods may run
+on workers. Read the individual headers and the
 [paged-memory guide](paged-memory.md) for ownership and error contracts.
+The [overlay guide](overlays.md), [original task contract](../docs/development/original-threads.md)
+and [original object contract](../docs/development/original-objects.md) describe
+their independent build flags, restrictions and acceptance scope.
+The [hardware contract](../services/HARDWARE.md) and [standalone probe](examples/hardware/README.md)
+describe the read-only ID7 observations and their validity bits.
 
 ## Evidence and limits
 
@@ -168,9 +191,12 @@ expired contexts and ownership restoration. ARM instruction fixtures execute
 the compiled text and graphics code with synthetic buffers; separate private
 fixtures compare original font/pixel instructions with immutable firmware.
 These are not original-OS session acceptance, physical brightness calibration,
-frame-rate measurements or proof of safe advanced LCD modes. No scheduler,
-generic worker, battery, RTC, clock-control or original-math service is exposed
-by this increment.
+frame-rate measurements or proof of safe advanced LCD modes. The optional task
+provider uses original OS tasks and keeps callbacks inside invocation ownership;
+the optional object provider copies current values without evaluating an
+expression or allocating an original object. These are separate contracts from
+text/graphics acceptance. Hardware exposes raw RTC counters without a calendar
+epoch; battery measurement and clock-control providers remain unavailable.
 
 The independent [SDK math/graphics original-OS record](../docs/media/3.1-sdk/README.md)
 adds exact-binary LCD evidence for text, batch graphics and presentation in its
@@ -209,7 +235,9 @@ ABI 1.8 在原有 132 字节表之后追加 `query_service`，新表为 136 字�
 
 批量图形使用应用自己的 Gray8 或 Mono1 图像，目标 G0 由 Runtime 取得。服务检查
 尺寸、步幅、缓冲区、裁剪和别名，不接受应用给出的原厂地址。当前普通可绘制区域
-为 256×127；Gray8 会量化到原厂逻辑灰阶，三像素组依次具有 3/3/2 位存储精度。
+为 256×127；Gray8 在输出边界量化到当前打包模式的四级灰度，编码为 0/2/4/7。
+三像素组的 3/3/2 位说明存储布局，不代表八级物理灰度；三个位置输出相同色阶。
+像素、线段和文字保留逻辑 0–7 输入，适配器统一映射为 0/0/2/2/4/4/7/7。
 这不能证明物理 LCD 具有 256 级灰度。此接口不接管 LCD、DMA 或中断，也不自动
 刷新；应用完成合成后可调用 `aspex_display_present(api)`。Alpha、图元、精灵等软件功能优先链接
 可选静态库，再批量提交结果。
@@ -236,5 +264,6 @@ ABI 1.8 在原有 132 字节表之后追加 `query_service`，新表为 136 字�
 查询、字体度量和语言读取不申请 G0。文字与图形调用只临时借用原厂表面，并恢复
 临时字段；作用域结束负责原厂界面恢复。宿主检测和合成 ARM 指令测试分别验证
 边界与契约，原厂像素／字体对比也仅为隔离指令夹具。它们不替代原厂系统会话、
-实体机亮度、帧率或高级显示模式验收。本增量未开放通用线程、电池、RTC、调频
-或原厂数学接口。
+实体机亮度、帧率或高级显示模式验收。独立实验提供程序支持 ID6 的受限计算任务、
+ID7 的只读配置时钟／原始 RTC 计数和 ID9 的原厂对象复制读取；不提供 worker 的
+C 库／UI、电量测量、RTC 日历纪元、调频或原厂表达式求值。

@@ -31,10 +31,10 @@ struct ax_shell_storage_plan {
   ax_u32 allocated_bytes, additional_bytes, original_free_after, reserve_bytes;
 };
 #define AX_SHELL_TELEMETRY_BATTERY 1u
-#define AX_SHELL_TELEMETRY_CPU 2u
+#define AX_SHELL_TELEMETRY_CPU 2u /* Legacy load field; current Shell does not display it. */
 #define AX_SHELL_TELEMETRY_CLOCK 4u
 #define AX_SHELL_TELEMETRY_BATTERY_MV 8u
-#define AX_SHELL_TELEMETRY_CPU_HZ 16u
+#define AX_SHELL_TELEMETRY_CPU_HZ 16u /* Configured nominal frequency, not utilization. */
 struct ax_shell_telemetry {
   ax_u32 size, known;
   ax_u32 battery_percent, cpu_percent, clock_seconds;

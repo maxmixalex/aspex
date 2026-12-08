@@ -185,7 +185,7 @@ static void draw(struct diag_ui* ui, enum diag_work work, const struct diag_meas
     else
       diag_row(ui, 74, diag_label(ui, "Elapsed ticks", "计时差值"), "--");
     axui_text(&ui->controls, 5, 98, 246, diag_label(ui, "Includes key checks", "含按键检查耗时"),
-              5);
+              AX_LCD_DARK);
   }
   const char* const keys[6] = {
       "Next", measured ? (detail ? "Back" : "Info") : "", measured ? "Again" : "Run", "", "",

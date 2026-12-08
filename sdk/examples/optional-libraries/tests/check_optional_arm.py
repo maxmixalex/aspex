@@ -42,6 +42,7 @@ from unicorn.unicorn import Uc
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT))
 from runtime.tools.axf import parse
+from tools.lcd_fixture import gray8_code, gray8_raster, logical_code
 
 STACK, DATA, TRAPS, HEAP = 0x3000000, 0x4000000, 0x5000000, 0x6000000
 RETURN = TRAPS + 0xFFC
@@ -226,8 +227,8 @@ def check(axf: Path, elf: Path, output: Path, scenario: str, base: int) -> dict[
     def pixel(x: int, y: int, shade: int) -> None:
         nonlocal writes
         assert borrowed and 0 <= x < 256 and 0 <= y < 127 and 0 <= shade <= 7
-        # Reproduce documented destination 3/3/2 logical storage precision.
-        screen[y * 256 + x] = shade & ~1 if x % 3 == 2 else shade
+        # Model supported output shades, not a synthetic eight-level ramp.
+        screen[y * 256 + x] = logical_code(shade)
         writes += 1
 
     def capture() -> None:
@@ -239,7 +240,7 @@ def check(axf: Path, elf: Path, output: Path, scenario: str, base: int) -> dict[
             batch_calls=batch_calls,
         )
         frames.append(value)
-        raster = Image.frombytes("L", (256, 127), bytes(255 - p * 255 // 7 for p in screen))
+        raster = Image.frombytes("L", (256, 127), gray8_raster(screen))
         raster.save(output / f"{scenario}-{base:08x}-{len(frames):02}.png")
 
     def hook(uc: Machine, address: int, size: int, user: object) -> None:
@@ -334,7 +335,7 @@ def check(axf: Path, elf: Path, output: Path, scenario: str, base: int) -> dict[
                         shade = (
                             (7 if source[y * stride + x // 8] & (0x80 >> (x % 8)) else 0)
                             if fmt == 2
-                            else (source[y * stride + x] * 7 + 127) // 255
+                            else gray8_code(source[y * stride + x])
                         )
                         pixel(dx + x, dy + y, shade)
                 batch_calls += 1

@@ -82,6 +82,60 @@ jobs:
       # No proprietary firmware or NAND is downloaded or supplied to CI.
       # These checks establish build and adapter contracts, not original-OS execution.
 
+  compact-cas:
+    name: Independent compact CAS contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Install host prerequisites and locked tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential dpkg libisl23 libmpc3 libmpfr6 libgmp10 zlib1g libzstd1
+          python -m pip install poetry==2.5.2
+          poetry env use python
+          poetry check --lock
+          poetry sync
+      - name: Install verified compiler and pinned GPL source
+        run: |
+          poetry run python toolchain/install.py --download
+          poetry run python companions/eigen-cas/prepare_upstream.py --download
+      - name: Build matched AXF and phase resources
+        run: poetry run python companions/eigen-cas/compact/build.py --output build/ci-cas --jobs 4
+      - name: Check binary64, persistence and unloadable UI contracts
+        run: |
+          poetry run python companions/eigen-cas/compact/check_format.py
+          poetry run python companions/eigen-cas/compact/check_session.py
+          poetry run python companions/eigen-cas/compact/check_ui.py
+      - name: Execute ARM926 phase contracts at distinct allocation bases
+        run: |
+          poetry run python companions/eigen-cas/compact/check_phase.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_phase.py build/ci-cas --offset 4096
+      - name: Verify isolated corresponding-source rebuild and package the matched companion
+        run: poetry run python companions/eigen-cas/compact/bundle.py --build build/ci-cas --out dist/ci-cas
+      - name: Retain companion binaries with their complete corresponding source briefly
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: eigen-cas-compact-with-source
+          path: |
+            dist/ci-cas/eigen-cas-compact-*.zip
+            dist/ci-cas/eigen-cas-compact-*-source.tar.gz
+            dist/ci-cas/manifest.json
+            dist/ci-cas/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      # The companion stays separate from the MIT platform artifact. Binary
+      # publication requires its matching GPL corresponding-source bundle.
+      # These modeled boundaries do not claim original-OS/device acceptance.
+
   desktop-package:
     name: ${{ matrix.platform }} user package
     runs-on: ${{ matrix.os }}

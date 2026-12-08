@@ -31,7 +31,8 @@ struct ax_graphics_blit {
 };
 struct ax_graphics_info {
   ax_u32 size, version, width, height, source_formats, mapping;
-  /* precision_bits[n] is the logical storage precision at destination x%3==n. */
+  /* precision_bits[n] is packed storage width at destination x%3==n, not
+   * the number of physical output levels (four in current Rev19148 mode). */
   ax_u32 logical_shade_max, pixels_per_group, precision_bits[3];
 };
 struct ax_graphics_api {
@@ -54,10 +55,12 @@ AX_GRAPHICS_ASSERT(sizeof(struct ax_graphics_api) == 16, "graphics table ABI");
 #endif
 
 /* Inputs: Gray8 is 0 white..255 black; Mono1 is MSB-first, 1 black. Gray8
- * quantizes to round(value*7/255), then uses the original positional packing.
- * At destination x%3==2 the low shade bit is discarded: readback shades are
- * 0,2,4,6. The other two positions preserve all three logical bits.
- * This does not describe LCD physical gray levels. The ordinary drawable
+ * quantizes to four supported levels: inputs 0..42 / 43..127 / 128..212 /
+ * 213..255 map to encoded 0/2/4/7. Original positional packing stores those
+ * codes in 3/3/2 bits; x%3==2 discards the low bit. All three positions have
+ * the same physical shade, including black (111/111/11). Storage precision
+ * does not create eight physical levels. This describes the current Rev19148
+ * packed mode, not another controller mode or hardware revision. The ordinary drawable
  * surface is 256x127; a physical 256x128 panel is a different property.
  *
  * The image must be nonempty, dimensions <= INT32_MAX, stride >= row bytes,

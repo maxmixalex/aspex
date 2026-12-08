@@ -6,7 +6,8 @@
  * The uppercase glyphs are shared with the original GraphPad example.
  * Supports ASCII letters, digits and common filename/version punctuation.
  * Unknown code points render as a question mark; spaces advance normally.
- * The caller borrows a managed surface and chooses the 0..7 shade. */
+ * The caller borrows a managed surface and chooses a logical 0..7 shade.
+ * The provider quantizes to its supported LCD output levels. */
 static inline void aspex_draw_text(const struct ax_api* api, void* surface, ax_i32 x, ax_i32 y,
                                    const char* text, ax_u32 shade) {
   static const ax_u8 letters[][7] = {

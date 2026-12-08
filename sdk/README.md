@@ -35,6 +35,10 @@ each SDK extraction. Ordinary C builds do not require the optional C++ inputs.
 | Discover text, batch graphics and display requests | [Versioned native services](native-services.md) |
 | Convert Unicode or draw images, math and LCD controls | [Application-side static libraries](optional-libraries.md) |
 | Process larger data with a bounded cache | [Explicit paged storage](paged-memory.md), [Memory Benchmark](examples/memory-benchmark/README.md) |
+| Explicitly load and retire executable phases | [Synchronous overlays](overlays.md) |
+| Read current original variables and lists | [Copied original objects](../docs/development/original-objects.md), [probe source](examples/original-objects/main.c) |
+| Experiment with owned computation tasks | [Original task lifecycle](../docs/development/original-threads.md), [probe source](examples/threads/main.c) |
+| Observe configured clocks and raw counters | [Read-only hardware contract](../services/HARDWARE.md), [hardware example](examples/hardware/README.md) |
 
 The [Hello World tutorial](../docs/development/hello-world.md) builds a standalone
 graphical C application, produces an independent AXF, copies it into the Aspex
@@ -162,8 +166,11 @@ private data: the stable application ID selects its data directory.
 
 `aspex_api()` returns the invocation's borrowed API table. Use its graphics,
 key and time functions directly, or its additional file/memory interfaces when
-needed. It becomes invalid when the application returns. There is no background
-thread, retained callback or asynchronous application lifetime in this ABI.
+needed. It becomes invalid when the application returns. The C library and UI
+remain foreground operations. The separately enabled original-task service
+allows computation workers only inside this invocation; callbacks and code
+owners remain live until their tasks have joined. Its restricted worker table
+does not provide a thread-local C library or callbacks after invocation cleanup.
 
 Apps written directly against the ABI should negotiate capabilities and use
 `api->firmware_revision` when they depend only on the public contract:
@@ -308,7 +315,9 @@ Exact original-OS model records are available for the
 [9-page C++ sample on Runtime 0x30106](../docs/acceptance/cpp-30106.md).
 These records identify the binaries and limits; they do not establish physical
 hardware acceptance, repair the separate 17-page pressure failure, or execute the
-larger CAS companion. The SDK math library only lays out/edits text. No generic
-thread, original mathematical-object, RTC, battery or clock-control service is
-exposed. Experimental mixed Runtime or guard candidates are not part of this
-application SDK contract or a completed 3.1 release.
+larger CAS companion. The SDK math library only lays out/edits text. Optional
+development providers separately expose owned computation tasks and copied
+original-object reads; they do not inherit the historical text/graphics
+acceptance. Optional hardware observations expose raw RTC counters without a
+calendar epoch; battery measurement and clock-control providers remain unavailable.
+Experimental Runtime candidates are not a completed3.1 release.

@@ -296,6 +296,7 @@ static ax_status mock_query(void* context, ax_u32 id, ax_u32 version, struct ax_
 }
 static void mock_pixel(void* surface, ax_i32 x, ax_i32 y, ax_u32 shade) {
   assert(x >= 0 && x < 256 && y >= 0 && y < 127 && shade <= 7);
+  assert(shade == 0 || shade == 2 || shade == 4 || shade == 7);
   assert(surface_acquired); /* Present retains this invocation-owned lease. */
   unsigned char (*pixels)[256] = surface;
   pixels[y][x] = (unsigned char)shade;
@@ -315,7 +316,7 @@ static ax_u32 mock_key(ax_u32 timeout) {
   assert(timeout == 100);
   assert(!display_pending && surface_acquired); /* Input must see a submitted frame. */
   if (check_after_launch && launch_count) {
-    assert(screens[screen_index][46][100] == 6); /* selected second row */
+    assert(screens[screen_index][46][100] == AX_LCD_DARK); /* selected second row */
     assert(screens[screen_index][37][100] == 0);
     check_after_launch = 0;
   }
@@ -1109,8 +1110,48 @@ static void deferred_launch_test(const char* directory) {
   free(deferred_snapshot);
   deferred_snapshot = 0;
 }
+static void bounded_utf8_test(void) {
+  /* Deliberately omit terminators: the span helper must obey its byte extent. */
+  const char one[] = {(char)0xF0};
+  const char two[] = {(char)0xE4, (char)0xB8};
+  const char three[] = {(char)0xF0, (char)0x9F, (char)0x98};
+  const char four[] = {(char)0xF0, (char)0x9F, (char)0x98, (char)0x80};
+  assert(!utf8_character(0, 0));
+  assert(utf8_character(one, sizeof(one)) == 1);
+  assert(utf8_character(two, sizeof(two)) == 1);
+  assert(utf8_character(three, sizeof(three)) == 1);
+  assert(utf8_character(four, sizeof(four)) == 4);
+  assert(utf8_character("\xED\xA0\x80", 3) == 1);     /* UTF-16 surrogate. */
+  assert(utf8_character("\xF4\x90\x80\x80", 4) == 1); /* Beyond U+10FFFF. */
+  ax_u32 characters = 0;
+  assert(display_bytes("a\xE4\xB8\xAD"
+                       "b",
+                       &characters) == 5 &&
+         characters == 3);
+  assert(display_bytes("\xE4"
+                       "A",
+                       &characters) == 2 &&
+         characters == 2);
+  static const char* const expected[] = {"",
+                                         "a",
+                                         "a",
+                                         "a",
+                                         "a..",
+                                         ("a\xE4\xB8\xAD"
+                                          "b")};
+  for (ax_u32 capacity = 0; capacity < 6; ++capacity) {
+    char output[7] = {'#', '#', '#', '#', '#', '#', '#'};
+    shorten(output,
+            "a\xE4\xB8\xAD"
+            "b",
+            capacity, 0);
+    assert(!strcmp(output, expected[capacity]));
+    assert(output[capacity + 1u] == '#');
+  }
+}
 int main(int argc, char** argv) {
   assert(argc == 2);
+  bounded_utf8_test();
   paging_test(argv[1]);
   file_operations_test(argv[1]);
   ui_test(argv[1]);

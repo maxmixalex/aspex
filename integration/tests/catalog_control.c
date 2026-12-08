@@ -49,6 +49,7 @@ static struct session_fixture {
   unsigned live;
   unsigned arms, cancels;
   unsigned archive_begins, archive_ends, archive_waits;
+  int archive_owned;
   unsigned queries;
   unsigned cleanup_busy_left, parent_busy_left, cleanup_waits;
   unsigned unload_busy_left, unload_waits, deferred_ends, restored;
@@ -203,6 +204,7 @@ static ax_u32 wait_key(ax_u32 timeout) {
   }
   assert(timeout == 100 && fixture.child && fixture.live && !fixture.ends &&
          fixture.scenario == TOOL_ARCHIVE_BUSY && fixture.archive_ends == 1);
+  assert(fixture.archive_owned && !fixture.pending_restore && !fixture.restored);
   fixture.archive_waits++;
   return AX_KEY_NONE;
 }
@@ -253,6 +255,7 @@ ax_status ax_services_share_volume(struct ax_service_scope* child,
 }
 ax_status ax_services_end(struct ax_service_scope* scope) {
   assert(!fixture.waiting_scope);
+  assert(!fixture.archive_owned); /* Archive/quiet ownership ends before scope retirement. */
   unsigned* busy = scope == fixture.parent ? &fixture.parent_busy_left : &fixture.cleanup_busy_left;
   if (*busy) {
     --*busy;
@@ -276,6 +279,7 @@ ax_status ax_services_end(struct ax_service_scope* scope) {
 }
 static void restore_original(void* surface) {
   assert(surface == &fixture && !fixture.live && !fixture.child && !fixture.pending_restore);
+  assert(!fixture.archive_owned); /* No restore while a USB callback can still own the scope. */
   assert(!fixture.waiting_scope && !fixture.waiting_image);
   if (fixture.parent)
     assert_busy(); /* Launch stays closed until original reconstruction returns. */
@@ -371,6 +375,7 @@ ax_status ax_platform_archive_context(struct ax_service_scope* scope,
   ++fixture.archive_begins;
   if (fixture.scenario == TOOL_ARCHIVE_ALLOCATION)
     return AX_E_RESOURCE;
+  fixture.archive_owned = 1;
   *output = (struct ax_diagnostic_context){.magic = AX_DIAGNOSTIC_CONTEXT_MAGIC,
                                            .bytes = sizeof(*output),
                                            .format = 1,
@@ -380,10 +385,12 @@ ax_status ax_platform_archive_context(struct ax_service_scope* scope,
 }
 ax_status ax_platform_archive_end(struct ax_diagnostic_context* context) {
   assert(context->startup == fixture.cold && context->context == &fixture && fixture.child &&
-         fixture.archive_begins == 1 && !fixture.ends);
+         fixture.archive_begins == 1 && !fixture.ends && fixture.archive_owned && fixture.live);
+  assert(!fixture.pending_restore && !fixture.restored);
   ++fixture.archive_ends;
   if (fixture.scenario == TOOL_ARCHIVE_BUSY && fixture.archive_ends == 1)
     return AX_E_BUSY;
+  fixture.archive_owned = 0;
   *context = (struct ax_diagnostic_context){0};
   return fixture.scenario == TOOL_ARCHIVE_FINALIZE ? AX_E_IO : AX_OK;
 }
@@ -434,6 +441,7 @@ int32_t axl_invoke(struct axl_image* image, const struct ax_api* api, const stru
 }
 int32_t axl_unload(const struct axl_io* io, struct axl_image* image) {
   assert(io == &ax_stock_io);
+  assert(!fixture.archive_owned);
   if (image->allocation) {
     assert(fixture.live == 1 && !fixture.child);
     if (fixture.unload_busy_left) {

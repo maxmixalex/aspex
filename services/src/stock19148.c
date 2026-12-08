@@ -2,6 +2,7 @@
 #include "stock_memory.h"
 #include "stock_storage.h"
 #include "stock19148_profile.h"
+#include "lcd19148.h"
 #include "system_services.h"
 #define CAPS                                                                                       \
   (AX_CAP_INTEGER | AX_CAP_TIME_KEY | AX_CAP_NUMERIC_ADD | AX_CAP_DIRECT_GRAPHICS |                \
@@ -98,17 +99,21 @@ static void* graphics_surface(void) {
   return surface;
 }
 static void graphics_pixel(void* surface, ax_i32 x, ax_i32 y, ax_u32 color) {
+  if (color > 7u)
+    return;
   ax_u32 *words = surface, saved = words[6];
   /* Match the original PIXON caller's synchronous borrowed child scope. */
   words[6] = 0;
-  ((void (*)(void*, ax_i32, ax_i32, ax_u32))AX19148_PIXEL)(surface, x, y, color);
+  ((void (*)(void*, ax_i32, ax_i32, ax_u32))AX19148_PIXEL)(surface, x, y, ax_lcd19148_shade(color));
   words[6] = saved;
 }
 static void graphics_line(void* surface, ax_i32 x1, ax_i32 y1, ax_i32 x2, ax_i32 y2, ax_u32 color) {
+  if (color > 7u)
+    return;
   ax_u32 *words = surface, saved = words[6];
   words[6] = 0;
   ((void (*)(void*, ax_i32, ax_i32, ax_i32, ax_i32, ax_u32))AX19148_LINE)(surface, x1, y1, x2, y2,
-                                                                          color);
+                                                                          ax_lcd19148_shade(color));
   words[6] = saved;
 }
 static void graphics_redraw(void* surface) {

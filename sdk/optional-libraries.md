@@ -2,14 +2,14 @@
 
 These libraries compile into ordinary ARM archives and are linked only by an
 application that selects them. They do not add resident code to the Runtime,
-or contain a CAS engine. All five are MIT-licensed
+or contain a CAS engine. All six are MIT-licensed
 Aspex source; the compact ASCII font is included as source. Keep the root
 `LICENSE` and the notices for any linked newlib/GCC routines with a distribution.
 The paging core accepts an injected backend; its default runtime adapter needs
 the ABI 1.8 optional transient-file service and reports unavailable without it.
 
 这些库独立编译为 ARM 静态库，仅链接到选择使用它们的应用中，不增加 Runtime
-常驻代码，也不包含 CAS 引擎。五个库及紧凑 ASCII
+常驻代码，也不包含 CAS 引擎。六个库及紧凑 ASCII
 字体均为 MIT 许可的 Aspex 源码。发行时保留根目录 `LICENSE`，并保留实际链接的
 newlib/GCC 运行库所要求的声明。
 分页核心可注入后端；默认后端需要 ABI 1.8 的可选临时文件服务，缺少时报告不可用。
@@ -21,6 +21,7 @@ newlib/GCC 运行库所要求的声明。
 | `mathui` | `libaspex_mathui.a` | `ax_mathui.h`, `ax_mathdoc.h` |
 | `uikit` | `libaspex_uikit.a` | `ax_ui.h` |
 | `paged` | `libaspex_paged.a` | `aspex_paged.h` |
+| `overlay` | `libaspex_overlay.a` | `ax_overlay.h` |
 
 ## Build and select / 编译与选择
 
@@ -41,14 +42,14 @@ application may name a distinct subset with `"sdk_libraries": ["unicode",
 builder compiles those archives, links them after application objects, and uses
 section garbage collection. `softgfx`, `mathui` and `paged` require `standard_c: true`
 for their C-library/compiler runtime dependencies. `unicode` can also be used
-from a freestanding application, as can `uikit`. Direct linker users must supply those support
+from a freestanding application, as can `uikit` and `overlay`. Direct linker users must supply those support
 routines and use the same ARM, soft-float and relocation configuration.
 
 构建器支持 `--toolchain-prefix` 和 `--newlib-include`。每个应用在 manifest 中用
 `sdk_libraries` 选择需要的库；未知名称或重复名称会被拒绝。应用构建器先生成
 对应静态库，再链接并删除未引用的代码节。`softgfx`、`mathui` 和 `paged` 需要
 `standard_c: true`，以提供其 C 库和编译器运行库依赖；`unicode` 也可用于不链接
-newlib 的应用，`uikit` 也可以。自行调用链接器时，必须提供这些依赖并保持 ARM、软浮点及重定位
+newlib 的应用，`uikit` 与 `overlay` 也可以。自行调用链接器时，必须提供这些依赖并保持 ARM、软浮点及重定位
 配置一致。
 
 An archive is rebuilt from its exact current member list, so rebuilding does
@@ -60,6 +61,20 @@ evidence that an application ran on the original OS or a physical calculator.
 记录输入哈希、命令、产物哈希和编译范围。编译成功不代表应用已在原厂系统或
 实体计算器上运行通过。
 
+## Explicit executable phases / 显式可执行阶段
+
+The [overlay library](overlays.md) loads a pinned AXRT-v1 resource, checks its
+complete CRC and relocation table, and publishes code through optional serviceID8.
+The caller ends every module frame and callback before unloading it. Shared
+state belongs to the supervisor; only non-overlapping phases reduce simultaneous
+residency. Every active image and BSS must still fit ordinary original-OS RAM.
+The complete source kit includes the phase linker script and AXRT packer.
+
+[覆盖模块库](overlays.md) 校验固定身份的 AXRT-v1 资源，通过可选 ID8 发布代码。
+应用负责先结束模块的全部调用栈与回调，再卸载；跨阶段状态属于主应用。
+同一时刻不重叠的阶段才能降低驻留需求，当前映像与 BSS 仍须完整装入普通 RAM。
+源码包包含阶段链接脚本与 AXRT 打包工具。
+
 ## LCD controls / 屏幕控件
 
 `uikit` draws compact headers, section bands, label/value rows, selections,
@@ -68,6 +83,9 @@ one `struct axui` (28 bytes on ARM), supplies the current managed surface, and
 keeps its own event loop. It allocates no heap, canvas or resident service.
 Rectangles clip to 256×127; progress uses bounded arithmetic even at UINT32_MAX.
 Only applications selecting `uikit` carry its code and fallback ASCII glyphs.
+The current original-OS packed LCD mode has four output levels. Controls use
+`AX_LCD_WHITE/LIGHT/DARK/BLACK` (`0/2/4/7`) from `aspex_lcd.h`; the 3/3/2 bit
+storage format must not be interpreted as eight uniform LCD gray levels.
 
 When a valid original text service is present, labels use the original small
 font and follow its language setting. `axui_label(ui, "Files", "文件")` chooses
@@ -80,8 +98,10 @@ Presentation and stock-screen restoration remain separate caller operations.
 `uikit` 提供标题栏、分类标题、标签与数值、选中行、容量条和六个软键。调用者
 持有 ARM 上 28 字节的 `struct axui`、当前绘图表面及事件循环；库不分配堆、
 画布或常驻服务。矩形裁剪到 256×127，容量计算覆盖 32 位无符号整数范围。
-仅显式选择该库的应用携带代码与 ASCII 字体。有原厂字体服务时使用小字体，
-并按原系统语言选择中英文；也可设置 `ui.language`。没有字体服务时使用英文
+仅显式选择该库的应用携带代码与 ASCII 字体。
+当前原系统的打包 LCD 模式输出四级灰度；控件使用 `aspex_lcd.h` 中的
+`0/2/4/7` 合法编码，不能将 3/3/2 位存储误认为八级均匀灰度。
+有原厂字体服务时使用小字体，并按原系统语言选择中英文；也可设置 `ui.language`。没有字体服务时使用英文
 ASCII 回退。单行上限为 255 个 Unicode 标量／1020 字节，过长显示省略号。
 绘制错误保存在 `ui.status`，应用应在提交前检查；显示提交与退出恢复由应用负责。
 

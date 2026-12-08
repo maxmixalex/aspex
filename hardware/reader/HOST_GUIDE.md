@@ -7,6 +7,10 @@ calculator, USB transfer, ROM image-policy acceptance, or power-cycle return has
 been verified with this payload. The outstanding physical boundaries below must
 be reviewed before the first download.
 
+For Windows, a separate [descriptor-only preflight package](PREFLIGHT_GUIDE.md)
+can collect original-HP and ROM HID capabilities without downloading this
+payload. That package does not add Windows acquisition support to this kit.
+
 此包用于审阅只读 NAND 采集候选实现。主机、寄存器及 ARM926 指令测试已通过；
 实体 USB、ROM 镜像策略、读时序和断电返回原系统尚未验证。不能据此承诺实机可用。
 

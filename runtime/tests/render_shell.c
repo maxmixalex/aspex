@@ -14,8 +14,14 @@ static void save_frame(const char* name) {
   const char header[] = "P5\n256 127\n255\n";
   assert(fwrite(header, 1, sizeof(header) - 1u, file) == sizeof(header) - 1u);
   for (unsigned y = 0; y < 127; ++y)
-    for (unsigned x = 0; x < 256; ++x)
-      assert(fputc(255 - screens[screen_index][y][x] * 255 / 7, file) != EOF);
+    for (unsigned x = 0; x < 256; ++x) {
+      unsigned shade = screens[screen_index][y][x];
+      /* Panel decoding, including the third pixel's 2-bit field. The mock
+       * rejects reserved first/second-pixel codes instead of hiding stripes
+       * behind a synthetic eight-level ramp. */
+      unsigned level = x % 3 == 2 ? shade >> 1 : shade == 7 ? 3 : shade / 2;
+      assert(fputc(255 - level * 85, file) != EOF);
+    }
   assert(!fclose(file));
 }
 static ax_u32 capture_key(ax_u32 timeout) {

@@ -62,6 +62,10 @@ Choose a new stable ID for a genuinely separate application.
 GraphPad uses the original arrow keys and its six displayed softkeys. Its
 private page files remain under `/Data/00000005/` across launches and AXF
 moves. The current page is saved only when the user presses SAVE.
+On a Runtime offering the original-object service, **1** imports the current
+original L1 as a sampled sketch plot. The source list is read-only; a lazy or
+unavailable list leaves the page intact. [GraphPad controls](../docs/graphpad.md)
+describe scaling, sampling and status messages.
 
 Standard C verifies `w+`, `r+`, `a+`, seeks, append behavior and zero-filled
 gaps. Its private files are under `/Data/00000006/`; its public files are
