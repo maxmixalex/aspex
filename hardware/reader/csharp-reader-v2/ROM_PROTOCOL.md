@@ -1,7 +1,7 @@
 # ROM codec and Windows transport review
 
 The offline contract executable contains a pure managed canonical SB/BLTC codec.
-A separate `Aspex.NandBackup.Candidate.exe` now adds an explicit interactive
+A separate `Aspex.ReaderInfo.Candidate.exe` now adds an explicit interactive
 Windows transport and a pinned embedded SRAM reader. Neither is physically
 accepted. The original twelve-API preflight and separate thirteen-API metadata
 program remain unchanged; no fallback API or firmware updater is used. See

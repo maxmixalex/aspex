@@ -5,7 +5,7 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
 if (!$OutputRoot) { $OutputRoot = Join-Path $repo 'dist/windows-reader-v2-candidate' }
 $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
 if (Test-Path $OutputRoot) { throw 'Use a fresh candidate output directory' }
-$kit = Join-Path $OutputRoot 'aspex-nand-backup-candidate'
+$kit = Join-Path $OutputRoot 'aspex-reader-info-candidate'
 $evidence = Join-Path $OutputRoot 'validation'
 New-Item -ItemType Directory $kit, $evidence | Out-Null
 function Hash([string]$Path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant() }
@@ -50,7 +50,7 @@ internal static class ReaderImagePin {
 }
 "@
 [IO.File]::WriteAllText((Join-Path $kit 'ReaderImagePin.cs'), $pin, [Text.UTF8Encoding]::new($false))
-foreach ($name in @('app.manifest','LIVE_README.md','ROM_PROTOCOL.md','ReaderLive.csproj')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $kit }
+foreach ($name in @('app.manifest','LIVE_README.md','INFO_TRIAL.zh-CN.md','ROM_PROTOCOL.md','ReaderLive.csproj')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $kit }
 Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination $kit
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../references.json') -Destination $kit
 Copy-Item -LiteralPath (Join-Path $ArmContracts 'payload/build.json') -Destination (Join-Path $kit 'reader-build.json')
@@ -74,13 +74,15 @@ function Compile([string]$Target, [string]$Platform) {
 }
 $tests = @{}
 foreach ($platform in @('x86','x64','anycpu')) {
-    $target = if ($platform -eq 'anycpu') { Join-Path $kit 'Aspex.NandBackup.Candidate.exe' } else { Join-Path $evidence "Candidate-$platform.exe" }
+    $target = if ($platform -eq 'anycpu') { Join-Path $kit 'Aspex.ReaderInfo.Candidate.exe' } else { Join-Path $evidence "Candidate-$platform.exe" }
     Compile $target $platform
     $managed = (& $target --self-check | Out-String) | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0 -or $managed.status -ne 'passed' -or $managed.native_device_calls -ne 0 -or $managed.physical_device_acceptance) { throw "Candidate self-check failed: $platform" }
     $bound = (& $target --release-check | Out-String) | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0 -or $bound.sb_sha256 -ne $record.image_sha256 -or $bound.binary_sha256 -ne $record.binary_sha256 -or
-        $bound.reader_build_id -ne $record.build_id -or $bound.native_device_calls -ne 0) { throw 'Embedded image check failed' }
+        $bound.reader_build_id -ne $record.build_id -or $bound.native_device_calls -ne 0 -or
+        $bound.attempt_scope -ne 'info-and-stop-only' -or $bound.backup_entry_available -ne $false -or
+        $bound.maximum_nand_page_reads -ne 0) { throw 'Embedded image/scope check failed' }
     Json (Join-Path $evidence "candidate-$platform.json") @{contracts=$managed;release=$bound;executable_sha256=(Hash $target)}
     $tests[$platform] = @{contracts=$managed;release=$bound;executable_sha256=(Hash $target)}
 }
@@ -88,20 +90,23 @@ $isolated = Join-Path $OutputRoot 'isolated-source-rebuild'
 Copy-Item -LiteralPath $kit -Destination $isolated -Recurse
 & $env:ComSpec /d /c (Join-Path $isolated 'build.cmd')
 if ($LASTEXITCODE -ne 0) { throw 'Candidate isolated source rebuild failed' }
-$rebuilt = (& (Join-Path $isolated 'Aspex.NandBackup.Candidate.exe') --release-check | Out-String) | ConvertFrom-Json
-$contract = (& (Join-Path $isolated 'Aspex.NandBackup.Candidate.exe') --self-check | Out-String) | ConvertFrom-Json
+$rebuilt = (& (Join-Path $isolated 'Aspex.ReaderInfo.Candidate.exe') --release-check | Out-String) | ConvertFrom-Json
+$contract = (& (Join-Path $isolated 'Aspex.ReaderInfo.Candidate.exe') --self-check | Out-String) | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or $contract.status -ne 'passed' -or $rebuilt.sb_sha256 -ne $record.image_sha256 -or
-    $rebuilt.reader_build_id -ne $record.build_id) { throw 'Isolated candidate verification failed' }
+    $rebuilt.reader_build_id -ne $record.build_id -or $rebuilt.attempt_scope -ne 'info-and-stop-only' -or
+    $rebuilt.backup_entry_available -ne $false -or $rebuilt.maximum_nand_page_reads -ne 0) { throw 'Isolated candidate verification failed' }
 Json (Join-Path $evidence 'isolated-rebuild.json') @{release=$rebuilt;contracts=$contract}
 $hashes=@{}; Get-ChildItem -LiteralPath $kit -File | ForEach-Object { $hashes[$_.Name]=Hash $_.FullName }
 Json (Join-Path $kit 'kit.json') @{schema='aspex.reader-v2.windows-candidate.v1';source_commit=$env:GITHUB_SHA;sha256=$hashes;
-    live_entry='Aspex.NandBackup.Candidate.exe';embedded_sram_image=$true;physical_device_acceptance=$false;windows_rom_wire_acceptance=$false;
+    live_entry='Aspex.ReaderInfo.Candidate.exe';attempt_scope='info-and-stop-only';backup_entry_available=$false;maximum_nand_page_reads=0;
+    embedded_sram_image=$true;physical_device_acceptance=$false;windows_rom_wire_acceptance=$false;
     no_device_commands_in_ci=$true;review_required_before_first_device_attempt=$true}
 Json (Join-Path $OutputRoot 'build-receipt.json') @{schema='aspex.reader-v2.live-candidate-build.v1';source_commit=$env:GITHUB_SHA;
     compiler_sha256=(Hash $compiler);commands=$commands;tests=$tests;reader=$record;arm_contract=$check;
-    native_device_calls=0;physical_device_acceptance=$false;windows_rom_wire_acceptance=$false;
+    native_device_calls=0;attempt_scope='info-and-stop-only';backup_entry_available=$false;maximum_nand_page_reads=0;
+    physical_device_acceptance=$false;windows_rom_wire_acceptance=$false;
     build_script_sha256=(Hash $PSCommandPath);kit_sha256=(Hash (Join-Path $kit 'kit.json'))}
-$zip=Join-Path $OutputRoot 'aspex-nand-backup-candidate.zip'
+$zip=Join-Path $OutputRoot 'aspex-reader-info-candidate.zip'
 Compress-Archive -LiteralPath $kit -DestinationPath $zip -CompressionLevel Optimal
 [IO.File]::WriteAllText(($zip+'.sha256'),((Hash $zip)+'  '+[IO.Path]::GetFileName($zip)+"`n"),[Text.ASCIIEncoding]::new())
 Write-Host "Built review candidate (not physically accepted): $zip"

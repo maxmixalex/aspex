@@ -14,6 +14,11 @@ namespace Aspex.ReaderV2
 internal static class LiveProgram
 {
     private static int cancel;
+    internal static void RequireInfoMode(string mode)
+    {
+        if (mode != "inspect" && mode != "info")
+            throw new IOException("This INFO-only candidate accepts only inspect or info");
+    }
     private static void Log(Dictionary<string, object> value)
     {
         value["utc"] = DateTime.UtcNow.ToString("o");
@@ -44,6 +49,8 @@ internal static class LiveProgram
             if (request == null ||
                 !Object.Equals(request["schema"], "aspex.reader-v2.reviewed-attempt.v1"))
                 throw new IOException("Unrecognized parent request");
+            string mode = (string)request["mode"];
+            RequireInfoMode(mode); // Before payload loading, enumeration or any HID operation.
             string cancelName = (string)request["cancel_event"];
             if (!System.Text.RegularExpressions.Regex.IsMatch(
                     cancelName, @"^Local\\Aspex\.ReaderV2\.[0-9a-f]{32}$"))
@@ -52,7 +59,6 @@ internal static class LiveProgram
                        cancelName, System.Security.AccessControl.EventWaitHandleRights.Synchronize))
             {
                 Acquisition.CheckCancelled(() => stop.WaitOne(0));
-                string mode = (string)request["mode"];
                 PinnedReader release = PinnedReader.Load();
                 Log(Data.Map("event", "worker-start", "mode", mode, "release", release.Record()));
                 if (mode == "inspect")
@@ -68,14 +74,12 @@ internal static class LiveProgram
                                  "output_api_capacity", 49, "wire_bytes", null));
                     return 0;
                 }
-                if (mode != "info" && mode != "backup")
-                    throw new IOException("Unsupported attempt mode");
                 var result = new ReaderWorkflow().Run(
                     new WindowsReaderPlatform(Log), release, (string)request["path_sha256"],
-                    (string)request["usb_port_sha256"], mode == "backup", (string)request["output"],
-                    Tag(), () => stop.WaitOne(0), Log, new MonotonicClock());
+                    (string)request["usb_port_sha256"], false, null, Tag(), () => stop.WaitOne(0),
+                    Log, new MonotonicClock());
                 Log(Data.Map("event", "result", "status", result["status"], "complete_raw_nand",
-                             mode == "backup", "recovery_verified", false));
+                             false, "recovery_verified", false));
                 return 0;
             }
         }
@@ -104,6 +108,9 @@ internal static class LiveProgram
             {
                 var record = PinnedReader.Load().Record();
                 record["native_device_calls"] = 0;
+                record["attempt_scope"] = "info-and-stop-only";
+                record["backup_entry_available"] = false;
+                record["maximum_nand_page_reads"] = 0;
                 Console.WriteLine(Data.Serializer().Serialize(record));
                 return 0;
             }
@@ -132,13 +139,13 @@ internal static class LiveProgram
                 Interlocked.Exchange(ref cancel, 1);
             };
             PinnedReader release = PinnedReader.Load();
-            Console.WriteLine("Aspex SRAM read-only NAND reader / 只读 NAND 备份工具");
+            Console.WriteLine("Aspex SRAM reader INFO trial / SRAM reader 信息试验");
             Console.WriteLine("Reader build: " + release.Build +
                               "  SB SHA-256: " + release.Image.Sha256);
             Console.WriteLine("This is a first-device validation candidate. Windows API and host " +
                               "contracts are distinct from physical acceptance.");
-            Console.WriteLine("这是待实体机验收的候选工具。现有合同通过不代表 ROM、SRAM、NAND " +
-                              "或掉电恢复已实测。\n");
+            Console.WriteLine("这是仅 INFO/STOP 的实体试验候选工具，不读取 NAND " +
+                              "页面。现有合同通过不代表 ROM、SRAM、NAND " + "或掉电恢复已实测。\n");
             Console.WriteLine(
                 "Connect exactly one calculator already in the reviewed ROM mode. No " +
                 "firmware updater or driver replacement is used.");
@@ -175,23 +182,9 @@ internal static class LiveProgram
                                          () => Volatile.Read(ref cancel) != 0, null, 30000);
                 Console.WriteLine(
                     "ROM identity and physical USB port matched / ROM 身份与物理端口检查通过。");
-                Console.WriteLine("1 = load SRAM reader, INFO, STOP only (first trial) / " +
-                                  "首次试验：仅 INFO 与 STOP");
                 Console.WriteLine(
-                    "2 = load SRAM reader, two full raw NAND passes / 完整两遍原始 NAND 备份");
-                Console.Write("Choice / 选择 [1/2, otherwise cancel]: ");
-                string choice = Console.ReadLine();
-                if (choice != "1" && choice != "2")
-                    throw new OperationCanceledException();
-                bool backup = choice == "2";
-                string output = Path.Combine(directory, "nand");
-                if (backup)
-                {
-                    var drive = new DriveInfo(Path.GetPathRoot(directory));
-                    if (drive.AvailableFreeSpace < 320L * 1024 * 1024)
-                        throw new IOException(
-                            "At least 320 MiB free is required for both raw passes and logs");
-                }
+                    "This candidate only loads SRAM, checks INFO and acknowledges STOP. / " +
+                    "本候选仅加载 SRAM、核对 INFO、确认 STOP；没有备份入口。");
                 Console.WriteLine(
                     "The next step sends the embedded SRAM-only LOAD/JUMP image once. NAND " +
                     "program/erase is absent.");
@@ -203,14 +196,13 @@ internal static class LiveProgram
                 Console.WriteLine(
                     "结束或失败后拔下 " +
                     "USB，保持电池取出直到完全断电，再装回电池正常开机；此恢复路径仍需实体确认。");
-                string expected = backup ? "READ NAND TWICE" : "LOAD SRAM INFO";
+                const string expected = "LOAD SRAM INFO";
                 Console.Write("Type " + expected + " to proceed / 输入该短语继续: ");
                 if (Console.ReadLine() != expected || Volatile.Read(ref cancel) != 0)
                     throw new OperationCanceledException();
-                var request = Request(backup ? "backup" : "info");
+                var request = Request("info");
                 request["path_sha256"] = inspection["path_sha256"];
                 request["usb_port_sha256"] = inspection["usb_port_sha256"];
-                request["output"] = output;
                 Console.WriteLine(
                     "One attempt in progress. Ctrl+C cancels; do not unplug during a " +
                     "successful read. / 单次执行中，Ctrl+C 取消。");
@@ -219,15 +211,8 @@ internal static class LiveProgram
                     record =>
                     {
                         string kind = (string)record["event"];
-                        if (kind == "page")
-                        {
-                            uint page = Convert.ToUInt32(record["completed"]);
-                            if (page % 512 == 0)
-                                Console.WriteLine("Pass / 遍 " + record["pass"] + ": " + page +
-                                                  "/65536");
-                        }
-                        else if (kind == "rom-status-accepted" || kind == "reader-reenumerated" ||
-                                 kind == "reader-info-accepted")
+                        if (kind == "rom-status-accepted" || kind == "reader-reenumerated" ||
+                            kind == "reader-info-accepted")
                             Console.WriteLine(
                                 kind == "rom-status-accepted"
                                     ? "ROM status accepted / ROM 接收状态通过"
@@ -235,17 +220,16 @@ internal static class LiveProgram
                                     ? "SRAM reader connected / SRAM reader 已连接"
                                     : "Reader identity verified / reader 身份与 NAND 信息已核对");
                     },
-                    backup ? 7200000 : 120000);
+                    120000);
                 Console.WriteLine("Result / 结果: " + result["status"]);
                 code = 0;
             }
         }
         catch (Exception error)
         {
-            Console.Error.WriteLine(
-                "Stopped / 已停止: " + error.Message +
-                ("\nNo retry was made. Preserve the run log and any partial files. " +
-                 "/ 未重试，请保留日志及 partial 文件。"));
+            Console.Error.WriteLine("Stopped / 已停止: " + error.Message +
+                                    ("\nNo retry was made. Preserve the complete run directory. " +
+                                     "/ 未重试，请保留完整记录目录。"));
             if (directory != null)
             {
                 try

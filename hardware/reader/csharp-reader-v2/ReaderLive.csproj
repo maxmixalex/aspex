@@ -1,7 +1,7 @@
 <Project ToolsVersion="4.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
     <OutputType>Exe</OutputType><TargetFrameworkVersion>v4.5.2</TargetFrameworkVersion>
-    <AssemblyName>Aspex.NandBackup.Candidate</AssemblyName><RootNamespace>Aspex.ReaderV2</RootNamespace>
+    <AssemblyName>Aspex.ReaderInfo.Candidate</AssemblyName><RootNamespace>Aspex.ReaderV2</RootNamespace>
     <StartupObject>Aspex.ReaderV2.LiveProgram</StartupObject><PlatformTarget>AnyCPU</PlatformTarget>
     <OutputPath>bin\</OutputPath><ApplicationManifest>app.manifest</ApplicationManifest>
     <DefineConstants>READER_IMAGE</DefineConstants><TreatWarningsAsErrors>true</TreatWarningsAsErrors><LangVersion>5</LangVersion><CodePage>65001</CodePage>

@@ -111,6 +111,13 @@ internal static partial class Contracts
         var logs = new List<Dictionary<string, object>>();
         Case(() =>
              {
+                 LiveProgram.RequireInfoMode("inspect");
+                 LiveProgram.RequireInfoMode("info");
+                 foreach (string mode in new[] { "backup", "INFO", "", null })
+                     Reject(() => LiveProgram.RequireInfoMode(mode));
+             });
+        Case(() =>
+             {
                  var records = new List<Dictionary<string, object>>();
                  DescriptorLog.Write("rom-test", GoodRomDescriptor(), records.Add);
                  Check(records.Count == 12,
@@ -382,6 +389,25 @@ internal static partial class Contracts
                                "real process lifecycle receipt retained");
                      }
                  });
+#if READER_IMAGE
+        if (Environment.OSVersion.Platform == PlatformID.Win32NT)
+            Case(() =>
+                 {
+                     string exe = Assembly.GetExecutingAssembly().Location;
+                     var output = new StringWriter();
+                     Reject(() => WorkerSupervisor.Run(
+                                exe, "--worker",
+                                Data.Map("schema", "aspex.reader-v2.reviewed-attempt.v1", "mode",
+                                         "backup"),
+                                output, () => false, null, 5000));
+                     string raw = output.ToString();
+                     Check(raw.Contains("INFO-only candidate accepts only inspect or info") &&
+                               raw.Contains("worker-exit"),
+                           "actual live worker rejects backup and exits under its supervisor");
+                     Check(!raw.Contains("worker-start") && !raw.Contains("hid-capabilities"),
+                           "mode rejection precedes payload loading and device enumeration");
+                 });
+#endif
     }
     internal static int ContractChild(string mode)
     {

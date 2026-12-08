@@ -92,8 +92,8 @@ jobs:
         with:
           name: reader-v2-windows-review-candidate
           path: |
-            dist/windows-reader-v2-candidate/aspex-nand-backup-candidate.zip
-            dist/windows-reader-v2-candidate/aspex-nand-backup-candidate.zip.sha256
+            dist/windows-reader-v2-candidate/aspex-reader-info-candidate.zip
+            dist/windows-reader-v2-candidate/aspex-reader-info-candidate.zip.sha256
             dist/windows-reader-v2-candidate/build-receipt.json
             dist/windows-reader-v2-candidate/validation/*.json
           if-no-files-found: error
