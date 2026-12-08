@@ -142,7 +142,7 @@ internal sealed class MutatingOutput : MemoryStream
         Array.Clear(buffer, offset, count);
     }
 }
-internal static class Contracts
+internal static partial class Contracts
 {
     private static int cases, assertions;
     private static void Check(bool value, string text)
@@ -737,14 +737,17 @@ internal static class Contracts
                  }
              });
         int arm = vectorPath == null ? 0 : ArmVectors(vectorPath);
+        int rom = RomContracts(vectorPath);
         return new Dictionary<string, object> { { "schema", "aspex.csharp-reader-v2-contracts.v1" },
                                                 { "status", "passed" },
                                                 { "cases", cases },
                                                 { "assertions", assertions },
                                                 { "arm_vectors", arm },
+                                                { "synthetic_rom_vectors", rom },
                                                 { "native_device_calls", 0 },
                                                 { "physical_device_acceptance", false },
                                                 { "rom_download_implemented", false },
+                                                { "rom_codec_implemented", true },
                                                 { "pointer_bytes", IntPtr.Size },
                                                 { "feature_bytes", 2145 },
                                                 { "protocol_version", 2 } };

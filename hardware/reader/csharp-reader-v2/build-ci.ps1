@@ -14,7 +14,9 @@ $armReceipt = Get-Content -LiteralPath (Join-Path $ArmContracts 'checks.json') -
 $v1Receipt = Get-Content -LiteralPath (Join-Path $ArmContracts 'legacy-v1-checks.json') -Raw | ConvertFrom-Json
 if ($v1Receipt.status -ne 'pass' -or $v1Receipt.physical_device_acceptance) { throw 'Default v1 regression failed' }
 $vectors = Join-Path $ArmContracts 'arm-vectors.json'
+$romVectors = Join-Path $ArmContracts 'rom-vectors.json'
 if ($armReceipt.status -ne 'PASS' -or $armReceipt.physical_device_acceptance -or (Hash $vectors) -ne $armReceipt.vectors_sha256) { throw 'Invalid linked ARM contract input' }
+if ((Hash $romVectors) -ne $armReceipt.rom_vectors_sha256) { throw 'Invalid synthetic ROM codec vector input' }
 $legacy = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../csharp-metadata-v2/legacy-source-pin.json') -Raw | ConvertFrom-Json
 foreach ($file in $legacy.files.PSObject.Properties) { if ((Hash (Join-Path $repo $file.Name)) -ne $file.Value) { throw "Legacy preflight changed: $($file.Name)" } }
 $compiler = Join-Path $env:WINDIR "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
@@ -40,7 +42,7 @@ foreach ($platform in @('x86','x64')) {
     Compile $target $platform
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Aspex.ReaderV2.Contracts.exe.config') -Destination ($target+'.config')
     $managed = (& $target --arm-vectors $vectors | Out-String) | ConvertFrom-Json
-    if ($LASTEXITCODE -ne 0 -or $managed.status -ne 'passed' -or $managed.native_device_calls -ne 0 -or $managed.arm_vectors -ne 9 -or $managed.physical_device_acceptance) { throw "Managed/ARM contract failed: $platform" }
+    if ($LASTEXITCODE -ne 0 -or $managed.status -ne 'passed' -or $managed.native_device_calls -ne 0 -or $managed.arm_vectors -ne 9 -or $managed.synthetic_rom_vectors -ne 5 -or $managed.physical_device_acceptance) { throw "Managed/ARM contract failed: $platform" }
     Json (Join-Path $evidence "contracts-$platform.json") $managed
     $probe = Join-Path $PSScriptRoot 'abi-features.c'
     $nativeExe = Join-Path $evidence "abi-$platform.exe"
@@ -59,11 +61,13 @@ foreach ($platform in @('x86','x64')) {
 $program = Join-Path $kit 'Aspex.ReaderV2.Contracts.exe'
 Compile $program 'anycpu'
 foreach ($source in $sources) { Copy-Item -LiteralPath $source -Destination $kit }
-foreach ($name in @('app.manifest','Aspex.ReaderV2.Contracts.exe.config','README.md','ReaderV2.csproj')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $kit }
+foreach ($name in @('app.manifest','Aspex.ReaderV2.Contracts.exe.config','README.md','ROM_PROTOCOL.md','ReaderV2.csproj')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $kit }
 $content = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'build.cmd')).Replace("`r`n","`n").Replace("`n","`r`n")
 [IO.File]::WriteAllText((Join-Path $kit 'build.cmd'),$content,[Text.ASCIIEncoding]::new())
 Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination $kit
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../references.json') -Destination $kit
 Copy-Item -LiteralPath $vectors -Destination $kit
+Copy-Item -LiteralPath $romVectors -Destination $kit
 Copy-Item -LiteralPath (Join-Path $ArmContracts 'checks.json') -Destination (Join-Path $evidence 'arm-checks.json')
 Copy-Item -LiteralPath (Join-Path $ArmContracts 'legacy-v1-checks.json') -Destination (Join-Path $evidence 'legacy-v1-checks.json')
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'abi-features.c') -Destination $evidence
@@ -74,12 +78,12 @@ Copy-Item -LiteralPath $kit -Destination $rebuild -Recurse
 & $env:ComSpec /d /c (Join-Path $rebuild 'build.cmd')
 if ($LASTEXITCODE -ne 0) { throw 'Isolated kit source rebuild failed' }
 $rebuilt = (& (Join-Path $rebuild 'Aspex.ReaderV2.Contracts.exe') --arm-vectors (Join-Path $rebuild 'arm-vectors.json') | Out-String) | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $rebuilt.status -ne 'passed' -or $rebuilt.native_device_calls -ne 0 -or $rebuilt.arm_vectors -ne 9) { throw 'Isolated rebuilt kit contract failed' }
+if ($LASTEXITCODE -ne 0 -or $rebuilt.status -ne 'passed' -or $rebuilt.native_device_calls -ne 0 -or $rebuilt.arm_vectors -ne 9 -or $rebuilt.synthetic_rom_vectors -ne 5) { throw 'Isolated rebuilt kit contract failed' }
 Json (Join-Path $evidence 'isolated-rebuild.json') $rebuilt
 $hashes = @{};Get-ChildItem -LiteralPath $kit -File | ForEach-Object { $hashes[$_.Name]=Hash $_.FullName }
 Json (Join-Path $kit 'kit.json') @{schema='aspex.reader-v2.offline-kit.v1';source_commit=$env:GITHUB_SHA;native_device_calls=0;physical_device_acceptance=$false;firmware_payload_included=$false;live_device_cli_implemented=$false;sha256=$hashes}
 $sourceHashes=@{};foreach($source in $sources) {$sourceHashes[[IO.Path]::GetRelativePath($repo,$source).Replace('\','/')]=Hash $source}
-$receipt=@{schema='aspex.reader-v2.windows-contract-build.v1';source_commit=$env:GITHUB_SHA;compiler=$compiler;compiler_sha256=(Hash $compiler);commands=$commands;contracts=$contracts;arm_vectors_sha256=(Hash $vectors);arm_contract=$armReceipt;offline_self_check=$offline;source_sha256=$sourceHashes;sdk_probe_sha256=(Hash (Join-Path $PSScriptRoot 'abi-features.c'));build_script_sha256=(Hash $PSCommandPath);legacy_preflight_unchanged=$true;native_device_calls=0;physical_device_acceptance=$false;executable_sha256=(Hash $program)}
+$receipt=@{schema='aspex.reader-v2.windows-contract-build.v1';source_commit=$env:GITHUB_SHA;compiler=$compiler;compiler_sha256=(Hash $compiler);commands=$commands;contracts=$contracts;arm_vectors_sha256=(Hash $vectors);rom_vectors_sha256=(Hash $romVectors);arm_contract=$armReceipt;offline_self_check=$offline;source_sha256=$sourceHashes;sdk_probe_sha256=(Hash (Join-Path $PSScriptRoot 'abi-features.c'));build_script_sha256=(Hash $PSCommandPath);legacy_preflight_unchanged=$true;native_device_calls=0;physical_device_acceptance=$false;executable_sha256=(Hash $program)}
 Json (Join-Path $OutputRoot 'build-receipt.json') $receipt
 $zip=Join-Path $OutputRoot 'aspex-reader-v2-offline-contracts.zip'
 Compress-Archive -LiteralPath $kit -DestinationPath $zip -CompressionLevel Optimal

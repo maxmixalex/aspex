@@ -45,6 +45,7 @@ jobs:
           name: reader-v2-arm-contracts
           path: |
             build/reader-v2/arm-vectors.json
+            build/reader-v2/rom-vectors.json
             build/reader-v2/checks.json
             build/reader-v2/host.log
             build/reader-v2/legacy-v1-checks.json

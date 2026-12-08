@@ -2,6 +2,8 @@
 
 This development executable runs **offline contracts only**. It contains no command-line path to enumerate/open a calculator, load SRAM code, send ROM download commands, or read physical NAND. The older twelve-API C# preflight and the metadata-v2 program remain separate and unchanged. The C# session/acquisition implementation and Windows feature adapter are prepared for a later reviewed host; they do not establish physical-device acceptance.
 
+The [ROM codec review](ROM_PROTOCOL.md) describes the separate pure managed canonical SRAM image and BLTC serializer. Its five synthetic cross-language vectors check whole-image and complete-report hashes against the maintained Python encoder/host. The codec checks the full 8 KiB stack reservation, exact LOAD/JUMP form, image ownership, status correlation and capacity versus completion length. It adds no native ROM API or device entry point.
+
 The actual Rev17818 ROM report observed earlier had collection maximum input/output/feature sizes 65/49/0. Those collection maxima do not establish individual report-ID wire lengths, ROM BLTC padding behavior, ROM-policy acceptance, available SRAM or the MMU/cache handoff. This implementation does not guess or expose that ROM transport. A reader payload still requires independent physical entry/handoff acceptance; its existing startup continues to refuse MMU/data-cache handoff.
 
 The optional `--windows-feature-v2` payload build selects an explicit new protocol and USB descriptor while leaving the default v1 ABI in place:

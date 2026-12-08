@@ -15,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from hardware.reader.build import INPUTS, build
 from hardware.reader.check_arm import USB, Machine
+from hardware.reader.v2 import rom_vectors
 from tools.json_data import int_value, list_value
 
 R = Path(__file__).resolve().parents[3]
@@ -164,6 +165,8 @@ def check(output: Path, compiler: str | None = None) -> dict[str, object]:
     }
     vector_path = output / "arm-vectors.json"
     vector_path.write_text(json.dumps(data, indent=2) + "\n")
+    rom_path = output / "rom-vectors.json"
+    rom_vectors.write(rom_path)
     receipt = {
         "schema": "aspex.reader-v2.contract.v1",
         "status": "PASS",
@@ -188,6 +191,7 @@ def check(output: Path, compiler: str | None = None) -> dict[str, object]:
         "binary_bytes": record["binary_bytes"],
         "bss_bytes": int_value(record["bss_end"]) - int_value(record["bss_start"]),
         "vectors_sha256": hashlib.sha256(vector_path.read_bytes()).hexdigest(),
+        "rom_vectors_sha256": hashlib.sha256(rom_path.read_bytes()).hexdigest(),
         "commands": [command, *list_value(record["commands"])],
         "source_sha256": {
             str(p.relative_to(R)): hashlib.sha256(p.read_bytes()).hexdigest()
