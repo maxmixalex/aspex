@@ -1,0 +1,331 @@
+// MIT. Fake-ROM/reader transition policy plus real Windows child-process supervision; no HID I/O.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using Aspex.MetadataV2;
+
+namespace Aspex.ReaderV2
+{
+internal sealed class FixtureRom : IRomReports
+{
+    internal readonly List<byte[]> Sent = new List<byte[]>();
+    internal int FailAt = -1, Reads, Count = 14;
+    internal bool Disposed;
+    internal Action SentOne;
+    public void Output(byte[] report)
+    {
+        if (Sent.Count == FailAt)
+            throw new IOException("Injected native output failure");
+        Sent.Add(RomProfile.ApiOutput(report));
+        if (SentOne != null)
+            SentOne();
+    }
+    public RomStatus Status()
+    {
+        Reads++;
+        byte[] status = new byte[65];
+        status[0] = 4;
+        Wire.Put(status, 1, 0x53544c42);
+        Wire.Put(status, 5, Wire.Get(Sent[0], 5));
+        return new RomStatus { Buffer = status, CompletedBytes = Count };
+    }
+    public void Dispose()
+    {
+        Disposed = true;
+    }
+}
+internal sealed class FixturePlatform : IReaderPlatform
+{
+    internal readonly FixtureRom Rom = new FixtureRom();
+    internal readonly FixtureReports Reports = new FixtureReports();
+    internal readonly FixtureClock Clock = new FixtureClock();
+    internal readonly ReaderEndpoint Before =
+        new ReaderEndpoint { Identity = 0x066f3770, Path = @"\\?\hid#vid_066f&pid_3770#fixture",
+                             Port = "port-A" };
+    internal ReaderEndpoint After =
+        new ReaderEndpoint { Identity = 0x12090001, Path = @"\\?\hid#vid_1209&pid_0001#fixture",
+                             Port = "port-A" };
+    internal int Inventories, Opens;
+    internal bool Missing, Ambiguous;
+    public List<ReaderEndpoint> Inventory()
+    {
+        Inventories++;
+        if (Inventories == 1 || Missing)
+            return new List<ReaderEndpoint> { Before };
+        if (Inventories == 2)
+            return new List<ReaderEndpoint>();
+        if (Ambiguous)
+            return new List<ReaderEndpoint> { After, Before };
+        return new List<ReaderEndpoint> { After };
+    }
+    public IRomReports OpenRom(ReaderEndpoint endpoint)
+    {
+        return Rom;
+    }
+    public IFeatureReports OpenReader(ReaderEndpoint endpoint)
+    {
+        Opens++;
+        return Reports;
+    }
+    public void Sleep(int milliseconds)
+    {
+        Clock.Now += milliseconds;
+    }
+}
+internal static partial class Contracts
+{
+    private static Descriptor GoodRomDescriptor()
+    {
+        var types = new Dictionary<string, object>[3];
+        int[][] ids = { new int[] { 3, 4, 7, 8 }, new int[] { 1, 2, 5, 6 }, new int[0] };
+        for (int i = 0; i < 3; ++i)
+        {
+            var fields = new List<object>();
+            foreach (int id in ids[i])
+            {
+                var field = Field(id, 1);
+                field["is_range"] = true;
+                field["usage"] = Data.Map("min", 1, "max", 1);
+                fields.Add(field);
+            }
+            types[i] = Data.Map("status", "complete", "value_caps", fields);
+        }
+        return new Descriptor {
+            Attributes = new Attributes { Vendor = 0x066f, Product = 0x3770, Release = 1 },
+            Caps = new Capabilities { UsagePage = 0xff00, Usage = 1, InputBytes = 65,
+                                      OutputBytes = 49, InputValues = 4, OutputValues = 4 },
+            ValuesComplete = true, ValueCapabilities = types
+        };
+    }
+    private static void WorkflowContracts()
+    {
+        byte[] binary = Pattern(128), sb = SramImage.Encode(binary);
+        var image = Image(sb, binary);
+        var release =
+            new PinnedReader(image, FixtureReports.Build, SramImage.Hash(binary), 0x11000, 0x11000);
+        var logs = new List<Dictionary<string, object>>();
+        Case(() =>
+             {
+                 RomProfile.Require(GoodRomDescriptor());
+                 var bad = GoodRomDescriptor();
+                 bad.Caps.OutputBytes = 32;
+                 Reject(() => RomProfile.Require(bad));
+                 bad = GoodRomDescriptor();
+                 bad.Attributes.Release = 2;
+                 Reject(() => RomProfile.Require(bad));
+                 bad = GoodRomDescriptor();
+                 bad.ValuesComplete = false;
+                 Reject(() => RomProfile.Require(bad));
+                 bad = GoodRomDescriptor();
+                 var fields = (List<object>)bad.ValueCapabilities[0]["value_caps"];
+                 ((Dictionary<string, object>)fields[0])["is_range"] = false;
+                 Reject(() => RomProfile.Require(bad));
+                 bad = GoodRomDescriptor();
+                 fields = (List<object>)bad.ValueCapabilities[1]["value_caps"];
+                 ((Dictionary<string, object>)fields[1])["report_id"] = 1;
+                 Reject(() => RomProfile.Require(bad));
+                 byte[] command = RomWire.Command(image, 7), api = RomProfile.ApiOutput(command);
+                 Check(api.Length == 49, "49 is API capacity, not command semantic length");
+                 for (int i = 0; i < 32; ++i)
+                     Check(api[i] == command[i], "all command bytes preserved");
+                 Wire.Zero(api, 32, 49);
+                 command[1] ^= 1;
+                 Check(api[1] != command[1], "native API buffer owns its copy");
+                 Reject(() => RomProfile.ApiOutput(new byte[32]));
+                 Reject(() => RomProfile.ApiOutput(new byte[65]));
+             });
+        Case(() =>
+             {
+                 var rom = new FixtureRom();
+                 var transfer = new RomTransfer();
+                 transfer.Run(rom, image, 19, () => false, logs.Add);
+                 Check(rom.Sent.Count == 9 && rom.Reads == 1,
+                       "command plus eight chunks then one status");
+                 Check(rom.Sent[0][0] == 1 && rom.Sent[8][0] == 2,
+                       "no separate JUMP/STOP opcode to ROM");
+                 Check(Object.Equals(logs[logs.Count - 2]["completed_bytes"], 14),
+                       "actual status count logged");
+                 Reject(() => transfer.Run(rom, image, 19, () => false, logs.Add));
+                 Check(rom.Sent.Count == 9 && rom.Reads == 1, "second attempt sends nothing");
+             });
+        Case(() =>
+             {
+                 for (int fail = 0; fail < 9; ++fail)
+                 {
+                     var rom = new FixtureRom { FailAt = fail };
+                     var transfer = new RomTransfer();
+                     Reject(() => transfer.Run(rom, image, 19, () => false, logs.Add));
+                     Check(rom.Sent.Count == fail && rom.Reads == 0,
+                           "native failure stops before next output/status");
+                     Reject(() => transfer.Run(rom, image, 19, () => false, logs.Add));
+                 }
+                 var padded = new FixtureRom { Count = 65 };
+                 Reject(() => new RomTransfer().Run(padded, image, 19, () => false, logs.Add));
+                 Check(Object.Equals(logs[logs.Count - 1]["completed_bytes"], 65),
+                       "padded rejection retains actual65 and raw bytes");
+                 for (int boundary = 0; boundary <= 9; ++boundary)
+                 {
+                     int left = boundary;
+                     var rom = new FixtureRom { SentOne = () => --left };
+                     Reject(() => new RomTransfer().Run(rom, image, 19, () => left == 0, logs.Add));
+                     Check(rom.Sent.Count == boundary && rom.Reads == 0,
+                           "cancellation stops at each output boundary");
+                 }
+             });
+        Case(
+            () =>
+            {
+                var p = new FixturePlatform();
+                var flow = new ReaderWorkflow();
+                var result =
+                    flow.Run(p, release, ReaderWorkflow.PathHash(p.Before.Path), p.Before.Port,
+                             false, null, 29, () => false, logs.Add, p.Clock);
+                Check(
+                    Object.Equals(result["status"], "reader-info-and-stop-accepted") &&
+                        p.Rom.Disposed && p.Reports.Disposed && p.Reports.Stopped &&
+                        p.Reports.Reads == 0,
+                    "INFO path owns/closes both transports, reads no NAND page, STOP acknowledged");
+                Check(p.Rom.Reads == 1 && p.Opens == 1 && p.Inventories == 3,
+                      "BLTS precedes reenumeration and INFO");
+                Reject(() => flow.Run(p, release, ReaderWorkflow.PathHash(p.Before.Path),
+                                      p.Before.Port, false, null, 29, () => false, logs.Add,
+                                      p.Clock));
+            });
+        Case(() =>
+             {
+                 for (int failure = 0; failure < 7; ++failure)
+                 {
+                     var p = new FixturePlatform();
+                     string path = ReaderWorkflow.PathHash(p.Before.Path);
+                     if (failure == 0)
+                         path = new string('0', 64);
+                     if (failure == 1)
+                         p.Rom.Count = 65;
+                     if (failure == 2)
+                         p.Missing = true;
+                     if (failure == 3)
+                         p.Ambiguous = true;
+                     if (failure == 4)
+                         p.After.Port = "different-port";
+                     if (failure == 5)
+                         p.Reports.Unknown = true;
+                     if (failure == 6)
+                         p.Reports.Reads = 1;
+                     Reject(() =>
+                                new ReaderWorkflow().Run(p, release, path, p.Before.Port, false,
+                                                         null, 29, () => false, logs.Add, p.Clock));
+                     Check(p.Reports.Reads == (failure == 6 ? 1u : 0u) && !p.Reports.Stopped,
+                           "failed identification does not read or send hidden STOP");
+                     if (failure <= 4)
+                         Check(p.Opens == 0, "bad ROM/transition never opens reader features");
+                     if (failure != 0)
+                         Check(p.Rom.Disposed, "ROM handle released on transition failure");
+                     if (failure >= 5)
+                         Check(p.Reports.Disposed, "reader handle released on INFO failure");
+                     if (failure == 2)
+                         Check(p.Clock.Now == 15000, "re-enumeration budget is finite");
+                 }
+             });
+        Case(() =>
+             {
+                 string a = DevicePath.LocationList(
+                     Encoding.Unicode.GetBytes("PCIROOT(0)#USBROOT(0)#USB(2)\0\0"));
+                 string b = DevicePath.LocationList(
+                     Encoding.Unicode.GetBytes("pciroot(0)#usbroot(0)#usb(2)\0\0"));
+                 Check(a == b, "same physical USB path is stable across case");
+                 Check(a != DevicePath.LocationList(
+                                Encoding.Unicode.GetBytes("PCIROOT(0)#USBROOT(0)#USB(3)\0\0")),
+                       "other port rejected");
+                 foreach (string value in new[] { "", "USB(2)\0", "USB(2)\0\0\0",
+                                                  "USB(2)\0USB(2)\0\0", "PCIROOT(0)\0\0" })
+                     Reject(() => DevicePath.LocationList(Encoding.Unicode.GetBytes(value)));
+                 var p = new FixturePlatform();
+                 Reject(() =>
+                            DevicePath.RequireRom(new List<ReaderEndpoint> { p.Before, p.After }));
+             });
+        Case(() =>
+             {
+                 Check(Marshal.SizeOf(typeof(ReaderOverlapped)) == (IntPtr.Size == 8 ? 32 : 20),
+                       "OVERLAPPED exact SDK size");
+                 Check(Marshal.OffsetOf(typeof(ReaderOverlapped), "Event").ToInt32() ==
+                           (IntPtr.Size == 8 ? 24 : 16),
+                       "OVERLAPPED event offset");
+                 Check(Marshal.SizeOf(typeof(ReaderDeviceInfo)) == (IntPtr.Size == 8 ? 32 : 28),
+                       "SP_DEVINFO_DATA exact size");
+                 Check(Marshal.SizeOf(typeof(ReaderPropertyKey)) == 20, "DEVPROPKEY exact size");
+                 Check(Marshal.SizeOf(typeof(ReaderJobLimits)) == (IntPtr.Size == 8 ? 144 : 112),
+                       "job extended limits exact size");
+                 Check(Marshal.OffsetOf(typeof(ReaderJobBasic), "Flags").ToInt32() == 16,
+                       "job flags offset");
+                 Check(Marshal.OffsetOf(typeof(ReaderJobLimits), "Io").ToInt32() ==
+                           (IntPtr.Size == 8 ? 64 : 48),
+                       "job IO counters offset");
+                 var method = typeof(RomNative).GetMethod(
+                     "HidD_SetOutputReport", BindingFlags.Static | BindingFlags.NonPublic);
+                 Check(method.ReturnType == typeof(byte) &&
+                           method.GetParameters()[2].ParameterType == typeof(uint),
+                       "BOOLEAN/ULONG output ABI");
+             });
+        if (Environment.OSVersion.Platform == PlatformID.Win32NT)
+            Case(() =>
+                 {
+                     string exe = Assembly.GetExecutingAssembly().Location;
+                     foreach (string mode in new[] { "success", "hang", "cancel", "malformed" })
+                     {
+                         var output = new StringWriter();
+                         var elapsed = Stopwatch.StartNew();
+                         if (mode == "success")
+                         {
+                             var result = WorkerSupervisor.Run(exe, "--contract-child success",
+                                                               Data.Map("test", "往返测试"), output,
+                                                               () => false, null, 5000);
+                             Check(Object.Equals(result["status"], "fake-success") &&
+                                       Object.Equals(result["message"], "往返测试"),
+                                   "real Windows supervised child completes with Unicode " +
+                                   "handshake/logs");
+                         }
+                         else
+                         {
+                             Reject(() => WorkerSupervisor.Run(exe, "--contract-child " + mode,
+                                                               Data.Map("test", true), output,
+                                                               () => mode == "cancel" &&
+                                                                     elapsed.ElapsedMilliseconds >=
+                                                                         100,
+                                                               null, 400));
+                             Check(elapsed.ElapsedMilliseconds < 6500,
+                                   "hang/cancel/malformed bounded with worker exit observed");
+                         }
+                         Check(output.ToString().Contains("worker-exit"),
+                               "real process lifecycle receipt retained");
+                     }
+                 });
+    }
+    internal static int ContractChild(string mode)
+    {
+        Console.InputEncoding = new UTF8Encoding(false, true);
+        Console.OutputEncoding = new UTF8Encoding(false, true);
+        string line = Console.ReadLine(); // Same pre-job handshake, without a device API.
+        if (mode == "success")
+        {
+            var request = Data.Serializer().DeserializeObject(line) as Dictionary<string, object>;
+            if (request == null || !Object.Equals(request["test"], "往返测试"))
+                return 3;
+            Console.WriteLine(Data.Serializer().Serialize(
+                Data.Map("event", "result", "status", "fake-success", "message", request["test"])));
+            return 0;
+        }
+        if (mode == "malformed")
+        {
+            Console.WriteLine("{}");
+            return 1;
+        }
+        Thread.Sleep(30000);
+        return 2;
+    }
+}
+}

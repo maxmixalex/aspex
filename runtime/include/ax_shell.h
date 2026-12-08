@@ -2,6 +2,7 @@
 #define ASPEX_RUNTIME_SHELL_H
 #include "aspex.h"
 #include "ax_migration_status.h"
+#include "ax_storage_view.h"
 
 #define AX_MAINTENANCE_APP_ID 0x4158554eu
 #define AX_DIAGNOSTIC_APP_ID 0x41584447u
@@ -94,6 +95,10 @@ struct ax_shell_ops {
    * 2 Simplified Chinese) into the Runtime session. No Shell pointer escapes.
    * Applications only receive a frozen read-only snapshot on their next run. */
   ax_status (*set_ui_language)(void*, ax_u32 language);
+  /* Synchronous optional presentation bridge. Zero sectors starts USB; a
+   * nonzero value creates a volume through the normal admission checks.
+   * The renderer stays in the Shell module and never survives this call. */
+  ax_status (*storage_session)(void*, ax_u32 sectors, const struct ax_storage_presenter*);
 };
 
 ax_status ax_shell_run(const struct ax_api*, const struct ax_shell_ops*);

@@ -80,6 +80,12 @@ void ax_boot_open_shell(void) {
   }
   int confirm = 0;
   while (status) {
+#if defined(ASPEX_EXPERIMENTAL_HOME_INPUT)
+    if (status == AX_BOOT_HOME_INPUT_CANCELLED) {
+      ax_catalog_message("Home input changed.\nThe result was not inserted.", 0);
+      break;
+    }
+#endif
     if (!surface()) {
       ax_catalog_message("Aspex could not start.", status);
       return;

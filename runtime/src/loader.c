@@ -504,7 +504,11 @@ int32_t axl_invoke(struct axl_image* im, const struct ax_api* api, const struct 
       return AXL_E_RETURN;
   if (s != AX_OK)
     return AXL_E_APP;
-  if (out->kind != AX_RESULT_U32 && out->kind != AX_RESULT_OBJECT)
+  if (out->kind != AX_RESULT_U32 && out->kind != AX_RESULT_OBJECT
+#if defined(ASPEX_EXPERIMENTAL_HOME_INPUT)
+      && !(out->kind == AX_RESULT_HOME_INPUT && (api->capabilities & AX_CAP_HOME_INPUT))
+#endif
+  )
     return AXL_E_RETURN;
   return AXL_OK;
 }

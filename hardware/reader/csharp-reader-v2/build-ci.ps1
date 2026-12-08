@@ -25,7 +25,7 @@ $sources = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' -File | Sor
 $sources += @((Join-Path $PSScriptRoot '../csharp-metadata-v2/MetadataV2.cs'),(Join-Path $PSScriptRoot '../csharp-metadata-v2/ValueCaps.cs'))
 $commands = [Collections.Generic.List[object]]::new()
 function Compile([string]$Target, [string]$Platform) {
-    $argv = @('/nologo','/noconfig','/target:exe',"/platform:$Platform",'/langversion:5','/optimize+','/warnaserror+',
+    $argv = @('/nologo','/noconfig','/target:exe',"/platform:$Platform",'/codepage:65001','/langversion:5','/optimize+','/warnaserror+',
         '/r:System.dll','/r:System.Core.dll','/r:System.Web.Extensions.dll','/main:Aspex.ReaderV2.Program',
         "/win32manifest:$PSScriptRoot/app.manifest", "/out:$Target") + $sources
     $commands.Add(@{ executable=$compiler; arguments=$argv })
@@ -48,20 +48,20 @@ foreach ($platform in @('x86','x64')) {
     $nativeExe = Join-Path $evidence "abi-$platform.exe"
     $nativeObj = Join-Path $evidence "abi-$platform.obj"
     $script = Join-Path $evidence "abi-$platform.cmd"
-    $text = "@echo off`r`ncall `"$vcvars`" $platform >nul`r`nif errorlevel 1 exit /b 1`r`ncl.exe /nologo /W4 /WX /TC `"$probe`" /Fe:`"$nativeExe`" /Fo:`"$nativeObj`" /link hid.lib`r`n"
+    $text = "@echo off`r`ncall `"$vcvars`" $platform >nul`r`nif errorlevel 1 exit /b 1`r`ncl.exe /nologo /W4 /WX /TC `"$probe`" /Fe:`"$nativeExe`" /Fo:`"$nativeObj`" /link hid.lib setupapi.lib cfgmgr32.lib`r`n"
     [IO.File]::WriteAllText($script,$text,[Text.ASCIIEncoding]::new())
     $commands.Add(@{ executable=$env:ComSpec; arguments=@('/d','/c',$script); script_contents=$text; source_sha256=(Hash $probe) })
     & $env:ComSpec /d /c $script
     if ($LASTEXITCODE -ne 0) { throw "SDK probe compile failed: $platform" }
     $native = (& $nativeExe | Out-String) | ConvertFrom-Json
-    if ($LASTEXITCODE -ne 0 -or $native.status -ne 'passed' -or $native.boolean_bytes -ne 1 -or $native.ulong_bytes -ne 4 -or $native.pointer_bytes -ne $managed.pointer_bytes -or !$native.feature_signatures_linked -or $native.native_device_calls -ne 0) { throw "Native SDK signature mismatch: $platform" }
+    if ($LASTEXITCODE -ne 0 -or $native.status -ne 'passed' -or $native.boolean_bytes -ne 1 -or $native.ulong_bytes -ne 4 -or $native.pointer_bytes -ne $managed.pointer_bytes -or !$native.feature_signatures_linked -or !$native.rom_and_job_signatures_linked -or $native.native_device_calls -ne 0) { throw "Native SDK signature mismatch: $platform" }
     Json (Join-Path $evidence "sdk-features-$platform.json") $native
     $contracts[$platform] = @{ managed=$managed; sdk=$native; executable_sha256=(Hash $target); sdk_executable_sha256=(Hash $nativeExe) }
 }
 $program = Join-Path $kit 'Aspex.ReaderV2.Contracts.exe'
 Compile $program 'anycpu'
 foreach ($source in $sources) { Copy-Item -LiteralPath $source -Destination $kit }
-foreach ($name in @('app.manifest','Aspex.ReaderV2.Contracts.exe.config','README.md','ROM_PROTOCOL.md','ReaderV2.csproj')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $kit }
+foreach ($name in @('app.manifest','Aspex.ReaderV2.Contracts.exe.config','README.md','ROM_PROTOCOL.md','LIVE_README.md','ReaderV2.csproj')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $kit }
 $content = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'build.cmd')).Replace("`r`n","`n").Replace("`n","`r`n")
 [IO.File]::WriteAllText((Join-Path $kit 'build.cmd'),$content,[Text.ASCIIEncoding]::new())
 Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination $kit

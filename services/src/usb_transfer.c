@@ -3,6 +3,7 @@
 #include "ax_exchange.h"
 #include "ax_usb_msc.h"
 #include "aspex_text.h"
+#include "ax_storage_view.h"
 
 static void clear_surface(void* surface) {
   for (ax_i32 y = 0; y < 127; ++y)
@@ -20,33 +21,37 @@ static void number(void* surface, ax_i32 x, ax_i32 y, ax_u32 value) {
   } while (value);
   text(surface, x, y, digits + index);
 }
-static void draw_status(void* surface, const struct ax_usb_msc_status* status, ax_u32 recovery) {
+/* The archive/recovery entry can run without a Shell module. Its small
+ * resident fallback uses no original font/pager calls during USB ownership.
+ * The complete bilingual renderer belongs to the unloadable Shell. */
+static void draw_view(void* surface, const struct ax_storage_presenter* presenter, ax_u32 phase,
+                      ax_u32 flags, ax_u32 read_kib, ax_u32 written_kib) {
+  struct ax_storage_view view = {sizeof(view), phase, flags, read_kib, written_kib};
+  if (presenter) {
+    presenter->draw(presenter->context, &view);
+    return;
+  }
   clear_surface(surface);
-  text(surface, 61, 8, "ASPEX USB TRANSFER");
-  ax_services.line(surface, 8, 22, 247, 22, 7);
-  text(surface, 10, 33,
-       status->ejected     ? "FINISHING SAFE EJECT"
-       : status->connected ? "CONNECTED TO COMPUTER"
-                           : "CONNECT A USB CABLE");
-  text(surface, 10, 49, "COPY AXF FILES TO ANY FOLDER");
-  text(surface, 10, 66, "READ KB");
-  number(surface, 112, 66, status->read_sectors / 2u);
-  text(surface, 10, 81, "WRITTEN KB");
-  number(surface, 112, 81, status->written_sectors / 2u);
-  text(surface, 10, 97,
-       status->last_error ? "TRANSFER ERROR  CHECK COMPUTER"
-       : recovery         ? "CHECK AND REPAIR VOLUME ON PC"
-                          : "EJECT DISK ON PC TO FINISH");
-  text(surface, 10, 114, "F6 EXIT");
-}
-static void draw_confirmation(void* surface, int disconnected) {
-  clear_surface(surface);
-  text(surface, 22, 12, disconnected ? "USB CABLE DISCONNECTED" : "STOP WITHOUT SAFE EJECT");
-  ax_services.line(surface, 8, 27, 247, 27, 7);
-  text(surface, 16, 42, "UNFINISHED FILES MAY BE LOST");
-  text(surface, 16, 58, "VOLUME WILL NEED CHECKING");
-  text(surface, 16, 85, "F1 CONTINUE USB MODE");
-  text(surface, 16, 108, "F6 STOP AND RETURN");
+  text(surface, 8, 8, "Aspex storage");
+  if (phase == AX_STORAGE_VIEW_USB) {
+    text(surface, 8, 32, flags & AX_STORAGE_VIEW_CONNECTED ? "USB connected" : "Connect USB cable");
+    text(surface, 8, 50,
+         flags & AX_STORAGE_VIEW_ERROR   ? "Transfer error; check host"
+         : flags & AX_STORAGE_VIEW_DIRTY ? "Repair disk on computer"
+                                         : "Eject disk on computer");
+    text(surface, 8, 72, "Read / write KiB");
+    number(surface, 8, 90, read_kib);
+    number(surface, 140, 90, written_kib);
+    text(surface, 8, 114, "F6 Exit");
+  } else if (phase == AX_STORAGE_VIEW_CONFIRM) {
+    text(surface, 8, 32, "Unsaved files may be lost.");
+    text(surface, 8, 50, "Disk check required.");
+    text(surface, 8, 94, "F1 Resume");
+    text(surface, 8, 114, "F6 Stop");
+  } else {
+    text(surface, 8, 32, phase == AX_STORAGE_VIEW_CREATE ? "Creating disk" : "Finishing transfer");
+    text(surface, 8, 52, "Keep power on.");
+  }
 }
 ax_status ax_storage_status(void* context, struct ax_storage_status* output) {
   struct ax_service_scope* scope = ax_resource_scope(context);
@@ -68,7 +73,8 @@ ax_status ax_storage_status(void* context, struct ax_storage_status* output) {
   }
   return result;
 }
-ax_status ax_storage_create(void* context, ax_u32 sectors) {
+static ax_status storage_create(void* context, ax_u32 sectors,
+                                const struct ax_storage_presenter* presenter) {
   struct ax_service_scope* scope = ax_resource_scope(context);
   if (!scope)
     return AX_E_ARGUMENT;
@@ -89,11 +95,7 @@ ax_status ax_storage_create(void* context, ax_u32 sectors) {
     return permitted;
   void* surface = ax_app_managed_surface(scope);
   if (surface) {
-    clear_surface(surface);
-    text(surface, 40, 32, "PREPARING ASPEX FILESYSTEM");
-    text(surface, 40, 57, "KEEP THE CALCULATOR ON");
-    text(surface, 40, 82, "ALLOCATING KB");
-    number(surface, 160, 82, sectors / 2u);
+    draw_view(surface, presenter, AX_STORAGE_VIEW_CREATE, AX_STORAGE_VIEW_FULL, sectors / 2u, 0);
   }
   ax_status result = ax_exchange_stock_open(sectors, &volume);
   if (result == AX_OK) {
@@ -103,7 +105,7 @@ ax_status ax_storage_create(void* context, ax_u32 sectors) {
   ax_app_managed_redraw(scope);
   return result;
 }
-ax_status ax_storage_transfer(void* context) {
+static ax_status storage_transfer(void* context, const struct ax_storage_presenter* presenter) {
   struct ax_service_scope* scope = ax_resource_scope(context);
   if (!scope)
     return AX_E_ARGUMENT;
@@ -141,22 +143,37 @@ ax_status ax_storage_transfer(void* context) {
     if (status.ejected && !stopping && !confirmation) {
       stopping = 1;
       force = 0;
+      draw_view(surface, presenter, AX_STORAGE_VIEW_FINISH, AX_STORAGE_VIEW_FULL, 0, 0);
     }
     if (saw_connection && !status.connected && !status.ejected && !confirmation && !stopping) {
       confirmation = 1;
-      draw_confirmation(surface, 1);
+      draw_view(surface, presenter, AX_STORAGE_VIEW_CONFIRM,
+                AX_STORAGE_VIEW_FULL | AX_STORAGE_VIEW_DISCONNECTED, 0, 0);
     }
     if (stopping) {
       result = ax_usb_msc_stop((ax_u32)force);
       if (result != AX_EXCHANGE_E_BUSY)
         break;
     }
-    if (!confirmation &&
+    if (!confirmation && !stopping &&
         (first_frame || status.connected != previous.connected ||
-         status.ejected != previous.ejected || status.read_sectors != previous.read_sectors ||
-         status.written_sectors != previous.written_sectors ||
+         status.ejected != previous.ejected ||
+         status.read_sectors / 2u != previous.read_sectors / 2u ||
+         status.written_sectors / 2u != previous.written_sectors / 2u ||
          status.last_error != previous.last_error)) {
-      draw_status(surface, &status, volume_status.dirty);
+      ax_u32 flags =
+          (first_frame || status.connected != previous.connected ||
+                   status.ejected != previous.ejected || status.last_error != previous.last_error
+               ? AX_STORAGE_VIEW_FULL
+               : 0) |
+          (status.connected ? AX_STORAGE_VIEW_CONNECTED : 0) |
+          (status.last_error ? AX_STORAGE_VIEW_ERROR : 0) |
+          (volume_status.dirty ? AX_STORAGE_VIEW_DIRTY : 0) |
+          (status.read_sectors / 2u != previous.read_sectors / 2u ? AX_STORAGE_VIEW_READ : 0) |
+          (status.written_sectors / 2u != previous.written_sectors / 2u ? AX_STORAGE_VIEW_WRITTEN
+                                                                        : 0);
+      draw_view(surface, presenter, AX_STORAGE_VIEW_USB, flags, status.read_sectors / 2u,
+                status.written_sectors / 2u);
       previous = status;
       first_frame = 0;
     }
@@ -165,7 +182,7 @@ ax_status ax_storage_transfer(void* context) {
       if (!force && (key == AX_KEY_F6 || key == AX_KEY_ON_C)) {
         stopping = 0;
         confirmation = 1;
-        draw_confirmation(surface, 0);
+        draw_view(surface, presenter, AX_STORAGE_VIEW_CONFIRM, AX_STORAGE_VIEW_FULL, 0, 0);
       }
       continue;
     }
@@ -178,9 +195,7 @@ ax_status ax_storage_transfer(void* context) {
         force = 1;
         stopping = 1;
         confirmation = 0;
-        clear_surface(surface);
-        text(surface, 37, 51, "STOPPING USB TRANSFERS");
-        text(surface, 37, 72, "KEEP THE CALCULATOR ON");
+        draw_view(surface, presenter, AX_STORAGE_VIEW_FINISH, AX_STORAGE_VIEW_FULL, 0, 0);
       }
     } else if (key == AX_KEY_F6 || key == AX_KEY_ON_C) {
       /* Before any host command, normal stop safely cancels an unused mode.
@@ -189,7 +204,7 @@ ax_status ax_storage_transfer(void* context) {
       if (result != AX_EXCHANGE_E_BUSY)
         break;
       confirmation = 1;
-      draw_confirmation(surface, 0);
+      draw_view(surface, presenter, AX_STORAGE_VIEW_CONFIRM, AX_STORAGE_VIEW_FULL, 0, 0);
     }
   }
   /* stop only returns a terminal status after restoring HID and detaching
@@ -201,6 +216,20 @@ ax_status ax_storage_transfer(void* context) {
   if (result != AX_OK)
     return result;
   return volume_status.dirty ? AX_E_DIRTY : AX_OK;
+}
+
+ax_status ax_storage_create(void* context, ax_u32 sectors) {
+  return storage_create(context, sectors, 0);
+}
+ax_status ax_storage_transfer(void* context) {
+  return storage_transfer(context, 0);
+}
+ax_status ax_storage_session(void* context, ax_u32 sectors,
+                             const struct ax_storage_presenter* presenter) {
+  if (!presenter || presenter->size < sizeof(*presenter) || !presenter->draw)
+    return AX_E_ARGUMENT;
+  return sectors ? storage_create(context, sectors, presenter)
+                 : storage_transfer(context, presenter);
 }
 
 ax_status ax_storage_resize(void* context, ax_u32 sectors) {

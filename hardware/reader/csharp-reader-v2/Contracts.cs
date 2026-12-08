@@ -738,6 +738,7 @@ internal static partial class Contracts
              });
         int arm = vectorPath == null ? 0 : ArmVectors(vectorPath);
         int rom = RomContracts(vectorPath);
+        WorkflowContracts();
         return new Dictionary<string, object> { { "schema", "aspex.csharp-reader-v2-contracts.v1" },
                                                 { "status", "passed" },
                                                 { "cases", cases },
@@ -746,7 +747,7 @@ internal static partial class Contracts
                                                 { "synthetic_rom_vectors", rom },
                                                 { "native_device_calls", 0 },
                                                 { "physical_device_acceptance", false },
-                                                { "rom_download_implemented", false },
+                                                { "rom_download_implemented", true },
                                                 { "rom_codec_implemented", true },
                                                 { "pointer_bytes", IntPtr.Size },
                                                 { "feature_bytes", 2145 },

@@ -7,6 +7,14 @@
 #include "ax_native_migration.h"
 #include "system_services.h"
 #include "ax_exchange.h"
+#include "ax_transfer.h"
+#if defined(ASPEX_EXPERIMENTAL_HOME_INPUT)
+#define LAUNCH_SUCCEEDED(status) ((status) >= 0)
+#define SESSION_SUCCEEDED(status) ((status) >= 0)
+#else
+#define LAUNCH_SUCCEEDED(status) (!(status))
+#define SESSION_SUCCEEDED(status) ((status) == AX_OK || (status) == AX_SHELL_RESTART)
+#endif
 #if defined(ASPEX_SPLIT_SHELL)
 #include "ax_module.h"
 #endif
@@ -66,7 +74,15 @@ static ax_status set_ui_language(void* context, ax_u32 language) {
   if (environment->running || environment->diagnostic_armed)
     return AX_E_BUSY;
   environment->ui_language = language;
+  environment->shell->ui_language = language;
   return AX_OK;
+}
+static ax_status storage_session(void* context, ax_u32 sectors,
+                                 const struct ax_storage_presenter* presenter) {
+  struct environment* environment = context;
+  if (!environment || !environment->shell || environment->running || environment->diagnostic_armed)
+    return AX_E_BUSY;
+  return ax_storage_session(environment->shell, sectors, presenter);
 }
 #define MAINTENANCE_CAPS AX_PLATFORM_MAINTENANCE_CAPS
 _Static_assert(AX_DIAGNOSTIC_APP_ID == AX_BOOT_MAINTENANCE_APP_ID, "diagnostic identity");
@@ -77,20 +93,19 @@ static ax_status migrate(void* context) {
   return ax_stock_environment_prepare(environment->shell);
 }
 static ax_status loader_status(int32_t status) {
-  if (!status)
-    return AX_OK;
-  if (status == AXL_E_RESOURCE || status == AXL_E_EXHAUSTED)
-    return AX_E_RESOURCE;
-  if (status == AXL_E_NOFILE || status == AXL_E_NOTFOUND)
-    return AX_E_NOT_FOUND;
-  if (status == AXL_E_IO)
-    return AX_E_IO;
-  if (status == AXL_E_BUSY)
-    return AX_E_BUSY;
-  if (status == AXL_E_ABI || status == AXL_E_PLATFORM || status == AXL_E_REVISION ||
-      status == AXL_E_CAP)
-    return AX_E_ABI;
-  return AX_E_TYPE;
+  /* Private loader errors occupy a small negative range. Keep the public
+   * mapping in bytes instead of resident ARM comparisons. Reserved values
+   * and values outside the table retain the generic type error. */
+  static const int8_t errors[] = {
+      AX_OK,     AX_E_NOT_FOUND, AX_E_TYPE,     AX_E_ABI,  AX_E_ABI,  AX_E_ABI,       AX_E_ABI,
+      AX_E_TYPE, AX_E_RESOURCE,  AX_E_TYPE,     AX_E_TYPE, AX_E_TYPE, AX_E_NOT_FOUND, AX_E_TYPE,
+      AX_E_BUSY, AX_E_IO,        AX_E_TYPE,     AX_E_TYPE, AX_E_TYPE, AX_E_TYPE,      AX_E_TYPE,
+      AX_E_TYPE, AX_E_TYPE,      AX_E_RESOURCE, AX_E_TYPE,
+  };
+  _Static_assert(sizeof(errors) == 1u - AXL_E_ARGUMENT, "loader status extent");
+  /* Unsigned subtraction also handles INT32_MIN without signed overflow. */
+  uint32_t index = 0u - (uint32_t)status;
+  return index < sizeof(errors) ? errors[index] : AX_E_TYPE;
 }
 static ax_status defer_launch(void* context, const char* path, const void* snapshot, ax_u32 bytes) {
   struct environment* environment = context;
@@ -145,6 +160,11 @@ static ax_status launch(void* context, const char* path, ax_i32* app_result) {
      * execution image is live. These are Shell-owned session operations. */
     api.storage = 0;
     api.capabilities &= ~AX_CAP_STORAGE_MANAGEMENT;
+#if defined(ASPEX_EXPERIMENTAL_HOME_INPUT)
+    const struct ax_boot_home_input* home = ax_boot_home_provider(environment->boot);
+    if (home)
+      api.capabilities |= AX_CAP_HOME_INPUT;
+#endif
     if (!status && (image.h.caps & AX_CAP_STORAGE_MANAGEMENT))
       status = AX_E_ABI;
     if (!status)
@@ -156,12 +176,20 @@ static ax_status launch(void* context, const char* path, ax_i32* app_result) {
       status = AX_E_TYPE;
     }
     *app_result = trace.app_status ? trace.app_status : (ax_i32)result.value.number;
+#if defined(ASPEX_EXPERIMENTAL_HOME_INPUT)
+    if (!status && result.kind == AX_RESULT_HOME_INPUT) {
+      status = home ? home->capture(home->context, result.value.input) : AX_E_UNAVAILABLE;
+      if (!status)
+        status = AX_BOOT_HOME_INPUT_READY;
+      *app_result = 0;
+    }
+#endif
     ax_status cleaned = finish_scope(&child, &restore);
-    if (!status && cleaned)
+    if (LAUNCH_SUCCEEDED(status) && cleaned)
       status = AX_E_IO;
   }
   int32_t unloaded = finish_image(&image);
-  if (!status && unloaded)
+  if (LAUNCH_SUCCEEDED(status) && unloaded)
     status = loader_status(unloaded);
   /* The callback belongs to this still-loaded Runtime, not the AXF. Keep
    * running set until the native frame has restored the original display. */
@@ -322,7 +350,7 @@ static uintptr_t startup_diagnostic(const struct ax_boot_api* boot,
 static ax_status run_shell(const struct ax_boot_api* boot, const struct ax_api* api,
                            const struct ax_shell_ops* operations) {
 #if defined(ASPEX_SPLIT_SHELL)
-  if (boot->abi_version < 0x10005u || boot->bytes < sizeof(*boot) ||
+  if (boot->abi_version < 0x10005u || boot->bytes < offsetof(struct ax_boot_api, home_input) ||
       !(boot->capabilities & AX_BOOT_CAP_SHELL_MODULE) || !boot->shell_module)
     return AX_E_ABI;
   struct ax_module_image image = {0};
@@ -378,7 +406,8 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api* boot,
       .defer_launch = defer_launch,
       .storage_usage = storage_usage,
       .storage_plan = storage_plan,
-      .set_ui_language = set_ui_language};
+      .set_ui_language = set_ui_language,
+      .storage_session = storage_session};
   struct shell_handoff resume = {0};
   ax_status status;
   for (;;) {
@@ -397,6 +426,13 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api* boot,
     resume = environment.pending;
     environment.pending = (struct shell_handoff){0};
     operations.launch_status = launch(&environment, resume.path, &operations.launch_result);
+#if defined(ASPEX_EXPERIMENTAL_HOME_INPUT)
+    if (operations.launch_status == AX_BOOT_HOME_INPUT_READY) {
+      ax_stock_release(resume.allocation);
+      status = AX_BOOT_HOME_INPUT_READY;
+      break;
+    }
+#endif
     operations.resume = resume.allocation;
     operations.resume_bytes = resume.bytes;
   }
@@ -408,7 +444,7 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api* boot,
   ax_status cleaned = finish_scope(&scope, 0);
   environment.shell = 0;
   int32_t synced = ax_stock_storage_sync();
-  if ((status == AX_OK || status == AX_SHELL_RESTART) && (cleaned || synced))
+  if (SESSION_SUCCEEDED(status) && (cleaned || synced))
     status = AX_E_IO;
   if (status == AX_SHELL_RESTART)
     status = environment.diagnostic_armed ? AX_OK : AX_E_ARGUMENT;

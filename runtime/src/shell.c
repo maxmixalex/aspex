@@ -2465,6 +2465,87 @@ static ax_status confirm_storage_plan(struct shell* s, ax_u32 sectors, int grow)
       return AX_E_CANCELLED;
   }
 }
+/* Presentation code and strings live with the Shell, and disappear before an
+ * AXF runs. USB owns only the borrowed synchronous callback during this call. */
+static void storage_draw(void* context, const struct ax_storage_view* view) {
+  struct shell* s = context;
+  if (!view || view->size < sizeof(*view) || view->phase > AX_STORAGE_VIEW_CREATE)
+    return;
+  int full = (view->flags & AX_STORAGE_VIEW_FULL) || view->phase != AX_STORAGE_VIEW_USB;
+  if (full) {
+    if (!clear(s))
+      return;
+    title(s, tr(s, view->phase == AX_STORAGE_VIEW_CREATE ? AXS_CREATING_ASPEX_DISK
+                                                         : AXS_USB_TRANSFER));
+    int confirmation = view->phase == AX_STORAGE_VIEW_CONFIRM;
+    const char* labels[6] = {confirmation ? tr(s, AXS_USB_RESUME) : "",
+                             "",
+                             "",
+                             "",
+                             "",
+                             confirmation                         ? tr(s, AXS_USB_STOP)
+                             : view->phase == AX_STORAGE_VIEW_USB ? tr(s, AXS_EXIT)
+                                                                  : ""};
+    softkeys(s, labels);
+  }
+  if (view->phase == AX_STORAGE_VIEW_USB) {
+    if (full) {
+      text_box(s, 12, 28, 232, 14,
+               tr(s, view->flags & AX_STORAGE_VIEW_CONNECTED ? AXS_USB_CONNECTED
+                                                             : AXS_USB_CONNECT_CABLE),
+               AX_LCD_BLACK);
+      text_box(s, 12, 46, 232, 14,
+               tr(s, view->flags & AX_STORAGE_VIEW_ERROR   ? AXS_USB_TRANSFER_ERROR
+                     : view->flags & AX_STORAGE_VIEW_DIRTY ? AXS_USB_REPAIR_COMPUTER
+                                                           : AXS_USB_EJECT_COMPUTER),
+               AX_LCD_DARK);
+      text_box(s, 12, 68, 112, 14, tr(s, AXS_USB_READ_KIB), AX_LCD_DARK);
+      text_box(s, 140, 68, 104, 14, tr(s, AXS_USB_WRITTEN_KIB), AX_LCD_DARK);
+    }
+    char value[11];
+    if (full || (view->flags & AX_STORAGE_VIEW_READ)) {
+      fill(s, 12, 86, 112, 14, AX_LCD_WHITE);
+      number(value, view->read_kib);
+      text_box(s, 12, 86, 112, 14, value, AX_LCD_BLACK);
+    }
+    if (full || (view->flags & AX_STORAGE_VIEW_WRITTEN)) {
+      fill(s, 140, 86, 104, 14, AX_LCD_WHITE);
+      number(value, view->written_kib);
+      text_box(s, 140, 86, 104, 14, value, AX_LCD_BLACK);
+    }
+  } else if (view->phase == AX_STORAGE_VIEW_CONFIRM) {
+    text_box(s, 12, 28, 232, 14,
+             tr(s, view->flags & AX_STORAGE_VIEW_DISCONNECTED ? AXS_USB_DISCONNECTED
+                                                              : AXS_USB_STOP_WITHOUT_EJECT),
+             AX_LCD_BLACK);
+    text_box(s, 12, 51, 232, 14, tr(s, AXS_USB_UNFINISHED_LOST), AX_LCD_BLACK);
+    text_box(s, 12, 69, 232, 14, tr(s, AXS_USB_CHECK_REQUIRED), AX_LCD_DARK);
+  } else {
+    text_box(
+        s, 12, 32, 232, 14,
+        tr(s, view->phase == AX_STORAGE_VIEW_CREATE ? AXS_CREATING_ASPEX_DISK : AXS_USB_FINISHING),
+        AX_LCD_BLACK);
+    text_box(s, 12, 52, 232, 14, tr(s, AXS_PLEASE_KEEP_THE_CALCULATOR_ON), AX_LCD_DARK);
+    if (view->phase == AX_STORAGE_VIEW_CREATE) {
+      char value[16];
+      append(number(value, view->read_kib), " KiB");
+      text_box(s, 12, 76, 112, 14, tr(s, AXS_CAPACITY), AX_LCD_DARK);
+      text_box(s, 140, 76, 104, 14, value, AX_LCD_BLACK);
+    }
+  }
+  present(s);
+}
+static ax_status storage_session(struct shell* s, ax_u32 sectors) {
+  if (s->ops &&
+      s->ops->size >= __builtin_offsetof(struct ax_shell_ops, storage_session) +
+                          sizeof(s->ops->storage_session) &&
+      s->ops->storage_session) {
+    const struct ax_storage_presenter presenter = {sizeof(presenter), s, storage_draw};
+    return s->ops->storage_session(s->ops->context, sectors, &presenter);
+  }
+  return sectors ? s->api->storage->create(s->api->context, sectors)
+                 : s->api->storage->transfer(s->api->context);
+}
 static ax_status create_volume(struct shell* s) {
   ax_u32 sectors = disk_size_choice(s, 0);
   if (!sectors)
@@ -2476,7 +2557,7 @@ static ax_status create_volume(struct shell* s) {
     return status == AX_E_CANCELLED ? AX_MIGRATION_NEEDS_VOLUME : status;
   busy(s, tr(s, AXS_CREATING_ASPEX_DISK), description);
   invalidate_capacity(s);
-  return s->api->storage->create(s->api->context, sectors);
+  return storage_session(s, sectors);
 }
 static void read_storage_usage(struct shell* s) {
   zero(&s->usage, sizeof(s->usage));
@@ -2662,7 +2743,7 @@ static void disk_menu(struct shell* s) {
   int selected = choice(s, tr(s, AXS_ASPEX_DISK), items, count);
   ax_status status;
   if (selected == 0) {
-    status = s->api->storage->transfer(s->api->context);
+    status = storage_session(s, 0);
     invalidate_capacity(s);
     original_language(s);
     s->screen = s->api->managed_surface(s->api->context);

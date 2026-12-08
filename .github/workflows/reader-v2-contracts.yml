@@ -50,6 +50,9 @@ jobs:
             build/reader-v2/host.log
             build/reader-v2/legacy-v1-checks.json
             build/reader-v2/payload/build.json
+            build/reader-v2/payload/aspex-nand-reader.bin
+            build/reader-v2/payload/aspex-nand-reader.sb
+            build/reader-v2/payload/aspex-nand-reader.elf
           if-no-files-found: error
           retention-days: 7
   windows:
@@ -78,5 +81,20 @@ jobs:
             dist/windows-reader-v2-contracts/build-receipt.json
             dist/windows-reader-v2-contracts/validation/*.json
             dist/windows-reader-v2-contracts/validation/abi-features.c
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Build pinned SRAM candidate without opening a device
+        shell: pwsh
+        run: ./hardware/reader/csharp-reader-v2/build-live-ci.ps1 -ArmContracts ./arm-contracts
+      - name: Retain review candidate and exact receipts; no physical acceptance claim
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: reader-v2-windows-review-candidate
+          path: |
+            dist/windows-reader-v2-candidate/aspex-nand-backup-candidate.zip
+            dist/windows-reader-v2-candidate/aspex-nand-backup-candidate.zip.sha256
+            dist/windows-reader-v2-candidate/build-receipt.json
+            dist/windows-reader-v2-candidate/validation/*.json
           if-no-files-found: error
           retention-days: 7

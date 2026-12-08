@@ -23,7 +23,9 @@ def digest(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-def build(out: Path, recovery_runtime: Path | None = None) -> None:
+def build(
+    out: Path, recovery_runtime: Path | None = None, *, experimental_home_input: bool = False
+) -> None:
     out.mkdir(parents=True, exist_ok=False)
     sources = [
         "integration/entry.S",
@@ -44,6 +46,8 @@ def build(out: Path, recovery_runtime: Path | None = None) -> None:
         "catalog/src/shim_ui.c",
         "catalog/src/shim_transfer.S",
     ]
+    if experimental_home_input:
+        sources += ["bootstrap/src/home_input.c", "bootstrap/src/home_input19148.c"]
     tracked = [
         *sources,
         "bootstrap/include/aspex_boot.h",
@@ -60,6 +64,8 @@ def build(out: Path, recovery_runtime: Path | None = None) -> None:
         "catalog/tools/build_hooks.py",
         "sdk/include/aspex_text.h",
     ]
+    if experimental_home_input:
+        tracked.append("bootstrap/src/home_input.h")
     for rel in tracked:
         dest = out / "source-snapshot" / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -97,6 +103,8 @@ def build(out: Path, recovery_runtime: Path | None = None) -> None:
         "-Wextra",
         "-Werror",
     ]
+    if experimental_home_input:
+        flags.append("-DASPEX_EXPERIMENTAL_HOME_INPUT=1")
     includes = [
         "bootstrap/include",
         "bootstrap/src",
@@ -113,6 +121,11 @@ def build(out: Path, recovery_runtime: Path | None = None) -> None:
             [
                 "arm-none-eabi-gcc",
                 *flags,
+                *(
+                    ["-marm", "-fno-optimize-sibling-calls"]
+                    if source == "bootstrap/src/home_input19148.c"
+                    else []
+                ),
                 *(["-std=c11"] if source.endswith(".c") else []),
                 *["-I" + x for x in includes],
                 "-c",
@@ -189,7 +202,12 @@ def build(out: Path, recovery_runtime: Path | None = None) -> None:
             "sha256": hashlib.sha256(recovery_bytes).hexdigest(),
             "immutable": True,
         },
-        "abi": {"major": 1, "minor": 5, "bytes": 44},
+        "abi": {
+            "major": 1,
+            "minor": 6 if experimental_home_input else 5,
+            "bytes": 48 if experimental_home_input else 44,
+        },
+        "experimental_home_input": experimental_home_input,
         "minimum_runtime": 0x30000,
         "mutable_storage": "caller stack and original owned heap",
         "original_firmware_sha256": "1eed3bed373d8721d7ba79aa9d217a18fe40e475dff5395ccf532e0d15b26cc5",
@@ -209,5 +227,10 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--recovery-runtime", type=Path)
+    p.add_argument("--experimental-home-input", action="store_true")
     args = p.parse_args()
-    build(args.out.resolve(), args.recovery_runtime)
+    build(
+        args.out.resolve(),
+        args.recovery_runtime,
+        experimental_home_input=args.experimental_home_input,
+    )

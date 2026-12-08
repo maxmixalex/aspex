@@ -37,6 +37,7 @@ each SDK extraction. Ordinary C builds do not require the optional C++ inputs.
 | Process larger data with a bounded cache | [Explicit paged storage](paged-memory.md), [Memory Benchmark](examples/memory-benchmark/README.md) |
 | Explicitly load and retire executable phases | [Synchronous overlays](overlays.md) |
 | Read current original variables and lists | [Copied original objects](../docs/development/original-objects.md), [probe source](examples/original-objects/main.c) |
+| Experiment with exit-only text exchange to an empty original Home input | [Optional paired-build contract](../docs/development/original-home-input.md), [independent example](examples/home-input/README.md) |
 | Experiment with owned computation tasks | [Original task lifecycle](../docs/development/original-threads.md), [probe source](examples/threads/main.c) |
 | Coordinate computation workers with queues, signals and periodic events | [Optional synchronization](synchronization.md), [background tasks example](examples/sync-progress/README.md) |
 | Observe configured clocks and raw counters | [Read-only hardware contract](../services/HARDWARE.md), [hardware example](examples/hardware/README.md) |

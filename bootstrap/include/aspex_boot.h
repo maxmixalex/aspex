@@ -23,6 +23,11 @@
 #define AX_BOOT_API_V1_3_BYTES 32u
 #define AX_BOOT_API_V1_4_BYTES 40u
 #define AX_BOOT_API_V1_5_BYTES 44u
+#define AX_BOOT_API_V1_6_BYTES 48u
+#define AX_BOOT_HOME_INPUT_ABI 0x00010006u
+#define AX_BOOT_CAP_HOME_INPUT 64u
+#define AX_BOOT_HOME_INPUT_READY 0x4158494Eu
+#define AX_BOOT_HOME_INPUT_CANCELLED (-100)
 
 /* All AXRT fields and relocation words are little-endian u32. CRC32 is the
  * IEEE polynomial over the complete file with crc32 (offset 40) treated as
@@ -71,6 +76,13 @@ struct ax_boot_request {
   uint32_t reserved;
 };
 struct ax_boot_maintenance_source;
+struct ax_boot_home_input {
+  uint32_t bytes;
+  void* context;
+  /* Synchronous bounded deep copy only. Bootstrap commits after Runtime
+   * returns READY and its executable allocation has been released. */
+  int32_t (*capture)(void*, const char*);
+};
 struct ax_boot_api {
   uint32_t magic, abi_version, bytes, firmware_revision;
   const void* catalog_class;
@@ -90,7 +102,12 @@ struct ax_boot_api {
   int32_t (*maintenance_cancel)(void);
   /* ABI 1.5 tail, null for a monolithic v1 Runtime. */
   const struct ax_boot_module_source* shell_module;
+  /* Optional ABI 1.6 tail. Absent from the advertised ABI 1.5 prefix. */
+  const struct ax_boot_home_input* home_input;
 };
+
+/* Portable Runtime-side validation of the optional Bootstrap tail. */
+const struct ax_boot_home_input* ax_boot_home_provider(const struct ax_boot_api*);
 
 #define AX_BOOT_COLD_CONTEXT_MAGIC 0x314D4341u /* ACM1 */
 #define AX_BOOT_MAINTENANCE_ARCHIVE_ONLY 1u
@@ -204,7 +221,9 @@ _Static_assert(offsetof(struct ax_boot_api, maintenance_arm) == AX_BOOT_API_V1_3
                "Bootstrap 1.3 prefix");
 _Static_assert(offsetof(struct ax_boot_api, shell_module) == AX_BOOT_API_V1_4_BYTES,
                "Bootstrap 1.4 prefix");
-_Static_assert(sizeof(struct ax_boot_api) == AX_BOOT_API_V1_5_BYTES, "bootstrap API");
+_Static_assert(offsetof(struct ax_boot_api, home_input) == AX_BOOT_API_V1_5_BYTES,
+               "Bootstrap 1.5 prefix");
+_Static_assert(sizeof(struct ax_boot_api) == AX_BOOT_API_V1_6_BYTES, "bootstrap API");
 _Static_assert(sizeof(struct ax_boot_cold_context) == AX_BOOT_MAINTENANCE_CONTEXT_BYTES,
                "startup maintenance context");
 #endif

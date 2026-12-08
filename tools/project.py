@@ -41,6 +41,7 @@ from tests.test_display_services_arm import build_command as display_arm_compile
 from tests.test_finalizer_fence import compile_command as fence_compile_command
 from tests.test_graphics_services import compile_command as graphics_compile_command
 from tests.test_graphpad_objects import compile_command as graphpad_objects_compile_command
+from tests.test_home_input import compile_command as home_input_compile_command
 from tests.test_lcd_services_arm import build_command as lcd_arm_compile_command
 from tests.test_msc_tree_native import compile_command as msc_tree_compile_command
 from tests.test_objects import compile_command as objects_compile_command
@@ -60,6 +61,7 @@ from tests.test_system_services import compile_command as system_services_compil
 from tests.test_text_services import compile_command as text_services_compile_command
 from tests.test_text_services_arm import build_command as text_arm_compile_command
 from tests.test_threads import compile_command as threads_compile_command
+from tests.test_usb_transfer_ui import compile_command as usb_transfer_compile_command
 from tools.json_data import list_value, load_object, object_value, str_value
 from tools.render_shell_fixture import compile_command as shell_renderer_compile_command
 
@@ -101,6 +103,7 @@ WINDOWS_C_SOURCES = frozenset(
 )
 RECEIPTS = (
     "bootstrap/build.json",
+    "bootstrap-home/build.json",
     "runtime-build/build.json",
     "app-build/build-report.json",
     "loader-checks/build.json",
@@ -119,6 +122,7 @@ RECEIPTS = (
     "sync-progress-example/build-report.json",
     "original-objects-example/build-report.json",
     "hardware-example/build-report.json",
+    "home-input-example/build-report.json",
     "hardware-arm/contract.json",
     "packed-graphics-example/build-report.json",
     "softgfx-arm/contract.json",
@@ -309,6 +313,39 @@ def build(output: Path, env: dict[str, str]) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     run(["make", "build", f"OUT={output}", f"PYTHON={sys.executable}"], env)
     run(
+        [
+            sys.executable,
+            "bootstrap/build.py",
+            "--out",
+            str(output / "bootstrap-home"),
+            "--experimental-home-input",
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "bootstrap/tests/check_home_input_arm.py",
+            str(output / "bootstrap-home"),
+            "--output",
+            str(output / "bootstrap-home/home-contract.json"),
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "apps/build.py",
+            "--manifest",
+            "sdk/examples/home-input/manifest.json",
+            "--out",
+            str(output / "home-input-example"),
+            "--dist",
+            str(output / "home-input-example/dist"),
+        ],
+        env,
+    )
+    run(
         [sys.executable, "-m", "hardware.reader", "build", "--out", str(output / "reader-build")],
         env,
     )
@@ -349,6 +386,7 @@ def build(output: Path, env: dict[str, str]) -> None:
             "--experimental-threads",
             "--experimental-objects",
             "--experimental-hardware",
+            "--experimental-home-input",
             "--out",
             str(output / "runtime-experimental"),
             "--dist",
@@ -548,6 +586,7 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(archive_v2_compile_command(output / "analysis-archive-v2-codec"))
     result.append(msc_tree_compile_command(output / "analysis-msc-tree"))
     result.append(shell_compile_command(output / "analysis-shell"))
+    result.append(usb_transfer_compile_command(output / "analysis-usb-transfer"))
     result.append(
         [
             argument.replace("runtime/tests/test_shell.c", "runtime/tests/render_shell.c")
@@ -560,6 +599,25 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(shell_renderer_compile_command(output / "analysis-shell-renderer"))
     result.append(threads_compile_command(output / "analysis-threads"))
     result.append(sync_compile_command(output / "analysis-sync"))
+    result.append(home_input_compile_command(output / "analysis-home-input"))
+    result.append(home_input_compile_command(output / "analysis-home-input-app", example=True))
+    for enabled in (False, True):
+        result.append(
+            home_input_compile_command(
+                output / f"analysis-home-result-{enabled}", loader=True, enabled=enabled
+            )
+        )
+    result.append(
+        compile_command(
+            [
+                "integration/module.c",
+                "integration/tests/catalog_control.c",
+                "runtime/src/home_input.c",
+            ],
+            ["ASPEX_SPLIT_SHELL", "ASPEX_EXPERIMENTAL_HOME_INPUT"],
+            output / "analysis-home-input-session",
+        )
+    )
     result.append(sync_compile_command(output / "analysis-sync-example", example=True))
     result.append(sync_arm_compile_command(output / "analysis-sync-ownership.elf"))
     result.append(sync_arm_compile_command(output / "analysis-sync-baseline.elf", baseline=True))
@@ -714,6 +772,17 @@ def check_task(task: str, output: Path, env: dict[str, str]) -> None:
 def test_contracts(output: Path, env: dict[str, str]) -> None:
     """Run the maintained contracts against an already completed build."""
     run([sys.executable, "-m", "unittest", "tests.test_shell_module", "-v"], env)
+    run(
+        [
+            sys.executable,
+            "-m",
+            "unittest",
+            "tests.test_home_input",
+            "tests.test_catalog_control",
+            "-v",
+        ],
+        env,
+    )
     run([sys.executable, "-m", "unittest", "tests.test_threads", "-v"], env)
     run([sys.executable, "-m", "unittest", "tests.test_sdk_sync", "-v"], env)
     run([sys.executable, "-m", "unittest", "tests.test_objects", "-v"], env)

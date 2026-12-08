@@ -7,6 +7,7 @@ internal static class Program
 {
     internal static int Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--contract-child") return Contracts.ContractChild(args[1]);
         try
         {
             string vectors = null;

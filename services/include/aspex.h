@@ -56,6 +56,10 @@ typedef ax_i32 ax_status;
 #define AX_CAP_PATH_FILES 32768u
 #define AX_CAP_STORAGE_MANAGEMENT 65536u
 #define AX_CAP_SYSTEM_SERVICES 131072u
+/* Optional exit-only transfer to an empty original Home input line. This bit
+ * is supplied by a supporting environment invocation, never inferred from
+ * the ABI version. It does not authorize evaluation or variable assignment. */
+#define AX_CAP_HOME_INPUT 262144u
 /* Service identities are independent of firmware addresses. A provider may
  * be absent even when query_service itself is present. */
 #define AX_SERVICE_TEXT 1u
@@ -110,6 +114,7 @@ typedef ax_i32 ax_status;
 #define AX_VALUE_ERROR 5u
 #define AX_RESULT_U32 0u
 #define AX_RESULT_OBJECT 1u
+#define AX_RESULT_HOME_INPUT 2u
 
 /* All input objects and the original argv[argc] context are borrowed for this
  * invocation. Apps never retain, mutate, cache, dispose or release them. */
@@ -127,6 +132,12 @@ struct ax_result {
   union {
     ax_u32 number;
     ax_value* object;
+    /* HOME_INPUT: <=30 printable ASCII bytes plus NUL, borrowed until Core
+     * copies it after a successful app return. All scopes must then finish
+     * before Bootstrap inserts the copy. Check AX_CAP_HOME_INPUT first.
+     * Keep the original result in app storage: unavailable/busy/cleanup
+     * failure cancels the transfer; existing Home input is never replaced. */
+    const char* input;
   } value;
 };
 /* Preserved ABI 1.1 type/slot; this minimal Core exports it as NULL without

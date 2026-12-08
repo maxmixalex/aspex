@@ -6,7 +6,7 @@
     <OutputPath>bin\</OutputPath><ApplicationManifest>app.manifest</ApplicationManifest>
     <MetadataRoot>..\csharp-metadata-v2</MetadataRoot>
     <MetadataRoot Condition="Exists('MetadataV2.cs')">.</MetadataRoot>
-    <TreatWarningsAsErrors>true</TreatWarningsAsErrors><LangVersion>5</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors><LangVersion>5</LangVersion><CodePage>65001</CodePage>
   </PropertyGroup>
   <ItemGroup><Reference Include="System"/><Reference Include="System.Core"/><Reference Include="System.Web.Extensions"/></ItemGroup>
   <ItemGroup>

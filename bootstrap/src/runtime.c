@@ -4,6 +4,9 @@
 #include "stock_value.h"
 #include "ax_catalog.h"
 #include "stock19148_profile.h"
+#if defined(ASPEX_EXPERIMENTAL_HOME_INPUT)
+#include "home_input.h"
+#endif
 
 #define JOURNAL_MAGIC 0x4A525841u
 #define DISABLED_BANK 0xFFFFFFFFu
@@ -658,7 +661,11 @@ __attribute__((noinline)) int32_t ax_boot_manage(uint32_t op, uint32_t offset,
       *result = active ? active->crc : 0;
       break;
     case 6:
+#if defined(ASPEX_EXPERIMENTAL_HOME_INPUT)
+      *result = AX_BOOT_HOME_INPUT_ABI;
+#else
       *result = AX_BOOT_ABI;
+#endif
       break;
     case 7:
       *result = (uint32_t)(-s);
@@ -787,20 +794,48 @@ static int32_t dispatch(const struct ax_boot_request* request, uint32_t extra_ca
                                               m.header.reserved[1], &source,
                                               read_shell_module};
   int paired = m.header.format == AXRT_PAIR_FORMAT;
+#if defined(ASPEX_EXPERIMENTAL_HOME_INPUT)
+  struct ax_boot_home_state home_state = {0};
+  const struct ax_boot_home_input home = {sizeof(home), &home_state, ax_boot_home_capture};
+  int home_enabled = request->op == AX_BOOT_SHELL;
+#endif
   const struct ax_boot_api api = {AX_BOOT_MAGIC,
-                                  AX_BOOT_ABI,
+#if defined(ASPEX_EXPERIMENTAL_HOME_INPUT)
+                                  AX_BOOT_HOME_INPUT_ABI,
                                   sizeof(api),
+#else
+                                  AX_BOOT_ABI,
+                                  offsetof(struct ax_boot_api, home_input),
+#endif
                                   AX_BOOT_REVISION,
                                   &ax_catalog_class,
                                   AX_BOOT_CAP_ENVIRONMENT | AX_BOOT_CAP_RUNTIME_UPDATE |
-                                      extra_capabilities | (paired ? AX_BOOT_CAP_SHELL_MODULE : 0),
+                                      extra_capabilities | (paired ? AX_BOOT_CAP_SHELL_MODULE : 0)
+#if defined(ASPEX_EXPERIMENTAL_HOME_INPUT)
+                                      | (home_enabled ? AX_BOOT_CAP_HOME_INPUT : 0)
+#endif
+                                      ,
                                   selected == 0 ? runtime_seal0 : runtime_seal1,
                                   0,
                                   ax_boot_maintenance_arm,
                                   ax_boot_maintenance_cancel,
-                                  paired ? &shell : 0};
+                                  paired ? &shell : 0,
+#if defined(ASPEX_EXPERIMENTAL_HOME_INPUT)
+                                  home_enabled ? &home : 0
+#else
+                                  0
+#endif
+  };
   *result = ax_boot_call((uintptr_t)base + m.header.entry_offset, &api, request);
   unload(&m);
+#if defined(ASPEX_EXPERIMENTAL_HOME_INPUT)
+  if (home_enabled) {
+    uintptr_t requested = *result;
+    *result = (uintptr_t)ax_boot_home_finish(&home_state, requested);
+    if (requested == AX_BOOT_HOME_INPUT_READY && *result)
+      *result = (uintptr_t)AX_BOOT_HOME_INPUT_CANCELLED;
+  }
+#endif
   return AX_BOOT_OK;
 }
 __attribute__((noinline)) uintptr_t ax_boot_dispatch(const struct ax_boot_request* request) {

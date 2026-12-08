@@ -61,6 +61,10 @@ static struct session_fixture {
   int handoff_fail, shell_active;
   unsigned modules_live, modules_loaded, modules_unloaded;
   ax_u32 expected_language;
+  int home_mode, home_capability, home_capture_error, home_parent_error, home_sync_error;
+  int home_expected_launch;
+  unsigned home_captures;
+  char home_text[8], home_copy[8];
   const struct ax_boot_cold_context* cold;
 } fixture;
 #if defined(ASPEX_SPLIT_SHELL)
@@ -230,6 +234,12 @@ ax_status ax_stock_environment_prepare(struct ax_service_scope* scope) {
   assert(scope == fixture.parent && !fixture.live);
   return AX_OK;
 }
+ax_status ax_storage_session(void* context, ax_u32 sectors,
+                             const struct ax_storage_presenter* presenter) {
+  assert(context == fixture.parent && !fixture.live && presenter &&
+         presenter->size == sizeof(*presenter) && presenter->draw && !sectors);
+  return AX_E_DIRTY;
+}
 void ax_services_begin(struct ax_service_scope* scope, ax_u32 id, struct ax_api* api) {
   *scope = (struct ax_service_scope){.app_id = id, .paths = &dummy_backend};
   *api = ax_services;
@@ -267,7 +277,8 @@ ax_status ax_services_end(struct ax_service_scope* scope) {
   if (scope == fixture.parent) {
     assert(!fixture.child);
     fixture.parent = NULL;
-    return fixture.scenario == DIAGNOSTIC_SCOPE_FAILURE ? AX_E_IO : AX_OK;
+    return fixture.scenario == DIAGNOSTIC_SCOPE_FAILURE || fixture.home_parent_error ? AX_E_IO
+                                                                                     : AX_OK;
   }
   assert(scope == fixture.child && fixture.live == 1);
   fixture.child = NULL;
@@ -314,8 +325,10 @@ void ax_services_restore_display(struct ax_display_restore* restore) {
 int32_t ax_stock_storage_sync(void) {
   assert(!fixture.parent && !fixture.child);
   ++fixture.syncs;
-  return fixture.scenario == DIAGNOSTIC_SYNC_FAILURE || fixture.scenario == TOOL_SYNC_FAILURE ? -1
-                                                                                              : 0;
+  return fixture.scenario == DIAGNOSTIC_SYNC_FAILURE || fixture.scenario == TOOL_SYNC_FAILURE ||
+                 fixture.home_sync_error
+             ? -1
+             : 0;
 }
 int32_t ax_platform_load(void* context, const char* path, const struct ax_api* api,
                          struct axl_image* image) {
@@ -415,6 +428,14 @@ int32_t axl_invoke(struct axl_image* image, const struct ax_api* api, const stru
          !(api->capabilities & AX_CAP_STORAGE_MANAGEMENT));
   ++fixture.invoked;
   *result = (struct ax_result){AX_RESULT_U32, {.number = 42}};
+  if (fixture.home_mode) {
+    assert(!!(api->capabilities & AX_CAP_HOME_INPUT) == fixture.home_capability);
+    fixture.home_text[0] = '1';
+    fixture.home_text[1] = '/';
+    fixture.home_text[2] = '2';
+    fixture.home_text[3] = 0;
+    *result = (struct ax_result){AX_RESULT_HOME_INPUT, {.input = fixture.home_text}};
+  }
   if (image->h.app_id == AX_DIAGNOSTIC_APP_ID) {
     assert(fixture.cold && !fixture.parent && !fixture.ends && !fixture.syncs);
     const struct ax_diagnostic_context* diagnostic = call->context;
@@ -455,12 +476,56 @@ int32_t axl_unload(const struct axl_io* io, struct axl_image* image) {
     }
     --fixture.live;
     ++fixture.unloaded;
+    fixture.home_text[0] = 'X'; /* Returned application memory is no longer usable. */
     free(image->allocation);
   }
   *image = (struct axl_image){0};
   return fixture.scenario == TOOL_UNLOAD_FAILURE ? AXL_E_IO : AXL_OK;
 }
 static ax_status ordinary_calls(const struct ax_api* api, const struct ax_shell_ops* ops) {
+  /* Check the externally observable mapping, including unknown values from
+   * an incompatible loader. Failed loads must not create an app scope. */
+  static const struct {
+    int32_t loader;
+    ax_status public;
+  } failures[] = {
+      {AXL_E_NOFILE, AX_E_NOT_FOUND},
+      {AXL_E_NOTFOUND, AX_E_NOT_FOUND},
+      {AXL_E_ABI, AX_E_ABI},
+      {AXL_E_PLATFORM, AX_E_ABI},
+      {AXL_E_REVISION, AX_E_ABI},
+      {AXL_E_CAP, AX_E_ABI},
+      {AXL_E_RESOURCE, AX_E_RESOURCE},
+      {AXL_E_EXHAUSTED, AX_E_RESOURCE},
+      {AXL_E_IO, AX_E_IO},
+      {AXL_E_BUSY, AX_E_BUSY},
+      {AXL_E_FORMAT, AX_E_TYPE},
+      {AXL_E_CRC, AX_E_TYPE},
+      {AXL_E_RELOC, AX_E_TYPE},
+      {AXL_E_ENTRY, AX_E_TYPE},
+      {AXL_E_EXISTS, AX_E_TYPE},
+      {AXL_E_VERSION, AX_E_TYPE},
+      {AXL_E_APP, AX_E_TYPE},
+      {AXL_E_RETURN, AX_E_TYPE},
+      {AXL_E_DISABLED, AX_E_TYPE},
+      {AXL_E_STATE, AX_E_TYPE},
+      {AXL_E_CONFLICT, AX_E_TYPE},
+      {AXL_E_ARGUMENT, AX_E_TYPE},
+      {-19, AX_E_TYPE},
+      {-20, AX_E_TYPE},
+      {-25, AX_E_TYPE},
+      {1, AX_E_TYPE},
+      {INT32_MIN, AX_E_TYPE},
+      {INT32_MAX, AX_E_TYPE},
+  };
+  unsigned before_begins = fixture.begins, before_loaded = fixture.loaded;
+  for (unsigned index = 0; index < sizeof(failures) / sizeof(failures[0]); ++index) {
+    fixture.load_error = failures[index].loader;
+    ax_i32 result = 0;
+    assert(ops->launch(ops->context, "/Apps/Hello.axf", &result) == failures[index].public);
+    assert(!fixture.live && fixture.parent == api->context && !fixture.child);
+    assert(fixture.begins == before_begins && fixture.loaded == before_loaded);
+  }
   for (unsigned index = 0; index < 200; ++index) {
     fixture.expected_language = index & 1u ? AX_UI_LANGUAGE_ENGLISH : AX_UI_LANGUAGE_CHINESE;
     assert(ops->set_ui_language(ops->context, fixture.expected_language) == AX_OK);
@@ -550,6 +615,20 @@ ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops)
          plan.additional_bytes == 32 && plan.original_free_after == 16 && plan.reserve_bytes == 4);
   fixture.operations = ops;
   ++fixture.runs;
+  if (fixture.home_mode) {
+    assert(!fixture.live && !fixture.modules_live == !fixture.modules_loaded);
+    if (fixture.runs == 1) {
+      unsigned snapshot = 42;
+      fixture.shell_active = 1;
+      assert(ops->defer_launch(ops->context, "/Apps/Hello.axf", &snapshot, sizeof(snapshot)) ==
+             AX_OK);
+      fixture.shell_active = 0;
+      return AX_SHELL_LAUNCH;
+    }
+    assert(fixture.runs == 2 && ops->resume_bytes == sizeof(unsigned));
+    assert(ops->launch_status == fixture.home_expected_launch);
+    return AX_OK;
+  }
   if (fixture.scenario == DEFERRED || fixture.scenario == DEFERRED_ORPHAN ||
       fixture.scenario == DEFERRED_ABANDON) {
     fixture.shell_active = 1;
@@ -617,10 +696,25 @@ ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops)
   assert(fixture.scenario == ORDINARY);
   return ordinary_calls(api, ops);
 }
+#if defined(ASPEX_EXPERIMENTAL_HOME_INPUT)
+static int32_t capture_home(void* context, const char* text) {
+  assert(context == &fixture && text == fixture.home_text && fixture.live && fixture.child);
+  assert(!fixture.shell_active && !fixture.modules_live && !fixture.unloaded);
+  ++fixture.home_captures;
+  if (fixture.home_capture_error)
+    return fixture.home_capture_error;
+  for (unsigned i = 0; i < sizeof(fixture.home_copy); ++i) {
+    fixture.home_copy[i] = text[i];
+    if (!text[i])
+      break;
+  }
+  return AX_OK;
+}
+#endif
 int main(void) {
   struct ax_boot_api boot = {.magic = AX_BOOT_MAGIC,
                              .abi_version = AX_BOOT_ABI,
-                             .bytes = sizeof(boot),
+                             .bytes = offsetof(struct ax_boot_api, home_input),
                              .firmware_revision = AX_REV19148,
                              .capabilities = AX_BOOT_CAP_ENVIRONMENT | AX_BOOT_CAP_RUNTIME_UPDATE};
   struct ax_boot_request request = {.op = AX_BOOT_SHELL};
@@ -671,6 +765,57 @@ int main(void) {
     assert(fixture.modules_loaded == fixture.runs);
 #endif
   }
+#if defined(ASPEX_EXPERIMENTAL_HOME_INPUT)
+  for (unsigned index = 0; index < 11; ++index) {
+    struct ax_boot_home_input home = {sizeof(home), &fixture, capture_home};
+    boot.abi_version = AX_BOOT_HOME_INPUT_ABI;
+    boot.bytes = sizeof(boot);
+    boot.capabilities |= AX_BOOT_CAP_HOME_INPUT;
+    boot.home_input = &home;
+    fixture = (struct session_fixture){.home_mode = 1,
+                                       .home_capability = index < 5,
+                                       .cleanup_busy_left = 3,
+                                       .parent_busy_left = 2,
+                                       .unload_busy_left = 2};
+    if (index == 1)
+      fixture.home_capture_error = AX_E_BUSY;
+    if (index == 2)
+      fixture.end_error = AX_E_IO;
+    if (index == 3)
+      fixture.home_parent_error = 1;
+    if (index == 4)
+      fixture.home_sync_error = 1;
+    if (index == 5)
+      boot.abi_version = AX_BOOT_ABI;
+    if (index == 6)
+      boot.bytes = offsetof(struct ax_boot_api, home_input);
+    if (index == 7)
+      boot.capabilities &= ~AX_BOOT_CAP_HOME_INPUT;
+    if (index == 8)
+      boot.home_input = NULL;
+    if (index == 9)
+      home.bytes = sizeof(home) - 1;
+    if (index == 10)
+      home.capture = NULL;
+    fixture.home_expected_launch = index == 1 ? AX_E_BUSY : index == 2 ? AX_E_IO : AX_E_UNAVAILABLE;
+    int32_t expected = index == 0                 ? (int32_t)AX_BOOT_HOME_INPUT_READY
+                       : index == 3 || index == 4 ? AX_E_IO
+                                                  : AX_OK;
+    assert((int32_t)ax_runtime_dispatch(&boot, &request) == expected);
+    assert(fixture.home_captures == (index < 5));
+    if (index < 5 && index != 1)
+      assert(!strcmp(fixture.home_copy, "1/2") && fixture.home_text[0] == 'X');
+    assert(fixture.runs == (index == 0 || index == 3 || index == 4 ? 1u : 2u));
+    assert(fixture.cleanup_waits == 5 && fixture.unload_waits == 2);
+    assert(!fixture.parent && !fixture.child && !fixture.live && !fixture.modules_live);
+    assert(!fixture.handoff_live && fixture.handoff_allocations == fixture.handoff_releases);
+    assert(fixture.begins == fixture.ends && fixture.syncs == 1);
+  }
+  boot.home_input = NULL;
+  boot.capabilities &= ~AX_BOOT_CAP_HOME_INPUT;
+  boot.abi_version = AX_BOOT_ABI;
+  boot.bytes = sizeof(boot);
+#endif
   boot.maintenance_cancel = cancelled;
   static const struct {
     enum scenario scenario;

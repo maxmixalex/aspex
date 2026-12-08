@@ -1,0 +1,275 @@
+// MIT. Explicit interactive Windows entry; no device transfer occurs on startup.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using Aspex.MetadataV2;
+
+namespace Aspex.ReaderV2
+{
+internal static class LiveProgram
+{
+    private static int cancel;
+    private static void Log(Dictionary<string, object> value)
+    {
+        value["utc"] = DateTime.UtcNow.ToString("o");
+        Console.WriteLine(Data.Serializer().Serialize(value));
+        Console.Out.Flush();
+    }
+    private static uint Tag()
+    {
+        byte[] b = new byte[4];
+        using (RandomNumberGenerator random = RandomNumberGenerator.Create()) random.GetBytes(b);
+        uint tag = Wire.Get(b, 0);
+        return tag == 0 ? 1u : tag;
+    }
+    private static int Worker()
+    {
+        try
+        {
+            Console.InputEncoding = new UTF8Encoding(false, true);
+            Console.OutputEncoding = new UTF8Encoding(false, true);
+            int inJob;
+            if (SupervisorNative.IsProcessInJob(Process.GetCurrentProcess().Handle, IntPtr.Zero,
+                                                out inJob) == 0 ||
+                inJob == 0)
+                throw new IOException("The native worker requires its supervising job");
+            string line = Console.ReadLine();
+            if (line == null || line.Length > 8192)
+                throw new IOException("Missing bounded parent handshake");
+            var request = Data.Serializer().DeserializeObject(line) as Dictionary<string, object>;
+            if (request == null ||
+                !Object.Equals(request["schema"], "aspex.reader-v2.reviewed-attempt.v1"))
+                throw new IOException("Unrecognized parent request");
+            string cancelName = (string)request["cancel_event"];
+            if (!System.Text.RegularExpressions.Regex.IsMatch(
+                    cancelName, @"^Local\\Aspex\.ReaderV2\.[0-9a-f]{32}$"))
+                throw new IOException("Invalid cancellation event");
+            using (EventWaitHandle stop = EventWaitHandle.OpenExisting(
+                       cancelName, System.Security.AccessControl.EventWaitHandleRights.Synchronize))
+            {
+                Acquisition.CheckCancelled(() => stop.WaitOne(0));
+                string mode = (string)request["mode"];
+                PinnedReader release = PinnedReader.Load();
+                Log(Data.Map("event", "worker-start", "mode", mode, "release", release.Record()));
+                if (mode == "inspect")
+                {
+                    ReaderEndpoint rom = DevicePath.RequireRom(DevicePath.Inventory());
+                    RomProfile.Require(new WindowsDescriptors(new WindowsNative())
+                                           .Describe(rom.Path, rom.Identity));
+                    Log(Data.Map("event", "result", "status", "rom-inspected-no-commands",
+                                 "path_sha256", ReaderWorkflow.PathHash(rom.Path),
+                                 "usb_port_sha256", rom.Port, "input_api_capacity", 65,
+                                 "output_api_capacity", 49, "wire_bytes", null));
+                    return 0;
+                }
+                if (mode != "info" && mode != "backup")
+                    throw new IOException("Unsupported attempt mode");
+                var result = new ReaderWorkflow().Run(
+                    new WindowsReaderPlatform(Log), release, (string)request["path_sha256"],
+                    (string)request["usb_port_sha256"], mode == "backup", (string)request["output"],
+                    Tag(), () => stop.WaitOne(0), Log, new MonotonicClock());
+                Log(Data.Map("event", "result", "status", result["status"], "complete_raw_nand",
+                             mode == "backup", "recovery_verified", false));
+                return 0;
+            }
+        }
+        catch (Exception error)
+        {
+            Log(Data.Map("event", "failure", "type", error.GetType().FullName, "message",
+                         error.Message, "hresult", error.HResult, "retry_attempted", false));
+            return 1;
+        }
+    }
+    private static Dictionary<string, object> Request(string mode)
+    {
+        return Data.Map("schema", "aspex.reader-v2.reviewed-attempt.v1", "mode", mode);
+    }
+    internal static int Main(string[] args)
+    {
+        if (args.Length == 2 && args[0] == "--contract-child")
+            return Contracts.ContractChild(args[1]);
+        if (args.Length == 1 && args[0] == "--worker")
+            return Worker();
+        if (args.Length == 1 && args[0] == "--self-check")
+            return Program.Main(args);
+        if (args.Length == 1 && args[0] == "--release-check")
+        {
+            try
+            {
+                var record = PinnedReader.Load().Record();
+                record["native_device_calls"] = 0;
+                Console.WriteLine(Data.Serializer().Serialize(record));
+                return 0;
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine(error.Message);
+                return 1;
+            }
+        }
+        if (args.Length != 0)
+        {
+            Console.Error.WriteLine("Double-click this program, or use --self-check. No " +
+                                    "image/path/hash override is supported.");
+            return 2;
+        }
+        string directory = null;
+        int code = 1;
+        try
+        {
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+                throw new PlatformNotSupportedException();
+            Console.OutputEncoding = new UTF8Encoding(false);
+            Console.CancelKeyPress += (sender, eventArgs) =>
+            {
+                eventArgs.Cancel = true;
+                Interlocked.Exchange(ref cancel, 1);
+            };
+            PinnedReader release = PinnedReader.Load();
+            Console.WriteLine("Aspex SRAM read-only NAND reader / 只读 NAND 备份工具");
+            Console.WriteLine("Reader build: " + release.Build +
+                              "  SB SHA-256: " + release.Image.Sha256);
+            Console.WriteLine("This is a first-device validation candidate. Windows API and host " +
+                              "contracts are distinct from physical acceptance.");
+            Console.WriteLine("这是待实体机验收的候选工具。现有合同通过不代表 ROM、SRAM、NAND " +
+                              "或掉电恢复已实测。\n");
+            Console.WriteLine(
+                "Connect exactly one calculator already in the reviewed ROM mode. No " +
+                "firmware updater or driver replacement is used.");
+            Console.WriteLine(
+                "仅连接一台已按审阅步骤进入 ROM " +
+                "模式的计算器。当前只检查描述符，不下载代码。按 Enter 检查；Ctrl+C 取消。");
+            Console.ReadLine();
+            if (Volatile.Read(ref cancel) != 0)
+                throw new OperationCanceledException();
+            string parent = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Aspex backups");
+            Directory.CreateDirectory(parent);
+            for (DirectoryInfo check = new DirectoryInfo(parent); check != null;
+                 check = check.Parent)
+                if ((check.Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Output location traverses a reparse point; choose a " +
+                                          "normal local Documents folder before any transfer");
+            directory = Path.Combine(parent, DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffZ") + "-" +
+                                                 Guid.NewGuid().ToString("N").Substring(0, 8));
+            if (Directory.Exists(directory) || File.Exists(directory))
+                throw new IOException("Run directory already exists");
+            Directory.CreateDirectory(directory);
+            string executable = Assembly.GetExecutingAssembly().Location;
+            File.WriteAllText(Path.Combine(directory, "release.json"),
+                              Data.Serializer().Serialize(release.Record()),
+                              new UTF8Encoding(false));
+            using (var writer = new StreamWriter(
+                       new FileStream(Path.Combine(directory, "run.jsonl"), FileMode.CreateNew,
+                                      FileAccess.Write, FileShare.Read),
+                       new UTF8Encoding(false)))
+            {
+                var inspection =
+                    WorkerSupervisor.Run(executable, "--worker", Request("inspect"), writer,
+                                         () => Volatile.Read(ref cancel) != 0, null, 30000);
+                Console.WriteLine(
+                    "ROM identity and physical USB port matched / ROM 身份与物理端口检查通过。");
+                Console.WriteLine("1 = load SRAM reader, INFO, STOP only (first trial) / " +
+                                  "首次试验：仅 INFO 与 STOP");
+                Console.WriteLine(
+                    "2 = load SRAM reader, two full raw NAND passes / 完整两遍原始 NAND 备份");
+                Console.Write("Choice / 选择 [1/2, otherwise cancel]: ");
+                string choice = Console.ReadLine();
+                if (choice != "1" && choice != "2")
+                    throw new OperationCanceledException();
+                bool backup = choice == "2";
+                string output = Path.Combine(directory, "nand");
+                if (backup)
+                {
+                    var drive = new DriveInfo(Path.GetPathRoot(directory));
+                    if (drive.AvailableFreeSpace < 320L * 1024 * 1024)
+                        throw new IOException(
+                            "At least 320 MiB free is required for both raw passes and logs");
+                }
+                Console.WriteLine(
+                    "The next step sends the embedded SRAM-only LOAD/JUMP image once. NAND " +
+                    "program/erase is absent.");
+                Console.WriteLine("下一步将单次下载内嵌 SRAM 程序；不写 NAND。ROM/SRAM " +
+                                  "实体验收尚未完成。中断或失败后不自动重试。");
+                Console.WriteLine(
+                    "After STOP or failure, unplug USB, keep batteries removed until fully " +
+                    "off, then restore batteries and start normally.");
+                Console.WriteLine(
+                    "结束或失败后拔下 " +
+                    "USB，保持电池取出直到完全断电，再装回电池正常开机；此恢复路径仍需实体确认。");
+                string expected = backup ? "READ NAND TWICE" : "LOAD SRAM INFO";
+                Console.Write("Type " + expected + " to proceed / 输入该短语继续: ");
+                if (Console.ReadLine() != expected || Volatile.Read(ref cancel) != 0)
+                    throw new OperationCanceledException();
+                var request = Request(backup ? "backup" : "info");
+                request["path_sha256"] = inspection["path_sha256"];
+                request["usb_port_sha256"] = inspection["usb_port_sha256"];
+                request["output"] = output;
+                Console.WriteLine(
+                    "One attempt in progress. Ctrl+C cancels; do not unplug during a " +
+                    "successful read. / 单次执行中，Ctrl+C 取消。");
+                var result = WorkerSupervisor.Run(
+                    executable, "--worker", request, writer, () => Volatile.Read(ref cancel) != 0,
+                    record =>
+                    {
+                        string kind = (string)record["event"];
+                        if (kind == "page")
+                        {
+                            uint page = Convert.ToUInt32(record["completed"]);
+                            if (page % 512 == 0)
+                                Console.WriteLine("Pass / 遍 " + record["pass"] + ": " + page +
+                                                  "/65536");
+                        }
+                        else if (kind == "rom-status-accepted" || kind == "reader-reenumerated" ||
+                                 kind == "reader-info-accepted")
+                            Console.WriteLine(
+                                kind == "rom-status-accepted"
+                                    ? "ROM status accepted / ROM 接收状态通过"
+                                : kind == "reader-reenumerated"
+                                    ? "SRAM reader connected / SRAM reader 已连接"
+                                    : "Reader identity verified / reader 身份与 NAND 信息已核对");
+                    },
+                    backup ? 7200000 : 120000);
+                Console.WriteLine("Result / 结果: " + result["status"]);
+                code = 0;
+            }
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine(
+                "Stopped / 已停止: " + error.Message +
+                ("\nNo retry was made. Preserve the run log and any partial files. " +
+                 "/ 未重试，请保留日志及 partial 文件。"));
+            if (directory != null)
+            {
+                try
+                {
+                    File.WriteAllText(Path.Combine(directory, "failure.txt"), error.ToString(),
+                                      new UTF8Encoding(false));
+                }
+                catch (IOException)
+                {
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
+            }
+        }
+        Console.WriteLine(
+            "STOP does not reboot or resume the original OS. / STOP 不会自动重启或恢复原厂系统。");
+        Console.WriteLine("Disconnect USB and fully remove power before restoring batteries and " +
+                          "starting normally. Do not run this attempt again automatically.");
+        Console.WriteLine(
+            "拔下 USB 并完全断电，再装回电池正常开机。不要自动再次执行。\nRun / 记录: " +
+            (directory ?? "none"));
+        Console.WriteLine("Press Enter to close / 按 Enter 关闭。");
+        Console.ReadLine();
+        return code;
+    }
+}
+}

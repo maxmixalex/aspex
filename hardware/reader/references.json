@@ -61,6 +61,13 @@
       "path": "README.md",
       "blob_sha": "38d65cd4e87f82fea3c302677371e5c078464fda",
       "use": "Generic installation and OSLoader (RAM): no batteries, hold ON/C while connecting USB; expected HID 066f:3770. No subsequent updater or flashing steps are used."
+    },
+    {
+      "kind": "Windows HID API buffer policy, not physical ROM acceptance",
+      "repository": "libusb/hidapi",
+      "path": "windows/hid.c",
+      "blob_sha": "7bdcb9c3a5090f6de349197fe731b9f937fbc2fa",
+      "use": "hid_send_output_report pads a shorter semantic report to OutputReportByteLength before HidD_SetOutputReport; implementation independently expressed, no upstream code copied."
     }
   ]
 }

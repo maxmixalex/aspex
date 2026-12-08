@@ -39,6 +39,7 @@ static int directory_budget = -1;
 static unsigned char screens[2][127][256];
 static unsigned screen_index, surface_calls, launch_count, install_count, describe_count;
 static unsigned present_count;
+static unsigned pixel_count;
 static int display_pending, surface_acquired;
 static ax_status present_result;
 static unsigned preview_count, checking_after_surface;
@@ -308,6 +309,7 @@ static void mock_pixel(void* surface, ax_i32 x, ax_i32 y, ax_u32 shade) {
   assert(surface_acquired); /* Present retains this invocation-owned lease. */
   unsigned char (*pixels)[256] = surface;
   pixels[y][x] = (unsigned char)shade;
+  ++pixel_count;
   display_pending = 1;
 }
 static void mock_line(void* surface, ax_i32 x1, ax_i32 y1, ax_i32 x2, ax_i32 y2, ax_u32 shade) {
@@ -1304,6 +1306,89 @@ static void bounded_utf8_test(void) {
     assert(output[capacity + 1u] == '#');
   }
 }
+
+static ax_status mock_storage_session(void* context, ax_u32 sectors,
+                                      const struct ax_storage_presenter* presenter) {
+  assert(!context && presenter && presenter->size == sizeof(*presenter) && presenter->draw);
+  struct shell* s = presenter->context;
+  assert(s && s->api == &api && !live_handles && !s->page_cache);
+  struct ax_storage_view view = {sizeof(view),
+                                 sectors ? AX_STORAGE_VIEW_CREATE : AX_STORAGE_VIEW_USB,
+                                 AX_STORAGE_VIEW_FULL, sectors / 2u, 0};
+  presenter->draw(s, &view);
+  assert(!display_pending && surface_acquired);
+  if (sectors) {
+    ++create_count;
+    create_sectors = sectors;
+  } else {
+    ++transfer_count;
+  }
+  return AX_E_DIRTY;
+}
+
+static void storage_presentation_test(const char* directory) {
+  setup(directory, "storage-presentation");
+  screen_index = 0;
+  struct shell* s = shell_new();
+  invalidate_pages(s);
+  struct ax_shell_ops rendered = ops;
+  rendered.storage_session = mock_storage_session;
+  s->ops = &rendered;
+  assert(storage_session(s, 0) == AX_E_DIRTY && transfer_count == 1);
+  assert(storage_session(s, 65536) == AX_E_DIRTY && create_count == 1 && create_sectors == 65536);
+  /* A legacy shorter table cannot accidentally call the new tail member. */
+  rendered.size = offsetof(struct ax_shell_ops, storage_session);
+  assert(storage_session(s, 0) == AX_OK && transfer_count == 2);
+  s->ops = &ops;
+  screen_index = 0;
+
+  const ax_u32 values[] = {0, 1, 9, 10, 99, 100, 0xffffffffu, 0};
+  struct ax_storage_view view = {sizeof(view), AX_STORAGE_VIEW_USB,
+                                 AX_STORAGE_VIEW_FULL | AX_STORAGE_VIEW_CONNECTED, 0, 0};
+  storage_draw(s, &view);
+  unsigned char partial[sizeof(screens[0])];
+  unsigned char before[sizeof(screens[0])];
+  for (ax_u32 column = 0; column < 2u; ++column) {
+    for (ax_u32 i = 0; i < sizeof(values) / sizeof(values[0]); ++i) {
+      for (size_t n = 0; n < sizeof(before); ++n)
+        before[n] = ((unsigned char*)screens[0])[n];
+      view.flags =
+          AX_STORAGE_VIEW_CONNECTED | (column ? AX_STORAGE_VIEW_WRITTEN : AX_STORAGE_VIEW_READ);
+      if (column)
+        view.written_kib = values[i];
+      else
+        view.read_kib = values[i];
+      pixel_count = 0;
+      storage_draw(s, &view);
+      unsigned partial_pixels = pixel_count;
+      assert(!display_pending && partial_pixels < 4096);
+      for (size_t n = 0; n < sizeof(partial); ++n) {
+        partial[n] = ((unsigned char*)screens[0])[n];
+        size_t x = n % 256, y = n / 256;
+        size_t left = column ? 140u : 12u, right = column ? 244u : 124u;
+        if (x < left || x >= right || y < 86u || y >= 100u)
+          assert(partial[n] == before[n]);
+      }
+      view.flags |= AX_STORAGE_VIEW_FULL;
+      pixel_count = 0;
+      storage_draw(s, &view);
+      assert(pixel_count > 8u * partial_pixels);
+      for (size_t n = 0; n < sizeof(partial); ++n)
+        assert(((unsigned char*)screens[0])[n] == partial[n]);
+    }
+  }
+  /* Dialogs and progress stay inside G0; a busy page offers no false exit. */
+  for (view.phase = AX_STORAGE_VIEW_CONFIRM; view.phase <= AX_STORAGE_VIEW_CREATE; ++view.phase) {
+    view.flags = AX_STORAGE_VIEW_FULL | AX_STORAGE_VIEW_DISCONNECTED;
+    storage_draw(s, &view);
+    assert(!display_pending);
+    if (view.phase != AX_STORAGE_VIEW_CONFIRM)
+      for (ax_u32 y = 118; y < 127; ++y)
+        for (ax_u32 x = 0; x < 256; ++x)
+          assert(!screens[0][y][x]);
+  }
+  shell_free(s);
+}
 int main(int argc, char** argv) {
   assert(argc == 2);
   bounded_utf8_test();
@@ -1320,6 +1405,7 @@ int main(int argc, char** argv) {
   maintenance_test(argv[1]);
   deferred_launch_test(argv[1]);
   storage_plan_test(argv[1]);
+  storage_presentation_test(argv[1]);
   assert(opened == closed && !live_handles && !live_allocations);
   printf("Shell paging, file operations, physical keys, resident return, maintenance, update and "
          "USB: PASS\n");

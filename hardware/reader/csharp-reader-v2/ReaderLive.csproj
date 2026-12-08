@@ -1,0 +1,16 @@
+<Project ToolsVersion="4.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType><TargetFrameworkVersion>v4.5.2</TargetFrameworkVersion>
+    <AssemblyName>Aspex.NandBackup.Candidate</AssemblyName><RootNamespace>Aspex.ReaderV2</RootNamespace>
+    <StartupObject>Aspex.ReaderV2.LiveProgram</StartupObject><PlatformTarget>AnyCPU</PlatformTarget>
+    <OutputPath>bin\</OutputPath><ApplicationManifest>app.manifest</ApplicationManifest>
+    <DefineConstants>READER_IMAGE</DefineConstants><TreatWarningsAsErrors>true</TreatWarningsAsErrors><LangVersion>5</LangVersion><CodePage>65001</CodePage>
+  </PropertyGroup>
+  <ItemGroup><Reference Include="System"/><Reference Include="System.Core"/><Reference Include="System.Web.Extensions"/></ItemGroup>
+  <ItemGroup>
+    <Compile Include="*.cs"/>
+    <EmbeddedResource Include="aspex-nand-reader.bin"><LogicalName>Aspex.ReaderV2.Binary</LogicalName></EmbeddedResource>
+    <EmbeddedResource Include="aspex-nand-reader.sb"><LogicalName>Aspex.ReaderV2.SB</LogicalName></EmbeddedResource>
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets"/>
+</Project>

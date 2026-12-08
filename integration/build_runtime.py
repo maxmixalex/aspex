@@ -149,6 +149,11 @@ def main() -> None:
         help="enable read-only hardware observations; exact profile acceptance required",
     )
     parser.add_argument(
+        "--experimental-home-input",
+        action="store_true",
+        help="opt-in exit-only original Home input; requires Bootstrap 1.6",
+    )
+    parser.add_argument(
         "--experimental-objects",
         action="store_true",
         help="enable development read-only original objects; acceptance required",
@@ -182,6 +187,8 @@ def main() -> None:
     )
     args = parser.parse_args()
     sources = [*SOURCES]
+    if args.experimental_home_input:
+        sources += ["runtime/src/home_input.c"]
     if args.split_shell:
         sources += ["runtime/src/module.c", "integration/shell_entry.c"]
     out, dist = args.out.resolve(), args.dist.resolve()
@@ -251,6 +258,8 @@ def main() -> None:
         flags.append("-DASPEX_EXPERIMENTAL_OBJECTS=1")
     if args.experimental_hardware:
         flags.append("-DASPEX_EXPERIMENTAL_HARDWARE=1")
+    if args.experimental_home_input:
+        flags.append("-DASPEX_EXPERIMENTAL_HOME_INPUT=1")
     if args.experimental_memory_reserve:
         flags.append("-DASPEX_EXPERIMENTAL_MEMORY_RESERVE=1")
     if args.split_shell:
@@ -402,6 +411,7 @@ def main() -> None:
             experimental_threads=args.experimental_threads,
             experimental_objects=args.experimental_objects,
             experimental_hardware=args.experimental_hardware,
+            experimental_home_input=args.experimental_home_input,
             instruction_set=args.instruction_set,
             optimization="-O" + args.optimize_size,
             lto=args.lto,

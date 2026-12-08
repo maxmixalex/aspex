@@ -1,5 +1,4 @@
-// MIT. Developer adapter only: no shipped CLI path opens a device.
-// Must be hosted in a process supervised by an external deadline before live use.
+// MIT. Reader feature adapter; the live entry hosts it only in its job-supervised worker.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -85,7 +84,7 @@ internal sealed class WindowsFeatures : IFeatureReports
     }
     internal static WindowsFeatures OpenInReviewedWorker(string exactPath)
     {
-        // This is never called by Program or Contracts. No ROM identity is accepted.
+        // Offline Contracts never calls this. No ROM identity is accepted.
         if (Environment.OSVersion.Platform != PlatformID.Win32NT)
             throw new PlatformNotSupportedException();
         Data.CheckLayout();

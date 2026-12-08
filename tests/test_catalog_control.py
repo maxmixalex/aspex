@@ -71,6 +71,16 @@ class CatalogManagement(unittest.TestCase):
             defines=["ASPEX_CATALOG"],
         )
 
+    def test_home_input_captures_before_cleanup_and_exits_only_after_quiescence(self) -> None:
+        self.check_sources(
+            [
+                "integration/module.c",
+                "integration/tests/catalog_control.c",
+                "runtime/src/home_input.c",
+            ],
+            defines=["ASPEX_SPLIT_SHELL", "ASPEX_EXPERIMENTAL_HOME_INPUT"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

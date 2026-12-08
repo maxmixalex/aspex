@@ -1,9 +1,11 @@
 # ROM codec and Windows transport review
 
-The C# executable contains a pure managed canonical SB/BLTC codec and offline
-contracts. It has no ROM device adapter, ROM download CLI, API fallback, payload
-launcher, or physical-device test. The original twelve-API preflight and separate
-thirteen-API metadata program remain unchanged.
+The offline contract executable contains a pure managed canonical SB/BLTC codec.
+A separate `Aspex.NandBackup.Candidate.exe` now adds an explicit interactive
+Windows transport and a pinned embedded SRAM reader. Neither is physically
+accepted. The original twelve-API preflight and separate thirteen-API metadata
+program remain unchanged; no fallback API or firmware updater is used. See
+`LIVE_README.md` for the reviewed single-attempt workflow and recovery boundary.
 
 The maintained Python image encoder and ROM host are the executable cross-language
 reference. Five deterministic byte patterns of 4, 128, 132, 4096 and 57344 bytes
@@ -19,8 +21,9 @@ same address, and the full 8192-byte stack at `0x1e000..0x1ffff`. It cannot acce
 FILL, CALL, alternate addresses, extra commands or a changed encrypted body merely
 because the caller supplies a matching hash. Hashes and this public zero-key
 format provide artifact consistency; neither constitutes a vendor signature or
-physical ROM-policy acceptance. A later live host must bind these hashes to its
-reviewed release, not trust an arbitrary caller-supplied manifest.
+physical ROM-policy acceptance. The live candidate binds these hashes, build ID and BSS bounds in compiled
+`ReaderImagePin` constants and embedded resources. Adjacent manifests cannot
+override the executed payload.
 
 `RomWire.Command` encodes only BLTC download command 2 for that validated image.
 The tag must be nonzero; the wrapper length is little endian and CDB length is
@@ -62,23 +65,44 @@ was not captured. There is no ROM descriptor, BLTC command or ROM status in it.
 USBPcap records Windows URB submission/completion, not electrical packet timing.
 These private inputs are not part of the public source or kit.
 
-Before a Windows ROM adapter can be reviewed, the remaining length boundary is
-concrete: Microsoft requires the output buffer length from the collection's
-`OutputReportByteLength`, here 49, while the command semantics occupy 32 bytes.
-The raw report descriptor and a supported per-ID Windows/ROM transfer behavior
-are still missing. The implementation must not silently assume shortening, send
-an unverified 17-byte extension, or switch between `HidD_SetOutputReport` and
-`WriteFile` after a failure. An exact raw descriptor would clarify report layout,
-but by itself would still not prove ROM tolerance of a specific API transfer.
+`WindowsRom` selects exactly one API route: `HidD_SetOutputReport` with a
+49-byte API buffer. The 32-byte BLTC command occupies its first 32 bytes; the
+remaining 17 bytes are explicitly zero. ID2 data already occupies 49 bytes.
+This follows Microsoft's `OutputReportByteLength` requirement and the maintained
+HIDAPI Windows `hid_send_output_report` implementation (Git blob
+`7bdcb9c3a5090f6de349197fe731b9f937fbc2fa`). That implementation independently pads
+short semantic reports to the collection API capacity. No HIDAPI source is
+included in the C# implementation. This is an API buffer policy, **not a claim
+that Windows sends 49 bytes for ID1 on the bus, that it truncates to 32, or that
+this ROM accepts the resulting transfer**. Those physical facts remain open.
 
-The proposed reviewed native boundary is a single selected ROM path, same-handle
-identity checks, an isolated worker with a parent deadline for synchronous
-output calls, and bounded overlapped `ReadFile` for status. It must distinguish
-request capacity, API completion length and independently observed URB/wire
-length. Cancellation must wait for I/O completion before freeing native memory;
-an unresolved or timed-out command must terminate the attempt without retry.
-`ReadFile` needs a separately reviewed read-access handle, not the metadata
-tool's desired-access-zero claim. No such native adapter is implemented here.
+The adapter opens only the inspected ROM path with read/write access and
+`FILE_FLAG_OVERLAPPED`, then validates identity and full observed value-capability
+shape on that same handle. The ROM's usages are ranges `1..1` for every ID;
+they are not the reader's non-range `usage=id` fields. A 65-byte status buffer is
+allocated for `ReadFile`, and the actual completed count and raw buffer are
+logged separately. Only a completed 14-byte BLTS can advance the workflow.
+Completion 65, a wrong tag, residue, failure status or disconnect fails the
+attempt. There is no `WriteFile`, control-read fallback or resend.
+
+The pinned Rockbox loader sends the command and **all SB chunks**, then receives
+BLTS on interrupt IN. The JUMP is already inside the canonical SB, so the host
+sends no additional JUMP. Our order is command/chunks, terminal BLTS validation,
+ROM handle release, bounded re-enumeration, exact reader INFO. A ROM disconnect
+before validated status is preserved as a failure even if a reader later
+appears; it never triggers a new download. After accepted status, normal ROM
+disappearance is handled by the read-only enumeration wait. The new reader must
+appear on the same physical USB device location-path list, not merely share its
+private VID/PID. Missing topology or ambiguous interfaces fail closed.
+
+A parent-owned kill-on-close Windows Job bounds synchronous native calls. It
+attaches the worker before sending the request handshake. Cancellation signals
+a named event checked between commands and before commit; after a 500 ms grace,
+the parent terminates the owning process if necessary. Overlapped read storage,
+event and `OVERLAPPED` remain owned until `GetOverlappedResult` observes terminal
+completion. `CancelIoEx` alone never authorizes freeing them. Parent death closes
+the Job and terminates its worker. An unconfirmed worker exit is explicitly an
+incomplete attempt. No STOP is silently sent on cancellation or failure.
 
 After transport is established, SRAM availability, actual ROM OTP policy,
 ARM/MMU/cache handoff, reader re-enumeration and INFO identity, physical NAND ID,
@@ -94,3 +118,12 @@ Primary API references:
 - [HidD_SetOutputReport buffer contract](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_setoutputreport)
 - [Obtaining HID reports](https://learn.microsoft.com/en-us/windows-hardware/drivers/hid/obtaining-hid-reports)
 - [USBPcap capture format](https://desowin.org/usbpcap/captureformat.html)
+
+Additional primary implementation references:
+
+- [Maintained HIDAPI Windows source](https://github.com/libusb/hidapi/blob/master/windows/hid.c), blob `7bdcb9c3a5090f6de349197fe731b9f937fbc2fa`; API padding policy only.
+- [Cancelling pending Windows I/O](https://learn.microsoft.com/en-us/windows/win32/fileio/canceling-pending-i-o-operations)
+- [Job object extended limits](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_extended_limit_information)
+- [USB device location paths](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/devpkey-device-locationpaths)
+- [Device-tree property API](https://learn.microsoft.com/en-us/windows/win32/api/cfgmgr32/nf-cfgmgr32-cm_get_devnode_propertyw)
+- [Interface-to-devnode size query](https://learn.microsoft.com/en-us/windows/win32/api/setupapi/nf-setupapi-setupdigetdeviceinterfacedetailw)
