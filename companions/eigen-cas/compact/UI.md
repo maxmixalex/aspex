@@ -12,7 +12,7 @@ at 40 characters. All 158 digits of `100!` fit in four rows with ordinary input;
 natural input leaves three rows, so the same result has two pages. The Result
 band shows current/total pages. Up/Down pages directly from Calculate when there
 is more than one page; Use result offers First to return to the beginning.
-F2 still reuses the exact original source. Wrapping does not change the saved
+F2 reuses the exact selected source when it fits the 256-character editor. Wrapping does not change the saved
 answer, the Text/2D preference, or compound-expression selection and panning.
 
 超过数学区域宽度的单个数值会自动按每行40个字符换行。普通输入布局可用四行
@@ -46,7 +46,7 @@ and function names keep their exact case, including with the ASCII fallback.
 | --- | --- |
 | F1 / Enter | Evaluate; return to Calculate so the new result is visible |
 | F2 | Insert symbol/function/template, reuse result, recall history, edit selection, or build matrix |
-| F3 / Delete | Delete input; F3 in Use result switches Text / 2D, or First for a long single value |
+| F3 / Delete | Delete input; F3 in Use result switches Text / 2D, or First for a long single value; F3 in complete History restores that calculation and its variables |
 | F4 | Open Tools |
 | F5 | Save session and history |
 | F6 | Save and exit; after a reported save failure, exit without saving |
@@ -61,6 +61,15 @@ matrix builder accepts 2–6 rows and columns: Up/Down changes rows, Left/Right
 changes columns, and Build creates the editable matrix. Natural fractions,
 powers, roots, 2×2 matrices, integrals, and sums use `ax_mathui`; result documents
 use `ax_mathdoc`.
+
+History keeps eight complete successful calculations, including separate records
+for repeated expressions. Recall restores the full input and answer without
+changing current variables; Vars explicitly restores that record's replayable
+variable snapshot too. Dual checked files preserve history across launches.
+Unknown or insufficient storage keeps the current result and reports that
+complete history is unavailable. All history paging/cache/file owners belong to
+the UI overlay and are released before calculation. See [NOTEBOOK.md](NOTEBOOK.md)
+for exact limits, failure behavior and validation.
 
 Original objects reads the original OS's current A–Z/theta, Z0–Z9, M0–M9,
 L0–L9 and Ans roots through optional public service ID9. Up/Down chooses a root;
@@ -116,10 +125,14 @@ or unsuitable, the screen uses bounded English bitmap labels. Mathematical
 notation remains on the application-owned monochrome canvas. The active
 packed LCD mode uses only its four uniform codes, 0/2/4/7.
 
-`cas_ui_entry(api, view)` performs only screen interaction. It returns
+`cas_ui_entry_session(api, view, session)` performs screen interaction and
+checked history I/O. The two-argument `cas_ui_entry` remains a fixture-compatible
+entry with complete history disabled. It returns
 `CAS_UI_EVALUATE`, `CAS_UI_SAVE`, `CAS_UI_SAVE_EXIT`, or `CAS_UI_EXIT_UNSAVED`
-after its drawing and input stacks have unwound. The 9,364-byte `cas_view` ABI
-is unchanged and contains no pointers. Each entry validates it and reconstructs
+after its drawing and input stacks have unwound and temporary history owners
+have been released. Internal phase ABI `0x10001` adds two plain history flags;
+the 9,372-byte host `cas_view` contains no pointers. Matched supervisor and UI
+resources must be rebuilt together. Each entry validates it and reconstructs
 its local math tree; incomplete natural input remains editable and a failed
 serialization preserves the previous expression. Layout/source-span scratch,
 font contexts, the transient Tools menu, and both pixel buffers remain local

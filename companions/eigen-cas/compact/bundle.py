@@ -247,6 +247,8 @@ Rebuild on Linux x86-64 with Python 3.12 or later and the pinned GCC 14.2.1/newl
     aspex-sdk-snapshot/.venv/bin/python compact/check_format.py
     aspex-sdk-snapshot/.venv/bin/python compact/check_runtime.py
     aspex-sdk-snapshot/.venv/bin/python compact/check_session.py
+    aspex-sdk-snapshot/.venv/bin/python compact/check_notebook.py
+    aspex-sdk-snapshot/.venv/bin/python compact/check_notebook_arm.py --out build/notebook-arm
     aspex-sdk-snapshot/.venv/bin/python compact/check_ui.py
     aspex-sdk-snapshot/.venv/bin/python compact/check_engine.py build/rebuilt
     aspex-sdk-snapshot/.venv/bin/python compact/check_rule_io.py build/rebuilt
@@ -292,6 +294,7 @@ def source_members(build: Path, receipt: dict[str, object]) -> dict[str, bytes]:
         "compact/README.md",
         "compact/UI.md",
         "compact/IO.md",
+        "compact/NOTEBOOK.md",
     ):
         source_member(members, name, (COMPANION / name).read_bytes())
     for name in SDK_SUPPORT:
@@ -346,7 +349,13 @@ def rebuild_source(archive: bytes, receipt: dict[str, object], sysroot: Path) ->
             ),
             *[
                 (name, [str(restored / "compact" / (name + ".py"))])
-                for name in ("check_format", "check_runtime", "check_session", "check_ui")
+                for name in (
+                    "check_format",
+                    "check_runtime",
+                    "check_session",
+                    "check_notebook",
+                    "check_ui",
+                )
             ],
             ("check_engine", [str(restored / "compact/check_engine.py"), str(build)]),
             ("check_rule_io", [str(restored / "compact/check_rule_io.py"), str(build)]),

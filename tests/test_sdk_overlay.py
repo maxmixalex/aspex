@@ -12,7 +12,7 @@ from sdk.tests.check_overlay import check
 class OverlayContracts(unittest.TestCase):
     def test_checked_publication_and_owned_cleanup(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aspex-overlay-") as temporary:
-            self.assertIn("overlay checks=33 PASS", check(Path(temporary) / "contract"))
+            self.assertIn("overlay checks=37 PASS", check(Path(temporary) / "contract"))
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ ROOT = Path(
 SOURCES = (
     HERE / "ui.c",
     HERE / "objects.c",
+    HERE / "notebook.c",
     HERE / "objects_test.c",
     HERE / "ui_test.c",
     HERE / "format.c",
@@ -30,6 +31,8 @@ SOURCES = (
     ROOT / "sdk/src/ax_ui.c",
     ROOT / "sdk/src/ax_mathui.c",
     ROOT / "sdk/src/ax_mathdoc.c",
+    ROOT / "sdk/src/paged.c",
+    ROOT / "sdk/src/paged_api.c",
 )
 
 

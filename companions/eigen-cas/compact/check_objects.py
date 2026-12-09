@@ -81,10 +81,23 @@ def compile_command(
     sysroot = compiler.resolve().parents[1]
     sources = [HERE / "objects.c", HERE / ("objects_ui_fixture.c" if ui else "objects_test.c")]
     if ui:
-        sources += [HERE / "ui.c", HERE / "format.c", HERE.parent / "eigenmath-port/history.c"]
+        sources += [
+            HERE / "ui.c",
+            HERE / "notebook.c",
+            HERE / "format.c",
+            HERE.parent / "eigenmath-port/history.c",
+        ]
         sources += [
             ROOT / "sdk/src" / name
-            for name in ("ax_softgfx.c", "ax_font.c", "ax_ui.c", "ax_mathui.c", "ax_mathdoc.c")
+            for name in (
+                "ax_softgfx.c",
+                "ax_font.c",
+                "ax_ui.c",
+                "ax_mathui.c",
+                "ax_mathdoc.c",
+                "paged.c",
+                "paged_api.c",
+            )
         ]
     entry = "cas_objects_ui_test" if ui else "cas_objects_test"
     return [

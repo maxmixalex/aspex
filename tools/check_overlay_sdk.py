@@ -24,14 +24,20 @@ unsigned ax_runtime_dispatch(unsigned value) { return value + increment; }
 CLIENT_SOURCE = """#include "ax_overlay.h"
 static struct ax_overlay image;
 static const struct ax_overlay_identity identity = {%du, %du, %du};
+static ax_status invoke(void* context, uintptr_t entry) {
+  struct ax_result* result = context;
+  result->kind = AX_RESULT_U32;
+  result->value.number = ((ax_u32 (*)(ax_u32))entry)(41);
+  return AX_OK;
+}
 ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
                         struct ax_result* result) {
   if (!call || call->argc || !result) return AX_E_ARGUMENT;
   ax_status status = ax_overlay_load(api, "/Resources/phase.axrt", &identity, &image);
   if (status) return status;
-  result->kind = AX_RESULT_U32;
-  result->value.number = ((ax_u32 (*)(ax_u32))image.entry)(41);
-  return ax_overlay_unload(api, &image);
+  status = ax_overlay_invoke(&image, invoke, result);
+  ax_status cleanup = ax_overlay_unload(api, &image);
+  return cleanup ? cleanup : status;
 }
 """
 
@@ -69,38 +75,19 @@ def check(output: Path, prefix: str) -> dict[str, object]:
 
     run(
         [
-            compiler,
-            "-mcpu=arm926ej-s",
-            "-marm",
-            "-mfloat-abi=soft",
-            "-Os",
-            "-ffreestanding",
-            "-fno-builtin",
-            "-fno-pic",
-            "-fno-pie",
-            "-ffunction-sections",
-            "-fdata-sections",
-            "-fno-unwind-tables",
-            "-fno-asynchronous-unwind-tables",
-            "-nostdlib",
-            "-Wl,--emit-relocs,--build-id=none,--no-undefined,--gc-sections",
-            "-Wl,--target1-abs,-z,max-page-size=4",
-            "-Wl,-T,sdk/overlay.ld",
-            phase,
-            "-o",
-            project / "phase.elf",
-        ]
-    )
-    run(
-        [
             sys.executable,
             "-I",
-            kit / "tools/axrt.py",
-            "pack",
-            project / "phase.elf",
-            project / "phase.axrt",
+            kit / "sdk/build_overlay.py",
+            "--out",
+            project,
+            "--name",
+            "phase",
+            "--source",
+            phase,
             "--version",
             "0x10000",
+            "--toolchain-prefix",
+            resolved_prefix,
         ]
     )
     metadata = parse_phase((project / "phase.axrt").read_bytes())
@@ -146,8 +133,29 @@ def check(output: Path, prefix: str) -> dict[str, object]:
     if any(line.strip() and not line.rstrip().endswith(":") for line in unresolved.splitlines()):
         raise ValueError("The freestanding overlay archive has unresolved support symbols")
     host = run([sys.executable, "-I", kit / "sdk/tests/check_overlay.py"], cwd=output)
-    if "overlay checks=33 PASS" not in host:
+    if "overlay checks=37 PASS" not in host:
         raise ValueError("The isolated host loader contract did not complete")
+    pipeline = output / "pipeline"
+    run(
+        [
+            sys.executable,
+            "-I",
+            kit / "sdk/examples/overlay-pipeline/build.py",
+            "--out",
+            pipeline,
+            "--toolchain-prefix",
+            resolved_prefix,
+        ]
+    )
+    run(
+        [
+            sys.executable,
+            "-I",
+            kit / "sdk/examples/overlay-pipeline/check_arm.py",
+            "--build",
+            pipeline,
+        ]
+    )
     axf = output / "dist/overlay-sdk-check.axf"
     data = axf.read_bytes()
     application = parse_application(data).metadata
@@ -164,6 +172,7 @@ def check(output: Path, prefix: str) -> dict[str, object]:
         "axf_sha256": hashlib.sha256(data).hexdigest(),
         "axf_file_bytes": len(data),
         "overlay_undefined_symbols": [],
+        "two_phase_arm_contract": "pipeline/arm-contract.json",
         "commands": commands,
     }
     (output / "verification.json").write_text(json.dumps(result, indent=2) + "\n")

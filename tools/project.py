@@ -126,6 +126,9 @@ RECEIPTS = (
     "hardware-arm/contract.json",
     "packed-graphics-example/build-report.json",
     "softgfx-arm/contract.json",
+    "overlay-pipeline/build.json",
+    "overlay-pipeline/phases/analyze/analyze-build.json",
+    "overlay-pipeline/phases/report/report-build.json",
 )
 
 
@@ -528,6 +531,24 @@ def build(output: Path, env: dict[str, str]) -> None:
             "sdk/tests/check_softgfx_arm.py",
             "--out",
             str(output / "softgfx-arm"),
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "sdk/examples/overlay-pipeline/build.py",
+            "--out",
+            str(output / "overlay-pipeline"),
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "sdk/examples/overlay-pipeline/check_arm.py",
+            "--build",
+            str(output / "overlay-pipeline"),
         ],
         env,
     )

@@ -6,7 +6,7 @@
 #include "history.h"
 #include <stdint.h>
 #define CAS_PHASE_MAGIC 0x31504345u
-#define CAS_PHASE_VERSION 0x00010000u
+#define CAS_PHASE_VERSION 0x00010001u
 #define CAS_EXPRESSION_BYTES 257u
 #define CAS_ANSWER_BYTES 4096u
 #define CAS_SESSION_BYTES 4096u
@@ -26,6 +26,9 @@ struct cas_view {
   uint16_t math_used, math_root, math_selected;
   /* Input flags: ALPHA active=1, locked=2, uppercase=4. */
   uint8_t math_cursor, input_flags;
+  /* UI-owned paged history is closed before return. Only availability and a
+   * successful engine result waiting to be recorded cross phase boundaries. */
+  uint32_t notebook_available, notebook_pending;
 };
 enum cas_ui_request {
   CAS_UI_EVALUATE = 1,
@@ -36,8 +39,9 @@ enum cas_ui_request {
 /* Rebuild all borrowed views on entry. Return a request only after the UI
  * call stack and painter callbacks have returned. Do not restore the stock
  * UI for an intermediate phase; the supervisor owns final restoration. */
-typedef int32_t (*cas_ui_fn)(const struct ax_api*, struct cas_view*);
+typedef int32_t (*cas_ui_fn)(const struct ax_api*, struct cas_view*, char* session);
 int32_t cas_ui_entry(const struct ax_api*, struct cas_view*);
+int32_t cas_ui_entry_session(const struct ax_api*, struct cas_view*, char* session);
 
 struct cas_host {
   uint32_t version, bytes;

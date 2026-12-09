@@ -113,6 +113,8 @@ jobs:
           poetry run python companions/eigen-cas/compact/check_format.py
           poetry run python companions/eigen-cas/compact/check_runtime.py
           poetry run python companions/eigen-cas/compact/check_session.py
+          poetry run python companions/eigen-cas/compact/check_notebook.py
+          poetry run python companions/eigen-cas/compact/check_notebook_arm.py --out build/ci-cas-notebook
           poetry run python companions/eigen-cas/compact/check_ui.py
           poetry run python companions/eigen-cas/compact/check_objects.py --out build/ci-cas-objects
           poetry run python companions/eigen-cas/compact/check_engine.py build/ci-cas

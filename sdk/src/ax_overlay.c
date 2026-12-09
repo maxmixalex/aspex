@@ -46,8 +46,12 @@ static ax_status read_exact(const struct ax_api* api, ax_i32 file, void* output,
 ax_status ax_overlay_unload(const struct ax_api* api, struct ax_overlay* image) {
   if (!api || !image || !api->mem_free)
     return AX_E_ARGUMENT;
+  if (image->active)
+    return AX_E_BUSY;
   ax_status result = AX_OK;
   if (image->allocation) {
+    /* A failed release retains cleanup ownership, never a callable image. */
+    image->entry = 0;
     zero(image->allocation, image->allocation_bytes);
     result = api->mem_free(api->context, image->allocation);
     if (result != AX_OK)
@@ -55,6 +59,18 @@ ax_status ax_overlay_unload(const struct ax_api* api, struct ax_overlay* image) 
   }
   zero(image, sizeof(*image));
   return AX_OK;
+}
+ax_status ax_overlay_invoke(struct ax_overlay* image, ax_overlay_caller caller, void* context) {
+  if (!image || !caller)
+    return AX_E_ARGUMENT;
+  if (image->active)
+    return AX_E_BUSY;
+  if (!image->allocation || !image->base || !image->entry || !image->image_bytes)
+    return AX_E_HANDLE;
+  image->active = 1;
+  ax_status status = caller(context, image->entry);
+  image->active = 0;
+  return status;
 }
 ax_status ax_overlay_load(const struct ax_api* api, const char* path,
                           const struct ax_overlay_identity* wanted, struct ax_overlay* image) {

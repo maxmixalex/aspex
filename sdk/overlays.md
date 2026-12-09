@@ -35,15 +35,30 @@ reader. The linker entry is named `ax_runtime_dispatch` for the AXRT packer's
 existing format contract. Its C signature is the application's explicit phase
 ABI; it is not called as a Runtime dispatch function by this library.
 
-For a freestanding ARM phase with no external runtime dependencies:
+For a freestanding ARM phase with no external runtime dependencies, the generic
+builder emits the AXRT resource, a trusted `<name>_identity.h`, ELF/map/stack-usage
+files and a receipt binding exact inputs, commands, compiler and outputs:
+
+```sh
+python sdk/build_overlay.py --name phase --source phase.c --version 0x10000 \
+  --out build/phase --toolchain-prefix arm-none-eabi-
+```
+
+Repeat `--source` and `--include` for additional C translation units and include
+directories. The builder uses the validated ARM entry profile, links compiler
+support with `-lgcc`, rejects unresolved imports, and preserves strict AXRT
+validation. It does not resolve another module's symbols. Include the generated
+identity header in the supervisor after completing the trusted phase build.
+
+The equivalent minimal manual build is:
 
 ```sh
 arm-none-eabi-gcc -mcpu=arm926ej-s -marm -mfloat-abi=soft -Os \
   -ffreestanding -fno-builtin -fno-pic -fno-pie -ffunction-sections \
-  -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables \
+  -fdata-sections -fno-merge-constants -fno-unwind-tables -fno-asynchronous-unwind-tables \
   -nostdlib -Wl,--emit-relocs,--build-id=none,--no-undefined,--gc-sections \
   -Wl,--target1-abs,-z,max-page-size=4 -Wl,-T,sdk/overlay.ld \
-  phase.c -o phase.elf
+  phase.c -lgcc -o phase.elf
 python tools/axrt.py pack phase.elf phase.axrt --version 0x10000 > phase.json
 python tools/axrt.py inspect phase.axrt
 ```
@@ -58,7 +73,13 @@ and the matching packer profile are required; the command above builds ARM.
 ## Call and unload ownership
 
 Initialize the caller-owned `struct ax_overlay` to zero. After successful load,
-cast `image.entry` only to the exact function type specified by that phase ABI.
+call `ax_overlay_invoke(&image, caller_adapter, context)`. The resident supervisor's
+adapter casts its `entry` argument only to the exact type specified by the phase
+ABI and returns an `ax_status`. The loader marks this owner active until the
+adapter returns; unload and recursive invoke return `AX_E_BUSY` during the call.
+The guard also clears when the adapter returns an error. It is not thread
+synchronization and cannot protect code that bypasses it with saved raw pointers,
+escapes using `longjmp`, or leaves asynchronous users behind.
 Pass caller-owned data and a bounded call table. Preserve shared session state
 outside the phase allocation if it must survive unload. Pointers into a phase's
 code, constants, BSS, heap-owned structures or callbacks must not survive its
@@ -74,7 +95,7 @@ inside itself or save a callable address for later use.
 
 Unload wipes the complete allocation and releases it through the same scoped
 API. On a release failure, the nonempty owner remains available for a cleanup
-retry, but its wiped code is no longer callable. Loading also retains a failed
+retry, but its entry is zero and `ax_overlay_invoke` rejects it. Loading also retains a failed
 cleanup owner when release fails. Inspect the returned status and `allocation`;
 do not discard a nonempty owner or execute a failed image. Invocation cleanup
 remains the final owner of allocations tracked by the Runtime.
@@ -88,13 +109,22 @@ python sdk/tests/check_overlay.py
 python sdk/build_libraries.py --library overlay --out build/overlay
 ```
 
-The host fixture exercises33 validation, short-read, allocation, publication,
+The host fixture exercises 37 validation, short-read, allocation, publication,
 close and cleanup cases under ASan/UBSan, using low32-bit memory for the ARM
 relocation format. The maintained C gate builds the actual ARM archive and
 includes both the loader and host fixture in its compile database. These checks
 are separate from original-OS execution of a complete application and from
 physical hardware acceptance. The explicit CAS companion has its own phase
 contract and licensing; the generic overlay library contains no CAS engine.
+
+[The two-phase pipeline example](examples/overlay-pipeline/README.md) includes
+its complete builder, supervisor, independent CSV analysis and report phases,
+and input resource. Its ARM execution gate runs the exact built supervisor and
+AXRTs at two relocation bases, including corrupt input/resource, unavailable
+publication, publication failure and retained cleanup ownership. Only one phase
+allocation is live, and shared results remain in supervisor-owned plain data.
+`tools/check_overlay_sdk.py` also builds and executes this example from an
+extracted SDK with repository imports disabled.
 
 ## 中文
 
@@ -107,10 +137,14 @@ contract and licensing; the generic overlay library contains no CAS engine.
 同时驻留的内存。库不接管原厂 pager，不改 MMU，也不提供透明换页或动态符号解析。
 
 构建时将输出的版本、长度和 CRC 固定到主应用，不能从待检查文件读取“预期身份”。
+通用 `sdk/build_overlay.py` 会生成该 identity 头、AXRT、ELF、map 与完整构建回执；
+`examples/overlay-pipeline` 给出与 CAS 无关的可构建双阶段应用及 ARM 执行合约。
 加载先完成头部、范围、全部重定位、整文件 CRC 和关闭检查，再清零 BSS 并发布代码。
 CRC 用于完整性和身份检查，不是来源认证。主应用负责阶段间的数据格式与调用表。
 
 只有模块入口返回、回调结束、相关 worker 已 join 且依赖模块代码的对象已析构后，
-才能卸载。需要跨阶段保留的状态属于主应用，不能留下模块内部地址。卸载失败时
-保留非空 owner 以重试清理；映像已擦除，不得再次执行。宿主33项合约和 ARM 构建
+才能卸载。通过 `ax_overlay_invoke` 进入模块时，同一 owner 的重入和卸载返回 BUSY；
+这只是同步生命周期 guard，不是线程锁，也不能保护保留的裸入口指针或 longjmp。
+需要跨阶段保留的状态属于主应用，不能留下模块内部地址。卸载失败时
+保留非空 owner 以重试清理；映像已擦除，不得再次执行。宿主37项合约和 ARM 构建
 不能替代具体应用的原厂 OS 或实体机验收。

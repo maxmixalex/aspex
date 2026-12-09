@@ -50,6 +50,14 @@ computed answer. This avoids a second 4 KiB temporary checkpoint. Session files
 use alternating generations with lengths and CRCs through direct public file
 I/O; a close error never advances the live save receipt.
 
+The UI keeps eight complete successful calculations with their answers and
+replayable variable snapshots. Checked dual-slot history files survive launch;
+Recall leaves current variables alone and Vars explicitly restores a snapshot.
+The UI uses an explicit 78,336-byte page store with a 512-byte cache, then closes
+its temporary file and releases every cache/allocation before returning. No
+history code, handle or cache is resident in the calculation phase.
+[NOTEBOOK.md](NOTEBOOK.md) documents bounds, storage checks and failure handling.
+
 The declared stack remains 16 KiB. Production engine allocation budget is
 32 KiB, parser nesting is 64, the evaluator stack is 500 pointers and the work
 limit is one million cooperative polls. ON/C cancels and F6 requests cancellation
@@ -72,6 +80,8 @@ python companions/eigen-cas/compact/check_format.py
 python companions/eigen-cas/compact/check_runtime.py
 python companions/eigen-cas/compact/check_session.py
 python companions/eigen-cas/compact/check_ui.py
+python companions/eigen-cas/compact/check_notebook.py
+python companions/eigen-cas/compact/check_notebook_arm.py --out build/cas-notebook-arm
 python companions/eigen-cas/compact/check_engine.py build/cas-compact
 python sdk/tests/check_overlay.py
 python companions/eigen-cas/compact/check_phase.py build/cas-compact
@@ -91,7 +101,7 @@ The builder refuses an existing output directory, records commands in a stable
 order, and limits both compilation and LTO to the selected 1–4 jobs. Build receipts
 bind the fixture ELF and all resource bytes; the ARM checker rejects an ELF from
 another build. CI downloads only the checksum-pinned public source, then runs the
-same build, all five host contracts and both ARM allocation bases in a separate
+same build, all host contracts and both ARM allocation bases in a separate
 companion lane. It does not publish CAS binaries in the platform package.
 
 The ARM contract runs actual ARM926 instructions, actual AXRT parsing,

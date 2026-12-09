@@ -500,6 +500,18 @@ class PlatformDistribution(unittest.TestCase):
             "sdk/paged-memory.md",
             "sdk/overlays.md",
             "sdk/overlay.ld",
+            "sdk/build_overlay.py",
+            "sdk/examples/overlay-pipeline/build.py",
+            "sdk/examples/overlay-pipeline/check_arm.py",
+            "sdk/examples/overlay-pipeline/manifest.json",
+            "sdk/examples/overlay-pipeline/main.c",
+            "sdk/examples/overlay-pipeline/pipeline.c",
+            "sdk/examples/overlay-pipeline/bytes.c",
+            "sdk/examples/overlay-pipeline/phase.h",
+            "sdk/examples/overlay-pipeline/analyze.c",
+            "sdk/examples/overlay-pipeline/report.c",
+            "sdk/examples/overlay-pipeline/overlay-input.csv",
+            "sdk/examples/overlay-pipeline/README.md",
             "sdk/include/ax_overlay.h",
             "sdk/include/aspex_executable_memory_service.h",
             "sdk/src/ax_overlay.c",
@@ -631,6 +643,8 @@ class PlatformDistribution(unittest.TestCase):
                 "apps/build.py",
                 "apps/generate_resources.py",
                 "sdk/build_libraries.py",
+                "sdk/build_overlay.py",
+                "sdk/examples/overlay-pipeline/build.py",
                 "sdk/tests/check_overlay.py",
                 "sdk/examples/optional-libraries/tests/check_optional_arm.py",
                 "runtime/tools/axf.py",
@@ -656,7 +670,7 @@ class PlatformDistribution(unittest.TestCase):
                 env=dict(os.environ, PYTHONPATH="", PYTHONDONTWRITEBYTECODE="1"),
             )
             self.assertEqual(overlay.returncode, 0, overlay.stdout + overlay.stderr)
-            self.assertIn("overlay checks=33 PASS", overlay.stdout)
+            self.assertIn("overlay checks=37 PASS", overlay.stdout)
             output = Path(temporary) / "Resources/sdk-large.dat"
             command = [
                 sys.executable,

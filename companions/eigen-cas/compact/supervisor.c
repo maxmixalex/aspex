@@ -123,9 +123,10 @@ static int save(void) {
   int failed = session_save(session, &generation);
   session[definition_bytes] = 0;
   eigen_snprintf(view.message, sizeof(view.message),
-                 failed    ? "Save failed; F6 again exits unsaved"
-                 : omitted ? "Session saved; history did not fit"
-                           : "Session and history saved");
+                 failed                  ? "Save failed; F6 again exits unsaved"
+                 : view.notebook_pending ? "Session saved; result history unavailable"
+                 : omitted               ? "Session saved; history did not fit"
+                                         : "Session and history saved");
   view.save_failed = failed != 0;
   return failed;
 }
@@ -176,13 +177,14 @@ int main(void) {
     result = ax_overlay_load(api, cas_ui_asset.path, &cas_ui_asset.identity, &module);
     // AXRT loader checked the pinned image and published this owned entry.
     // NOLINTNEXTLINE(performance-no-int-to-ptr)
-    int32_t request = result == AX_OK ? ((cas_ui_fn)module.entry)(api, &view) : result;
+    int32_t request = result == AX_OK ? ((cas_ui_fn)module.entry)(api, &view, session) : result;
     int32_t released = ax_overlay_unload(api, &module);
     if (released != AX_OK || request < 0) {
       result = released != AX_OK ? released : request;
       break;
     }
     if (request == CAS_UI_EVALUATE) {
+      view.notebook_pending = 0;
       struct cas_evaluation evaluation = {CAS_PHASE_VERSION,
                                           sizeof(evaluation),
                                           &view,
@@ -198,6 +200,8 @@ int main(void) {
       result = cas_evaluate_phase(api, &evaluation);
       if (result != AX_OK)
         eigen_snprintf(view.message, sizeof(view.message), "Compute resource failed (%d)", result);
+      else if (evaluation.status == 0)
+        view.notebook_pending = 1;
       if (evaluation.exit_requested && !save())
         break;
     } else if (request == CAS_UI_SAVE)

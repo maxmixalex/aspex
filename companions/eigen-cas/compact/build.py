@@ -251,11 +251,20 @@ if ui.exists():
     sources = [
         ui,
         HERE / "objects.c",
+        HERE / "notebook.c",
         HERE / "format.c",
         PORT / "history.c",
         *[
             PROJECT / "sdk/src" / name
-            for name in ("ax_softgfx.c", "ax_font.c", "ax_mathui.c", "ax_mathdoc.c", "ax_ui.c")
+            for name in (
+                "ax_softgfx.c",
+                "ax_font.c",
+                "ax_mathui.c",
+                "ax_mathdoc.c",
+                "ax_ui.c",
+                "paged.c",
+                "paged_api.c",
+            )
         ],
     ]
     objects = [compile_source(p, OUT / "ui") for p in sources]
@@ -263,7 +272,7 @@ if ui.exists():
         "ui",
         objects,
         '#include "phase.h"',
-        "int32_t ax_runtime_dispatch(const struct ax_api* a,struct cas_view* v) { return cas_ui_entry(a,v); }",
+        "int32_t ax_runtime_dispatch(const struct ax_api* a,struct cas_view* v,char* s) { return cas_ui_entry_session(a,v,s); }",
     )
 
 shutil.copyfile(SOURCE / "integral-rules.bin", OUT / "resources/integral-rules.bin")
@@ -471,6 +480,8 @@ sdk_paths = [
             "sdk/app.ld",
             "sdk/overlay.ld",
             "sdk/src/ax_overlay.c",
+            "sdk/src/paged.c",
+            "sdk/src/paged_api.c",
             "sdk/src/ax_softgfx.c",
             "sdk/src/ax_font.c",
             "sdk/src/ax_mathui.c",

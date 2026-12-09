@@ -12,6 +12,7 @@
 #include "ax_softgfx.h"
 #include "ax_ui.h"
 #include "objects.h"
+#include "notebook.h"
 #include <string.h>
 
 /* Verified Rev19148 physical events; ALPHA translation takes precedence. */
@@ -37,6 +38,8 @@ static const char* functions[] = {"factor(", "expand(", "simplify(", "d(",   "in
 static const struct ax_api* api;
 static void* surface;
 static struct cas_view* view;
+static char* active_session;
+static struct cas_notebook notebook;
 static int display_failed;
 static struct axui chrome;
 static unsigned tools_open, tool_choice, calculating;
@@ -92,6 +95,45 @@ static const char* label(const char* english, const char* chinese) {
 }
 static void message(const char* english, const char* chinese) {
   eigen_snprintf(view->message, sizeof(view->message), "%s", label(english, chinese));
+}
+static void load_notebook(void) {
+  view->notebook_available = 0;
+  if (!active_session)
+    return;
+  ax_status status = cas_notebook_load(&notebook, api);
+  if (status == AX_E_NOT_FOUND && view->notebook_pending)
+    status = cas_notebook_open(&notebook, api);
+  if (!status && view->notebook_pending) {
+    status = cas_notebook_append(&notebook, view, active_session);
+    if (!status)
+      status = cas_notebook_save(&notebook);
+    if (!status)
+      view->notebook_pending = 0;
+  }
+  if (!status)
+    status = cas_notebook_history(&notebook, &view->command_history);
+  if (status && view->notebook_pending)
+    eigen_snprintf(view->message, sizeof(view->message), "Result ready; history unavailable (%d)",
+                   status);
+  view->notebook_available = !status && notebook.count != 0;
+  if (view->function_mode == 4 && view->selected >= view->command_history.count)
+    view->selected = view->command_history.count ? view->command_history.count - 1u : 0;
+}
+static void recall_notebook(unsigned restore_variables) {
+  ax_status status =
+      cas_notebook_recall_at(&notebook, view->selected, view, active_session, restore_variables);
+  if (status) {
+    message("Saved calculation unavailable", "保存的计算不可用");
+    return;
+  }
+  view->cursor = strlen(view->expression);
+  view->natural = view->replace_end = view->function_mode = view->selected = view->answer_page = 0;
+  view->result_text = 0;
+  view->input_selection = view->result_selection = UINT16_MAX;
+  if (restore_variables)
+    message("Calculation and variables restored", "已恢复计算与变量");
+  else
+    message("Input and complete result recalled", "已调出完整算式与结果");
 }
 static void chrome_text(int x, int y, unsigned width, const char* value, unsigned shade) {
   axui_text(&chrome, x, y + (12 - (int)chrome.line_height) / 2, width, value, shade);
@@ -579,6 +621,10 @@ static const char* status_message(void) {
     return label("Session restored", "已恢复会话");
   if (!strcmp(message, "Session and history saved"))
     return label("Session and history saved", "已保存会话与历史");
+  if (!strcmp(message, "Session saved; result history unavailable"))
+    return label("Session saved; result history unavailable", "已保存会话；完整历史不可用");
+  if (!strncmp(message, "Result ready; history unavailable", 32))
+    return label("Result ready; history unavailable", "结果已完成；完整历史不可用");
   if (!strcmp(message, "Save failed; F6 again exits unsaved"))
     return label("Save failed / Exit discards changes", "保存失败；再次退出将放弃更改");
   if (!strcmp(message, "Session saved; history did not fit"))
@@ -617,6 +663,8 @@ static void draw_status(void) {
         view->function_mode == 6
             ? label("Up/Down: rows   Left/Right: columns", "上下调整行数，左右调整列数")
         : view->function_mode == 5 ? label("Choose a field then Edit", "选择输入区域后编辑")
+        : view->function_mode == 4 && view->notebook_available
+            ? label("Recall result / Vars restores bindings", "调出结果；变量键恢复当时变量")
         : view->function_mode == 2
             ? (result_pages ? label("Reuse selected result", "使用所选结果")
                             : label("Choose a part to reuse", "选择要使用的结果部分"))
@@ -693,20 +741,21 @@ static void draw_chrome(void) {
                 label("Press Calc to evaluate", "按计算求值"), AX_LCD_DARK);
   }
   draw_status();
-  const char* keys[6] = {label("Calc", "计算"),
-                         view->function_mode == 2   ? label("Reuse", "使用")
-                         : view->function_mode == 4 ? label("Recall", "调出")
-                         : view->function_mode == 5 ? label("Edit", "编辑")
-                         : view->function_mode == 6 ? label("Build", "创建")
-                                                    : label("Insert", "插入"),
-                         view->function_mode == 2
-                             ? (result_can_2d
-                                    ? (result_pages ? label("2D", "二维") : label("Text", "文本"))
-                                    : (result_pages > 1 ? label("First", "首页") : ""))
-                             : label("Delete", "删除"),
-                         label("Tools", "工具"),
-                         label("Save", "保存"),
-                         label("Exit", "退出")};
+  const char* keys[6] = {
+      label("Calc", "计算"),
+      view->function_mode == 2   ? label("Reuse", "使用")
+      : view->function_mode == 4 ? label("Recall", "调出")
+      : view->function_mode == 5 ? label("Edit", "编辑")
+      : view->function_mode == 6 ? label("Build", "创建")
+                                 : label("Insert", "插入"),
+      view->function_mode == 2
+          ? (result_can_2d ? (result_pages ? label("2D", "二维") : label("Text", "文本"))
+                           : (result_pages > 1 ? label("First", "首页") : ""))
+      : view->function_mode == 4 && view->notebook_available ? label("Vars", "变量")
+                                                             : label("Delete", "删除"),
+      label("Tools", "工具"),
+      label("Save", "保存"),
+      label("Exit", "退出")};
   axui_softkeys(&chrome, keys);
 }
 static void draw(void) {
@@ -820,6 +869,11 @@ static int bounded(const char* value, size_t capacity) {
 }
 static int32_t leave(int32_t request) {
   close_objects();
+  ax_status closed = cas_notebook_close(&notebook);
+  if (closed != AX_OK)
+    closed = cas_notebook_close(&notebook);
+  if (closed != AX_OK)
+    request = closed;
   view->math_used = math_tree.used;
   view->math_root = math_tree.root;
   view->math_selected = math_tree.selected;
@@ -829,6 +883,7 @@ static int32_t leave(int32_t request) {
   view = NULL;
   api = NULL;
   surface = NULL;
+  active_session = NULL;
   return request;
 }
 static int valid_view(void) {
@@ -836,6 +891,7 @@ static int valid_view(void) {
       !bounded(view->answer, sizeof(view->answer)) ||
       !bounded(view->message, sizeof(view->message)) || view->function_mode > 6 ||
       view->natural > 1 || view->result_text > 1 || view->save_failed > 1 ||
+      view->notebook_available > 1 || view->notebook_pending > 1 ||
       view->command_history.count > HISTORY_COUNT || view->matrix_rows < 2 ||
       view->matrix_rows > AXD_MAX_MATRIX || view->matrix_columns < 2 ||
       view->matrix_columns > AXD_MAX_MATRIX || view->answer_page > CAS_ANSWER_BYTES / 3u)
@@ -866,15 +922,22 @@ static int valid_view(void) {
   return 1;
 }
 int32_t cas_ui_entry(const struct ax_api* input_api, struct cas_view* state) {
+  return cas_ui_entry_session(input_api, state, NULL);
+}
+int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* state,
+                             char* session) {
   if (!input_api || input_api->magic != AX_API_MAGIC || input_api->major != 1 ||
       input_api->size <
           offsetof(struct ax_api, managed_redraw) + sizeof(input_api->managed_redraw) ||
       !input_api->managed_surface || !input_api->line || !input_api->pixel ||
       !input_api->key_wait || !state || state->magic != CAS_PHASE_MAGIC ||
-      state->version != CAS_PHASE_VERSION || state->bytes != sizeof(*state))
+      state->version != CAS_PHASE_VERSION || state->bytes != sizeof(*state) ||
+      (session && !bounded(session, CAS_SESSION_BYTES)))
     return AX_E_ARGUMENT;
   api = input_api;
   view = state;
+  active_session = session;
+  notebook = (struct cas_notebook){0};
   if (!view->initialized) {
     *view = (struct cas_view){.magic = CAS_PHASE_MAGIC,
                               .version = CAS_PHASE_VERSION,
@@ -895,6 +958,7 @@ int32_t cas_ui_entry(const struct ax_api* input_api, struct cas_view* state) {
     view = NULL;
     api = NULL;
     math_tree = (struct axm_tree){0};
+    active_session = NULL;
     return AX_E_TYPE;
   }
   surface = api->managed_surface(api->context);
@@ -902,6 +966,7 @@ int32_t cas_ui_entry(const struct ax_api* input_api, struct cas_view* state) {
     return leave(AX_E_UNAVAILABLE);
   if (axui_init(&chrome, api, surface))
     return leave(AX_E_UNAVAILABLE);
+  load_notebook();
   previous_valid = display_failed = 0;
   tools_open = tool_choice = calculating = 0;
   objects_open = object_choice = 0;
@@ -1076,6 +1141,10 @@ int32_t cas_ui_entry(const struct ax_api* input_api, struct cas_view* state) {
           message("No previous calculations", "暂无计算历史");
           continue;
         }
+        if (view->notebook_available) {
+          recall_notebook(0);
+          continue;
+        }
         eigen_snprintf(view->expression, sizeof(view->expression), "%s",
                        view->command_history.entry[view->selected]);
         view->cursor = strlen(view->expression);
@@ -1125,6 +1194,13 @@ int32_t cas_ui_entry(const struct ax_api* input_api, struct cas_view* state) {
         insert(s);
       }
     } else if (key == AX_KEY_F3) {
+      if (view->function_mode == 4 && view->notebook_available) {
+        if (view->command_history.count)
+          recall_notebook(1);
+        else
+          message("No previous calculations", "暂无计算历史");
+        continue;
+      }
       if (view->function_mode == 2) {
         if (result_can_2d)
           view->result_text = !view->result_text;

@@ -149,6 +149,17 @@ static const struct ax_api api = {.magic = AX_API_MAGIC,
                                   .mem_alloc = alloc,
                                   .mem_free = release,
                                   .query_service = query};
+static unsigned invoked;
+static ax_status call_phase(void* context, uintptr_t entry) {
+  struct ax_overlay* image = context;
+  assert(image->active && entry == image->entry && allocation == image->allocation);
+  assert(ax_overlay_unload(&api, image) == AX_E_BUSY);
+  assert(ax_overlay_invoke(image, call_phase, image) == AX_E_BUSY);
+  assert(ax_overlay_load(&api, "/test", &identity, image) == AX_E_BUSY);
+  assert(*(uint32_t*)image->base == 0xe12fff1e); /* Rejected unload never wipes active code. */
+  invoked++;
+  return AX_E_CANCELLED; /* The phase result is preserved; the guard still retires. */
+}
 int main(void) {
   unsigned checks = 0;
   struct ax_overlay image = {0};
@@ -206,10 +217,23 @@ int main(void) {
   checks++;
   reset();
   assert(ax_overlay_load(&api, "/test", &identity, &image) == AX_OK);
+  assert(ax_overlay_invoke(&image, call_phase, &image) == AX_E_CANCELLED);
+  assert(invoked == 1 && !image.active && image.entry);
+  checks++;
+  assert(ax_overlay_invoke(&image, call_phase, &image) == AX_E_CANCELLED);
+  assert(invoked == 2 && !image.active);
+  checks++;
   fail_free = 1;
   assert(ax_overlay_unload(&api, &image) == AX_E_BUSY && image.allocation == allocation);
+  assert(!image.entry && !image.active);
+  assert(ax_overlay_invoke(&image, call_phase, &image) == AX_E_HANDLE && invoked == 2);
+  checks++;
   fail_free = 0;
   assert(ax_overlay_unload(&api, &image) == AX_OK);
+  checks++;
+  assert(ax_overlay_invoke(&image, call_phase, &image) == AX_E_HANDLE);
+  assert(ax_overlay_invoke(NULL, call_phase, &image) == AX_E_ARGUMENT);
+  assert(ax_overlay_invoke(&image, NULL, &image) == AX_E_ARGUMENT);
   checks++;
   printf("overlay checks=%u PASS\n", checks);
   return 0;
