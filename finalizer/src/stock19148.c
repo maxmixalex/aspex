@@ -1,5 +1,6 @@
 #include "ax_fence.h"
 #include "glyphs.h"
+#include <stddef.h>
 
 /* Exact Rev19148 private adapter. The image builder pins the complete original
  * input. It is deliberately separate from the Runtime and application ABI. */
@@ -11,6 +12,7 @@ struct arena_prefix {
   struct ax_fence_state state;
   struct ax_fence_inventory inventory;
   struct ax_fence_directory_entry entry;
+  struct ax_fence_file_probe file;
 };
 
 void* ax_fence_allocate(uint32_t incoming_sp) {
@@ -39,6 +41,23 @@ void* ax_fence_allocate(uint32_t incoming_sp) {
 __attribute__((noinline)) void ax_fence_probe_record(const struct ax_fence_inventory* inventory,
                                                      const struct ax_fence_directory_entry* entry) {
   __asm__ volatile("" : : "r"(inventory), "r"(entry) : "memory");
+}
+
+__attribute__((noinline)) void ax_fence_file_record(const struct ax_fence_file_probe* file,
+                                                    const struct ax_fence_directory_entry* entry) {
+  __asm__ volatile("" : : "r"(file), "r"(entry) : "memory");
+}
+
+static void inspect_entry(const struct ax_fence_inventory* inventory,
+                          const struct ax_fence_directory_entry* entry) {
+  ax_fence_probe_record(inventory, entry);
+  if (!entry)
+    return;
+  struct arena_prefix* owned =
+      (void*)((uint8_t*)inventory - offsetof(struct arena_prefix, inventory));
+  const struct ax_fence_file_ops ops = {(int32_t (*)(const uint16_t*, const char*))0x3B0945u,
+                                        (int32_t (*)(int32_t))0x28F59u, ax_fence_file_record};
+  ax_fence_check_file(&owned->file, &ops, entry);
 }
 
 static int32_t cwd(void* context) {
@@ -165,6 +184,11 @@ uint32_t ax_fence_run(int32_t fs_status, uint32_t incoming_sp, uint32_t incoming
   owned->inventory.close_status = AX_FENCE_E_UNAVAILABLE;
   owned->inventory.status = AX_FENCE_E_UNAVAILABLE;
   owned->inventory.handle = -1;
+  volatile uint8_t* file_bytes = (volatile uint8_t*)&owned->file;
+  for (uint32_t i = 0; i < sizeof(owned->file); ++i)
+    file_bytes[i] = 0;
+  owned->file.open_status = owned->file.close_status = AX_FENCE_E_UNAVAILABLE;
+  owned->file.handle = -1;
   if (ax_fence_prepare(state, &ops, fs_status, incoming_sp, incoming_lr) != AX_FENCE_OK)
     return 1;
   if ((state->flags & (AX_FENCE_FS_READY | AX_FENCE_CWD_READY)) ==
@@ -172,19 +196,20 @@ uint32_t ax_fence_run(int32_t fs_status, uint32_t incoming_sp, uint32_t incoming
     const struct ax_fence_inventory_ops io = {
         (int32_t (*)(struct ax_fence_directory_entry*, const char*))0x3B0D59u,
         (int32_t (*)(int32_t, struct ax_fence_directory_entry*))0x3B0BA9u,
-        (int32_t (*)(int32_t))0x28F59u, ax_fence_probe_record};
+        (int32_t (*)(int32_t))0x28F59u, inspect_entry};
     ax_fence_inventory(&owned->inventory, &io, &owned->entry);
   }
   while (ax_fence_poll(state, &ops) == AX_FENCE_OK)
-    if (state->last_key == 5u && !owned->inventory.owns_handle)
+    if (state->last_key == 5u && !owned->inventory.owns_handle && !owned->file.owns_handle)
       break; /* Ordinary F6 terminates only this diagnostic invocation. */
   /* Never free with an uncertain original handle or a damaged stack bound.
    * Both outcomes park permanently; neither resumes manager restoration. */
-  return !owned->inventory.owns_handle &&
+  return !owned->inventory.owns_handle && !owned->file.owns_handle &&
          ((volatile uint32_t*)arena)[AX_FENCE_ARENA_PREFIX / 4] == AX_FENCE_STACK_CANARY;
 }
 
 _Static_assert(sizeof(struct stock_context) == 48, "owned flat surface prefix");
+_Static_assert(offsetof(struct arena_prefix, file) == 180, "observed synchronous file owner");
 _Static_assert(sizeof(struct ax_fence_ops) == 36, "ARM internal operation table");
 _Static_assert(sizeof(struct arena_prefix) < AX_FENCE_ARENA_PREFIX,
                "arena state leaves owned stack");

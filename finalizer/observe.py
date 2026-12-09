@@ -31,6 +31,8 @@ SOURCE_FILES = (
     "finalizer/observe.py",
     "finalizer/observation.py",
     "finalizer/raw_directory.py",
+    "finalizer/file_identity.py",
+    "finalizer/pager_identity.py",
     "finalizer/profile.py",
     "emulator/ui.py",
     "emulator/observer_transport.py",
@@ -105,7 +107,11 @@ def installed_seed(seed: Path, receipt_path: Path, candidate: Bindings) -> dict[
 
 
 def install_observer(
-    bindings: Bindings, holders: list[Any], *, raw_directory: bool = False
+    bindings: Bindings,
+    holders: list[Any],
+    *,
+    raw_directory: bool = False,
+    file_identity: bool = False,
 ) -> type[ui.BootRSP]:
     original = ui.BootRSP
 
@@ -116,7 +122,9 @@ def install_observer(
             # Publish before observer construction: every startup failure must
             # still close the transport and any partially opened journal.
             holders.append(self)
-            self.fence_observer = FenceObserver(self, bindings, out, raw_directory=raw_directory)
+            self.fence_observer = FenceObserver(
+                self, bindings, out, raw_directory=raw_directory, file_identity=file_identity
+            )
 
         def run(self, seconds: float) -> RunStop:
             observer = self.fence_observer
@@ -135,7 +143,11 @@ def install_observer(
                     # Preserve the original SB CALL return sentinel. No call
                     # target/argument or returned register is supplied here.
                     return result
-            return result
+            # A breakpoint stop may already have been consumed by process(),
+            # including its ordinary step, when that work exhausts this slice.
+            # Only the immediate unowned-stop branch above returns a stop;
+            # never replay a consumed T05 as a new post-boot exception.
+            return {"timeout": True, "reason": "bounded natural F observation"}
 
     ui.__dict__["BootRSP"] = NaturalFenceRSP
     return original
@@ -331,9 +343,31 @@ def main() -> int:
         action="store_true",
         help="Observe original raw slots and the actual zero terminator",
     )
+    parser.add_argument(
+        "--observe-file-identity",
+        action="store_true",
+        help="Bind actual read-only open/constructor/close to each raw SFN",
+    )
     args = parser.parse_args()
     bindings = Bindings(args.candidate_dir)
     raw_points = bindings.raw_directory_points() if args.observe_raw_directory else {}
+    require(
+        not args.observe_file_identity or args.observe_raw_directory,
+        "--observe-file-identity requires --observe-raw-directory",
+    )
+    file_points = bindings.file_identity_points() if args.observe_file_identity else {}
+    page_points = (
+        bindings.expanded_page_points()
+        if args.observe_file_identity
+        and bindings.receipt["image_layout"] == "f4-single-page-expansion"
+        else {}
+    )
+    require(
+        not args.execute
+        or bindings.data.get("stage") != "readonly-file-identity-fence-v4"
+        or args.observe_file_identity,
+        "F4 execution requires --observe-file-identity",
+    )
     if args.inspect_only:
         require(not args.execute, "Inspect-only cannot execute")
         print(
@@ -343,6 +377,8 @@ def main() -> int:
                     "binding_sha256": digest(bindings.path),
                     "source_points": len(bindings.points),
                     "raw_directory_points": raw_points,
+                    "file_identity_points": file_points,
+                    "expanded_page_points": page_points,
                     "model_started": False,
                 }
             )
@@ -366,6 +402,8 @@ def main() -> int:
         "candidate_sha256": bindings.data["candidate_sha256"],
         "binding_sha256": digest(bindings.path),
         "raw_directory_points": raw_points,
+        "file_identity_points": file_points,
+        "expanded_page_points": page_points,
         "model": model,
         "installed_seed": seed,
         "sources": sources,
@@ -386,7 +424,12 @@ def main() -> int:
         print(json.dumps({"verified": True, "model_started": False, "out": str(args.out)}))
         return 0
     holders: list[Any] = []
-    original = install_observer(bindings, holders, raw_directory=args.observe_raw_directory)
+    original = install_observer(
+        bindings,
+        holders,
+        raw_directory=args.observe_raw_directory,
+        file_identity=args.observe_file_identity,
+    )
     panel: ui.Panel | None = None
     observer: FenceObserver | None = None
     try:

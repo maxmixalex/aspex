@@ -83,8 +83,9 @@ struct ax_fence_inventory_ops {
   int32_t (*close)(int32_t);
   void (*record)(const struct ax_fence_inventory*, const struct ax_fence_directory_entry*);
 };
-/* Raw original root-directory observations only, without LongName, file open,
- * content capture, repair, writes or permission to mutate. Every successful
+/* Raw original root-directory traversal; its record callback may perform the
+ * separate strict read-only file probe. No LongName, content capture, repair,
+ * writes or permission to mutate. Every successful
  * first() transfers exactly one handle; even a failed traversal closes once.
  * A close failure retains ownership uncertainty and never permits release. */
 void ax_fence_inventory(struct ax_fence_inventory*, const struct ax_fence_inventory_ops*,
@@ -92,7 +93,25 @@ void ax_fence_inventory(struct ax_fence_inventory*, const struct ax_fence_invent
 void ax_fence_probe_record(const struct ax_fence_inventory*,
                            const struct ax_fence_directory_entry*);
 
+struct ax_fence_file_probe {
+  int32_t open_status, close_status, status, handle;
+  uint32_t attempted, opened, closed, owns_handle;
+};
+struct ax_fence_file_ops {
+  int32_t (*open)(const uint16_t*, const char*);
+  int32_t (*close)(int32_t);
+  void (*record)(const struct ax_fence_file_probe*, const struct ax_fence_directory_entry*);
+};
+/* Strict SFN-only synchronous open("r")/close. No read, create, repair or write.
+ * The first error stops further file attempts. An uncertain close keeps its
+ * owner live, preventing arena release even after the directory is closed. */
+void ax_fence_check_file(struct ax_fence_file_probe*, const struct ax_fence_file_ops*,
+                         const struct ax_fence_directory_entry*);
+void ax_fence_file_record(const struct ax_fence_file_probe*,
+                          const struct ax_fence_directory_entry*);
+
 _Static_assert(sizeof(struct ax_fence_state) == 60, "fence diagnostic layout");
 _Static_assert(sizeof(struct ax_fence_directory_entry) == 40, "original directory entry");
 _Static_assert(sizeof(struct ax_fence_inventory) == 32, "read-only inventory diagnostics");
+_Static_assert(sizeof(struct ax_fence_file_probe) == 32, "read-only file owner diagnostics");
 #endif

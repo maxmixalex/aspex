@@ -298,3 +298,100 @@ def summarize_allocations(
         "physical_pages_inferred": False,
         "all_original_os_owners_observed": False,
     }
+
+
+def summarize_failure_samples(
+    phases: list[dict[str, object]],
+    stock: list[AllocationEvent],
+    api: list[AllocationEvent],
+    bounds: dict[int, tuple[int, int, int]],
+    intervals: list[dict[str, object]],
+    evaluations: list[dict[str, object]],
+) -> list[dict[str, object]]:
+    """Bind sampled NULL stock returns to enclosing API and evaluator calls.
+
+    Bounds are (entry sequence, return sequence, original thread). Failed
+    stock requests need no invented page rounding or guessed allocator status.
+    A physical checkpoint is reported only when bound to that exact return.
+    """
+    failures = {event.call_id: event for event in stock if event.allocate and not event.pointer}
+    api_failures = [event for event in api if event.allocate and not event.pointer]
+    by_evaluation = {int_value(item["call_id"]): item for item in evaluations}
+    result: list[dict[str, object]] = []
+    seen: set[int] = set()
+    for phase in phases:
+        call_id = int_value(phase.get("ledger_return_call_id", 0))
+        if call_id not in failures or call_id in seen:
+            continue
+        failure = failures[call_id]
+        start, end, thread = bounds[call_id]
+        if end != failure.sequence or int_value(phase["ledger_sequence"]) != end:
+            raise ValueError("Failure snapshot belongs to another ownership boundary")
+        seen.add(call_id)
+        parents = [
+            event
+            for event in api_failures
+            if bounds[event.call_id][0] <= start < end <= bounds[event.call_id][1]
+            and bounds[event.call_id][2] == thread
+        ]
+        if len(parents) > 1:
+            raise ValueError("Ambiguous nested API allocation failure")
+        parent = parents[0] if parents else None
+        engines = [
+            item
+            for item in intervals
+            if item["name"] == "cas_phase_engine"
+            and int_value(item["start"]) <= start < end <= int_value(item["end"])
+        ]
+        if len(engines) > 1:
+            raise ValueError("Ambiguous evaluator ownership at allocation failure")
+        engine = engines[0] if engines else None
+        account = summarize_allocations(stock, end, end)
+        live = [object_value(item) for item in list_value(account["remaining_observed_owners"])]
+        temporary = [
+            item
+            for item in live
+            if engine is not None
+            and int_value(item["allocation_return_sequence"]) >= int_value(engine["start"])
+        ]
+        memory = object_value(phase["memory"])
+        pools = [
+            {
+                key: value
+                for key, value in object_value(item).items()
+                if not isinstance(value, (dict, list))
+            }
+            for item in list_value(memory["pools"])
+        ]
+        result.append(
+            {
+                "stock_call_id": call_id,
+                "stock_request_bytes": failure.bytes,
+                "stock_result": "NULL",
+                "stock_return_sequence": end,
+                "sample_before_sequence": phase["wire_seq_before"],
+                "sample_after_sequence": phase["wire_seq_after"],
+                "original_status_code_observed": False,
+                "api_call_id": parent.call_id if parent else None,
+                "api_request_bytes": parent.bytes if parent else None,
+                "nested_request_difference_bytes": failure.bytes - parent.bytes if parent else None,
+                "api_scope_payload_at_failure": summarize_allocations(
+                    api, end, end, scope=parent.scope
+                )
+                if parent
+                else None,
+                "evaluation": by_evaluation.get(int_value(engine["call_id"])) if engine else None,
+                "pool_observations": pools,
+                "observed_live_stock_requested_bytes": account[
+                    "final_observed_live_requested_bytes"
+                ],
+                "observed_live_stock_owners": live,
+                "live_stock_owners_created_inside_evaluator": temporary,
+                "live_stock_requested_bytes_created_inside_evaluator": sum(
+                    int_value(item["request_bytes"]) for item in temporary
+                ),
+                "physical_pages_assigned_to_each_block": False,
+                "reserve_or_fragmentation_cause_proven_by_return_trace": False,
+            }
+        )
+    return result

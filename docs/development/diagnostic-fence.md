@@ -19,13 +19,16 @@ The entry never returns to original object restoration. Failed prerequisites rem
 visible diagnostic states; they never authorize deletion or stock restoration.
 The core has no mutable static data, file write, journal, or application loader.
 The private firmware adapter requests the working directory, display setup,
-keyboard queue/timer, boot reason, and a raw read-only root inventory. Those original
+keyboard queue/timer, boot reason, and a raw read-only root inventory. F4 also
+opens each validated ASCII 8.3 file alias in original mode `r` and closes it
+without reading file contents. Those original
 services still have their own resource and hardware dependencies.
 
 入口验证并保留原厂主线程 SP/LR，通过 status allocator 和 guard 取得 20 KiB
 独立 arena；前 4 KiB 放诊断状态，后 16 KiB 为独立下降栈。初始化失败不会触发
 删除或恢复原厂固件。核心没有可写静态数据、文件写入、事务日志或应用加载器。
-私有适配层增加了只读原始目录项遍历；原厂服务的资源和硬件前提仍须实际验证。
+私有适配层增加了只读原始目录项遍历；F4 还以原厂 `r` 模式打开经过严格验证的
+ASCII 8.3 别名，并在不读取文件内容的情况下关闭。原厂服务的资源和硬件前提仍须实际验证。
 
 The screen uses an owned 48-byte flat surface and the original pixel buffer.
 It does not dereference the heap-owned G0 pointer or call the complete graphics
@@ -33,7 +36,7 @@ object constructor. The ASCII recovery font is intentionally small. The
 original display request returning does not prove LCD/DMA operation. A keyboard
 queue failure parks permanently; a timer failure does not start the scanner.
 No diagnostic key dispatches a mutation. Ordinary F6 finishes the diagnostic:
-after every synchronous directory handle is closed and the stack canary remains
+after every synchronous directory and file handle is closed and the stack canary remains
 intact, assembly switches back to the retained, aligned entry stack and calls
 the matching raw release. This private allocator pair never increments the
 public allocation count. Failed allocation output is never treated as owned;
@@ -43,7 +46,7 @@ permanent diagnostic park, without original SAVE/OFF or manager continuation.
 诊断界面使用自持的 48 字节平面绘图表面和原厂像素缓冲区，不读取堆上的 G0
 对象指针，也不调用完整图形对象构造器。最小 ASCII 字体仅用于恢复界面。
 显示初始化返回不代表 LCD/DMA 已通过验证。键盘队列失败时入口保持停驻，
-计时器失败时不启动扫描器。普通 F6 只结束诊断：目录句柄全部成功关闭、栈保护字
+计时器失败时不启动扫描器。普通 F6 只结束诊断：目录及文件句柄全部成功关闭、栈保护字
 完整后，汇编先切回已保留的入口栈，再按私有 allocator/raw-release 契约释放 arena。
 close 失败或保护字损坏时保留 arena。所有结果最终保持诊断 park，不进入 SAVE、
 原厂对象恢复或正常 OFF，因此不能称为完成卸载。
@@ -52,15 +55,17 @@ The inventory preserves each original 40-byte result, including the 16-byte
 short alias, ordinal and both location words. It accepts only the exact original
 directory-end status and closes each successfully acquired directory once.
 Unexpected status, a non-increasing index or the diagnostic entry bound ends
-inspection with an error. It calls no LongName, file open, repair-open, source
-write, unlink or typed object loader. These metadata are observations: returned
-EOF alone cannot distinguish the original wrapper's collapsed low-level errors,
-and this target has no opened-file-handle-to-raw-slot proof.
+inspection with an error. It calls no LongName, repair-open, source write,
+unlink or typed object loader. The file probe accepts bounded ASCII 8.3 aliases
+and file attributes only. A failed open is never treated as an acquired handle;
+a failed close retains ownership and prevents arena release. File errors do not
+substitute for the separately observed raw directory EOF. Returned EOF alone
+cannot distinguish the original wrapper's collapsed low-level errors.
 
 ## Reproducible checks / 可复现检查
 
 ```sh
-poetry run python -m unittest tests.test_finalizer_fence tests.test_finalizer_probe tests.test_finalizer_observer -v
+poetry run python -m unittest tests.test_finalizer_fence tests.test_finalizer_probe tests.test_finalizer_file_probe tests.test_finalizer_observer tests.test_finalizer_raw_directory tests.test_finalizer_file_identity tests.test_finalizer_pager_identity -v
 poetry run python -m finalizer.build --output build/fence
 poetry run python -m finalizer.tests.check_arm --build-dir build/fence --out build/fence/arm-contract.json
 ```
@@ -80,22 +85,27 @@ quality task builds this target and includes every C source in Clang analysis.
 原厂系统运行或实机验收。既有 C 质量任务会构建此目标并分析其全部 C 源文件。
 
 `finalizer.image` additionally requires the owner's exact original firmware
-and a matching source/build receipt. It preserves the original file size,
-resource section, pager bounds, encrypted-host alignment bytes, and boot-command
-destinations and sizes. Its explicit
-patch set comprises the early fence and the two existing media corrections.
+and a matching source/build receipt. A target that fits the original gap preserves
+the original size and pager bounds. F4 may extend the fixed image by exactly one
+4 KiB page, within the same six coarse tables. Both copies of the original pager
+bound literals, affected SB section sizes/offsets, LOAD integrity fields and SB
+headers/hashes must match the explicit expansion. The complete decrypted host
+and HVMI sections are read back and compared, including an allowlist of every
+changed original byte; the resource section remains exact. Its other patches
+are the early fence and the two existing media corrections.
 It cannot install an image. Original firmware and generated images are private
 inputs and outputs and must not be committed to the public repository.
 
 `finalizer.image` 还要求用户持有的精确原厂固件及匹配的源码、构建记录。
-它保留原始文件大小、资源节、分页边界、加密主机节的对齐字节，以及启动命令的
-目标地址和大小，仅允许提前进入诊断
-流程的补丁和两个既有介质修正。该工具不能安装映像。原厂固件及生成映像属于
+放得下原始间隙时保留文件大小及分页边界；F4 只允许在相同六张 coarse table 范围内
+增加一页 4 KiB，并精确更新两处 pager 边界副本、SB 节大小/偏移及完整性字段。
+工具逐字节比较完整解密回读的 host/HVMI 与所有原始改动白名单，资源节保持一致。
+其他补丁只有提前进入诊断流程和两个既有介质修正。该工具不能安装映像。原厂固件及生成映像属于
 私有输入、输出，不得提交到公开仓库。
 
 ## Natural model observation / 自然模型观察
 
-`finalizer.observe` verifies the complete candidate SB and 21 instruction
+`finalizer.observe` verifies the complete candidate SB and its exact instruction
 fingerprints before starting a model. The required input is the stopped NAND
 from `tools.model_install`, with all three system replicas written and read back
 against this exact F image. Passing a new SB to the panel alone does not prove
@@ -106,7 +116,8 @@ python -m finalizer.observe --candidate-dir build/fence-image --inspect-only
 python -m finalizer.observe --candidate-dir build/fence-image \
   --binary /path/to/qemu-system-arm --binary-receipt /path/to/build-receipt.json \
   --seed /path/to/stopped-f-installed-nand.bin --install-receipt /path/to/install/run.json \
-  --library-path /path/to/model/lib --out /path/to/new-observation --execute
+  --library-path /path/to/model/lib --out /path/to/new-observation \
+  --observe-raw-directory --observe-file-identity --execute
 ```
 
 Without `--execute`, the second command only verifies inputs. The observer uses
@@ -139,8 +150,28 @@ steps naturally to `0x3b0cfe`, and returns the original EOF value. A low-level
 error folded into EOF, an absent branch or a mismatched owner cannot satisfy
 this check. The additional contract tests are
 `python -m unittest tests.test_finalizer_raw_directory tests.test_finalizer_observer`.
-This proves only the observed raw-directory association and termination. It
-does not open files, resolve an ambiguous LFN, or authorize conversion.
+The raw directory mode proves only that association and termination. File
+identity is a separate required mode for F4: `--observe-file-identity` binds the
+actual read-only open and original constructor at `0x3b119c`, its copy boundary
+at `0x3b11b8` and return at `0x3b0b66`. The same live handle's original directory
+position is copied into its saved position, while the first cluster must match
+the selected raw SFN slot. Thread, exact nested SP/LR, active flag, drive,
+read-only mode, final handle and successful close are checked independently.
+Matching content or equal cluster numbers alone never prove directory identity.
+LFN slots are still retained as raw records; name resolution and conversion
+remain separate gates.
+
+For a one-page F4 expansion, the observer also pins the original abort entries,
+pager sector path, completion and NAND mutex field instructions. Only a natural
+data fault for the added immutable page (glyph tail and constant callback tables)
+can establish its provenance.
+The faulting caller must not own the NAND mutex. Actual pager-worker take/give
+frames and counts must balance around every sector read. The complete physical
+4 KiB page must equal the exact candidate, and its original allocator lock bit
+must change from locked to unlocked. Physical-memory debug mode is restored
+after the read. No guest mapping, lock, register or return is supplied by the
+observer. This records one natural data-page lifecycle, not safe paging under
+arbitrary held locks or complete exception-return coverage.
 
 自然观察必须绑定三副本完整读回后的停止 NAND、精确 SB、实际代码指纹以及原厂
 调用的返回 PC、线程与 SP。观察器保留全部原始目录项和原厂句柄平面记录；普通 F6

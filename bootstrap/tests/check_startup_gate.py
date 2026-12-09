@@ -202,9 +202,17 @@ class StartupStock(Stock):
             uc.emu_stop()
             return
         elif address == self.symbols["ax_boot_call"] and self.word(c) == 7:
-            api = struct.unpack("<10I", uc.mem_read(b, 40))
-            assert api[:4] == (0x31544241, 0x10005, 44, 19148)
+            api = struct.unpack(
+                "<" + "I" * (self.bootstrap_bytes // 4), uc.mem_read(b, self.bootstrap_bytes)
+            )
+            assert api[:4] == (0x31544241, self.bootstrap_abi, self.bootstrap_bytes, 19148)
             assert api[5] == 28 and api[7] == 0
+            # The optional v1.6 Bootstrap still withholds the exit-only Home
+            # capability and provider from the cold maintenance entry. Select
+            # the exact compiled ABI, not a permissive version/size range.
+            assert api[10] == 0
+            if self.home_input:
+                assert api[11] == 0
             request = struct.unpack("<8I", uc.mem_read(c, 32))
             assert request[:6] == (7, 1, 0, APP_ID, 0, 0) and request[7] == 0
             context = bytes(uc.mem_read(request[6], 96))
@@ -768,6 +776,8 @@ def main() -> None:
     report = {
         "schema": "aspex.bootstrap.startup-gate.v1",
         "binary_sha256": hashlib.sha256(image).hexdigest(),
+        "bootstrap_abi": 0x10006 if "ax_boot_home_capture" in symbols else 0x10005,
+        "maintenance_home_provider": False,
         "tests": result.testsRun,
         "failures": len(result.failures),
         "errors": len(result.errors),

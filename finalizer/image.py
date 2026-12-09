@@ -17,9 +17,11 @@ from elftools.elf.elffile import ELFFile
 from finalizer.build import DEPENDENCIES
 from finalizer.profile import (
     BASE,
+    BOUND_LITERALS,
     ENTRY,
     ENTRY_BEFORE,
     ENTRY_HOOK_VA,
+    MAX_PAGE_END,
     MEDIA_PATCH_ROLES,
     OLD_PAGE_END,
     ORIGINAL_SHA,
@@ -87,8 +89,22 @@ def build(original: Path, fence: Path, output: Path) -> dict[str, object]:
         assert BASE + len(old["hvmi"]) == ENTRY
         assert host_header["file_offset"] == 0xC0 and hv_header["file_offset"] == 0x23000
         gap = resource_header["file_offset"] - 16 - hv_header["file_offset"] - len(old["hvmi"])
-        assert gap == 0xA40 and align(len(addon), 16) <= gap
-        assert align(ENTRY + len(addon), 0x1000) == OLD_PAGE_END
+        assert gap == 0xA40
+        page_end = align(ENTRY + len(addon), 0x1000)
+        assert OLD_PAGE_END <= page_end <= MAX_PAGE_END == OLD_PAGE_END + 0x1000
+        old_tables = align(OLD_PAGE_END - 0x100000, 0x100000) // 0x100000
+        new_tables = align(page_end - 0x100000, 0x100000) // 0x100000
+        assert old_tables == new_tables == 6
+        preserve = align(len(addon), 16) <= gap
+        if preserve:
+            assert page_end == OLD_PAGE_END
+            new_hv_len = align(len(old["hvmi"]) + len(addon), 16)
+            resource_offset, image_bytes = resource_header["file_offset"], len(data)
+        else:
+            assert page_end == MAX_PAGE_END, "F4 expansion must be exactly one virtual page"
+            new_hv_len = page_end - BASE
+            resource_offset = align(hv_header["file_offset"] + new_hv_len + 16, 0x1000)
+            image_bytes = resource_offset + len(old["rsrc"]) + 32
         keys, key_offset = struct.unpack_from("<HH", data, 40)
         assert keys == 1
         old_iv = data[:16]
@@ -101,7 +117,7 @@ def build(original: Path, fence: Path, output: Path) -> dict[str, object]:
         # command section returned by inspect().
         old_host_extent = bytes(host)
         assert host[: len(old["host"])] == old["host"]
-        tags: list[bytes] = []
+        tags: list[bytearray] = []
         for index, header in enumerate(headers):
             offset = header["file_offset"]
             tag = aes(data[offset - 16 : offset], key, old_iv)
@@ -110,7 +126,7 @@ def build(original: Path, fence: Path, output: Path) -> dict[str, object]:
             assert identity == int(header["id"], 16) and flags == header["flags"]
             end = headers[index + 1]["file_offset"] - 16 if index < 2 else len(data) - 32
             assert offset + blocks * 16 == end
-            tags.append(tag)
+            tags.append(bytearray(tag))
         hvmi = bytearray(old["hvmi"])
         changes: list[dict[str, object]] = []
         after = bytes.fromhex("004b1847") + struct.pack("<I", ENTRY)
@@ -122,6 +138,38 @@ def build(original: Path, fence: Path, output: Path) -> dict[str, object]:
         patches = load_profile()["integration_patches"]
         assert tuple(patch["role"] for patch in patches) == MEDIA_PATCH_ROLES
         changed_commands: set[int] = set()
+
+        def patch_host(address: int, before: bytes, after: bytes, role: str) -> None:
+            load = find_host_load(original_gate, address, len(before))
+            offset = load.offset(address, len(before))
+            checked_patch(host, offset, before, after, role, changes)
+            allowed_host.update(range(offset, offset + len(after)))
+            previous = host[load.command_offset : load.command_offset + 16]
+            command = bytearray(previous)
+            struct.pack_into(
+                "<I",
+                command,
+                12,
+                crc_mpeg(host[load.payload_offset : load.payload_offset + load.padded_bytes]),
+            )
+            checksum_command(command)
+            checked_patch(
+                host, load.command_offset, previous, command, "resident LOAD checksum", changes
+            )
+            allowed_host.update(
+                {load.command_offset, *range(load.command_offset + 12, load.command_offset + 16)}
+            )
+            changed_commands.add(load.command_index)
+
+        if not preserve:
+            for address in BOUND_LITERALS:
+                before, after = struct.pack("<I", OLD_PAGE_END), struct.pack("<I", page_end)
+                checked_patch(
+                    hvmi, address - BASE, before, after, "original pager upper bound", changes
+                )
+                allowed_hv.update(range(address - BASE, address - BASE + 4))
+                assert find_host_load(original_gate, address, 4).command_index == 14
+                patch_host(address, before, after, "same pager bound in resident LOAD14")
         for patch in patches:
             address = patch["virtual_address"]
             before, after = bytes.fromhex(patch["before_hex"]), bytes.fromhex(patch["after_hex"])
@@ -131,34 +179,28 @@ def build(original: Path, fence: Path, output: Path) -> dict[str, object]:
                 allowed_hv.update(range(offset, offset + len(after)))
             else:
                 assert patch["section"] == "host"
-                load = find_host_load(original_gate, address, len(before))
-                offset = load.offset(address, len(before))
-                checked_patch(host, offset, before, after, patch["role"], changes)
-                allowed_host.update(range(offset, offset + len(after)))
-                previous = host[load.command_offset : load.command_offset + 16]
-                command = bytearray(previous)
-                struct.pack_into(
-                    "<I",
-                    command,
-                    12,
-                    crc_mpeg(host[load.payload_offset : load.payload_offset + load.padded_bytes]),
-                )
-                checksum_command(command)
-                checked_patch(
-                    host, load.command_offset, previous, command, "resident LOAD checksum", changes
-                )
-                allowed_host.update(
-                    {
-                        load.command_offset,
-                        *range(load.command_offset + 12, load.command_offset + 16),
-                    }
-                )
-                changed_commands.add(load.command_index)
+                patch_host(address, before, after, patch["role"])
         hvmi.extend(addon)
-        hvmi.extend(bytes(align(len(hvmi), 16) - len(hvmi)))
-        result = bytearray(data)
+        hvmi.extend(bytes(new_hv_len - len(hvmi)))
+        result = bytearray(data) if preserve else bytearray(image_bytes)
+        result[: host_header["file_offset"]] = data[: host_header["file_offset"]]
+        struct.pack_into("<I", result, 28, image_bytes // 16)
         struct.pack_into("<I", result, 120, len(hvmi) // 16)
+        struct.pack_into("<I", result, 132, resource_offset // 16)
         result[:20] = hashlib.sha1(result[20:96]).digest()
+        header_differences = {
+            i
+            for i, (a, b) in enumerate(
+                zip(data[: key_offset * 16], result[: key_offset * 16], strict=True)
+            )
+            if a != b
+        }
+        assert header_differences <= {
+            *range(20),
+            *range(28, 32),
+            *range(120, 124),
+            *range(132, 136),
+        }
         new_iv = result[:16]
         result[key_offset * 16 : key_offset * 16 + 16] = aes(
             bytes(result[: key_offset * 16]), bytes(16), bytes(16), True
@@ -166,17 +208,23 @@ def build(original: Path, fence: Path, output: Path) -> dict[str, object]:
         result[key_offset * 16 + 16 : key_offset * 16 + 32] = aes(key, bytes(16), new_iv, True)
         result[0xC0 : 0xC0 + host_extent] = aes(bytes(host), key, new_iv, True)
         result[hv_header["file_offset"] : hv_header["file_offset"] + len(hvmi)] = hvmi
-        for header, clear_tag in zip(headers, tags, strict=True):
-            offset = header["file_offset"]
-            result[offset - 16 : offset] = aes(clear_tag, key, new_iv, True)
+        result[resource_offset : resource_offset + len(old["rsrc"])] = old["rsrc"]
+        struct.pack_into("<I", tags[1], 8, (resource_offset - 16 - hv_header["file_offset"]) // 16)
+        checksum_command(tags[1])
+        offsets = [host_header["file_offset"], hv_header["file_offset"], resource_offset]
+        for offset, clear_tag in zip(offsets, tags, strict=True):
+            result[offset - 16 : offset] = aes(bytes(clear_tag), key, new_iv, True)
         result[-32:] = aes(hashlib.sha1(result[:-32]).digest() + tail[20:], key, new_iv, True)
         candidate_gate: GateReport = {}
         new = inspect(bytes(result), candidate_gate)
-        assert new["rsrc"] == old["rsrc"] and len(result) == len(data)
+        assert new["rsrc"] == old["rsrc"] and len(result) == image_bytes
+        assert new["hvmi"] == bytes(hvmi)
         assert all(
-            a["file_offset"] == b["file_offset"] and a["flags"] == b["flags"]
+            all(a[key] == b[key] for key in ("id", "name", "flags"))
             for a, b in zip(headers, candidate_gate["sections"], strict=True)
         )
+        assert [header["file_offset"] for header in candidate_gate["sections"]] == offsets
+        assert candidate_gate["sections"][0] == host_header
         hv_differences = {
             i for i, (a, b) in enumerate(zip(old["hvmi"], new["hvmi"], strict=False)) if a != b
         }
@@ -190,9 +238,16 @@ def build(original: Path, fence: Path, output: Path) -> dict[str, object]:
             for i, (a, b) in enumerate(zip(old_host_extent, new_host_extent, strict=True))
             if a != b
         } <= allowed_host
-        for header, tag in zip(headers, tags, strict=True):
-            offset = header["file_offset"]
-            assert aes(result[offset - 16 : offset], key, new_iv) == tag
+        assert new_host_extent == bytes(host)
+        for index, (offset, final_tag) in enumerate(zip(offsets, tags, strict=True)):
+            assert aes(result[offset - 16 : offset], key, new_iv) == bytes(final_tag)
+            end = offsets[index + 1] - 16 if index < 2 else len(result) - 32
+            assert offset + struct.unpack_from("<I", final_tag, 8)[0] * 16 == end
+        for address in BOUND_LITERALS:
+            assert struct.unpack_from("<I", new["hvmi"], address - BASE)[0] == page_end
+            assert profile_bytes(new, candidate_gate, BASE, "host", address, 4) == struct.pack(
+                "<I", page_end
+            )
         for i, (a, b) in enumerate(
             zip(original_gate["commands"], candidate_gate["commands"], strict=True)
         ):
@@ -216,6 +271,7 @@ def build(original: Path, fence: Path, output: Path) -> dict[str, object]:
             "ax_fence_allocate",
             "ax_fence_run",
             "ax_fence_probe_record",
+            "ax_fence_file_record",
             "ax_fence_released",
             "ax_fence_park",
         ):
@@ -268,8 +324,14 @@ def build(original: Path, fence: Path, output: Path) -> dict[str, object]:
             build_receipt_sha256=sha((fence / "build.json").read_bytes()),
             builder_sha256=sha(Path(__file__).read_bytes()),
             original_rsrc_preserved=True,
-            image_layout="preserved-original-gap",
-            pager_bounds_unchanged=True,
+            image_layout="preserved-original-gap" if preserve else "f4-single-page-expansion",
+            pager_bounds_unchanged=preserve,
+            pager_page_end_before=OLD_PAGE_END,
+            pager_page_end_after=page_end,
+            paged_coarse_tables_before=old_tables,
+            paged_coarse_tables_after=new_tables,
+            original_header_changed_offsets=sorted(header_differences),
+            allocated_addon_sections=manifest["allocated_elf_sections"],
             normal_aspex_hooks_installed=False,
             runtime_linked=False,
             applications_linked=[],

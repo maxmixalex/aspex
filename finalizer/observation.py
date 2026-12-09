@@ -16,12 +16,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from finalizer.file_identity import FileIdentityEvidence
+from finalizer.pager_identity import ExpandedPageEvidence
 from finalizer.profile import (
     BASE,
     ENTRY,
     ENTRY_HOOK_VA,
     EXTERNAL_CALLS,
+    FILE_IDENTITY_POINTS,
+    MAX_PAGE_END,
+    OLD_PAGE_END,
     ORIGINAL_SHA,
+    PAGER_LAYOUT_BINDINGS,
+    PAGER_POINTS,
     RAW_DIRECTORY_POINTS,
     STAGE,
 )
@@ -67,6 +74,7 @@ OWN_POINTS = (
     "ax_fence_allocate",
     "ax_fence_run",
     "ax_fence_probe_record",
+    "ax_fence_file_record",
     "ax_fence_released",
     "ax_fence_park",
 )
@@ -90,6 +98,7 @@ class ReadOnlyRSP(Protocol):
     def read(self, address: int, size: int) -> bytes: ...
     def bp(self, address: int, enabled: bool = True) -> None: ...
     def command(self, body: str) -> str: ...
+    def system_registers(self) -> dict[str, str]: ...
 
 
 class Bindings:
@@ -116,10 +125,26 @@ class Bindings:
             == (20480, 4096, 16384),
             "Arena layout",
         )
+        preserve = self.receipt["image_layout"] == "preserved-original-gap"
         require(
-            self.receipt["image_layout"] == "preserved-original-gap"
-            and self.receipt["pager_bounds_unchanged"],
+            (
+                preserve
+                and self.receipt["pager_bounds_unchanged"]
+                and self.receipt["pager_page_end_after"] == OLD_PAGE_END
+            )
+            or (
+                self.receipt["image_layout"] == "f4-single-page-expansion"
+                and not self.receipt["pager_bounds_unchanged"]
+                and self.receipt["pager_page_end_after"] == MAX_PAGE_END
+            ),
             "Unexpected image layout",
+        )
+        require(
+            self.receipt["pager_page_end_before"] == OLD_PAGE_END
+            and self.receipt["paged_coarse_tables_before"]
+            == self.receipt["paged_coarse_tables_after"]
+            == 6,
+            "Original fixed-image pager table extent changed",
         )
         require(
             not any(
@@ -175,6 +200,24 @@ class Bindings:
         for name, (address, expected) in RAW_DIRECTORY_POINTS.items():
             require(self.code(address).hex() == expected, "Raw directory source binding: " + name)
             points[name] = {"address": address, "bytes_hex": expected}
+        return points
+
+    def file_identity_points(self) -> dict[str, dict[str, Any]]:
+        points = {}
+        for name, (address, expected) in FILE_IDENTITY_POINTS.items():
+            require(self.code(address).hex() == expected, "File identity source binding: " + name)
+            points[name] = {"address": address, "bytes_hex": expected}
+        return points
+
+    def expanded_page_points(self) -> dict[str, dict[str, Any]]:
+        points = {}
+        for name, (address, expected) in (PAGER_POINTS | PAGER_LAYOUT_BINDINGS).items():
+            require(self.code(address).hex() == expected, "Expanded pager source binding: " + name)
+            points[name] = {
+                "address": address,
+                "bytes_hex": expected,
+                "active_point": name in PAGER_POINTS,
+            }
         return points
 
 
@@ -250,7 +293,13 @@ class Pending:
 
 class FenceObserver:
     def __init__(
-        self, rsp: ReadOnlyRSP, bindings: Bindings, out: Path, *, raw_directory: bool = False
+        self,
+        rsp: ReadOnlyRSP,
+        bindings: Bindings,
+        out: Path,
+        *,
+        raw_directory: bool = False,
+        file_identity: bool = False,
     ) -> None:
         self.r = rsp
         self.bindings = bindings
@@ -258,6 +307,31 @@ class FenceObserver:
         # Verify optional original points before opening an evidence stream.
         self.raw_points = bindings.raw_directory_points() if raw_directory else {}
         self.raw_directory = RawDirectoryEvidence() if raw_directory else None
+        require(
+            not file_identity or raw_directory, "File identity needs raw directory observations"
+        )
+        self.file_points = bindings.file_identity_points() if file_identity else {}
+        self.file_identity = FileIdentityEvidence() if file_identity else None
+        self.file_state: dict[str, int] | None = None
+        self.page_points: dict[str, dict[str, Any]] = {}
+        self.page_names: dict[int, str] = {}
+        self.expanded_page: ExpandedPageEvidence | None = None
+        self.text_end = ENTRY
+        if file_identity and bindings.receipt["image_layout"] == "f4-single-page-expansion":
+            text = next(
+                section
+                for section in bindings.receipt["allocated_addon_sections"]
+                if section["name"] == ".text"
+            )
+            self.text_end = text["address"] + text["bytes"]
+            require(
+                text["address"] == ENTRY and self.text_end <= OLD_PAGE_END,
+                "This observer requires all F4 instructions within the original page",
+            )
+            self.page_points = bindings.expanded_page_points()
+            self.expanded_page = ExpandedPageEvidence(
+                bindings.sections["hvmi"][OLD_PAGE_END - BASE : OLD_PAGE_END - BASE + 4096]
+            )
         self.journal = Journal(out / "fence-events.jsonl.gz")
         self.static = {
             bindings.points[name]["address"]: name
@@ -280,6 +354,7 @@ class FenceObserver:
         self.returns: Counter[str] = Counter()
         self.deferred: Counter[int] = Counter()
         self.f6_returned = False
+        self.directory_close_returns = 0
         try:
             self.sync_points()
         except BaseException:
@@ -290,7 +365,15 @@ class FenceObserver:
         self.journal.append({"kind": kind, "wire_seq": self.r.seq, **fields})
 
     def sync_points(self) -> None:
-        wanted = set(self.static) | {call.registers["r14"] & ~1 for call in self.pending}
+        if self.expanded_page is not None and self.entry is not None:
+            self.page_names = {
+                self.page_points[name]["address"]: name for name in self.expanded_page.wanted()
+            }
+        wanted = (
+            set(self.static)
+            | set(self.page_names)
+            | {call.registers["r14"] & ~1 for call in self.pending}
+        )
         for address in sorted(self.active - wanted):
             self.r.bp(address, False)
             self.active.remove(address)
@@ -343,12 +426,40 @@ class FenceObserver:
         require(self.arena is not None and not self.released, "No live arena")
         assert self.arena is not None
         raw = self.r.read(self.arena + 48, 92)
-        return {
+        state = {
             "state": dict(zip(STATE_FIELDS, struct.unpack("<15I", raw[:60]), strict=True)),
             "inventory": dict(zip(INVENTORY_FIELDS, struct.unpack("<8I", raw[60:]), strict=True)),
             "raw_hex": raw.hex(),
             "canary": self.r.word(self.arena + PREFIX_BYTES),
         }
+        if self.file_identity is not None:
+            state["file"] = self.read_file_state()
+        return state
+
+    def read_file_state(self) -> dict[str, int]:
+        require(self.arena is not None and not self.released, "No live file-state arena")
+        assert self.arena is not None
+        fields = (
+            "open_status",
+            "close_status",
+            "status",
+            "handle",
+            "attempted",
+            "opened",
+            "closed",
+            "owns_handle",
+        )
+        return dict(
+            zip(fields, struct.unpack("<8I", self.r.read(self.arena + 180, 32)), strict=True)
+        )
+
+    def exact_handle(self, handle: int) -> tuple[dict[str, Any], bytes]:
+        captured = self.handles(handle)
+        require(
+            "record_hex" in captured and "unavailable" not in captured,
+            "Original file handle record unavailable",
+        )
+        return captured, bytes.fromhex(captured["record_hex"])
 
     def complete_call(self, call: Pending, registers: dict[str, int], count: int) -> None:
         result: dict[str, Any] = {
@@ -360,7 +471,20 @@ class FenceObserver:
             "allocation_count_after": count,
         }
         self.returns[call.name] += 1
-        if call.name == "raw_directory_slot":
+        if call.name == "file_constructor":
+            assert self.file_identity is not None
+            captured, raw = self.exact_handle(call.registers["r0"])
+            self.file_identity.constructed(call.registers["r0"], registers["r0"], raw)
+            result.update(raw_handles=captured, parent_entry_wire_seq=call.parent_sequence)
+        elif call.name == "open_readonly" and self.file_identity is not None:
+            captured, opened_raw = (
+                self.exact_handle(registers["r0"]) if signed(registers["r0"]) >= 0 else ({}, None)
+            )
+            result.update(
+                raw_handles=captured,
+                file_identity=self.file_identity.opened(registers["r0"], opened_raw),
+            )
+        elif call.name == "raw_directory_slot":
             require(
                 self.raw_directory is not None and call.parent_sequence is not None,
                 "Missing raw slot parent",
@@ -398,12 +522,24 @@ class FenceObserver:
         elif call.name in ("find_first", "find_next", "close"):
             handle = signed(registers["r0"]) if call.name == "find_first" else call.registers["r0"]
             result["raw_handles"] = self.handles(handle)
+            if call.name == "close" and (
+                self.file_identity is None
+                or (self.raw_directory is not None and handle == self.raw_directory.directory)
+            ):
+                self.directory_close_returns += 1
             if self.raw_directory is not None and call.name != "close":
                 if call.name == "find_first" and handle >= 0:
                     require(
                         self.raw_directory.directory == handle, "First return directory differs"
                     )
                 self.raw_directory.completed_find(call.sequence, registers["r0"])
+            if (
+                call.name == "close"
+                and self.file_identity is not None
+                and self.file_identity.live is not None
+                and call.registers["r0"] == self.file_identity.live["handle"]
+            ):
+                self.file_identity.close(call.registers["r0"], registers["r0"])
         elif call.name == "release_raw" and self.arena is not None:
             require(call.registers["r0"] == self.arena, "Released a different owner")
             require(count == call.allocation_count, "Private raw release changed public count")
@@ -427,6 +563,22 @@ class FenceObserver:
                 self.arena + PREFIX_BYTES < registers["r13"] <= self.arena + ARENA_BYTES,
                 "Original callback outside owned stack",
             )
+        detail = {}
+        if name == "open_readonly" and self.file_identity is not None:
+            assert self.arena is not None
+            require(
+                registers["r13"] <= registers["r0"] <= self.arena + ARENA_BYTES - 26,
+                "Original filename outside live owned stack",
+            )
+            require(
+                ENTRY <= registers["r1"] <= self.bindings.addon_end - 2,
+                "Mode outside immutable addon",
+            )
+            raw_name = self.r.read(registers["r0"], 26)
+            raw_mode = self.r.read(registers["r1"], 2)
+            detail = {
+                "file_identity": self.file_identity.begin_open(raw_name, raw_mode, self.r.seq)
+            }
         if name == "allocate_status":
             old_sp = self.entry["registers"]["r13"]
             require(
@@ -449,6 +601,12 @@ class FenceObserver:
                 and self.pre_release["canary"] == CANARY,
                 "Release with uncertain owner or stack",
             )
+            if self.file_identity is not None:
+                require(
+                    self.pre_release["file"]["owns_handle"] == 0
+                    and self.file_identity.live is None,
+                    "Release with uncertain file owner",
+                )
             self.record("pre_release", **self.pre_release)
         self.calls[name] += 1
         self.pending.append(Pending(name, registers, thread, self.r.seq, count))
@@ -459,6 +617,7 @@ class FenceObserver:
             thread=thread,
             allocation_count=count,
             raw_handles=self.handles(registers["r0"]) if name == "close" else None,
+            **detail,
         )
 
     def directory_parent(self, thread: int) -> Pending | None:
@@ -524,6 +683,31 @@ class FenceObserver:
     def at_point(self, name: str, registers: dict[str, int], thread: int, count: int) -> None:
         if name == "forbidden_original_resume":
             raise ValueError("Original manager continuation was reached")
+        if name in PAGER_POINTS:
+            assert self.expanded_page is not None and self.entry is not None
+            if name in ("data_abort_entry", "prefetch_abort_entry"):
+                detail = self.expanded_page.abort(
+                    name, registers, thread, self.r, self.entry["thread"], ENTRY, self.text_end
+                )
+                if detail["selected"]:
+                    actual = self.r.read(detail["fault_pc"], 8)
+                    require(
+                        actual == self.bindings.code(detail["fault_pc"]),
+                        "Faulting glyph instruction differs",
+                    )
+                    detail["fault_instruction_hex"] = actual.hex()
+            elif name == "pager_sector_read":
+                detail = self.expanded_page.sector(registers, thread, self.r)
+            elif name == "pager_sector_return":
+                detail = self.expanded_page.returned(registers, thread, self.r)
+            elif name == "pager_page_complete":
+                detail = self.expanded_page.complete(registers, thread, self.r)
+            else:
+                detail = self.expanded_page.mutex_point(name, registers, thread, self.r)
+            self.record(
+                "expanded_page_" + name, registers=registers, thread=thread, evidence=detail
+            )
+            return
         if name == "ax_fence_entry":
             require(self.entry is None, "Repeated F entry")
             self.entry = {"registers": registers, "thread": thread, "allocation_count": count}
@@ -536,7 +720,73 @@ class FenceObserver:
                     if label != "raw_directory_slot_return"
                 }
             )
+            self.static.update(
+                {
+                    point["address"]: label
+                    for label, point in self.file_points.items()
+                    if label != "file_constructor_return"
+                }
+            )
             self.record("entry", **self.entry)
+        elif name == "file_constructor":
+            parent = next(
+                (
+                    call
+                    for call in reversed(self.pending)
+                    if call.name == "open_readonly" and call.thread == thread
+                ),
+                None,
+            )
+            if parent is not None:
+                assert self.file_identity is not None
+                require(
+                    registers["r14"] == 0x3B0B67
+                    and registers["r13"] == parent.registers["r13"] - 84,
+                    "Constructor did not arrive through read-only open path",
+                )
+                captured, constructor_raw = self.exact_handle(registers["r0"])
+                detail = self.file_identity.construct(
+                    registers["r0"], registers["r1"], constructor_raw, self.r.seq, parent.sequence
+                )
+                self.pending.append(
+                    Pending(name, registers, thread, self.r.seq, count, parent.sequence)
+                )
+                self.calls[name] += 1
+                self.record(
+                    "call_entry",
+                    name=name,
+                    registers=registers,
+                    thread=thread,
+                    allocation_count=count,
+                    parent_entry_wire_seq=parent.sequence,
+                    raw_handles=captured,
+                    constructor=detail,
+                )
+        elif name == "file_constructor_copy":
+            call = next(
+                (
+                    call
+                    for call in reversed(self.pending)
+                    if call.name == "file_constructor" and call.thread == thread
+                ),
+                None,
+            )
+            if call is not None:
+                assert self.file_identity is not None
+                captured, constructor_raw = self.exact_handle(call.registers["r0"])
+                require(
+                    registers["r2"] == captured["record_address"]
+                    and registers["r13"] == call.registers["r13"] - 12,
+                    "Constructor copy lost its source handle or frame",
+                )
+                self.file_identity.copy_boundary(constructor_raw, registers["r1"])
+                self.record(
+                    "file_constructor_copy",
+                    registers=registers,
+                    thread=thread,
+                    constructor_entry_wire_seq=call.sequence,
+                    raw_handles=captured,
+                )
         elif name == "raw_directory_slot":
             self.begin_raw_slot(registers, thread, count)
         elif name == "raw_directory_zero_branch":
@@ -601,6 +851,9 @@ class FenceObserver:
                 )
                 if self.raw_directory is not None:
                     self.raw_directory.selected(raw, signed(state["handle"]))
+                    if self.file_identity is not None:
+                        assert self.raw_directory.last is not None
+                        self.file_identity.select(self.raw_directory.last, raw, state["seen"])
                 self.seen += 1
                 self.last_next = next_index
                 self.directory_hash.update(raw)
@@ -624,6 +877,24 @@ class FenceObserver:
                     else None
                 ),
             )
+        elif name == "ax_fence_file_record":
+            if self.file_identity is not None:
+                require(
+                    self.arena is not None
+                    and registers["r0"] == self.arena + 180
+                    and registers["r1"] == self.arena + 140,
+                    "File marker outside owned prefix",
+                )
+                self.file_state = self.read_file_state()
+                require(
+                    self.file_state["owns_handle"] == int(self.file_identity.live is not None),
+                    "File marker ownership differs from actual original open/close",
+                )
+                self.record(
+                    "file_owner_record",
+                    state=self.file_state,
+                    raw_entry_hex=self.r.read(registers["r1"], 40).hex(),
+                )
         elif name == "ax_fence_released":
             require(self.released, "No observed raw-release return")
             self.record("released_on_entry_stack", registers=registers)
@@ -679,6 +950,8 @@ class FenceObserver:
                 break
         if pc in self.static:
             self.at_point(self.static[pc], registers, thread, count)
+        elif pc in self.page_names:
+            self.at_point(self.page_names[pc], registers, thread, count)
         if self.done and pc == self.bindings.points["ax_fence_park"]["address"]:
             self.sync_points()
         else:
@@ -700,7 +973,7 @@ class FenceObserver:
             and inventory.get("next_status") == DIRECTORY_END
             and inventory.get("directory_end_observed") == 1,
             "directory_closed": inventory.get("close_status") == inventory.get("owns_handle") == 0
-            and self.returns["close"] == 1,
+            and self.directory_close_returns == 1,
             "arena_released_on_entry_stack": self.released and self.pre_release is not None,
             "park_without_restore": self.done,
             "no_pending_callbacks": not self.pending,
@@ -710,6 +983,21 @@ class FenceObserver:
         if raw_directory is not None:
             checks["every_entry_matches_raw_slot"] = raw_directory["raw_entry_to_slot_proven"]
             checks["actual_raw_zero_terminator"] = raw_directory["raw_directory_eof_proven"]
+        file_identity = self.file_identity.summary(self.seen) if self.file_identity else None
+        if file_identity is not None:
+            checks["opened_handles_match_raw_slots"] = file_identity[
+                "opened_file_handle_to_slot_proven"
+            ]
+            checks["file_owners_closed"] = (
+                self.file_state is not None
+                and self.file_state["status"] == 0
+                and self.file_state["owns_handle"] == 0
+            )
+        expanded_page = self.expanded_page.summary() if self.expanded_page else None
+        if expanded_page is not None:
+            checks["extra_page_natural_fill_and_nand_lock"] = expanded_page[
+                "observed_extra_page_pass"
+            ]
         return {
             "checks": checks,
             "diagnostic_pass": all(checks.values()),
@@ -723,11 +1011,17 @@ class FenceObserver:
             "inventory_terminal": self.terminal,
             "full_uninstall_acceptance": False,
             "source_mutation_authorized": False,
-            "raw_slot_open_binding_proven": False,
+            "raw_slot_open_binding_proven": bool(
+                file_identity and file_identity["opened_file_handle_to_slot_proven"]
+            ),
             "raw_directory_eof_proven": bool(
                 raw_directory and raw_directory["raw_directory_eof_proven"]
             ),
             "raw_directory": raw_directory,
+            "file_identity": file_identity,
+            "file_state": self.file_state,
+            "directory_close_returns": self.directory_close_returns,
+            "expanded_page": expanded_page,
             "normal_off_performed": False,
             "physical_device_test": False,
             "journal": self.journal.summary(),

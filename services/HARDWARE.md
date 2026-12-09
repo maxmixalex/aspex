@@ -76,3 +76,9 @@ calibrate the physical oscillator, establish a general application speedup, or
 transfer acceptance to a later Runtime. For application timing, keep both reads
 within the same running timer lifetime and less than one 32-bit wrap; include
 polling and any observation overhead when interpreting the difference.
+
+LCD controller revisions, the inspected ExistOS DMA path and the pinned model's
+format-selection limitations are recorded separately in
+[LCD format and ownership investigation](../docs/development/display-hardware-research.md).
+Logical Gray4/Gray8 surfaces do not identify the panel or expose a hardware-mode
+setter through this read-only service.

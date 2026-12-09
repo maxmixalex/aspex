@@ -17,6 +17,7 @@ from emulator.memory_phases import (
     AllocationEvent,
     allocation_events,
     summarize_allocations,
+    summarize_failure_samples,
     summarize_legacy_heap,
     summarize_snapshot,
 )
@@ -175,6 +176,7 @@ def summarize_run(folder: Path) -> dict[str, object]:
     evaluations: list[dict[str, object]] = []
     notebook: list[dict[str, object]] = []
     return_samples: dict[int, tuple[dict[str, object], dict[str, object]]] = {}
+    allocation_bounds: dict[int, tuple[int, int, int]] = {}
     for call in journal(folder, observation["calls"]):
         stock.extend(allocation_events(call, "stock"))
         api.extend(allocation_events(call, "api"))
@@ -182,6 +184,12 @@ def summarize_run(folder: Path) -> dict[str, object]:
         call_id = int_value(call["id"])
         source = f"calls:{call_id}:{name}"
         entry, returned = object_value(call["entry"]), object_value(call["return"])
+        if name in ("ax_app_mem_alloc", "ax_stock_allocate", "bootstrap_stock_allocate"):
+            allocation_bounds[call_id] = (
+                int_value(entry["wire_seq"]),
+                int_value(returned["wire_seq"]),
+                int_value(entry["thread"]),
+            )
         for key in ("phase_memory_entry", "phase_memory_return"):
             if key in call:
                 phase = _phase(call[key], source + ":" + key)
@@ -376,6 +384,9 @@ def summarize_run(folder: Path) -> dict[str, object]:
         stock_requests=summarize_allocations(stock),
         api_payloads=summarize_allocations(api),
         cas_evaluations=evaluations,
+        sampled_allocation_failures=summarize_failure_samples(
+            phases, stock, api, allocation_bounds, intervals, evaluations
+        ),
         paged_backing=notebook,
         limits=[
             "Stock requests and API payloads are nested accounting layers; do not add them.",

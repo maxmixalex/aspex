@@ -77,6 +77,16 @@ SDK_FILES = (
     "sdk/examples/cpp-sync/main.cpp",
     "sdk/examples/cpp-sync/README.md",
     "sdk/src/newlib_port.c",
+    "sdk/newlib_workers_profile.py",
+    "sdk/newlib-workers.md",
+    "sdk/src/newlib_threads.c",
+    "sdk/src/newlib_threads_internal.h",
+    "sdk/src/c_worker_arena.c",
+    "sdk/src/c_worker_arena.h",
+    "sdk/src/newlib_workers_config.c",
+    "sdk/examples/c-workers/main.c",
+    "sdk/examples/c-workers/manifest.json",
+    "sdk/examples/c-workers/README.md",
     "sdk/examples/optional-libraries/manifest.json",
     "sdk/examples/optional-libraries/main.c",
     "sdk/examples/optional-libraries/README.md",
@@ -137,6 +147,8 @@ SDK_FILES = (
     "toolchain/packages.json",
     "toolchain/install_cpp.py",
     "toolchain/cpp-packages.json",
+    "toolchain/build_newlib_threads.py",
+    "toolchain/newlib-threads.json",
     "toolchain/env.sh",
 )
 LICENSE_FILES = (
@@ -395,12 +407,19 @@ imports and source inputs needed by its application build.
 The optional synchronous C++17 profile is documented in `sdk/cpp-profile.md`.
 Its separate pinned dependencies are installed with `toolchain/install_cpp.py`;
 `sdk/examples/cpp-hello/manifest.json` builds the independent C++ sample. Ordinary
-C builds do not need those dependencies. Exceptions, RTTI, TLS and threads remain
-unavailable in this profile.
+C builds do not need those dependencies. Exceptions, RTTI, language TLS and
+standard-library threads remain unavailable in this profile. The separately
+queried original-task service supports the computation-only C++ synchronization
+example in `sdk/examples/cpp-sync`.
+
+The explicit [C numeric worker profile](sdk/newlib-workers.md) supplies a pinned
+dynamic-newlib builder and `sdk/examples/c-workers`. It requires ID 6 v2 and
+preallocated foreground/worker arenas; it does not change ordinary C builds.
 
 Copy AXFs into `ASPEX:/Apps/`, safely eject USB, open the single original
 **Aspex** entry and select **RUN** in its built-in Shell. `main` return or C
-`exit` returns to the same Shell session. The Shell remains in the Runtime.
+`exit` returns to the same Shell session. In split builds the Shell unloads for
+the application and reloads after its resources retire; Core remains resident.
 
 Relative filenames use `/Data/<eight-digit-hex-app-ID>/`. `ASPEX:/path`,
 `aspex:/path` and `/path` address ordinary shared FAT files. Tally uses a private
@@ -463,11 +482,12 @@ phase still requires its complete image and BSS in ordinary RAM.
 [Versioned services](sdk/native-services.md) must be queried at runtime. IDs 1/2/5
 (original text, batch graphics, display request) remain disabled in default
 Runtime builds; IDs 3/4 provide scoped temporary files and read-only storage
-information. Optional development providers add computation tasks (ID6), owned
-code publication (ID8), and copied original object reads (ID9). They have
+information. Optional development providers add computation tasks (ID6), read-only
+configured clocks/raw counters (ID7), owned code publication (ID8), and copied
+original object reads (ID9). They have
 separate flags and lifecycle contracts; discovery availability does not
-guarantee a provider or acceptance. RTC, battery and clock-control APIs remain
-unavailable in this kit's provider set.
+guarantee a provider or acceptance. A raw RTC counter is not a calendar date;
+battery percentage and clock-control setters remain unavailable.
 
 The guides link exact original-OS model evidence for the SDK math/graphics and
 9-page C++ examples separately from host/ARM tests. This kit is not a completed
@@ -517,7 +537,8 @@ poetry run python apps/build.py --manifest sdk/examples/cpp-hello/manifest.json 
 
 已有工具链可用 `--toolchain-prefix /path/to/arm-none-eabi-`；已有经核验的 C++ 目录
 用 `--cpp-dir /path/to/cpp-sysroot`，不必复制依赖。正常 RAII 与可恢复分配失败有明确
-合同；普通 new 的终止失败不执行异常展开。异常、RTTI、TLS 和线程均未开放。
+合同；普通 new 的终止失败不执行异常展开。异常、RTTI、语言 TLS 和标准库线程未开放；
+独立原厂任务服务可供计算型 C++ 同步示例使用。
 
 | 要完成的工作 | 包内入口 |
 |---|---|
@@ -526,14 +547,15 @@ poetry run python apps/build.py --manifest sdk/examples/cpp-hello/manifest.json 
 | 有界缓存处理较大的逻辑数据 | [显式分页](sdk/paged-memory.md)、[Memory Benchmark](sdk/examples/memory-benchmark/README.md) |
 | 查询字体、批量绘图、显示、临时文件与只读存储服务 | [版本化服务与生命周期](sdk/native-services.md) |
 | 独立 C++17 容器、文件和 RAII | [C++ Hello](sdk/examples/cpp-hello/README.md) |
+| C 数值工作线程、独立 errno 与作业内存失败恢复 | [显式 newlib 配置](sdk/newlib-workers.md)、[C workers](sdk/examples/c-workers/README.md) |
 
 `unicode`、`softgfx`、`mathui`、`uikit`、`paged`、`overlay` 仅链接到显式选择它们的应用。数学库不求值，
 不是 CAS 或原厂数学对象接口。分页通过偏移与短期 view 使用缓存，不改变 malloc/new、
 MMU 或原厂 pager，也不能使大型 AXF 自动装入 RAM。Gray8 不代表 256 个物理灰阶。
 服务 ID1/2/5 在默认 Runtime 中关闭；ID3/4 分别提供临时文件与只读存储信息。
-实验提供程序另有原厂计算任务 ID6、所属内存代码发布 ID8 与原厂对象纯复制读取 ID9，
+实验提供程序另有原厂计算任务 ID6、配置时钟与原始计数只读查询 ID7、所属内存代码发布 ID8 与原厂对象纯复制读取 ID9，
 各自有构建开关和生命周期契约。查询入口存在不代表具体服务可用或已经验收。
-当前提供程序不含 RTC、电量或调频接口。
+原始 RTC 计数不代表日历日期；不提供电量百分比或调频 setter。
 
 通过 Shell 普通 USB 将 AXF 复制到 `/Apps` 并安全弹出，然后选择 RUN。新应用选择未用
 稳定 ID；私有文件位于 `/Data/<八位十六进制ID>/`，AXF 移动或改名不改变数据身份。

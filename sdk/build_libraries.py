@@ -109,6 +109,7 @@ def build(
     *,
     prefix: str = "arm-none-eabi-",
     newlib_include: Path | None = None,
+    context_flags: Sequence[str] = (),
 ) -> dict[str, object]:
     names = requested(list(names))
     if not names:
@@ -132,6 +133,7 @@ def build(
         "runtime_linked": False,
         "original_os_execution": False,
         "physical_device_acceptance": False,
+        "context_flags": list(context_flags),
     }
     environment = dict(os.environ, LC_ALL="C", SOURCE_DATE_EPOCH="1796428800")
     include = newlib_include or Path(compiler).resolve().parents[1] / "include/newlib"
@@ -172,6 +174,7 @@ def build(
                         [
                             compiler,
                             *FLAGS,
+                            *context_flags,
                             *(["-isystem", str(include)] if include.is_dir() else []),
                             "-c",
                             source,

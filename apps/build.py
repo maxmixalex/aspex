@@ -18,6 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from runtime.tools.axf import pack_elf
 from runtime.tools.icons import icon_source
+from sdk import newlib_workers_profile
 from sdk.build_libraries import build as build_libraries
 from sdk.build_libraries import requested as requested_libraries
 from sdk.build_libraries import source_files as library_sources
@@ -59,6 +60,7 @@ def main() -> None:
         default=ROOT / ".cache/cpp-sysroot",
         help="private pinned C++ headers/default nano multilib (opt-in C++ profile only)",
     )
+    p.add_argument("--newlib-threads-dir", type=Path, help="verified optional dynamic-newlib build")
     args = p.parse_args()
     out, dist = args.out.resolve(), args.dist.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -192,15 +194,42 @@ def main() -> None:
             standard_c = bool_value(row.get("standard_c", False), "standard_c")
             cxx_enabled = requested_cpp(row.get("cxx_profile"), sources, standard_c)
             cxx_profile = None
+            worker_memory = newlib_workers_profile.requested(
+                row, standard_c=standard_c, cxx=cxx_enabled
+            )
+            worker_profile = (
+                newlib_workers_profile.load(args.newlib_threads_dir, Path(compiler), worker_memory)
+                if worker_memory is not None
+                else None
+            )
             sdk_names = requested_libraries(row.get("sdk_libraries", []))
+            archive_records = optional_archives
+            archive_directory = out / "sdk-libraries"
+            if worker_profile and sdk_names:
+                # A library containing a libc macro must select the same
+                # dynamic context as the application. Never reuse the default
+                # foreground archive for an opt-in worker build.
+                archive_directory = out / (name + "-sdk-libraries")
+                worker_libraries = build_libraries(
+                    archive_directory,
+                    sdk_names,
+                    prefix=compiler.removesuffix("gcc"),
+                    newlib_include=worker_profile.include,
+                    context_flags=worker_profile.flags,
+                )
+                archive_records = object_value(worker_libraries["libraries"])
+                commands.extend(
+                    [str_value(part) for part in list_value(command)]
+                    for command in list_value(worker_libraries["commands"])
+                )
             sdk_archives = [
-                out / "sdk-libraries" / str_value(object_value(optional_archives[name])["archive"])
+                archive_directory / str_value(object_value(archive_records[name])["archive"])
                 for name in sdk_names
             ]
             extra_flags, libraries = [], []
             linker_script = ROOT / "apps/app.ld"
             if standard_c:
-                library = newlib_dir / "libc.a"
+                library = worker_profile.library if worker_profile else newlib_dir / "libc.a"
                 if not library.is_file():
                     located = Path(
                         run(
@@ -219,8 +248,9 @@ def main() -> None:
                         raise ValueError(
                             "Target newlib libc.a unavailable; run toolchain/install.py or pass --newlib-dir"
                         )
-                if newlib_include.is_dir():
-                    extra_flags += ["-isystem", str(newlib_include)]
+                selected_include = worker_profile.include if worker_profile else newlib_include
+                if selected_include.is_dir():
+                    extra_flags += ["-isystem", str(selected_include)]
                 linker_script = ROOT / "sdk/app.ld"
                 source_paths.add(linker_script)
                 sources.append(ROOT / "sdk/src/newlib_port.c")
@@ -229,9 +259,14 @@ def main() -> None:
                     "-L" + str(library.parent),
                     "-Wl,--start-group",
                     "-lc",
+                    *(["-lm"] if worker_profile else []),
                     "-lgcc",
                     "-Wl,--end-group",
                 ]
+                if worker_profile:
+                    extra_flags += worker_profile.flags
+                    sources += [ROOT / source for source in newlib_workers_profile.SOURCES]
+                    source_paths.update(ROOT / source for source in newlib_workers_profile.INPUTS)
                 if cxx_enabled:
                     cxx_profile = load_cpp(args.cpp_dir, Path(compiler), library, run)
                     sources.append(ROOT / "sdk/src/cpp_port.cpp")
@@ -279,6 +314,8 @@ def main() -> None:
                     run([compiler, *flags, *extra_flags, "-c", source, "-o", obj])
                 if cxx_enabled:
                     audit_cpp(obj, linked=False)
+                if worker_profile:
+                    newlib_workers_profile.audit(obj, linked=False)
             run(
                 [
                     compiler,
@@ -298,13 +335,23 @@ def main() -> None:
                 ]
             )
             cxx_audit = audit_cpp(elf, linked=True) if cxx_enabled else None
+            worker_audit = (
+                newlib_workers_profile.audit(elf, linked=True) if worker_profile else None
+            )
             package_manifest = {"abi": manifest["abi"], "min_core": manifest["min_core"], **row}
             if "icon" in row:
                 source_icon = icon_source(row["icon"], manifest_path.parent)
                 if source_icon is not None:
                     source_paths.add(source_icon)
             record = pack_elf(
-                elf, dist / (name + ".axf"), package_manifest, base_dir=manifest_path.parent
+                elf,
+                dist / (name + ".axf"),
+                package_manifest,
+                base_dir=manifest_path.parent,
+                # Upstream ARM strlen.S uses its Thumb-1 size path under -Os.
+                # This explicit profile uses the existing bounded ARMv5TEJ
+                # mixed-image validator, including linker veneer relocations.
+                instruction_set="arm-thumb-v5tej" if worker_profile else "arm",
             )
             record.update(
                 artifact=name,
@@ -314,7 +361,7 @@ def main() -> None:
                 object_sha256={obj.name: digest(obj) for obj in objects},
                 core_link_inputs=[],
                 standard_c=standard_c,
-                sdk_libraries={name: optional_archives[name] for name in sdk_names},
+                sdk_libraries={name: archive_records[name] for name in sdk_names},
             )
             if standard_c:
                 record["newlib_archive_sha256"] = digest(library)
@@ -342,6 +389,8 @@ def main() -> None:
                 }
             if cxx_profile is not None:
                 record["cxx_profile"] = {**cxx_profile.evidence, "linked_audit": cxx_audit}
+            if worker_profile is not None:
+                record["newlib_profile"] = {**worker_profile.evidence, "linked_audit": worker_audit}
             records.append(record)
             for tool, suffix, options in (
                 ("readelf", ".readelf.txt", ["-h", "-A", "-S", "-r", "-s"]),

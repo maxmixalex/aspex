@@ -35,6 +35,7 @@ SOURCES = (
     "finalizer/src/entry.S",
     "finalizer/src/fence.c",
     "finalizer/src/probe.c",
+    "finalizer/src/file_probe.c",
     "finalizer/src/stock19148.c",
 )
 DEPENDENCIES = (
@@ -205,16 +206,16 @@ def build(output: Path, compiler: str = "arm-none-eabi-gcc") -> dict[str, object
                 owned_stack_bytes=16384,
                 arena_prefix_bytes=4096,
                 allocation_policy="status allocator, guard, raw release; no public counter increment",
-                release_requires="No uncertain directory owner and intact low-stack canary; switch to recorded entry stack first",
+                release_requires="No uncertain directory or file owner and intact low-stack canary; switch to recorded entry stack first",
                 incoming_stack_range=[0x1000, 0x80000],
-                inventory_capture="Raw 40-byte root entries and exact original directory-end status; metadata only",
+                inventory_capture="Raw root entries and strict ASCII SFN open(r)/close; no file-content reads or writes",
                 limits=[
                     "Offline build only; original OS startup and physical hardware are not verified.",
                     "Incoming primary stack is used only for allocation and final raw release; owned stack is 16 KiB.",
                     "Compiler frame sizes exclude original callbacks and interrupt stack usage.",
                     "A failed keyboard queue parks permanently; external reset/recovery is required.",
                     "Original display setup may wait indefinitely on damaged hardware.",
-                    "Raw directory metadata only; no complete file backup or raw directory-EOF proof.",
+                    "SFN metadata/open/close diagnostic only; independent observation must prove raw EOF and handle identity.",
                     "No journal, backup transport, deletion, uninstall apply or original restore path.",
                 ],
             )

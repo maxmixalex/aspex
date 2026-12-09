@@ -14,14 +14,19 @@ This first contract permits computation on foreground-allocated buffers and
 the table's sleep, stop query and mutex operations. Creation and joining belong
 to the foreground. Ordinary scope allocation, files and scoped UI services
 reject worker callers. The legacy context-free API is still foreground-only by
-contract. C/C++ library thread-local `_reent`, worker stdio, `malloc` and `new`
-are not implemented. This is not a general pthread or C++ `std::thread` port.
+contract. Version 1 does not provide worker libc contexts, stdio, `malloc` or
+`new`. The separately selected [C numeric worker profile](../../sdk/newlib-workers.md)
+uses version 2 with a rebuilt dynamic-context newlib and prepaid private arenas;
+it does not extend worker file/UI permissions. Neither contract is a general
+pthread or C++ `std::thread` port.
 
 The private original-code ARM926 fixture verified the original constructor,
 resume, callback return, scheduler removal and delete chain, plus mutex
-creation, recursion, foreign-owner rejection, release and deletion. It checked
-the callback's 8-byte ABI stack alignment and both allocation guards. It is a
-boundary execution fixture, not a running original-OS acceptance result.
+creation, recursion, foreign-owner rejection, release and deletion. That
+fixture's selected entry stack was eight-byte aligned and both allocation
+guards were checked. A later running original-OS task entered at four modulo
+eight; the original return wrapper cannot be assumed to provide AAPCS alignment
+for arbitrary C code. A boundary fixture alone is not original-OS acceptance.
 
 | Boundary | Revision19148 entry | Observed contract |
 |---|---:|---|
@@ -59,6 +64,24 @@ and destruction are forbidden while worker handles remain, making the mutex
 list immutable during callback execution. Tokens are invocation-owned and use
 the existing session's monotonic sequence. Native mutexes serialize user data;
 they do not make existing C library state reentrant.
+
+The original-to-C worker gate runs in ARM state. It saves the original `r4`
+and return address, keeps the saved stack pointer in `r4`, aligns SP down to
+eight bytes, and calls the ordinary C worker body. On return it restores the
+exact incoming SP, `r4`, and ARM/Thumb return state. It consumes at most twelve
+bytes of the existing declared stack and changes no original control block,
+stack allocation, priority or scheduler state. The body remains responsible
+for mutex release and publishing its result; native retirement is still a
+separate requirement.
+
+The dynamic-newlib ARM fixture now starts every worker with either zero or
+four modulo eight and independently exercises both return instruction states.
+It checks aligned C entry plus exact original SP and `r4`–`r11` restoration,
+while executing real `%lld`/double `snprintf`, conversions, isolated `mprec`
+OOM, interleaved jobs and BUSY retirement. The old frozen fixture binary fails
+its `snprintf` check with four-byte entry alignment; the gate passes all four
+alignment/retirement combinations. This fixture still uses a synthetic
+scheduler; the running original-OS worker application is a separate gate.
 
 Host ASan/UBSan tests model a callback that has returned but remains inside the
 original scheduler transition. They verify retention of all resources across

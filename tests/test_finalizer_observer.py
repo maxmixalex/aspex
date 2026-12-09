@@ -24,7 +24,8 @@ from finalizer.observation import (
     Bindings,
     FenceObserver,
 )
-from finalizer.profile import ENTRY, EXTERNAL_CALLS, RAW_DIRECTORY_POINTS
+from finalizer.profile import ENTRY, EXTERNAL_CALLS, FILE_IDENTITY_POINTS, RAW_DIRECTORY_POINTS
+from finalizer.raw_directory import RawSlot
 
 ARENA = 0x3000000
 OLD_SP = 0x1142C
@@ -42,6 +43,7 @@ class FixtureBindings:
         self.points["forbidden_original_resume"] = {"address": 0x13B168}
         self.addon_end = ENTRY + 2400
         self.data = {"candidate_sha256": "fixture"}
+        self.receipt = {"image_layout": "preserved-original-gap"}
 
     def code(self, address: int) -> bytes:
         return struct.pack("<II", address, address)
@@ -50,6 +52,12 @@ class FixtureBindings:
         return {
             name: {"address": address, "bytes_hex": self.code(address).hex()}
             for name, (address, _) in RAW_DIRECTORY_POINTS.items()
+        }
+
+    def file_identity_points(self) -> dict[str, dict[str, Any]]:
+        return {
+            name: {"address": address, "bytes_hex": self.code(address).hex()}
+            for name, (address, _) in FILE_IDENTITY_POINTS.items()
         }
 
 
@@ -79,6 +87,9 @@ class FixtureRSP:
     def reg(self, index: int) -> int:
         self.seq += 2
         return self.g[f"r{index}"]
+
+    def system_registers(self) -> dict[str, str]:
+        raise AssertionError("This fixture supplies no original CP15 evidence")
 
     def word(self, address: int) -> int:
         return int.from_bytes(self.read(address, 4), "little")
@@ -120,7 +131,11 @@ class ObserverContract(unittest.TestCase):
         self.addCleanup(self.observer.close)
 
     def stop(self, name: str, **values: int) -> None:
-        points = self.bindings.points | self.bindings.raw_directory_points()
+        points = (
+            self.bindings.points
+            | self.bindings.raw_directory_points()
+            | self.bindings.file_identity_points()
+        )
         self.r.g = (
             {f"r{i}": 0 for i in range(16)}
             | {
@@ -321,12 +336,63 @@ class ObserverContract(unittest.TestCase):
         self.assertEqual(report["raw_directory"]["slots"], 2)
         self.assertFalse(report["raw_slot_open_binding_proven"])
         self.assertEqual(self.observer.calls["raw_directory_slot"], 2)
+
         self.assertEqual(self.observer.returns["raw_directory_slot"], 2)
         self.assertFalse(self.observer.pending)
 
         # An unrelated original call may still occur after the owned scan.
         self.stop("raw_directory_slot", r0=1, r1=9, r2=0, r13=OLD_SP, r14=0x3B0BE9)
         self.assertEqual(self.observer.calls["raw_directory_slot"], 2)
+
+    def test_actual_open_constructor_copy_and_close_share_one_raw_owner(self) -> None:
+        self.observer.close()
+        target = self.out / "file"
+        target.mkdir()
+        self.observer = FenceObserver(
+            self.r, cast(Bindings, self.bindings), target, raw_directory=True, file_identity=True
+        )
+        self.addCleanup(self.observer.close)
+        self.allocate()
+        raw = b"FILE    BIN\x20" + bytes(14) + struct.pack("<HI", 42, 27)
+        assert self.observer.raw_directory is not None
+        self.observer.raw_directory.add(RawSlot(2, 0, raw, (51, 0), 100, 120))
+        self.r.put(ARENA + 108, 2, 0, 0xFFFFFFFA, 0, 2, 1, 1, 0)
+        self.r.put_bytes(
+            ARENA + 140,
+            struct.pack("<4I", 0x20, 27, 0, 1)
+            + b"FILE.BIN".ljust(16, b"\0")
+            + struct.pack("<II", 51, 0),
+        )
+        self.stop("ax_fence_probe_record", r0=ARENA + 108, r1=ARENA + 140)
+        stack = ARENA + ARENA_BYTES - 128
+        self.r.put_bytes(stack + 32, "FILE.BIN\0".encode("utf-16le").ljust(26, b"\xa5"))
+        self.r.put_bytes(ENTRY + 0x400, b"r\0")
+        self.r.put(0x1F87C, 0x20000)
+        self.r.put(0x24068, 4)
+        handle_address = 0x20000 + 3 * 44
+        before = bytearray(44)
+        before[0] = 1
+        struct.pack_into("<II", before, 16, 51, 0)
+        self.r.put_bytes(handle_address, bytes(before))
+        self.stop("open_readonly", r0=stack + 32, r1=ENTRY + 0x400)
+        self.stop("file_constructor", r0=3, r1=42, r13=stack - 84, r14=0x3B0B67)
+        self.stop("file_constructor_copy", r1=42, r2=handle_address, r13=stack - 96)
+        after = bytearray(44)
+        after[0] = after[2] = 1
+        struct.pack_into("<I", after, 4, 42)
+        struct.pack_into("<I", after, 12, 42)
+        struct.pack_into("<II", after, 28, 51, 0)
+        self.r.put_bytes(handle_address, bytes(after))
+        self.stop("file_constructor_return", r0=0, r13=stack - 84)
+        self.r.g.update(r15=RETURN, r0=3, r13=stack)
+        self.observer.process(RETURN)
+        self.r.put(ARENA + 180, 3, 0xFFFFFFFA, 3, 3, 1, 1, 0, 1)
+        self.stop("ax_fence_file_record", r0=ARENA + 180, r1=ARENA + 140)
+        self.call("close", r0=3)
+        self.r.put(ARENA + 180, 3, 0, 0, 3, 1, 1, 1, 0)
+        self.stop("ax_fence_file_record", r0=ARENA + 180, r1=ARENA + 140)
+        self.assertTrue(self.observer.assessment()["raw_slot_open_binding_proven"])
+        self.assertFalse(self.observer.pending)
 
 
 class InstalledSeedContract(unittest.TestCase):
@@ -377,6 +443,58 @@ class InstalledSeedContract(unittest.TestCase):
 
 
 class StartupFinalizationContract(unittest.TestCase):
+    def test_consumed_breakpoint_at_slice_deadline_is_not_replayed(self) -> None:
+        clock = [0.0]
+        observer = mock.Mock(active={0x100}, done=False)
+
+        class Transport:
+            def __init__(self, tcp_port: int, out: Path) -> None:
+                del tcp_port, out
+                self.pc = 0
+
+            def reg(self, index: int) -> int:
+                self.asserted_index = index
+                return self.pc
+
+            def run(self, seconds: float) -> dict[str, Any]:
+                del seconds
+                self.pc = 0x100
+                return {"timeout": False, "reason": "T05thread:p01.01;"}
+
+        with (
+            mock.patch.object(ui, "BootRSP", Transport),
+            mock.patch.object(observe, "FenceObserver", return_value=observer),
+            mock.patch("finalizer.observe.time.monotonic", side_effect=lambda: clock[0]),
+        ):
+            observe.install_observer(cast(Bindings, FixtureBindings()), [])
+            transport = ui.BootRSP(0, Path("unused"))
+
+            def consume(address: int) -> None:
+                self.assertEqual(address, 0x100)
+                transport.pc = 0x102  # type: ignore[attr-defined]
+                clock[0] = 2.0
+
+            observer.process.side_effect = consume
+            self.assertTrue(transport.run(1.0)["timeout"])
+            observer.process.assert_called_once_with(0x100)
+
+    def test_unowned_real_stop_still_escapes_the_natural_observer(self) -> None:
+        observer = mock.Mock(active=set(), done=False)
+        stop = {"timeout": False, "reason": "T05thread:p01.01;"}
+        with (
+            mock.patch.object(ui.BootRSP, "__init__", return_value=None),
+            mock.patch.object(ui.BootRSP, "reg", return_value=0x200),
+            mock.patch.object(ui.BootRSP, "run", return_value=stop),
+            mock.patch.object(observe, "FenceObserver", return_value=observer),
+        ):
+            original = observe.install_observer(cast(Bindings, FixtureBindings()), [])
+            try:
+                transport = ui.BootRSP(0, Path("unused"))
+                self.assertEqual(transport.run(1.0), stop)
+                observer.process.assert_not_called()
+            finally:
+                ui.__dict__["BootRSP"] = original
+
     def test_input_retries_only_explicit_paused_rejection(self) -> None:
         rsp = mock.Mock()
         rsp.reg.return_value = 0x1234

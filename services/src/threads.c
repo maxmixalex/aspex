@@ -68,7 +68,31 @@ ax_status ax_threads_enable(struct ax_service_scope* s, const struct ax_thread_b
   s->thread_backend = b;
   return AX_OK;
 }
-static void worker(void* context) {
+/* The original task return wrapper may enter with SP == 4 (mod 8). Its
+ * contract predates the AAPCS alignment needed by double/int64 varargs.
+ * Preserve that original frame exactly and align only our C call boundary.
+ * This is not a scheduler hook and does not change the original stack range. */
+#if defined(__arm__)
+#if defined(__GNUC__) && !defined(__clang__)
+#define WORKER_BODY __attribute__((used, noipa, visibility("hidden")))
+#else
+#define WORKER_BODY __attribute__((used, noinline, visibility("hidden")))
+#endif
+WORKER_BODY void ax_thread_worker_body(void* context);
+static __attribute__((naked, target("arm"))) void worker(void* context __attribute__((unused))) {
+  __asm__ volatile("stmdb sp!, {r4, lr}\n"
+                   "mov r4, sp\n"
+                   "bic sp, sp, #7\n"
+                   "bl ax_thread_worker_body\n"
+                   "mov sp, r4\n"
+                   "ldmia sp!, {r4, lr}\n"
+                   "bx lr\n");
+}
+#else
+#define WORKER_BODY static
+#define ax_thread_worker_body worker
+#endif
+WORKER_BODY void ax_thread_worker_body(void* context) {
   struct ax_scope_thread* t = context;
   struct ax_service_scope* s = t->scope;
   const struct ax_thread_backend* b = s->thread_backend;

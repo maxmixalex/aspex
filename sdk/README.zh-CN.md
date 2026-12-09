@@ -45,6 +45,7 @@ glibc 2.38+。完整源码中的测试任务另外需要开发依赖。正常清
 | 软件绘图、数学布局 | [可选库](optional-libraries.md)：`softgfx`、`mathui`；只链接应用所选库 |
 | 有界大数据 | [显式分页](paged-memory.md#中文用法与边界)，通过字节偏移与短期 page view 访问 |
 | 显式装入并卸载代码阶段 | [同步覆盖模块](overlays.md)，缺少 ID8 时返回不可用 |
+| C 数值工作线程、独立 errno 与作业内存恢复 | [显式 newlib 工作线程配置](newlib-workers.md)、[完整示例](examples/c-workers/README.md)，需 ID6 v2 |
 | 读取原厂变量、列表与矩阵 | [复制读取契约](../docs/development/original-objects.md)，可选实验 ID9 |
 | 实验性地在退出后把短文本交给原厂 Home 空输入框 | [可选配对构建契约](../docs/development/original-home-input.md)、[独立示例](examples/home-input/README.md)，需用户自行确认或存储 |
 | 原厂计算任务 | [任务生命周期](../docs/development/original-threads.md)，可选实验 ID6 |

@@ -15,6 +15,7 @@ from emulator.memory_phases import (
     AllocationEvent,
     allocation_events,
     summarize_allocations,
+    summarize_failure_samples,
     summarize_snapshot,
 )
 from tests import test_memory_snapshot
@@ -165,6 +166,44 @@ class MemoryPhaseAccounting(unittest.TestCase):
             metadata["uncompressed_json_bytes"] = MAX_JOURNAL_BYTES + 1
             with self.assertRaisesRegex(ValueError, "audit budget"):
                 list(journal(folder, metadata))
+
+    def test_failed_request_pairs_exact_return_and_same_thread(self) -> None:
+        stock = [
+            AllocationEvent(5, 0x60000, 96847, True, "ax_stock_allocate", 1),
+            AllocationEvent(15, 0x70000, 4183, True, "ax_stock_allocate", 2),
+            AllocationEvent(30, 0, 8279, True, "ax_stock_allocate", 4),
+        ]
+        api = [AllocationEvent(32, 0, 8263, True, "ax_app_mem_alloc", 3, 0x1000)]
+        phase: dict[str, object] = {
+            "ledger_return_call_id": 4,
+            "ledger_sequence": 30,
+            "wire_seq_before": 25,
+            "wire_seq_after": 28,
+            "memory": {"pools": [{"class": 0, "primary_free_pages": 2, "not_locked_pages": 6}]},
+        }
+        bounds = {3: (20, 32, 7), 4: (22, 30, 7)}
+        intervals: list[dict[str, object]] = [
+            {"name": "cas_phase_engine", "call_id": 9, "start": 10, "end": 40}
+        ]
+        evaluation: dict[str, object] = {"call_id": 9, "heap_budget_bytes": 49152, "status": 2}
+
+        def summarize() -> list[dict[str, object]]:
+            return summarize_failure_samples([phase], stock, api, bounds, intervals, [evaluation])
+
+        observed = summarize()[0]
+        self.assertEqual(observed["api_call_id"], 3)
+        self.assertEqual(observed["nested_request_difference_bytes"], 16)
+        self.assertEqual(observed["live_stock_requested_bytes_created_inside_evaluator"], 4183)
+        self.assertEqual(observed["evaluation"], evaluation)
+        self.assertFalse(observed["physical_pages_assigned_to_each_block"])
+        self.assertFalse(observed["reserve_or_fragmentation_cause_proven_by_return_trace"])
+        bounds[3] = (20, 32, 8)
+        self.assertIsNone(summarize()[0]["api_call_id"])
+        bounds[3] = (23, 32, 7)
+        self.assertIsNone(summarize()[0]["api_call_id"])
+        phase["ledger_sequence"] = 31
+        with self.assertRaisesRegex(ValueError, "another ownership boundary"):
+            summarize()
 
 
 if __name__ == "__main__":

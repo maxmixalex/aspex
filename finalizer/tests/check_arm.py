@@ -85,6 +85,10 @@ class Fence:
         self.corrupt_queue: int | None = None
         self.keys = [0xFFFFFFFF]
         self.allocation_status = self.guard_status = self.close_status = 0
+        self.file_open_status = 10
+        self.file_close_status = 0
+        self.file_closes = 0
+        self.file_records: list[tuple[int, ...]] = []
         self.allocation_pointer = ARENA
         self.directory_status = 9
         self.next_status = 0xF030501F
@@ -120,6 +124,9 @@ class Fence:
             self.records.append(
                 (struct.unpack("<8I", uc.mem_read(a, 32)), bytes(uc.mem_read(b, 40)) if b else None)
             )
+        if address == (self.symbols["ax_fence_file_record"] & ~1):
+            assert a == ARENA + 180 and b == ARENA + 140
+            self.file_records.append(struct.unpack("<8I", uc.mem_read(a, 32)))
         if ENTRY <= address < ENTRY + len(self.image):
             return
         name = self.boundaries.get(address)
@@ -153,9 +160,17 @@ class Fence:
             assert a == self.directory_status
             assert bytes(uc.mem_read(b, 40)) == bytes(40)
             result = self.next_status
+        elif name == "open_readonly":
+            assert bytes(uc.mem_read(a, 12)) == "A.BIN\0".encode("utf-16le")
+            assert bytes(uc.mem_read(b, 2)) == b"r\0"
+            result = self.file_open_status
         elif name == "close":
-            assert a == self.directory_status
-            result = self.close_status
+            if a == self.directory_status:
+                result = self.close_status
+            else:
+                assert a == self.file_open_status >= 0
+                self.file_closes += 1
+                result = self.file_close_status
         elif name == "cwd":
             assert bytes(uc.mem_read(a, 4)) == b"A:/\0"
             result = self.cwd_status
@@ -259,7 +274,9 @@ class ArmFenceContract(unittest.TestCase):
         self.assertEqual(fixture.stopped, "park")
         self.assertEqual(len(fixture.records), 2)
         self.assertEqual(fixture.records[-1], ((9, 0xF030501F, 0, 0, 9, 1, 0, 1), None))
-        self.assertEqual(fixture.calls.count("close"), 1)
+        self.assertEqual(fixture.calls.count("close"), 2)
+        self.assertEqual(fixture.file_closes, 1)
+        self.assertEqual(fixture.file_records[-1], (10, 0, 0, 10, 1, 1, 1, 0))
         self.assertEqual(fixture.calls.count("release_raw"), 1)
         self.assertLess(fixture.calls.index("close"), fixture.calls.index("release_raw"))
         self.assertEqual(fixture.release_stacks, [STACK])
@@ -287,7 +304,7 @@ class ArmFenceContract(unittest.TestCase):
         fixture.keys = [5]
         fixture.run(self.image)
         self.assertEqual(fixture.stopped, "bounded-wait")
-        self.assertEqual(fixture.calls.count("close"), 1)
+        self.assertEqual(fixture.calls.count("close"), 2)
         self.assertNotIn("release_raw", fixture.calls)
         self.assertEqual(fixture.records[-1][0][2:4], (0xFFFFFFE1, 0xFFFFFFE1))
         self.assertEqual(fixture.records[-1][0][6], 1)
@@ -315,9 +332,31 @@ class ArmFenceContract(unittest.TestCase):
         fixture.next_status = -8
         fixture.keys = [5]
         fixture.run(self.image)
-        self.assertEqual(fixture.calls.count("close"), 1)
+        self.assertEqual(fixture.calls.count("close"), 2)
         self.assertEqual(fixture.records[-1][0][3], 0xFFFFFFF8)
         self.assertEqual(fixture.records[-1][0][6:8], (0, 0))
+
+    def test_failed_file_open_never_closes_unowned_file_and_still_closes_directory(self) -> None:
+        fixture = self.fixture()
+        fixture.file_open_status = -9
+        fixture.keys = [5]
+        fixture.run(self.image)
+        self.assertEqual(fixture.calls.count("open_readonly"), 1)
+        self.assertEqual(fixture.calls.count("close"), 1)
+        self.assertEqual(fixture.file_closes, 0)
+        self.assertEqual(fixture.file_records[-1][2:], (0xFFFFFFF7, 0xFFFFFFF7, 1, 0, 0, 0))
+        self.assertEqual(fixture.calls.count("release_raw"), 1)
+
+    def test_failed_file_close_keeps_arena_after_directory_close_and_f6(self) -> None:
+        fixture = self.fixture()
+        fixture.file_close_status = -31
+        fixture.keys = [5]
+        fixture.run(self.image)
+        self.assertEqual(fixture.stopped, "bounded-wait")
+        self.assertEqual(fixture.calls.count("close"), 2)
+        self.assertEqual(fixture.file_records[-1][1:], (0xFFFFFFE1, 0xFFFFFFE1, 10, 1, 1, 0, 1))
+        self.assertEqual(fixture.records[-1][0][2], 0)
+        self.assertNotIn("release_raw", fixture.calls)
 
     def test_word_aligned_stack_is_aligned_for_original_services(self) -> None:
         fixture = self.fixture()

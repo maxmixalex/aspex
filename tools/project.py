@@ -39,6 +39,7 @@ from tests.test_catalog_control import compile_command
 from tests.test_diagnostic_apps import compile_command as diagnostic_compile_command
 from tests.test_display_services_arm import build_command as display_arm_compile_command
 from tests.test_finalizer_fence import compile_command as fence_compile_command
+from tests.test_finalizer_file_probe import compile_command as fence_file_compile_command
 from tests.test_finalizer_probe import compile_command as fence_probe_compile_command
 from tests.test_graphics_services import compile_command as graphics_compile_command
 from tests.test_graphpad_objects import compile_command as graphpad_objects_compile_command
@@ -101,6 +102,20 @@ WINDOWS_C_SOURCES = frozenset(
         ROOT / "hardware/reader/csharp-metadata-v2/abi-probe.c",
         ROOT / "hardware/reader/csharp-reader-v2/abi-features.c",
     }
+)
+# These sources are compiled with the separately rebuilt dynamic-newlib ABI.
+# worker-tidy requires the successful ARM/host and independent-example receipts,
+# checks their source identities, and covers this entire set in its own CI lane.
+WORKER_C_SOURCES = frozenset(
+    ROOT / relative
+    for relative in (
+        "sdk/src/newlib_threads.c",
+        "sdk/src/newlib_workers_config.c",
+        "sdk/src/c_worker_arena.c",
+        "sdk/tests/c_worker_arena_test.c",
+        "sdk/tests/newlib_workers_target.c",
+        "sdk/examples/c-workers/main.c",
+    )
 )
 RECEIPTS = (
     "bootstrap/build.json",
@@ -655,6 +670,7 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(reader_target_compile_command(output / "analysis-reader-driver"))
     result.append(fence_compile_command(output / "analysis-finalizer-fence"))
     result.append(fence_probe_compile_command(output / "analysis-finalizer-probe"))
+    result.append(fence_file_compile_command(output / "analysis-finalizer-file-probe"))
     result.append(unicode_compile_command(output / "analysis-unicode"))
     result.append(paged_compile_command(output / "analysis-paged"))
     result.append(paged_runtime_compile_command(output / "analysis-paged-runtime"))
@@ -682,7 +698,7 @@ def recorded_commands(output: Path) -> list[list[str]]:
     return result
 
 
-def arm_includes(compiler: str, env: dict[str, str]) -> list[str]:
+def arm_includes(compiler: str, env: dict[str, str], *, default_newlib: bool = True) -> list[str]:
     executable = shutil.which(compiler, path=env.get("PATH"))
     if executable is None:
         raise FileNotFoundError(f"ARM GCC is unavailable: {compiler}")
@@ -696,14 +712,19 @@ def arm_includes(compiler: str, env: dict[str, str]) -> list[str]:
         text=True,
     )
     internal = Path(found.stdout.strip()).resolve()
-    if not (newlib / "stdio.h").is_file() or not (internal / "unwind.h").is_file():
+    if (default_newlib and not (newlib / "stdio.h").is_file()) or not (
+        internal / "unwind.h"
+    ).is_file():
         raise FileNotFoundError("Install the pinned ARM GCC and newlib with toolchain/install.py")
     # Keep Clang's builtins first; use GCC's real ARM EHABI header as a fallback.
-    return ["--target=arm-none-eabi", "-isystem", str(newlib), "-idirafter", str(internal)]
+    result = ["--target=arm-none-eabi"]
+    if default_newlib:
+        result.extend(["-isystem", str(newlib)])
+    return [*result, "-idirafter", str(internal)]
 
 
 def compile_entries(
-    command: list[str], include_cache: dict[str, list[str]], env: dict[str, str]
+    command: list[str], include_cache: dict[tuple[str, bool], list[str]], env: dict[str, str]
 ) -> list[CompileEntry]:
     inputs = [item for item in command[1:] if not item.startswith("-") and item.endswith(".c")]
     if not inputs:
@@ -729,9 +750,11 @@ def compile_entries(
         else:
             flags.append(argument)
     if "-mcpu=arm926ej-s" in command:
-        if command[0] not in include_cache:
-            include_cache[command[0]] = arm_includes(command[0], env)
-        flags = include_cache[command[0]] + flags
+        default_newlib = "-DASPEX_NEWLIB_THREADS=1" not in command
+        key = (command[0], default_newlib)
+        if key not in include_cache:
+            include_cache[key] = arm_includes(command[0], env, default_newlib=default_newlib)
+        flags = include_cache[key] + flags
     return [
         {
             "directory": str(ROOT),
@@ -747,7 +770,7 @@ def compile_entries(
 
 def tidy(output: Path, env: dict[str, str]) -> None:
     commands = recorded_commands(output)
-    include_cache: dict[str, list[str]] = {}
+    include_cache: dict[tuple[str, bool], list[str]] = {}
     entries: list[CompileEntry] = []
     seen: set[tuple[str, ...]] = set()
     for command in commands:
@@ -756,7 +779,7 @@ def tidy(output: Path, env: dict[str, str]) -> None:
             if key not in seen:
                 entries.append(entry)
                 seen.add(key)
-    expected = set(sources((".c",))) - HISTORICAL_C_SOURCES - WINDOWS_C_SOURCES
+    expected = set(sources((".c",))) - HISTORICAL_C_SOURCES - WINDOWS_C_SOURCES - WORKER_C_SOURCES
     covered = {Path(entry["file"]) for entry in entries}
     if expected != covered:
         missing = sorted(str(path.relative_to(ROOT)) for path in expected - covered)
@@ -771,11 +794,59 @@ def tidy(output: Path, env: dict[str, str]) -> None:
     run(["clang-tidy", "-p", str(database), *map(str, sorted(covered))], env)
 
 
+def worker_tidy(checks: Path, example: Path, output: Path, env: dict[str, str]) -> None:
+    """Analyze both real worker builds without substituting default libc headers."""
+    entries: list[CompileEntry] = []
+    cache: dict[tuple[str, bool], list[str]] = {}
+    receipts = (checks / "report.json", example / "build-report.json")
+    for path in receipts:
+        receipt = load_object(path)
+        if path.name == "report.json" and receipt.get("result") != "PASS":
+            raise ValueError("Worker contracts must pass before static analysis")
+        for source, digest in object_value(receipt["source_sha256"]).items():
+            actual = hashlib.sha256((ROOT / source).read_bytes()).hexdigest()
+            if actual != digest:
+                raise ValueError("Worker analysis source differs from build: " + source)
+        for raw in list_value(receipt["commands"]):
+            if isinstance(raw, dict):
+                row = object_value(raw)
+                if row.get("exit_code") != 0:
+                    raise ValueError("Worker analysis cannot use a failed build command")
+                raw = row["argv"]
+            command = [str_value(value) for value in list_value(raw)]
+            entries.extend(compile_entries(command, cache, env))
+    covered = {Path(entry["file"]) for entry in entries}
+    if not WORKER_C_SOURCES.issubset(covered):
+        missing = sorted(str(p.relative_to(ROOT)) for p in WORKER_C_SOURCES - covered)
+        raise ValueError("Worker compile database coverage differs: " + repr(missing))
+    output.mkdir(parents=True, exist_ok=False)
+    (output / "compile_commands.json").write_text(json.dumps(entries, indent=2) + "\n")
+    run(["clang-tidy", "-p", str(output), *map(str, sorted(covered))], env)
+    (output / "analysis.json").write_text(
+        json.dumps(
+            {
+                "schema": "aspex.c-worker-analysis.v1",
+                "status": "PASS",
+                "receipts": {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in receipts},
+                "configurations": len(entries),
+                "sources": [str(p.relative_to(ROOT)) for p in sorted(covered)],
+                "uses_exact_dynamic_newlib_headers": True,
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="task", required=True)
     formatting = subparsers.add_parser("cpp-format", help="Format every maintained C source/header")
     formatting.add_argument("--check", action="store_true")
+    workers = subparsers.add_parser("worker-tidy", help="Analyze the dynamic-newlib C profile")
+    workers.add_argument("--checks", type=Path, required=True)
+    workers.add_argument("--example", type=Path, required=True)
+    workers.add_argument("--out", type=Path, required=True)
     for task in ("build", "cpp-test", "cpp-tidy", "cpp-check"):
         subparser = subparsers.add_parser(task)
         subparser.add_argument("--out", type=Path, help="New output directory (never overwrites)")
@@ -786,7 +857,10 @@ def main() -> None:
         return
     output = args.out.resolve() if args.out else new_output()
     with source_guard(output):
-        check_task(args.task, output, env)
+        if args.task == "worker-tidy":
+            worker_tidy(args.checks.resolve(), args.example.resolve(), output, env)
+        else:
+            check_task(args.task, output, env)
 
 
 def check_task(task: str, output: Path, env: dict[str, str]) -> None:

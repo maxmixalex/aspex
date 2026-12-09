@@ -227,3 +227,65 @@ ownership event intervened, and never edits the raw log. At Core release this
 correctly reports 420 observed request bytes remaining, rather than retaining
 the already-freed 74,575-byte Core just because its completion record follows
 observer-only reads.
+
+## Same-expression 32/48 KiB exhaustion, Core30121
+
+The completed 55-command `aspex31-cas-capacity30121-run-r2` used the same exact
+30121 Core and compared `mod(2^100000,97)` in one CAS session. **Both evaluator
+ceilings encountered original allocation exhaustion.** The 48 KiB selection
+did not complete the expression and is not a demonstrated capacity increase.
+Both evaluations returned status 2, reported 14,044 peak evaluator bytes and
+17,636 work polls, and returned with zero live evaluator bytes. Each was
+followed by a successful `a+1 = 8`, preserving the previous variable value.
+
+| Exact boundary | 32 KiB selection | 48 KiB selection |
+|---|---:|---:|
+| Evaluator call | 3397 | 5407 |
+| First failed API call / request | 3708 / 8,263 B | 5717 / 8,263 B |
+| Nested stock call / request / result | 3709 / 8,279 B / NULL | 5718 / 8,279 B / NULL |
+| Physical free / not locked / locked | 2 / 6 / 69 | 2 / 6 / 69 |
+| Allocated unlocked / fixed-image candidates | 4 / 4 | 4 / 4 |
+| Class 2 virtual free / largest run | 27 / 15 | 24 / 9 |
+| Class 4 virtual free / largest run | 39 / 38 | 39 / 36 |
+| Live API payload in engine scope at failure | 112,588 B | 112,588 B |
+| Temporary stock requests still live inside engine | 15,837 B | 15,837 B |
+
+The five temporary stock owners at either failure requested 3,263, 2,000,
+2,000, 4,183 and 4,391 bytes. Their API payload total is 15,757 bytes; adding
+the 96,831-byte engine module gives the measured 112,588-byte scope total.
+These payload/stock layers and the evaluator's own 14,044-byte counter describe
+different ownership overheads and must not be added together.
+
+The 8,279-byte request exceeds two 4 KiB pages, while the captured physical
+not-locked count is only one above the researched five-page reserve. This is
+consistent with reserve-limited refusal; the captured virtual runs are large
+enough for three pages. The journal observes the checked adapter's NULL return,
+not every internal original allocator branch or its raw status code, so it
+does not prove a specific internal failure branch. It also does not assign
+physical pages to individual small blocks: original slab packing and retained
+pages require their own evidence. Raising an evaluator quota cannot create
+physical pages, and rounding each live request up to a page would be misleading.
+
+Whole-run tracked stock requests peak at 228,700 bytes. The 69 successful API
+allocations all have matching releases; 570 stock allocations have 569 matching
+releases, with the recorded 420-byte Bootstrap owner remaining. At each failed
+engine return the physical pool is 8 free / 12 not locked / 63 locked, with all
+temporary API owners gone. Final Core release is 19 / 67 / 8 and removes the
+74,575-byte Core request. USB has no physical checkpoint in this run. Normal
+OFF is reported by the completed run; full wire/save-profile acceptance remains
+a separate audit.
+
+The summarizer now emits `sampled_allocation_failures`. It binds a checkpoint
+to the exact failed stock return, then finds the enclosing API call using both
+sequence containment and original thread identity. It attaches the enclosing
+evaluator's actual configured ceiling and returned result, current owner ledger
+and decoded pool state. Different-thread, non-nested or ambiguous calls cannot
+silently become a causal allocation pair. Missing physical samples, internal
+allocator statuses and per-block page assignments remain explicitly unknown.
+
+The subsequent 56-command Home r6 run independently balances all 795 tracked
+stock allocations and releases. Its three observed Core release returns each
+have 19 free / 67 not-locked / 8 locked physical pages and zero remaining
+tracked request bytes. Its ordinary Shell returns retain no module allocation.
+This is a release-boundary audit; command labels alone are still insufficient
+to identify the original Home view or establish physical-device acceptance.
