@@ -7,7 +7,7 @@
 #include "workspace.h"
 #include <stdint.h>
 #define CAS_PHASE_MAGIC 0x31504345u
-#define CAS_PHASE_VERSION 0x00010005u
+#define CAS_PHASE_VERSION 0x00010006u
 /* Input and result reuse share the engine's complete source extent. This
  * application limit is independent of the original Home editor contract. */
 #define CAS_EXPRESSION_BYTES 4096u
@@ -38,13 +38,25 @@ struct cas_view {
   uint32_t heap_budget;
   /* Successful complete result, including a verified notebook recall. */
   uint32_t result_valid;
+  /* Display state refers to the complete protected CAS Ans. Recalling a
+   * historical result without its variables deliberately clears this link. */
+  uint32_t answer_approximate, answer_is_ans, evaluation_mode;
+  /* Syntax offsets refer only to the exact source sent to eigen_eval. */
+  uint32_t error_active, error_offset;
+};
+enum cas_evaluation_mode {
+  CAS_EVAL_EXACT,
+  CAS_EVAL_APPROXIMATE,
+  CAS_DISPLAY_EXACT,
+  CAS_DISPLAY_APPROXIMATE
 };
 enum cas_ui_request {
   CAS_UI_EVALUATE = 1,
   CAS_UI_SAVE = 2,
   CAS_UI_SAVE_EXIT = 3,
   CAS_UI_EXIT_UNSAVED = 4,
-  CAS_UI_SEND_HOME = 5
+  CAS_UI_SEND_HOME = 5,
+  CAS_UI_DISPLAY = 6
 };
 /* Rebuild all borrowed views on entry. Return a request only after the UI
  * call stack and painter callbacks have returned. Do not restore the stock

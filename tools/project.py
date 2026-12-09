@@ -68,8 +68,10 @@ from tests.test_shell_localization import compile_command as localization_compil
 from tests.test_shell_module import compile_command as shell_module_compile_command
 from tests.test_shell_paging_arm import build_command as shell_paging_arm_compile_command
 from tests.test_shell_settings import compile_command as settings_compile_command
+from tests.test_stock_boot_quiet import compile_command as stock_boot_quiet_compile_command
 from tests.test_stock_chain import compile_command as stock_chain_compile_command
 from tests.test_stock_journal import compile_command as stock_journal_compile_command
+from tests.test_stock_worker_lease import compile_command as stock_worker_lease_compile_command
 from tests.test_system_services import compile_command as system_services_compile_command
 from tests.test_text_services import compile_command as text_services_compile_command
 from tests.test_text_services_arm import build_command as text_arm_compile_command
@@ -430,13 +432,21 @@ def build(output: Path, env: dict[str, str]) -> None:
     )
     # Build the original I/O variants, then the same immutable loader used by
     # the private model image. Public CI needs no original firmware or NAND.
-    for variant in ("stock-journal", "stock-chain"):
+    for variant, options in (
+        ("stock-journal", ["--stock-journal"]),
+        ("stock-chain", ["--stock-chain"]),
+        ("stock-quiet-chain", ["--stock-chain", "--stock-boot-quiet"]),
+        (
+            "stock-worker-chain",
+            ["--stock-chain", "--stock-boot-quiet", "--stock-worker-lease"],
+        ),
+    ):
         run(
             [
                 sys.executable,
                 "-m",
                 "finalizer.build_transaction_core",
-                "--" + variant,
+                *options,
                 "--output",
                 str(output / ("finalizer-" + variant)),
                 "--cc",
@@ -731,6 +741,8 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(capsule_channel_compile_command(output / "analysis-capsule-channel"))
     result.append(stock_chain_compile_command(output / "analysis-stock-chain"))
     result.append(stock_journal_compile_command(output / "analysis-stock-journal"))
+    result.append(stock_boot_quiet_compile_command(output / "analysis-stock-boot-quiet"))
+    result.append(stock_worker_lease_compile_command(output / "analysis-stock-worker-lease"))
     result.append(platform_compile_command(output / "analysis-platform"))
     result.append(archive_compile_command(output / "analysis-archive"))
     result.append(archive_v2_compile_command(output / "analysis-archive-v2-codec"))

@@ -409,7 +409,8 @@ int axm_layout_natural(const struct axm_tree* t, struct axm_box* boxes, size_t c
   if (!t || !t->nodes || !t->used || t->used > t->capacity || t->capacity == AXM_NONE ||
       t->root >= t->used || !boxes || count < t->used || !workspace || bytes < t->used)
     return AXM_INVALID;
-  memset(workspace, 0, t->used);
+  for (unsigned i = 0; i < t->used; ++i)
+    workspace[i] = 0;
   struct layout l = {t, boxes, workspace};
   return measure(&l, t->root, 0, 0);
 }

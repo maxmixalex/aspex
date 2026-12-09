@@ -39,5 +39,10 @@ ax_status cas_notebook_recall(struct cas_notebook*, const char* expression, stru
 ax_status cas_notebook_recall_at(struct cas_notebook*, uint32_t ordinal, struct cas_view*,
                                  char* session, unsigned restore_variables);
 ax_status cas_notebook_history(struct cas_notebook*, struct history*);
+/* Validate the complete record before borrowing one full input/result at a
+ * time. The callback may render/copy it only for its duration. No live draft,
+ * session, or persistent preview cache is modified. */
+ax_status cas_notebook_preview(struct cas_notebook*, uint32_t ordinal, void* context,
+                               void (*paint)(void*, unsigned part, const char* source));
 ax_status cas_notebook_close(struct cas_notebook*);
 #endif

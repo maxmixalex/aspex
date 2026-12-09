@@ -167,7 +167,7 @@ static int draft_read(uint32_t generation, struct cas_view* view, const unsigned
     return 0;
   unsigned char header[64], buffer[512];
   int valid = read_exact(api, file, header, sizeof(header)) && !memcmp(header, "ECED", 4) &&
-              u32(header + 4) == 1 && u32(header + 8) == generation &&
+              (u32(header + 4) == 1 || u32(header + 4) == 2) && u32(header + 8) == generation &&
               u32(header + 60) == crc(header, 60) &&
               (!expected || !memcmp(header, expected, sizeof(header)));
   uint32_t lengths[3] = {0, 0, 0};
@@ -176,9 +176,9 @@ static int draft_read(uint32_t generation, struct cas_view* view, const unsigned
       lengths[i] = u32(header + 12 + 4 * i);
     valid = lengths[0] < CAS_EXPRESSION_BYTES && lengths[1] < CAS_ANSWER_BYTES &&
             lengths[2] < CAS_MATH_CHECKPOINT_BYTES && u32(header + 24) <= lengths[0] &&
-            u32(header + 28) <= 1 && u32(header + 32) <= 7 && u32(header + 36) <= 1 &&
-            u32(header + 40) >= 2 && u32(header + 40) <= 6 && u32(header + 44) >= 2 &&
-            u32(header + 44) <= 6 && u32(header + 48) <= 1 &&
+            u32(header + 28) <= 1 && u32(header + 32) <= (u32(header + 4) == 1 ? 7u : 63u) &&
+            u32(header + 36) <= 1 && u32(header + 40) >= 2 && u32(header + 40) <= 6 &&
+            u32(header + 44) >= 2 && u32(header + 44) <= 6 && u32(header + 48) <= 1 &&
             u32(header + 52) <= CAS_ANSWER_BYTES && (u32(header + 28) || !lengths[2]);
   }
   char* outputs[3] = {view ? view->expression : NULL, view ? view->answer : NULL,
@@ -210,7 +210,12 @@ static int draft_read(uint32_t generation, struct cas_view* view, const unsigned
     view->math_checkpoint_bytes = lengths[2];
     view->cursor = u32(header + 24);
     view->natural = u32(header + 28);
-    view->input_flags = (uint8_t)u32(header + 32);
+    view->input_flags = (uint8_t)(u32(header + 32) & 7u);
+    view->answer_approximate = (u32(header + 32) >> 3) & 1u;
+    view->answer_is_ans = (u32(header + 32) >> 4) & 1u;
+    view->error_active = (u32(header + 32) >> 5) & 1u;
+    view->error_offset = UINT32_MAX;
+    view->evaluation_mode = CAS_EVAL_EXACT;
     view->result_valid = u32(header + 36);
     view->matrix_rows = u32(header + 40);
     view->matrix_columns = u32(header + 44);
@@ -232,7 +237,8 @@ int cas_draft_load(struct cas_view* view, uint32_t generation) {
 int cas_draft_stage(const struct cas_view* view, uint32_t generation) {
   const struct ax_api* api = aspex_api();
   if (!api || !view || !generation || view->natural > 1 || view->input_flags > 7 ||
-      view->result_valid > 1 || view->result_text > 1 || view->matrix_rows < 2 ||
+      view->result_valid > 1 || view->result_text > 1 || view->answer_approximate > 1 ||
+      view->answer_is_ans > 1 || view->error_active > 1 || view->matrix_rows < 2 ||
       view->matrix_rows > 6 || view->matrix_columns < 2 || view->matrix_columns > 6)
     return -1;
   const char* inputs[3] = {view->expression, view->answer, view->math_checkpoint};
@@ -245,7 +251,7 @@ int cas_draft_stage(const struct cas_view* view, uint32_t generation) {
       (lengths[2] && bounded_length(inputs[2], lengths[2] + 1u) != lengths[2]))
     return -1;
   unsigned char header[64] = {'E', 'C', 'E', 'D'};
-  put32(header + 4, 1);
+  put32(header + 4, 2);
   put32(header + 8, generation);
   uint32_t value = ~0u;
   for (unsigned i = 0; i < 3; ++i) {
@@ -254,7 +260,8 @@ int cas_draft_stage(const struct cas_view* view, uint32_t generation) {
   }
   put32(header + 24, view->cursor);
   put32(header + 28, view->natural);
-  put32(header + 32, view->input_flags);
+  put32(header + 32, view->input_flags | (view->answer_approximate << 3) |
+                         (view->answer_is_ans << 4) | (view->error_active << 5));
   put32(header + 36, view->result_valid);
   put32(header + 40, view->matrix_rows);
   put32(header + 44, view->matrix_columns);

@@ -8,6 +8,7 @@
 
 #define HEADER_BYTES 24u
 #define NOTEBOOK_MAGIC 0x314e4345u
+#define NOTEBOOK_APPROX_MAGIC 0x414e4345u
 #define SPACE_MARGIN_SECTORS 16u
 
 static uint32_t crc_step(uint32_t crc, const void* data, uint32_t bytes) {
@@ -103,7 +104,7 @@ ax_status cas_notebook_append(struct cas_notebook* book, const struct cas_view* 
     return status;
   const char* values[3] = {view->expression, view->answer, session};
   unsigned char header[HEADER_BYTES];
-  put32(header, NOTEBOOK_MAGIC);
+  put32(header, view->answer_approximate ? NOTEBOOK_APPROX_MAGIC : NOTEBOOK_MAGIC);
   put32(header + 4, total);
   for (unsigned i = 0; i < 3; ++i)
     put32(header + 8u + i * 4u, sizes[i]);
@@ -163,9 +164,10 @@ static ax_status recall_record(struct cas_notebook* book, uint32_t ordinal, cons
       return status;
     uint32_t total = get32(header + 4),
              sizes[3] = {get32(header + 8), get32(header + 12), get32(header + 16)};
-    if (get32(header) != NOTEBOOK_MAGIC || !sizes[0] || sizes[0] > CAS_EXPRESSION_BYTES ||
-        !sizes[1] || sizes[1] > CAS_ANSWER_BYTES || !sizes[2] || sizes[2] > CAS_SESSION_BYTES ||
-        total != sizes[0] + sizes[1] + sizes[2] || total > CAS_NOTEBOOK_SLOT_BYTES - HEADER_BYTES)
+    if ((get32(header) != NOTEBOOK_MAGIC && get32(header) != NOTEBOOK_APPROX_MAGIC) || !sizes[0] ||
+        sizes[0] > CAS_EXPRESSION_BYTES || !sizes[1] || sizes[1] > CAS_ANSWER_BYTES || !sizes[2] ||
+        sizes[2] > CAS_SESSION_BYTES || total != sizes[0] + sizes[1] + sizes[2] ||
+        total > CAS_NOTEBOOK_SLOT_BYTES - HEADER_BYTES)
       return AX_E_TYPE;
     char* candidate = book->api->mem_alloc(book->api->context, total);
     if (!candidate)
@@ -182,6 +184,7 @@ static ax_status recall_record(struct cas_notebook* book, uint32_t ordinal, cons
     if (matches) {
       memcpy(view->expression, candidate, sizes[0]);
       memcpy(view->answer, candidate + sizes[0], sizes[1]);
+      view->answer_approximate = get32(header) == NOTEBOOK_APPROX_MAGIC;
       if (restore_variables)
         memcpy(session, candidate + sizes[0] + sizes[1], sizes[2]);
     }
@@ -278,9 +281,63 @@ static ax_status file_write(const struct ax_api* api, ax_i32 file, const void* d
 }
 static int record_header(const unsigned char* header) {
   uint32_t a = get32(header + 8), b = get32(header + 12), c = get32(header + 16);
-  return get32(header) == NOTEBOOK_MAGIC && a && a <= CAS_EXPRESSION_BYTES && b &&
-         b <= CAS_ANSWER_BYTES && c && c <= CAS_SESSION_BYTES && get32(header + 4) == a + b + c &&
-         a + b + c <= CAS_NOTEBOOK_SLOT_BYTES - HEADER_BYTES;
+  return (get32(header) == NOTEBOOK_MAGIC || get32(header) == NOTEBOOK_APPROX_MAGIC) && a &&
+         a <= CAS_EXPRESSION_BYTES && b && b <= CAS_ANSWER_BYTES && c && c <= CAS_SESSION_BYTES &&
+         get32(header + 4) == a + b + c && a + b + c <= CAS_NOTEBOOK_SLOT_BYTES - HEADER_BYTES;
+}
+ax_status cas_notebook_preview(struct cas_notebook* book, uint32_t ordinal, void* context,
+                               void (*paint)(void*, unsigned, const char*)) {
+  if (!book || !book->store || !book->api || !paint || ordinal >= book->count ||
+      book->count > CAS_NOTEBOOK_COUNT || book->records[ordinal].slot > CAS_NOTEBOOK_COUNT)
+    return AX_E_ARGUMENT;
+  if (book->pending_release) {
+    ax_status status = book->api->mem_free(book->api->context, book->pending_release);
+    if (status)
+      return status;
+    book->pending_release = NULL;
+  }
+  uint32_t base = book->records[ordinal].slot * CAS_NOTEBOOK_SLOT_BYTES;
+  unsigned char header[HEADER_BYTES], buffer[512];
+  ax_status status = read_exact(book->store, base, header, sizeof(header));
+  if (status || !record_header(header))
+    return status ? status : AX_E_TYPE;
+  uint32_t sizes[3] = {get32(header + 8), get32(header + 12), get32(header + 16)};
+  uint32_t crc = crc_step(~0u, header, 20), offset = base + HEADER_BYTES;
+  for (unsigned part = 0; part < 3; ++part)
+    for (uint32_t at = 0; at < sizes[part];) {
+      uint32_t bytes = sizes[part] - at;
+      if (bytes > sizeof(buffer))
+        bytes = sizeof(buffer);
+      status = read_exact(book->store, offset + at, buffer, bytes);
+      if (status)
+        return status;
+      for (unsigned i = 0; i < bytes; ++i)
+        if ((buffer[i] == 0) != (at + i + 1u == sizes[part]))
+          return AX_E_TYPE;
+      crc = crc_step(crc, buffer, bytes);
+      at += bytes;
+      if (at == sizes[part])
+        offset += sizes[part];
+    }
+  if (~crc != get32(header + 20))
+    return AX_E_TYPE;
+  uint32_t capacity = sizes[0] > sizes[1] ? sizes[0] : sizes[1];
+  char* source = book->api->mem_alloc(book->api->context, capacity);
+  if (!source)
+    return AX_E_RESOURCE;
+  offset = base + HEADER_BYTES;
+  for (unsigned part = 0; !status && part < 2; ++part) {
+    status = read_exact(book->store, offset, source, sizes[part]);
+    if (!status && length(source, sizes[part]) != sizes[part])
+      status = AX_E_TYPE;
+    if (!status)
+      paint(context, part, source);
+    offset += sizes[part];
+  }
+  ax_status released = book->api->mem_free(book->api->context, source);
+  if (released)
+    book->pending_release = source;
+  return status ? status : released;
 }
 /* Verify the whole file, every nested checksum and each string boundary.
  * Optional import targets a new empty transient store, never the live view. */

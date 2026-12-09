@@ -42,6 +42,16 @@ POINTS = {
 }
 
 
+def catalog_name(raw: bytes) -> str:
+    """Decode only the bounded, terminated name; object padding is not text."""
+    require(len(raw) == 64, "Original App name field extent differs")
+    for offset in range(0, len(raw), 2):
+        if raw[offset : offset + 2] == b"\0\0":
+            require(offset > 0, "Original App name is empty")
+            return raw[:offset].decode("utf-16le")
+    raise ValueError("Original App name has no bounded UTF16 terminator")
+
+
 class CatalogBindings:
     def __init__(self, original: Path, candidate: Path, ensure: int) -> None:
         require(
@@ -142,7 +152,7 @@ class CatalogMutationObserver:
                 0x1000 <= address <= 0x80000 - 108 and not address & 3, "Original App address bound"
             )
             raw = self.r.read(address, 108)
-            names.append(raw[:64].decode("utf-16le").split("\0", 1)[0])
+            names.append(catalog_name(raw[:64]))
             objects.append(raw.hex())
         return {
             "manager": manager,

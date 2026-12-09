@@ -14,8 +14,11 @@ struct block {
 static unsigned live, allocated, peak;
 static char output[8192], checkpoint[8192], number[376];
 volatile uint32_t axme_contract_result[6];
-__attribute__((noinline, noclone)) void
-__assert_func(const char* file, int line, const char* function, const char* expression) {
+#if defined(__GNUC__) && !defined(__clang__)
+__attribute__((noclone))
+#endif
+__attribute__((noinline)) void __assert_func(const char* file, int line, const char* function,
+                                             const char* expression) {
   (void)file;
   (void)function;
   (void)expression;
@@ -142,8 +145,11 @@ int axme_contract_entry(void) {
   char nested[192] = "theta";
   for (unsigned i = 0; i < 24; ++i) {
     size_t n = strlen(nested);
-    memmove(nested + 5, nested, n);
-    memcpy(nested, "sqrt(", 5);
+    assert(n + 7 <= sizeof(nested));
+    for (size_t j = n; j; --j)
+      nested[j + 4] = nested[j - 1];
+    for (unsigned j = 0; j < 5; ++j)
+      nested[j] = "sqrt("[j];
     nested[n + 5] = ')';
     nested[n + 6] = 0;
   }

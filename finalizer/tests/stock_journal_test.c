@@ -35,6 +35,22 @@ static struct {
   struct ax_stock_journal* adapter;
 } disk;
 static const uint8_t transaction[16] = {1, 2, 3, 4};
+/* Model the exact byte extent of each fixture buffer, including short I/O.
+ * Both sides are checked before any byte changes; Annex K is not required. */
+static void bytes_fill(void* output, size_t capacity, uint8_t value, size_t count) {
+  assert(output && count <= capacity);
+  uint8_t* out = output;
+  for (size_t i = 0; i < count; ++i)
+    out[i] = value;
+}
+static void bytes_copy(void* output, size_t capacity, const void* input, size_t input_bytes,
+                       size_t count) {
+  assert(output && input && count <= capacity && count <= input_bytes);
+  uint8_t* out = output;
+  const uint8_t* in = input;
+  for (size_t i = 0; i < count; ++i)
+    out[i] = in[i];
+}
 static uint32_t word(const uint8_t* p) {
   return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
@@ -75,7 +91,7 @@ int32_t ax_sj_cwd(void) {
 }
 int32_t ax_sj_first(void* entry) {
   assert(disk.fs == 1 && !disk.directory);
-  memset(entry, 0, 40);
+  bytes_fill(entry, 40, 0, 40);
   disk.directory = 1;
   return hit(FIRST) ? -1 : 7;
 }
@@ -108,18 +124,18 @@ uint64_t ax_sj_raw_slot(int32_t handle, uint32_t index, uint8_t raw[32]) {
   assert(handle == 7 && disk.directory && disk.fs == 1);
   if (hit(RAW))
     return UINT64_C(0x8000000000000000);
-  memset(raw, 0, 32);
+  bytes_fill(raw, 32, 0, 32);
   int slot = at_index(index);
   if (slot == -3) {
     raw[0] = 0x41;
     raw[11] = 0x0f;
   } else if (slot >= 10) {
-    uint8_t short_name[11] = "AXUR0   DAT";
+    uint8_t short_name[11] = {'A', 'X', 'U', 'R', '0', ' ', ' ', ' ', 'D', 'A', 'T'};
     short_name[4] += (uint8_t)(slot - 10);
     uint8_t checksum = 0;
     for (uint32_t i = 0; i < 11; ++i)
       checksum = (uint8_t)(((checksum & 1u) ? 0x80u : 0u) + (checksum >> 1) + short_name[i]);
-    memset(raw, 0xff, 32);
+    bytes_fill(raw, 32, 0xff, 32);
     raw[0] = 0x41;
     raw[11] = 0x0f;
     raw[12] = raw[26] = raw[27] = 0;
@@ -145,10 +161,10 @@ uint64_t ax_sj_raw_slot(int32_t handle, uint32_t index, uint8_t raw[32]) {
   } else if (slot == -2) {
     ++disk.raw_zero;
   } else if (slot == -1) {
-    memcpy(raw, "USER    TXT", 11);
+    bytes_copy(raw, 32, "USER    TXT", sizeof "USER    TXT", 11);
     raw[11] = 0x20;
   } else {
-    memcpy(raw, "AXUR0   DAT", 11);
+    bytes_copy(raw, 32, "AXUR0   DAT", sizeof "AXUR0   DAT", 11);
     raw[4] += (uint8_t)slot;
     raw[11] = disk.readonly ? 0x21 : 0x20;
     raw[26] = (uint8_t)(slot + 2);
@@ -199,7 +215,7 @@ int32_t ax_sj_open(const uint16_t* name, const char* mode) {
 }
 int32_t ax_sj_handle(int32_t handle, uint8_t record[44]) {
   assert(handle == 9 && disk.file && disk.fs == 1);
-  memset(record, 0, 44);
+  bytes_fill(record, 44, 0, 44);
   record[0] = 1;
   record[2] = (uint8_t)disk.mode;
   put(record + 4, disk.slot + 2);
@@ -215,10 +231,13 @@ int32_t ax_sj_read(int32_t handle, void* output, uint32_t bytes) {
   assert(handle == 9 && disk.file && disk.fs == 1 && disk.mode != 2);
   if (hit(READ))
     return -1;
+  assert(disk.slot < 2 && disk.position <= disk.size[disk.slot]);
+  assert(disk.size[disk.slot] <= sizeof disk.data[disk.slot]);
   uint32_t count = disk.size[disk.slot] - disk.position;
   if (count > bytes)
     count = bytes;
-  memcpy(output, disk.data[disk.slot] + disk.position, count);
+  bytes_copy(output, bytes, disk.data[disk.slot] + disk.position,
+             sizeof disk.data[disk.slot] - disk.position, count);
   disk.position += count;
   if (!count)
     ++disk.read_eof;
@@ -229,7 +248,8 @@ int32_t ax_sj_write(int32_t handle, const void* input, uint32_t bytes) {
   assert(!disk.position);
   ++disk.write_calls;
   uint32_t count = hit(WRITE_SHORT) ? 127 : bytes;
-  memcpy(disk.data[disk.slot], input, count);
+  assert(disk.slot < 2);
+  bytes_copy(disk.data[disk.slot], sizeof disk.data[disk.slot], input, bytes, count);
   disk.position = count;
   if (count > disk.size[disk.slot])
     disk.size[disk.slot] = count;
@@ -265,25 +285,27 @@ int32_t ax_sj_media_flush(void) {
   assert(disk.fs == 1 && !disk.file && !disk.directory);
   if (hit(MEDIA))
     return -1;
-  memcpy(disk.durable, disk.data, sizeof disk.data);
-  memcpy(disk.durable_size, disk.size, sizeof disk.size);
-  memcpy(disk.durable_present, disk.present, sizeof disk.present);
+  bytes_copy(disk.durable, sizeof disk.durable, disk.data, sizeof disk.data, sizeof disk.data);
+  bytes_copy(disk.durable_size, sizeof disk.durable_size, disk.size, sizeof disk.size,
+             sizeof disk.size);
+  bytes_copy(disk.durable_present, sizeof disk.durable_present, disk.present, sizeof disk.present,
+             sizeof disk.present);
   ++disk.syncs;
   return 0;
 }
 static struct ax_removal_record initial(void) {
   struct ax_removal_record record = {
       .generation = 1, .phase = AX_REMOVAL_PREPARING, .operation = 1, .boot_sequence = 1};
-  memcpy(record.transaction, transaction, 16);
+  bytes_copy(record.transaction, sizeof record.transaction, transaction, sizeof transaction, 16);
   const uint32_t hashes[] = {AX_REMOVAL_ACTIVE_IDENTITY, AX_REMOVAL_FINALIZER_IMAGE,
                              AX_REMOVAL_ORIGINAL_IMAGE, AX_REMOVAL_STARTUP_WITNESS};
   for (uint32_t i = 0; i < 4; ++i)
-    memset(record.hash[hashes[i]], (int)(i + 1), 32);
+    bytes_fill(record.hash[hashes[i]], sizeof record.hash[hashes[i]], (uint8_t)(i + 1), 32);
   assert(ax_removal_validate(&record) == 0);
   return record;
 }
 static void reset(void) {
-  memset(&disk, 0, sizeof disk);
+  bytes_fill(&disk, sizeof disk, 0, sizeof disk);
   disk.fail_at = 1;
 }
 static void acquire(struct ax_stock_journal* adapter) {
@@ -330,7 +352,7 @@ static void normal_lifecycle(void) {
   /* Restart creates a new owner; the disk, rather than the previous RAM pair,
    * determines the next observed state. */
   disk.adapter = 0;
-  memcpy(disk.data, disk.durable, sizeof disk.data);
+  bytes_copy(disk.data, sizeof disk.data, disk.durable, sizeof disk.durable, sizeof disk.data);
   struct ax_stock_journal restart = {0};
   acquire(&restart);
   assert(ax_removal_inspect(&restart.journal, &pair) == 0);
@@ -454,7 +476,7 @@ static void every_native_boundary_failure(void) {
   struct ax_stock_journal normal = {0};
   struct ax_removal_snapshot pair;
   created(&normal, &pair);
-  memcpy(limits, disk.calls, sizeof limits);
+  bytes_copy(limits, sizeof limits, disk.calls, sizeof disk.calls, sizeof limits);
   const enum fault faults[] = {FIRST,       RAW,        NAME,      OPEN,  HANDLE, READ,
                                WRITE_SHORT, FILE_CLOSE, DIR_CLOSE, CACHE, MEDIA};
   uint32_t checked = 0;

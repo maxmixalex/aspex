@@ -10,12 +10,14 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
 import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
+from typing import Literal
 
 HERE = Path(__file__).resolve().parent
 COMPANION = HERE.parent
@@ -28,6 +30,11 @@ PROJECT = Path(
     )
 ).resolve()
 sys.path.insert(0, str(PROJECT))
+sys.path.insert(0, str(HERE))
+
+from check_capacity import CASES as CAPACITY_CASES
+from check_capacity import LIMIT_CASES, SPECIAL_CASES
+from check_paged_arm import CASES as PAGED_CASES
 
 from runtime.tools.axf import parse as parse_application
 from tools.axrt import parse as parse_module
@@ -46,6 +53,7 @@ SOURCE_SUFFIXES = {
     ".cpp",
     ".h",
     ".hpp",
+    ".inc",
     ".py",
     ".ld",
     ".md",
@@ -197,20 +205,32 @@ def phase_evidence(build: Path, receipt: dict[str, object]) -> list[dict[str, ob
     return results
 
 
-def capacity_evidence(build: Path, receipt: dict[str, object]) -> dict[str, object]:
-    evidence = load_object(build / "capacity-contract/contract.json")
+def capacity_evidence(
+    build: Path,
+    receipt: dict[str, object],
+    kind: Literal["capacity", "limits", "special"] = "capacity",
+) -> dict[str, object]:
+    directory, contract_kind, cases = {
+        "capacity": ("capacity-contract", "general-capacity", CAPACITY_CASES),
+        "limits": ("limit-contract", "proved-limits", LIMIT_CASES),
+        "special": ("special-contract", "optional-special-functions", SPECIAL_CASES),
+    }[kind]
+    evidence = load_object(build / directory / "contract.json")
     rows = [object_value(row) for row in list_value(evidence.get("cases"))]
-    expected_status = (0, 0, 0, 2, 2, 0, 0, 0, 0, 6, 0, 2, 0)
-    expected_budget = (32768,) * 6 + (49152,) * 4 + (32768, 49152, 32768)
     engine = object_value(object_value(receipt["modules"])["engine"])
+    sources = object_value(receipt["companion_sources"])
+    for name in ("check_capacity.py", "capacity_contract.c", "phase_contract.c"):
+        if digest((HERE / name).read_bytes()) != sources["compact/" + name]:
+            raise ValueError("Capacity contract source differs from the built source: " + name)
     if (
         evidence.get("status") != "PASS"
+        or evidence.get("contract_kind") != contract_kind
         or evidence.get("source_build_sha256") != digest((build / "build.json").read_bytes())
-        or evidence.get("elf_sha256")
-        != digest((build / "capacity-contract/capacity.elf").read_bytes())
+        or evidence.get("elf_sha256") != digest((build / directory / "capacity.elf").read_bytes())
         or evidence.get("engine_sha256") != engine["sha256"]
         or evidence.get("resource_hashes") != receipt["resources"]
-        or evidence.get("completed_cases") != 13
+        or evidence.get("completed_cases") != len(cases)
+        or len(rows) != len(cases)
         or evidence.get("return_value") != 0
         or evidence.get("error") is not None
         or evidence.get("stack_reserved_bytes") != 16384
@@ -218,12 +238,12 @@ def capacity_evidence(build: Path, receipt: dict[str, object]) -> dict[str, obje
         or evidence.get("original_os_execution") is not False
         or evidence.get("physical_hardware_execution") is not False
         or evidence.get("actual_production_engine_modules") is not True
-        or tuple(row.get("status") for row in rows) != expected_status
-        or tuple(row.get("heap_budget") for row in rows) != expected_budget
-        or rows[1].get("answer") != "61\n"
-        or rows[6].get("answer") != "61\n"
-        or rows[7].get("answer") != str(pow(2, 150000, 97)) + "\n"
-        or int_value(rows[7]["engine_peak"]) <= 32768
+        or tuple(
+            (row.get("expression"), row.get("heap_budget"), row.get("status"), row.get("answer"))
+            for row in rows
+        )
+        != cases
+        or (kind == "capacity" and int_value(rows[7]["engine_peak"]) <= 32768)
         or any(row.get("live_bytes") != 0 or row.get("live_files") != 0 for row in rows)
         or any(int_value(row["engine_peak"]) > int_value(row["heap_budget"]) for row in rows)
     ):
@@ -234,12 +254,14 @@ def capacity_evidence(build: Path, receipt: dict[str, object]) -> dict[str, obje
 def paged_evidence(build: Path, receipt: dict[str, object]) -> dict[str, object]:
     evidence = load_object(build / "paged-arm-contract/contract.json")
     rows = [object_value(row) for row in list_value(evidence.get("cases"))]
-    expected_status = (0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 1, 0, 1, 0, 6, 0, 0, 1, 1)
     engine = object_value(object_value(receipt["modules"])["engine"])
     sources = object_value(receipt["companion_sources"])
     if (
         evidence.get("status") != "PASS"
-        or evidence.get("completed_cases") != 19
+        or evidence.get("completed_cases") != len(PAGED_CASES)
+        or len(rows) != len(PAGED_CASES)
+        or evidence.get("matrix_comparison") is not False
+        or evidence.get("matrix_policy") != object_value(receipt["profile"])["matrix_policy"]
         or evidence.get("return_value") != 0
         or evidence.get("error") is not None
         or evidence.get("source_build_sha256") != digest((build / "build.json").read_bytes())
@@ -256,29 +278,33 @@ def paged_evidence(build: Path, receipt: dict[str, object]) -> dict[str, object]
         or evidence.get("callee_saved_preserved") is not True
         or evidence.get("app_allocator_live_at_return") != 0
         or evidence.get("file_handles_live_at_return") != 0
-        or tuple(row.get("status") for row in rows) != expected_status
+        or tuple((row.get("status"), row.get("answer"), row.get("budget")) for row in rows)
+        != tuple(case[:3] for case in PAGED_CASES)
         or any(int_value(row["engine_peak"]) > int_value(row["budget"]) for row in rows)
-        or rows[0].get("answer") != "4096\n"
-        or rows[1].get("answer") != "4096\n"
-        or rows[5].get("answer") != "stack overflow"
-        or rows[6].get("answer") != "16777216\n"
-        or rows[7].get("answer") != "16777216\n"
-        or rows[6].get("budget") != 32768
-        or rows[7].get("budget") != 49152
-        or rows[8].get("budget") != 21000
-        or rows[8].get("answer") != "paged matrix allocation failed"
         or any(
             not int_value(rows[index]["reads"]) or not int_value(rows[index]["writes"])
-            for index in (1, 2, 6, 7)
+            for index, case in enumerate(PAGED_CASES)
+            if case[3]
         )
         or any(
-            int_value(row["retained_ram"]) or int_value(row["retained_file"]) for row in rows[:17]
+            int_value(row["retained_ram"])
+            or int_value(row["retained_file"])
+            or int_value(row["entry_result"])
+            for index, row in enumerate(rows)
+            if index not in (17, 18, 23)
         )
         or any(
-            not int_value(row["retained_ram"]) or row.get("entry_result") != -9 for row in rows[17:]
+            not int_value(rows[index]["retained_ram"]) or rows[index].get("entry_result") != -9
+            for index in (17, 18, 23)
+        )
+        or any(
+            int_value(rows[index][key])
+            for index in (19, 20, 21, 23)
+            for key in ("reads", "writes", "closes")
         )
         or rows[17].get("retained_file") != 1
         or rows[18].get("retained_file") != 0
+        or rows[23].get("retained_file") != 0
     ):
         raise ValueError("Missing or mismatched production ARM paged mathematics evidence")
     return {key: value for key, value in evidence.items() if key != "host_seconds"}
@@ -296,8 +322,26 @@ def validate_binaries(build: Path, receipt: dict[str, object]) -> dict[str, byte
         raise ValueError("Application ELF differs from its build identity")
     resources = pinned_files(build / "resources", receipt["resources"])
     modules = object_value(receipt["modules"])
-    expected = {relative_name(name) + ".axrt" for name in modules} | {"integral-rules.bin"}
-    if len(resources) != 21 or set(resources) != expected or not {"engine", "ui"}.issubset(modules):
+    # The checked operation ABI defines the entire required numeric leaf set.
+    # A mutually edited receipt and file directory cannot silently omit a leaf.
+    header = (HERE / "math_ops.h").read_bytes()
+    if digest(header) != object_value(receipt["companion_sources"])["compact/math_ops.h"]:
+        raise ValueError("Math operation ABI differs from the built source")
+    match = re.search(r"enum cas_math_operation\s*\{([^}]+)\};", header.decode())
+    if match is None:
+        raise ValueError("Missing numeric operation ABI")
+    items = [item.strip() for item in match[1].split(",")]
+    if not items or items[-1] != "CAS_MATH_COUNT" or len(set(items)) != len(items):
+        raise ValueError("Numeric operation ABI is not a unique ordered list")
+    leaves = []
+    for item in items[:-1]:
+        operation = re.fullmatch(r"CAS_MATH_([A-Z0-9]+)", item)
+        if operation is None:
+            raise ValueError("Unsupported numeric operation ABI entry")
+        leaves.append("math-" + operation[1].lower())
+    required_modules = {"engine", "ui", *leaves}
+    expected = {name + ".axrt" for name in required_modules} | {"integral-rules.bin"}
+    if not leaves or set(resources) != expected or set(modules) != required_modules:
         raise ValueError("The complete matched CAS resource set is required")
     if {p.name for p in (build / "resources").iterdir()} != expected:
         raise ValueError("Unexpected or missing build resource")
@@ -332,6 +376,8 @@ Rebuild on Linux x86-64 with Python 3.12 or later and the pinned GCC 14.2.1/newl
     aspex-sdk-snapshot/.venv/bin/python compact/check_phase.py build/rebuilt
     aspex-sdk-snapshot/.venv/bin/python compact/check_phase.py build/rebuilt --offset 4096
     aspex-sdk-snapshot/.venv/bin/python compact/check_capacity.py build/rebuilt --out build/rebuilt/capacity-contract
+    aspex-sdk-snapshot/.venv/bin/python compact/check_capacity.py build/rebuilt --limits --out build/rebuilt/limit-contract
+    aspex-sdk-snapshot/.venv/bin/python compact/check_capacity.py build/rebuilt --special --out build/rebuilt/special-contract
     aspex-sdk-snapshot/.venv/bin/python compact/check_paged_arm.py build/rebuilt --out build/rebuilt/paged-arm-contract
     aspex-sdk-snapshot/.venv/bin/python compact/check_paged_math.py build/rebuilt
     aspex-sdk-snapshot/.venv/bin/python compact/check_format.py
@@ -341,6 +387,9 @@ Rebuild on Linux x86-64 with Python 3.12 or later and the pinned GCC 14.2.1/newl
     aspex-sdk-snapshot/.venv/bin/python compact/check_notebook_arm.py --out build/notebook-arm
     aspex-sdk-snapshot/.venv/bin/python compact/check_ui.py
     aspex-sdk-snapshot/.venv/bin/python compact/check_engine.py build/rebuilt
+    aspex-sdk-snapshot/.venv/bin/python compact/check_display.py build/rebuilt
+    aspex-sdk-snapshot/.venv/bin/python compact/check_limits.py build/rebuilt
+    aspex-sdk-snapshot/.venv/bin/python compact/check_special.py build/rebuilt
     aspex-sdk-snapshot/.venv/bin/python compact/check_bigint.py build/rebuilt
     aspex-sdk-snapshot/.venv/bin/python compact/check_rule_io.py build/rebuilt
     aspex-sdk-snapshot/.venv/bin/python compact/check_supervisor.py build/rebuilt
@@ -411,6 +460,11 @@ def source_members(build: Path, receipt: dict[str, object]) -> dict[str, bytes]:
     for evidence in phase_evidence(build, receipt):
         members[f"receipts/phase-contract-{evidence['arena_offset']}.json"] = encoded(evidence)
     members["receipts/paged-arm-contract.json"] = encoded(paged_evidence(build, receipt))
+    members["receipts/capacity-contract.json"] = encoded(capacity_evidence(build, receipt))
+    members["receipts/limit-contract.json"] = encoded(capacity_evidence(build, receipt, "limits"))
+    members["receipts/special-contract.json"] = encoded(
+        capacity_evidence(build, receipt, "special")
+    )
     members["README.md"] = SOURCE_README.encode()
     members["SOURCE-MANIFEST.json"] = encoded(
         {name: digest(data) for name, data in sorted(members.items())}
@@ -452,6 +506,9 @@ def rebuild_source(archive: bytes, receipt: dict[str, object], sysroot: Path) ->
                 )
             ],
             ("check_engine", [str(restored / "compact/check_engine.py"), str(build)]),
+            ("check_display", [str(restored / "compact/check_display.py"), str(build)]),
+            ("check_limits", [str(restored / "compact/check_limits.py"), str(build)]),
+            ("check_special", [str(restored / "compact/check_special.py"), str(build)]),
             ("check_paged_math", [str(restored / "compact/check_paged_math.py"), str(build)]),
             ("check_bigint", [str(restored / "compact/check_bigint.py"), str(build)]),
             ("check_rule_io", [str(restored / "compact/check_rule_io.py"), str(build)]),
@@ -519,7 +576,7 @@ def bundle(build: Path, output: Path, sysroot: Path) -> dict[str, object]:
             )
     payload["README.md"] = (
         b"# Independent compact Eigen CAS\n\n"
-        b"Copy Apps/eigen-cas.axf to /Apps and all 21 Resources/CAS files to /Resources/CAS. "
+        b"Copy Apps/eigen-cas.axf to /Apps and every file under Resources/CAS to /Resources/CAS. "
         b"Keep this matched set together. The Runtime must provide executable-memory service v1 "
         b"(ID 8); absent support is reported as unavailable. See the included corresponding-source "
         b"compact/README.md and compact/UI.md for mathematics, controls and bounded capacities.\n\n"
@@ -544,6 +601,8 @@ def bundle(build: Path, output: Path, sysroot: Path) -> dict[str, object]:
         "isolated_checks": rebuilt,
         "arm_phase_contracts": phase_evidence(build, receipt),
         "arm_capacity_contract": capacity_evidence(build, receipt),
+        "arm_limit_contract": capacity_evidence(build, receipt, "limits"),
+        "arm_special_contract": capacity_evidence(build, receipt, "special"),
         "arm_paged_math_contract": paged_evidence(build, receipt),
         "original_os_execution": False,
         "physical_hardware_execution": False,

@@ -42,9 +42,8 @@ static void rule_capabilities(void) {
       equal("integral(x,x)", "1/2 x^2\n");
   }
   eigen_contract_rules(0);
-  static const char* const disabled[] = {"besselj(x)",  "bessely(x)", "eigen(x)", "eigenval(x)",
-                                         "eigenvec(x)", "erf(x)",     "erfc(x)",  "Gamma(x)",
-                                         "dsolve(x)",   "invg(x)"};
+  static const char* const disabled[] = {"eigen(x)", "eigenval(x)", "eigenvec(x)", "dsolve(x)",
+                                         "invg(x)"};
   for (unsigned i = 0; i < sizeof(disabled) / sizeof(disabled[0]); ++i) {
     require(eigen_eval(disabled[i], output, sizeof(output)) == EIGEN_ERROR,
             "explicit excluded operation stays unavailable");
@@ -54,8 +53,8 @@ static void rule_capabilities(void) {
   }
   equal("simplify(integral(x^2*exp(x),x)-exp(x)*(x^2-2*x+2))", "0\n");
   equal("simplify(d(integral(x^3*exp(2*x+1),x),x)-x^3*exp(2*x+1))", "0\n");
-  require(eigen_eval("integral(exp(x^2),x)", output, sizeof(output)) == EIGEN_ERROR,
-          "matched production answer requiring erf stays unavailable");
+  equal("simplify(d(integral(exp(x^2),x),x)-exp(x^2))", "0\n");
+  equal("simplify(d(integral(exp(-x^2),x),x)-exp(-x^2))", "0\n");
   equal("2+2", "4\n");
   equal("hermite(x,4)-(16*x^4-48*x^2+12)", "0\n");
   equal("hermite(x+1,3)-(8*(x+1)^3-12*(x+1))", "0\n");

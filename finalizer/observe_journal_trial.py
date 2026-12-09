@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from emulator import ui
+from emulator.contracts import ObserverRSP
 from tools.arm_image import read_arm_image
 from tools.model_checkpoint import NAND_BYTES, source_stream
 from tools.model_identity import check_model
@@ -25,6 +26,48 @@ from tools.model_protocol import RunStop, port
 
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def step_past_stop(reader: ObserverRSP, pc: int, stalls: list[dict[str, Any]]) -> None:
+    """Advance one observed boundary without counting a no-progress stop twice.
+
+    Some original paging stops report the same pre-instruction PC again. Only
+    an unchanged register set, task owner and stack may be retried. A real
+    same-PC instruction, changed owner or exhausted bound remains a failure.
+    Every read and step also remains in the complete RSP wire journal.
+    """
+    before = reader.regs()
+    if before["r15"] != pc:
+        raise ValueError("Journal single-step boundary moved before resume")
+    thread = reader.word(0x1BB90)
+    stack = reader.read(before["r13"], 32)
+    reader.bp(pc, False)
+    for attempt in range(1, 9):
+        response = reader.command("s")
+        if not response.startswith(("T", "S")):
+            raise ValueError("Journal single step did not stop")
+        if reader.reg(15) != pc:
+            return
+        after = reader.regs()
+        after_thread = reader.word(0x1BB90)
+        after_stack = reader.read(before["r13"], 32)
+        stalls.append(
+            {
+                "pc": pc,
+                "attempt": attempt,
+                "response": response,
+                "before": before,
+                "after": after,
+                "thread": thread,
+                "after_thread": after_thread,
+                "stack_hex": stack.hex(),
+                "after_stack_hex": after_stack.hex(),
+                "wire_seq": reader.seq,
+            }
+        )
+        if after != before or after_thread != thread or after_stack != stack:
+            raise ValueError("Same-PC journal step changed registers, task or stack")
+    raise ValueError("Journal single step made no progress")
 
 
 def seed_identity(seed: Path, provenance: Path, candidate_sha: str) -> dict[str, Any]:
@@ -119,6 +162,7 @@ def observe(
     holders: list[Any] = []
     stages: list[dict[str, Any]] = []
     events: list[dict[str, Any]] = []
+    step_stalls: list[dict[str, Any]] = []
     result: dict[str, Any] = {
         "schema": "aspex.finalizer.chain-model-observation.v1"
         if stock_chain
@@ -132,6 +176,7 @@ def observe(
         "observer_sha256": digest(Path(__file__)),
         "seed_provenance": seed_identity(seed, seed_receipt, image["candidate_sha256"]),
         "stages": stages,
+        "single_step_stalls": step_stalls,
     }
     ready = image["symbols"]["ax_journal_trial_ready"] & ~1
     park = image["symbols"]["ax_journal_trial_park"] & ~1
@@ -296,8 +341,7 @@ def observe(
                 # links or new externally owned directory acquisitions.
                 caller = self.reg(14) & ~1
                 if stock_chain and not self.module <= caller < self.module + len(linked["payload"]):
-                    self.bp(pc, False)
-                    self.command("s")
+                    step_past_stop(self, pc, step_stalls)
                     self.bp(pc)
                     return
                 event: dict[str, Any] = {"api": self.apis[pc], "pc": pc, "registers": self.regs()}
@@ -323,8 +367,7 @@ def observe(
                 self.pending.setdefault(return_pc, []).append(event)
                 self.bp(return_pc)
                 self.active.add(return_pc)
-            self.bp(pc, False)
-            self.command("s")
+            step_past_stop(self, pc, step_stalls)
             if (
                 pc in {entry, ready, park, self.mark, *self.apis, *self.forbidden, 0x13B168}
                 or pc in self.pending

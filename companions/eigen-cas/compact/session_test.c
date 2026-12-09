@@ -48,11 +48,32 @@ static const struct ax_api api = {.file_open_named = open_named,
 const struct ax_api* aspex_api(void) {
   return &api;
 }
+static void legacy_draft(void) {
+  unsigned char header[64];
+  FILE* file = fopen("editor.1.cas", "r+b");
+  assert(file && fread(header, 1, sizeof(header), file) == sizeof(header));
+  header[4] = 1;
+  header[32] &= 7u;
+  uint32_t crc = UINT32_MAX;
+  for (unsigned i = 0; i < 60; ++i) {
+    crc ^= header[i];
+    for (unsigned bit = 0; bit < 8; ++bit)
+      crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+  }
+  crc = ~crc;
+  for (unsigned i = 0; i < 4; ++i)
+    header[60 + i] = (unsigned char)(crc >> (8u * i));
+  assert(!fseek(file, 0, SEEK_SET) && fwrite(header, 1, sizeof(header), file) == sizeof(header) &&
+         !fclose(file));
+}
 static void draft_transport(void) {
   static struct cas_view original, recovered;
   original = (struct cas_view){.natural = 1,
                                .input_flags = 3,
                                .result_valid = 1,
+                               .answer_approximate = 1,
+                               .answer_is_ans = 1,
+                               .error_active = 1,
                                .matrix_rows = 3,
                                .matrix_columns = 4,
                                .answer_page = 2};
@@ -75,8 +96,15 @@ static void draft_transport(void) {
          !strcmp(original.math_checkpoint, recovered.math_checkpoint) && recovered.cursor == 375 &&
          recovered.natural == 1 && recovered.result_valid == 1 && recovered.input_flags == 3 &&
          recovered.matrix_rows == 3 && recovered.matrix_columns == 4 &&
-         recovered.answer_page == 2 &&
+         recovered.answer_page == 2 && recovered.answer_approximate == 1 &&
+         recovered.answer_is_ans == 1 && recovered.error_active == 1 &&
+         recovered.error_offset == UINT32_MAX && recovered.evaluation_mode == CAS_EVAL_EXACT &&
          recovered.math_checkpoint_bytes == CAS_MATH_CHECKPOINT_BYTES - 1);
+  legacy_draft();
+  assert(cas_draft_load(&recovered, 1) == 1 && recovered.input_flags == 3 &&
+         !recovered.answer_approximate && !recovered.answer_is_ans && !recovered.error_active &&
+         recovered.error_offset == UINT32_MAX && !strcmp(recovered.answer, original.answer));
+  assert(!cas_draft_stage(&original, 1));
   original.expression[0] = '9';
   assert(!cas_draft_stage(&original, 2));
   /* An uncommitted next draft never changes which session generation loads. */

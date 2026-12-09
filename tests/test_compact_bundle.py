@@ -52,7 +52,32 @@ def build_fixture(root: Path) -> dict[str, object]:
     (root / "resources/integral-rules.bin").write_bytes(rules)
     modules: dict[str, object] = {}
     resources: dict[str, str] = {"integral-rules.bin": sha(rules)}
-    for name in ("engine", "ui", *(f"math-fixture-{i}" for i in range(18))):
+    math_names = (
+        "acos",
+        "asin",
+        "atan",
+        "cos",
+        "cosh",
+        "sin",
+        "sinh",
+        "tan",
+        "tanh",
+        "exp",
+        "log",
+        "pow",
+        "sqrt",
+        "ceil",
+        "floor",
+        "fabs",
+        "fmod",
+        "atan2",
+        "erf",
+        "erfc",
+        "jn",
+        "yn",
+        "tgamma",
+    )
+    for name in ("engine", "ui", *("math-" + name for name in math_names)):
         data = bytes(package())
         (root / "resources" / (name + ".axrt")).write_bytes(data)
         (root / name).mkdir()
@@ -64,10 +89,21 @@ def build_fixture(root: Path) -> dict[str, object]:
         "application": {**parsed.metadata, "sha256": parsed.sha256, "elf_sha256": sha(elf)},
         "modules": modules,
         "resources": resources,
+        "companion_sources": {
+            "compact/math_ops.h": sha(
+                (ROOT / "companions/eigen-cas/compact/math_ops.h").read_bytes()
+            )
+        },
     }
 
 
 class CompactBundleTests(unittest.TestCase):
+    def test_public_include_fragment_retained_exactly(self) -> None:
+        members: dict[str, bytes] = {}
+        source = b"/* GPL include fragment */\nstatic int display_mode;\n"
+        bundler.source_member(members, "compact/display_port.inc", source)
+        self.assertEqual(members, {"compact/display_port.inc": source})
+
     def test_source_allowlist_rejects_private_and_binary_inputs(self) -> None:
         for name in ("firmware.sb", "nand.bin", "raw.log", "reverse.idb", "module.axrt"):
             members: dict[str, bytes] = {}
@@ -118,7 +154,7 @@ class CompactBundleTests(unittest.TestCase):
             root = Path(temporary)
             receipt = build_fixture(root)
             payload = bundler.validate_binaries(root, receipt)
-            self.assertEqual(len(payload), 22)
+            self.assertEqual(len(payload), 27)
             self.assertIn("Apps/eigen-cas.axf", payload)
             path = root / "resources/engine.axrt"
             path.write_bytes(path.read_bytes()[:-1] + b"\xff")
@@ -131,6 +167,16 @@ class CompactBundleTests(unittest.TestCase):
             receipt = build_fixture(root)
             (root / "resources/firmware.sb").write_bytes(b"private")
             with self.assertRaisesRegex(ValueError, "Unexpected"):
+                bundler.validate_binaries(root, receipt)
+
+    def test_matching_receipt_cannot_omit_a_required_numeric_leaf(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            receipt = build_fixture(root)
+            cast(dict[str, object], receipt["resources"]).pop("math-tgamma.axrt")
+            cast(dict[str, object], receipt["modules"]).pop("math-tgamma")
+            (root / "resources/math-tgamma.axrt").unlink()
+            with self.assertRaisesRegex(ValueError, "complete matched"):
                 bundler.validate_binaries(root, receipt)
 
     def test_changed_elf_cannot_reuse_binary_receipt(self) -> None:

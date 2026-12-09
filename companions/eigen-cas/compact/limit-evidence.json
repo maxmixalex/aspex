@@ -1,0 +1,69 @@
+{
+  "status": "PASS",
+  "original_os_execution": false,
+  "physical_hardware_execution": false,
+  "build_receipt_sha256": "ebbc59a89ca3f24467ab6f8769c4e547881403ec977dafcb9f52ae32f8005e43",
+  "host": {
+    "case_count": 112,
+    "oracle": "independent Fraction/binomial expansions of prescribed local leading coefficients; exact elementary Taylor identities",
+    "sanitizers": [
+      "address",
+      "undefined"
+    ],
+    "peak_bytes": 18035,
+    "report_sha256": "65c1227a15fd89322342ff69f5b65d4866416546aba4d29f95eaa5e06e5298bb"
+  },
+  "arm_limits": {
+    "case_count": 56,
+    "heap_budgets": [
+      32768,
+      49152
+    ],
+    "engine_peak_bytes": 7387,
+    "api_peak_bytes": 123584,
+    "stack_reserved_bytes": 16384,
+    "stack_written_bytes": 1992,
+    "zero_owners": true,
+    "elf_sha256": "35882996cdaa67491048cfd9feeb8345a7c0038767d3fec80e43715cb7f5069c",
+    "report_sha256": "87e2adfc7d293cbb1ada9261e8ecb8c5feb5f202c82f7e10190945d1230b6c2e"
+  },
+  "arm_general_capacity": {
+    "case_count": 59,
+    "status": "PASS",
+    "stack_written_bytes": 1996,
+    "report_sha256": "a3c8ce234519e41a44fb537f176315f2ed8a242145553ca09455416d980ab226"
+  },
+  "engine_regression": {
+    "checks": 3152,
+    "allocation_failure_positions": 329,
+    "status": "passed"
+  },
+  "display_regression": {
+    "checks": 1229,
+    "allocation_failures": 26,
+    "maximum_peak": 42525
+  },
+  "tested_engine": {
+    "format": 1,
+    "firmware_revision": 19148,
+    "module_version": 196865,
+    "image_bytes": 100952,
+    "bss_bytes": 11440,
+    "entry_offset": 0,
+    "reloc_count": 1626,
+    "file_bytes": 107520,
+    "crc32": 807609424,
+    "sha256": "24774c03de6ce553e0721f5a72bcd3f64f23aadfc42b29475cabe03363bbd93e",
+    "allocation_bytes": 112399,
+    "elf_sha256": "1e8cfd4393821e5297bc2596937a29b922ced72d82d085437ee0f27c28b3f587"
+  },
+  "display_api_retained_link": {
+    "image_bytes": 102344,
+    "bss_bytes": 11440,
+    "allocation_bytes": 113791,
+    "sha256": "d46c18f204cc4adde7cadbbf0c9c20ddf8fb77ca315f36894509a935c3e3da49",
+    "elf_sha256": "e49769c0f060b8ef35a05a794253fe40b4a12d640864fc44987cb63e9ded8f06"
+  },
+  "display_api_retained_pages": 28,
+  "retained_link_note": "Exact compiled API retained with --undefined before parent phase10006 product integration; this link is not the ARM-executed engine above."
+}

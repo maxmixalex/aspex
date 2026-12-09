@@ -206,6 +206,14 @@ int main(int argc, char** argv) {
     assert(strlen(supplied_session) < sizeof(session));
     strcpy(session, supplied_session);
   }
+  const char* supplied_mode = std::getenv("ASPEX_TEST_MODE");
+  view.evaluation_mode = supplied_mode ? std::strtoul(supplied_mode, NULL, 10) : CAS_EVAL_EXACT;
+  const char* supplied_answer = std::getenv("ASPEX_TEST_ANSWER");
+  if (supplied_answer) {
+    assert(strlen(supplied_answer) < sizeof(view.answer));
+    strcpy(view.answer, supplied_answer);
+  }
+  view.answer_is_ans = view.result_valid = 1;
   char previous_session[CAS_SESSION_BYTES];
   strcpy(previous_session, session);
   const char* supplied_heap = std::getenv("ASPEX_TEST_HEAP");
@@ -226,7 +234,19 @@ int main(int argc, char** argv) {
   struct cas_paged_report stats = *cas_paged_statistics();
   assert(!runtime_active);
   if (evaluation.status == EIGEN_OK)
-    assert(!strcmp(view.message, "OK"));
+    assert(!strcmp(view.message, "OK") ||
+           (view.evaluation_mode == CAS_EVAL_APPROXIMATE && !view.answer_approximate &&
+            !strcmp(view.message, "Decimal unavailable; exact shown")));
+  const char* expected_offset = std::getenv("ASPEX_TEST_ERROR_OFFSET");
+  if (expected_offset)
+    assert(view.error_offset == std::strtoul(expected_offset, NULL, 10));
+  if (view.evaluation_mode >= CAS_DISPLAY_EXACT) {
+    assert(!strcmp(session, previous_session));
+    if (evaluation.status == EIGEN_OK)
+      assert(view.answer_approximate == (view.evaluation_mode & 1u));
+    else if (supplied_answer)
+      assert(!strcmp(view.answer, supplied_answer));
+  }
   if (stats.retained) {
     assert(result == AX_E_RESOURCE && memory && evaluation.live_bytes == stats.ram_bytes);
     /* Deliberately violate the supervisor's terminal policy while the old
@@ -270,6 +290,7 @@ int main(int argc, char** argv) {
   unsigned saved_reads = reads, saved_writes = writes, saved_seeks = seeks, saved_io = io_calls;
   if (evaluation.status != EIGEN_OK && !stats.retained) {
     fault = "none";
+    view.evaluation_mode = CAS_EVAL_EXACT;
     strcpy(view.expression, "2+2");
     assert(cas_engine_entry(&api, &host, &evaluation) == AX_OK && evaluation.status == EIGEN_OK &&
            !strcmp(view.answer, "4\n") && !memory && !file_owned && !evaluation.live_bytes);

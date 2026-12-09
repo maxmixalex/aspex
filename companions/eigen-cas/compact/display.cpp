@@ -30,6 +30,11 @@ int eigen_display_pure(U* expression) {
   case ARCSINH:
   case ARCCOSH:
   case ARCTANH:
+  case ERF:
+  case ERFC:
+  case BESSELJ:
+  case BESSELY:
+  case GAMMA:
     return 1;
   default:
     return 0;

@@ -12,20 +12,16 @@ from pathlib import Path
 
 from bigint import optimize_bigints
 from prepare_display import transform_display
+from prepare_errors import transform_errors
 
 # Internal build policy, deliberately not a runtime or command-line option.
 # Compare changes with the matched ARM phase contracts and original-OS run.
 ATOM_COLLECTION_INTERVAL = 64
 
 EXCLUDED = (
-    "BESSELJ",
-    "BESSELY",
     "EIGEN",
     "EIGENVAL",
     "EIGENVEC",
-    "ERF",
-    "ERFC",
-    "GAMMA",
     "DSOLVE",
     "INVG",
 )
@@ -43,6 +39,7 @@ def transform(root: Path) -> dict[str, object]:
         p.write_text(source.replace(old, new))
 
     change("src/defs.h", "#define NSYM 500", "#define NSYM 256")
+    change("src/defs.h", "#define NSYM 256", "#define NSYM 256\n#define HAS_LIMIT_SOLVER 1")
     change("src/defs.h", "\tROOTS,", "\tROOTS,\n\tCOMPACT_SOLVE,\n\tCOMPACT_NSOLVE,")
     change(
         "src/init.cpp",
@@ -63,6 +60,104 @@ def transform(root: Path) -> dict[str, object]:
     )
     (port / "src/compact_solver.cpp").write_text((Path(__file__).parent / "solver.cpp").read_text())
     (port / "src/compact_ans.cpp").write_text((Path(__file__).parent / "ans.cpp").read_text())
+    (port / "src/compact_limit.cpp").write_text((Path(__file__).parent / "limit.cpp").read_text())
+    change(
+        "src/defs.h",
+        '#include "prototypes.h"',
+        '#include "prototypes.h"\nint compact_infinite_add(int);\n'
+        "int compact_infinite_multiply(void);\nint compact_infinite_power(void);",
+    )
+    change(
+        "src/add.cpp",
+        "void\nadd_terms(int n)\n{",
+        "void\nadd_terms(int n)\n{\n\tif (compact_infinite_add(n)) return;",
+    )
+    change(
+        "src/multiply.cpp",
+        "void\nmultiply(void)\n{",
+        "void\nmultiply(void)\n{\n\tif (compact_infinite_multiply()) return;",
+    )
+    change(
+        "src/power.cpp",
+        "void\npower(void)\n{",
+        "void\npower(void)\n{\n\tif (compact_infinite_power()) return;",
+    )
+    (port / "src/gamma.cpp").write_text((Path(__file__).parent / "gamma.cpp").read_text())
+    change("src/erf.cpp", "d = 1.0 - erfc(p1->u.d);", "d = erf(p1->u.d);")
+    change("src/erf.cpp", "p1 = pop();", "p1 = pop();\n\tif (iszero(p1)) { push(zero); return; }")
+    change("src/erfc.cpp", "p1 = pop();", "p1 = pop();\n\tif (iszero(p1)) { push(one); return; }")
+    for name in ("erf", "erfc"):
+        change(
+            "src/" + name + ".cpp",
+            "eval_" + name + "(void)\n{",
+            "eval_"
+            + name
+            + '(void)\n{\n\tif (length(p1) != 2) stop((char*)"'
+            + name
+            + ' expects one argument");',
+        )
+        change(
+            "src/" + name + ".cpp",
+            "if (isdouble(p1)) {",
+            "if (isdouble(p1)) {\n\t\tif (!isfinite(p1->u.d)) "
+            'stop((char*)"' + name + ': numeric argument must be finite");',
+        )
+    for name, function in (("besselj", "jn"), ("bessely", "yn")):
+        change(
+            "src/" + name + ".cpp",
+            "X = pop();",
+            "X = pop();\n\tif (isdouble(X) && !isfinite(X->u.d)) "
+            'stop((char*)"Bessel numeric argument must be finite");'
+            + (
+                "\n\tif (isdouble(X) && X->u.d <= 0) "
+                'stop((char*)"bessely requires a positive real argument");'
+                if name == "bessely"
+                else ""
+            ),
+        )
+        change(
+            "src/" + name + ".cpp",
+            "eval_" + name + "(void)\n{",
+            "eval_"
+            + name
+            + '(void)\n{\n\tif (length(p1) != 3) stop((char*)"'
+            + name
+            + ' expects argument and order");',
+        )
+        change(
+            "src/" + name + ".cpp",
+            "\tpush(N);\n\tn = pop_integer();",
+            "\tif (isdouble(N) && !(N->u.d >= -4096 && N->u.d <= 4096))\n"
+            '\t\tstop((char*)"Bessel numeric order exceeds 4096");\n'
+            "\tpush(N);\n\tn = pop_integer();\n"
+            "\tif (isdouble(X) && isinteger(N) && n == (int)0x80000000)\n"
+            '\t\tstop((char*)"Bessel numeric order exceeds 4096");',
+        )
+        change(
+            "src/" + name + ".cpp",
+            "d = " + function + "(n, X->u.d);",
+            'if (n < -4096 || n > 4096) stop((char*)"Bessel numeric order exceeds 4096");\n\t\t'
+            "d = " + function + "(n, X->u.d);\n\t\t"
+            'if (!isfinite(d)) stop((char*)"Bessel result is not finite");',
+        )
+    # Y_-n=(-1)^n Y_n holds for integer order only, not arbitrary negative nu.
+    change(
+        "src/bessely.cpp", "if (isnegativeterm(N)) {", "if (isinteger(N) && isnegativenumber(N)) {"
+    )
+    for name in ("BESSELJ", "BESSELY"):
+        old = "if (car(p1) == symbol(" + name + ")) {"
+        change(
+            "src/derivative.cpp",
+            old,
+            old + "\n\t\tif (find(caddr(p1), p2)) { dfunction(); return; }",
+        )
+    derivative = (port / "src/derivative.cpp").read_text()
+    start = derivative.index("void\ndbessely0(void)")
+    end = derivative.index("\n}\n", start) + 3
+    old = derivative[start:end]
+    if old.count("besselj();") != 1:
+        raise ValueError("Pinned Y0 derivative changed")
+    change("src/derivative.cpp", old, old.replace("besselj();", "bessely();"))
     change(
         "src/defs.h",
         '#include "prototypes.h"',
@@ -99,6 +194,13 @@ eval_setq(void)
             "src/symbol.cpp",
             signature + "\n{",
             signature + '\n{\n\tif (p == symbol(LAST)) stop((char*)"last is reserved for Ans");',
+        )
+        change(
+            "src/symbol.cpp",
+            signature + "\n{",
+            signature + "\n{\n"
+            "\tif (p == symbol(INFTY) || p == symbol(MINFTY)) "
+            'stop((char*)"infty and minfty are reserved constants");',
         )
     change(
         "include/eigen_cas.h",
@@ -358,6 +460,7 @@ void* eigen_malloc(size_t n) {""",
     )
     (root / "prime-reference.bin").write_bytes(struct.pack("<10000I", *values))
     transform_display(port, change)
+    transform_errors(port, change)
     return {
         "excluded_operations": list(EXCLUDED),
         "symbol_slots": 256,
@@ -376,6 +479,10 @@ void* eigen_malloc(size_t n) {""",
         "linear_system_solve": "explicit variables; exact real constant coefficients; unique solution",
         "numeric_equation_solve": "explicit variable and finite sign-changing bracket; one real root",
         "orthogonal_polynomials": ["hermite", "laguerre", "legendre"],
+        "symbolic_limits": "proved local analytic quotients; rational infinity; exact orders 0..32; explicit undetermined cases",
+        "infinity_atoms": "reserved infty/minfty; guarded elementary atomic arithmetic",
         "answer_display": "read-only exact/approximate; isolated temporary pools share the charged quota",
+        "special_functions": ["erf", "erfc", "besselj", "bessely", "Gamma"],
+        "numeric_bessel_order_limit": 4096,
         "paged_numeric_determinant": "finite all-DOUBLE matrices with side >= 12; quota-bound RAM first, row-cached transient fallback",
     }

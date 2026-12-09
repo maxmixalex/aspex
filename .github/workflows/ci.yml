@@ -118,6 +118,9 @@ jobs:
           poetry run python companions/eigen-cas/compact/check_ui.py
           poetry run python companions/eigen-cas/compact/check_objects.py --out build/ci-cas-objects
           poetry run python companions/eigen-cas/compact/check_engine.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_display.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_limits.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_special.py build/ci-cas
           poetry run python companions/eigen-cas/compact/check_paged_math.py build/ci-cas
           poetry run python companions/eigen-cas/compact/check_bigint.py build/ci-cas
           poetry run python companions/eigen-cas/compact/check_rule_io.py build/ci-cas
@@ -127,6 +130,8 @@ jobs:
           poetry run python companions/eigen-cas/compact/check_phase.py build/ci-cas
           poetry run python companions/eigen-cas/compact/check_phase.py build/ci-cas --offset 4096
           poetry run python companions/eigen-cas/compact/check_capacity.py build/ci-cas --out build/ci-cas/capacity-contract
+          poetry run python companions/eigen-cas/compact/check_capacity.py build/ci-cas --limits --out build/ci-cas/limit-contract
+          poetry run python companions/eigen-cas/compact/check_capacity.py build/ci-cas --special --out build/ci-cas/special-contract
           poetry run python companions/eigen-cas/compact/check_paged_arm.py build/ci-cas --out build/ci-cas/paged-arm-contract
       - name: Verify isolated corresponding-source rebuild and package the matched companion
         run: poetry run python companions/eigen-cas/compact/bundle.py --build build/ci-cas --out dist/ci-cas

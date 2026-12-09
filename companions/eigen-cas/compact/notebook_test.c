@@ -282,6 +282,12 @@ static void ui_contract(void) {
       assert(!release((void*)1, allocations[i].pointer));
   assert(!live && !handles);
 }
+static unsigned preview_parts;
+static void preview_record(void* context, unsigned part, const char* source) {
+  const struct cas_view* expected = context;
+  assert(part == preview_parts++);
+  assert(!strcmp(source, part ? expected->answer : expected->expression));
+}
 int main(void) {
   struct cas_notebook book = {0};
   assert(!cas_notebook_close(&book));
@@ -306,11 +312,14 @@ int main(void) {
                        "21759999322991560894146397615651828625369792082722375825118521091"
                        "6864000000000000000000000000\n");
   strcpy(definitions, "a=7\n");
+  value.answer_approximate = 1;
   assert(!cas_notebook_append(&book, &value, definitions));
+  preview_parts = 0;
+  assert(!cas_notebook_preview(&book, 0, &value, preview_record) && preview_parts == 2);
   strcpy(restored, "current=9\n");
   assert(!cas_notebook_recall(&book, "100!", &recalled, restored, 0));
   assert(!strcmp(recalled.expression, value.expression) && !strcmp(recalled.answer, value.answer));
-  assert(!strcmp(restored, "current=9\n"));
+  assert(!strcmp(restored, "current=9\n") && recalled.answer_approximate == 1);
   assert(!cas_notebook_recall(&book, "100!", &recalled, restored, 1));
   assert(!strcmp(restored, definitions));
   assert(!cas_notebook_save(&book) && book.generation == 1);
@@ -318,7 +327,8 @@ int main(void) {
   memset(&recalled, 0, sizeof(recalled));
   assert(!cas_notebook_load(&book, &api) && book.generation == 1 && book.count == 1);
   assert(!cas_notebook_recall_at(&book, 0, &recalled, restored, 1));
-  assert(!strcmp(value.answer, recalled.answer) && !strcmp(definitions, restored));
+  assert(!strcmp(value.answer, recalled.answer) && !strcmp(definitions, restored) &&
+         recalled.answer_approximate == 1);
   unchanged(&book, "not-present", 1, AX_E_NOT_FOUND);
   /* Full records force dirty eviction and later page-in under a 512-byte
    * cache; more than the cache's capacity must survive phase-style reentry. */

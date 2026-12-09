@@ -99,12 +99,12 @@ def check(build: Path) -> dict[str, object]:
         # Host-only rule providers exercise capability boundaries without
         # changing the production resource or exporting a test API in ARM.
         rule_cases = (
-            ("f(erf(a*x),0)", "f(x,x^2/2)"),
-            ("f(sin(erfc(a*x)),0)", "f(x,x^2/2)"),
-            ("f(x,0,erf(a))", "f(x,x^2/2)"),
-            ("f(x,0,1+erf(a))", "f(x,x^2/2)"),
-            ("f(sin(x),erf(x))", "f(x,x^2/2)"),
-            ("f(x,erf(x))", "f(x,x^2/2)"),
+            ("f(eigenval(a*x),0)", "f(x,x^2/2)"),
+            ("f(sin(eigenvec(a*x)),0)", "f(x,x^2/2)"),
+            ("f(x,0,eigenval(a))", "f(x,x^2/2)"),
+            ("f(x,0,1+eigenval(a))", "f(x,x^2/2)"),
+            ("f(sin(x),eigenval(x))", "f(x,x^2/2)"),
+            ("f(x,eigenval(x))", "f(x,x^2/2)"),
             ("f(x,0,0)", "f(x,x^2/2)"),
             ("f(x,x^2/2,1)",),
             ("f(x,0,1/0)", "f(x,x^2/2)"),

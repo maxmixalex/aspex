@@ -1,4 +1,10 @@
 #include "ax_stock_chain.h"
+#ifdef ASPEX_STOCK_BOOT_QUIET
+#include "ax_stock_boot_quiet.h"
+#endif
+#ifdef ASPEX_STOCK_WORKER_LEASE
+#include "ax_stock_worker_lease.h"
+#endif
 #include "stock_journal_native.h"
 
 /* Natural early-F read-only allocation census. No journal record is created
@@ -17,6 +23,12 @@ struct ax_stock_chain_trial_state {
   int32_t directory;
 };
 struct ax_stock_chain_trial_state ax_stock_chain_trial_state;
+#ifdef ASPEX_STOCK_BOOT_QUIET
+struct ax_stock_boot_quiet ax_stock_chain_boot_quiet;
+#endif
+#ifdef ASPEX_STOCK_WORKER_LEASE
+struct ax_stock_worker_lease ax_stock_chain_worker_lease;
+#endif
 #define TRIAL_LINKS 8192u
 struct ax_stock_chain_link ax_stock_chain_trial_links[TRIAL_LINKS];
 __attribute__((noinline)) void
@@ -33,11 +45,23 @@ static int32_t recorded(uint32_t stage, int32_t status) {
   return status;
 }
 int32_t ax_stock_chain_trial(void) {
-  static const uint8_t transaction[16] = "MODEL-CHAIN-0001";
+  static const uint8_t transaction[16] = {'M', 'O', 'D', 'E', 'L', '-', 'C', 'H',
+                                          'A', 'I', 'N', '-', '0', '0', '0', '1'};
   struct ax_stock_chain_trial_state* s = &ax_stock_chain_trial_state;
   if (s->stage)
     return AX_REMOVAL_E_RECOVERY;
-  int32_t status = ax_stock_journal_acquire(&s->owner, transaction);
+  int32_t status;
+#ifdef ASPEX_STOCK_BOOT_QUIET
+  status = ax_stock_boot_quiet_begin(&ax_stock_chain_boot_quiet);
+  if (recorded(7, status))
+    return status;
+#endif
+#ifdef ASPEX_STOCK_WORKER_LEASE
+  status = ax_stock_worker_acquire(&ax_stock_chain_worker_lease);
+  if (recorded(9, status))
+    return status;
+#endif
+  status = ax_stock_journal_acquire(&s->owner, transaction);
   if (recorded(1, status))
     return status;
   status = ax_stock_chain_init(&s->chain, &s->owner);
@@ -93,5 +117,19 @@ int32_t ax_stock_chain_trial(void) {
   if (status || closed)
     return recorded(5, status ? status : AX_REMOVAL_E_IO);
   status = ax_stock_journal_release(&s->owner);
-  return recorded(6, status);
+  if (recorded(6, status))
+    return status;
+#ifdef ASPEX_STOCK_WORKER_LEASE
+  status = ax_stock_worker_check(&ax_stock_chain_worker_lease);
+  if (recorded(10, status))
+    return status;
+  status = ax_stock_worker_release(&ax_stock_chain_worker_lease);
+  if (recorded(11, status))
+    return status;
+#endif
+#ifdef ASPEX_STOCK_BOOT_QUIET
+  return recorded(8, ax_stock_boot_quiet_check(&ax_stock_chain_boot_quiet));
+#else
+  return status;
+#endif
 }

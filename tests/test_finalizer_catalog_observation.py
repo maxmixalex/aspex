@@ -8,7 +8,12 @@ from pathlib import Path
 from typing import Any, ClassVar, cast
 
 from emulator.contracts import ObserverRSP
-from finalizer.catalog_observation import POINTS, CatalogBindings, CatalogMutationObserver
+from finalizer.catalog_observation import (
+    POINTS,
+    CatalogBindings,
+    CatalogMutationObserver,
+    catalog_name,
+)
 from finalizer.catalog_removal import APP_NAME, PATHS
 from tests import test_finalizer_catalog_removal as fixtures
 
@@ -85,6 +90,22 @@ class OriginalCatalogTransport(unittest.TestCase):
             cast(CatalogBindings, Binding()),
             self.fixture.selection,
         )
+
+    def test_name_ends_before_original_object_padding(self) -> None:
+        name = "&Quadratic Explorer"
+        prefix = name.encode("utf-16le") + b"\0\0"
+        # Real objects may retain pointers and debug padding after their NUL.
+        padding = b"\x40\xcc\x03\0\xee\xee\xff\xff\0\x02\0\0\xce\xfa\xad\xde"
+        raw = (prefix + padding).ljust(64, b"x")
+        self.assertEqual(catalog_name(raw), name)
+        with self.assertRaises(UnicodeDecodeError):
+            catalog_name((b"A\0\xad\xde\0\0").ljust(64, b"x"))
+        with self.assertRaisesRegex(ValueError, "terminator"):
+            catalog_name("A".encode("utf-16le") * 32)
+        with self.assertRaisesRegex(ValueError, "empty"):
+            catalog_name(bytes(64))
+        # Byte-wise splitting would mistake this cross-code-unit pair for NUL.
+        self.assertEqual(catalog_name((b"A\0\0\x01\0\0").ljust(64, b"x")), "A\u0100")
 
     def test_boot_observes_fresh_read_before_catalog_mutation_points(self) -> None:
         reader = Reader(0x6B9000)

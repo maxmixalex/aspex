@@ -153,6 +153,65 @@ above. The supported application alternatives remain the
 [offset-based paged storage](../../sdk/paged-memory.md). Both retain explicit
 ownership and ordinary-thread storage calls.
 
+### Follow-up: mapping handles versus fixed pager internals
+
+The next read-only audit used the exact original SB
+`1eed3bed373d8721d7ba79aa9d217a18fe40e475dff5395ccf532e0d15b26cc5`.
+The verified SB gate and unambiguous host LOAD resolver recovered the same
+kernel and HVMI identities listed above. No patched model image was substituted
+for that input. The bounded instruction fingerprints and arithmetic results are
+recorded in [original-pager-contract.json](original-pager-contract.json); this
+receipt contains no firmware bytes.
+
+Several nearby entries could be mistaken for independent map creation or
+destruction when viewed only through their argument shapes. Following their
+state and callers gives a narrower result:
+
+| Entry | Verified state/operation | Ownership consequence |
+| --- | --- | --- |
+| `0x2A014` | Reads the active translation-table base through the `0x242F0` CP15 **read**, indexes the first-level descriptor, and resolves a second-level entry when needed. | The returned pointer is an existing page-table entry, not an acquired file-map object or lease. This audit did not invoke this routine or write CP15. |
+| `0x2A15C` | Scans exactly two 28-byte records starting at `0x1D0B4`; selects physical, virtual or alternate address fields according to its mode; computes a page index within the selected fixed record. | It classifies the startup regions initialized by `0xEE5EC`. It does not allocate a new virtual range, register file backing or return a new owner. |
+| `0xEE832` | Stores its pointer at `0x1D1A4` and its byte length divided by four at `0x1D1AC`. The confirmed startup caller at `0xF4ABE` supplies `0x193AC` and 64 bytes. Worker code `0x2AD52..0x2AD98` writes a request address into this array, advances the index at `0x1D1A8`, and wraps/saturates it. | This is a 16-entry global request-address recording buffer in the observed caller. It is not a table of separately owned file mappings. |
+| `0xEE83E` / `0xEE864` | Writes one device byte at `0x1C7E8` and one section tag at `0x1C7E4`; resolves that section and updates fixed initialization state. The confirmed call at `0xF4AC6` passes `0x50` and tag `0x68766D69` (`hvmi`). | A status result and global backing selection are established. There is no returned per-file identity, generation, refcount or destructor contract in this path. Rebinding it would affect the shared pager. |
+| `0x2A388` | Called by the same startup sequence after the backing bind. Its range helpers `0xEE918` and `0xEE938` derive page bounds from constants `0xE8000..0xF82C8`, the original address alias mask and class-0 base. It operates on that startup-loaded range and class-0 ownership. | This is evidence of a fixed boot transition that releases initially resident pages. Its no-argument entry is not a per-application unmap operation and does not demonstrate draining faults for an application-owned file. |
+| `0x2A212` | Selects one 16-byte record from the global cache table, performs existing cache/mapping maintenance, marks its old address invalid and clears flags. | It discards one cache entry. The inspected path has no file close, mapping-owner retirement or application fault cancellation. Cache eviction and mapping destruction are different boundaries. |
+
+The pure arithmetic entry `0x2A418` independently executes in an isolated
+ARM926 fixture for 28 combinations of in-range addresses and sector sizes
+512, 1024, 2048 and 4096 bytes. Every result matches
+`floor((VA - 0xE8000)/4096) * (4096/sector_bytes)`, including offsets within a
+page; SP and its saved register are restored. A code hook rejects execution
+outside the verified leaf. This fixture has no original OS tasks, filesystem,
+NAND, MMU fault handler or peripheral model. It checks an address formula,
+not page-in or ownership. Unsupported sector sizes encounter an original
+assertion in static control flow; this entry is not a general checked file-map
+API that can safely accept arbitrary parameters.
+
+Reproduce the bounded receipt using the separately acquired original firmware:
+
+```sh
+python firmware/check_pager_mapping.py ORIGINAL_FIRMWARE.sb \
+  --out pager-arithmetic-contract.json
+```
+
+The call-reference investigation was a bounded static audit, including direct
+Thumb-call candidates and aligned pointer candidates in the verified kernel
+and HVMI. Known startup and fault callers were checked in surrounding control
+flow. It is not an exhaustive proof over computed calls, every instruction-set
+transition or every original service. Unrelated diagnostic strings mentioning
+pages are not evidence of a file mapping service.
+
+The established read-only reuse remains **immutable backing with system-image
+lifetime**. Here “read-only” describes the demonstrated backing/no-writeback
+path; this audit does not newly certify hardware write protection for every
+mapped VA. An independently owned external RO mapping still needs a constructor
+that binds its own backing identity and offset/extent, an owned VA reservation,
+fault lifetime/reference rules and a matching drain/unmap/close path. No such
+complete chain was established by these additional candidates. The existing
+AXRT overlay does have explicit ownership and teardown, but loads ordinary RAM
+and therefore cannot be relabeled demand-paged VM. Writable transparent memory
+also needs dirty eviction and recovery evidence, which this audit does not add.
+
 ## Stopped-checkpoint observer adapter
 
 [`emulator.memory_snapshot.capture`](../../emulator/memory_snapshot.py) supplies

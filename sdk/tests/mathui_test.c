@@ -126,6 +126,24 @@ int main(void) {
   strcpy(nodes[70].text, "x");
   assert(axm_layout(&tree, boxes, 80, work, sizeof(work), NULL, NULL) == AXM_INVALID);
   assert(axm_serialize(&tree, out, sizeof(out)) == AXM_INVALID);
+  /* Every added structure must reject each missing child before geometry reads. */
+  for (unsigned kind = AXM_GROUP; kind <= AXM_SYMBOL; ++kind) {
+    unsigned count = axm_child_count((enum axm_kind)kind);
+    if (!count || count > 4)
+      continue;
+    for (unsigned missing = 0; missing < count; ++missing) {
+      assert(axm_init(&tree, nodes, 80) == 0);
+      tree.used = (uint16_t)(count + 1);
+      nodes[0].kind = (enum axm_kind)kind;
+      for (unsigned child = 0; child < count; ++child) {
+        nodes[0].child[child] = (uint16_t)(child + 1);
+        nodes[child + 1] =
+            (struct axm_node){AXM_TEXT, {AXM_NONE, AXM_NONE, AXM_NONE, AXM_NONE}, "1"};
+      }
+      nodes[0].child[missing] = AXM_NONE;
+      assert(axm_layout(&tree, boxes, 80, work, sizeof(work), NULL, NULL) == AXM_INVALID);
+    }
+  }
   printf("{\"status\":\"passed\",\"structures\":6,\"text_draws\":%u,\"rule_"
          "draws\":%u,\"cycles_depth_capacity_range\":true}\n",
          texts, lines);

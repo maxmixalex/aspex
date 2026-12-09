@@ -242,11 +242,19 @@ math_names = (
     "fabs",
     "fmod",
     "atan2",
+    "erf",
+    "erfc",
+    "jn",
+    "yn",
+    "tgamma",
 )
 for name in math_names:
     directory = OUT / ("math-" + name)
-    options = ("-DCAS_MATH_FUNCTION=" + name,) + (
-        ("-DCAS_MATH_BINARY",) if name in ("pow", "fmod", "atan2") else ()
+    options = (
+        ("-DCAS_MATH_FUNCTION=" + name,)
+        + (("-DCAS_MATH_BINARY",) if name in ("pow", "fmod", "atan2") else ())
+        + (("-DCAS_MATH_INTEGER_ORDER", "-D_DEFAULT_SOURCE") if name in ("jn", "yn") else ())
+        + (("-DCAS_MATH_FINITE_INPUT",) if name in ("erf", "erfc", "jn", "yn", "tgamma") else ())
     )
     obj = compile_source(HERE / "math_module.c", directory, options)
     modules["math-" + name] = link_module(

@@ -51,7 +51,38 @@ static int interrupt(void* opaque) {
   unsigned* count = static_cast<unsigned*>(opaque);
   return ++*count >= 2;
 }
+static void parser_positions(void) {
+  struct position_case {
+    const char* input;
+    uint32_t offset;
+  } cases[] = {{"1+)", 2}, {"a=2\nsin(]", 8}, {"sin(1", 5}, {"\"broken\n", 0}, {"2+(3*]", 5}};
+  for (const auto& item : cases) {
+    eigen_configure(32768, 1000000);
+    ok(eigen_eval(item.input, output, sizeof(output)) == EIGEN_ERROR);
+    ok(eigen_error_offset() == item.offset);
+    ok(!eigen_statistics().live_bytes);
+    evaluate("2+2");
+    ok(eigen_error_offset() == UINT32_MAX);
+  }
+  eigen_configure(32768, 1000000);
+  ok(eigen_eval("sin(]", output, 1) == EIGEN_ERROR);
+  ok(eigen_error_offset() == 4); // a parser error cannot turn into echo overflow
+  const char* unlocated[] = {"1/0", "(1,2)[3]"};
+  for (const char* input : unlocated) {
+    ok(eigen_eval(input, output, sizeof(output)) == EIGEN_ERROR);
+    ok(eigen_error_offset() == UINT32_MAX);
+  }
+  eigen_configure(32768, 1000000);
+  ok(eigen_eval("mod(2^200000,97)", output, sizeof(output)) == EIGEN_OOM);
+  ok(eigen_error_offset() == UINT32_MAX);
+  eigen_configure(32768, 1000000);
+  ok(eigen_eval("2^16000", output, 8) == EIGEN_OUTPUT_FULL);
+  ok(eigen_error_offset() == UINT32_MAX);
+  eigen_reset();
+  ok(!eigen_statistics().live_bytes);
+}
 int main(void) {
+  parser_positions();
   for (size_t budget = 32768; budget <= 49152; budget += 16384) {
     eigen_configure(budget, 1000000);
     ok(display(0) == EIGEN_ERROR && !std::strcmp(eigen_error(), "Ans is not available"));
@@ -126,6 +157,28 @@ int main(void) {
     evaluate("1/7+2*i");
     checkpoint();
     ok(display(1) == EIGEN_OK);
+    unchanged();
+    struct special_case {
+      const char* expression;
+      const char* decimal;
+    } special[] = {{"erf(1)", "0.8427007929\n"},
+                   {"erfc(1)", "0.1572992071\n"},
+                   {"besselj(1,2)", "0.1149034849\n"},
+                   {"bessely(1,2)", "-1.650682607\n"},
+                   {"Gamma(1/3)", "2.678938535\n"}};
+    for (const auto& item : special) {
+      evaluate(item.expression);
+      checkpoint();
+      ok(display(1) == EIGEN_OK && !std::strcmp(output, item.decimal));
+      unchanged();
+      ok(display(0) == EIGEN_OK);
+      unchanged();
+    }
+    evaluate("Gamma(172)");
+    checkpoint();
+    ok(display(1) == EIGEN_ERROR && !output[0]);
+    unchanged();
+    ok(display(0) == EIGEN_OK);
     unchanged();
     /* Enough real normalization work to cancel after entry, not at its first
      * check. The exact AST remains usable by the very next display call. */

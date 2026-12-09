@@ -35,11 +35,15 @@ static int previous_input_height;
 static struct axg_image canvas = {pixels, sizeof(pixels), 32, 256, 127, AXG_MONO1};
 static const char characters[] = "0123456789+-*/^(),.=<>![] "
                                  "xyzabcdefghijklmnopqrstuvwABCDEFGHIJKLMNOPQRSTUVWXYZ";
-static const char* functions[] = {"factor(", "expand(", "simplify(", "d(",   "integral(", "defint(",
-                                  "roots(",  "nroots(", "inv(",      "det(", "inner(",    "float(",
-                                  "sin(",    "cos(",    "sqrt(",     "sum(", "clear"};
-static const unsigned char function_arguments[] = {1, 1, 1, 2, 2, 4, 2, 2, 1,
-                                                   1, 2, 1, 1, 1, 1, 4, 0};
+static const char* functions[] = {
+    "factor(",    "expand(", "simplify(", "d(",       "integral(", "defint(", "roots(",
+    "nroots(",    "inv(",    "det(",      "inner(",   "float(",    "sin(",    "cos(",
+    "sqrt(",      "sum(",    "clear",     "tan(",     "log(",      "log10(",  "exp(",
+    "arcsin(",    "arccos(", "arctan(",   "product(", "limit(",    "solve(",  "nsolve(",
+    "transpose(", "abs(",    "conj(",     "real(",    "imag("};
+static const unsigned char function_arguments[] = {1, 1, 1, 2, 2, 4, 2, 2, 1, 1, 2,
+                                                   1, 1, 1, 1, 4, 0, 1, 1, 1, 1, 1,
+                                                   1, 1, 4, 4, 2, 4, 1, 1, 1, 1, 1};
 static const struct ax_api* api;
 static void* surface;
 static struct cas_view* view;
@@ -51,9 +55,10 @@ static unsigned tools_open, tool_choice, calculating;
 static unsigned workspace_open, workspace_choice;
 static unsigned home_open;
 static unsigned objects_open, object_choice;
+static unsigned variables_open, variable_choice, variable_delete;
 static struct cas_object_provider original_objects;
 /* Rebuilt for each result frame; no preference or borrowed pointer survives. */
-static unsigned result_pages, result_can_2d;
+static unsigned result_pages, result_can_2d, history_preview_ready;
 /* Both input and output use the application-owned optional math model.
  * No borrowed result pointers or layout state survive an overlay return. */
 static struct axme_editor editor, document;
@@ -95,28 +100,90 @@ static const char* math_names_zh[] = {
     "分式",   "乘方", "平方根", "二阶矩阵", "定积分", "求和",     "下一项",   "高次根式",
     "绝对值", "括号", "下标",   "不定积分", "微分",   "连乘",     "极限",     "向量",
     "列表",   "方程", "方程组", "复数",     "圆周率", "自然常数", "虚数单位", "无穷大"};
-static const char* mode_names[] = {"Calculate", "Functions",        "Use result",
-                                   "Templates", "History",          "Edit input",
-                                   "Matrix",    "Original objects", "Input style"};
-static const char* mode_names_zh[] = {"计算",     "函数", "使用结果", "数学模板",    "历史",
-                                      "编辑输入", "矩阵", "原厂变量", "切换输入方式"};
+static const char* mode_names[] = {"Calculate",        "Functions",  "Use result", "Templates",
+                                   "History",          "Edit input", "Matrix",     "Variables",
+                                   "Original objects", "Input style"};
+static const char* mode_names_zh[] = {"计算",     "函数", "使用结果", "数学模板", "历史",
+                                      "编辑输入", "矩阵", "变量",     "原厂变量", "切换输入方式"};
 #define TOOL_COUNT (sizeof(mode_names) / sizeof(mode_names[0]))
-static const char* function_names[] = {
-    "Factor", "Expand",        "Simplify",    "Derivative",  "Integral",       "Definite integral",
-    "Roots",  "Numeric roots", "Inverse",     "Determinant", "Inner product",  "Decimal",
-    "Sine",   "Cosine",        "Square root", "Sum",         "Clear variables"};
-static const char* function_names_zh[] = {
-    "因式分解", "展开", "化简", "求导", "积分", "定积分", "求根", "数值求根", "逆矩阵",
-    "行列式",   "内积", "小数", "正弦", "余弦", "平方根", "求和", "清除变量"};
-enum { INPUT_TOP = 24 };
+static const char* function_names[] = {"Factor",
+                                       "Expand",
+                                       "Simplify",
+                                       "Derivative",
+                                       "Integral",
+                                       "Definite integral",
+                                       "Roots",
+                                       "Numeric roots",
+                                       "Inverse",
+                                       "Determinant",
+                                       "Inner product",
+                                       "Decimal",
+                                       "Sine",
+                                       "Cosine",
+                                       "Square root",
+                                       "Sum",
+                                       "Clear variables",
+                                       "Tangent",
+                                       "Natural logarithm",
+                                       "Base 10 logarithm",
+                                       "Exponential",
+                                       "Inverse sine",
+                                       "Inverse cosine",
+                                       "Inverse tangent",
+                                       "Product",
+                                       "Limit",
+                                       "Solve equation / system",
+                                       "Bounded numeric root",
+                                       "Transpose",
+                                       "Absolute value",
+                                       "Conjugate",
+                                       "Real part",
+                                       "Imaginary part"};
+static const char* function_names_zh[] = {"因式分解",     "展开",     "化简",
+                                          "求导",         "积分",     "定积分",
+                                          "求根",         "数值求根", "逆矩阵",
+                                          "行列式",       "内积",     "小数",
+                                          "正弦",         "余弦",     "平方根",
+                                          "求和",         "清除变量", "正切",
+                                          "自然对数",     "常用对数", "指数",
+                                          "反正弦",       "反余弦",   "反正切",
+                                          "连乘",         "极限",     "求解方程与方程组",
+                                          "区间数值求根", "转置",     "绝对值",
+                                          "共轭",         "实部",     "虚部"};
+/* Category entries refer to stable function IDs, not text substitutions. */
+static const unsigned char function_groups[][8] = {
+    {7, 0, 1, 2, 26, 27, 6, 7}, {6, 3, 4, 5, 15, 24, 25}, {6, 12, 13, 17, 21, 22, 23},
+    {5, 14, 18, 19, 20, 11},    {4, 8, 9, 10, 28},        {4, 29, 30, 31, 32}};
+static const char* category_names[] = {"Algebra",         "Calculus", "Trigonometry",
+                                       "Powers and logs", "Matrices", "Complex numbers"};
+static const char* category_names_zh[] = {"代数", "微积分", "三角函数", "幂与对数", "矩阵", "复数"};
+static unsigned function_group(void) {
+  for (unsigned g = 0; g < 6; ++g)
+    for (unsigned i = 1; i <= function_groups[g][0]; ++i)
+      if (function_groups[g][i] == view->selected)
+        return g;
+  return 0;
+}
+static void function_move(ax_u32 key) {
+  unsigned g = function_group(), i = 1, count = function_groups[g][0];
+  while (i < count && function_groups[g][i] != view->selected)
+    ++i;
+  if (key == AX_KEY_LEFT || key == AX_KEY_RIGHT) {
+    g = (g + (key == AX_KEY_RIGHT ? 1u : 5u)) % 6u;
+    i = 1;
+  } else
+    i = (i - 1u + (key == AX_KEY_DOWN ? 1u : count - 1u)) % count + 1u;
+  view->selected = function_groups[g][i];
+}
+enum { INPUT_TOP = 12 };
 static int input_height(void) {
   return view->natural || view->function_mode == 5 ? 38 : 24;
 }
 static int result_top(void) {
-  return INPUT_TOP + input_height() + 12;
+  return INPUT_TOP + input_height() + 1;
 }
 static int result_height(void) {
-  return 102 - result_top();
+  return (view->natural ? 114 : 102) - result_top();
 }
 static const char* label(const char* english, const char* chinese) {
   return axui_label(&chrome, english, chinese);
@@ -159,6 +226,9 @@ static void recall_notebook(unsigned restore_variables) {
   view->natural = view->replace_end = view->function_mode = view->selected = view->answer_page = 0;
   view->result_text = 0;
   view->result_valid = 1;
+  view->answer_is_ans = restore_variables;
+  view->error_active = 0;
+  view->error_offset = UINT32_MAX;
   view->input_selection = view->result_selection = UINT16_MAX;
   if (natural)
     natural_from_expression();
@@ -407,8 +477,7 @@ static void flush_canvas(void) {
   previous_valid = 1;
   chrome.surface = surface;
 }
-static int load_document(const char* source, uint16_t* selection) {
-  size_t length = strlen(source);
+static int load_document_n(const char* source, size_t length, uint16_t* selection) {
   while (length && source[length - 1] == '\n')
     --length;
   if (!document_ready) {
@@ -427,6 +496,9 @@ static int load_document(const char* source, uint16_t* selection) {
   if (*selection >= document.tree.used)
     *selection = document.tree.root;
   return 1;
+}
+static int load_document(const char* source, uint16_t* selection) {
+  return load_document_n(source, strlen(source), selection);
 }
 static int paint_document(uint16_t selection, int top, int height, int highlight, int right_align) {
   struct axg_image region = {
@@ -462,6 +534,172 @@ static int draw_document(const char* source, uint16_t* selection, int top, int h
                          int highlight, int right_align) {
   return load_document(source, selection) &&
          paint_document(*selection, top, height, highlight, right_align);
+}
+static void paint_history_part(void* context, unsigned part, const char* source) {
+  (void)context;
+  uint16_t selected = AXM_NONE;
+  int top = part ? 64 : 25, height = part ? 36 : 34;
+  if (!draw_document(source, &selected, top, height, 0, part != 0)) {
+    size_t at = 0;
+    for (unsigned row = 0; row < (unsigned)height / 9u && source[at]; ++row) {
+      char line[41];
+      unsigned n = 0;
+      while (source[at] && source[at] != '\n' && n < 40)
+        line[n++] = source[at++];
+      if (source[at] == '\n')
+        ++at;
+      line[n] = 0;
+      text(8, top + (int)row * 9, line);
+    }
+  }
+}
+static void draw_history(void) {
+  history_preview_ready = 0;
+  if (view->notebook_available && view->command_history.count &&
+      !cas_notebook_preview(&notebook, view->selected, NULL, paint_history_part))
+    history_preview_ready = 1;
+  else if (view->command_history.count)
+    paint_history_part(NULL, 0, view->command_history.entry[view->selected]);
+  axg_fill(&canvas, (struct axg_rect){8, 61, 240, 1}, 255);
+}
+static void section(int y, const char* title, const char* detail);
+static void literal_text(int x, int y, unsigned width, const char* value, unsigned shade);
+struct variable_slice {
+  size_t begin, name_end, equal, value, end;
+};
+static unsigned variable_at(unsigned ordinal, struct variable_slice* output) {
+  if (!active_session)
+    return 0;
+  size_t at = 0;
+  unsigned count = 0;
+  while (active_session[at]) {
+    size_t begin = at;
+    while (active_session[at] && active_session[at] != '\n')
+      ++at;
+    size_t end = at;
+    if (active_session[at])
+      ++at;
+    size_t equal = begin;
+    while (equal < end && active_session[equal] != '=')
+      ++equal;
+    size_t name_end = begin;
+    while (name_end < equal && active_session[name_end] != '(')
+      ++name_end;
+    if (equal == end || name_end == begin || active_session[begin] == '#' ||
+        (name_end - begin == 4 && !memcmp(active_session + begin, "last", 4)))
+      continue;
+    if (count++ != ordinal)
+      continue;
+    *output = (struct variable_slice){begin, name_end, equal, equal + 1u, end};
+    return 1;
+  }
+  return 0;
+}
+static unsigned variable_count(void) {
+  struct variable_slice variable;
+  unsigned count = 0;
+  while (variable_at(count, &variable))
+    ++count;
+  return count;
+}
+static void variable_value(struct variable_slice* v) {
+  if (v->end > v->value + 7u && !memcmp(active_session + v->value, "quote(", 6) &&
+      active_session[v->end - 1u] == ')') {
+    v->value += 6;
+    --v->end;
+  }
+}
+static void draw_variable_value(void) {
+  struct variable_slice variable;
+  uint16_t selected = AXM_NONE;
+  if (variable_at(variable_choice, &variable)) {
+    variable_value(&variable);
+    if (load_document_n(active_session + variable.value, variable.end - variable.value, &selected))
+      paint_document(selected, 69, 32, 0, 1);
+  }
+}
+static void edit_variable(unsigned create) {
+  struct variable_slice variable;
+  if (create) {
+    char name = 'a';
+    for (; name <= 'z'; ++name) {
+      unsigned exists = 0;
+      for (unsigned i = 0; variable_at(i, &variable); ++i)
+        if (variable.name_end - variable.begin == 1 && active_session[variable.begin] == name)
+          exists = 1;
+      if (!exists)
+        break;
+    }
+    if (name > 'z') {
+      message("All letter names are used; edit a name", "字母变量已用完；请修改名称");
+      return;
+    }
+    view->expression[0] = name;
+    memcpy(view->expression + 1, "=0", 3);
+    view->cursor = 2;
+    view->replace_end = 3;
+  } else {
+    if (!variable_at(variable_choice, &variable))
+      return;
+    variable_value(&variable);
+    size_t prefix = variable.equal - variable.begin + 1u, bytes = variable.end - variable.value;
+    if (prefix + bytes >= sizeof(view->expression)) {
+      message("Value exceeds input capacity", "此值超过输入容量");
+      return;
+    }
+    memcpy(view->expression, active_session + variable.begin, prefix);
+    memcpy(view->expression + prefix, active_session + variable.value, bytes);
+    view->expression[prefix + bytes] = 0;
+    view->cursor = (uint32_t)prefix;
+    view->replace_end = (uint32_t)(prefix + bytes);
+  }
+  view->natural = view->math_checkpoint_bytes = view->function_mode = view->selected = 0;
+  view->input_selection = AXM_NONE;
+  if (editor_ready)
+    axme_destroy(&editor);
+  editor_ready = 0;
+  variables_open = variable_delete = 0;
+  message("Enter a value; Calc stores it", "输入新值后按计算保存变量");
+}
+static void draw_variables(void) {
+  unsigned count = variable_count();
+  char detail[20];
+  eigen_snprintf(detail, sizeof(detail), "%u / %u", count ? variable_choice + 1 : 0, count);
+  section(12, label("Variables", "变量"), detail);
+  if (variable_delete) {
+    axui_fill(&chrome, 0, 24, 256, 90, AX_LCD_WHITE);
+    chrome_text(8, 43, 240, label("Delete this variable?", "删除此变量？"), AX_LCD_BLACK);
+    chrome_text(8, 65, 240, label("Ans and other variables stay saved", "保留Ans与其他变量"),
+                AX_LCD_DARK);
+    const char* keys[6] = {label("Delete", "删除"), "", "", "", "", label("Cancel", "取消")};
+    axui_softkeys(&chrome, keys);
+    return;
+  }
+  unsigned first = variable_choice ? variable_choice - 1u : 0;
+  if (count > 3 && first > count - 3)
+    first = count - 3;
+  for (unsigned row = 0; row < 3 && first + row < count; ++row) {
+    struct variable_slice variable;
+    if (!variable_at(first + row, &variable))
+      break;
+    char name[41];
+    size_t bytes = variable.equal - variable.begin;
+    if (bytes > 40)
+      bytes = 40;
+    memcpy(name, active_session + variable.begin, bytes);
+    name[bytes] = 0;
+    unsigned chosen = first + row == variable_choice;
+    int y = 26 + (int)row * 12;
+    axui_fill(&chrome, 4, y, 248, 12, chosen ? AX_LCD_DARK : AX_LCD_WHITE);
+    literal_text(8, y + 3, 240, name, chosen ? AX_LCD_WHITE : AX_LCD_BLACK);
+  }
+  if (!count)
+    chrome_text(8, 42, 240, label("No variables; choose New", "尚无变量；选择新建"), AX_LCD_DARK);
+  chrome_text(4, 102, 248, label("Up/Down: select   Edit: change value", "上下选择；编辑可更改值"),
+              AX_LCD_DARK);
+  const char* keys[6] = {label("Use", "使用"), label("Edit", "编辑"), label("Delete", "删除"),
+                         label("New", "新建"), label("Save", "保存"), label("Back", "返回")};
+  axui_softkeys(&chrome, keys);
 }
 static void navigate_document(const char* source, uint16_t* selection, ax_u32 key) {
   if (!load_document(source, selection)) {
@@ -529,7 +767,9 @@ static void draw_input(void) {
     struct math_target target = {&region, 1};
     struct axm_painter painter = {&target, math_text, math_line};
     axme_render(&editor, x, y, &painter);
-    if (editor.selected_node != AXM_NONE) {
+    if (view->function_mode == 2) {
+      /* The result owns focus; input remains visible without a second caret. */
+    } else if (editor.selected_node != AXM_NONE) {
       const struct axm_box* chosen = &editor.boxes[selected];
       math_line(&target, x + fx, y + fy + chosen->descent + 1, x + fx + chosen->width,
                 y + fy + chosen->descent + 1);
@@ -569,7 +809,7 @@ static void draw_result(void) {
   result_pages = result_can_2d = 0;
   if (picker() || view->function_mode == 6 || result_empty())
     return;
-  if (load_document(view->answer, &view->result_selection)) {
+  if (!view->error_active && load_document(view->answer, &view->result_selection)) {
     uint16_t root = document.tree.root;
     /* A single wide value has no smaller field to select and pan to. Show
      * every original digit in rows; compound results retain natural layout. */
@@ -724,44 +964,48 @@ static void object_group(int right) {
   object_choice = groups[(group + (right ? 1u : 4u)) % 5u];
 }
 static void draw_picker(void) {
-  /* Keep one selector for this frame across the external drawing callbacks. */
-  unsigned mode = view->function_mode;
+  unsigned mode = view->function_mode, group = function_group();
   unsigned count = mode == 4   ? view->command_history.count
                    : mode == 3 ? sizeof(math_kinds) / sizeof(math_kinds[0])
-                               : sizeof(functions) / sizeof(functions[0]);
-  if (mode == 4 && count > HISTORY_COUNT)
-    count = HISTORY_COUNT;
-  unsigned first = view->selected ? view->selected - 1 : 0;
-  unsigned rows = (unsigned)result_height() / 12u;
+                               : function_groups[group][0];
+  unsigned selected = view->selected;
+  if (mode == 1)
+    for (unsigned i = 1; i <= count; ++i)
+      if (function_groups[group][i] == view->selected)
+        selected = i - 1u;
+  unsigned first = selected > 3 ? selected - 3 : 0;
+  unsigned rows = 6;
   if (count > rows && first > count - rows)
     first = count - rows;
+  axui_fill(&chrome, 0, 12, 256, 103, AX_LCD_WHITE);
+  char detail[20];
+  eigen_snprintf(detail, sizeof(detail), "%u / %u", count ? selected + 1u : 0, count);
+  section(12,
+          mode == 1 ? label(category_names[group], category_names_zh[group])
+                    : label(mode_names[mode], mode_names_zh[mode]),
+          detail);
   if (!count) {
-    chrome_text(8, result_top() + 12, 240, label("No previous calculations", "暂无计算历史"),
-                AX_LCD_DARK);
+    chrome_text(8, 52, 240, label("No previous calculations", "暂无计算历史"), AX_LCD_DARK);
     return;
   }
   for (unsigned row = 0; row < rows && first + row < count; ++row) {
-    unsigned index = first + row, chosen = index == view->selected;
-    int y = result_top() + (int)row * 12;
+    unsigned position = first + row, chosen = position == selected;
+    unsigned index = mode == 1 ? function_groups[group][position + 1u] : position;
+    int y = 26 + (int)row * 12;
     unsigned foreground = chosen ? AX_LCD_WHITE : AX_LCD_BLACK;
     axui_fill(&chrome, 4, y, 248, 12, chosen ? AX_LCD_DARK : AX_LCD_WHITE);
-    if (mode == 4) {
-      char preview[41];
-      const char* item = view->command_history.entry[index];
-      size_t length = strlen(item), n = length < 40 ? length : 40;
-      // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
-      memcpy(preview, item, n);
-      if (length > n)
-        preview[n - 1] = preview[n - 2] = preview[n - 3] = '.';
-      preview[n] = 0;
-      literal_text(8, y + 3, 240, preview, foreground);
-    } else if (mode == 3) {
-      chrome_text(8, y, 240, label(math_names[index], math_names_zh[index]), foreground);
-    } else {
-      chrome_text(8, y, 132, label(function_names[index], function_names_zh[index]), foreground);
-      literal_text(144, y + 3, 104, functions[index], foreground);
-    }
+    if (mode == 4)
+      literal_text(8, y + 3, 240, view->command_history.entry[index], foreground);
+    else
+      chrome_text(8, y, 240,
+                  mode == 3 ? label(math_names[index], math_names_zh[index])
+                            : label(function_names[index], function_names_zh[index]),
+                  foreground);
   }
+  chrome_text(4, 102, 248,
+              mode == 1 ? label("Left/Right: category", "左右切换分类")
+                        : label("Up/Down: choose", "上下选择"),
+              AX_LCD_DARK);
 }
 /* Keep every mathematical punctuation glyph even without the native font
  * service: UIKit's small ASCII fallback is intended for chrome labels. */
@@ -806,8 +1050,17 @@ static const char* status_message(void) {
   return message;
 }
 static void draw_status(void) {
-  axui_fill(&chrome, 0, 102, 256, 12, AX_LCD_WHITE);
   const char* message = status_message();
+  if (view->natural && !picker() && view->function_mode != 6) {
+    if (calculating || message) {
+      axui_fill(&chrome, 0, 0, 256, 12, AX_LCD_BLACK);
+      chrome_text(4, 0, 248,
+                  calculating ? label("Calculating... ON: cancel", "正在计算；ON取消") : message,
+                  AX_LCD_WHITE);
+    }
+    return;
+  }
+  axui_fill(&chrome, 0, 102, 256, 12, AX_LCD_WHITE);
   if (calculating) {
     chrome_text(4, 102, 170, label("Calculating...", "正在计算…"), AX_LCD_BLACK);
     chrome_text(180, 102, 72, label("ON: Cancel", "ON：取消"), AX_LCD_DARK);
@@ -851,6 +1104,7 @@ static void draw_chrome(void) {
   chrome_text(168, 0, 84,
               home_open        ? label("Send to Home", "发送到主页")
               : workspace_open ? label("Workspace", "工作空间")
+              : variables_open ? label("Variables", "变量")
               : objects_open   ? label("Original objects", "原厂变量")
               : tools_open
                   ? label("Tools", "工具")
@@ -894,6 +1148,10 @@ static void draw_chrome(void) {
     axui_softkeys(&chrome, keys);
     return;
   }
+  if (variables_open) {
+    draw_variables();
+    return;
+  }
   if (objects_open) {
     draw_objects();
     return;
@@ -918,33 +1176,54 @@ static void draw_chrome(void) {
     axui_softkeys(&chrome, keys);
     return;
   }
+  if (view->function_mode == 4) {
+    char detail[20];
+    eigen_snprintf(detail, sizeof(detail), "%u / %u",
+                   view->command_history.count ? view->selected + 1u : 0,
+                   view->command_history.count);
+    section(12, label("History", "历史"), detail);
+    chrome_text(4, 102, 248,
+                history_preview_ready
+                    ? label("Up/Down: history  Recall: complete", "上下浏览；调出完整算式与结果")
+                    : label("Complete saved result unavailable", "完整结果当前不可用"),
+                AX_LCD_DARK);
+    const char* keys[6] = {label("Recall", "调出"),
+                           label("Recall", "调出"),
+                           view->notebook_available ? label("+ Vars", "与变量") : "",
+                           label("Tools", "工具"),
+                           label("Save", "保存"),
+                           label("Exit", "退出")};
+    axui_softkeys(&chrome, keys);
+    return;
+  }
+  if (picker()) {
+    draw_picker();
+    const char* keys[6] = {
+        label("Insert", "插入"),
+        label("Insert", "插入"),
+        view->function_mode == 4 && view->notebook_available ? label("Vars", "变量") : "",
+        label("Tools", "工具"),
+        label("Save", "保存"),
+        label("Exit", "退出")};
+    axui_softkeys(&chrome, keys);
+    return;
+  }
   const char* input_mode =
       view->input_flags & INPUT_ALPHA
           ? (view->input_flags & INPUT_UPPER ? (view->input_flags & INPUT_LOCK ? "ABC*" : "ABC")
                                              : (view->input_flags & INPUT_LOCK ? "abc*" : "abc"))
           : NULL;
-  section(12, label("Expression", "算式"), NULL);
   if (input_mode)
-    literal_text(188, 15, 64, input_mode, AX_LCD_BLACK);
-  else if (view->natural)
-    chrome_text(188, 12, 64, label("Natural", "自然"), AX_LCD_BLACK);
+    literal_text(104, 3, 54, input_mode, AX_LCD_WHITE);
   char detail[20];
-  const char* result_detail = NULL;
-  if (picker()) {
-    unsigned count = view->function_mode == 4   ? view->command_history.count
-                     : view->function_mode == 3 ? sizeof(math_kinds) / sizeof(math_kinds[0])
-                                                : sizeof(functions) / sizeof(functions[0]);
-    eigen_snprintf(detail, sizeof(detail), "%u / %u", count ? view->selected + 1 : 0, count);
-    result_detail = detail;
-  } else if (result_pages) {
+  axui_fill(&chrome, 168, 0, 88, 12, AX_LCD_BLACK);
+  if (result_pages > 1) {
     eigen_snprintf(detail, sizeof(detail), "%u / %u", view->answer_page + 1, result_pages);
-    result_detail = detail;
-  }
-  const char* result_title =
-      picker() ? label(mode_names[view->function_mode], mode_names_zh[view->function_mode])
-      : view->function_mode == 6 ? label("Matrix size", "矩阵大小")
-                                 : label("Result", "结果");
-  section(result_top() - 12, result_title, result_detail);
+    chrome_text(168, 0, 84, detail, AX_LCD_WHITE);
+  } else if (view->function_mode == 0 || view->function_mode == 2)
+    chrome_text(168, 0, 84,
+                view->answer_approximate ? label("Decimal", "小数") : label("Exact", "精确"),
+                AX_LCD_WHITE);
   if (picker())
     draw_picker();
   else if (view->function_mode == 6) {
@@ -957,16 +1236,20 @@ static void draw_chrome(void) {
     chrome_text(126, top + 14, 110, detail, AX_LCD_BLACK);
   } else if (result_empty() && !calculating) {
     chrome_text(8, result_top() + (result_height() - 12) / 2, 240,
-                label("Press Calc to evaluate", "按计算求值"), AX_LCD_DARK);
+                label("Enter: exact   Shift Enter: decimal", "确认：精确值；Shift确认：小数"),
+                AX_LCD_DARK);
   }
   draw_status();
   const char* keys[6] = {
-      label("Calc", "计算"),
+      view->function_mode == 2
+          ? (view->answer_approximate ? label("Exact", "精确") : label("Decimal", "小数"))
+          : label("Calc", "计算"),
       view->function_mode == 2   ? label("Reuse", "使用")
       : view->function_mode == 4 ? label("Recall", "调出")
       : view->function_mode == 5 ? label("Edit", "编辑")
-      : view->function_mode == 6 ? label("Build", "创建")
-                                 : label("Insert", "插入"),
+      : view->function_mode == 6
+          ? label("Build", "创建")
+          : (view->natural ? label("Math", "数学") : label("Insert", "插入")),
       view->function_mode == 2
           ? (result_can_2d ? (result_pages ? label("2D", "二维") : label("Text", "文本"))
                            : (result_pages > 1 ? label("First", "首页") : ""))
@@ -985,9 +1268,16 @@ static void draw(void) {
     previous_valid = 0;
   previous_input_height = height;
   axg_fill(&canvas, (struct axg_rect){0, 0, 256, 127}, 0);
-  if (!tools_open && !objects_open && !workspace_open && !home_open) {
-    draw_input();
-    draw_result();
+  if (variables_open)
+    draw_variable_value();
+  else if (!tools_open && !objects_open && !workspace_open && !home_open) {
+    if (view->function_mode == 4)
+      draw_history();
+    else if (!picker()) {
+      draw_input();
+      axg_fill(&canvas, (struct axg_rect){8, result_top() - 1, 240, 1}, 255);
+      draw_result();
+    }
   }
   flush_canvas();
   if (display_failed)
@@ -995,7 +1285,7 @@ static void draw(void) {
   draw_chrome();
   /* Native-font lists and placeholders overlap the mono canvas. Repaint the
    * next frame completely so leaving them cannot retain gray or text pixels. */
-  if (tools_open || objects_open || workspace_open || home_open || picker() ||
+  if (tools_open || objects_open || variables_open || workspace_open || home_open || picker() ||
       view->function_mode == 6 || result_empty())
     previous_valid = 0;
   if (chrome.status) {
@@ -1032,6 +1322,23 @@ static void insert(const char* s) {
   view->cursor += extra;
   view->replace_end = 0;
   view->input_selection = AXD_NONE;
+}
+static void apply_function(unsigned selected) {
+  if (selected == 19 && !view->natural && !natural_from_expression())
+    return;
+  int status = AXM_OK;
+  if (view->natural && function_arguments[selected]) {
+    char name[16];
+    size_t bytes = strlen(functions[selected]) - 1u;
+    memcpy(name, functions[selected], bytes);
+    name[bytes] = 0;
+    status = axme_function(&editor, name, function_arguments[selected]);
+  } else
+    insert(functions[selected]);
+  if (status)
+    editor_error(status);
+  else
+    view->function_mode = view->selected = 0;
 }
 static char physical_character(ax_u32 key) {
   if (view->input_flags & INPUT_ALPHA) {
@@ -1112,6 +1419,8 @@ static int valid_view(void) {
       (view->math_checkpoint_bytes && view->math_checkpoint[view->math_checkpoint_bytes]) ||
       view->natural > 1 || view->result_text > 1 || view->save_failed > 1 ||
       view->notebook_available > 1 || view->notebook_pending > 1 || view->result_valid > 1 ||
+      view->answer_approximate > 1 || view->answer_is_ans > 1 || view->error_active > 1 ||
+      view->evaluation_mode > CAS_DISPLAY_APPROXIMATE ||
       (view->heap_budget != CAS_ENGINE_HEAP_BUDGET && view->heap_budget != CAS_ENGINE_HEAP_LARGE) ||
       view->command_history.count > HISTORY_COUNT || view->matrix_rows < 2 ||
       view->matrix_rows > AXD_MAX_MATRIX || view->matrix_columns < 2 ||
@@ -1167,13 +1476,21 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
                               .matrix_rows = 2,
                               .matrix_columns = 2,
                               .result_selection = AXD_NONE,
-                              .input_selection = AXD_NONE};
+                              .input_selection = AXD_NONE,
+                              .error_offset = UINT32_MAX};
   }
   if (!valid_view()) {
     view = NULL;
     api = NULL;
     active_session = NULL;
     return AX_E_TYPE;
+  }
+  if (view->error_active && view->error_offset != UINT32_MAX &&
+      view->error_offset <= strlen(view->expression)) {
+    view->natural = view->math_checkpoint_bytes = view->function_mode = view->selected = 0;
+    view->cursor = view->error_offset;
+    view->replace_end = view->expression[view->cursor] ? view->cursor + 1u : 0;
+    view->error_offset = UINT32_MAX;
   }
   if (view->natural) {
     int status = prepare_editor();
@@ -1195,7 +1512,7 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
   tools_open = tool_choice = calculating = 0;
   home_open = 0;
   workspace_open = workspace_choice = 0;
-  objects_open = object_choice = 0;
+  objects_open = object_choice = variables_open = variable_choice = variable_delete = 0;
   original_objects = (struct cas_object_provider){0};
   int redraw = 1;
   for (;;) {
@@ -1231,6 +1548,73 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
       }
       continue;
     }
+    if (variables_open) {
+      struct variable_slice variable;
+      unsigned count = variable_count();
+      if (variable_delete) {
+        if ((key == AX_KEY_F1 || key == KEY_ENTER) && variable_at(variable_choice, &variable)) {
+          size_t after = variable.end + (active_session[variable.end] == '\n');
+          memmove(active_session + variable.begin, active_session + after,
+                  strlen(active_session + after) + 1u);
+          if (variable_choice && variable_choice + 1u == count)
+            --variable_choice;
+          variable_delete = 0;
+        } else if (key == AX_KEY_F6 || key == AX_KEY_ON_C)
+          variable_delete = 0;
+        continue;
+      }
+      if (key == AX_KEY_F6 || key == AX_KEY_ON_C)
+        variables_open = 0;
+      else if (key == AX_KEY_F5)
+        return leave(CAS_UI_SAVE);
+      else if (key == AX_KEY_F4)
+        edit_variable(1);
+      else if (count && (key == AX_KEY_UP || key == AX_KEY_DOWN))
+        variable_choice = (variable_choice + (key == AX_KEY_DOWN ? 1u : count - 1u)) % count;
+      else if (count && key == AX_KEY_F3)
+        variable_delete = 1;
+      else if (count && key == AX_KEY_F2)
+        edit_variable(0);
+      else if (count && (key == AX_KEY_F1 || key == KEY_ENTER) &&
+               variable_at(variable_choice, &variable)) {
+        size_t bytes = variable.name_end - variable.begin;
+        int function = variable.equal > variable.name_end;
+        unsigned arguments = 1;
+        for (size_t i = variable.name_end; i < variable.equal; ++i)
+          arguments += active_session[i] == ',';
+        if (view->natural && function) {
+          if (bytes > 31) {
+            message("Use Linear input for this function name", "此函数名请使用线性输入");
+            variables_open = 0;
+            continue;
+          }
+          char name[32];
+          memcpy(name, active_session + variable.begin, bytes);
+          name[bytes] = 0;
+          int status = axme_function(&editor, name, arguments);
+          if (status)
+            editor_error(status);
+        } else if (view->natural) {
+          int status = axme_insert(&editor, active_session + variable.begin, bytes);
+          if (status)
+            editor_error(status);
+        } else if (bytes + (unsigned)function <
+                   sizeof(view->expression) - strlen(view->expression)) {
+          char* name = editor_allocate((void*)api, bytes + 2u);
+          if (name) {
+            memcpy(name, active_session + variable.begin, bytes);
+            if (function)
+              name[bytes++] = '(';
+            name[bytes] = 0;
+            insert(name);
+            editor_release((void*)api, name);
+          }
+        }
+        variables_open = 0;
+        view->function_mode = view->selected = 0;
+      }
+      continue;
+    }
     if (objects_open) {
       if (key == AX_KEY_F1 || key == AX_KEY_F2 || key == KEY_ENTER)
         import_object();
@@ -1263,13 +1647,19 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
       } else if (key == AX_KEY_UP || key == AX_KEY_DOWN)
         tool_choice = (tool_choice + (key == AX_KEY_DOWN ? 1u : TOOL_COUNT - 1u)) % TOOL_COUNT;
       else if (key == AX_KEY_F1 || key == KEY_ENTER) {
-        if (tool_choice == 8) {
+        if (tool_choice == 7) {
+          tools_open = 0;
+          variables_open = 1;
+          variable_choice = variable_delete = 0;
+          continue;
+        }
+        if (tool_choice == 9) {
           tools_open = 0;
           view->function_mode = view->selected = 0;
           toggle_input_style();
           continue;
         }
-        if (tool_choice == 7) {
+        if (tool_choice == 8) {
           tools_open = 0;
           view->message[0] = 0;
           if (cas_objects_open(api, &original_objects))
@@ -1302,12 +1692,49 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
       continue;
     }
     if (key == KEY_SHIFT) {
-      view->input_flags ^= INPUT_UPPER;
+      if (view->input_flags & INPUT_ALPHA)
+        view->input_flags ^= INPUT_UPPER;
       shift_pending = 1;
       continue;
     }
     unsigned shifted = shift_pending;
     shift_pending = 0;
+    if (shifted && key == KEY_ENTER && !(view->input_flags & INPUT_ALPHA)) {
+      key = AX_KEY_F1;
+      view->function_mode = view->selected = 0;
+    }
+    if ((key == AX_KEY_F1 || key == KEY_ENTER) && view->function_mode == 2) {
+      if (!view->result_valid || !view->answer_is_ans || !active_session) {
+        message("Calculate to switch exact and decimal", "计算后可切换精确值与小数");
+        continue;
+      }
+      view->evaluation_mode =
+          view->answer_approximate ? CAS_DISPLAY_EXACT : CAS_DISPLAY_APPROXIMATE;
+      return leave(CAS_UI_DISPLAY);
+    }
+    if (shifted && !(view->input_flags & INPUT_ALPHA)) {
+      if (key == KEY_NEGATIVE) {
+        if (view->natural) {
+          int status = axme_insert_constant(&editor, "ans");
+          if (status)
+            editor_error(status);
+        } else
+          insert("last");
+        continue;
+      }
+      if (key == KEY_SQUARE) {
+        if (view->natural)
+          natural_wrap(AXM_ROOT);
+        else
+          insert("sqrt(");
+        continue;
+      }
+      if (key == AX_KEY_DOWN) {
+        view->function_mode = view->function_mode == 2 ? 0 : 2;
+        view->selected = 0;
+        continue;
+      }
+    }
     if (shifted && view->natural && !(view->input_flags & INPUT_ALPHA)) {
       if (key == AX_KEY_F3 || key == AX_KEY_F2) {
         int status = key == AX_KEY_F3 ? axme_undo(&editor) : axme_redo(&editor);
@@ -1319,19 +1746,26 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
         natural_parent();
         continue;
       }
-      if (key == AX_KEY_DOWN) {
-        view->function_mode = view->function_mode == 2 ? 0 : 2;
+    }
+    if (!(view->input_flags & INPUT_ALPHA)) {
+      if (key == 16) {
+        variables_open = 1;
+        variable_choice = variable_delete = 0;
+        continue;
+      }
+      if (key >= 21 && key <= 25) {
+        static const unsigned char direct[] = {12, 13, 17, 18, 19};
+        static const unsigned char inverse[] = {21, 22, 23, 20, 19};
+        apply_function((shifted ? inverse : direct)[key - 21u]);
+        continue;
+      }
+      if (key == 17) {
+        view->function_mode = shifted ? 3 : 1;
         view->selected = 0;
         continue;
       }
-      if (key == KEY_SQUARE) {
-        natural_wrap(AXM_ROOT);
-        continue;
-      }
-      if (key == KEY_NEGATIVE) { /* Shift + (-): internal CAS Ans, independent of Home. */
-        int status = axme_insert_constant(&editor, "ans");
-        if (status)
-          editor_error(status);
+      if (key == 18 && view->natural) {
+        natural_wrap(shifted ? AXM_NTH_ROOT : AXM_FRACTION);
         continue;
       }
     }
@@ -1374,6 +1808,13 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
       view->replace_end = 0;
       view->input_selection = AXD_NONE;
       message("Expression cleared", "已清空算式");
+    } else if (view->function_mode == 4 && (key == AX_KEY_LEFT || key == AX_KEY_RIGHT)) {
+      unsigned count = view->command_history.count;
+      if (count)
+        view->selected = (view->selected + (key == AX_KEY_RIGHT ? 1u : count - 1u)) % count;
+    } else if (view->function_mode == 1 && (key == AX_KEY_LEFT || key == AX_KEY_RIGHT ||
+                                            key == AX_KEY_UP || key == AX_KEY_DOWN)) {
+      function_move(key);
     } else if ((key == AX_KEY_LEFT || key == AX_KEY_RIGHT || key == AX_KEY_UP ||
                 key == AX_KEY_DOWN) &&
                (view->function_mode == 5 || (view->function_mode == 2 && !result_pages) ||
@@ -1513,19 +1954,7 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
       if (view->function_mode == 3) {
         apply_template();
       } else if (view->function_mode) {
-        int status = AXM_OK;
-        if (view->natural && function_arguments[view->selected]) {
-          char name[16];
-          size_t bytes = strlen(functions[view->selected]) - 1u;
-          memcpy(name, functions[view->selected], bytes);
-          name[bytes] = 0;
-          status = axme_function(&editor, name, function_arguments[view->selected]);
-        } else
-          insert(functions[view->selected]);
-        if (status)
-          editor_error(status);
-        else
-          view->function_mode = view->selected = 0;
+        apply_function(view->selected);
       } else if (view->natural) {
         view->function_mode = 3;
         view->selected = 0;
@@ -1571,6 +2000,7 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
     } else if (key == AX_KEY_F5) {
       return leave(CAS_UI_SAVE);
     } else if (key == AX_KEY_F1) {
+      view->evaluation_mode = shifted ? CAS_EVAL_APPROXIMATE : CAS_EVAL_EXACT;
       if (view->natural) {
         int status =
             axme_export(&editor, AXME_EIGENMATH, view->expression, sizeof(view->expression), NULL);

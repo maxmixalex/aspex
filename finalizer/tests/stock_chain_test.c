@@ -32,8 +32,9 @@ uint32_t ax_sc_next(uint32_t cluster) {
   return calls == fault ? 0xf0305023u : fat[cluster];
 }
 static void reset(void) {
-  memset(&state, 0, sizeof state);
-  memset(fat, 0, sizeof fat);
+  state = (struct ax_stock_chain){0};
+  for (size_t i = 0; i < sizeof fat / sizeof fat[0]; ++i)
+    fat[i] = 0;
   calls = fault = change_lease = change_geometry = 0;
   owner = (struct ax_stock_journal){.initialized = 1, .lease_owned = 1, .thread = 0x12000};
   native = (struct ax_stock_journal_state){

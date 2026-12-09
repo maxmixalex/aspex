@@ -122,7 +122,8 @@ static int editor_document(void) {
       return 0;
     uint16_t begin = (uint16_t)length;
     if (bytes) {
-      memcpy(editor_source + length, nodes[i].text, bytes);
+      for (size_t j = 0; j < bytes; ++j)
+        editor_source[length + j] = nodes[i].text[j];
       length += (unsigned)bytes;
     } else
       editor_source[length++] = '_';
@@ -371,7 +372,13 @@ static ax_status draw(struct drawing* drawing) {
       math_line(NULL, sx, sy - 7, sx, sy + 2);
       /* This graphics demonstration reads the selected field; a CAS dialect
        * exporter is not part of its executable dependency closure. */
-      strcpy(selected_source, nodes[tree.selected].text);
+      if (tree.selected >= tree.used)
+        return AX_E_TYPE;
+      size_t bytes = strlen(nodes[tree.selected].text);
+      if (bytes >= sizeof(selected_source))
+        return AX_E_TYPE;
+      for (size_t i = 0; i <= bytes; ++i)
+        selected_source[i] = nodes[tree.selected].text[i];
     }
   } else {
     label(4, 63, "Layout exceeds view; F5 deletes");

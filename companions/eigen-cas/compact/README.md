@@ -95,7 +95,7 @@ I/O; a close error never advances the live save receipt.
 The UI keeps eight complete successful calculations with their answers and
 replayable variable snapshots. Checked dual-slot history files survive launch;
 Recall leaves current variables alone and Vars explicitly restores a snapshot.
-The UI uses an explicit 78,336-byte page store with a 512-byte cache, then closes
+The UI uses an explicit 115,200-byte page store with a 512-byte cache, then closes
 its temporary file and releases every cache/allocation before returning. No
 history code, handle or cache is resident in the calculation phase.
 [NOTEBOOK.md](NOTEBOOK.md) documents bounds, storage checks and failure handling.
@@ -158,6 +158,9 @@ python companions/eigen-cas/compact/check_ui.py
 python companions/eigen-cas/compact/check_notebook.py
 python companions/eigen-cas/compact/check_notebook_arm.py --out build/cas-notebook-arm
 python companions/eigen-cas/compact/check_engine.py build/cas-compact
+python companions/eigen-cas/compact/check_special.py build/cas-compact
+python companions/eigen-cas/compact/check_display.py build/cas-compact
+python companions/eigen-cas/compact/check_limits.py build/cas-compact
 python companions/eigen-cas/compact/check_paged_math.py build/cas-compact
 python companions/eigen-cas/compact/check_polynomials.py build/cas-compact
 python companions/eigen-cas/compact/check_paged_arm.py build/cas-compact --out build/cas-compact/paged-arm-contract
@@ -167,6 +170,8 @@ python sdk/tests/check_overlay.py
 python companions/eigen-cas/compact/check_phase.py build/cas-compact
 python companions/eigen-cas/compact/check_phase.py build/cas-compact --offset 4096
 python companions/eigen-cas/compact/check_capacity.py build/cas-compact --out build/cas-compact/capacity-contract
+python companions/eigen-cas/compact/check_capacity.py build/cas-compact --special --out build/cas-compact/special-contract
+python companions/eigen-cas/compact/check_capacity.py build/cas-compact --limits --out build/cas-compact/limit-contract
 ```
 
 Set `ARM_SYSROOT` to the pinned GCC 14.2.1/newlib `usr` directory when it is not
@@ -274,3 +279,7 @@ package. It rejects changed source, mismatched binaries and unlisted resource
 files. Public archives contain no firmware, original-OS state or raw observer
 logs. CI runs the same isolated rebuild; its companion artifact includes the
 source archive and remains separate from the platform artifact.
+
+The phase `0x10006` calculation controls, exact/decimal semantics, variables,
+2D history, syntax locations and numeric-key acceptance inputs are documented in
+[PRODUCT-UI.md](PRODUCT-UI.md).

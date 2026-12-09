@@ -38,6 +38,25 @@ UNARY(fabs, CAS_MATH_FABS)
 BINARY(pow, CAS_MATH_POW)
 BINARY(fmod, CAS_MATH_FMOD)
 BINARY(atan2, CAS_MATH_ATAN2)
+UNARY(erf, CAS_MATH_ERF)
+UNARY(erfc, CAS_MATH_ERFC)
+UNARY(tgamma, CAS_MATH_TGAMMA)
+static double integer_order(unsigned operation, int n, double x) {
+  /* newlib's complete closure is synchronous and has no cooperative poll.
+   * Bound the order-dependent loop before entering that optional module. */
+  if (n < -4096 || n > 4096)
+    stop((char*)"Bessel numeric order exceeds 4096");
+  double value = calculate(operation, x, (double)n);
+  if (!isfinite(value))
+    stop((char*)"Bessel result is not finite");
+  return value;
+}
+extern "C" double jn(int n, double x) {
+  return integer_order(CAS_MATH_JN, n, x);
+}
+extern "C" double yn(int n, double x) {
+  return integer_order(CAS_MATH_YN, n, x);
+}
 int eigen_read_rule(unsigned index, char* output, unsigned capacity) {
   int result = !host || !host->rule ? -1 : host->rule(host->context, index, output, capacity);
   if (result < 0)

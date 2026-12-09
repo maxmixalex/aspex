@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Exercise exact/decimal UI requests through complete fresh engine phases."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+from typing import Any
+
+from check_paged_math import compile_fixture, execute
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("build", type=Path)
+args = parser.parse_args()
+build = args.build.resolve()
+binary = compile_fixture(build / "source/eigenmath-port", build / "product-phase-host")
+rows: list[dict[str, Any]] = []
+for budget in (32768, 49152):
+    session = ""
+
+    def run(
+        expression: str, answer: str, mode: int, *, status: int = 0, budget: int = budget
+    ) -> None:
+        global session
+        previous = session
+        os.environ["ASPEX_TEST_MODE"] = str(mode)
+        os.environ["ASPEX_TEST_ANSWER"] = "previous complete answer"
+        row = execute(binary, expression, "none", enabled=1, session=session, heap_budget=budget)
+        assert row["evaluation_status"] == status and row["answer"].strip() == answer, row
+        assert not row["retained"] and row["engine_peak"] <= budget, row
+        if mode >= 2 or status:
+            assert row["session"] == previous, row
+        session = row["session"]
+        rows.append(dict(row, mode=mode, heap_budget=budget))
+
+    os.environ["ASPEX_TEST_ERROR_OFFSET"] = "2"
+    run("1+)", "syntax error", 0, status=1)
+    os.environ["ASPEX_TEST_ERROR_OFFSET"] = str(2**32 - 1)
+    run("1/0", "divide by zero", 0, status=1)
+    del os.environ["ASPEX_TEST_ERROR_OFFSET"]
+    run("1/3", "1/3", 0)
+    exact = session
+    run("danger=999", "0.3333333333", 3)
+    assert session == exact and "danger=" not in session
+    run("danger=999", "1/3", 2)
+    run("1/7", "0.1428571429", 1)
+    assert "last=quote(1/7)" in session
+    run("", "1/7", 2)
+    run("x", "x", 0)
+    run("x=9", "", 0)
+    run("", "x", 3)
+    run("", "x", 2)
+    run("200!", str(math.factorial(200)), 1)
+    run("", "previous complete answer", 3, status=1)
+    run("", str(math.factorial(200)), 2)
+report = {
+    "status": "PASS",
+    "cases": rows,
+    "phase_version": "0x10006",
+    "original_os_execution": False,
+    "physical_hardware_execution": False,
+}
+(build / "product-phase-host.json").write_text(json.dumps(report, indent=2) + "\n")
+print(json.dumps({"status": "PASS", "case_count": len(rows), "heap_budgets": [32768, 49152]}))

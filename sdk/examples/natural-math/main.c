@@ -53,7 +53,8 @@ int main(void) {
   int rc = axme_load(&editor, samples[0], strlen(samples[0]), 0);
   const char* status = "Arrows move through fields";
   while (rc >= 0) {
-    memset(pixels, 0, sizeof(pixels));
+    for (size_t i = 0; i < sizeof(pixels); ++i)
+      pixels[i] = 0;
     rc = axme_scroll(&editor, 240, 72);
     if (rc)
       break;

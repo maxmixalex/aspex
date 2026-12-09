@@ -24,7 +24,8 @@ int axm_symbol_bitmap(const char* name, uint8_t rows[7]) {
     return AXM_INVALID;
   for (unsigned i = 0; i < sizeof(math_glyphs) / sizeof(math_glyphs[0]); ++i)
     if (!strcmp(name, math_glyphs[i].name)) {
-      memcpy(rows, math_glyphs[i].row, 7);
+      for (unsigned row = 0; row < 7; ++row)
+        rows[row] = math_glyphs[i].row[row];
       return AXM_OK;
     }
   return AXM_UNSUPPORTED;
@@ -323,12 +324,16 @@ static int measure(struct layout* l, uint16_t id, unsigned depth) {
       b->y[i] = i < 2 ? -4 - td : 1 + ba;
     }
   } else if (n->kind == AXM_MATRIX_ROW) {
+    if (!c[0])
+      return AXM_INVALID;
     b->width = c[0]->width;
     b->ascent = c[0]->ascent;
     b->descent = c[0]->descent;
   } else if (n->kind == AXM_GROUP || n->kind == AXM_ABS || n->kind == AXM_VECTOR ||
              n->kind == AXM_LIST || n->kind == AXM_MATRIX || n->kind == AXM_SYSTEM ||
              n->kind == AXM_FUNCTION) {
+    if (!c[0])
+      return AXM_INVALID;
     if (n->kind == AXM_MATRIX) {
       int rc = matrix_grid(l, id);
       if (rc)
@@ -342,6 +347,8 @@ static int measure(struct layout* l, uint16_t id, unsigned depth) {
     b->descent = c[0]->descent;
     b->x[0] = 6 + label;
   } else if (n->kind == AXM_NTH_ROOT) {
+    if (!c[0] || !c[1])
+      return AXM_INVALID;
     b->x[0] = c[1]->width + 8;
     b->x[1] = 0;
     b->y[1] = -maximum(4, c[0]->ascent / 2 + c[1]->descent);
@@ -349,12 +356,16 @@ static int measure(struct layout* l, uint16_t id, unsigned depth) {
     b->ascent = maximum(c[0]->ascent + 3, c[1]->ascent - b->y[1]);
     b->descent = c[0]->descent;
   } else if (n->kind == AXM_STACK) {
+    if (!c[0] || !c[1])
+      return AXM_INVALID;
     b->width = maximum(c[0]->width, c[1]->width);
     b->ascent = 3 + c[0]->ascent + c[0]->descent;
     b->descent = 2 + c[1]->ascent + c[1]->descent;
     b->y[0] = -3 - c[0]->descent;
     b->y[1] = 2 + c[1]->ascent;
   } else if (n->kind == AXM_DERIVATIVE) {
+    if (!c[0] || !c[1] || !c[2])
+      return AXM_INVALID;
     int32_t den = 6 + c[1]->width + c[2]->width;
     int32_t num = 6 + c[2]->width;
     int32_t left = maximum(den, num) + 4;
@@ -368,6 +379,8 @@ static int measure(struct layout* l, uint16_t id, unsigned depth) {
     b->descent = maximum(c[0]->descent, 2 + c[1]->ascent + c[1]->descent);
     b->ascent = maximum(b->ascent, c[2]->ascent - b->y[2]);
   } else if (n->kind == AXM_LIMIT) {
+    if (!c[0] || !c[1] || !c[2] || !c[3])
+      return AXM_INVALID;
     int32_t lower = c[1]->width + c[2]->width + c[3]->width + 12;
     int32_t left = maximum(18, lower);
     b->x[0] = left + 4;
@@ -382,11 +395,15 @@ static int measure(struct layout* l, uint16_t id, unsigned depth) {
         maximum(c[0]->descent,
                 3 + lower_ascent + maximum(c[1]->descent, maximum(c[2]->descent, c[3]->descent)));
   } else if (n->kind == AXM_COMPLEX) {
+    if (!c[0] || !c[1])
+      return AXM_INVALID;
     b->x[1] = c[0]->width + 6;
     b->width = b->x[1] + c[1]->width + 6;
     b->ascent = maximum(c[0]->ascent, c[1]->ascent);
     b->descent = maximum(c[0]->descent, c[1]->descent);
   } else if (n->kind == AXM_INDEFINITE_INTEGRAL) {
+    if (!c[0] || !c[1])
+      return AXM_INVALID;
     b->x[0] = 12;
     b->x[1] = 20 + c[0]->width;
     b->width = b->x[1] + c[1]->width;
@@ -624,7 +641,8 @@ static int append(struct writer* w, const char* s) {
   if (w->text) {
     if (w->used >= w->capacity || n >= w->capacity - w->used)
       return AXM_FULL;
-    memcpy(w->text + w->used, s, n + 1);
+    for (size_t i = 0; i <= n; ++i)
+      w->text[w->used + i] = s[i];
   }
   w->used += n;
   return AXM_OK;
@@ -765,6 +783,12 @@ static int serial(const struct axm_tree* t, uint16_t id, struct writer* w, unsig
     if (rc)
       return rc;
     PUT(")");
+  } else if (n->kind == AXM_FUNCTION && w->dialect == AXM_EIGENMATH && !strcmp(n->text, "log10")) {
+    if (t->nodes[n->child[0]].kind == AXM_COMMA)
+      return AXM_UNSUPPORTED;
+    PUT("(log(");
+    CHILD(0);
+    PUT(")/log(10))");
   } else if (n->kind == AXM_ROW || n->kind == AXM_COMMA || n->kind == AXM_CELLS ||
              n->kind == AXM_STACK) {
     CHILD(0);

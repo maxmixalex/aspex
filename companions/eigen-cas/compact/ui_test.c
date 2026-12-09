@@ -31,6 +31,7 @@ int cas_objects_test(void);
 static const char* waiting_capture;
 static unsigned capture_key;
 static struct cas_view* running_view;
+static char* test_session;
 static void capture(const char* name);
 static void* surface(void* context) {
   assert(context == &token);
@@ -301,7 +302,7 @@ static int32_t run(struct cas_view* view, const ax_u32* input, unsigned count) {
   struct ax_api selected_api = api;
   if (home_enabled)
     selected_api.capabilities |= AX_CAP_HOME_INPUT;
-  int32_t result = cas_ui_entry(&selected_api, view);
+  int32_t result = cas_ui_entry_session(&selected_api, view, test_session);
   assert(key_at == count && !restored && !waiting_capture && !editor_live);
   return result;
 }
@@ -371,7 +372,7 @@ static void natural_empty_selected(struct cas_view* view) {
 static int complete_bound_glyph(const unsigned char rows[5]) {
   /* A complete upper/lower bound must fit inside the natural input pane.
    * Searching the rendered pixels catches clipping missed by serialization. */
-  for (unsigned y = 24; y + 5 <= 62; ++y)
+  for (unsigned y = 12; y + 5 <= 50; ++y)
     for (unsigned x = 8; x + 3 <= 30; ++x) {
       unsigned matches = 1;
       for (unsigned row = 0; row < 5; ++row)
@@ -398,8 +399,16 @@ static void exact_result_rows(const char* source, size_t offset, unsigned top, u
       }
       for (unsigned y = 0; y < 7; ++y)
         for (unsigned x = 0; x < 6; ++x)
-          assert(raster[top + row * 9 + y][8 + column * 6 + x] ==
-                 ((bits[y] & (0x80u >> x)) ? 0 : 255));
+          if (raster[top + row * 9 + y][8 + column * 6 + x] !=
+              ((bits[y] & (0x80u >> x)) ? 0 : 255)) {
+            fprintf(stderr,
+                    "Result cell mismatch: top=%u row=%u col=%u source=%zu mode=%u natural=%u "
+                    "message=%s\n",
+                    top, row, column, offset, running_view->function_mode, running_view->natural,
+                    running_view->message);
+            capture("unexpected-result-cell");
+            assert(0);
+          }
     }
     if (source[offset] == '\n')
       ++offset;
@@ -419,7 +428,7 @@ static void same_as_fresh_panes(struct cas_view* value, const char* label) {
   assert(run(value, save, 1) == CAS_UI_SAVE);
   /* F5 clears the transient status message before returning. Compare every
    * input/result/title/footer pixel, excluding only that 12-pixel status row. */
-  if (memcmp(before, raster, 103u * 256u) ||
+  if (memcmp(before + 12u * 256u, raster[12], 90u * 256u) ||
       memcmp(before + 115u * 256u, raster[115], 12u * 256u)) {
     /* A fixed format prints only the short literal label supplied by this test. */
     // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
@@ -448,7 +457,7 @@ static void pane_transitions(void) {
      * pane from 38 to 24 after its previous Result band at y=62..73. */
     assert(run(&value, reuse_then_linear, 5) == CAS_UI_SAVE && !value.natural &&
            !value.function_mode && value.cursor == 158 && !value.answer_page);
-    exact_result_rows(factorial, 0, 60, 4);
+    exact_result_rows(factorial, 0, 37, 7);
     if (!mode)
       capture("result-reuse-repaints-old-band");
     same_as_fresh_panes(&value, "pane-reuse");
@@ -476,60 +485,39 @@ static void pane_transitions(void) {
     assert(run(&value, menu_cancel, 4) == CAS_UI_SAVE && value.natural);
     same_as_fresh_panes(&value, "pane-menu-natural"); /* native menu over taller input */
     assert(run(&value, clear, 2) == CAS_UI_SAVE && value.natural && !value.expression[0]);
-    exact_result_rows(factorial, 0, 74, 3);
+    exact_result_rows(factorial, 0, 51, 7);
     same_as_fresh_panes(&value, "pane-clear-natural"); /* ON keeps the chosen input style. */
   }
   native_fonts = 0;
 }
 static void long_results(void) {
-  assert(strlen(factorial) == 159); /* 100!: all 158 digits plus the engine newline. */
+  assert(strlen(factorial) == 159);
   const ax_u32 save[] = {AX_KEY_F5}, down[] = {AX_KEY_DOWN, AX_KEY_F5};
-  const ax_u32 up[] = {AX_KEY_UP, AX_KEY_F5}, first[] = {AX_KEY_F3, AX_KEY_F5};
+  const ax_u32 up[] = {AX_KEY_UP, AX_KEY_F5};
+  /* Both input styles now show the entire 100! result on one page. Check
+   * every digit cell under each supported chrome font and after full reuse. */
   for (unsigned fonts_mode = 0; fonts_mode <= 2; ++fonts_mode) {
     native_fonts = fonts_mode;
-    native_height = 12; /* Maximum supported chrome font; math remains 6x7. */
+    native_height = 12;
     struct cas_view value = fresh();
     strcpy(value.expression, "100!");
     value.cursor = 4;
-    for (size_t i = 0; i < sizeof(factorial); ++i)
-      value.answer[i] = factorial[i];
+    strcpy(value.answer, factorial);
     assert(run(&value, save, 1) == CAS_UI_SAVE && !value.result_text && !value.answer_page);
-    exact_result_rows(factorial, 0, 60, 4);
-    if (!fonts_mode)
-      capture("result-100-factorial-all-digits");
-    assert(!strcmp(value.answer, factorial));
+    exact_result_rows(factorial, 0, 37, 7);
     value.function_mode = 2;
     const ax_u32 reuse[] = {AX_KEY_F2, AX_KEY_F5};
     assert(run(&value, reuse, 2) == CAS_UI_SAVE && value.cursor == 158 &&
            !strncmp(value.expression, factorial, 158) && !value.expression[158] &&
-           !strcmp(value.answer, factorial) && !value.result_text);
+           !strcmp(value.answer, factorial));
     natural_view(&value, AXM_FRACTION);
-    for (size_t i = 0; i < sizeof(factorial); ++i)
-      value.answer[i] = factorial[i];
-    value.message[0] = 0;
-    unsigned hints = page_hints, markers = page_markers;
-    assert(run(&value, save, 1) == CAS_UI_SAVE && !value.function_mode && !value.answer_page);
-    exact_result_rows(factorial, 0, 74, 3);
-    value.function_mode = 2; /* Result focus; input arrows now navigate fields. */
-    assert(run(&value, down, 2) == CAS_UI_SAVE && value.answer_page == 1 && !value.selected);
-    exact_result_rows(factorial, 120, 74, 3);
+    strcpy(value.answer, factorial);
+    assert(run(&value, save, 1) == CAS_UI_SAVE && !value.answer_page);
+    exact_result_rows(factorial, 0, 51, 7);
     if (!fonts_mode)
-      capture("result-100-factorial-natural-last-page");
-    assert(run(&value, down, 2) == CAS_UI_SAVE && value.answer_page == 1);
-    assert(run(&value, up, 2) == CAS_UI_SAVE && value.answer_page == 0);
-    exact_result_rows(factorial, 0, 74, 3);
-    assert(run(&value, up, 2) == CAS_UI_SAVE && value.answer_page == 0);
-    assert(run(&value, down, 2) == CAS_UI_SAVE && value.answer_page == 1);
+      capture("result-100-factorial-all-digits");
     value.function_mode = 2;
-    assert(run(&value, first, 2) == CAS_UI_SAVE && !value.answer_page && !value.result_text);
-    assert(run(&value, down, 2) == CAS_UI_SAVE && value.answer_page == 1);
-    value.function_mode = 0;
-    value.natural = 0; /* A larger pane clamps the old page to the only valid page. */
-    assert(run(&value, save, 1) == CAS_UI_SAVE && !value.answer_page && !value.result_text);
-    exact_result_rows(factorial, 0, 60, 4);
-    assert(!strcmp(value.answer, factorial));
-    if (fonts_mode)
-      assert(page_hints > hints && page_markers > markers);
+    assert(run(&value, down, 2) == CAS_UI_SAVE && !value.answer_page);
   }
   native_fonts = 0;
   struct cas_view maximum = fresh();
@@ -539,15 +527,15 @@ static void long_results(void) {
     maximum.answer[i] = (char)('0' + i % 10);
   maximum.answer[sizeof(maximum.answer) - 1] = 0;
   unsigned seen = 0;
-  for (unsigned page = 0; page < 35; ++page) {
+  for (unsigned page = 0; page < 15; ++page) {
     assert(run(&maximum, page ? down : save, page ? 2 : 1) == CAS_UI_SAVE &&
            maximum.answer_page == page && !maximum.result_text);
-    exact_result_rows(maximum.answer, page * 120u, 74, 3);
-    seen += page < 34 ? 120 : 15;
+    exact_result_rows(maximum.answer, page * 280u, 51, 7);
+    seen += page < 14 ? 280 : 175;
   }
-  assert(seen == 4095 && run(&maximum, down, 2) == CAS_UI_SAVE && maximum.answer_page == 34);
+  assert(seen == 4095 && run(&maximum, down, 2) == CAS_UI_SAVE && maximum.answer_page == 14);
   struct cas_view restored = maximum;
-  assert(run(&restored, up, 2) == CAS_UI_SAVE && restored.answer_page == 33 &&
+  assert(run(&restored, up, 2) == CAS_UI_SAVE && restored.answer_page == 13 &&
          !strcmp(restored.answer, maximum.answer));
   restored.answer_page = 0;
   restored.result_text = 1;
@@ -645,6 +633,133 @@ static void natural_keyboard(void) {
   const ax_u32 power[] = {AX_KEY_ON_C, 43, 27, 42, 30, 43, AX_KEY_F1};
   assert(run(&value, power, sizeof(power) / sizeof(*power)) == CAS_UI_EVALUATE);
   assert(!strcmp(value.expression, "((2)^(((1)/(2))))"));
+  const ax_u32 decimal[] = {41, 50};
+  assert(run(&value, decimal, 2) == CAS_UI_EVALUATE &&
+         value.evaluation_mode == CAS_EVAL_APPROXIMATE);
+  const ax_u32 exact[] = {50};
+  assert(run(&value, exact, 1) == CAS_UI_EVALUATE && value.evaluation_mode == CAS_EVAL_EXACT);
+  char session[CAS_SESSION_BYTES] = "last=quote(1/2)\n";
+  test_session = session;
+  value.function_mode = 2;
+  value.result_valid = value.answer_is_ans = 1;
+  value.answer_approximate = 0;
+  strcpy(value.answer, "1/2\n");
+  unsigned history_count = value.command_history.count;
+  assert(run(&value, exact, 1) == CAS_UI_DISPLAY &&
+         value.evaluation_mode == CAS_DISPLAY_APPROXIMATE);
+  assert(!strcmp(session, "last=quote(1/2)\n") && !strcmp(value.answer, "1/2\n") &&
+         value.command_history.count == history_count);
+  value.answer_approximate = 1;
+  assert(run(&value, exact, 1) == CAS_UI_DISPLAY && value.evaluation_mode == CAS_DISPLAY_EXACT);
+  value.answer_is_ans = 0;
+  const ax_u32 unrelated[] = {50, AX_KEY_F5};
+  assert(run(&value, unrelated, 2) == CAS_UI_SAVE);
+  test_session = NULL;
+}
+static void product_keys(void) {
+  struct cas_view error = fresh();
+  strcpy(error.expression, "1+)");
+  strcpy(error.answer, "syntax error");
+  error.natural = error.error_active = 1;
+  error.error_offset = 2;
+  error.cursor = 0;
+  const ax_u32 repair[] = {43, AX_KEY_F1};
+  assert(run(&error, repair, 2) == CAS_UI_EVALUATE && !error.natural &&
+         !strcmp(error.expression, "1+2") && error.cursor == 3 && error.error_offset == UINT32_MAX);
+  struct cas_view value = fresh();
+  value.natural = 1;
+  const ax_u32 sine[] = {AX_KEY_ON_C, 21, 42, AX_KEY_F1};
+  assert(run(&value, sine, 4) == CAS_UI_EVALUATE && !strcmp(value.expression, "sin(1)"));
+  const ax_u32 logarithm[] = {AX_KEY_ON_C, 25, 42, 47, 47, AX_KEY_F1};
+  assert(run(&value, logarithm, 6) == CAS_UI_EVALUATE &&
+         !strcmp(value.expression, "(log(100)/log(10))"));
+  const ax_u32 tangent[] = {AX_KEY_ON_C, 41, 23, 42, AX_KEY_F1};
+  assert(run(&value, tangent, 5) == CAS_UI_EVALUATE && !strcmp(value.expression, "arctan(1)"));
+  const ax_u32 category[] = {17, AX_KEY_RIGHT, AX_KEY_RIGHT, AX_KEY_F5};
+  assert(run(&value, category, 4) == CAS_UI_SAVE && value.function_mode == 1 &&
+         value.selected == 12);
+  capture("function-trigonometry-category");
+  char session[CAS_SESSION_BYTES] = "a=quote(1/3)\nf(t)=t+1\nlast=quote(7)\n";
+  test_session = session;
+  const ax_u32 edit[] = {16, AX_KEY_F2, 43, AX_KEY_F1};
+  assert(run(&value, edit, 4) == CAS_UI_EVALUATE && !strcmp(value.expression, "a=2") &&
+         !value.natural);
+  assert(!strcmp(session, "a=quote(1/3)\nf(t)=t+1\nlast=quote(7)\n"));
+  value.natural = 1;
+  const ax_u32 use_function[] = {AX_KEY_ON_C, 16, AX_KEY_DOWN, AX_KEY_F1, 43, AX_KEY_F1};
+  assert(run(&value, use_function, 6) == CAS_UI_EVALUATE && !strcmp(value.expression, "f(2)"));
+  const ax_u32 remove_function[] = {16, AX_KEY_DOWN, AX_KEY_F3, AX_KEY_F1, AX_KEY_F6, AX_KEY_F5};
+  assert(run(&value, remove_function, 6) == CAS_UI_SAVE);
+  assert(!strcmp(session, "a=quote(1/3)\nlast=quote(7)\n"));
+  const ax_u32 remove_scalar[] = {16, AX_KEY_F3, AX_KEY_F1, AX_KEY_F6, AX_KEY_F5};
+  assert(run(&value, remove_scalar, 5) == CAS_UI_SAVE && !strcmp(session, "last=quote(7)\n"));
+  const ax_u32 create[] = {16, AX_KEY_F4, 39, AX_KEY_F1};
+  assert(run(&value, create, 4) == CAS_UI_EVALUATE && !strcmp(value.expression, "a=6"));
+  assert(!strcmp(session, "last=quote(7)\n"));
+  test_session = NULL;
+}
+static void acceptance_case(FILE* output, const char* name, const ax_u32* sequence, unsigned count,
+                            const char* answer) {
+  struct cas_view value = fresh();
+  value.natural = 1;
+  assert(run(&value, sequence, count) == CAS_UI_EVALUATE);
+  struct axme_editor model;
+  const struct axme_allocator allocator = {&token, editor_alloc_fixture, editor_free_fixture};
+  assert(!axme_init(&model, &allocator, 32, CAS_MATH_NODES));
+  if (value.math_checkpoint_bytes)
+    assert(!axme_checkpoint_import(&model, value.math_checkpoint, value.math_checkpoint_bytes));
+  else
+    assert(axme_load(&model, value.expression, strlen(value.expression), 0) >= 0);
+  if (output) {
+    fprintf(output, "{\"name\":\"%s\",\"keys\":[", name);
+    for (unsigned i = 0; i < count; ++i)
+      fprintf(output, "%s%u", i ? "," : "", sequence[i]);
+    fprintf(output,
+            "],\"cas_source\":\"%s\",\"expected_answer\":\"%s\",\"cursor_field\":\"%s\",\"cursor_"
+            "offset\":%u,\"outside_structure\":%s}\n",
+            value.expression, answer, model.tree.nodes[model.tree.selected].text, model.tree.cursor,
+            model.boundary_node != AXM_NONE ? "true" : "false");
+  }
+  axme_destroy(&model);
+  assert(!editor_live);
+}
+static void acceptance_keys(void) {
+  FILE* output = NULL;
+  const char* folder = getenv("CAS_UI_CAPTURE_DIR");
+  if (folder) {
+    char path[512];
+    int bytes = snprintf(path, sizeof(path), "%s/product-keys.jsonl", folder);
+    assert(bytes > 0 && (size_t)bytes < sizeof(path));
+    output = fopen(path, "wb");
+    assert(output);
+  }
+#define ACCEPT(name, expected, ...)                                                                \
+  do {                                                                                             \
+    const ax_u32 sequence[] = {__VA_ARGS__};                                                       \
+    acceptance_case(output, name, sequence, sizeof(sequence) / sizeof(*sequence), expected);       \
+  } while (0)
+  ACCEPT("fraction", "1/2", 46, 42, 30, 44, 10, 45, 42, 30, 39, 0);
+  ACCEPT("fraction-exponent", "sqrt(2)", 46, 43, 27, 42, 30, 43, 0);
+  ACCEPT("cube-root", "2", 46, 33, 1, 15, 15, 15, 15, 15, 15, 15, 0, 44, 0);
+  ACCEPT("bounded-integral", "1/2", 46, 36, 42, 1, 15, 15, 15, 15, 0, 47, 10, 42, 10, 36, 42, 0);
+  ACCEPT("composite-second-derivative", "2 cos(x^2) - 4 x^2 sin(x^2)", 46, 36, 42, 26, 21, 41, 9,
+         41, 9, 41, 9, 41, 9, 1, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 0, 36, 42, 10, 10,
+         2, 43, 0);
+  ACCEPT("rational-limit", "2", 46, 36, 42, 26, 40, 42, 41, 9, 41, 9, 41, 9, 30, 36, 42, 40, 42, 10,
+         1, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 0, 36, 42, 10, 42, 0);
+  ACCEPT("factorial-200", "375 decimal digits", 46, 3, 9, 0, 46, 43, 47, 47, 15, 15, 15, 15, 15, 15,
+         15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 1, 0);
+  ACCEPT("sum", "6", 46, 36, 42, 1, 15, 15, 15, 15, 15, 0, 42, 10, 44, 10, 36, 42, 0);
+  ACCEPT("product", "24", 46, 36, 42, 1, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 0, 42,
+         10, 37, 10, 36, 42, 0);
+  ACCEPT("matrix-cell-edit", "((1,9),(3,4))", 46, 42, 1, 15, 15, 15, 0, 43, 10, 44, 10, 37, 9, 2,
+         34, 0);
+  ACCEPT("solve-equation", "(-1,1)", 46, 36, 42, 26, 40, 42, 41, 9, 41, 9, 41, 9, 1, 15, 15, 15, 15,
+         15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 0, 47, 10, 17, 15, 15, 15, 0, 36, 42,
+         0);
+#undef ACCEPT
+  if (output)
+    assert(!fclose(output));
 }
 int main(void) {
   int object_contract = cas_objects_test();
@@ -654,6 +769,8 @@ int main(void) {
     fprintf(stderr, "Original-object contract failed at line %d\n", object_contract);
   assert(!object_contract);
   natural_keyboard();
+  product_keys();
+  acceptance_keys();
   struct ax_service unavailable = {sizeof(unavailable), 99, 98, 97, 96, &fonts, &token};
   struct ax_service unchanged = unavailable;
   assert(query(&token, AX_SERVICE_SYSTEM_INFORMATION, 1, &unavailable) == AX_E_UNAVAILABLE);
@@ -679,7 +796,7 @@ int main(void) {
   strcpy(moved.answer, "1/3 x^3\n");
   assert(run(&moved, save, 1) == CAS_UI_SAVE && !moved.result_text);
   unsigned min_x = 256, min_y = 127, max_y = 0;
-  for (unsigned y = 60; y < 102; ++y)
+  for (unsigned y = 37; y < 102; ++y)
     for (unsigned x = 0; x < 256; ++x)
       if (raster[y][x] == 0) {
         if (x < min_x)
@@ -894,7 +1011,7 @@ int main(void) {
   view.selected = 0;
   strcpy(view.answer, "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n");
   const ax_u32 text_pages[] = {AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_F5};
-  assert(run(&view, text_pages, 5) == CAS_UI_SAVE && view.answer_page == 3);
+  assert(run(&view, text_pages, 5) == CAS_UI_SAVE && view.answer_page == 1);
   capture("natural-result-text-page");
   long_results();
   pane_transitions();

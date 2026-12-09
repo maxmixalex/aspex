@@ -150,6 +150,9 @@ static void editor_defaults(void) {
   view.math_checkpoint[0] = 0;
   view.math_checkpoint_bytes = view.input_flags = view.result_valid = 0;
   view.result_text = view.answer_page = view.function_mode = view.selected = view.replace_end = 0;
+  view.answer_approximate = view.answer_is_ans = view.evaluation_mode = 0;
+  view.error_active = 0;
+  view.error_offset = UINT32_MAX;
 }
 int main(void) {
   const struct ax_api* api = aspex_api();
@@ -208,8 +211,9 @@ int main(void) {
       result = released != AX_OK ? released : request;
       break;
     }
-    if (request == CAS_UI_EVALUATE) {
-      view.notebook_pending = 0;
+    if (request == CAS_UI_EVALUATE || request == CAS_UI_DISPLAY) {
+      if (request == CAS_UI_EVALUATE)
+        view.notebook_pending = 0;
       struct cas_evaluation evaluation = {CAS_PHASE_VERSION,
                                           sizeof(evaluation),
                                           &view,
@@ -223,10 +227,11 @@ int main(void) {
                                           0,
                                           0};
       result = cas_evaluate_phase(api, &evaluation);
-      view.result_valid = result == AX_OK && evaluation.status == 0;
+      if (request == CAS_UI_EVALUATE)
+        view.result_valid = result == AX_OK && evaluation.status == 0;
       if (result != AX_OK)
         break;
-      if (evaluation.status == 0)
+      if (request == CAS_UI_EVALUATE && evaluation.status == 0)
         view.notebook_pending = 1;
       if (evaluation.exit_requested && !save())
         break;

@@ -7,5 +7,5 @@ Checks: >-
   performance-*,
   portability-simd-intrinsics
 WarningsAsErrors: '*'
-HeaderFilterRegex: '(^|/)(apps|bootstrap|catalog|hardware|integration|migration|runtime|sdk|services|storage)/'
+HeaderFilterRegex: '(^|/)(apps|bootstrap|catalog|finalizer|hardware|integration|migration|runtime|sdk|services|storage)/'
 FormatStyle: file

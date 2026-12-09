@@ -35,7 +35,7 @@ struct record {
 struct io_record {
   ax_u32 opens, seeks, reads, bytes, closes, sizes;
   ax_u32 rule_opens, rule_seeks, rule_reads, rule_bytes, rule_closes, rule_sizes;
-} fixture_io, fixture_io_records[32];
+} fixture_io, fixture_io_records[64];
 static void* allocate(void* context, ax_u32 bytes) {
   (void)context;
   if (fixture_fail_after_allocation && fixture_calls >= fixture_fail_after_allocation)

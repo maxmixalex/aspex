@@ -10,7 +10,15 @@ int* __errno(void) {
 int32_t cas_math_entry(double a, double b, double* result) {
   if (!result)
     return -1;
-#ifdef CAS_MATH_BINARY
+#ifdef CAS_MATH_FINITE_INPUT
+  if (!isfinite(a))
+    return -1;
+#endif
+#if defined(CAS_MATH_INTEGER_ORDER)
+  if (!(b >= -4096 && b <= 4096) || b != (int)b)
+    return -1;
+  *result = CAS_MATH_FUNCTION((int)b, a);
+#elif defined(CAS_MATH_BINARY)
   *result = CAS_MATH_FUNCTION(a, b);
 #else
   (void)b;

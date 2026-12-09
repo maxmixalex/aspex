@@ -110,7 +110,10 @@ int main(void) {
     load(samples[i]);
     assert(axme_export(&editor, AXME_NEUTRAL, output, sizeof(output), NULL) == 0);
     char again[16384];
-    strcpy(again, output);
+    size_t bytes = strlen(output) + 1;
+    assert(bytes <= sizeof(again));
+    for (size_t j = 0; j < bytes; ++j)
+      again[j] = output[j];
     assert(axme_load(&editor, again, strlen(again), 0) >= 0);
     render();
   }
@@ -125,7 +128,8 @@ int main(void) {
          !strcmp(output, "( x + 1 )"));
   assert(axme_extract(&editor, denominator, output, sizeof(output)) == 0 &&
          !strcmp(output, "sqrt( 3 )"));
-  strcpy(output, "guard");
+  for (size_t j = 0; j < sizeof("guard"); ++j)
+    output[j] = "guard"[j];
   assert(axme_extract(&editor, numerator, output, 3) == AXM_FULL && !strcmp(output, "guard"));
   assert(axme_insert(&editor, "4", 1) == 0 && editor.source_spans == NULL);
   assert(axme_undo(&editor) == 0);
@@ -146,13 +150,24 @@ int main(void) {
   assert(axme_navigate(&editor, logical_left, AXD_NEXT) == logical_right);
   assert(axme_extract(&editor, logical_right, output, sizeof(output)) == 0 &&
          !strcmp(output, "(1/2)"));
+  /* Source extraction retains memmove semantics inside the owned source buffer. */
+  load("123456+(x+1)");
+  uint16_t overlap_node = axme_navigate(&editor, editor.tree.root, AXD_FIRST_CHILD);
+  assert(axme_extract(&editor, overlap_node, editor.source + 1, editor.source_length) == 0);
+  assert(!strcmp(editor.source + 1, "123456"));
+  load("sqrt(x+123)");
+  overlap_node = axme_navigate(&editor, editor.tree.root, AXD_FIRST_CHILD);
+  assert(axme_extract(&editor, overlap_node, editor.source + 4, editor.source_length - 3) == 0);
+  assert(!strcmp(editor.source + 4, "x+123"));
   /* Nested typography remains structural, without a fixed sample depth. */
   char nested[512] = "theta";
   for (unsigned i = 0; i < 24; ++i) {
     size_t count = strlen(nested);
     assert(count + 7 < sizeof(nested));
-    memmove(nested + 5, nested, count);
-    memcpy(nested, "sqrt(", 5);
+    for (size_t j = count; j; --j)
+      nested[j + 4] = nested[j - 1];
+    for (unsigned j = 0; j < 5; ++j)
+      nested[j] = "sqrt("[j];
     nested[count + 5] = ')';
     nested[count + 6] = 0;
     load(nested);
@@ -241,7 +256,8 @@ int main(void) {
   load("infinity");
   assert(editor.tree.nodes[editor.tree.root].kind == AXM_TEXT);
   load("list(1)");
-  strcpy(output, "unchanged");
+  for (size_t j = 0; j < sizeof("unchanged"); ++j)
+    output[j] = "unchanged"[j];
   assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == AXM_UNSUPPORTED &&
          !strcmp(output, "unchanged"));
   load("x");
@@ -329,6 +345,21 @@ int main(void) {
   assert(axme_insert(&editor, "X", 1) == 0);
   assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
          !strcmp(output, "aXef"));
+  /* Node names/exponents stop exactly at the 31-byte payload boundary. */
+  char boundary_name[33];
+  for (unsigned i = 0; i < 31; ++i)
+    boundary_name[i] = 'a';
+  boundary_name[31] = 0;
+  load("x");
+  assert(axme_function(&editor, boundary_name, 1) == 0);
+  assert(axme_undo(&editor) == 0);
+  source("x");
+  boundary_name[31] = 'a';
+  boundary_name[32] = 0;
+  assert(axme_function(&editor, boundary_name, 1) == AXM_INVALID);
+  assert(axme_power(&editor, boundary_name) == AXM_INVALID);
+  assert(axme_wrap(&editor, (enum axm_kind)UINT32_MAX) == AXM_INVALID);
+  source("x");
   load("x/2");
   assert(axme_select_node(&editor, editor.tree.root) == 0);
   assert(axme_function(&editor, "f", 3) == 0);
@@ -362,6 +393,14 @@ int main(void) {
   char checkpoint[8192];
   size_t checkpoint_bytes;
   assert(axme_checkpoint_export(&editor, checkpoint, sizeof(checkpoint), &checkpoint_bytes) == 0);
+  for (size_t short_capacity = 0; short_capacity < checkpoint_bytes; ++short_capacity) {
+    char guarded[8192];
+    for (size_t i = 0; i < sizeof(guarded); ++i)
+      guarded[i] = '!';
+    assert(axme_checkpoint_export(&editor, guarded, short_capacity, NULL) == AXM_FULL);
+    for (size_t i = 0; i < sizeof(guarded); ++i)
+      assert(guarded[i] == '!');
+  }
   assert(axme_checkpoint_import(&editor, checkpoint, checkpoint_bytes - 1) == 0);
   render();
   assert(axme_insert(&editor, "9", 1) == 0);

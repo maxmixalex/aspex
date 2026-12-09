@@ -21,6 +21,11 @@ enum cas_math_operation {
   CAS_MATH_FABS,
   CAS_MATH_FMOD,
   CAS_MATH_ATAN2,
+  CAS_MATH_ERF,
+  CAS_MATH_ERFC,
+  CAS_MATH_JN,
+  CAS_MATH_YN,
+  CAS_MATH_TGAMMA,
   CAS_MATH_COUNT
 };
 typedef int32_t (*cas_math_fn)(double, double, double*);
