@@ -16,7 +16,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from finalizer.profile import BASE, ENTRY, ENTRY_HOOK_VA, EXTERNAL_CALLS, ORIGINAL_SHA, STAGE
+from finalizer.profile import (
+    BASE,
+    ENTRY,
+    ENTRY_HOOK_VA,
+    EXTERNAL_CALLS,
+    ORIGINAL_SHA,
+    RAW_DIRECTORY_POINTS,
+    STAGE,
+)
+from finalizer.raw_directory import RawDirectoryEvidence, RawSlot
 from firmware.compatibility import profile_bytes
 from firmware.sb_gate import GateReport, inspect
 from tools.model_checkpoint import digest
@@ -161,6 +170,13 @@ class Bindings:
             self.sections, self.gate, BASE, "host" if address < 0x100000 else "hvmi", address, 8
         )
 
+    def raw_directory_points(self) -> dict[str, dict[str, Any]]:
+        points = {}
+        for name, (address, expected) in RAW_DIRECTORY_POINTS.items():
+            require(self.code(address).hex() == expected, "Raw directory source binding: " + name)
+            points[name] = {"address": address, "bytes_hex": expected}
+        return points
+
 
 class Journal:
     """Streaming evidence with explicit hard bounds and a complete gzip trailer."""
@@ -229,13 +245,19 @@ class Pending:
     thread: int
     sequence: int
     allocation_count: int
+    parent_sequence: int | None = None
 
 
 class FenceObserver:
-    def __init__(self, rsp: ReadOnlyRSP, bindings: Bindings, out: Path) -> None:
+    def __init__(
+        self, rsp: ReadOnlyRSP, bindings: Bindings, out: Path, *, raw_directory: bool = False
+    ) -> None:
         self.r = rsp
         self.bindings = bindings
         self.out = out
+        # Verify optional original points before opening an evidence stream.
+        self.raw_points = bindings.raw_directory_points() if raw_directory else {}
+        self.raw_directory = RawDirectoryEvidence() if raw_directory else None
         self.journal = Journal(out / "fence-events.jsonl.gz")
         self.static = {
             bindings.points[name]["address"]: name
@@ -338,7 +360,33 @@ class FenceObserver:
             "allocation_count_after": count,
         }
         self.returns[call.name] += 1
-        if call.name == "allocate_status":
+        if call.name == "raw_directory_slot":
+            require(
+                self.raw_directory is not None and call.parent_sequence is not None,
+                "Missing raw slot parent",
+            )
+            assert self.raw_directory is not None and call.parent_sequence is not None
+            raw = self.r.read(call.registers["r2"], 32)
+            token = (registers["r0"], registers["r1"])
+            slot = RawSlot(
+                call.registers["r0"],
+                call.registers["r1"],
+                raw,
+                token,
+                call.parent_sequence,
+                self.r.seq,
+            )
+            self.raw_directory.add(slot)
+            result.update(
+                raw_slot_hex=raw.hex(),
+                token=list(token),
+                index=slot.index,
+                directory=slot.directory,
+                parent_entry_wire_seq=call.parent_sequence,
+                slot_buffer_read_wire_seq=slot.buffer_read_wire_seq,
+                raw_handles=self.handles(slot.directory),
+            )
+        elif call.name == "allocate_status":
             result["owner"] = self.r.word(call.registers["r0"])
             result["arguments"] = [call.registers[f"r{i}"] for i in range(1, 4)]
             self.allocation = result
@@ -350,6 +398,12 @@ class FenceObserver:
         elif call.name in ("find_first", "find_next", "close"):
             handle = signed(registers["r0"]) if call.name == "find_first" else call.registers["r0"]
             result["raw_handles"] = self.handles(handle)
+            if self.raw_directory is not None and call.name != "close":
+                if call.name == "find_first" and handle >= 0:
+                    require(
+                        self.raw_directory.directory == handle, "First return directory differs"
+                    )
+                self.raw_directory.completed_find(call.sequence, registers["r0"])
         elif call.name == "release_raw" and self.arena is not None:
             require(call.registers["r0"] == self.arena, "Released a different owner")
             require(count == call.allocation_count, "Private raw release changed public count")
@@ -407,6 +461,66 @@ class FenceObserver:
             raw_handles=self.handles(registers["r0"]) if name == "close" else None,
         )
 
+    def directory_parent(self, thread: int) -> Pending | None:
+        return next(
+            (
+                call
+                for call in reversed(self.pending)
+                if call.thread == thread and call.name in ("find_first", "find_next")
+            ),
+            None,
+        )
+
+    def begin_raw_slot(self, registers: dict[str, int], thread: int, count: int) -> None:
+        parent = self.directory_parent(thread)
+        if (
+            parent is None
+            or registers["r14"] & ~1 != self.raw_points["raw_directory_slot_return"]["address"]
+        ):
+            self.record(
+                "unowned_original_call",
+                name="raw_directory_slot",
+                registers=registers,
+                thread=thread,
+            )
+            return
+        require(self.arena is not None and not self.released, "No raw slot stack owner")
+        assert self.arena is not None
+        require(
+            self.arena + PREFIX_BYTES < registers["r13"] <= self.arena + ARENA_BYTES
+            and self.arena + PREFIX_BYTES < registers["r2"]
+            and registers["r2"] + 32 <= self.arena + ARENA_BYTES,
+            "Raw slot buffer or stack outside owned arena",
+        )
+        # This private original ABI subtracts 76 bytes in find-first, then
+        # 64 in find-next. Its nested stack is word-aligned, not always 8.
+        frame = 140 if parent.name == "find_first" else 64
+        require(
+            registers["r13"] == parent.registers["r13"] - frame
+            and registers["r13"] % 4 == 0
+            and registers["r2"] == registers["r13"] + 12
+            and len(self.pending) < 16,
+            "Raw slot source-bound stack or call bound",
+        )
+        require(
+            not any(call.name == "raw_directory_slot" for call in self.pending),
+            "Nested raw directory slot call",
+        )
+        if parent.name == "find_next":
+            require(registers["r0"] == parent.registers["r0"], "Raw slot directory differs")
+        self.calls["raw_directory_slot"] += 1
+        self.pending.append(
+            Pending("raw_directory_slot", registers, thread, self.r.seq, count, parent.sequence)
+        )
+        self.record(
+            "call_entry",
+            name="raw_directory_slot",
+            registers=registers,
+            thread=thread,
+            allocation_count=count,
+            parent_entry_wire_seq=parent.sequence,
+        )
+
     def at_point(self, name: str, registers: dict[str, int], thread: int, count: int) -> None:
         if name == "forbidden_original_resume":
             raise ValueError("Original manager continuation was reached")
@@ -415,7 +529,31 @@ class FenceObserver:
             self.entry = {"registers": registers, "thread": thread, "allocation_count": count}
             self.static = {point["address"]: label for label, point in self.bindings.points.items()}
             self.static.pop(ENTRY)
+            self.static.update(
+                {
+                    point["address"]: label
+                    for label, point in self.raw_points.items()
+                    if label != "raw_directory_slot_return"
+                }
+            )
             self.record("entry", **self.entry)
+        elif name == "raw_directory_slot":
+            self.begin_raw_slot(registers, thread, count)
+        elif name == "raw_directory_zero_branch":
+            parent = self.directory_parent(thread)
+            if parent is not None:
+                assert self.raw_directory is not None
+                self.raw_directory.zero_branch(parent.sequence, registers["r7"], registers["r1"])
+                if registers["r1"] == 0:
+                    require(
+                        bool(registers["cpsr"] & (1 << 30)), "Raw zero branch lacks actual Z flag"
+                    )
+                    self.record(
+                        "raw_zero_branch",
+                        parent_entry_wire_seq=parent.sequence,
+                        directory=registers["r7"],
+                        registers=registers,
+                    )
         elif name == "ax_fence_run":
             owner = registers["r3"]
             require(
@@ -461,6 +599,8 @@ class FenceObserver:
                     state["seen"] == self.seen + 1 <= 65536 and next_index > self.last_next,
                     "Directory observation order",
                 )
+                if self.raw_directory is not None:
+                    self.raw_directory.selected(raw, signed(state["handle"]))
                 self.seen += 1
                 self.last_next = next_index
                 self.directory_hash.update(raw)
@@ -472,6 +612,17 @@ class FenceObserver:
                 inventory=state,
                 raw_entry_hex=raw.hex() if raw is not None else None,
                 raw_handles=self.handles(signed(state["handle"])),
+                raw_slot_reference=(
+                    {
+                        "index": self.raw_directory.last.index,
+                        "parent_entry_wire_seq": self.raw_directory.last.parent_wire_seq,
+                        "slot_buffer_read_wire_seq": self.raw_directory.last.buffer_read_wire_seq,
+                    }
+                    if raw is not None
+                    and self.raw_directory is not None
+                    and self.raw_directory.last is not None
+                    else None
+                ),
             )
         elif name == "ax_fence_released":
             require(self.released, "No observed raw-release return")
@@ -498,7 +649,15 @@ class FenceObserver:
         self.active.remove(pc)
         response = self.r.command("s")
         require(response.startswith(("T", "S")), "Single-step did not stop")
-        self.record("single_step", address=pc, response=response, after_pc=self.r.reg(15))
+        after_pc = self.r.reg(15)
+        self.record("single_step", address=pc, response=response, after_pc=after_pc)
+        if (
+            self.raw_directory is not None
+            and pc == self.raw_points["raw_directory_zero_branch"]["address"]
+            and self.raw_directory.zero_parent is not None
+            and not self.raw_directory.zero_step_observed
+        ):
+            self.raw_directory.zero_step(after_pc)
         self.sync_points()
 
     def process(self, pc: int) -> None:
@@ -547,6 +706,10 @@ class FenceObserver:
             "no_pending_callbacks": not self.pending,
             "observer_did_not_fail": self.failed is None and not self.journal.failed,
         }
+        raw_directory = self.raw_directory.summary(self.seen) if self.raw_directory else None
+        if raw_directory is not None:
+            checks["every_entry_matches_raw_slot"] = raw_directory["raw_entry_to_slot_proven"]
+            checks["actual_raw_zero_terminator"] = raw_directory["raw_directory_eof_proven"]
         return {
             "checks": checks,
             "diagnostic_pass": all(checks.values()),
@@ -561,7 +724,10 @@ class FenceObserver:
             "full_uninstall_acceptance": False,
             "source_mutation_authorized": False,
             "raw_slot_open_binding_proven": False,
-            "raw_directory_eof_proven": False,
+            "raw_directory_eof_proven": bool(
+                raw_directory and raw_directory["raw_directory_eof_proven"]
+            ),
+            "raw_directory": raw_directory,
             "normal_off_performed": False,
             "physical_device_test": False,
             "journal": self.journal.summary(),

@@ -67,24 +67,24 @@ static unsigned char* aligned_payload(void* raw, size_t alignment) {
   unsigned char* first = (unsigned char*)raw + sizeof(struct c_allocation);
   return first + ((0u - (uintptr_t)first) & (alignment - 1));
 }
-static void* allocation_aligned(size_t alignment, size_t n) {
+static void* allocation_aligned(size_t alignment, size_t n, int* error) {
   const size_t fundamental = _Alignof(max_align_t);
   if (!alignment || (alignment & (alignment - 1)) || alignment > UINT32_MAX) {
-    errno = EINVAL;
+    *error = EINVAL;
     return NULL;
   }
   if (alignment < fundamental)
     alignment = fundamental;
   size_t overhead = sizeof(struct c_allocation) + alignment - 1;
   if (!current_api || overhead > UINT32_MAX || n > UINT32_MAX - overhead) {
-    errno = ENOMEM;
+    *error = ENOMEM;
     return NULL;
   }
   if (!n)
     n = 1;
   void* raw = current_api->mem_alloc(current_api->context, (ax_u32)(n + overhead));
   if (!raw) {
-    errno = ENOMEM;
+    *error = ENOMEM;
     return NULL;
   }
   unsigned char* payload = aligned_payload(raw, alignment);
@@ -95,7 +95,7 @@ static void* allocation_aligned(size_t alignment, size_t n) {
   return payload;
 }
 void* malloc(size_t n) {
-  return allocation_aligned(_Alignof(max_align_t), n);
+  return allocation_aligned(_Alignof(max_align_t), n, &errno);
 }
 void free(void* p) {
   if (p && current_api) {
@@ -103,18 +103,21 @@ void free(void* p) {
     current_api->mem_free(current_api->context, header->raw);
   }
 }
-void* calloc(size_t n, size_t size) {
+static void* allocation_zeroed(size_t n, size_t size, int* error) {
   if (size && n > SIZE_MAX / size) {
-    errno = ENOMEM;
+    *error = ENOMEM;
     return NULL;
   }
   /* ABI allocations, including user bytes, are zeroed. The common allocator
    * also implements this port's deliberate non-null calloc(0, size) behavior. */
-  return allocation_aligned(_Alignof(max_align_t), n * size);
+  return allocation_aligned(_Alignof(max_align_t), n * size, error);
 }
-void* realloc(void* p, size_t n) {
+void* calloc(size_t n, size_t size) {
+  return allocation_zeroed(n, size, &errno);
+}
+static void* allocation_resized(void* p, size_t n, int* error) {
   if (!p)
-    return malloc(n);
+    return allocation_aligned(_Alignof(max_align_t), n, error);
   if (!n) {
     free(p);
     return NULL;
@@ -123,12 +126,12 @@ void* realloc(void* p, size_t n) {
   size_t alignment = old->alignment, bytes = old->size;
   size_t overhead = sizeof(*old) + alignment - 1, old_offset = (uintptr_t)p - (uintptr_t)old->raw;
   if (!current_api || overhead > UINT32_MAX || n > UINT32_MAX - overhead) {
-    errno = ENOMEM;
+    *error = ENOMEM;
     return NULL;
   }
   void* raw = current_api->mem_realloc(current_api->context, old->raw, (ax_u32)(n + overhead));
   if (!raw) {
-    errno = ENOMEM;
+    *error = ENOMEM;
     return NULL;
   }
   unsigned char* payload = aligned_payload(raw, alignment);
@@ -146,50 +149,42 @@ void* realloc(void* p, size_t n) {
   header->alignment = alignment;
   return payload;
 }
+void* realloc(void* p, size_t n) {
+  return allocation_resized(p, n, &errno);
+}
 void* aligned_alloc(size_t alignment, size_t n) {
   if (!alignment || n % alignment) {
     errno = EINVAL;
     return NULL;
   }
-  return allocation_aligned(alignment, n);
+  return allocation_aligned(alignment, n, &errno);
 }
 void* memalign(size_t alignment, size_t n) {
-  return allocation_aligned(alignment, n);
+  return allocation_aligned(alignment, n, &errno);
 }
 int posix_memalign(void** out, size_t alignment, size_t n) {
   if (!alignment || (alignment & (alignment - 1)) || alignment % sizeof(void*))
     return EINVAL;
-  int saved = errno;
-  void* p = allocation_aligned(alignment, n);
-  int error = p ? 0 : errno;
-  errno = saved;
+  int error = 0;
+  void* p = allocation_aligned(alignment, n, &error);
   if (p)
     *out = p;
   return error;
 }
+/* An explicit reentrancy object owns its failure state. Routing through the
+ * plain malloc family would first overwrite the global errno. Runtime scope
+ * access remains foreground-only; this does not enable worker allocation. */
 void* _malloc_r(struct _reent* r, size_t n) {
-  void* p = malloc(n);
-  if (!p)
-    r->_errno = errno;
-  return p;
+  return allocation_aligned(_Alignof(max_align_t), n, &r->_errno);
 }
 void* _calloc_r(struct _reent* r, size_t n, size_t size) {
-  void* p = calloc(n, size);
-  if (!p)
-    r->_errno = errno;
-  return p;
+  return allocation_zeroed(n, size, &r->_errno);
 }
 void* _realloc_r(struct _reent* r, void* p, size_t n) {
-  void* q = realloc(p, n);
-  if (!q && n)
-    r->_errno = errno;
-  return q;
+  return allocation_resized(p, n, &r->_errno);
 }
 void* _memalign_r(struct _reent* r, size_t alignment, size_t n) {
-  void* p = memalign(alignment, n);
-  if (!p)
-    r->_errno = errno;
-  return p;
+  return allocation_aligned(alignment, n, &r->_errno);
 }
 void _free_r(struct _reent* r, void* p) {
   (void)r;

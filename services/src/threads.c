@@ -271,9 +271,36 @@ static ax_status mutex_unlock(void* context, ax_i32 id) {
   struct ax_scope_mutex* m = mutex(s, id);
   return m ? s->thread_backend->mutex_unlock(m->control) : AX_E_HANDLE;
 }
-ax_status ax_threads_end(struct ax_service_scope* s) {
-  if (!s->thread_backend)
-    return AX_OK;
+static ax_status current_argument(void* context, ax_thread_entry expected, void** output) {
+  struct ax_service_scope* s = ax_resource_scope_any(context);
+  if (!s || !s->thread_backend || s->child_scopes)
+    return AX_E_HANDLE;
+  if (!expected || !output)
+    return AX_E_ARGUMENT;
+  const struct ax_thread_backend* b = s->thread_backend;
+  ax_u32 saved = b->enter();
+  void* current = b->current();
+  ax_status status = AX_OK;
+  if (current == s->foreground_thread)
+    *output = 0;
+  else {
+    struct ax_scope_thread* at = s->threads;
+    while (at && at->control != current)
+      at = at->next;
+    if (!at || at->entry != expected)
+      status = AX_E_HANDLE;
+    else
+      *output = at->argument;
+  }
+  b->leave(saved);
+  return status;
+}
+static ax_status retire_workers(void* context, ax_u32 wait) {
+  struct ax_service_scope* s = foreground(context);
+  if (!s)
+    return AX_E_HANDLE;
+  if (wait == 0xffffffffu)
+    return AX_E_ARGUMENT;
   const struct ax_thread_backend* b = s->thread_backend;
   ax_u32 saved = b->enter();
   s->threads_closing = 1;
@@ -286,9 +313,22 @@ ax_status ax_threads_end(struct ax_service_scope* s) {
         return AX_E_BUSY;
   while (s->threads) {
     ax_i32 result;
-    if (join(s, s->threads->token, 0, &result))
-      return AX_E_BUSY;
+    ax_status status = join(s, s->threads->token, 0, &result);
+    if (status == AX_E_BUSY && wait) {
+      --wait;
+      status = b->sleep(1);
+    }
+    if (status)
+      return status;
   }
+  return AX_OK;
+}
+ax_status ax_threads_end(struct ax_service_scope* s) {
+  if (!s->thread_backend)
+    return AX_OK;
+  if (retire_workers(s, 0))
+    return AX_E_BUSY;
+  const struct ax_thread_backend* b = s->thread_backend;
   while (s->mutexes) {
     void* control = s->mutexes->control;
     while (b->mutex_owner(control) == s->foreground_thread)
@@ -308,6 +348,11 @@ const struct ax_threads_api ax_thread_services = {sizeof(ax_thread_services),
                                                   mutex_destroy,
                                                   mutex_lock,
                                                   mutex_unlock};
+const struct ax_threads_context_api ax_thread_context_services = {
+    {sizeof(struct ax_threads_context_api), create, join, sleep_ticks, stop_requested, mutex_create,
+     mutex_destroy, mutex_lock, mutex_unlock},
+    current_argument,
+    retire_workers};
 ax_status ax_threads_query(void* context, struct ax_service* result) {
   struct ax_service_scope* s = ax_resource_scope(context);
   if (!s)
@@ -327,5 +372,14 @@ ax_status ax_threads_query(void* context, struct ax_service* result) {
                                 &ax_thread_services,
                                 s};
   return AX_OK;
+}
+ax_status ax_threads_context_query(void* context, struct ax_service* result) {
+  ax_status status = ax_threads_query(context, result);
+  if (!status) {
+    result->version = AX_THREADS_CONTEXT_VERSION;
+    result->table_bytes = sizeof(ax_thread_context_services);
+    result->table = &ax_thread_context_services;
+  }
+  return status;
 }
 #endif

@@ -19,7 +19,7 @@ from emulator.memory_phases import (
 )
 from tests import test_memory_snapshot
 from tools.json_data import list_value, object_value
-from tools.summarize_memory_phases import MAX_JOURNAL_BYTES, journal
+from tools.summarize_memory_phases import MAX_JOURNAL_BYTES, bind_return_sample, journal
 
 
 class MemoryPhaseAccounting(unittest.TestCase):
@@ -117,6 +117,35 @@ class MemoryPhaseAccounting(unittest.TestCase):
         self.assertEqual(
             summarize_allocations(events, scope=0x4000)["final_observed_live_requested_bytes"], 0
         )
+
+    def test_stopped_release_precedes_its_observer_call_record(self) -> None:
+        sample: dict[str, object] = {
+            "captured_at_actual_return": True,
+            "call_id": 4,
+            "pc": 0x1234,
+            "sp": 0x5678,
+            "wire_seq_before": 10,
+            "wire_seq_after": 20,
+        }
+        call: dict[str, object] = {
+            "id": 4,
+            "return": {"wire_seq": 23, "registers": {"r15": 0x1234, "r13": 0x5678}},
+        }
+        binding = bind_return_sample(sample, call)
+        self.assertEqual(binding["ledger_sequence"], 23)
+        events = [
+            AllocationEvent(3, 0x1000, 74575, True, "allocate", 1),
+            AllocationEvent(23, 0x1000, 0, False, "release", 4),
+        ]
+        self.assertEqual(
+            summarize_allocations(events, 10, 10)["final_observed_live_requested_bytes"], 74575
+        )
+        self.assertEqual(
+            summarize_allocations(events, 23, 23)["final_observed_live_requested_bytes"], 0
+        )
+        for field, value in (("pc", 0x1238), ("sp", 0), ("call_id", 5), ("wire_seq_after", 24)):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "completed call"):
+                bind_return_sample({**sample, field: value}, call)
 
     def test_completed_journal_requires_exact_hash_count_and_byte_budget(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

@@ -27,6 +27,8 @@ struct ax_thread_backend {
 ax_status ax_threads_enable(struct ax_service_scope*, const struct ax_thread_backend*);
 ax_status ax_threads_end(struct ax_service_scope*);
 ax_status ax_threads_query(void*, struct ax_service*);
+ax_status ax_threads_context_query(void*, struct ax_service*);
 extern const struct ax_threads_api ax_thread_services;
+extern const struct ax_threads_context_api ax_thread_context_services;
 extern const struct ax_thread_backend ax_stock_threads;
 #endif

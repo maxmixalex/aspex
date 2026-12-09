@@ -176,3 +176,54 @@ calculation, session save, Shell restoration and normal OFF. A clean memory
 error is a supported result; a capacity claim requires the intended workload
 to complete. Do not lower stack reservations, change page locks or derive an
 admission quota from the not-locked counter to make that claim pass.
+
+## Exact 30121 baseline and real release-return samples
+
+The completed 25-command `aspex31-cas-activation30121-run-r1` uses the exact
+`5ca7abd4…` Core and CAS r8. All journal hashes and bounded pool/pager reads
+were replayed offline. The workload is again `1/3+1/6`, with a 32 KiB evaluator
+ceiling and reported evaluator peak 6,015 bytes. This is an original source-model
+run, not physical-device acceptance and not evidence for the 48 KiB workload.
+
+| Stopped boundary | Physical free | Not locked | Locked | Class 2 virtual free / largest run | Class 4 virtual free / largest run |
+|---|---:|---:|---:|---:|---:|
+| Core loaded, before Shell | 0 | 48 | 27 | 48 / 45 | 63 / 63 |
+| First Shell load returned | 0 | 34 | 41 | 34 / 31 | 63 / 63 |
+| Shell unload returned | 16 | 48 | 27 | 48 / 45 | 63 / 63 |
+| Application image loaded, before invoke | 0 | 38 | 37 | 38 / 18 | 63 / 63 |
+| First CAS UI entry | 0 | 24 | 51 | 24 / 17 | 63 / 63 |
+| CAS engine entry | 0 | 12 | 63 | 36 / 18 | 39 / 39 |
+| First sampled engine allocation high | 0 | 11 | 64 | 35 / 18 | 39 / 39 |
+| CAS engine returned | 2 | 12 | 63 | 36 / 18 | 39 / 39 |
+| Invocation scope cleanup returned | 0 | 36 | 39 | 36 / 18 | 63 / 63 |
+| Application image release returned | 10 | 46 | 29 | 46 / 43 | 63 / 63 |
+| Launch returned after restoration | 10 | 46 | 29 | 46 / 43 | 63 / 63 |
+| Core allocation release returned | 19 | 67 | 8 | 67 / 65 | 63 / 63 |
+
+The engine allocation at `0x81010` uses the original extra virtual region.
+Its 24 virtual pages still consume the same 75-page physical pool. The earlier
+30119 baseline entered its engine with zero free, 11 not locked and 64 locked
+physical pages; 30121 has only one more not-locked page at this particular
+boundary. Original display/cache state and the changed virtual allocation
+placement must not be replaced by a three-page arithmetic assumption.
+
+The Core owner requests 74,575 bytes; Shell requests 55,111; the CAS supervisor
+40,239; UI payload 54,831; engine payload 96,831. The engine's temporary peak
+remains 7,215 API bytes and 7,263 stock-request bytes. Whole-run observed stock
+requests peak at 220,126 bytes, compared with 235,221 in the 30119 baseline.
+This 15,095-byte difference includes changed CAS supervisor/UI code and is not
+solely a Core saving. API payloads peak at 104,046 bytes in both runs. All 25
+observed API allocations are freed, and 374 observed stock allocations have
+373 matched releases; the remaining 420-byte owner is the recorded Bootstrap
+allocation. No other original-OS owners are inferred from that ledger.
+
+The new observer captures a return before its base observer records the
+completed call. Therefore a physical release can be sampled before the
+journal's `call.return.wire_seq`. The summarizer validates the sample's exact
+PC/SP/call identity and captured-read extent against the completed record, then
+uses that same return's later journal sequence for ownership accounting. It
+retains the original physical snapshot sequence, checks that no unrelated
+ownership event intervened, and never edits the raw log. At Core release this
+correctly reports 420 observed request bytes remaining, rather than retaining
+the already-freed 74,575-byte Core just because its completion record follows
+observer-only reads.

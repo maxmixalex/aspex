@@ -24,7 +24,7 @@ from finalizer.observation import (
     Bindings,
     FenceObserver,
 )
-from finalizer.profile import ENTRY, EXTERNAL_CALLS
+from finalizer.profile import ENTRY, EXTERNAL_CALLS, RAW_DIRECTORY_POINTS
 
 ARENA = 0x3000000
 OLD_SP = 0x1142C
@@ -45,6 +45,12 @@ class FixtureBindings:
 
     def code(self, address: int) -> bytes:
         return struct.pack("<II", address, address)
+
+    def raw_directory_points(self) -> dict[str, dict[str, Any]]:
+        return {
+            name: {"address": address, "bytes_hex": self.code(address).hex()}
+            for name, (address, _) in RAW_DIRECTORY_POINTS.items()
+        }
 
 
 class FixtureRSP:
@@ -96,7 +102,10 @@ class FixtureRSP:
             raise AssertionError("Synthetic observer tried a non-step command: " + body)
         self.commands.append(body)
         self.seq += 2
-        self.g["r15"] += 4
+        if self.g["r15"] == 0x3B0C14 and self.g["cpsr"] & (1 << 30):
+            self.g["r15"] = 0x3B0CFE
+        else:
+            self.g["r15"] += 4
         return "T05"
 
 
@@ -111,13 +120,14 @@ class ObserverContract(unittest.TestCase):
         self.addCleanup(self.observer.close)
 
     def stop(self, name: str, **values: int) -> None:
+        points = self.bindings.points | self.bindings.raw_directory_points()
         self.r.g = (
             {f"r{i}": 0 for i in range(16)}
             | {
                 "cpsr": 0x13,
                 "r14": RETURN | 1,
                 "r13": ARENA + ARENA_BYTES - 128,
-                "r15": self.bindings.points[name]["address"],
+                "r15": points[name]["address"],
             }
             | values
         )
@@ -271,6 +281,52 @@ class ObserverContract(unittest.TestCase):
             self.assertEqual(
                 gzip.decompress((Path(other) / "fence-events.jsonl.gz").read_bytes()), b""
             )
+
+    def test_raw_slots_belong_to_nested_original_find_and_actual_zero_return(self) -> None:
+        self.observer.close()
+        target = self.out / "raw"
+        target.mkdir()
+        self.observer = FenceObserver(
+            self.r, cast(Bindings, self.bindings), target, raw_directory=True
+        )
+        self.addCleanup(self.observer.close)
+        self.allocate()
+        parent_sp = ARENA + ARENA_BYTES - 128
+        raw = b"FILE    BIN\x20" + bytes(14) + struct.pack("<HI", 9, 27)
+        self.stop("find_first", r0=ARENA + 140)
+        nested_sp = parent_sp - 140
+        self.r.put_bytes(nested_sp + 12, raw)
+        self.stop("raw_directory_slot", r0=9, r1=0, r2=nested_sp + 12, r13=nested_sp, r14=0x3B0BE9)
+        self.stop("raw_directory_slot_return", r0=51, r1=0, r13=nested_sp)
+        self.r.g.update(r15=RETURN, r0=9, r13=parent_sp)
+        self.observer.process(RETURN)
+        self.r.put(ARENA + 108, 9, 0, 0xFFFFFFFA, 0, 9, 1, 1, 0)
+        self.r.put_bytes(
+            ARENA + 140,
+            struct.pack("<4I", 0x20, 27, 0, 1)
+            + b"FILE.BIN".ljust(16, b"\0")
+            + struct.pack("<II", 51, 0),
+        )
+        self.stop("ax_fence_probe_record", r0=ARENA + 108, r1=ARENA + 140)
+        self.stop("find_next", r0=9, r1=ARENA + 140)
+        nested_sp = parent_sp - 64
+        self.r.put_bytes(nested_sp + 12, bytes(32))
+        self.stop("raw_directory_slot", r0=9, r1=1, r2=nested_sp + 12, r13=nested_sp, r14=0x3B0BE9)
+        self.stop("raw_directory_slot_return", r0=51, r1=32, r13=nested_sp)
+        self.stop("raw_directory_zero_branch", r1=0, r7=9, r13=nested_sp, cpsr=0x40000013)
+        self.r.g.update(r15=RETURN, r0=DIRECTORY_END, r13=parent_sp)
+        self.observer.process(RETURN)
+        report = self.observer.assessment()
+        self.assertTrue(report["raw_directory_eof_proven"])
+        self.assertEqual(report["raw_directory"]["slots"], 2)
+        self.assertFalse(report["raw_slot_open_binding_proven"])
+        self.assertEqual(self.observer.calls["raw_directory_slot"], 2)
+        self.assertEqual(self.observer.returns["raw_directory_slot"], 2)
+        self.assertFalse(self.observer.pending)
+
+        # An unrelated original call may still occur after the owned scan.
+        self.stop("raw_directory_slot", r0=1, r1=9, r2=0, r13=OLD_SP, r14=0x3B0BE9)
+        self.assertEqual(self.observer.calls["raw_directory_slot"], 2)
 
 
 class InstalledSeedContract(unittest.TestCase):

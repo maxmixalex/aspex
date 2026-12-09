@@ -40,3 +40,12 @@ FIXED_DATA = {
     "keyboard_queue_storage": 0xA37C,
     "keyboard_queue": 0xA38C,
 }
+
+# Read-only observer points inside the exact original directory implementation.
+# They add no code or call to the guest. The return is reached by the original
+# find-next BL at 0x3B0BE4; the zero branch follows the actual first-byte read.
+RAW_DIRECTORY_POINTS = {
+    "raw_directory_slot": (0x108D34, "f0b581b0041c0092"),
+    "raw_directory_slot_return": (0x3B0BE8, "0190029100228242"),
+    "raw_directory_zero_branch": (0x3B0C14, "73d0e529dbd00529"),
+}

@@ -20,6 +20,10 @@ ax_status ax_threads_query(void* context, struct ax_service* out) {
   assert(ax_resource_scope(context) && out);
   return AX_E_UNAVAILABLE;
 }
+ax_status ax_threads_context_query(void* context, struct ax_service* out) {
+  assert(ax_resource_scope(context) && out);
+  return AX_E_UNAVAILABLE;
+}
 ax_status ax_threads_end(struct ax_service_scope* scope) {
   assert(!scope->thread_backend && !scope->threads && !scope->mutexes);
   return AX_OK;

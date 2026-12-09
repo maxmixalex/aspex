@@ -70,3 +70,39 @@ success returns 192 after both joins. Running that exact probe repeatedly in
 the original system, observing every task and allocation retirement, is a
 required promotion gate. No original-OS or hardware acceptance is implied by
 the host or ARM boundary fixtures.
+
+## Explicit task contexts and retirement before library finalization
+
+An ID 6 query for version 2 returns `ax_threads_context_api`, a separate
+44-byte ARM table. Version 1 queries still return the original 36-byte table.
+The common prefix retains every existing operation. This does not change the
+ordinary foreground-only allocator or file/UI permissions.
+
+`current_argument` checks the actual current original task while holding the
+existing original enter/leave guard. Foreground calls return a null argument.
+Worker calls return their borrowed creation argument only when the recorded
+entry equals the caller's expected wrapper. A stranger or a different wrapper
+gets `AX_E_HANDLE` without changing the output. No new scheduler hook, task
+field, scope field or shared fallback context is introduced. An SDK can use
+this operation to locate an explicitly owned C-library context; failure must
+not silently select the foreground's context.
+
+`retire_workers` closes creation and requests cooperative stop before waiting.
+It releases foreground-held mutex recursion, then uses the same native
+retirement, execute-pointer and destroy checks as ordinary join. Its finite
+sleep-tick budget covers the entire operation, not each worker separately.
+BUSY leaves unfinished native owners pinned. On success the application still
+owns its data and mutexes, so a library can reclaim worker contexts and execute
+finalizers while its recursive lock remains usable. Only afterward should it
+destroy that lock and release its backing arena. A refusing worker still
+prevents retirement; no forced termination or unsafe finalization is added.
+
+The host provider contract exercises wrapper mismatch, stranger lookup,
+foreground lookup, a returned-but-not-retired worker, total wait exhaustion,
+retained application allocation and a mutex used successfully after retirement.
+The paired ARM loader/Shell contract and service discovery tests remain
+separate from original-OS acceptance. The first exact Core build with this
+addition, version `0x30122`, requests 74,783 bytes: 74,384 initialized bytes,
+328 BSS bytes, a 64-byte header and seven alignment bytes. This is 208 bytes
+more than `0x30121`, still 19 computed 4-KiB pages with 3,041 bytes of margin.
+Neither that arithmetic nor the host contract is a new physical-pool sample.

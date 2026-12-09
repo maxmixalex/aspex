@@ -12,12 +12,18 @@
 #include <sys/types.h>
 #include "stock_services.h"
 #include "aspex_sdk.h"
+#include "include/reent.h"
 extern void* axc_malloc(size_t);
 extern void* axc_calloc(size_t, size_t);
 extern void* axc_realloc(void*, size_t);
 extern void axc_free(void*);
 extern void* axc_aligned_alloc(size_t, size_t);
 extern int axc_posix_memalign(void**, size_t, size_t);
+extern void* _malloc_r(struct _reent*, size_t);
+extern void* _calloc_r(struct _reent*, size_t, size_t);
+extern void* _realloc_r(struct _reent*, void*, size_t);
+extern void* _memalign_r(struct _reent*, size_t, size_t);
+extern void _free_r(struct _reent*, void*);
 extern void axc__exit(int) __attribute__((noreturn));
 extern int _open(const char*, int, ...);
 extern int _close(int);
@@ -135,6 +141,32 @@ int axc_main(void) {
   assert(axc_posix_memalign(&aligned, 3, 32) == EINVAL && aligned == (void*)1 && errno == 19);
   assert(axc_posix_memalign(&aligned, 32, 37) == 0 && !((uintptr_t)aligned & 31) && errno == 19);
   axc_free(aligned);
+  /* The explicit newlib context owns errors even when the foreground Runtime
+   * rejects an allocation. None of these paths may overwrite another errno. */
+  struct _reent local = {0};
+  errno = 73;
+  fail_alloc = 1;
+  assert(!_malloc_r(&local, 12) && local._errno == ENOMEM && errno == 73);
+  local._errno = 0;
+  assert(!_calloc_r(&local, 2, 8) && local._errno == ENOMEM && errno == 73);
+  local._errno = 0;
+  assert(!_realloc_r(&local, NULL, 24) && local._errno == ENOMEM && errno == 73);
+  local._errno = 0;
+  assert(!_memalign_r(&local, 32, 12) && local._errno == ENOMEM && errno == 73);
+  local._errno = 0;
+  assert(!_calloc_r(&local, SIZE_MAX, 2) && local._errno == ENOMEM && errno == 73);
+  local._errno = 0;
+  assert(!_memalign_r(&local, 3, 12) && local._errno == EINVAL && errno == 73);
+  fail_alloc = 0;
+  local._errno = 37;
+  p = _malloc_r(&local, 12);
+  assert(p && local._errno == 37 && errno == 73);
+  p[0] = 91;
+  fail_alloc = 1;
+  assert(!_realloc_r(&local, p, 30) && p[0] == 91 && local._errno == ENOMEM && errno == 73);
+  fail_alloc = 0;
+  _free_r(&local, p);
+  assert(errno == 73);
   assert(!axc_calloc((size_t)-1, 2) && errno == ENOMEM);
   assert(_open("x", O_RDWR) == -1 && errno == ENOTSUP);
   assert(_open("x", O_WRONLY | O_APPEND) == -1 && errno == ENOTSUP);

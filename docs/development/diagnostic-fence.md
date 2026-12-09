@@ -125,6 +125,23 @@ can finish the ordinary release interval. No arena read occurs after release.
 This is diagnostic completion; source mutation, normal OFF, full uninstall and
 physical-device acceptance remain false in its report.
 
+Add `--observe-raw-directory` to observe three additional pinned original
+instruction boundaries without changing the guest. The original `0x108d34`
+call's actual 32-byte buffer and `r1:r0` token are associated with its enclosing
+find call, exact thread and stack frame. Every selected entry must match the
+raw SFN slot's index, token, attributes, size and original byte-copy alias rule.
+LFN slots remain uninterpreted raw bytes. These location words are directory
+position tokens, not first-cluster identifiers.
+
+The optional mode accepts directory EOF only after the same find call reads a
+successful zero slot, reaches the exact `0x3b0c14` branch with its actual Z flag,
+steps naturally to `0x3b0cfe`, and returns the original EOF value. A low-level
+error folded into EOF, an absent branch or a mismatched owner cannot satisfy
+this check. The additional contract tests are
+`python -m unittest tests.test_finalizer_raw_directory tests.test_finalizer_observer`.
+This proves only the observed raw-directory association and termination. It
+does not open files, resolve an ambiguous LFN, or authorize conversion.
+
 自然观察必须绑定三副本完整读回后的停止 NAND、精确 SB、实际代码指纹以及原厂
 调用的返回 PC、线程与 SP。观察器保留全部原始目录项和原厂句柄平面记录；普通 F6
 必须有真实按下／松开事件，QMP 的空成功回应不能替代输入证据。失败启动也会关闭

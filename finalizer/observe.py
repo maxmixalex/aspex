@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE_FILES = (
     "finalizer/observe.py",
     "finalizer/observation.py",
+    "finalizer/raw_directory.py",
     "finalizer/profile.py",
     "emulator/ui.py",
     "emulator/observer_transport.py",
@@ -103,7 +104,9 @@ def installed_seed(seed: Path, receipt_path: Path, candidate: Bindings) -> dict[
     }
 
 
-def install_observer(bindings: Bindings, holders: list[Any]) -> type[ui.BootRSP]:
+def install_observer(
+    bindings: Bindings, holders: list[Any], *, raw_directory: bool = False
+) -> type[ui.BootRSP]:
     original = ui.BootRSP
 
     class NaturalFenceRSP(ui.BootRSP):
@@ -113,7 +116,7 @@ def install_observer(bindings: Bindings, holders: list[Any]) -> type[ui.BootRSP]
             # Publish before observer construction: every startup failure must
             # still close the transport and any partially opened journal.
             holders.append(self)
-            self.fence_observer = FenceObserver(self, bindings, out)
+            self.fence_observer = FenceObserver(self, bindings, out, raw_directory=raw_directory)
 
         def run(self, seconds: float) -> RunStop:
             observer = self.fence_observer
@@ -323,8 +326,14 @@ def main() -> int:
     parser.add_argument("--library-path", type=Path)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--execute", action="store_true")
+    parser.add_argument(
+        "--observe-raw-directory",
+        action="store_true",
+        help="Observe original raw slots and the actual zero terminator",
+    )
     args = parser.parse_args()
     bindings = Bindings(args.candidate_dir)
+    raw_points = bindings.raw_directory_points() if args.observe_raw_directory else {}
     if args.inspect_only:
         require(not args.execute, "Inspect-only cannot execute")
         print(
@@ -333,6 +342,7 @@ def main() -> int:
                     "candidate_sha256": bindings.data["candidate_sha256"],
                     "binding_sha256": digest(bindings.path),
                     "source_points": len(bindings.points),
+                    "raw_directory_points": raw_points,
                     "model_started": False,
                 }
             )
@@ -355,6 +365,7 @@ def main() -> int:
         "model_only": True,
         "candidate_sha256": bindings.data["candidate_sha256"],
         "binding_sha256": digest(bindings.path),
+        "raw_directory_points": raw_points,
         "model": model,
         "installed_seed": seed,
         "sources": sources,
@@ -375,7 +386,7 @@ def main() -> int:
         print(json.dumps({"verified": True, "model_started": False, "out": str(args.out)}))
         return 0
     holders: list[Any] = []
-    original = install_observer(bindings, holders)
+    original = install_observer(bindings, holders, raw_directory=args.observe_raw_directory)
     panel: ui.Panel | None = None
     observer: FenceObserver | None = None
     try:

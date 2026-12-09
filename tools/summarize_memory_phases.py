@@ -97,6 +97,33 @@ def _phase(value: object, source: str, *, name: str | None = None) -> dict[str, 
     }
 
 
+def bind_return_sample(value: object, call: dict[str, object]) -> dict[str, object]:
+    """Bind a stopped sample to a return recorded after observer-only reads.
+
+    The CPU has returned before the physical snapshot, while CatalogObserver
+    writes the completed call record afterward. Keep both wire positions and
+    include this call's returned ownership exactly once in the ledger.
+    """
+    sample = object_value(value)
+    returned = object_value(call["return"])
+    registers = object_value(returned["registers"])
+    if (
+        sample.get("captured_at_actual_return") is not True
+        or sample["pc"] != registers["r15"]
+        or sample["sp"] != registers["r13"]
+        or not int_value(sample["wire_seq_before"])
+        <= int_value(sample["wire_seq_after"])
+        <= int_value(returned["wire_seq"])
+        or sample.get("call_id", call["id"]) != call["id"]
+    ):
+        raise ValueError("Stopped return sample does not match its completed call")
+    return {
+        "ledger_return_call_id": call["id"],
+        "ledger_sequence": returned["wire_seq"],
+        "ledger_boundary": "Same CPU return; completed-call record follows stopped observer reads",
+    }
+
+
 def summarize_run(folder: Path) -> dict[str, object]:
     report = load_object(folder / "report.json")
     if report.get("completed") is not True:
@@ -147,6 +174,7 @@ def summarize_run(folder: Path) -> dict[str, object]:
     owners: list[dict[str, object]] = []
     evaluations: list[dict[str, object]] = []
     notebook: list[dict[str, object]] = []
+    return_samples: dict[int, tuple[dict[str, object], dict[str, object]]] = {}
     for call in journal(folder, observation["calls"]):
         stock.extend(allocation_events(call, "stock"))
         api.extend(allocation_events(call, "api"))
@@ -156,7 +184,13 @@ def summarize_run(folder: Path) -> dict[str, object]:
         entry, returned = object_value(call["entry"]), object_value(call["return"])
         for key in ("phase_memory_entry", "phase_memory_return"):
             if key in call:
-                phases.append(_phase(call[key], source + ":" + key))
+                phase = _phase(call[key], source + ":" + key)
+                if object_value(call[key]).get("captured_at_actual_return") is True:
+                    phase.update(bind_return_sample(call[key], call))
+                phases.append(phase)
+        if "memory_sampled_return" in call:
+            sample = object_value(call["memory_sampled_return"])
+            return_samples[call_id] = sample, bind_return_sample(sample, call)
         category = {
             "cas_phase_ui": "cas-ui",
             "cas_phase_engine": "cas-engine",
@@ -208,7 +242,14 @@ def summarize_run(folder: Path) -> dict[str, object]:
                 )
             )
         if kind == "memory_phase":
-            phases.append(_phase(event["memory"], f"events:memory_phase:{event['wire_seq']}"))
+            sample = object_value(event["memory"])
+            phase = _phase(sample, f"events:memory_phase:{event['wire_seq']}")
+            if sample.get("captured_at_actual_return") is True:
+                call_id = int_value(sample["call_id"])
+                if call_id not in return_samples or sample != return_samples[call_id][0]:
+                    raise ValueError("Memory event differs from its exact completed-call sample")
+                phase.update(return_samples[call_id][1])
+            phases.append(phase)
         if kind in ("shell_module_loaded", "cas_module_loaded", "independent_image_before_invoke"):
             owner = {
                 key: value
@@ -284,7 +325,15 @@ def summarize_run(folder: Path) -> dict[str, object]:
         interval["stock_requests"] = summarize_allocations(stock, start, end)
         interval["api_payloads"] = summarize_allocations(api, start, end)
     for phase in phases:
-        at = int_value(phase["wire_seq_before"])
+        before = int_value(phase["wire_seq_before"])
+        at = int_value(phase.get("ledger_sequence", before))
+        if at != before and any(
+            before < event.sequence <= at and event.call_id != phase["ledger_return_call_id"]
+            for event in (*stock, *api)
+        ):
+            raise ValueError(
+                "Another ownership transition intervened after a stopped return sample"
+            )
         phase["stock_requests_at_checkpoint"] = summarize_allocations(stock, at, at)
         scope = object_value(phase.get("scope", {}))
         if "address" in scope:

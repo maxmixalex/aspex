@@ -167,6 +167,7 @@ const struct ax_thread_backend ax_stock_threads = {sizeof(struct task),
                                                    mutex_idle};
 static const struct ax_resource_backend resources = {.allocate = allocate, .release = release};
 static const struct ax_threads_api* const api = &ax_thread_services;
+static const struct ax_threads_context_api* const extended = &ax_thread_context_services;
 struct work {
   struct ax_service_scope* scope;
   void* owned;
@@ -174,6 +175,10 @@ struct work {
   ax_u32 expected_stop;
   unsigned called;
 };
+static ax_i32 different_entry(void* argument) {
+  (void)argument;
+  return 0;
+}
 static ax_i32 compute(void* argument) {
   struct work* work = argument;
   struct ax_service_scope* s = work->scope;
@@ -183,6 +188,11 @@ static ax_i32 compute(void* argument) {
   ax_i32 unchanged = 1234;
   assert(api->create(s, compute, work, 4096, &unchanged) == AX_E_HANDLE);
   assert(api->join(s, 1, 0, &unchanged) == AX_E_HANDLE && unchanged == 1234);
+  void* local = &unchanged;
+  assert(extended->current_argument(s, different_entry, &local) == AX_E_HANDLE &&
+         local == &unchanged);
+  assert(extended->current_argument(s, compute, &local) == AX_OK && local == argument);
+  assert(extended->retire_workers(s, 0) == AX_E_HANDLE);
   ax_u32 stop = 9;
   assert(api->stop_requested(s, &stop) == AX_OK && stop == work->expected_stop);
   if (work->mutex) {
@@ -197,7 +207,13 @@ static void begin(struct ax_service_scope* scope) {
   ax_resource_scope_begin(scope, 7, &resources);
   struct ax_service query = {.size = sizeof(query)};
   assert(ax_threads_query(scope, &query) == AX_OK && query.table == api);
+  assert(query.version == 1 && query.table_bytes == sizeof(*api));
   assert(query.flags == AX_SERVICE_EXPERIMENTAL && query.context == scope);
+  assert(ax_threads_context_query(scope, &query) == AX_OK && query.table == extended);
+  assert(query.version == 2 && query.table_bytes == sizeof(*extended));
+  assert(extended->tasks.create == api->create && extended->tasks.join == api->join);
+  void* local = scope;
+  assert(extended->current_argument(scope, compute, &local) == AX_OK && !local);
 }
 static void check_exit_barrier(void) {
   struct ax_service_scope scope;
@@ -249,6 +265,8 @@ static void check_join_and_failures(void) {
   assert(api->join(&foreign, thread, 0, &result) == AX_E_HANDLE);
   running = &stranger;
   ax_u32 stop = 99;
+  void* local = &stop;
+  assert(extended->current_argument(&scope, compute, &local) == AX_E_HANDLE && local == &stop);
   assert(api->stop_requested(&scope, &stop) == AX_E_HANDLE && stop == 99);
   assert(!ax_app_mem_alloc(&scope, 4));
   running = &main_task;
@@ -260,9 +278,37 @@ static void check_join_and_failures(void) {
   assert(ax_services_end(&scope) == AX_OK && ax_services_end(&foreign) == AX_OK);
   assert(!live_allocations && created == deleted && !critical_depth);
 }
+static void check_context_retirement(void) {
+  struct ax_service_scope scope;
+  begin(&scope);
+  struct work work = {&scope, ax_app_mem_alloc(&scope, 16), 0, 1, 0};
+  ax_i32 thread;
+  assert(api->mutex_create(&scope, &work.mutex) == AX_OK);
+  assert(api->mutex_lock(&scope, work.mutex, 0) == AX_OK);
+  assert(api->mutex_lock(&scope, work.mutex, 0) == AX_OK);
+  assert(extended->retire_workers(&scope, UINT32_MAX) == AX_E_ARGUMENT && !scope.threads_closing);
+  assert(api->create(&scope, compute, &work, 4096, &thread) == AX_OK);
+  unsigned before = live_allocations;
+  assert(extended->retire_workers(&scope, 0) == AX_E_BUSY && live_allocations == before);
+  assert(scope.threads_closing && mutexes == 1);
+  progress_on_sleep = 1;
+  assert(extended->retire_workers(&scope, 1) == AX_E_BUSY && work.called == 1);
+  assert(live_allocations == before && pending && pending->suspending);
+  assert(extended->retire_workers(&scope, 1) == AX_OK && !pending);
+  progress_on_sleep = 0;
+  assert(mutexes == 1 && live_allocations == before - 1);
+  assert(ax_resource_owned_memory(&scope, work.owned, 16) == AX_OK);
+  /* newlib finalizers can still use their original recursive mutex. */
+  assert(api->mutex_lock(&scope, work.mutex, 0) == AX_OK);
+  assert(api->mutex_unlock(&scope, work.mutex) == AX_OK);
+  assert(api->mutex_destroy(&scope, work.mutex) == AX_OK);
+  assert(extended->retire_workers(&scope, 0) == AX_OK);
+  assert(ax_services_end(&scope) == AX_OK && !live_allocations && !mutexes);
+}
 int main(void) {
   check_exit_barrier();
   check_join_and_failures();
+  check_context_retirement();
   puts("PASS: task return/scheduler barrier, scope retention, foreground guards, mutex recursion, "
        "timed join and failures");
   return 0;
