@@ -5,6 +5,11 @@ original Rev 19148 firmware in the pinned EmuGII model. The 29-step run ended
 with application, Shell and Core release, an original HID handshake and normal
 SAVE/OFF. It is not a physical Rev 17818 result or Aspex 3.1 release approval.
 
+The same AXF and 29-step assertions also passed on the fifteen-page Core30124.
+Its separate [maintenance-module acceptance](maintenance-module-evidence.md)
+records the exact newer candidate, three-image cleanup, USB readiness and
+independent raw replay; the original Core30123 evidence below is preserved.
+
 ## Exact inputs
 
 | Input | SHA-256 |

@@ -6,6 +6,12 @@ The reproducible offline entry points are
 start a model or alter guest state. Private raw observations and generated
 reports remain outside this repository.
 
+The latest three-image comparison is recorded in
+[the Core30124 maintenance-module evidence](maintenance-module-evidence.md).
+It measures fifteen Core pages, four fewer than Core30123, while the USB
+coexistence phase needs one additional page. Its application-entry baseline
+difference is kept separate from the Core saving.
+
 ```sh
 python tools/summarize_memory_phases.py \
   --run /private/activation-run \

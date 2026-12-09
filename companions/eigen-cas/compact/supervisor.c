@@ -111,7 +111,10 @@ int32_t cas_evaluate_phase(const struct ax_api* api, struct cas_evaluation* eval
   int32_t closed = close_rules(&io);
   if (closed != AX_OK)
     status = closed;
-  /* The engine clears callbacks and destroys every AST before this boundary. */
+  /* The engine clears callbacks and destroys every AST before this boundary.
+   * AX_E_RESOURCE can leave Core-owned RAM/transient tokens, with no engine
+   * callback registered. The application must then exit directly to Core's
+   * finish_scope; it may not load another UI or engine phase. */
   int32_t released = ax_overlay_unload(api, &module);
   return released == AX_OK ? status : released;
 }
@@ -206,8 +209,8 @@ int main(void) {
       result = cas_evaluate_phase(api, &evaluation);
       view.result_valid = result == AX_OK && evaluation.status == 0;
       if (result != AX_OK)
-        eigen_snprintf(view.message, sizeof(view.message), "Compute resource failed (%d)", result);
-      else if (evaluation.status == 0)
+        break;
+      if (evaluation.status == 0)
         view.notebook_pending = 1;
       if (evaluation.exit_requested && !save())
         break;

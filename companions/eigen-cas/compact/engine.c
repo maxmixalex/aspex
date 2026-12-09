@@ -3,8 +3,10 @@
 #include "runtime.h"
 #include "eigen_cas.h"
 #include "format.h"
+#include "paged_math.h"
 #include <stdlib.h>
 #include <string.h>
+_Static_assert(CAS_SESSION_BYTES == CAS_ANSWER_BYTES, "export reuses the complete answer extent");
 extern void cas_set_host(const struct cas_host*);
 struct interruption {
   const struct ax_api* api;
@@ -32,6 +34,12 @@ int32_t cas_engine_entry(const struct ax_api* api, const struct cas_host* host,
     return AX_E_ABI;
   if (cas_runtime_begin(api) != AX_OK)
     return AX_E_ABI;
+  if (cas_paged_begin(api) != AX_OK) {
+    /* begin cannot have an arena before allocation; a retained pager owner
+     * must not borrow another host, reset quota, evaluate or retry cleanup. */
+    (void)cas_runtime_end();
+    return AX_E_RESOURCE;
+  }
   cas_set_host(host);
   eigen_configure(request->heap_budget, request->work_limit);
   request->exit_requested = request->live_bytes = request->peak_bytes = request->polls = 0;
@@ -60,6 +68,8 @@ int32_t cas_engine_entry(const struct ax_api* api, const struct cas_host* host,
     if (!answer_copy)
       status = EIGEN_OOM;
     else {
+      /* answer_bytes is the terminated eval output length and the allocation extent. */
+      // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
       memcpy(answer_copy, view->answer, answer_bytes);
       /* Output is no longer borrowed by eval. Reuse that existing buffer for
        * the candidate instead of allocating another full 4 KiB save buffer. */
@@ -69,7 +79,11 @@ int32_t cas_engine_entry(const struct ax_api* api, const struct cas_host* host,
         request->peak_bytes = statistics.peak_bytes;
       request->polls += statistics.poll_count;
       if (status == EIGEN_OK)
+        /* Successful export is terminated within the same 4096-byte capacity. */
+        // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
         memcpy(request->session, view->answer, strlen(view->answer) + 1);
+      /* Restore the exact saved output into its original checked extent. */
+      // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
       memcpy(view->answer, answer_copy, answer_bytes);
       free(answer_copy);
     }
@@ -92,5 +106,6 @@ int32_t cas_engine_entry(const struct ax_api* api, const struct cas_host* host,
   cas_set_host(NULL);
   unsigned retained = cas_runtime_end();
   request->status = status;
-  return request->live_bytes || retained ? AX_E_RESOURCE : AX_OK;
+  return request->live_bytes || retained || cas_paged_statistics()->retained ? AX_E_RESOURCE
+                                                                             : AX_OK;
 }

@@ -15,6 +15,14 @@ from pathlib import Path
 from typing import cast
 
 HERE = Path(__file__).resolve().parent
+PROJECT = Path(
+    os.environ.get(
+        "ASPEX_SOURCE",
+        HERE.parent / "aspex-sdk-snapshot"
+        if (HERE.parent / "aspex-sdk-snapshot").is_dir()
+        else HERE.parents[2],
+    )
+).resolve()
 
 
 def identity_map(value: object) -> dict[str, str]:
@@ -55,6 +63,8 @@ def check(build: Path) -> dict[str, object]:
     if {p.name for p in (port / "src").iterdir() if p.is_file()} != set(engine_sources):
         raise ValueError("Generated engine has an unlisted source")
     verify(port, identity_map(receipt.get("generated_port_files")))
+    sdk_sources = identity_map(receipt.get("sdk_sources"))
+    verify(PROJECT, {"sdk/src/paged.c": sdk_sources["sdk/src/paged.c"]})
     companion_sources = identity_map(receipt.get("companion_sources"))
     verify(
         HERE.parent,
@@ -65,6 +75,8 @@ def check(build: Path) -> dict[str, object]:
                 "compact/format.c",
                 "compact/format.h",
                 "compact/check_engine.py",
+                "compact/paged_math.cpp",
+                "compact/paged_math.h",
             )
         },
     )
@@ -107,12 +119,16 @@ def check(build: Path) -> dict[str, object]:
             "-I" + str(HERE),
             "-I" + str(port / "include"),
             "-I" + str(port / "src"),
+            "-I" + str(PROJECT / "sdk/include"),
+            "-I" + str(PROJECT / "services/include"),
         ]
         sources = [
             *sorted((port / "src").glob("*.cpp")),
             port / "port.cpp",
             HERE.parent / "eigenmath-port/contract.cpp",
             HERE / "format.c",
+            HERE / "paged_math.cpp",
+            PROJECT / "sdk/src/paged.c",
             bridge,
         ]
         commands = []

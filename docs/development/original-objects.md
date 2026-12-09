@@ -73,9 +73,61 @@ numeric routines checks twelve values including314159, the32-bit endpoints and
 the40-bit endpoints, without any original allocation/free or lifetime call.
 That focused firmware execution is not original-OS acceptance.
 
-The `sdk/examples/original-objects` AXF is an original-OS integration probe.
-Set `Z:=314159` and `L9:={2,4,8}` in the original environment, then launch the
-probe from Shell. It enumerates the58 roots, reads Z and L9 through serviceID9,
-and returns314159 only if every value matches. A still-lazy L9 fails explicitly
-with `AX_E_UNAVAILABLE`. The caller must record that outcome rather than
-reporting the probe as a successful read.
+The `sdk/examples/original-objects` version0.2 AXF is an original-OS integration
+probe for four independently prepared roots:
+
+| Root | Ordinal | Required copied value |
+| --- | ---: | --- |
+| Z | 25 | Scalar314159, zero imaginary part |
+| Z0 | 27 | Complex value with real part2 and imaginary part3 |
+| M1 | 38 | Real2×2 matrix with rows1,2 and3,4 |
+| L9 | 56 | Three-element list2,4,8 |
+
+It enumerates all58 roots, checks the scalar and complex value, copies all four
+matrix cells with zero-based coordinates, and then inspects and reads the list.
+A cold lazy list returns `AX_E_UNAVAILABLE` after the first three roots have
+been checked. A different value returns `AX_E_DIRTY`. Neither outcome opens a
+confirmation view or produces a Home result.
+
+Only after all four values match does the app show the copied expectations and
+offer **Send** and **Cancel**. Send returns the verified Z text `314159` through
+the existing `AX_RESULT_HOME_INPUT` contract. Core copies the static application
+text before retiring its image; Bootstrap inserts it only into a validated
+empty original Home editor after all application, Shell and Core owners have
+retired. It does not evaluate or store that text. Cancel, ON, or a Runtime
+without Home exchange returns an ordinary zero result. The app uses no heap;
+its manifest retains an8KiB foreground stack.
+
+The host integration test links this exact app, UIKit and the actual copied
+object provider. It checks all four values, explicit Send/Cancel/ON behavior,
+unsupported Home exchange, malformed service flags, each value mismatch, lazy
+list rejection and failure at every original-memory read. Failed reads never
+draw a success view or produce a Home result, and the original fixture bytes
+remain unchanged. ARM packaging and those host tests are not original-OS
+persistence evidence.
+
+## Save and independent cold-read gate
+
+The pending original-OS gate uses ordinary front-panel input to store the four
+values. It records the exact input edges, the original Home identity and
+independent read-only root decodes, then completes the original save/OFF path.
+No debugger write, synthetic evaluator call or direct root replacement is part
+of this procedure. A second model process must start from that saved checkpoint,
+with the checkpoint's full raw and compressed hashes recorded, before the SDK
+probe is invoked.
+
+The first cold root observation must precede any normal UI evaluation of Z,
+Z0, M1 or L9. If the list is already available, the exact copied cells and list
+elements can be compared with the independent root decoder, followed by the
+normal Home result handoff and another save/OFF. If L9 is lazy, preserve that
+first result as an incomplete cold-read capability. Evaluating L9 normally and
+repeating the probe is useful to locate the missing loading boundary, but it
+does not close the requirement that an application read a saved list without
+the user first opening it.
+
+A future loading service requires a separately verified contract for the
+existing original getter: file backing, original allocation/exception handling,
+temporary references, synchronization and retirement must all be bounded.
+Calling that getter merely because its address is known is insufficient.
+Version1 remains a synchronous copy of available live objects while that
+independent cold-start evidence and loading contract are being established.

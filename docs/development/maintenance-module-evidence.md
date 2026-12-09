@@ -1,0 +1,120 @@
+# On-demand maintenance on the original system
+
+The exact `0x30124` candidate completed a 29-step original-OS model run on
+Rev19148. Core occupies fifteen ordinary physical pages while an application
+runs. Shell and USB/storage maintenance are separate executable owners. This
+is a measured development candidate, not physical Rev17818 or release
+acceptance.
+
+The existing Bootstrap/Home ABI 1.6 remains unchanged. An ordinary update from
+`0x30123` accepted the public AXRT v2 package, returned to the original system,
+and completed normal SAVE/OFF before the independent cold test. The package
+retains the Core/Shell container format; a validated private resource in the
+Shell file supplies the maintenance image.
+
+## Exact inputs and resident allocations
+
+| Owner | Initialized bytes | BSS | Original allocation request | 4 KiB request pages |
+| --- | ---: | ---: | ---: | ---: |
+| Core | 59,832 | 144 | 60,047 | 15 |
+| Shell prefix | 55,136 | 8 | 55,151 | 14 |
+| Maintenance | 18,248 | 272 | 18,527 | 5 |
+
+The whole Runtime package SHA-256 is
+`a05870573da5e9efce36681883bc5c48e8a7c548dc2d09e3e6362011980c36a6`.
+Core ELF is
+`82ace172fd530b0eaf3aaabdba3e0aa35ac38818dbf55524a9fb49585f9785b7`.
+The private maintenance AXRT is
+`807fe92fa8d18b0c587b067b620c40e8af0479b07d8c8b7afe3e2b98198422ff`.
+
+The Shell omits an 18,752-byte resource tail from its resident allocation.
+The independent oracle checks every initialized byte, relocation and fresh
+BSS. It adjusts references to canonical BSS by the omitted extent and rejects
+references into the omitted tail. It does not accept a smaller file size as
+proof of a smaller physical allocation.
+
+## Physical page comparison
+
+The same C worker AXF was used for `0x30123` and `0x30124`. These are original
+ordinary-pool **locked-page counts**, not an application heap quota:
+
+| Actual stopped boundary | Core30123 | Core30124 | Interpretation |
+| --- | ---: | ---: | --- |
+| Core entered, before Shell | 27 | 23 | Four fewer locked pages |
+| First Shell load returned | 41 | 37 | Four fewer locked pages |
+| USB start returned | 51 | 52 | Maintenance coexistence costs one more page |
+| First application invocation | 43 | 38 | Includes a one-page baseline difference |
+| Final scope cleanup, before Core release | 28 | 23 | Core still resident |
+| Actual Core allocation release returned | 9 | 8 | Original/session baseline differs by one |
+
+The final release therefore removes nineteen pages from the old run and
+fifteen from the new run. Only four pages, or 16 KiB, are attributed to the
+Core reduction. The additional page at the application-entry comparison is
+not attributed to this change. Unlocked pages include original pager resources
+and are not automatically available to `malloc`. Cold archive operation and
+larger application workloads require their own measured budgets.
+
+## Completed lifecycle and independent replay
+
+The cold test transferred and read back the unchanged C worker AXF through a
+standard Linux USB storage host, ran it twice, reloaded Shell after each
+return, exited Runtime, verified original HID, and completed normal SAVE/OFF.
+Each application invocation ran eight original tasks, including numeric
+formatting, cross-thread allocation/free, bounded newlib OOM, reuse and
+cooperative finalization. The application bytes and C assertions remain those
+documented in [the C worker acceptance](c-workers-original-evidence.md).
+
+Independent replay checked 1,145,710 continuous raw RSP records and 9,206
+register snapshots. It separately replayed 432 exact memory-read packets for
+the executable owners and thirteen USB owner snapshots. This verified:
+
+- Three Shell loads with the independently relocated prefix and fresh BSS.
+- One maintenance load with its own imports, exports and exact code identity.
+- All seventeen active SCSI callbacks pointing into that maintenance image.
+- DMA, guarded worker stack, file/volume and callback ownership before host
+  connection, and complete original table restoration before unloading.
+- Real allocation-release returns followed by zero module descriptors.
+- No Shell or maintenance image at either ordinary application entry.
+- Erasure of 165,453 Shell allocation bytes across three lifetimes, 18,527
+  maintenance bytes, 60,047 Core bytes, and 116,718 application bytes.
+
+No original-system memory/register writes were supplied through RSP after the
+test commands began. The model's physical USB host staging is a separate
+documented channel. Its standard host file checks are retained with the raw
+execution journals. These records do not establish physical-device timing.
+
+## Readiness and measured loading cost
+
+The first cold attempt stopped before maintenance loading completed: the old
+host harness treated an initialized original USB controller as an MSC-ready
+device. It received the original `03F0:D507` HID descriptor, with an interrupt
+endpoint. No maintenance entry, MSC start or application invocation occurred.
+The failed run and all outstanding owner records are preserved separately.
+
+The successful harness first observes the actual `ax_usb_msc_start` return,
+then verifies the current maintenance generation, callbacks, stack and DMA
+owners before connecting the physical host. Publication and controller
+readiness share the original forty-second deadline. The guest bytes were
+unchanged; no timeout or expected result was relaxed.
+
+Full verification has a visible cost. The three Shell loads each made 203
+protected parent reads and took approximately 5.565, 6.285 and 6.449 seconds
+of model Guest counter time. Their nested parent resource validation each
+made 158 reads. Maintenance preparation separately made 158 parent reads
+(about 4.181 Guest seconds), followed by three child-module reads (about
+0.268 Guest seconds). Nested intervals must not be added. The observed
+7.418 seconds before host connection includes observer overhead.
+
+Bootstrap currently opens the selected bank, checks its exact parent header,
+reads the requested extent and closes the original file for each source
+callback. Any optimization must preserve full CRC verification, bounded bank
+ownership, original handle cleanup and a measured stack margin. This loading
+cost remains an optimization target, rather than being hidden by the smaller
+resident Core.
+
+## Remaining integration boundaries
+
+This evidence covers ordinary Shell/USB/application/exit lifecycle. It does
+not cover the cold archive helper on this candidate, complete uninstall,
+final CAS capacity, or physical Rev17818. The same candidate must still be
+combined with those separately audited workflows before release.

@@ -42,6 +42,13 @@ operations, without expression-specific modular-power shortcuts. Existing
 signed values, cancellation polling, allocation accounting and whole-engine
 failure cleanup remain in use.
 
+Large finite floating-point determinants can use an optional explicit page
+store for their mutable matrix. Exact rational/symbolic paths retain the
+existing representation and algorithm. The page cache and metadata count
+toward the selected work budget, and the original allocator can still refuse
+them. See [PAGED-MATH.md](PAGED-MATH.md) for operation order, the extra engine
+page, full-application cleanup on permanent failures, and evidence boundaries.
+
 This profile explicitly rejects Bessel functions, eigensystems, erf/erfc,
 gamma, Hermite/Laguerre/Legendre polynomials, differential-equation solving and
 `invg`. Plot-range and vector helper startup definitions are omitted. Rules
@@ -126,6 +133,8 @@ python companions/eigen-cas/compact/check_ui.py
 python companions/eigen-cas/compact/check_notebook.py
 python companions/eigen-cas/compact/check_notebook_arm.py --out build/cas-notebook-arm
 python companions/eigen-cas/compact/check_engine.py build/cas-compact
+python companions/eigen-cas/compact/check_paged_math.py build/cas-compact
+python companions/eigen-cas/compact/check_paged_arm.py build/cas-compact --out build/cas-compact/paged-arm-contract
 python companions/eigen-cas/compact/check_bigint.py build/cas-compact
 python companions/eigen-cas/compact/check_supervisor.py build/cas-compact
 python sdk/tests/check_overlay.py

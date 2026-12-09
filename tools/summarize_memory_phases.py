@@ -30,6 +30,7 @@ PHASES = (
     "original-ui",
     "bootstrap-core-load",
     "shell",
+    "maintenance",
     "application-load",
     "cas-ui",
     "cas-engine",
@@ -125,6 +126,37 @@ def bind_return_sample(value: object, call: dict[str, object]) -> dict[str, obje
     }
 
 
+def interval_category(call: dict[str, object]) -> str | None:
+    """Keep independent maintenance and prefix Shell owners distinct.
+
+    Historical two-image journals used ax_module_load only for Shell. The
+    three-image observer supplies the exact loaded owner on load/unload return;
+    its explicit identity takes precedence over that legacy function label.
+    """
+    name = str_value(call["name"])
+    if name in ("ax_module_load", "ax_module_load_prefix", "ax_module_unload"):
+        owner = object_value(call.get("private_module_owner", call.get("private_source", {})))
+        if owner:
+            kind = str_value(owner["kind"])
+            if kind not in ("shell", "maintenance") or (
+                name == "ax_module_load_prefix" and kind != "shell"
+            ):
+                raise ValueError("Module interval has an incompatible explicit image owner")
+            return kind
+        if name == "ax_module_load_prefix":
+            raise ValueError("Prefix load is missing its explicit Shell owner")
+        return "shell"
+    return {
+        "cas_phase_ui": "cas-ui",
+        "cas_phase_engine": "cas-engine",
+        "axl_invoke": "application-load",
+        "finish_image": "application-release",
+        "ax_usb_msc_start": "usb",
+        "ax_usb_msc_stop": "usb",
+        "bootstrap_unload": "core-release",
+    }.get(name)
+
+
 def summarize_run(folder: Path) -> dict[str, object]:
     report = load_object(folder / "report.json")
     if report.get("completed") is not True:
@@ -199,17 +231,7 @@ def summarize_run(folder: Path) -> dict[str, object]:
         if "memory_sampled_return" in call:
             sample = object_value(call["memory_sampled_return"])
             return_samples[call_id] = sample, bind_return_sample(sample, call)
-        category = {
-            "cas_phase_ui": "cas-ui",
-            "cas_phase_engine": "cas-engine",
-            "ax_module_load": "shell",
-            "ax_module_unload": "shell",
-            "axl_invoke": "application-load",
-            "finish_image": "application-release",
-            "ax_usb_msc_start": "usb",
-            "ax_usb_msc_stop": "usb",
-            "bootstrap_unload": "core-release",
-        }.get(name)
+        category = interval_category(call)
         if category:
             coverage[category].append(source)
             intervals.append(
@@ -258,7 +280,12 @@ def summarize_run(folder: Path) -> dict[str, object]:
                     raise ValueError("Memory event differs from its exact completed-call sample")
                 phase.update(return_samples[call_id][1])
             phases.append(phase)
-        if kind in ("shell_module_loaded", "cas_module_loaded", "independent_image_before_invoke"):
+        if kind in (
+            "shell_module_loaded",
+            "maintenance_module_loaded",
+            "cas_module_loaded",
+            "independent_image_before_invoke",
+        ):
             owner = {
                 key: value
                 for key, value in event.items()
@@ -270,6 +297,10 @@ def summarize_run(folder: Path) -> dict[str, object]:
                     "allocation_bytes",
                     "image_bytes",
                     "bss_bytes",
+                    "original_image_bytes",
+                    "omitted_resource_bytes",
+                    "original_bss_offset",
+                    "resident_bss_offset",
                     "generation",
                     "file_sha256",
                     "name",

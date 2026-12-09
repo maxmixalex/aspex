@@ -201,6 +201,8 @@ engine_sources = [
     HERE / "math_bridge.cpp",
     HERE / "runtime.c",
     HERE / "format.c",
+    HERE / "paged_math.cpp",
+    PROJECT / "sdk/src/paged.c",
 ]
 with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
     objects = list(pool.map(lambda p: compile_source(p, OUT / "engine"), engine_sources))

@@ -231,6 +231,59 @@ def capacity_evidence(build: Path, receipt: dict[str, object]) -> dict[str, obje
     return {key: value for key, value in evidence.items() if key != "host_seconds"}
 
 
+def paged_evidence(build: Path, receipt: dict[str, object]) -> dict[str, object]:
+    evidence = load_object(build / "paged-arm-contract/contract.json")
+    rows = [object_value(row) for row in list_value(evidence.get("cases"))]
+    expected_status = (0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 1, 0, 1, 0, 6, 0, 0, 1, 1)
+    engine = object_value(object_value(receipt["modules"])["engine"])
+    sources = object_value(receipt["companion_sources"])
+    if (
+        evidence.get("status") != "PASS"
+        or evidence.get("completed_cases") != 19
+        or evidence.get("return_value") != 0
+        or evidence.get("error") is not None
+        or evidence.get("source_build_sha256") != digest((build / "build.json").read_bytes())
+        or evidence.get("elf_sha256")
+        != digest((build / "paged-arm-contract/paged.elf").read_bytes())
+        or evidence.get("engine_sha256") != engine["sha256"]
+        or evidence.get("resource_hashes") != receipt["resources"]
+        or evidence.get("runner_sha256") != sources["compact/check_paged_arm.py"]
+        or evidence.get("original_os_execution") is not False
+        or evidence.get("physical_hardware_execution") is not False
+        or evidence.get("actual_production_engine_module") is not True
+        or evidence.get("stack_reserved_bytes") != 16384
+        or evidence.get("stack_balanced_at_return") is not True
+        or evidence.get("callee_saved_preserved") is not True
+        or evidence.get("app_allocator_live_at_return") != 0
+        or evidence.get("file_handles_live_at_return") != 0
+        or tuple(row.get("status") for row in rows) != expected_status
+        or any(int_value(row["engine_peak"]) > int_value(row["budget"]) for row in rows)
+        or rows[0].get("answer") != "4096\n"
+        or rows[1].get("answer") != "4096\n"
+        or rows[5].get("answer") != "stack overflow"
+        or rows[6].get("answer") != "16777216\n"
+        or rows[7].get("answer") != "16777216\n"
+        or rows[6].get("budget") != 32768
+        or rows[7].get("budget") != 49152
+        or rows[8].get("budget") != 21000
+        or rows[8].get("answer") != "paged matrix allocation failed"
+        or any(
+            not int_value(rows[index]["reads"]) or not int_value(rows[index]["writes"])
+            for index in (1, 2, 6, 7)
+        )
+        or any(
+            int_value(row["retained_ram"]) or int_value(row["retained_file"]) for row in rows[:17]
+        )
+        or any(
+            not int_value(row["retained_ram"]) or row.get("entry_result") != -9 for row in rows[17:]
+        )
+        or rows[17].get("retained_file") != 1
+        or rows[18].get("retained_file") != 0
+    ):
+        raise ValueError("Missing or mismatched production ARM paged mathematics evidence")
+    return {key: value for key, value in evidence.items() if key != "host_seconds"}
+
+
 def validate_binaries(build: Path, receipt: dict[str, object]) -> dict[str, bytes]:
     application = object_value(receipt["application"])
     axf = (build / "eigen-cas.axf").read_bytes()
@@ -279,6 +332,8 @@ Rebuild on Linux x86-64 with Python 3.12 or later and the pinned GCC 14.2.1/newl
     aspex-sdk-snapshot/.venv/bin/python compact/check_phase.py build/rebuilt
     aspex-sdk-snapshot/.venv/bin/python compact/check_phase.py build/rebuilt --offset 4096
     aspex-sdk-snapshot/.venv/bin/python compact/check_capacity.py build/rebuilt --out build/rebuilt/capacity-contract
+    aspex-sdk-snapshot/.venv/bin/python compact/check_paged_arm.py build/rebuilt --out build/rebuilt/paged-arm-contract
+    aspex-sdk-snapshot/.venv/bin/python compact/check_paged_math.py build/rebuilt
     aspex-sdk-snapshot/.venv/bin/python compact/check_format.py
     aspex-sdk-snapshot/.venv/bin/python compact/check_runtime.py
     aspex-sdk-snapshot/.venv/bin/python compact/check_session.py
@@ -332,6 +387,7 @@ def source_members(build: Path, receipt: dict[str, object]) -> dict[str, bytes]:
         "compact/UI.md",
         "compact/IO.md",
         "compact/NOTEBOOK.md",
+        "compact/PAGED-MATH.md",
     ):
         source_member(members, name, (COMPANION / name).read_bytes())
     for name in SDK_SUPPORT:
@@ -354,6 +410,7 @@ def source_members(build: Path, receipt: dict[str, object]) -> dict[str, bytes]:
     members["receipts/build.json"] = encoded(public_receipt)
     for evidence in phase_evidence(build, receipt):
         members[f"receipts/phase-contract-{evidence['arena_offset']}.json"] = encoded(evidence)
+    members["receipts/paged-arm-contract.json"] = encoded(paged_evidence(build, receipt))
     members["README.md"] = SOURCE_README.encode()
     members["SOURCE-MANIFEST.json"] = encoded(
         {name: digest(data) for name, data in sorted(members.items())}
@@ -395,6 +452,7 @@ def rebuild_source(archive: bytes, receipt: dict[str, object], sysroot: Path) ->
                 )
             ],
             ("check_engine", [str(restored / "compact/check_engine.py"), str(build)]),
+            ("check_paged_math", [str(restored / "compact/check_paged_math.py"), str(build)]),
             ("check_bigint", [str(restored / "compact/check_bigint.py"), str(build)]),
             ("check_rule_io", [str(restored / "compact/check_rule_io.py"), str(build)]),
             ("check_supervisor", [str(restored / "compact/check_supervisor.py"), str(build)]),
@@ -486,6 +544,7 @@ def bundle(build: Path, output: Path, sysroot: Path) -> dict[str, object]:
         "isolated_checks": rebuilt,
         "arm_phase_contracts": phase_evidence(build, receipt),
         "arm_capacity_contract": capacity_evidence(build, receipt),
+        "arm_paged_math_contract": paged_evidence(build, receipt),
         "original_os_execution": False,
         "physical_hardware_execution": False,
         "files": {

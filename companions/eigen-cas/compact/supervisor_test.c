@@ -40,7 +40,7 @@ static int32_t test_engine(const struct ax_api* api, const struct cas_host* host
     evaluation->session[i] = "a=7\n"[i];
   strcpy(view.answer, "1/2\n");
   evaluation->status = scenario == 1 ? 2 : 0;
-  return AX_OK;
+  return scenario == 4 ? AX_E_RESOURCE : AX_OK;
 }
 ax_status ax_overlay_load(const struct ax_api* api, const char* path,
                           const struct ax_overlay_identity* identity, struct ax_overlay* out) {
@@ -99,7 +99,7 @@ static ax_u32 wait_key(ax_u32 timeout) {
   return AX_KEY_NONE;
 }
 int main(void) {
-  for (scenario = 0; scenario != 4; ++scenario) {
+  for (scenario = 0; scenario != 5; ++scenario) {
     view = (struct cas_view){0};
     session[0] = 0;
     generation = steps = saves = module_live = loaded = unloaded = redrawn = 0;
@@ -109,7 +109,13 @@ int main(void) {
                                .managed_surface = surface,
                                .managed_redraw = redraw,
                                .key_wait = wait_key};
-    assert(application_main() == 0);
+    int result = application_main();
+    if (scenario == 4) {
+      assert(result == AX_E_RESOURCE && steps == 1 && loaded == 2 && unloaded == loaded &&
+             redrawn == 1 && !home_text && !saves);
+      continue; /* No UI phase, save or Home callback follows retained Core ownership. */
+    }
+    assert(result == 0);
     assert(steps == 3 && loaded == 4 && unloaded == loaded && redrawn == 1);
     assert(scenario ? !home_text : home_text == view.answer);
     assert(saves == (scenario ? 0u : 2u));

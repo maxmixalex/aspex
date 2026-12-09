@@ -1,4 +1,5 @@
 #include "objects.h"
+#include "aspex_display.h"
 #include <assert.h>
 #include <string.h>
 
@@ -6,6 +7,7 @@ static ax_u8 memory[4096], original[4096];
 static ax_u32 roots[AX_OBJECT_ROOT_COUNT], reads, fail_read;
 static struct ax_service_scope scope;
 static int foreground = 1;
+ax_status axf_app_entry(const struct ax_api*, const struct ax_call*, struct ax_result*);
 struct ax_service_scope* ax_resource_scope(void* context) {
   return context == &scope && foreground ? &scope : 0;
 }
@@ -42,6 +44,139 @@ static void packed(ax_u32 offset, ax_u32 lo, ax_u32 hi) {
 static void expect_i32(const struct ax_object_number* number, ax_i32 expected) {
   ax_i32 value = 909;
   assert(ax_decimal_i32(&number->real, &value) == AX_OK && value == expected);
+}
+
+static ax_u32 pixels, lines, presents, key_index, keys[2];
+static int wrong_service_flags;
+static void* app_surface(void* context) {
+  assert(context == &scope);
+  return &scope;
+}
+static void app_pixel(void* target, ax_i32 x, ax_i32 y, ax_u32 shade) {
+  assert(target == &scope && x >= 0 && x < 256 && y >= 0 && y < 127 && shade <= 7 && !presents);
+  ++pixels;
+}
+static void app_line(void* target, ax_i32 x, ax_i32 y, ax_i32 right, ax_i32 bottom, ax_u32 shade) {
+  assert(target == &scope && x >= 0 && right < 256 && y >= 0 && bottom < 127 && shade <= 7 &&
+         !presents);
+  ++lines;
+}
+static ax_status app_present(void* context) {
+  assert(context == &scope && pixels && lines && !presents);
+  ++presents;
+  return AX_OK;
+}
+static const struct ax_display_api app_display = {sizeof(app_display), app_present};
+static ax_status app_query(void* context, ax_u32 id, ax_u32 version, struct ax_service* output) {
+  assert(context == &scope && version == 1 && output->size == sizeof(*output));
+  if (id == AX_SERVICE_ORIGINAL_OBJECTS) {
+    ax_status status = ax_objects_query(context, output);
+    if (wrong_service_flags)
+      output->flags |= 0x80000000u;
+    return status;
+  }
+  if (id == AX_SERVICE_TEXT)
+    return AX_E_UNAVAILABLE;
+  assert(id == AX_SERVICE_DISPLAY);
+  *output = (struct ax_service){sizeof(*output),     id,           version, AX_SERVICE_UI_THREAD,
+                                sizeof(app_display), &app_display, context};
+  return AX_OK;
+}
+static ax_u32 app_key(ax_u32 ticks) {
+  assert(ticks == 100 && presents == 1 && key_index < 2);
+  return keys[key_index++];
+}
+static void app_prepare(const ax_u8* real, const ax_u8* two) {
+  for (ax_u32 i = 0; i < sizeof(memory); ++i)
+    memory[i] = 0;
+  for (ax_u32 i = 0; i < AX_OBJECT_ROOT_COUNT; ++i)
+    roots[i] = 0;
+  roots[25] = 0x1000;
+  set(0, real, 16);
+  roots[27] = 0x1500;
+  memory[0x500] = 3;
+  memory[0x503] = memory[0x513] = 1;
+  memory[0x50f] = 2;
+  memory[0x51f] = 3;
+  roots[38] = 0x1400;
+  memory[0x400] = 4;
+  w32(0x408, 2);
+  w32(0x40c, 2);
+  for (ax_u32 i = 0; i < 4; ++i)
+    packed(0x410 + 8u * i, 0, (i + 1u) << 24);
+  roots[56] = 0x1100;
+  memory[0x100] = 6;
+  memory[0x104] = 3;
+  for (ax_u32 i = 0; i < 3; ++i) {
+    w32(0x108 + 4u * i, 0x1200 + 16u * i);
+    set(0x200 + 16u * i, two, 8);
+    memory[0x203 + 16u * i] = (ax_u8)(2u << i);
+  }
+  pixels = lines = presents = key_index = reads = fail_read = 0;
+  wrong_service_flags = 0;
+}
+static void check_example(const ax_u8* real, const ax_u8* two) {
+  struct ax_api app = {.magic = AX_API_MAGIC,
+                       .major = AX_ABI_MAJOR,
+                       .minor = AX_ABI_MINOR,
+                       .size = sizeof(app),
+                       .context = &scope,
+                       .managed_surface = app_surface,
+                       .pixel = app_pixel,
+                       .line = app_line,
+                       .key_wait = app_key,
+                       .query_service = app_query};
+  const struct ax_call call = {0};
+  struct ax_result output = {0};
+  ax_u32 successful_reads = 0;
+  for (ax_u32 scenario = 0; scenario < 4; ++scenario) {
+    app_prepare(real, two);
+    app.capabilities = AX_CAP_SYSTEM_SERVICES | (scenario == 2 ? 0 : AX_CAP_HOME_INPUT);
+    keys[0] = scenario == 1 ? AX_KEY_F6 : scenario == 3 ? AX_KEY_ON_C : AX_KEY_F1;
+    keys[1] = AX_KEY_F6;
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+    memcpy(original, memory, sizeof(memory));
+    assert(axf_app_entry(&app, &call, &output) == AX_OK);
+    assert(!memcmp(original, memory, sizeof(memory)));
+    if (!scenario)
+      assert(output.kind == AX_RESULT_HOME_INPUT && !strcmp(output.value.input, "314159") &&
+             key_index == 1);
+    else
+      assert(output.kind == AX_RESULT_U32 && output.value.number == 0 &&
+             key_index == (scenario == 2 ? 2u : 1u));
+    successful_reads = reads;
+  }
+  /* No drawing, Home result or original mutation on any failed read. */
+  for (ax_u32 failure = 1; failure <= successful_reads; ++failure) {
+    app_prepare(real, two);
+    fail_read = failure;
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+    memcpy(original, memory, sizeof(memory));
+    assert(axf_app_entry(&app, &call, &output) == AX_E_IO);
+    assert(!pixels && !lines && !presents && !key_index && output.kind == AX_RESULT_U32 &&
+           !memcmp(original, memory, sizeof(memory)));
+  }
+  for (ax_u32 scenario = 0; scenario < 6; ++scenario) {
+    app_prepare(real, two);
+    if (scenario == 0)
+      memory[0x101] = 2; /* Cold list placeholder is not an empty list. */
+    else if (scenario == 1)
+      memory[15] = 4;
+    else if (scenario == 2)
+      memory[0x51f] = 4;
+    else if (scenario == 3)
+      packed(0x428, 0, 0x05000000);
+    else if (scenario == 4)
+      memory[0x223] = 9;
+    else
+      wrong_service_flags = 1;
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+    memcpy(original, memory, sizeof(memory));
+    ax_status expected = scenario == 0 ? AX_E_UNAVAILABLE : scenario == 5 ? AX_E_ABI : AX_E_DIRTY;
+    assert(axf_app_entry(&app, &call, &output) == expected);
+    assert(!pixels && !lines && !presents && !key_index && output.kind == AX_RESULT_U32 &&
+           !memcmp(original, memory, sizeof(memory)));
+  }
 }
 int main(void) {
   struct ax_service service = {.size = sizeof(service)};
@@ -205,5 +340,6 @@ int main(void) {
   assert(api->number(&scope, &path, &number) == AX_E_BUSY);
   scope.child_scopes = 0;
   assert(ax_objects_query(0, &service) == AX_E_HANDLE);
+  check_example(real, two);
   return 0;
 }

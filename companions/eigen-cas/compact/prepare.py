@@ -127,6 +127,40 @@ def transform(root: Path) -> dict[str, object]:
         "    return EIGEN_INVALID;\n  output[0] = 0;\n  run((char*)input);",
     )
     change("src/defs.h", "#include <stdio.h>", '#include <stdio.h>\n#include "format.h"')
+    change("port.cpp", '#include "eigen_cas.h"', '#include "eigen_cas.h"\n#include "paged_math.h"')
+    change(
+        "port.cpp",
+        "void eigen_reset(void) {\n",
+        "void eigen_reset(void) {\n  (void)cas_paged_cleanup();\n",
+    )
+    change(
+        "port.cpp",
+        "void* eigen_malloc(size_t n) {",
+        """void eigen_external_oom(void) { status = EIGEN_OOM; }
+int eigen_external_acquire(size_t n) {
+  if (!fail_after || stats.live_bytes > memory_budget || n > memory_budget - stats.live_bytes) {
+    status = EIGEN_OOM;
+    return 0;
+  }
+  if (fail_after != SIZE_MAX) --fail_after;
+  stats.live_bytes += n;
+  if (stats.live_bytes > stats.peak_bytes) stats.peak_bytes = stats.live_bytes;
+  ++stats.allocations;
+  return 1;
+}
+void eigen_external_release(size_t n) { stats.live_bytes -= n; }
+void* eigen_malloc(size_t n) {""",
+    )
+    change(
+        "src/det.cpp",
+        '#include "defs.h"',
+        '#include "defs.h"\n#include "paged_math.h"',
+    )
+    change(
+        "src/det.cpp",
+        "void\nyydetg(void)\n{\n",
+        "void\nyydetg(void)\n{\n\tif (cas_paged_determinant())\n\t\treturn;\n",
+    )
     change(
         "src/bignum.cpp",
         'sprintf(buf, "%g", p->u.d);',
@@ -242,4 +276,5 @@ def transform(root: Path) -> dict[str, object]:
         "integral_resource_bytes": len(data),
         "stack_bytes": 16384,
         "polynomial_solve": True,
+        "paged_numeric_determinant": "finite all-DOUBLE matrices with side >= 12; optional transient service",
     }

@@ -20,10 +20,44 @@ from emulator.memory_phases import (
 )
 from tests import test_memory_snapshot
 from tools.json_data import list_value, object_value
-from tools.summarize_memory_phases import MAX_JOURNAL_BYTES, bind_return_sample, journal
+from tools.summarize_memory_phases import (
+    MAX_JOURNAL_BYTES,
+    bind_return_sample,
+    interval_category,
+    journal,
+)
 
 
 class MemoryPhaseAccounting(unittest.TestCase):
+    def test_explicit_maintenance_owner_is_not_a_shell_interval(self) -> None:
+        self.assertEqual(interval_category({"name": "ax_module_load"}), "shell")
+        for name in ("ax_module_load", "ax_module_unload"):
+            self.assertEqual(
+                interval_category({"name": name, "private_module_owner": {"kind": "maintenance"}}),
+                "maintenance",
+            )
+        self.assertEqual(
+            interval_category(
+                {"name": "ax_module_load_prefix", "private_module_owner": {"kind": "shell"}}
+            ),
+            "shell",
+        )
+        self.assertEqual(
+            interval_category(
+                {
+                    "name": "ax_module_load_prefix",
+                    "return_signed": -9,
+                    "private_source": {"kind": "shell"},
+                }
+            ),
+            "shell",
+        )
+        with self.assertRaisesRegex(ValueError, "missing"):
+            interval_category({"name": "ax_module_load_prefix"})
+        for name, kind in (("ax_module_load_prefix", "maintenance"), ("ax_module_load", "unknown")):
+            with self.subTest(name=name, kind=kind), self.assertRaisesRegex(ValueError, "owner"):
+                interval_category({"name": name, "private_module_owner": {"kind": kind}})
+
     def snapshot(self) -> dict[str, object]:
         fixture = test_memory_snapshot.MemorySnapshot()
         fixture.setUp()
