@@ -31,7 +31,9 @@ def main() -> int:
     helper = commands.add_parser("build-helper", help="build a standalone native migration AXF")
     helper.add_argument("--output", type=Path, required=True)
     helper.add_argument(
-        "--mode", choices=("uninstall", "legacy", "archive", "archive-v2"), required=True
+        "--mode",
+        choices=("uninstall", "legacy", "archive", "archive-v2", "archive-v2-ui"),
+        required=True,
     )
     helper.add_argument("--cc")
     model = commands.add_parser(

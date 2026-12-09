@@ -322,7 +322,7 @@ class MSCV2Tests(unittest.TestCase):
             stream, complete = finish(modified, 3)
             with self.subTest(offset=offset), self.assertRaises(ValueError):
                 scan_native(io.BytesIO(stream), decode_complete(complete))
-        for version in (0x30000, 0x30002):
+        for version in (0x30000, 0x30003):
             header = bytearray(begin_v2())
             struct.pack_into("<I", header, 100, version)
             struct.pack_into("<I", header, 252, zlib.crc32(header[:252]))

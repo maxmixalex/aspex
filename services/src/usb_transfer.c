@@ -4,6 +4,7 @@
 #include "ax_usb_msc.h"
 #include "aspex_text.h"
 #include "ax_storage_view.h"
+#include "ax_decimal.h"
 #if defined(ASPEX_MAINTENANCE_MODULE)
 #include "maintenance_imports.h"
 #endif
@@ -17,13 +18,9 @@ static void text(void* surface, ax_i32 x, ax_i32 y, const char* value) {
   aspex_draw_text(&ax_services, surface, x, y, value, 7);
 }
 static void number(void* surface, ax_i32 x, ax_i32 y, ax_u32 value) {
-  char digits[11] = {0};
-  ax_u32 index = 10;
-  do {
-    digits[--index] = (char)('0' + value % 10u);
-    value /= 10u;
-  } while (value);
-  text(surface, x, y, digits + index);
+  char digits[11];
+  (void)ax_decimal_u32(digits, value);
+  text(surface, x, y, digits);
 }
 /* The archive/recovery entry can run without a Shell module. Its small
  * resident fallback uses no original font/pager calls during USB ownership.

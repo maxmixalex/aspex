@@ -63,7 +63,8 @@ def main() -> None:
         step("mod(2^100000,97)", "cancelled", 6, "cancel-poll")
         step("last", "6")
         for expression, message, status in (
-            ("1.0e309", "session value cannot be represented by replay syntax", 5),
+            ("1.0e308*10.0", "session value cannot be represented by replay syntax", 5),
+            ("1.0e309", "floating literal out of range", 1),
             ("mod(2^200000,97)", "memory budget exhausted", 2),
             ("2^16000", "output buffer full", 4),
         ):

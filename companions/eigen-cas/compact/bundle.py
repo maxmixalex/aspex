@@ -339,7 +339,13 @@ def validate_binaries(build: Path, receipt: dict[str, object]) -> dict[str, byte
         if operation is None:
             raise ValueError("Unsupported numeric operation ABI entry")
         leaves.append("math-" + operation[1].lower())
-    required_modules = {"engine", "ui", *leaves}
+    for name in ("phase.h", "eigensym_api.h"):
+        if (
+            digest((HERE / name).read_bytes())
+            != object_value(receipt["companion_sources"])["compact/" + name]
+        ):
+            raise ValueError("Numeric matrix host ABI differs from the built source")
+    required_modules = {"engine", "ui", "eigensym", *leaves}
     expected = {name + ".axrt" for name in required_modules} | {"integral-rules.bin"}
     if not leaves or set(resources) != expected or set(modules) != required_modules:
         raise ValueError("The complete matched CAS resource set is required")
@@ -389,6 +395,10 @@ Rebuild on Linux x86-64 with Python 3.12 or later and the pinned GCC 14.2.1/newl
     aspex-sdk-snapshot/.venv/bin/python compact/check_engine.py build/rebuilt
     aspex-sdk-snapshot/.venv/bin/python compact/check_product_phase.py build/rebuilt
     aspex-sdk-snapshot/.venv/bin/python compact/check_display.py build/rebuilt
+    aspex-sdk-snapshot/.venv/bin/python compact/check_decimal.py build/rebuilt
+    aspex-sdk-snapshot/.venv/bin/python compact/check_eigensym.py --output build/eigensym-leaf
+    aspex-sdk-snapshot/.venv/bin/python compact/check_eigensym_engine.py build/rebuilt
+    aspex-sdk-snapshot/.venv/bin/python compact/check_eigensym_phase.py build/rebuilt
     aspex-sdk-snapshot/.venv/bin/python compact/check_limits.py build/rebuilt
     aspex-sdk-snapshot/.venv/bin/python compact/check_special.py build/rebuilt
     aspex-sdk-snapshot/.venv/bin/python compact/check_bigint.py build/rebuilt
@@ -438,6 +448,9 @@ def source_members(build: Path, receipt: dict[str, object]) -> dict[str, bytes]:
         "compact/IO.md",
         "compact/NOTEBOOK.md",
         "compact/PAGED-MATH.md",
+        "compact/DECIMAL.md",
+        "compact/EIGENSYM.md",
+        "compact/EXCLUDED-OPERATIONS.md",
     ):
         source_member(members, name, (COMPANION / name).read_bytes())
     for name in SDK_SUPPORT:
@@ -509,6 +522,23 @@ def rebuild_source(archive: bytes, receipt: dict[str, object], sysroot: Path) ->
             ("check_engine", [str(restored / "compact/check_engine.py"), str(build)]),
             ("check_product_phase", [str(restored / "compact/check_product_phase.py"), str(build)]),
             ("check_display", [str(restored / "compact/check_display.py"), str(build)]),
+            ("check_decimal", [str(restored / "compact/check_decimal.py"), str(build)]),
+            (
+                "check_eigensym",
+                [
+                    str(restored / "compact/check_eigensym.py"),
+                    "--output",
+                    str(folder / "eigensym-leaf"),
+                ],
+            ),
+            (
+                "check_eigensym_engine",
+                [str(restored / "compact/check_eigensym_engine.py"), str(build)],
+            ),
+            (
+                "check_eigensym_phase",
+                [str(restored / "compact/check_eigensym_phase.py"), str(build)],
+            ),
             ("check_limits", [str(restored / "compact/check_limits.py"), str(build)]),
             ("check_special", [str(restored / "compact/check_special.py"), str(build)]),
             ("check_paged_math", [str(restored / "compact/check_paged_math.py"), str(build)]),

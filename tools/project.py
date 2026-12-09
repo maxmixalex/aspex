@@ -37,6 +37,7 @@ from sdk.tests.check_overlay import compile_command as overlay_compile_command
 from services.tests.check_hardware import compile_command as hardware_compile_command
 from storage.check import compile_command as storage_compile_command
 from tests.test_archive_sink import archive_compile_command
+from tests.test_archive_usb_ui import archive_ui_compile_command
 from tests.test_capsule_channel import compile_command as capsule_channel_compile_command
 from tests.test_catalog_control import compile_command
 from tests.test_diagnostic_apps import compile_command as diagnostic_compile_command
@@ -71,6 +72,9 @@ from tests.test_shell_settings import compile_command as settings_compile_comman
 from tests.test_stock_boot_quiet import compile_command as stock_boot_quiet_compile_command
 from tests.test_stock_chain import compile_command as stock_chain_compile_command
 from tests.test_stock_journal import compile_command as stock_journal_compile_command
+from tests.test_stock_worker_continuity import (
+    compile_command as stock_worker_continuity_compile_command,
+)
 from tests.test_stock_worker_lease import compile_command as stock_worker_lease_compile_command
 from tests.test_system_services import compile_command as system_services_compile_command
 from tests.test_text_services import compile_command as text_services_compile_command
@@ -145,6 +149,7 @@ RECEIPTS = (
     "finalizer-stock-chain/build.json",
     "finalizer-stock-quiet-chain/build.json",
     "finalizer-stock-worker-chain/build.json",
+    "finalizer-stock-continuity-chain/build.json",
     "finalizer-journal-loader/candidate.json",
     "optional-sdk/build.json",
     "optional-example/build-report.json",
@@ -441,6 +446,10 @@ def build(output: Path, env: dict[str, str]) -> None:
         (
             "stock-worker-chain",
             ["--stock-chain", "--stock-boot-quiet", "--stock-worker-lease"],
+        ),
+        (
+            "stock-continuity-chain",
+            ["--stock-chain", "--stock-boot-quiet", "--stock-worker-continuity"],
         ),
     ):
         run(
@@ -745,8 +754,10 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(stock_journal_compile_command(output / "analysis-stock-journal"))
     result.append(stock_boot_quiet_compile_command(output / "analysis-stock-boot-quiet"))
     result.append(stock_worker_lease_compile_command(output / "analysis-stock-worker-lease"))
+    result.append(stock_worker_continuity_compile_command(output / "analysis-stock-continuity"))
     result.append(platform_compile_command(output / "analysis-platform"))
     result.append(archive_compile_command(output / "analysis-archive"))
+    result.append(archive_ui_compile_command(output / "analysis-archive-usb-ui"))
     result.append(archive_v2_compile_command(output / "analysis-archive-v2-codec"))
     result.append(msc_tree_compile_command(output / "analysis-msc-tree"))
     result.append(shell_compile_command(output / "analysis-shell"))
@@ -821,7 +832,7 @@ def recorded_commands(output: Path) -> list[list[str]]:
         system_services_compile_command(output / "analysis-services-foreground", True, threads=True)
     )
     compiler = next(command[0] for command in result if "-mcpu=arm926ej-s" in command)
-    for mode in ("legacy", "uninstall", "archive", "archive-v2"):
+    for mode in ("legacy", "uninstall", "archive", "archive-v2", "archive-v2-ui"):
         result.append(helper_compile_command(output / ("analysis-helper-" + mode), mode, compiler))
     return result
 

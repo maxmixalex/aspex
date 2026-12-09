@@ -731,9 +731,9 @@ static int diagnostic_context(const struct ax_api* api, const struct ax_call* ca
   const struct ax_boot_cold_context* context = call->context;
   const struct ax_diagnostic_context* transport = call->context;
   if (transport->magic == AX_DIAGNOSTIC_CONTEXT_MAGIC) {
-    if (transport->bytes != sizeof(*transport) || transport->format != 1 || transport->reserved ||
-        !transport->startup || !transport->context || !transport->begin || !transport->emit ||
-        !transport->finish || !transport->transfer)
+    if (transport->bytes != AX_DIAGNOSTIC_CONTEXT_V1_BYTES || transport->format != 1 ||
+        transport->reserved || !transport->startup || !transport->context || !transport->begin ||
+        !transport->emit || !transport->finish || !transport->transfer)
       return AX_E_ARGUMENT;
     archive_transport = transport;
     context = transport->startup;

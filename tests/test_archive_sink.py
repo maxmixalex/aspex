@@ -93,7 +93,7 @@ class NativeArchiveSink(unittest.TestCase):
             self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
             source, stream, complete = root / "frames", root / "native.axs", root / "complete.axc"
 
-            def run(frames: list[bytes], *, reject: bool = False) -> None:
+            def run(frames: list[bytes], *, reject: bool = False, ui: bool = False) -> None:
                 source.write_bytes(
                     b"".join(
                         item[:36] + struct.pack("<I", sequence) + item[40:]
@@ -103,7 +103,7 @@ class NativeArchiveSink(unittest.TestCase):
                 checked = subprocess.run(
                     [
                         str(executable),
-                        "--v2-reject" if reject else "--v2",
+                        "--v2-reject" if reject else "--v2-ui" if ui else "--v2",
                         str(source),
                         str(stream),
                         str(complete),
@@ -124,6 +124,22 @@ class NativeArchiveSink(unittest.TestCase):
             self.assertEqual(result["original_file_count"], 4)
             self.assertEqual(result["active_sectors"], 8192)
             self.assertFalse(result["conversion_authorized"])
+            run(
+                v2_fixture(
+                    payload=b"UI version preserves disk format",
+                    empty=True,
+                    backing_bytes=backing_bytes,
+                ),
+                ui=True,
+            )
+            self.assertEqual(
+                decode_begin(stream.read_bytes()[:256]).context["helper_version"], 0x30002
+            )
+            ui_result = scan_native(
+                io.BytesIO(stream.read_bytes()), decode_complete(complete.read_bytes())
+            )
+            self.assertEqual(ui_result["original_file_count"], 4)
+            self.assertFalse(ui_result["conversion_authorized"])
             original = v2_fixture(backing_bytes=backing_bytes)
             variants = [original[:6] + original[7:]]
             for frame_index, offset, value in (

@@ -6,6 +6,7 @@
 #include "ax_uninstall.h"
 #include "ax_sha256.h"
 #include "ax_usb_msc.h"
+#include "ax_storage_view.h"
 #include "stock_services.h"
 #include "private.h"
 #include <assert.h>
@@ -15,7 +16,7 @@
 
 static ax_u8* media;
 static const ax_u32 media_bytes = AX_EXCHANGE_HEADER_BYTES + 8192u * 512u;
-static unsigned live, opened, transfers, syncs;
+static unsigned live, opened, transfers, syncs, view_draws;
 static unsigned write_calls, largest_write;
 static int record_write_fault;
 static int fail_allocate, fail_read, fail_write, fail_sync, corrupt_read;
@@ -172,13 +173,26 @@ ax_status ax_storage_transfer(void* context) {
   assert(ax_exchange_host_eject(mounted) == AX_OK);
   return ax_exchange_host_end(mounted);
 }
+ax_status ax_storage_session(void* context, ax_u32 sectors,
+                             const struct ax_storage_presenter* presenter) {
+  assert(!sectors && presenter && presenter->size == sizeof(*presenter) && presenter->draw);
+  const struct ax_storage_view view = {sizeof(view), AX_STORAGE_VIEW_USB, AX_STORAGE_VIEW_FULL, 0,
+                                       0};
+  presenter->draw(presenter->context, &view);
+  return ax_storage_transfer(context);
+}
+static void presented(void* context, const struct ax_storage_view* view) {
+  assert(context == &view_draws && view && view->size == sizeof(*view) &&
+         view->phase == AX_STORAGE_VIEW_USB && view->flags == AX_STORAGE_VIEW_FULL);
+  ++view_draws;
+}
 static void setup_version(ax_u32 version) {
   assert(!mounted && !live && !quiet_owned);
   fail_allocate = fail_read = fail_write = fail_sync = corrupt_read = 0;
   fail_identity_busy = after_rename_fault = 0;
   quiet_begin_busy = quiet_end_busy = 0;
   quiet_begins = quiet_ends = 0;
-  opened = transfers = syncs = 0;
+  opened = transfers = syncs = view_draws = 0;
   write_calls = largest_write = 0;
   record_write_fault = 0;
   media = calloc(1, media_bytes);
@@ -197,6 +211,14 @@ static void setup_version(ax_u32 version) {
   cold.nonce[0] = cold.helper_sha256[0] = 1;
   assert(ax_platform_archive_context(&scope, &cold, &diagnostic) == AX_OK);
   assert(diagnostic.startup == &cold && !opened && !mounted);
+  assert(diagnostic.bytes ==
+         (version == 0x30002u ? sizeof(diagnostic) : AX_DIAGNOSTIC_CONTEXT_V1_BYTES));
+  assert((diagnostic.transfer_view != 0) == (version == 0x30002u));
+  if (diagnostic.transfer_view) {
+    const struct ax_storage_presenter presenter = {sizeof(presenter), &view_draws, presented};
+    assert(diagnostic.transfer_view(diagnostic.context, &presenter) == AX_E_BUSY);
+    assert(!view_draws);
+  }
   assert(diagnostic.transfer(diagnostic.context) == AX_E_BUSY && !transfers);
 }
 static void setup(void) {
@@ -293,8 +315,8 @@ static void export_file(const char* path, const char* destination) {
   assert(!fclose(host) && ax_exchange_file_close(file) == AX_OK);
 }
 static int replay_v2(const char* input, const char* stream_output, const char* complete_output,
-                     int reject) {
-  setup_version(0x30001u);
+                     int reject, int ui) {
+  setup_version(ui ? 0x30002u : 0x30001u);
   assert(diagnostic.format == 2);
   start();
   assert(begin->format == 2 && begin->magic[7] == '2');
@@ -328,13 +350,20 @@ static int replay_v2(const char* input, const char* stream_output, const char* c
   export_file(stream_path, stream_output);
   export_file(complete_path, complete_output);
   assert(diagnostic.transfer(diagnostic.context) == AX_OK && transfers == 1);
+  if (ui) {
+    const struct ax_storage_presenter presenter = {sizeof(presenter), &view_draws, presented};
+    assert(diagnostic.transfer_view(diagnostic.context, &presenter) == AX_OK);
+    assert(view_draws == 1 && transfers == 2);
+  }
   cleanup(AX_OK);
   return 0;
 }
 int main(int argc, char** argv) {
   if (argc == 5) {
-    assert(!strcmp(argv[1], "--v2") || !strcmp(argv[1], "--v2-reject"));
-    return replay_v2(argv[2], argv[3], argv[4], !strcmp(argv[1], "--v2-reject"));
+    assert(!strcmp(argv[1], "--v2") || !strcmp(argv[1], "--v2-reject") ||
+           !strcmp(argv[1], "--v2-ui"));
+    return replay_v2(argv[2], argv[3], argv[4], !strcmp(argv[1], "--v2-reject"),
+                     !strcmp(argv[1], "--v2-ui"));
   }
   assert(argc == 3);
   setup();
@@ -363,7 +392,7 @@ int main(int argc, char** argv) {
   assert(!unavailable.context && !opened && !mounted);
   fail_allocate = 0;
   unsigned owned = live;
-  cold.helper_version = 0x30002u;
+  cold.helper_version = 0x30003u;
   assert(ax_platform_archive_context(&scope, &cold, &unavailable) == AX_E_ABI);
   assert(!unavailable.context && !opened && !mounted && live == owned && !quiet_begins);
   cold.helper_version = 0x30000u;

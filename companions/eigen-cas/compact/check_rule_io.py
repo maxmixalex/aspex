@@ -38,6 +38,7 @@ def compile_command(output: Path, build: Path) -> list[str]:
                 ROOT / "services/include",
                 ROOT / "sdk/include",
                 HERE.parent / "eigenmath-port",
+                HERE.parent / "eigenmath-port/include",
                 HERE,
                 build,
             )

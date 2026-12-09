@@ -57,6 +57,8 @@ def main() -> None:
     sources = [
         *sorted((port / "src").glob("*.cpp")),
         port / "port.cpp",
+        HERE / "eigensym.c",
+        HERE / "eigensym_host.cpp",
         HERE / "format.c",
         HERE / "display_contract.cpp",
     ]
@@ -80,7 +82,9 @@ def main() -> None:
             ]
         )
         objects.append(str(obj))
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as workers:
+    with concurrent.futures.ThreadPoolExecutor(
+        max_workers=int(os.environ.get("ASPEX_COMPACT_JOBS", "4"))
+    ) as workers:
         list(workers.map(run, commands))
     binary = output / "display"
     command = [

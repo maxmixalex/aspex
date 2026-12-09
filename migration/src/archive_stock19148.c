@@ -10,6 +10,16 @@
 #include "ax_msc_archive.h"
 #include "ax_uninstall.h"
 #include <stdint.h>
+#if AX_ARCHIVE_CACHED_USB
+#include "ax_archive_usb_ui.h"
+#include "text19148.h"
+static struct ax_archive_usb_ui usb_ui;
+#define ARCHIVE_HELPER_VERSION 0x30002u
+#define ARCHIVE_CONTEXT_BYTES sizeof(struct ax_diagnostic_context)
+#else
+#define ARCHIVE_HELPER_VERSION 0x30001u
+#define ARCHIVE_CONTEXT_BYTES AX_DIAGNOSTIC_CONTEXT_V1_BYTES
+#endif
 
 struct original_entry {
   uint8_t attributes, padding[3];
@@ -318,17 +328,21 @@ static int startup_context(const struct ax_call* call) {
   if (!call->context)
     return AX_E_ABI;
   const struct ax_diagnostic_context* selected = call->context;
-  if (selected->magic != AX_DIAGNOSTIC_CONTEXT_MAGIC || selected->bytes != sizeof(*selected) ||
+  if (selected->magic != AX_DIAGNOSTIC_CONTEXT_MAGIC || selected->bytes != ARCHIVE_CONTEXT_BYTES ||
       selected->format != 2 || selected->reserved || !selected->startup || !selected->context ||
       !selected->begin || !selected->emit || !selected->finish || !selected->transfer)
     return AX_E_ABI;
+#if AX_ARCHIVE_CACHED_USB
+  if (!selected->transfer_view)
+    return AX_E_ABI;
+#endif
   const struct ax_boot_cold_context* cold = selected->startup;
   if (cold->magic != AX_BOOT_COLD_CONTEXT_MAGIC || cold->bytes != sizeof(*cold) ||
       cold->format != 1 || cold->origin != AX_BOOT_ORIGIN_PRIMARY_RESTORE ||
       cold->mode != AX_BOOT_MAINTENANCE_ARCHIVE_ONLY ||
       cold->intent_phase != AX_BOOT_MAINTENANCE_ENTERED || cold->reserved || !cold->sequence ||
       cold->helper_bank > 1 || cold->helper_bytes < 128 || cold->helper_bytes > 0x7fffffffu ||
-      cold->helper_version != 0x30001u)
+      cold->helper_version != ARCHIVE_HELPER_VERSION)
     return AX_E_ARGUMENT;
   uint8_t nonce = 0, hash = 0;
   for (uint32_t i = 0; i < 16; ++i)
@@ -450,6 +464,17 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
   status = axui_init(&ui, api, surface);
   if (status)
     return status;
+#if AX_ARCHIVE_CACHED_USB
+  /* Every font byte is copied before archive/quiet ownership. The temporary
+   * source backend is discarded; the USB callback only reads this image/RAM. */
+  struct ax_text19148_context font_source;
+  const struct ax_text_backend* source = 0;
+  if (ui.text && !ax_text19148_target(&font_source, 0))
+    source = &font_source.backend;
+  status = ax_archive_usb_prepare(&usb_ui, api, surface, ui.language, source);
+  if (status)
+    return status;
+#endif
   /* startup_context requires the resident archive transport. Its caller owns
    * the borrowed display until archive/quiet cleanup and helper unload finish;
    * returning here must not reconstruct the original UI under that lease. */
@@ -487,7 +512,13 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
     if (close_uncertain)
       continue;
     if (key == AX_KEY_F1 && !status) {
+#if AX_ARCHIVE_CACHED_USB
+      const struct ax_storage_presenter presenter = {sizeof(presenter), &usb_ui,
+                                                     ax_archive_usb_draw};
+      int transferred = transport->transfer_view(transport->context, &presenter);
+#else
       int transferred = transport->transfer(transport->context);
+#endif
       screen(&ui, ARCHIVE_USB, transferred);
     }
     if (key == AX_KEY_F6 || key == AX_KEY_ON_C)

@@ -24,7 +24,7 @@ static int interrupt(void* opaque) {
 int32_t cas_engine_entry(const struct ax_api* api, const struct cas_host* host,
                          struct cas_evaluation* request) {
   if (!host || host->version != CAS_PHASE_VERSION || host->bytes != sizeof(*host) || !host->math ||
-      !host->rule || !request || request->version != CAS_PHASE_VERSION ||
+      !host->rule || !host->eigensym || !request || request->version != CAS_PHASE_VERSION ||
       request->bytes != sizeof(*request) || !request->view || !request->session ||
       request->session_capacity != CAS_SESSION_BYTES || request->view->magic != CAS_PHASE_MAGIC ||
       request->view->version != CAS_PHASE_VERSION ||

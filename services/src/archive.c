@@ -336,13 +336,16 @@ static ax_status finish_archive(void* context, ax_status operation) {
     writer->phase = 3;
   return failed(writer, status);
 }
-static ax_status transfer_archive(void* context) {
+static ax_status transfer_archive_view(void* context, const struct ax_storage_presenter* view) {
   struct archive_writer* writer = context;
   if (!writer)
     return AX_E_ARGUMENT;
   if (writer->error || writer->phase != 3 || writer->file)
     return writer->error ? writer->error : AX_E_BUSY;
-  return ax_storage_transfer(writer->scope);
+  return view ? ax_storage_session(writer->scope, 0, view) : ax_storage_transfer(writer->scope);
+}
+static ax_status transfer_archive(void* context) {
+  return transfer_archive_view(context, 0);
 }
 ax_status ax_platform_archive_context(struct ax_service_scope* scope,
                                       const struct ax_boot_cold_context* cold,
@@ -350,22 +353,25 @@ ax_status ax_platform_archive_context(struct ax_service_scope* scope,
   if (!ax_resource_scope(scope) || !cold || !output)
     return AX_E_ARGUMENT;
   *output = (struct ax_diagnostic_context){0};
-  if (cold->helper_version != 0x30000u && cold->helper_version != 0x30001u)
+  if (cold->helper_version < 0x30000u || cold->helper_version > 0x30002u)
     return AX_E_ABI;
   struct archive_writer* writer = ax_app_mem_alloc(scope, sizeof(*writer));
   if (!writer)
     return AX_E_RESOURCE;
-  *writer = (struct archive_writer){.scope = scope,
-                                    .begin = {.magic = {'A', 'X', 'M', 'S', 'C', 'A', 'P', '1'},
-                                              .format = AX_MSC_ARCHIVE_FORMAT,
-                                              .bytes = AX_MSC_ARCHIVE_BEGIN_BYTES,
-                                              .frame_header_bytes = AX_MSC_ARCHIVE_FRAME_BYTES,
-                                              .max_payload = AX_MSC_ARCHIVE_PAYLOAD_BYTES,
-                                              .flags = AX_MSC_ARCHIVE_ONLY,
-                                              .revision = AX_REV19148,
-                                              .exclude_reason = AX_MSC_ARCHIVE_EXCLUDE_ACTIVE,
-                                              .context = *cold}};
-  if (cold->helper_version == 0x30001u) {
+  *writer = (struct archive_writer){0};
+  writer->scope = scope;
+  writer->begin = (struct ax_msc_archive_begin){.magic = {'A', 'X', 'M', 'S', 'C', 'A', 'P', '1'},
+                                                .format = AX_MSC_ARCHIVE_FORMAT,
+                                                .bytes = AX_MSC_ARCHIVE_BEGIN_BYTES,
+                                                .frame_header_bytes = AX_MSC_ARCHIVE_FRAME_BYTES,
+                                                .max_payload = AX_MSC_ARCHIVE_PAYLOAD_BYTES,
+                                                .flags = AX_MSC_ARCHIVE_ONLY,
+                                                .revision = AX_REV19148,
+                                                .exclude_reason = AX_MSC_ARCHIVE_EXCLUDE_ACTIVE};
+  /* The owned allocation cannot alias the caller's live cold context. Copy it
+   * after initialization rather than spilling another 96-byte value to stack. */
+  writer->begin.context = *cold;
+  if (cold->helper_version >= 0x30001u) {
     writer->begin.format = 2;
     writer->begin.magic[7] = '2';
   }
@@ -385,16 +391,18 @@ ax_status ax_platform_archive_context(struct ax_service_scope* scope,
   append(writer->stream_path, "/native.axs");
   append(writer->complete_path, writer->directory);
   append(writer->complete_path, "/complete.axc");
-  *output = (struct ax_diagnostic_context){AX_DIAGNOSTIC_CONTEXT_MAGIC,
-                                           sizeof(*output),
-                                           writer->begin.format,
-                                           0,
-                                           cold,
-                                           writer,
-                                           begin_archive,
-                                           emit_frame,
-                                           finish_archive,
-                                           transfer_archive};
+  *output = (struct ax_diagnostic_context){
+      AX_DIAGNOSTIC_CONTEXT_MAGIC,
+      cold->helper_version == 0x30002u ? sizeof(*output) : AX_DIAGNOSTIC_CONTEXT_V1_BYTES,
+      writer->begin.format,
+      0,
+      cold,
+      writer,
+      begin_archive,
+      emit_frame,
+      finish_archive,
+      transfer_archive,
+      cold->helper_version == 0x30002u ? transfer_archive_view : 0};
   return AX_OK;
 }
 ax_status ax_platform_archive_end(struct ax_diagnostic_context* context) {

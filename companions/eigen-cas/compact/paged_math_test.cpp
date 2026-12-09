@@ -4,6 +4,7 @@
 #include "phase.h"
 #include "paged_math.h"
 #include "eigen_cas.h"
+#include "eigensym_api.h"
 #include "aspex_system_information_service.h"
 #include "aspex_transient_service.h"
 #include <cassert>
@@ -205,6 +206,10 @@ static int32_t rules_unused(void*, uint32_t, char*, uint32_t) {
   assert(0);
   return AX_E_UNAVAILABLE;
 }
+static int32_t eigensym_unused(void*, struct cas_eigensym_request*) {
+  assert(0); /* Host mathematical backend is linked directly by the fixture. */
+  return AX_E_UNAVAILABLE;
+}
 int main(int argc, char** argv) {
   assert(argc == 5);
   fault = argv[1];
@@ -230,7 +235,8 @@ int main(int argc, char** argv) {
   api.key_wait = key_wait;
   information.size = sizeof(information);
   information.status = storage_status;
-  struct cas_host host = {CAS_PHASE_VERSION, sizeof(host), NULL, math_unused, rules_unused};
+  struct cas_host host = {CAS_PHASE_VERSION, sizeof(host), NULL,
+                          math_unused,       rules_unused, eigensym_unused};
   struct cas_view view = {};
   view.magic = CAS_PHASE_MAGIC;
   view.version = CAS_PHASE_VERSION;

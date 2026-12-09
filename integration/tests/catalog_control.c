@@ -436,7 +436,7 @@ ax_status ax_platform_archive_context(struct ax_service_scope* scope,
     return AX_E_RESOURCE;
   fixture.archive_owned = 1;
   *output = (struct ax_diagnostic_context){.magic = AX_DIAGNOSTIC_CONTEXT_MAGIC,
-                                           .bytes = sizeof(*output),
+                                           .bytes = AX_DIAGNOSTIC_CONTEXT_V1_BYTES,
                                            .format = 1,
                                            .startup = cold,
                                            .context = &fixture};

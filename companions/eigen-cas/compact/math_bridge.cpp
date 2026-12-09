@@ -2,9 +2,13 @@
 #include "defs.h"
 #include "phase.h"
 #include "math_ops.h"
+#include "eigensym_api.h"
 static const struct cas_host* host;
 extern "C" void cas_set_host(const struct cas_host* value) {
   host = value;
+}
+extern "C" int32_t cas_eigensym_calculate(struct cas_eigensym_request* request) {
+  return host && host->eigensym ? host->eigensym(host->context, request) : AX_E_UNAVAILABLE;
 }
 static double calculate(unsigned operation, double a, double b) {
   double result;

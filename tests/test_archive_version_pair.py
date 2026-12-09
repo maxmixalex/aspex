@@ -1,4 +1,4 @@
-"""The enclosing disk version and cold helper version are a one-to-one pair."""
+"""Only explicitly supported disk/helper pairs enter the archive parser."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def paired_stream(disk_version: int, helper_version: int) -> tuple[bytes, bytes]
 
 class ArchiveVersionPairTests(unittest.TestCase):
     def test_exact_supported_pairs_accept_complete_streams(self) -> None:
-        for disk, helper in ((1, 0x30000), (2, 0x30001)):
+        for disk, helper in ((1, 0x30000), (2, 0x30001), (2, 0x30002)):
             with self.subTest(disk=disk, helper=helper):
                 stream, completion = paired_stream(disk, helper)
                 complete = decode_complete(completion)
@@ -46,7 +46,7 @@ class ArchiveVersionPairTests(unittest.TestCase):
                 self.assertFalse(result["conversion_authorized"])
 
     def test_crossed_versions_fail_even_with_matching_context_crc_and_sha(self) -> None:
-        for disk, helper in ((1, 0x30001), (2, 0x30000)):
+        for disk, helper in ((1, 0x30001), (1, 0x30002), (2, 0x30000)):
             with self.subTest(disk=disk, helper=helper):
                 stream, completion = paired_stream(disk, helper)
                 complete = decode_complete(completion)
@@ -60,7 +60,7 @@ class ArchiveVersionPairTests(unittest.TestCase):
 
     def test_unknown_helper_versions_fail_in_both_disk_versions(self) -> None:
         for disk in (1, 2):
-            for helper in (0, 0x2FFFF, 0x30002, 0xFFFFFFFF):
+            for helper in (0, 0x2FFFF, 0x30003, 0xFFFFFFFF):
                 with self.subTest(disk=disk, helper=helper):
                     stream, completion = paired_stream(disk, helper)
                     complete = decode_complete(completion)

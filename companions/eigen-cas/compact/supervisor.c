@@ -4,6 +4,7 @@
 #include "supervisor.h"
 #include "ax_overlay.h"
 #include "math_ops.h"
+#include "eigensym_api.h"
 #include "assets.h"
 #include "format.h"
 #include "home.h"
@@ -16,6 +17,7 @@ struct phase_io {
   const struct ax_api* api;
   int32_t rules;
   uint32_t position;
+  uint32_t terminal;
 };
 static int32_t close_rules(struct phase_io* io) {
   if (io->rules < 0)
@@ -37,6 +39,8 @@ static uint32_t checksum(const unsigned char* data, uint32_t bytes) {
 }
 static int32_t rule(void* context, uint32_t index, char* buffer, uint32_t capacity) {
   struct phase_io* io = context;
+  if (io->terminal)
+    return AX_E_RESOURCE;
   const struct ax_api* api = io->api;
   if (index >= CAS_RULE_COUNT)
     return close_rules(io);
@@ -75,33 +79,67 @@ static int32_t rule(void* context, uint32_t index, char* buffer, uint32_t capaci
     close_rules(io);
   return status;
 }
-static int32_t numeric(void* context, uint32_t operation, double a, double b, double* output) {
-  struct phase_io* io = context;
-  const struct ax_api* api = io->api;
-  if (operation >= CAS_MATH_COUNT || !output)
-    return AX_E_ARGUMENT;
+static int32_t load_leaf(struct phase_io* io, const struct cas_asset* asset,
+                         struct ax_overlay* module) {
+  if (io->terminal)
+    return AX_E_RESOURCE;
   /* No file stream or original file buffer is held while publishing another
    * executable module. The next rule reopens and seeks to its checked offset. */
   int32_t closed = close_rules(io);
   if (closed != AX_OK)
     return closed;
-  struct ax_overlay module = {0};
-  const struct cas_asset* asset = &cas_math_assets[operation];
-  int32_t result = ax_overlay_load(api, asset->path, &asset->identity, &module);
-  if (result == AX_OK)
-    // AXRT loader checked the pinned image and published this owned entry.
-    // NOLINTNEXTLINE(performance-no-int-to-ptr)
-    result = ((cas_math_fn)module.entry)(a, b, output);
+  int32_t result = ax_overlay_load(io->api, asset->path, &asset->identity, module);
+  /* A load may fail while its cleanup allocation remains Core-owned. The
+   * entry has already been disabled; do not retry a failed release or permit
+   * another phase. Core finish_scope is the sole remaining cleanup owner. */
+  if (result != AX_OK && module->allocation) {
+    io->terminal = 1;
+    return AX_E_RESOURCE;
+  }
+  return result;
+}
+static int32_t unload_leaf(struct phase_io* io, struct ax_overlay* module, int32_t result) {
   /* The numeric function has returned and no pointer to its code/data escapes. */
-  int32_t released = ax_overlay_unload(api, &module);
-  return released == AX_OK ? result : released;
+  int32_t released = ax_overlay_unload(io->api, module);
+  if (released != AX_OK || module->allocation) {
+    io->terminal = 1;
+    return AX_E_RESOURCE;
+  }
+  return result;
+}
+static int32_t numeric(void* context, uint32_t operation, double a, double b, double* output) {
+  struct phase_io* io = context;
+  if (operation >= CAS_MATH_COUNT || !output)
+    return AX_E_ARGUMENT;
+  struct ax_overlay module = {0};
+  int32_t result = load_leaf(io, &cas_math_assets[operation], &module);
+  if (result != AX_OK)
+    return result;
+  // The pinned synchronous leaf has no escaping code/data pointer.
+  // NOLINTNEXTLINE(performance-no-int-to-ptr)
+  result = ((cas_math_fn)module.entry)(a, b, output);
+  return unload_leaf(io, &module, result);
+}
+static int32_t eigensym(void* context, struct cas_eigensym_request* request) {
+  struct phase_io* io = context;
+  if (!request || request->version != CAS_EIGENSYM_VERSION || request->bytes != sizeof(*request))
+    return AX_E_ARGUMENT;
+  struct ax_overlay module = {0};
+  int32_t result = load_leaf(io, &cas_eigensym_asset, &module);
+  if (result != AX_OK)
+    return result;
+  // The leaf returns every error normally, including cooperative cancellation.
+  // NOLINTNEXTLINE(performance-no-int-to-ptr)
+  result = ((cas_eigensym_fn)module.entry)(request);
+  return unload_leaf(io, &module, result);
 }
 int32_t cas_evaluate_phase(const struct ax_api* api, struct cas_evaluation* evaluation) {
   struct ax_overlay module = {0};
-  struct phase_io io = {api, -1, 0};
-  int32_t status = ax_overlay_load(api, cas_engine_asset.path, &cas_engine_asset.identity, &module);
+  struct phase_io io = {api, -1, 0, 0};
+  int32_t status = load_leaf(&io, &cas_engine_asset, &module);
+  int loaded = status == AX_OK;
   if (status == AX_OK) {
-    const struct cas_host host = {CAS_PHASE_VERSION, sizeof(host), &io, numeric, rule};
+    const struct cas_host host = {CAS_PHASE_VERSION, sizeof(host), &io, numeric, rule, eigensym};
     // AXRT loader checked the pinned image and published this owned entry.
     // NOLINTNEXTLINE(performance-no-int-to-ptr)
     status = ((cas_engine_fn)module.entry)(api, &host, evaluation);
@@ -116,8 +154,9 @@ int32_t cas_evaluate_phase(const struct ax_api* api, struct cas_evaluation* eval
    * AX_E_RESOURCE can leave Core-owned RAM/transient tokens, with no engine
    * callback registered. The application must then exit directly to Core's
    * finish_scope; it may not load another UI or engine phase. */
-  int32_t released = ax_overlay_unload(api, &module);
-  return released == AX_OK ? status : released;
+  if (loaded)
+    status = unload_leaf(&io, &module, status);
+  return io.terminal ? AX_E_RESOURCE : status;
 }
 #ifndef CAS_CONTRACT
 static struct cas_view view;

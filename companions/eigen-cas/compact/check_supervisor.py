@@ -19,6 +19,15 @@ def main() -> None:
         executable = Path(directory) / "supervisor"
         command = compile_command(executable, args.build.resolve())
         command[command.index(str(HERE / "rule_io_test.c"))] = str(HERE / "supervisor_test.c")
+        lifecycle = Path(directory) / "numeric-lifecycle"
+        lifecycle_command = compile_command(lifecycle, args.build.resolve())
+        lifecycle_command[lifecycle_command.index(str(HERE / "rule_io_test.c"))] = str(
+            HERE / "numeric_lifecycle_test.c"
+        )
+        subprocess.run(lifecycle_command, check=True)
+        subprocess.run(
+            [str(lifecycle)], env={**os.environ, "ASAN_OPTIONS": "detect_leaks=0"}, check=True
+        )
         command.extend(
             [
                 str(HERE / "format.c"),

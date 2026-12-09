@@ -264,6 +264,18 @@ for name in math_names:
         "int32_t ax_runtime_dispatch(double a,double b,double* r) { return cas_math_entry(a,b,r); }",
     )
 
+# An independent GPL numerical leaf with a complete sqrt/newlib closure.
+eigensym_object = compile_source(HERE / "eigensym.c", OUT / "eigensym")
+eigensym_entry = compile_source(
+    HERE / "eigensym_module.c", OUT / "eigensym", ("-DCAS_ES_NO_ENTRY",)
+)
+modules["eigensym"] = link_module(
+    "eigensym",
+    [eigensym_object, eigensym_entry],
+    '#include "eigensym_api.h"',
+    "int32_t ax_runtime_dispatch(struct cas_eigensym_request* r) { return cas_eigensym_entry(r); }",
+)
+
 ui = HERE / "ui.c"
 if ui.exists():
     sources = [
@@ -320,6 +332,7 @@ header = [
     '#include "ax_overlay.h"',
     "struct cas_asset { const char* path; struct ax_overlay_identity identity; };",
     "static const struct cas_asset cas_engine_asset = " + asset("engine") + ";",
+    "static const struct cas_asset cas_eigensym_asset = " + asset("eigensym") + ";",
     "static const struct cas_asset cas_math_assets[] = {"
     + ",".join(asset("math-" + n) for n in math_names)
     + "};",

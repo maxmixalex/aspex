@@ -174,7 +174,7 @@ def execute(folder: Path, heap: int) -> dict[str, object]:
     assert invoke(begin, scope, cold, context) == -11
     assert invoke(end, context + 4) == -10
     assert invoke(end, context) == 0 and not writer_bytes and writer_freed == 1
-    assert bytes(uc.mem_read(context, 40)) == bytes(40)
+    assert bytes(uc.mem_read(context, 44)) == bytes(44)
     assert invoke(retire) == 0
     assert bytes(uc.mem_read(imports, 4)) == bytes(4)
     invoke(CORE + core_symbols["ax_module_unload"], io, image)

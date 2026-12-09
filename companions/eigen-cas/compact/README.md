@@ -280,6 +280,16 @@ files. Public archives contain no firmware, original-OS state or raw observer
 logs. CI runs the same isolated rebuild; its companion artifact includes the
 source archive and remains separate from the platform artifact.
 
-The phase `0x10006` calculation controls, exact/decimal semantics, variables,
+The calculation controls introduced in phase `0x10006`, exact/decimal semantics, variables,
 2D history, syntax locations and numeric-key acceptance inputs are documented in
 [PRODUCT-UI.md](PRODUCT-UI.md).
+
+Phase `0x10007` adds the optional real symmetric numerical eigensolver through
+a versioned host callback, preserving the UI POD and Core API. The complete
+resource set now has 27 files: 26 identity-pinned AXRT modules and the integral
+rules. [EIGENSYM.md](EIGENSYM.md) describes mathematical limits, transactional
+D/Q/Ans publication, module lifecycle failures and measured full-arena bounds.
+[DECIMAL.md](DECIMAL.md) describes exact binary64 input rounding and stable
+session replay. CI and the isolated corresponding-source rebuild execute the
+independent leaf oracle, full engine/ARM eigensolver phases and bit-level
+decimal replay checks before packaging these resources.

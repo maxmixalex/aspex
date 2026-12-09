@@ -28,6 +28,18 @@ ax_u32 fixture_heap_budget;
 ax_u32 fixture_io_checks;
 /* Optional capacity fixture injection. Zero leaves every existing case intact. */
 ax_u32 fixture_fail_after_allocation;
+/* Default-off injection for the optional-leaf transaction fixture. */
+ax_u32 fixture_leaf_mode, fixture_leaf_fault, fixture_leaf_cancel_after;
+ax_u32 fixture_leaf_polls, fixture_leaf_opens, fixture_leaf_release_failures;
+ax_u32 fixture_key_polls, fixture_leaf_import_polls;
+static struct cas_evaluation* fixture_active_request;
+static ax_u32 fixture_leaf_loading, fixture_leaf_bytes;
+static void* fixture_leaf_allocation;
+static int leaf_path(const char* path) {
+  return fixture_leaf_mode &&
+         !strcmp(path, fixture_leaf_mode == 1 ? "/Resources/CAS/eigensym.axrt"
+                                              : "/Resources/CAS/math-cos.axrt");
+}
 struct record {
   ax_u32 api_peak, engine_peak, polls, publish, reads, status, allocations;
 } fixture_records[64];
@@ -38,6 +50,8 @@ struct io_record {
 } fixture_io, fixture_io_records[64];
 static void* allocate(void* context, ax_u32 bytes) {
   (void)context;
+  if (fixture_leaf_loading && fixture_leaf_fault == 6)
+    return NULL;
   if (fixture_fail_after_allocation && fixture_calls >= fixture_fail_after_allocation)
     return NULL;
   if (bytes > UINT32_MAX - 15)
@@ -62,6 +76,10 @@ static void* allocate(void* context, ax_u32 bytes) {
     // Exactly the owned block extent, split from the bounded fixture arena above.
     // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     memset(p + 1, 0, p->bytes);
+    if (fixture_leaf_loading) {
+      fixture_leaf_allocation = p + 1;
+      fixture_leaf_bytes = bytes;
+    }
     return p + 1;
   }
   return 0;
@@ -73,6 +91,13 @@ static ax_i32 release(void* context, void* value) {
   struct block* p = (struct block*)value - 1;
   if (p->available)
     return AX_E_ARGUMENT;
+  if (value == fixture_leaf_allocation) {
+    if (fixture_leaf_fault == 7 || fixture_leaf_fault == 8) {
+      ++fixture_leaf_release_failures;
+      return AX_E_IO; /* Retains the block for the independent Core owner. */
+    }
+    fixture_leaf_allocation = NULL;
+  }
   fixture_live -= p->bytes;
   // Poison exactly the block being released to detect stale fixture ownership.
   // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
@@ -91,6 +116,12 @@ static ax_i32 open_path(void* context, const char* path, ax_u32 mode) {
   (void)context;
   if (mode != AX_PATH_READ)
     return AX_E_READ_ONLY;
+  if (leaf_path(path)) {
+    ++fixture_leaf_opens;
+    if (fixture_leaf_fault == 1)
+      return AX_E_NOT_FOUND;
+    fixture_leaf_loading = 1;
+  }
   for (ax_u32 index = 0; index < FIXTURE_RESOURCE_COUNT; ++index) {
     if (strcmp(path, fixture_resources[index].path))
       continue;
@@ -117,6 +148,8 @@ static ax_i32 read_file(void* context, ax_i32 file, void* destination, ax_u32 by
   if ((ax_u32)file >= 4 || !files[file].used)
     return AX_E_HANDLE;
   const struct fixture_resource* resource = &fixture_resources[files[file].index];
+  if (leaf_path(resource->path) && fixture_leaf_fault == 3)
+    return AX_E_IO;
   if (files[file].rule) {
     if (rule_failure == 4)
       return 0;
@@ -138,6 +171,9 @@ static ax_i32 read_file(void* context, ax_i32 file, void* destination, ax_u32 by
     ((unsigned char*)destination)[0] ^= 1;
   if (corrupt && files[file].position <= 100 && files[file].position + bytes > 100)
     ((unsigned char*)destination)[100 - files[file].position] ^= 1;
+  if (leaf_path(resource->path) && fixture_leaf_fault == 2 && files[file].position <= 100 &&
+      files[file].position + bytes > 100)
+    ((unsigned char*)destination)[100 - files[file].position] ^= 1;
   files[file].position += bytes;
   ++fixture_reads;
   ++fixture_io.reads;
@@ -149,6 +185,9 @@ static ax_i32 read_file(void* context, ax_i32 file, void* destination, ax_u32 by
 static ax_i32 size_file(void* context, ax_i32 file) {
   (void)context;
   ++fixture_io.sizes;
+  if ((ax_u32)file < 4 && files[file].used && fixture_leaf_fault == 4 &&
+      leaf_path(fixture_resources[files[file].index].path))
+    return (ax_i32)fixture_resources[files[file].index].bytes - 1;
   if ((ax_u32)file < 4 && files[file].used)
     fixture_io.rule_sizes += files[file].rule;
   if ((ax_u32)file < 4 && files[file].used && files[file].rule && rule_failure == 2)
@@ -176,10 +215,23 @@ static ax_i32 close_file(void* context, ax_i32 file) {
   ++fixture_io.closes;
   fixture_io.rule_closes += files[file].rule;
   --fixture_file_open;
+  if (leaf_path(fixture_resources[files[file].index].path)) {
+    fixture_leaf_loading = 0;
+    if (fixture_leaf_fault == 9)
+      return AX_E_IO;
+  }
   return close_failed || (files[file].rule && rule_failure == 8) ? AX_E_IO : AX_OK;
 }
 static ax_u32 key_wait(ax_u32 wait) {
   (void)wait;
+  ++fixture_key_polls;
+  if (fixture_leaf_allocation && !fixture_leaf_loading) {
+    if (fixture_active_request)
+      fixture_leaf_import_polls = fixture_active_request->polls;
+    ++fixture_leaf_polls;
+    if (fixture_leaf_cancel_after && fixture_leaf_polls >= fixture_leaf_cancel_after)
+      return AX_KEY_ON_C;
+  }
   if (cancel_rule_after && fixture_io.rule_reads >= cancel_rule_after)
     return AX_KEY_ON_C;
   return current_key;
@@ -188,6 +240,10 @@ static ax_i32 publish(void* context, void* data, ax_u32 bytes) {
   (void)context;
   if (fixture_file_open)
     return AX_E_BUSY;
+  if (fixture_leaf_allocation && (uintptr_t)data >= (uintptr_t)fixture_leaf_allocation &&
+      (uintptr_t)data - (uintptr_t)fixture_leaf_allocation < fixture_leaf_bytes &&
+      (fixture_leaf_fault == 5 || fixture_leaf_fault == 8))
+    return AX_E_IO;
   for (struct block* p = first; p; p = p->next) {
     if (!p->available && (uintptr_t)data >= (uintptr_t)(p + 1) &&
         (uintptr_t)data - (uintptr_t)(p + 1) <= p->bytes &&

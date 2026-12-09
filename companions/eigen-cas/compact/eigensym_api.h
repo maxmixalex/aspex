@@ -2,6 +2,9 @@
 #ifndef EIGEN_COMPACT_EIGENSYM_API_H
 #define EIGEN_COMPACT_EIGENSYM_API_H
 #include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 #define CAS_EIGENSYM_VERSION 1u
 #define CAS_EIGENSYM_MAX_ORDER 64u
@@ -49,4 +52,7 @@ struct cas_eigensym_request {
 
 typedef int32_t (*cas_eigensym_fn)(struct cas_eigensym_request*);
 int32_t cas_eigensym_entry(struct cas_eigensym_request*);
+#ifdef __cplusplus
+}
+#endif
 #endif

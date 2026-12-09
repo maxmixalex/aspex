@@ -84,6 +84,8 @@ def compile_fixture(port: Path, output: Path, policy: int = 0) -> Path:
         HERE / "paged_math.cpp",
         HERE / "paged_math_test.cpp",
         HERE / "engine.c",
+        HERE / "eigensym.c",
+        HERE / "eigensym_host.cpp",
         HERE / "format.c",
         PROJECT / "sdk/src/paged.c",
     ]

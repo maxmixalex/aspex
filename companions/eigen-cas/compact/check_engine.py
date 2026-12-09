@@ -104,7 +104,7 @@ def check(build: Path) -> dict[str, object]:
             ("f(x,0,eigenval(a))", "f(x,x^2/2)"),
             ("f(x,0,1+eigenval(a))", "f(x,x^2/2)"),
             ("f(sin(x),eigenval(x))", "f(x,x^2/2)"),
-            ("f(x,eigenval(x))", "f(x,x^2/2)"),
+            ("f(x,invg(x))", "f(x,x^2/2)"),
             ("f(x,0,0)", "f(x,x^2/2)"),
             ("f(x,x^2/2,1)",),
             ("f(x,0,1/0)", "f(x,x^2/2)"),
@@ -146,6 +146,8 @@ def check(build: Path) -> dict[str, object]:
             *sorted((port / "src").glob("*.cpp")),
             port / "port.cpp",
             HERE.parent / "eigenmath-port/contract.cpp",
+            HERE / "eigensym.c",
+            HERE / "eigensym_host.cpp",
             HERE / "format.c",
             HERE / "paged_math.cpp",
             PROJECT / "sdk/src/paged.c",
@@ -173,7 +175,9 @@ def check(build: Path) -> dict[str, object]:
                 ]
             )
             objects.append(str(obj))
-        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as workers:
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=int(os.environ.get("ASPEX_COMPACT_JOBS", "4"))
+        ) as workers:
             list(workers.map(run, commands))
         binary = output / "contract"
         run(

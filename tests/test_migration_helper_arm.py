@@ -24,7 +24,7 @@ class MigrationHelperARMTests(unittest.TestCase):
             # Compilation alone does not prove that the distributable AXF and
             # receipt can be produced from a clean checkout. Exercise every
             # supported build mode, including its private header dependencies.
-            for mode in ("archive", "archive-v2", "uninstall", "legacy"):
+            for mode in ("archive", "archive-v2", "archive-v2-ui", "uninstall", "legacy"):
                 with self.subTest(mode=mode):
                     output = Path(directory) / mode
                     report = build_helper(output, mode, compiler)

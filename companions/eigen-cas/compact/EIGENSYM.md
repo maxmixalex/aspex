@@ -1,12 +1,13 @@
-# Optional real symmetric eigensolver: independent leaf stage
+# Optional real symmetric eigensolver
 
 `eigensym.c` implements a bounded numeric leaf for real, finite, symmetric
 binary64 matrices. `eigensym_module.c` makes it a complete separately linked
-AXRT. This stage does **not** enable the excluded Eigen keywords or change the
-phase-10006 host ABI, the existing product build, or Core. It is ready for the
-separately reviewed integration described below. All five implementation and
-test files are GPL-2.0-or-later within the independent companion; no Eigen
-algorithm or header is added to the MIT SDK.
+AXRT. The phase-10007 engine adapter restores `eigen`, `eigenval` and `eigenvec`
+through this leaf. The supervisor loads it only for an actual numerical matrix
+call and retires it before returning to Eigen. All implementation and test files
+are GPL-2.0-or-later within the independent companion; no Eigen algorithm or
+header is added to the MIT SDK. Core and the UI's plain-value state are unchanged.
+Older phase-10006 products and frozen model candidates remain separate builds.
 
 ## Mathematical and storage contract
 
@@ -124,36 +125,83 @@ no original-OS Guest time or physical-page availability. LeakSanitizer is disabl
 because this host runs under ptrace; AddressSanitizer and UBSan remain enabled,
 and this leaf owns no allocation.
 
-## Follow-on host/engine integration design
+## Host/engine integration and terminal resource ownership
 
-This is a separate phase-10007 change, not an extension silently attached to a
-phase-10006 host. Append one function pointer to `cas_host`:
+The phase-10007 interface appends one function pointer to `cas_host`:
 
 ```c
 int32_t (*eigensym)(void* context, struct cas_eigensym_request* request);
 ```
 
 On ARM the host grows from 20 to 24 bytes. No Aspex public ABI or `cas_view` field
-changes are required. The engine and supervisor must agree on both version and
+changes are made. The engine and supervisor must agree on both version and
 size. The supervisor closes a rule scan, loads the independently identity-pinned
 `eigensym.axrt`, calls it synchronously, then unloads it before returning. A load
 or unload error remains a resource/lifecycle error; it is never a numerical
 success. No scalar math callback is invoked while the matrix leaf is live, since
 the leaf contains its own complete square-root closure.
 
-The adapter allocates input and work through the existing charged Eigen
+`eigensym_adapter.cpp` allocates input and work through the existing charged Eigen
 allocator, after checked dimensions, and passes a **non-longjmp** work/cancel
 poll. After the callback returns, the optional module must already have been
 unloaded. The adapter frees owned numeric buffers before any error `stop()`.
-On success it can first free input, build the requested Eigen tensors from
+On success it first frees input, builds the requested Eigen tensors from
 workspace, then release workspace; allocation failure while constructing the
 result is cleaned by the established outer transaction/reset path. D/Q bindings
-and LAST are published only after all required tensors are ready. No pointer or
-external callback survives the engine return. Full phase fixtures must cover
-missing/corrupt assets, load/unload failures, every allocation boundary, cancel,
-work limit, and previous session/D/Q/LAST preservation, at actual 32/48 KiB arena
-limits. Overlapping engine/leaf/arena pages must be measured before any original
-OS acceptance claim; Core's 15-page allowance is unchanged.
+and LAST are published only after all required tensors are ready. `eigen(A)`
+returns nil and preserves the prior Ans; `eigenval` and `eigenvec` return their
+new tensor as Ans. No pointer or external callback survives the engine return.
+The decimal conversion/replay correction in `DECIMAL.md` is required to retain
+all binary64 D/Q values exactly across subsequent fresh phases.
+
+The shared supervisor loader also governs the scalar numerical leaves. If a
+failed load or unload retains an owned allocation, a terminal latch rejects
+further math, eigensolver and rule calls and takes precedence over any nominal
+engine success. The supervisor does not retry the failed release or enter the
+UI; it returns `AX_E_RESOURCE` so Core `finish_scope` can retire the remaining
+owner. A host fault fixture even models an incorrect engine that swallows a
+resource error, to establish that the supervisor still enforces this rule.
+
+`check_eigensym_engine.py BUILD` validates independently recomputed exported D/Q
+certificates on complete sanitizer-enabled engines, scalar/formal behavior,
+arity/domain/range errors, cancellation and every injected tracked-allocation
+boundary. Host pointers are 64-bit, so that test's 128 KiB budget is not an ARM
+capacity claim. `check_eigensym_phase.py BUILD` runs the actual ARM engine,
+supervisor, overlay loader and leaf with complete 32/48 KiB Eigen arenas,
+including construction of the returned tensor atoms and session export.
+Missing/corrupt assets, read/size/publish/allocation/close failures, failed module
+release, cancellation, work exhaustion and preserved D/Q/LAST are explicit
+cases. The numerical oracle recomputes a 3-by-3 exported result with 90-digit
+Decimal arithmetic; the other fixtures check exact expected simple results.
+
+The completed integration run passed 118 ARM phases, including eight
+terminal release-failure cases. Its maximum tracked engine usage was 29,339
+bytes under 32 KiB and 37,547 bytes under 48 KiB, with 1,764 bytes of stack touched.
+`eigenval(unit(n))[1,1]` succeeded for n=4,8,16 in both configurations; n=32
+returned OOM in both and preserved the previous session. The observed API-owned
+allocation peak, including engine/leaf images and runtime blocks, was 160,816
+bytes. This synthetic allocator rounds requests to 16 bytes: that count is not
+an original-OS physical-page peak. In-leaf cancellation and work exhaustion use
+the same 16-order input in both quotas, with a limit measured from the actual
+callback boundary and explicitly large enough to complete prior-session import.
+The full ARM process completed in 10.1 host seconds with peak RSS 166,212 KiB;
+it is not original-OS Guest timing. The general sanitizer engine suite passed
+3,138 assertions and 329 allocation-failure positions. The complete eigensolver
+host suite passed 16 numerical/error oracles and 101 allocation boundaries.
+
+The current engine image is 109,144 bytes plus 11,448 BSS and 7 alignment bytes,
+or 120,599 charged bytes (30 pages). The optional leaf is 6,615 charged bytes
+(two pages). The UI remains 78,807 charged bytes (20 pages); the retained
+`cas_view` is 18,616 bytes. Neither the 32/48 KiB arena ceilings nor Core's
+15-page allowance was raised. Original-OS acceptance must still measure the
+actual overlap of engine, optional module, working arena and platform owners.
+These fixtures do not establish original-OS time or physical-page availability.
+Relative to the preceding 118,407-byte engine, the eigensolver integration adds
+1,184 bytes and the separately verified decimal/replay correction adds 1,008.
+Returning to 29 pages requires more than trimming the new adapter alone; no
+checks, ownership cleanup or existing mathematical capability were removed to
+force that size target. Further resident-code modularization and the actual OS
+phase budget remain a separate measured optimization task.
 
 ## Remaining DSOLVE and INVG audit
 

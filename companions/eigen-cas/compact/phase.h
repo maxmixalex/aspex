@@ -7,7 +7,7 @@
 #include "workspace.h"
 #include <stdint.h>
 #define CAS_PHASE_MAGIC 0x31504345u
-#define CAS_PHASE_VERSION 0x00010006u
+#define CAS_PHASE_VERSION 0x00010007u
 /* Input and result reuse share the engine's complete source extent. This
  * application limit is independent of the original Home editor contract. */
 #define CAS_EXPRESSION_BYTES 4096u
@@ -65,6 +65,7 @@ typedef int32_t (*cas_ui_fn)(const struct ax_api*, struct cas_view*, char* sessi
 int32_t cas_ui_entry(const struct ax_api*, struct cas_view*);
 int32_t cas_ui_entry_session(const struct ax_api*, struct cas_view*, char* session);
 
+struct cas_eigensym_request;
 struct cas_host {
   uint32_t version, bytes;
   void* context;
@@ -74,6 +75,8 @@ struct cas_host {
    * UINT32_MAX with NULL/0 closes a completed scan before result evaluation
    * or session export; the phase also closes after an interrupted scan. */
   int32_t (*rule)(void*, uint32_t index, char*, uint32_t capacity);
+  /* Synchronous owned numeric leaf; all pointers expire on return. */
+  int32_t (*eigensym)(void*, struct cas_eigensym_request*);
 };
 struct cas_evaluation {
   uint32_t version, bytes;

@@ -13,6 +13,7 @@ from pathlib import Path
 from bigint import optimize_bigints
 from prepare_decimal import transform_decimal
 from prepare_display import transform_display
+from prepare_eigensym import transform_eigensym
 from prepare_errors import transform_errors
 
 # Internal build policy, deliberately not a runtime or command-line option.
@@ -20,9 +21,6 @@ from prepare_errors import transform_errors
 ATOM_COLLECTION_INTERVAL = 64
 
 EXCLUDED = (
-    "EIGEN",
-    "EIGENVAL",
-    "EIGENVEC",
     "DSOLVE",
     "INVG",
 )
@@ -40,6 +38,7 @@ def transform(root: Path) -> dict[str, object]:
         p.write_text(source.replace(old, new))
 
     transform_decimal(port, change)
+    transform_eigensym(port, change)
     change("src/defs.h", "#define NSYM 500", "#define NSYM 256")
     change("src/defs.h", "#define NSYM 256", "#define NSYM 256\n#define HAS_LIMIT_SOLVER 1")
     change("src/defs.h", "\tROOTS,", "\tROOTS,\n\tCOMPACT_SOLVE,\n\tCOMPACT_NSOLVE,")
@@ -443,7 +442,12 @@ void* eigen_malloc(size_t n) {""",
     # only pattern/condition syntax, without allocation or evaluation; a
     # matched answer still has the ordinary explicit unsupported-operation
     # behavior. All resource bytes and candidate order remain unchanged.
-    unsupported = " ||\n        ".join("car(p) == symbol(" + name + ")" for name in EXCLUDED)
+    # Matrix spectral functions are enabled for actual matrix arguments, but
+    # scalar integral-pattern probes must not execute them speculatively.
+    pattern_excluded = (*EXCLUDED, "EIGEN", "EIGENVAL", "EIGENVEC")
+    unsupported = " ||\n        ".join(
+        "car(p) == symbol(" + name + ")" for name in pattern_excluded
+    )
     change(
         "src/transform.cpp",
         "#define C p7",
@@ -465,6 +469,7 @@ void* eigen_malloc(size_t n) {""",
     transform_errors(port, change)
     return {
         "excluded_operations": list(EXCLUDED),
+        "eigensym": "owned optional binary64 symmetric leaf; certified residual and orthogonality",
         "symbol_slots": 256,
         "small_integer_cache_entries": 32,
         "big_integer_power": "left-to-right binary exponentiation",
