@@ -200,8 +200,8 @@ def phase_evidence(build: Path, receipt: dict[str, object]) -> list[dict[str, ob
 def capacity_evidence(build: Path, receipt: dict[str, object]) -> dict[str, object]:
     evidence = load_object(build / "capacity-contract/contract.json")
     rows = [object_value(row) for row in list_value(evidence.get("cases"))]
-    expected_status = (0, 2, 0, 2, 0, 0, 0, 6, 0, 2, 0)
-    expected_budget = (32768,) * 5 + (49152,) * 3 + (32768, 49152, 32768)
+    expected_status = (0, 0, 0, 2, 2, 0, 0, 0, 0, 6, 0, 2, 0)
+    expected_budget = (32768,) * 6 + (49152,) * 4 + (32768, 49152, 32768)
     engine = object_value(object_value(receipt["modules"])["engine"])
     if (
         evidence.get("status") != "PASS"
@@ -210,7 +210,7 @@ def capacity_evidence(build: Path, receipt: dict[str, object]) -> dict[str, obje
         != digest((build / "capacity-contract/capacity.elf").read_bytes())
         or evidence.get("engine_sha256") != engine["sha256"]
         or evidence.get("resource_hashes") != receipt["resources"]
-        or evidence.get("completed_cases") != 11
+        or evidence.get("completed_cases") != 13
         or evidence.get("return_value") != 0
         or evidence.get("error") is not None
         or evidence.get("stack_reserved_bytes") != 16384
@@ -220,8 +220,10 @@ def capacity_evidence(build: Path, receipt: dict[str, object]) -> dict[str, obje
         or evidence.get("actual_production_engine_modules") is not True
         or tuple(row.get("status") for row in rows) != expected_status
         or tuple(row.get("heap_budget") for row in rows) != expected_budget
-        or rows[5].get("answer") != "61\n"
-        or int_value(rows[5]["engine_peak"]) <= 32768
+        or rows[1].get("answer") != "61\n"
+        or rows[6].get("answer") != "61\n"
+        or rows[7].get("answer") != str(pow(2, 150000, 97)) + "\n"
+        or int_value(rows[7]["engine_peak"]) <= 32768
         or any(row.get("live_bytes") != 0 or row.get("live_files") != 0 for row in rows)
         or any(int_value(row["engine_peak"]) > int_value(row["heap_budget"]) for row in rows)
     ):
@@ -284,7 +286,9 @@ Rebuild on Linux x86-64 with Python 3.12 or later and the pinned GCC 14.2.1/newl
     aspex-sdk-snapshot/.venv/bin/python compact/check_notebook_arm.py --out build/notebook-arm
     aspex-sdk-snapshot/.venv/bin/python compact/check_ui.py
     aspex-sdk-snapshot/.venv/bin/python compact/check_engine.py build/rebuilt
+    aspex-sdk-snapshot/.venv/bin/python compact/check_bigint.py build/rebuilt
     aspex-sdk-snapshot/.venv/bin/python compact/check_rule_io.py build/rebuilt
+    aspex-sdk-snapshot/.venv/bin/python compact/check_supervisor.py build/rebuilt
 
 Set POETRY_VIRTUALENVS_IN_PROJECT=true before poetry sync to use the paths above.
 The compiler packages need glibc 2.38 or later and host libisl23, libmpc3,
@@ -391,7 +395,9 @@ def rebuild_source(archive: bytes, receipt: dict[str, object], sysroot: Path) ->
                 )
             ],
             ("check_engine", [str(restored / "compact/check_engine.py"), str(build)]),
+            ("check_bigint", [str(restored / "compact/check_bigint.py"), str(build)]),
             ("check_rule_io", [str(restored / "compact/check_rule_io.py"), str(build)]),
+            ("check_supervisor", [str(restored / "compact/check_supervisor.py"), str(build)]),
         ]
         for name, command in commands:
             result = subprocess.run(

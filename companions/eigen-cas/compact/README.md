@@ -32,6 +32,16 @@ roots; allocation failures do not initiate collection from arbitrary `malloc`
 call sites. The counter resets with the engine. This internal build policy does
 not change numeric precision, supported operations or the allocation budget.
 
+Integer power uses left-to-right binary exponentiation so only one growing
+power and the original base remain live. Multiplication accumulates a 64-bit
+product, existing limb and carry directly into the output; their maximum sum
+is `2^64-1`. It no longer allocates a full temporary product row. Remainder
+division retains the existing quotient estimates and subtractions but omits
+the complete quotient array that was never consumed. These are general bignum
+operations, without expression-specific modular-power shortcuts. Existing
+signed values, cancellation polling, allocation accounting and whole-engine
+failure cleanup remain in use.
+
 This profile explicitly rejects Bessel functions, eigensystems, erf/erfc,
 gamma, Hermite/Laguerre/Legendre polynomials, differential-equation solving and
 `invg`. Plot-range and vector helper startup definitions are omitted. Rules
@@ -65,6 +75,17 @@ invalid preference records use 32 KiB. The choice is an allocation ceiling,
 not a claim about free physical RAM. Allocation remains lazy and an original
 allocator refusal still preserves variables and returns to the UI. No automatic
 retry changes the selected budget or repeats an expensive calculation.
+The baseline Core 0x30121 original-OS model capacity comparison, before these
+bignum changes, reached an original allocator refusal at both limits for
+`mod(2^100000,97)`: the failed public API
+request was 8,263 bytes, before the configured quota was reached. Both selections
+returned to the UI, preserved `a=7`, calculated `a+1` as `8`, released all owners
+and completed normal OFF. The separate modeled-provider ARM success at 48 KiB
+therefore does not demonstrate that capacity in the original OS. The optimized
+engine subsequently reached a larger 12,567-byte public request on the same Core
+and healthy seed, but that request was also refused at both limits. Recovery and
+normal OFF passed. See the [product evidence](../../../docs/development/cas-product-evidence.md)
+for the exact build identities and observed memory boundary.
 Parser nesting is 64, the evaluator stack is 500 pointers and the work
 limit is one million cooperative polls. ON/C cancels and F6 requests cancellation
 followed by save/exit. Polls occur every 64 work checks; they are not a hard
@@ -76,6 +97,22 @@ header fields, ranges, sorted unique relocation sites and targets, closes its
 file, zeroes BSS, then calls the public owned-memory cache publication service.
 Missing publication support is an error. Leaf math modules return a value and
 unload before the engine resumes. The loader owns no asynchronous callbacks.
+
+When the optional Home-input capability is present, Tools → Home offers a
+confirmation for a complete successful result of at most 30 printable ASCII
+characters. Confirming saves the session before leaving; a save failure returns
+to the CAS UI. After every phase and history owner has closed, the supervisor
+returns a borrowed pointer into its own static answer storage. Core copies that
+text before releasing the AXF, and the optional Bootstrap provider rechecks the
+empty original Home input after Core has unloaded. It never presses Enter or
+stores a variable. Invalid, long, multiline or failed results remain in CAS.
+The ordinary Home-probe flow has separate original-OS model evidence for a cold
+start, exact visible unevaluated `1/2`, nonempty refusal, cancellation and normal
+OFF. The integrated CAS flow also passed on its exact Core 0x30121 build:
+Chinese native-font confirmation, cancellation preserving the complete result,
+explicit Send, complete application/Core release, visible unevaluated `1/2`,
+HID recovery and normal OFF. The failed-save retry and both language layouts have
+host contracts; the complete final-platform suite remains separate.
 
 Build from the repository, with the verified upstream snapshot already present
 and a fresh output directory:
@@ -89,6 +126,8 @@ python companions/eigen-cas/compact/check_ui.py
 python companions/eigen-cas/compact/check_notebook.py
 python companions/eigen-cas/compact/check_notebook_arm.py --out build/cas-notebook-arm
 python companions/eigen-cas/compact/check_engine.py build/cas-compact
+python companions/eigen-cas/compact/check_bigint.py build/cas-compact
+python companions/eigen-cas/compact/check_supervisor.py build/cas-compact
 python sdk/tests/check_overlay.py
 python companions/eigen-cas/compact/check_phase.py build/cas-compact
 python companions/eigen-cas/compact/check_phase.py build/cas-compact --offset 4096
@@ -138,14 +177,25 @@ Ordinary contract evaluations use the same 32 KiB engine allocation budget as
 the default supervisor setting; the deliberate 256-byte allocation-failure case remains separate.
 
 The separate `check_capacity.py` gate runs the same production engine and leaf
-math modules at both selectable limits. `mod(2^100000,97)` must report quota OOM
-at 32 KiB and exactly `61` at 48 KiB, using more than 32 KiB of charged engine
-allocations. It also checks an assignment followed by OOM, cancellation,
+math modules at both selectable limits. `mod(2^100000,97)` must return exactly
+`61` at both limits. The pre-optimization build's 32 KiB quota OOM is retained
+as the baseline, not treated as a required failure after reducing temporary
+allocations. The larger `mod(2^150000,97)` must report quota OOM at 32 KiB and
+exactly `1` at 48 KiB, using more than 32 KiB of charged engine allocations.
+The 13-case gate also checks an assignment followed by OOM, cancellation,
 an injected public allocator refusal, restored `a+1` results, explicit return to
 32 KiB, a guarded 16 KiB stack, and zero remaining owners after every case.
 The provider is synthetic; these results do not establish original-OS capacity
 or physical-device margins. Completed cases are written separately so a host
 instruction limit cannot erase earlier observations.
+
+`check_bigint.py` compares the exact generated multiplication, power and remainder
+functions to 478 independently computed Python-integer cases. It includes signed
+operands, zero, maximal carries, limb boundaries, powers with the full unsigned
+exponent range for -1/0/1, every allocation-failure position in three selected
+operations, cancellation and subsequent reuse. ASan/UBSan check the same C++
+functions and their actual bignum allocator with faulting host storage; their
+host byte counts are not physical memory measurements.
 
 The generated-engine host contract separately applies AddressSanitizer and
 UndefinedBehaviorSanitizer to exact mathematics, matrices, nested calculus,

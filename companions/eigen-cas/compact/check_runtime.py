@@ -21,7 +21,7 @@ PROJECT = Path(
 ).resolve()
 
 
-def compile_command(output: Path) -> list[str]:
+def compile_command(output: Path, source: str = "runtime_test.c") -> list[str]:
     return [
         "cc",
         "-std=c11",
@@ -36,7 +36,7 @@ def compile_command(output: Path) -> list[str]:
         "-no-pie",
         "-I" + str(PROJECT / "sdk/include"),
         "-I" + str(PROJECT / "services/include"),
-        str(HERE / "runtime_test.c"),
+        str(HERE / source),
         "-o",
         str(output),
     ]
@@ -44,13 +44,14 @@ def compile_command(output: Path) -> list[str]:
 
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="cas-runtime-") as temporary:
-        executable = Path(temporary) / "runtime-test"
-        subprocess.run(compile_command(executable), check=True)
-        # The provider independently verifies every raw allocation is released;
-        # LeakSanitizer cannot attach to this sandbox's traced process.
-        subprocess.run(
-            [str(executable)], check=True, env=dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
-        )
+        for source in ("runtime_test.c", "runtime_entry_test.c"):
+            executable = Path(temporary) / Path(source).stem
+            subprocess.run(compile_command(executable, source), check=True)
+            # The provider independently verifies every raw allocation is released;
+            # LeakSanitizer cannot attach to this sandbox's traced process.
+            subprocess.run(
+                [str(executable)], check=True, env=dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
+            )
     return 0
 
 

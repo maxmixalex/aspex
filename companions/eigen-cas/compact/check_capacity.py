@@ -51,11 +51,13 @@ SAVED = (
 )
 CASES = (
     ("a=7", 32768, 0, ""),
-    ("mod(2^100000,97)", 32768, 2, "memory budget exhausted"),
+    ("mod(2^100000,97)", 32768, 0, str(pow(2, 100000, 97)) + "\n"),
     ("a+1", 32768, 0, "8\n"),
-    ("a=99\nmod(2^100000,97)", 32768, 2, "memory budget exhausted"),
+    ("mod(2^150000,97)", 32768, 2, "memory budget exhausted"),
+    ("a=99\nmod(2^150000,97)", 32768, 2, "memory budget exhausted"),
     ("a+1", 32768, 0, "8\n"),
     ("mod(2^100000,97)", 49152, 0, str(pow(2, 100000, 97)) + "\n"),
+    ("mod(2^150000,97)", 49152, 0, str(pow(2, 150000, 97)) + "\n"),
     ("a+1", 49152, 0, "8\n"),
     ("mod(2^100000,97)", 49152, 6, "cancelled"),
     ("a+1", 32768, 0, "8\n"),
@@ -236,7 +238,7 @@ def execute(build: Path, out: Path) -> dict[str, object]:
         and first_written >= 32
         and not scalar("fixture_live")
         and not scalar("fixture_file_open")
-        and int(cast(int, records[5]["engine_peak"])) > 32768
+        and int(cast(int, records[7]["engine_peak"])) > 32768
     )
     report: dict[str, object] = {
         "status": "PASS" if passed else "FAIL",

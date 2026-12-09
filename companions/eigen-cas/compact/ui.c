@@ -3,6 +3,7 @@
  * Uses only public Aspex API; software1-bit buffer is owned by this app. */
 #include "phase.h"
 #include "format.h"
+#include "home.h"
 #ifdef AX_API_V1_8_BYTES
 #include "aspex_display.h"
 #endif
@@ -44,6 +45,7 @@ static int display_failed;
 static struct axui chrome;
 static unsigned tools_open, tool_choice, calculating;
 static unsigned workspace_open, workspace_choice;
+static unsigned home_open;
 static unsigned objects_open, object_choice;
 static struct cas_object_provider original_objects;
 /* Rebuilt for each result frame; no preference or borrowed pointer survives. */
@@ -130,6 +132,7 @@ static void recall_notebook(unsigned restore_variables) {
   view->cursor = strlen(view->expression);
   view->natural = view->replace_end = view->function_mode = view->selected = view->answer_page = 0;
   view->result_text = 0;
+  view->result_valid = 1;
   view->input_selection = view->result_selection = UINT16_MAX;
   if (restore_variables)
     message("Calculation and variables restored", "已恢复计算与变量");
@@ -559,9 +562,13 @@ static void object_group(int right) {
   object_choice = groups[(group + (right ? 1u : 4u)) % 5u];
 }
 static void draw_picker(void) {
-  unsigned count = view->function_mode == 4   ? view->command_history.count
-                   : view->function_mode == 3 ? sizeof(math_kinds) / sizeof(math_kinds[0])
-                                              : sizeof(functions) / sizeof(functions[0]);
+  /* Keep one selector for this frame across the external drawing callbacks. */
+  unsigned mode = view->function_mode;
+  unsigned count = mode == 4   ? view->command_history.count
+                   : mode == 3 ? sizeof(math_kinds) / sizeof(math_kinds[0])
+                               : sizeof(functions) / sizeof(functions[0]);
+  if (mode == 4 && count > HISTORY_COUNT)
+    count = HISTORY_COUNT;
   unsigned first = view->selected ? view->selected - 1 : 0;
   unsigned rows = (unsigned)result_height() / 12u;
   if (count > rows && first > count - rows)
@@ -576,7 +583,7 @@ static void draw_picker(void) {
     int y = result_top() + (int)row * 12;
     unsigned foreground = chosen ? AX_LCD_WHITE : AX_LCD_BLACK;
     axui_fill(&chrome, 4, y, 248, 12, chosen ? AX_LCD_DARK : AX_LCD_WHITE);
-    if (view->function_mode == 4) {
+    if (mode == 4) {
       char preview[41];
       const char* item = view->command_history.entry[index];
       size_t length = strlen(item), n = length < 40 ? length : 40;
@@ -586,7 +593,7 @@ static void draw_picker(void) {
         preview[n - 1] = preview[n - 2] = preview[n - 3] = '.';
       preview[n] = 0;
       literal_text(8, y + 3, 240, preview, foreground);
-    } else if (view->function_mode == 3) {
+    } else if (mode == 3) {
       chrome_text(8, y, 240, label(math_names[index], math_names_zh[index]), foreground);
     } else {
       chrome_text(8, y, 132, label(function_names[index], function_names_zh[index]), foreground);
@@ -676,13 +683,33 @@ static void draw_status(void) {
 static void draw_chrome(void) {
   axui_header(&chrome, "Eigen CAS");
   chrome_text(168, 0, 84,
-              workspace_open ? label("Workspace", "工作空间")
-              : objects_open ? label("Original objects", "原厂变量")
+              home_open        ? label("Send to Home", "发送到主页")
+              : workspace_open ? label("Workspace", "工作空间")
+              : objects_open   ? label("Original objects", "原厂变量")
               : tools_open
                   ? label("Tools", "工具")
                   : label(mode_names[view->function_mode], mode_names_zh[view->function_mode]),
               AX_LCD_WHITE);
   axui_fill(&chrome, 0, 115, 256, 12, AX_LCD_WHITE);
+  if (home_open) {
+    char preview[31];
+    size_t length = cas_home_length(view->answer);
+    /* The validator bounds the complete source to 30 bytes; preview has 31. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+    memcpy(preview, view->answer, length);
+    preview[length] = 0;
+    axui_fill(&chrome, 0, 12, 256, 103, AX_LCD_WHITE);
+    section(12, label("Send complete result", "发送完整结果"), NULL);
+    literal_text(8, 34, 240, preview, AX_LCD_BLACK);
+    chrome_text(8, 55, 240, label("Save and exit CAS", "保存会话并退出 CAS"), AX_LCD_DARK);
+    chrome_text(8, 73, 240, label("Fill empty original Home input", "填入原厂主页空输入框"),
+                AX_LCD_DARK);
+    chrome_text(8, 91, 240, label("Press Enter yourself to calculate", "请自行按原厂确认键计算"),
+                AX_LCD_DARK);
+    const char* keys[6] = {label("Send", "发送"), "", "", "", "", label("Cancel", "取消")};
+    axui_softkeys(&chrome, keys);
+    return;
+  }
   if (workspace_open) {
     axui_fill(&chrome, 0, 12, 256, 103, AX_LCD_WHITE);
     section(12, label("Calculation workspace", "计算工作空间"), NULL);
@@ -717,9 +744,12 @@ static void draw_chrome(void) {
       chrome_text(8, y, 240, label(mode_names[i], mode_names_zh[i]),
                   i == tool_choice ? AX_LCD_WHITE : AX_LCD_BLACK);
     }
-    const char* keys[6] = {
-        label("Select", "选择"), "", "", label("Back", "返回"), label("Memory", "空间"),
-        label("Cancel", "取消")};
+    const char* keys[6] = {label("Select", "选择"),
+                           api->capabilities & AX_CAP_HOME_INPUT ? label("Home", "主页") : "",
+                           "",
+                           label("Back", "返回"),
+                           label("Memory", "空间"),
+                           label("Cancel", "取消")};
     axui_softkeys(&chrome, keys);
     return;
   }
@@ -788,7 +818,7 @@ static void draw(void) {
     previous_valid = 0;
   previous_input_height = height;
   axg_fill(&canvas, (struct axg_rect){0, 0, 256, 127}, 0);
-  if (!tools_open && !objects_open && !workspace_open) {
+  if (!tools_open && !objects_open && !workspace_open && !home_open) {
     draw_input();
     draw_result();
   }
@@ -798,8 +828,8 @@ static void draw(void) {
   draw_chrome();
   /* Native-font lists and placeholders overlap the mono canvas. Repaint the
    * next frame completely so leaving them cannot retain gray or text pixels. */
-  if (tools_open || objects_open || workspace_open || picker() || view->function_mode == 6 ||
-      result_empty())
+  if (tools_open || objects_open || workspace_open || home_open || picker() ||
+      view->function_mode == 6 || result_empty())
     previous_valid = 0;
   if (chrome.status) {
     display_failed = 1;
@@ -914,7 +944,7 @@ static int valid_view(void) {
       !bounded(view->answer, sizeof(view->answer)) ||
       !bounded(view->message, sizeof(view->message)) || view->function_mode > 6 ||
       view->natural > 1 || view->result_text > 1 || view->save_failed > 1 ||
-      view->notebook_available > 1 || view->notebook_pending > 1 ||
+      view->notebook_available > 1 || view->notebook_pending > 1 || view->result_valid > 1 ||
       (view->heap_budget != CAS_ENGINE_HEAP_BUDGET && view->heap_budget != CAS_ENGINE_HEAP_LARGE) ||
       view->command_history.count > HISTORY_COUNT || view->matrix_rows < 2 ||
       view->matrix_rows > AXD_MAX_MATRIX || view->matrix_columns < 2 ||
@@ -994,6 +1024,7 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
   load_notebook();
   previous_valid = display_failed = 0;
   tools_open = tool_choice = calculating = 0;
+  home_open = 0;
   workspace_open = workspace_choice = 0;
   objects_open = object_choice = 0;
   original_objects = (struct cas_object_provider){0};
@@ -1009,6 +1040,15 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
     if (key == AX_KEY_NONE || key == AX_KEY_INTERNAL)
       continue;
     redraw = 1;
+    if (home_open) {
+      if (key == AX_KEY_F1 || key == KEY_ENTER)
+        return leave(CAS_UI_SEND_HOME);
+      if (key == AX_KEY_F6 || key == AX_KEY_ON_C || key == AX_KEY_F4) {
+        home_open = 0;
+        tools_open = 1;
+      }
+      continue;
+    }
     if (workspace_open) {
       if (key == AX_KEY_UP || key == AX_KEY_DOWN)
         workspace_choice ^= 1u;
@@ -1039,7 +1079,15 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
       continue;
     }
     if (tools_open) {
-      if (key == AX_KEY_F5) {
+      if (key == AX_KEY_F2 && (api->capabilities & AX_CAP_HOME_INPUT)) {
+        if (!view->result_valid || !cas_home_length(view->answer)) {
+          tools_open = 0;
+          message("Home needs a short complete result", "主页仅接收较短的完整计算结果");
+        } else {
+          tools_open = 0;
+          home_open = 1;
+        }
+      } else if (key == AX_KEY_F5) {
         workspace_choice = view->heap_budget == CAS_ENGINE_HEAP_LARGE;
         tools_open = 0;
         workspace_open = 1;

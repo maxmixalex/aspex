@@ -36,6 +36,7 @@ SOURCES = (
     "finalizer/src/fence.c",
     "finalizer/src/probe.c",
     "finalizer/src/file_probe.c",
+    "finalizer/src/content.c",
     "finalizer/src/stock19148.c",
 )
 DEPENDENCIES = (
@@ -208,15 +209,19 @@ def build(output: Path, compiler: str = "arm-none-eabi-gcc") -> dict[str, object
                 allocation_policy="status allocator, guard, raw release; no public counter increment",
                 release_requires="No uncertain directory or file owner and intact low-stack canary; switch to recorded entry stack first",
                 incoming_stack_range=[0x1000, 0x80000],
-                inventory_capture="Raw root entries and strict ASCII SFN open(r)/close; no file-content reads or writes",
+                inventory_capture="Two raw root inventories with strict ASCII SFN open(r), bounded reads, independent EOF and close; no source writes",
+                content_buffer_bytes=3072,
+                content_file_limit_bytes=64 * 1024 * 1024,
+                content_passes=2,
                 limits=[
                     "Offline build only; original OS startup and physical hardware are not verified.",
                     "Incoming primary stack is used only for allocation and final raw release; owned stack is 16 KiB.",
                     "Compiler frame sizes exclude original callbacks and interrupt stack usage.",
                     "A failed keyboard queue parks permanently; external reset/recovery is required.",
                     "Original display setup may wait indefinitely on damaged hardware.",
-                    "SFN metadata/open/close diagnostic only; independent observation must prove raw EOF and handle identity.",
-                    "No journal, backup transport, deletion, uninstall apply or original restore path.",
+                    "Content capture needs independent raw-handle, returned-byte, EOF and two-pass stability observations.",
+                    "Two stable passes do not prove global writer exclusion or authorize conversion.",
+                    "No journal, guest backup transport, deletion, uninstall apply or original restore path.",
                 ],
             )
         save()

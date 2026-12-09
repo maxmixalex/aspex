@@ -217,7 +217,9 @@ class ObserverContract(unittest.TestCase):
         self.inventory()
         self.call("key_wait", result=5)
         self.release()
-        self.assertTrue(self.observer.assessment()["diagnostic_pass"])
+        # One old metadata scan must not be reported as the F5 two-pass capture.
+        self.assertFalse(self.observer.assessment()["diagnostic_pass"])
+        self.assertTrue(self.observer.assessment()["checks"]["arena_released_on_entry_stack"])
         self.assertFalse(self.observer.assessment()["raw_slot_open_binding_proven"])
         self.observer.close()
         data = gzip.decompress((self.out / "fence-events.jsonl.gz").read_bytes())
@@ -353,9 +355,13 @@ class ObserverContract(unittest.TestCase):
         )
         self.addCleanup(self.observer.close)
         self.allocate()
+        self.stop("ax_fence_pass_record", r0=1)
         raw = b"FILE    BIN\x20" + bytes(14) + struct.pack("<HI", 42, 27)
         assert self.observer.raw_directory is not None
-        self.observer.raw_directory.add(RawSlot(2, 0, raw, (51, 0), 100, 120))
+        slot = RawSlot(2, 0, raw, (51, 0), 100, 120)
+        self.observer.raw_directory.add(slot)
+        assert self.observer.names is not None
+        self.observer.names.add(slot)
         self.r.put(ARENA + 108, 2, 0, 0xFFFFFFFA, 0, 2, 1, 1, 0)
         self.r.put_bytes(
             ARENA + 140,
@@ -388,6 +394,13 @@ class ObserverContract(unittest.TestCase):
         self.observer.process(RETURN)
         self.r.put(ARENA + 180, 3, 0xFFFFFFFA, 3, 3, 1, 1, 0, 1)
         self.stop("ax_fence_file_record", r0=ARENA + 180, r1=ARENA + 140)
+        self.call("read_original", result=27, r0=3, r1=ARENA + 244, r2=27)
+        self.r.put_bytes(ARENA + 244, b"x" * 27)
+        self.r.put(ARENA + 212, 1, 1, 27, 0, 27, 27, 0, 0)
+        self.stop("ax_fence_content_record", r0=ARENA + 212, r1=ARENA + 244)
+        self.call("read_original", result=0, r0=3, r1=ARENA + 244, r2=1)
+        self.r.put(ARENA + 212, 1, 1, 27, 27, 1, 0, 0, 1)
+        self.stop("ax_fence_content_record", r0=ARENA + 212, r1=ARENA + 244)
         self.call("close", r0=3)
         self.r.put(ARENA + 180, 3, 0, 0, 3, 1, 1, 1, 0)
         self.stop("ax_fence_file_record", r0=ARENA + 180, r1=ARENA + 140)
@@ -606,6 +619,8 @@ class StartupFinalizationContract(unittest.TestCase):
                 "--out",
                 str(root / "run"),
                 "--execute",
+                "--observe-raw-directory",
+                "--observe-file-identity",
             ]
             with (
                 mock.patch("sys.argv", argv),

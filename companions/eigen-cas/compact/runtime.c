@@ -96,8 +96,8 @@ void* malloc(size_t bytes) {
     void* raw = current->mem_alloc(current->context, (ax_u32)request);
     if (!raw)
       return NULL;
-    arena = (struct arena*)(((uintptr_t)raw + MALLOC_ALIGNMENT - 1) &
-                            ~(uintptr_t)(MALLOC_ALIGNMENT - 1));
+    size_t padding = (0u - (uintptr_t)raw) & (MALLOC_ALIGNMENT - 1);
+    arena = (struct arena*)((unsigned char*)raw + padding);
     size_t prefix = (size_t)((unsigned char*)arena - (unsigned char*)raw);
     size_t usable = (request - prefix - aligned(sizeof(*arena))) & ~(size_t)(MALLOC_ALIGNMENT - 1);
     *arena = (struct arena){arenas, raw, usable, 0};
@@ -151,6 +151,8 @@ void* realloc(void* pointer, size_t bytes) {
   }
   void* result = malloc(bytes);
   if (result) {
+    /* Both extents come from the checked arena metadata and successful new block. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     memcpy(result, pointer, old < bytes ? old : bytes);
     free(pointer);
   }
@@ -175,6 +177,10 @@ unsigned cas_runtime_end(void) {
   return retained;
 }
 #else
+static const char* home_result;
+void cas_runtime_result_home(const char* text) {
+  home_result = text;
+}
 struct allocation {
   struct allocation *next, *previous;
   void* raw;
@@ -207,7 +213,8 @@ void* malloc(size_t bytes) {
   void* raw = current->mem_alloc(current->context, (ax_u32)(bytes + extra));
   if (!raw)
     return NULL;
-  uintptr_t payload = ((uintptr_t)raw + extra) & ~(uintptr_t)(_Alignof(max_align_t) - 1);
+  unsigned char* payload =
+      (unsigned char*)raw + extra - (((uintptr_t)raw + extra) & (_Alignof(max_align_t) - 1));
   struct allocation* block = (struct allocation*)payload - 1;
   *block = (struct allocation){owned, NULL, raw, bytes};
   if (owned)
@@ -231,6 +238,8 @@ unsigned cas_runtime_end(void) {
   unsigned retained = 0;
   while (owned) {
     ++retained;
+    /* This local free updates owned; the analyzer's libc free model does not. */
+    // NOLINTNEXTLINE(clang-analyzer-unix.Malloc)
     free(owned + 1);
   }
   current = NULL;
@@ -240,8 +249,12 @@ unsigned cas_runtime_end(void) {
 void* calloc(size_t n, size_t bytes) {
   if (bytes && n > SIZE_MAX / bytes)
     return NULL;
+  /* Both private malloc variants deliberately provide one byte for a zero request. */
+  // NOLINTNEXTLINE(clang-analyzer-optin.portability.UnixAPI)
   void* result = malloc(n * bytes);
   if (result)
+    /* The product was checked above and is the exact successful allocation. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     memset(result, 0, n * bytes);
   return result;
 }
@@ -256,6 +269,8 @@ void* realloc(void* pointer, size_t bytes) {
   size_t old = ((struct allocation*)pointer - 1)->size;
   void* result = malloc(bytes);
   if (result) {
+    /* The smaller of the recorded old extent and newly allocated extent. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     memcpy(result, pointer, old < bytes ? old : bytes);
     free(pointer);
   }
@@ -282,10 +297,17 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
     return AX_E_ABI;
   if (cas_runtime_begin(api) != AX_OK)
     return AX_E_ABI;
+  home_result = NULL;
   int status = main();
   cas_runtime_end();
-  result->kind = AX_RESULT_U32;
-  result->value.number = (ax_u32)status;
+  if (!status && home_result && (api->capabilities & AX_CAP_HOME_INPUT)) {
+    result->kind = AX_RESULT_HOME_INPUT;
+    result->value.input = home_result;
+  } else {
+    result->kind = AX_RESULT_U32;
+    result->value.number = (ax_u32)status;
+  }
+  home_result = NULL;
   return AX_OK;
 }
 #endif

@@ -5,7 +5,7 @@ The complete original SB digest is mandatory before producing an image.
 """
 
 ORIGINAL_SHA = "1eed3bed373d8721d7ba79aa9d217a18fe40e475dff5395ccf532e0d15b26cc5"
-STAGE = "readonly-file-identity-fence-v4"
+STAGE = "readonly-content-capture-fence-v5"
 BASE = 0xE8000
 ENTRY = 0x6B85B0
 OLD_PAGE_END = 0x6B9000
@@ -24,6 +24,7 @@ EXTERNAL_CALLS = {
     "find_first": 0x3B0D59,
     "find_next": 0x3B0BA9,
     "open_readonly": 0x3B0945,
+    "read_original": 0x29001,
     "close": 0x28F59,
     "cwd": 0x3B0E89,
     "display_setup": 0x13A4B1,

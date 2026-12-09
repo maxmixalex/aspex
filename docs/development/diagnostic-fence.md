@@ -19,16 +19,18 @@ The entry never returns to original object restoration. Failed prerequisites rem
 visible diagnostic states; they never authorize deletion or stock restoration.
 The core has no mutable static data, file write, journal, or application loader.
 The private firmware adapter requests the working directory, display setup,
-keyboard queue/timer, boot reason, and a raw read-only root inventory. F4 also
-opens each validated ASCII 8.3 file alias in original mode `r` and closes it
-without reading file contents. Those original
+keyboard queue/timer, boot reason, and a raw read-only root inventory. F5
+opens each validated ASCII 8.3 file alias in original mode `r`, reads its exact
+declared size and a separate one-byte EOF request, then closes it. It repeats
+the entire inventory and content capture once. Those original
 services still have their own resource and hardware dependencies.
 
 入口验证并保留原厂主线程 SP/LR，通过 status allocator 和 guard 取得 20 KiB
 独立 arena；前 4 KiB 放诊断状态，后 16 KiB 为独立下降栈。初始化失败不会触发
 删除或恢复原厂固件。核心没有可写静态数据、文件写入、事务日志或应用加载器。
-私有适配层增加了只读原始目录项遍历；F4 还以原厂 `r` 模式打开经过严格验证的
-ASCII 8.3 别名，并在不读取文件内容的情况下关闭。原厂服务的资源和硬件前提仍须实际验证。
+私有适配层只读遍历原始目录项；F5 以原厂 `r` 模式打开经过严格验证的
+ASCII 8.3 别名，读取声明长度，再通过独立的一字节读取确认 EOF，然后关闭。
+目录及全部内容共读取两遍。原厂服务的资源和硬件前提仍须实际验证。
 
 The screen uses an owned 48-byte flat surface and the original pixel buffer.
 It does not dereference the heap-owned G0 pointer or call the complete graphics
@@ -65,7 +67,7 @@ cannot distinguish the original wrapper's collapsed low-level errors.
 ## Reproducible checks / 可复现检查
 
 ```sh
-poetry run python -m unittest tests.test_finalizer_fence tests.test_finalizer_probe tests.test_finalizer_file_probe tests.test_finalizer_observer tests.test_finalizer_raw_directory tests.test_finalizer_file_identity tests.test_finalizer_pager_identity -v
+poetry run python -m unittest discover -s tests -p 'test_finalizer*.py' -v
 poetry run python -m finalizer.build --output build/fence
 poetry run python -m finalizer.tests.check_arm --build-dir build/fence --out build/fence/arm-contract.json
 ```
@@ -141,7 +143,7 @@ instruction boundaries without changing the guest. The original `0x108d34`
 call's actual 32-byte buffer and `r1:r0` token are associated with its enclosing
 find call, exact thread and stack frame. Every selected entry must match the
 raw SFN slot's index, token, attributes, size and original byte-copy alias rule.
-LFN slots remain uninterpreted raw bytes. These location words are directory
+LFN slots retain their exact raw bytes. These location words are directory
 position tokens, not first-cluster identifiers.
 
 The optional mode accepts directory EOF only after the same find call reads a
@@ -151,15 +153,69 @@ error folded into EOF, an absent branch or a mismatched owner cannot satisfy
 this check. The additional contract tests are
 `python -m unittest tests.test_finalizer_raw_directory tests.test_finalizer_observer`.
 The raw directory mode proves only that association and termination. File
-identity is a separate required mode for F4: `--observe-file-identity` binds the
+identity is a separate required mode for F5: `--observe-file-identity` binds the
 actual read-only open and original constructor at `0x3b119c`, its copy boundary
 at `0x3b11b8` and return at `0x3b0b66`. The same live handle's original directory
 position is copied into its saved position, while the first cluster must match
 the selected raw SFN slot. Thread, exact nested SP/LR, active flag, drive,
 read-only mode, final handle and successful close are checked independently.
 Matching content or equal cluster numbers alone never prove directory identity.
-LFN slots are still retained as raw records; name resolution and conversion
-remain separate gates.
+LFN slots are still retained as raw records. The F5 host classifier checks their
+adjacency, ordinal, checksum and terminal padding. Embedded `U+FFFF` code units
+are preserved under a separate `opaque-utf16-sfn-open-only` classification;
+the existing archive-v2 name parser remains strict. This classification does
+not claim that the original long-name API can resolve the name. Source files
+are opened through the independently bound SFN, and host filenames are numeric
+ordinals, never untrusted original names.
+
+The 3072-byte content buffer is in the arena prefix at offset 244; it does not
+consume the separate stack. Each actual `read_original` call must use the live
+constructor-bound handle, that buffer, and at most the remaining declared
+length. Short positive reads make progress; early EOF, an impossible count,
+negative return or a byte beyond the declared size fails capture. Every owned
+file still takes its original close path. Failed close retains its owner.
+Files are bounded to 64 MiB and each host pass to 128 MiB. The observer preserves
+partial output and never promotes it to a completed capture.
+
+Both passes must have identical complete raw directory streams, entry bytes,
+slot tokens, first clusters, raw names and byte-for-byte contents. File EOF and
+raw directory EOF have separate proofs. First-pass host files are flushed and
+fsynced. The second pass reopens those host files, compares every returned
+buffer and checks their tail. The observation has a declared 1200-second
+capture deadline. Its source and candidate fingerprints must be frozen before
+running, just like the installer and pager evidence.
+
+```sh
+python -m finalizer.verify_capture --run /path/to/stopped-observation \
+  --candidate-dir build/fence-image --out /path/to/new-independent-receipt.json
+```
+
+This separate offline verifier does not import the observer accumulators. It
+streams the complete RSP gzip, checks sequence continuity and actual register
+replies, reconstructs original constructor/handle ownership and each read/EOF/
+close, rereads all ordinal files, and matches their contents to both raw RSP
+buffer passes. It also checks raw zero-directory EOF, source instructions and
+the observed owner/canary state before release. A completed two-pass capture is
+evidence of stable bytes during those reads; it does not establish exclusion
+of every original writer, authorize conversion, replace an uninstall journal
+or prove a pure-stock cold boot. The old mutable AXUN path remains disabled.
+
+`finalizer.plan_capture` runs that independent verification and then prepares
+the existing reversible converter archive and an exact typed removal plan:
+
+```sh
+python -m finalizer.plan_capture --run /path/to/stopped-observation \
+  --candidate-dir build/fence-image --stock-image /path/to/original-rev19148.sb \
+  --out /path/to/new-private-converter-plan
+```
+
+It preserves every original body and raw UTF16 name, reopens and reclassifies
+the archive, and keeps the original slot/name evidence in a new capture receipt.
+Opaque names are not truncated or guessed. Unresolved or case-ambiguous names
+prevent planning. This command performs no original-file writes and does not
+issue an old mutable-helper or original-image-restore authorization. Its output
+lists the actual remaining blockers and the before/after bytes needed by a
+future separately verified transaction adapter.
 
 For a one-page F4 expansion, the observer also pins the original abort entries,
 pager sector path, completion and NAND mutex field instructions. Only a natural

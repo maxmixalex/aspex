@@ -10,6 +10,8 @@ import re
 import struct
 from pathlib import Path
 
+from bigint import optimize_bigints
+
 # Internal build policy, deliberately not a runtime or command-line option.
 # Compare changes with the matched ARM phase contracts and original-OS run.
 ATOM_COLLECTION_INTERVAL = 64
@@ -84,6 +86,7 @@ def transform(root: Path) -> dict[str, object]:
         source = source[:start] + source[end:]
     p.write_text(source)
     change("src/bignum.cpp", "#define MP_MAX_FREE 500", "#define MP_MAX_FREE 32")
+    optimize_bigints(port)
     # The upstream policy grows even after collection recovers useful slots.
     # Reuse those slots before requesting another 200-atom block. This changes
     # collection frequency, not expression precision, roots or stack limits.
@@ -229,6 +232,9 @@ def transform(root: Path) -> dict[str, object]:
         "excluded_operations": list(EXCLUDED),
         "symbol_slots": 256,
         "small_integer_cache_entries": 32,
+        "big_integer_power": "left-to-right binary exponentiation",
+        "big_integer_multiply": "direct 64-bit carry accumulation",
+        "big_integer_remainder": "no unused quotient allocation",
         "prime_indices": len(values),
         "atom_growth": "only after collection recovers no free atoms",
         "atom_collection_interval": ATOM_COLLECTION_INTERVAL,

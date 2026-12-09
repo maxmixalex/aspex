@@ -101,6 +101,7 @@ struct ax_fence_file_ops {
   int32_t (*open)(const uint16_t*, const char*);
   int32_t (*close)(int32_t);
   void (*record)(const struct ax_fence_file_probe*, const struct ax_fence_directory_entry*);
+  int32_t (*capture)(int32_t, const struct ax_fence_directory_entry*);
 };
 /* Strict SFN-only synchronous open("r")/close. No read, create, repair or write.
  * The first error stops further file attempts. An uncertain close keeps its
@@ -110,8 +111,28 @@ void ax_fence_check_file(struct ax_fence_file_probe*, const struct ax_fence_file
 void ax_fence_file_record(const struct ax_fence_file_probe*,
                           const struct ax_fence_directory_entry*);
 
+#define AX_FENCE_CONTENT_BYTES 3072u
+#define AX_FENCE_MAX_FILE_BYTES (64u * 1024u * 1024u)
+struct ax_fence_content {
+  uint32_t pass, ordinal, size, offset, requested;
+  int32_t result, status;
+  uint32_t eof;
+};
+struct ax_fence_content_ops {
+  int32_t (*read)(int32_t, void*, uint32_t);
+  void (*record)(const struct ax_fence_content*, const uint8_t*);
+};
+/* Read only an already owned original handle, including an independent EOF
+ * request. The caller retains that handle and must close it on every outcome.
+ * pass/ordinal identify the current scan; this function never changes them. */
+int32_t ax_fence_read_file(struct ax_fence_content*, const struct ax_fence_content_ops*, int32_t,
+                           uint32_t, uint8_t[AX_FENCE_CONTENT_BYTES]);
+void ax_fence_content_record(const struct ax_fence_content*, const uint8_t*);
+void ax_fence_pass_record(uint32_t);
+
 _Static_assert(sizeof(struct ax_fence_state) == 60, "fence diagnostic layout");
 _Static_assert(sizeof(struct ax_fence_directory_entry) == 40, "original directory entry");
 _Static_assert(sizeof(struct ax_fence_inventory) == 32, "read-only inventory diagnostics");
 _Static_assert(sizeof(struct ax_fence_file_probe) == 32, "read-only file owner diagnostics");
+_Static_assert(sizeof(struct ax_fence_content) == 32, "bounded content-read observation");
 #endif

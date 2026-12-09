@@ -16,7 +16,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from finalizer.content import BUFFER_BYTES, BUFFER_OFFSET, CONTENT_FIELDS, ContentEvidence
 from finalizer.file_identity import FileIdentityEvidence
+from finalizer.name_evidence import NameEvidence
 from finalizer.pager_identity import ExpandedPageEvidence
 from finalizer.profile import (
     BASE,
@@ -75,6 +77,8 @@ OWN_POINTS = (
     "ax_fence_run",
     "ax_fence_probe_record",
     "ax_fence_file_record",
+    "ax_fence_content_record",
+    "ax_fence_pass_record",
     "ax_fence_released",
     "ax_fence_park",
 )
@@ -312,6 +316,11 @@ class FenceObserver:
         )
         self.file_points = bindings.file_identity_points() if file_identity else {}
         self.file_identity = FileIdentityEvidence() if file_identity else None
+        self.names = NameEvidence() if file_identity else None
+        self.current_name: dict[str, Any] | None = None
+        self.content = ContentEvidence(out) if file_identity else None
+        self.pass_number = 0
+        self.pass_summaries: list[dict[str, Any]] = []
         self.file_state: dict[str, int] | None = None
         self.page_points: dict[str, dict[str, Any]] = {}
         self.page_names: dict[int, str] = {}
@@ -326,7 +335,7 @@ class FenceObserver:
             self.text_end = text["address"] + text["bytes"]
             require(
                 text["address"] == ENTRY and self.text_end <= OLD_PAGE_END,
-                "This observer requires all F4 instructions within the original page",
+                "This observer requires all F instructions within the original page",
             )
             self.page_points = bindings.expanded_page_points()
             self.expanded_page = ExpandedPageEvidence(
@@ -484,6 +493,12 @@ class FenceObserver:
                 raw_handles=captured,
                 file_identity=self.file_identity.opened(registers["r0"], opened_raw),
             )
+            if self.content is not None and signed(registers["r0"]) >= 0:
+                require(self.current_name is not None, "Open has no selected raw name evidence")
+                assert self.current_name is not None
+                self.content.opened(result["file_identity"], self.current_name)
+        elif call.name == "read_original" and self.content is not None:
+            self.content.returned(registers["r0"], self.r.seq)
         elif call.name == "raw_directory_slot":
             require(
                 self.raw_directory is not None and call.parent_sequence is not None,
@@ -501,6 +516,8 @@ class FenceObserver:
                 self.r.seq,
             )
             self.raw_directory.add(slot)
+            if self.names is not None:
+                self.names.add(slot)
             result.update(
                 raw_slot_hex=raw.hex(),
                 token=list(token),
@@ -539,6 +556,8 @@ class FenceObserver:
                 and self.file_identity.live is not None
                 and call.registers["r0"] == self.file_identity.live["handle"]
             ):
+                if self.content is not None:
+                    self.content.closed(call.registers["r0"], registers["r0"])
                 self.file_identity.close(call.registers["r0"], registers["r0"])
         elif call.name == "release_raw" and self.arena is not None:
             require(call.registers["r0"] == self.arena, "Released a different owner")
@@ -564,6 +583,11 @@ class FenceObserver:
                 "Original callback outside owned stack",
             )
         detail = {}
+        if name == "read_original" and self.content is not None:
+            assert self.arena is not None
+            self.content.begin_read(
+                registers["r0"], registers["r1"], registers["r2"], self.arena, self.r.seq
+            )
         if name == "open_readonly" and self.file_identity is not None:
             assert self.arena is not None
             require(
@@ -607,12 +631,18 @@ class FenceObserver:
                     and self.file_identity.live is None,
                     "Release with uncertain file owner",
                 )
+            if self.content is not None:
+                require(
+                    self.content.live is None and self.content.pending is None,
+                    "Release with uncertain content owner",
+                )
             self.record("pre_release", **self.pre_release)
         self.calls[name] += 1
         self.pending.append(Pending(name, registers, thread, self.r.seq, count))
         self.record(
             "call_entry",
             name=name,
+            entry_wire_seq=self.pending[-1].sequence,
             registers=registers,
             thread=thread,
             allocation_count=count,
@@ -674,6 +704,7 @@ class FenceObserver:
         self.record(
             "call_entry",
             name="raw_directory_slot",
+            entry_wire_seq=self.pending[-1].sequence,
             registers=registers,
             thread=thread,
             allocation_count=count,
@@ -755,6 +786,7 @@ class FenceObserver:
                 self.record(
                     "call_entry",
                     name=name,
+                    entry_wire_seq=self.pending[-1].sequence,
                     registers=registers,
                     thread=thread,
                     allocation_count=count,
@@ -854,12 +886,32 @@ class FenceObserver:
                     if self.file_identity is not None:
                         assert self.raw_directory.last is not None
                         self.file_identity.select(self.raw_directory.last, raw, state["seen"])
+                        assert self.names is not None
+                        self.current_name = self.names.selected(self.raw_directory.last)
                 self.seen += 1
                 self.last_next = next_index
                 self.directory_hash.update(raw)
             else:
                 require(state["seen"] == self.seen, "Terminal inventory count")
                 self.terminal = state
+                if self.content is not None and state["status"] == state["owns_handle"] == 0:
+                    assert self.file_identity is not None and self.raw_directory is not None
+                    file_summary = self.file_identity.summary(self.seen)
+                    if (
+                        file_summary["opened_file_handle_to_slot_proven"]
+                        and self.content.failed is None
+                    ):
+                        raw_summary = self.raw_directory.summary(self.seen)
+                        self.content.finish_pass(raw_summary)
+                        self.pass_summaries.append(
+                            {
+                                "pass": self.pass_number,
+                                "inventory": state,
+                                "files": file_summary,
+                                "raw_directory": raw_summary,
+                                "entry_stream_sha256": self.directory_hash.hexdigest(),
+                            }
+                        )
             self.record(
                 "raw_directory_record" if raw is not None else "inventory_terminal",
                 inventory=state,
@@ -876,7 +928,55 @@ class FenceObserver:
                     and self.raw_directory.last is not None
                     else None
                 ),
+                raw_name=self.current_name if raw is not None else None,
             )
+        elif name == "ax_fence_pass_record":
+            require(
+                self.arena is not None and registers["r0"] == self.pass_number + 1 <= 2,
+                "Unexpected inventory pass marker",
+            )
+            if self.content is not None:
+                self.content.begin_pass(registers["r0"])
+            if self.pass_number:
+                require(
+                    not self.pending
+                    and self.file_identity is not None
+                    and self.file_identity.live is None
+                    and self.terminal is not None
+                    and self.terminal["owns_handle"] == 0,
+                    "Second inventory pass began with a retained owner",
+                )
+                self.raw_directory = RawDirectoryEvidence()
+                self.file_identity = FileIdentityEvidence()
+                self.names = NameEvidence()
+                self.current_name = None
+                self.file_state = None
+                self.seen = self.last_next = 0
+                self.terminal = None
+                self.directory_hash = hashlib.sha256()
+            self.pass_number = registers["r0"]
+            self.record("inventory_pass_started", pass_number=self.pass_number, registers=registers)
+        elif name == "ax_fence_content_record":
+            require(
+                self.content is not None
+                and self.arena is not None
+                and registers["r0"] == self.arena + 212
+                and registers["r1"] == self.arena + BUFFER_OFFSET,
+                "Content marker outside owned prefix",
+            )
+            assert self.content is not None
+            state = dict(
+                zip(
+                    CONTENT_FIELDS,
+                    struct.unpack("<8I", self.r.read(registers["r0"], 32)),
+                    strict=True,
+                )
+            )
+            result = state["result"]
+            length = result if 0 < result <= min(state["requested"], BUFFER_BYTES) else 0
+            data = self.r.read(registers["r1"], length) if length else b""
+            detail = self.content.record(state, data)
+            self.record("file_content_record", registers=registers, evidence=detail)
         elif name == "ax_fence_file_record":
             if self.file_identity is not None:
                 require(
@@ -973,7 +1073,7 @@ class FenceObserver:
             and inventory.get("next_status") == DIRECTORY_END
             and inventory.get("directory_end_observed") == 1,
             "directory_closed": inventory.get("close_status") == inventory.get("owns_handle") == 0
-            and self.directory_close_returns == 1,
+            and self.directory_close_returns == 2,
             "arena_released_on_entry_stack": self.released and self.pre_release is not None,
             "park_without_restore": self.done,
             "no_pending_callbacks": not self.pending,
@@ -998,6 +1098,14 @@ class FenceObserver:
             checks["extra_page_natural_fill_and_nand_lock"] = expanded_page[
                 "observed_extra_page_pass"
             ]
+        content = self.content.summary() if self.content else None
+        if content is not None:
+            checks["two_complete_content_passes"] = content["content_two_pass_proven"]
+            checks["both_passes_keep_exact_directory_identity"] = (
+                len(self.pass_summaries) == 2
+                and self.pass_summaries[0]["entry_stream_sha256"]
+                == self.pass_summaries[1]["entry_stream_sha256"]
+            )
         return {
             "checks": checks,
             "diagnostic_pass": all(checks.values()),
@@ -1021,6 +1129,8 @@ class FenceObserver:
             "file_identity": file_identity,
             "file_state": self.file_state,
             "directory_close_returns": self.directory_close_returns,
+            "inventory_passes": self.pass_summaries,
+            "content_capture": content,
             "expanded_page": expanded_page,
             "normal_off_performed": False,
             "physical_device_test": False,
@@ -1030,7 +1140,11 @@ class FenceObserver:
     def close(self) -> None:
         if not self.closed:
             try:
-                self.journal.close()
+                try:
+                    if self.content is not None:
+                        self.content.finalize()
+                finally:
+                    self.journal.close()
             finally:
                 self.closed = True
                 atomic_json(self.out / "fence-observation.json", self.assessment())

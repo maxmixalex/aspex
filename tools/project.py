@@ -38,6 +38,7 @@ from tests.test_archive_sink import archive_compile_command
 from tests.test_catalog_control import compile_command
 from tests.test_diagnostic_apps import compile_command as diagnostic_compile_command
 from tests.test_display_services_arm import build_command as display_arm_compile_command
+from tests.test_finalizer_content import compile_command as fence_content_compile_command
 from tests.test_finalizer_fence import compile_command as fence_compile_command
 from tests.test_finalizer_file_probe import compile_command as fence_file_compile_command
 from tests.test_finalizer_probe import compile_command as fence_probe_compile_command
@@ -671,6 +672,7 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(fence_compile_command(output / "analysis-finalizer-fence"))
     result.append(fence_probe_compile_command(output / "analysis-finalizer-probe"))
     result.append(fence_file_compile_command(output / "analysis-finalizer-file-probe"))
+    result.append(fence_content_compile_command(output / "analysis-finalizer-content"))
     result.append(unicode_compile_command(output / "analysis-unicode"))
     result.append(paged_compile_command(output / "analysis-paged"))
     result.append(paged_runtime_compile_command(output / "analysis-paged-runtime"))

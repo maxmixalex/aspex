@@ -1,0 +1,37 @@
+"""Sanitized Home handoff, failed-save retry and phase retirement policy."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+
+from check_rule_io import HERE, compile_command
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("build", type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="aspex-cas-supervisor-") as directory:
+        executable = Path(directory) / "supervisor"
+        command = compile_command(executable, args.build.resolve())
+        command[command.index(str(HERE / "rule_io_test.c"))] = str(HERE / "supervisor_test.c")
+        command.extend(
+            [
+                str(HERE / "format.c"),
+                str(HERE / "session.c"),
+                str(HERE.parent / "eigenmath-port/history.c"),
+                "-Wl,--wrap=session_load,--wrap=session_save",
+            ]
+        )
+        subprocess.run(command, check=True)
+        subprocess.run(
+            [str(executable)], env={**os.environ, "ASAN_OPTIONS": "detect_leaks=0"}, check=True
+        )
+
+
+if __name__ == "__main__":
+    main()

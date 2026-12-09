@@ -55,6 +55,23 @@ the previous bindings intact. There is no automatic repeat or silent budget chan
 旧会话默认使用 32 KiB。这是计算引擎的分配上限，并非可用物理内存读数；
 原厂分配器仍可能提前拒绝，失败后回到界面并保留原有变量，不会自动重复计算。
 
+Tools F2 Home is available when the platform offers the optional input handoff.
+It accepts a complete successful result of at most 30 printable ASCII characters,
+including a verified History recall. A single trailing display newline is removed;
+multiline, long and failed results are rejected. A confirmation shows the complete
+text: F1/Enter saves the session and exits CAS, while F6/ON/F4 cancels back to Tools.
+If saving fails, CAS stays open with the result and variables intact. The original
+Home target is checked again by the platform, so a nonempty input is preserved.
+Insertion never evaluates the text; the user chooses whether to press Enter in
+the original OS. CAS and original-OS expression syntax can differ, so the original
+OS still decides whether an inserted expression is supported.
+
+平台提供可选的主页交接功能时，工具页 F2“主页”可发送不超过 30 个可打印
+ASCII 字符的完整成功结果，也支持历史记录中的成功结果。确认页显示完整文本；
+F1 或确认键保存会话并退出 CAS，F6、ON 或 F4 返回工具页。保存失败时保留
+当前结果和变量并停留在 CAS。原厂输入框必须为空；填入后不会自动执行，
+由用户决定是否在原厂界面按确认键计算。两种系统的表达式语法可能不同。
+
 | Control | Action outside the Tools menu |
 | --- | --- |
 | F1 / Enter | Evaluate; return to Calculate so the new result is visible |
@@ -141,10 +158,11 @@ packed LCD mode uses only its four uniform codes, 0/2/4/7.
 `cas_ui_entry_session(api, view, session)` performs screen interaction and
 checked history I/O. The two-argument `cas_ui_entry` remains a fixture-compatible
 entry with complete history disabled. It returns
-`CAS_UI_EVALUATE`, `CAS_UI_SAVE`, `CAS_UI_SAVE_EXIT`, or `CAS_UI_EXIT_UNSAVED`
+`CAS_UI_EVALUATE`, `CAS_UI_SAVE`, `CAS_UI_SAVE_EXIT`, `CAS_UI_EXIT_UNSAVED`, or
+`CAS_UI_SEND_HOME`
 after its drawing and input stacks have unwound and temporary history owners
-have been released. Internal phase ABI `0x10002` includes the two plain history
-flags and selected heap ceiling; the 9,376-byte host `cas_view` (9,248 bytes on
+have been released. Internal phase ABI `0x10003` includes the two plain history
+flags, selected heap ceiling and complete-result validity; the 9,380-byte host `cas_view` (9,252 bytes on
 ARM) contains no pointers. Matched supervisor and UI
 resources must be rebuilt together. Each entry validates it and reconstructs
 its local math tree; incomplete natural input remains editable and a failed
@@ -168,6 +186,7 @@ Run the focused check from the repository root:
 ```sh
 python companions/eigen-cas/compact/check_ui.py --captures build/cas-ui-fixtures
 python companions/eigen-cas/compact/check_objects.py --out build/cas-object-contract
+python companions/eigen-cas/compact/check_supervisor.py build/cas-compact
 ```
 
 The ASan/UBSan fixture relocates the POD state and poisons its old address,
@@ -179,6 +198,13 @@ locked ALPHA, and a case change across reentry. It also covers maximum-length
 history, invalid state, drawing failures, and English/Chinese native-font
 requests at the maximum supported line height. Each key wait checks that all
 drawing, including native text, preceded the latest presentation.
+Home checks include absent capability, explicit confirmation and cancellation,
+all accepted length boundaries, invalid characters, failed-result refusal and
+both font languages. The supervisor contract injects a failed session save,
+requires reentry with the old definitions/result intact, then permits only an
+explicit retry after all phase owners have retired. The private entry contract
+checks the static answer lifetime and suppresses Home intent after application
+failure, missing capability or a later invocation without a new request.
 Within one UI invocation, the fixture reuses a long result, clears natural
 input, inserts a template, and opens/closes the native-font Tools overlay.
 Every input/result/title/footer pixel must equal a fresh complete repaint, with

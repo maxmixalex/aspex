@@ -118,7 +118,9 @@ jobs:
           poetry run python companions/eigen-cas/compact/check_ui.py
           poetry run python companions/eigen-cas/compact/check_objects.py --out build/ci-cas-objects
           poetry run python companions/eigen-cas/compact/check_engine.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_bigint.py build/ci-cas
           poetry run python companions/eigen-cas/compact/check_rule_io.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_supervisor.py build/ci-cas
       - name: Execute ARM926 phase contracts at distinct allocation bases
         run: |
           poetry run python companions/eigen-cas/compact/check_phase.py build/ci-cas

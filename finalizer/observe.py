@@ -32,6 +32,9 @@ SOURCE_FILES = (
     "finalizer/observation.py",
     "finalizer/raw_directory.py",
     "finalizer/file_identity.py",
+    "finalizer/content.py",
+    "finalizer/name_evidence.py",
+    "migration/msc_v2_records.py",
     "finalizer/pager_identity.py",
     "finalizer/profile.py",
     "emulator/ui.py",
@@ -363,10 +366,8 @@ def main() -> int:
         else {}
     )
     require(
-        not args.execute
-        or bindings.data.get("stage") != "readonly-file-identity-fence-v4"
-        or args.observe_file_identity,
-        "F4 execution requires --observe-file-identity",
+        not args.execute or args.observe_file_identity,
+        "F5 execution requires --observe-file-identity for both content passes",
     )
     if args.inspect_only:
         require(not args.execute, "Inspect-only cannot execute")
@@ -456,12 +457,31 @@ def main() -> int:
         assert observer is not None and panel.rsp is not None
         active_observer = observer
         report["boot_observer_handoff"] = boot_handoff(panel)
-        wait_for(panel.rsp, observer, lambda: active_observer.terminal is not None, 120)
+        wait_for(
+            panel.rsp,
+            observer,
+            lambda: (
+                active_observer.terminal is not None
+                and (
+                    active_observer.pass_number == 2
+                    or active_observer.terminal["status"] != 0
+                    or (
+                        active_observer.file_state is not None
+                        and active_observer.file_state["status"] != 0
+                    )
+                )
+            ),
+            1200,
+        )
         require(
             observer.terminal is not None
             and observer.terminal["status"] == 0
             and observer.terminal["owns_handle"] == 0,
             "Inventory or close did not complete",
+        )
+        require(
+            observer.content is not None and observer.content.summary()["content_two_pass_proven"],
+            "Both complete, stable original file-content passes are required",
         )
         ready = panel.screenshot(force=True)
         (args.out / "inventory-ready.png").write_bytes(ready)

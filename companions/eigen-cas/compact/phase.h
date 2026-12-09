@@ -7,7 +7,7 @@
 #include "workspace.h"
 #include <stdint.h>
 #define CAS_PHASE_MAGIC 0x31504345u
-#define CAS_PHASE_VERSION 0x00010002u
+#define CAS_PHASE_VERSION 0x00010003u
 #define CAS_EXPRESSION_BYTES 257u
 #define CAS_ANSWER_BYTES 4096u
 #define CAS_SESSION_BYTES 4096u
@@ -31,12 +31,15 @@ struct cas_view {
   uint32_t notebook_available, notebook_pending;
   /* Explicit user choice; a charged allocation ceiling, not available RAM. */
   uint32_t heap_budget;
+  /* Successful complete result, including a verified notebook recall. */
+  uint32_t result_valid;
 };
 enum cas_ui_request {
   CAS_UI_EVALUATE = 1,
   CAS_UI_SAVE = 2,
   CAS_UI_SAVE_EXIT = 3,
-  CAS_UI_EXIT_UNSAVED = 4
+  CAS_UI_EXIT_UNSAVED = 4,
+  CAS_UI_SEND_HOME = 5
 };
 /* Rebuild all borrowed views on entry. Return a request only after the UI
  * call stack and painter callbacks have returned. Do not restore the stock

@@ -13,6 +13,8 @@ struct arena_prefix {
   struct ax_fence_inventory inventory;
   struct ax_fence_directory_entry entry;
   struct ax_fence_file_probe file;
+  struct ax_fence_content content;
+  uint8_t buffer[AX_FENCE_CONTENT_BYTES];
 };
 
 void* ax_fence_allocate(uint32_t incoming_sp) {
@@ -48,6 +50,23 @@ __attribute__((noinline)) void ax_fence_file_record(const struct ax_fence_file_p
   __asm__ volatile("" : : "r"(file), "r"(entry) : "memory");
 }
 
+__attribute__((noinline)) void ax_fence_content_record(const struct ax_fence_content* content,
+                                                       const uint8_t* data) {
+  __asm__ volatile("" : : "r"(content), "r"(data) : "memory");
+}
+
+__attribute__((noinline)) void ax_fence_pass_record(uint32_t pass) {
+  __asm__ volatile("" : : "r"(pass) : "memory");
+}
+
+static int32_t capture_file(int32_t handle, const struct ax_fence_directory_entry* entry) {
+  struct arena_prefix* owned = (void*)((uint8_t*)entry - offsetof(struct arena_prefix, entry));
+  owned->content.ordinal = owned->inventory.seen;
+  const struct ax_fence_content_ops ops = {(int32_t (*)(int32_t, void*, uint32_t))0x29001u,
+                                           ax_fence_content_record};
+  return ax_fence_read_file(&owned->content, &ops, handle, entry->size, owned->buffer);
+}
+
 static void inspect_entry(const struct ax_fence_inventory* inventory,
                           const struct ax_fence_directory_entry* entry) {
   ax_fence_probe_record(inventory, entry);
@@ -56,7 +75,8 @@ static void inspect_entry(const struct ax_fence_inventory* inventory,
   struct arena_prefix* owned =
       (void*)((uint8_t*)inventory - offsetof(struct arena_prefix, inventory));
   const struct ax_fence_file_ops ops = {(int32_t (*)(const uint16_t*, const char*))0x3B0945u,
-                                        (int32_t (*)(int32_t))0x28F59u, ax_fence_file_record};
+                                        (int32_t (*)(int32_t))0x28F59u, ax_fence_file_record,
+                                        capture_file};
   ax_fence_check_file(&owned->file, &ops, entry);
 }
 
@@ -197,7 +217,20 @@ uint32_t ax_fence_run(int32_t fs_status, uint32_t incoming_sp, uint32_t incoming
         (int32_t (*)(struct ax_fence_directory_entry*, const char*))0x3B0D59u,
         (int32_t (*)(int32_t, struct ax_fence_directory_entry*))0x3B0BA9u,
         (int32_t (*)(int32_t))0x28F59u, inspect_entry};
-    ax_fence_inventory(&owned->inventory, &io, &owned->entry);
+    for (uint32_t pass = 1; pass <= 2; ++pass) {
+      if (pass == 2) {
+        for (uint32_t i = 0; i < sizeof(owned->file); ++i)
+          file_bytes[i] = 0;
+        owned->file.open_status = owned->file.close_status = AX_FENCE_E_UNAVAILABLE;
+        owned->file.handle = -1;
+      }
+      owned->content.pass = pass;
+      ax_fence_pass_record(pass);
+      ax_fence_inventory(&owned->inventory, &io, &owned->entry);
+      if (owned->inventory.status || owned->file.status || owned->inventory.owns_handle ||
+          owned->file.owns_handle)
+        break;
+    }
   }
   while (ax_fence_poll(state, &ops) == AX_FENCE_OK)
     if (state->last_key == 5u && !owned->inventory.owns_handle && !owned->file.owns_handle)
@@ -210,6 +243,8 @@ uint32_t ax_fence_run(int32_t fs_status, uint32_t incoming_sp, uint32_t incoming
 
 _Static_assert(sizeof(struct stock_context) == 48, "owned flat surface prefix");
 _Static_assert(offsetof(struct arena_prefix, file) == 180, "observed synchronous file owner");
+_Static_assert(offsetof(struct arena_prefix, content) == 212, "observed content state");
+_Static_assert(offsetof(struct arena_prefix, buffer) == 244, "bounded content buffer");
 _Static_assert(sizeof(struct ax_fence_ops) == 36, "ARM internal operation table");
 _Static_assert(sizeof(struct arena_prefix) < AX_FENCE_ARENA_PREFIX,
                "arena state leaves owned stack");

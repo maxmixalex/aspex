@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later. Phase API fixture, not an OS run. */
 #include "phase.h"
+#include "home.h"
 #include "aspex_display.h"
 #include "aspex_services.h"
 #include "aspex_text_service.h"
@@ -22,6 +23,7 @@ static unsigned information_shape, preference_reads;
 static unsigned page_hints, page_markers;
 static ax_u32 preferred_language;
 static unsigned objects_enabled, original_reads, original_lazy;
+static unsigned home_enabled;
 static unsigned unavailable_object_messages, lazy_object_messages;
 int cas_objects_test(void);
 static const char* waiting_capture;
@@ -242,7 +244,10 @@ static int32_t run(struct cas_view* view, const ax_u32* input, unsigned count) {
   memcpy(keys, input, count * sizeof(*keys));
   key_count = count;
   key_at = 0;
-  int32_t result = cas_ui_entry(&api, view);
+  struct ax_api selected_api = api;
+  if (home_enabled)
+    selected_api.capabilities |= AX_CAP_HOME_INPUT;
+  int32_t result = cas_ui_entry(&selected_api, view);
   assert(key_at == count && !restored && !waiting_capture);
   return result;
 }
@@ -480,6 +485,60 @@ static void long_results(void) {
   const ax_u32 reuse_fraction[] = {AX_KEY_F2, AX_KEY_F5};
   assert(run(&compound, reuse_fraction, 2) == CAS_UI_SAVE && !strcmp(compound.expression, "(1/2)"));
 }
+static void home_handoff(void) {
+  assert(!cas_home_length(NULL));
+  const char* rejected[] = {"",
+                            "+",
+                            "-",
+                            "*",
+                            "/",
+                            "^",
+                            "^2",
+                            "a\nb",
+                            "a\n\n",
+                            "a\tb",
+                            "\x7f",
+                            "\xc2\xa3",
+                            "1234567890123456789012345678901"};
+  for (unsigned i = 0; i < sizeof(rejected) / sizeof(*rejected); ++i)
+    assert(!cas_home_length(rejected[i]));
+  assert(cas_home_length("1/2") == 3 && cas_home_length("1/2\n") == 3);
+  assert(cas_home_length("123456789012345678901234567890") == 30);
+  assert(cas_home_length("123456789012345678901234567890\n") == 30);
+  const ax_u32 absent[] = {AX_KEY_F4, AX_KEY_F2, AX_KEY_F6, AX_KEY_F5};
+  struct cas_view value = fresh();
+  strcpy(value.answer, "1/2\n");
+  value.result_valid = 1;
+  assert(run(&value, absent, 4) == CAS_UI_SAVE);
+  home_enabled = 1;
+  const ax_u32 cancel[] = {AX_KEY_F4, AX_KEY_F2, AX_KEY_F6, AX_KEY_F6, AX_KEY_F5};
+  const ax_u32 send[] = {AX_KEY_F4, AX_KEY_F2, AX_KEY_F1};
+  const ax_u32 enter[] = {AX_KEY_F4, AX_KEY_F2, 50};
+  const ax_u32 invalid[] = {AX_KEY_F4, AX_KEY_F2, AX_KEY_F5};
+  for (native_fonts = 0; native_fonts <= 2; ++native_fonts) {
+    value = fresh();
+    strcpy(value.answer, "1/2\n");
+    value.result_valid = 1;
+    waiting_capture = native_fonts ? NULL : "home-confirmation";
+    capture_key = 2;
+    assert(run(&value, cancel, 5) == CAS_UI_SAVE && !strcmp(value.answer, "1/2\n") &&
+           !strcmp(value.expression, "1/3+1/6") && value.result_valid);
+    assert(run(&value, send, 3) == CAS_UI_SEND_HOME && !strcmp(value.answer, "1/2\n"));
+    assert(run(&value, enter, 3) == CAS_UI_SEND_HOME);
+    value.result_valid = 0; /* An error message is never a result, even when short. */
+    strcpy(value.answer, "allocator exhausted");
+    assert(run(&value, invalid, 3) == CAS_UI_SAVE);
+    value.result_valid = 1;
+    for (unsigned i = 0; i < sizeof(rejected) / sizeof(*rejected); ++i) {
+      size_t length = strlen(rejected[i]);
+      assert(length < sizeof(value.answer));
+      for (size_t n = 0; n <= length; ++n)
+        value.answer[n] = rejected[i][n];
+      assert(run(&value, invalid, 3) == CAS_UI_SAVE);
+    }
+  }
+  home_enabled = native_fonts = 0;
+}
 int main(void) {
   int object_contract = cas_objects_test();
   /* The fixture prints only a fixed format and its bounded source line. */
@@ -704,6 +763,7 @@ int main(void) {
   capture("natural-result-text-page");
   long_results();
   pane_transitions();
+  home_handoff();
 
   /* Both optional native-font languages cover every tool at the maximum
    * accepted line height. Drawing and service failures cannot escape to a

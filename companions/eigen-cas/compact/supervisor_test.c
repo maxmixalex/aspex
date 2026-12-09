@@ -1,0 +1,118 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Real supervisor policy with synthetic synchronous phase and save providers. */
+#define main application_main
+#include "supervisor.c"
+#undef main
+#include <assert.h>
+
+static struct ax_api test_api;
+static unsigned scenario, steps, saves, module_live, loaded, unloaded, redrawn;
+static const char* home_text;
+static int token;
+
+static int32_t test_ui(const struct ax_api* api, struct cas_view* state, char* definitions) {
+  assert(api == &test_api && state == &view && module_live == 1);
+  ++steps;
+  if (steps == 1)
+    return CAS_UI_EVALUATE;
+  if (steps == 2) {
+    assert(!strcmp(definitions, "a=7\n"));
+    assert(state->result_valid == (scenario != 1));
+    if (scenario == 3)
+      strcpy(state->answer, "a\nb");
+    return CAS_UI_SEND_HOME;
+  }
+  assert(steps == 3 && !home_text && !strcmp(definitions, "a=7\n"));
+  if (!scenario) {
+    assert(saves == 1 && state->save_failed && state->result_valid &&
+           !strcmp(state->answer, "1/2\n"));
+    return CAS_UI_SEND_HOME; /* A failed save stays in UI; an explicit retry succeeds. */
+  }
+  assert(!saves && strstr(state->message, "cannot be sent"));
+  return CAS_UI_EXIT_UNSAVED;
+}
+static int32_t test_engine(const struct ax_api* api, const struct cas_host* host,
+                           struct cas_evaluation* evaluation) {
+  assert(api == &test_api && host->bytes == sizeof(*host) && module_live == 2);
+  assert(evaluation->view == &view);
+  assert(evaluation->session == session && evaluation->session_capacity == sizeof(session));
+  for (unsigned i = 0; i < sizeof("a=7\n"); ++i)
+    evaluation->session[i] = "a=7\n"[i];
+  strcpy(view.answer, "1/2\n");
+  evaluation->status = scenario == 1 ? 2 : 0;
+  return AX_OK;
+}
+ax_status ax_overlay_load(const struct ax_api* api, const char* path,
+                          const struct ax_overlay_identity* identity, struct ax_overlay* out) {
+  assert(api == &test_api && identity && out && !module_live);
+  ++loaded;
+  if (!strcmp(path, cas_ui_asset.path)) {
+    module_live = 1;
+    out->entry = (uintptr_t)test_ui;
+  } else {
+    assert(!strcmp(path, cas_engine_asset.path));
+    module_live = 2;
+    out->entry = (uintptr_t)test_engine;
+  }
+  return AX_OK;
+}
+ax_status ax_overlay_unload(const struct ax_api* api, struct ax_overlay* module) {
+  assert(api == &test_api && module && module_live);
+  ++unloaded;
+  module_live = 0;
+  module->entry = 0;
+  return AX_OK;
+}
+int __wrap_session_load(char* data, size_t bytes, uint32_t* saved_generation) {
+  assert(data == session && bytes == sizeof(session) && saved_generation == &generation);
+  return 0;
+}
+int __wrap_session_save(const char* data, uint32_t* saved_generation) {
+  assert(!module_live && data == session && saved_generation == &generation);
+  assert(strstr(data, "a=7\n") && strstr(data, "#W:32768\n") && !home_text);
+  ++saves;
+  if (saves == 1)
+    return -1;
+  ++*saved_generation;
+  return 0;
+}
+const struct ax_api* aspex_api(void) {
+  return &test_api;
+}
+void cas_runtime_result_home(const char* text) {
+  assert(!module_live && loaded == unloaded && saves == 2 && text == view.answer);
+  assert(!strcmp(text, "1/2"));
+  home_text = text;
+}
+static void* surface(void* context) {
+  assert(context == &token);
+  return &token;
+}
+static ax_status redraw(void* context) {
+  assert(context == &token && !module_live && loaded == unloaded);
+  ++redrawn;
+  return AX_OK;
+}
+static ax_u32 wait_key(ax_u32 timeout) {
+  (void)timeout;
+  assert(0);
+  return AX_KEY_NONE;
+}
+int main(void) {
+  for (scenario = 0; scenario != 4; ++scenario) {
+    view = (struct cas_view){0};
+    session[0] = 0;
+    generation = steps = saves = module_live = loaded = unloaded = redrawn = 0;
+    home_text = NULL;
+    test_api = (struct ax_api){.context = &token,
+                               .capabilities = scenario == 2 ? 0 : AX_CAP_HOME_INPUT,
+                               .managed_surface = surface,
+                               .managed_redraw = redraw,
+                               .key_wait = wait_key};
+    assert(application_main() == 0);
+    assert(steps == 3 && loaded == 4 && unloaded == loaded && redrawn == 1);
+    assert(scenario ? !home_text : home_text == view.answer);
+    assert(saves == (scenario ? 0u : 2u));
+  }
+  return 0;
+}

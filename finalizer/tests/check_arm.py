@@ -55,7 +55,7 @@ class Fence:
             (0xA000, 0x1000),
             (0x11000, 0x4000),
             (0x26000, 0x1000),
-            (0x28000, 0x1000),
+            (0x28000, 0x2000),
             (0x2D000, 0x1000),
             (0xE8000, 0x1000),
             (0xEF000, 0x1000),
@@ -89,6 +89,13 @@ class Fence:
         self.file_close_status = 0
         self.file_closes = 0
         self.file_records: list[tuple[int, ...]] = []
+        self.content_records: list[tuple[tuple[int, ...], bytes]] = []
+        self.passes: list[int] = []
+        self.file_data = b"fixture"
+        self.file_offset = 0
+        self.file_read_limit = 3072
+        self.file_read_error: int | None = None
+        self.extra_tail = False
         self.allocation_pointer = ARENA
         self.directory_status = 9
         self.next_status = 0xF030501F
@@ -127,6 +134,13 @@ class Fence:
         if address == (self.symbols["ax_fence_file_record"] & ~1):
             assert a == ARENA + 180 and b == ARENA + 140
             self.file_records.append(struct.unpack("<8I", uc.mem_read(a, 32)))
+        if address == (self.symbols["ax_fence_pass_record"] & ~1):
+            self.passes.append(a)
+        if address == (self.symbols["ax_fence_content_record"] & ~1):
+            assert a == ARENA + 212 and b == ARENA + 244
+            state = struct.unpack("<8I", uc.mem_read(a, 32))
+            length = state[5] if 0 < state[5] <= state[4] <= 3072 else 0
+            self.content_records.append((state, bytes(uc.mem_read(b, length)) if length else b""))
         if ENTRY <= address < ENTRY + len(self.image):
             return
         name = self.boundaries.get(address)
@@ -154,7 +168,9 @@ class Fence:
         elif name == "find_first":
             assert bytes(uc.mem_read(b, 4)) == b"*.*\0"
             assert bytes(uc.mem_read(a, 40)) == bytes(40)
-            uc.mem_write(a, words(0, 7, 0, 1) + b"A.BIN\0" + bytes(10) + words(3, 4))
+            uc.mem_write(
+                a, words(0, len(self.file_data), 0, 1) + b"A.BIN\0" + bytes(10) + words(3, 4)
+            )
             result = self.directory_status
         elif name == "find_next":
             assert a == self.directory_status
@@ -164,6 +180,23 @@ class Fence:
             assert bytes(uc.mem_read(a, 12)) == "A.BIN\0".encode("utf-16le")
             assert bytes(uc.mem_read(b, 2)) == b"r\0"
             result = self.file_open_status
+            self.file_offset = 0
+        elif name == "read_original":
+            assert a == self.file_open_status >= 0
+            assert b == ARENA + 244 and 0 < c <= 3072
+            if self.file_read_error is not None:
+                result = self.file_read_error
+            elif self.extra_tail and self.file_offset == len(self.file_data):
+                uc.mem_write(b, b"x")
+                result = 1
+            else:
+                data = self.file_data[
+                    self.file_offset : self.file_offset + min(c, self.file_read_limit)
+                ]
+                if data:
+                    uc.mem_write(b, data)
+                result = len(data)
+                self.file_offset += result
         elif name == "close":
             if a == self.directory_status:
                 result = self.close_status
@@ -272,14 +305,52 @@ class ArmFenceContract(unittest.TestCase):
         fixture.keys = [5]
         fixture.run(self.image)
         self.assertEqual(fixture.stopped, "park")
-        self.assertEqual(len(fixture.records), 2)
+        self.assertEqual(len(fixture.records), 4)
         self.assertEqual(fixture.records[-1], ((9, 0xF030501F, 0, 0, 9, 1, 0, 1), None))
-        self.assertEqual(fixture.calls.count("close"), 2)
-        self.assertEqual(fixture.file_closes, 1)
+        self.assertEqual(fixture.calls.count("close"), 4)
+        self.assertEqual(fixture.file_closes, 2)
         self.assertEqual(fixture.file_records[-1], (10, 0, 0, 10, 1, 1, 1, 0))
         self.assertEqual(fixture.calls.count("release_raw"), 1)
         self.assertLess(fixture.calls.index("close"), fixture.calls.index("release_raw"))
         self.assertEqual(fixture.release_stacks, [STACK])
+        self.assertEqual(fixture.passes, [1, 2])
+        self.assertEqual([row[0][7] for row in fixture.content_records], [0, 1, 0, 1])
+        self.assertEqual(
+            [row[1] for row in fixture.content_records], [b"fixture", b"", b"fixture", b""]
+        )
+
+    def test_content_short_reads_and_zero_length_keep_separate_eof_calls(self) -> None:
+        for data in (b"", bytes(range(251)) * 29):
+            fixture = self.fixture()
+            fixture.file_data = data
+            fixture.file_read_limit = 29
+            fixture.keys = [5]
+            fixture.run(self.image)
+            self.assertEqual(fixture.passes, [1, 2])
+            self.assertEqual(fixture.file_closes, 2)
+            for number in (1, 2):
+                rows = [row for row in fixture.content_records if row[0][0] == number]
+                self.assertEqual(b"".join(row[1] for row in rows), data)
+                self.assertEqual(rows[-1][0][3:], (len(data), 1, 0, 0, 1))
+
+    def test_read_failure_or_extra_tail_still_closes_without_second_pass(self) -> None:
+        for failure, extra, limit in ((-37, False, 3072), (None, True, 3072), (None, False, 0)):
+            fixture = self.fixture()
+            fixture.file_read_error, fixture.extra_tail, fixture.file_read_limit = (
+                failure,
+                extra,
+                limit,
+            )
+            fixture.keys = [5]
+            fixture.run(self.image)
+            self.assertEqual(fixture.passes, [1])
+            self.assertEqual(fixture.file_closes, 1)
+            self.assertEqual(fixture.calls.count("close"), 2)
+            self.assertEqual(fixture.calls.count("release_raw"), 1)
+            self.assertEqual(fixture.file_records[-1][7], 0)
+            self.assertEqual(
+                fixture.file_records[-1][2], (failure if failure is not None else -2) & 0xFFFFFFFF
+            )
 
     def test_failed_allocator_output_is_never_released_or_used(self) -> None:
         fixture = self.fixture()

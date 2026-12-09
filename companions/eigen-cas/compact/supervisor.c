@@ -6,6 +6,8 @@
 #include "math_ops.h"
 #include "assets.h"
 #include "format.h"
+#include "home.h"
+#include "runtime.h"
 #include "session.h"
 #include "aspex_sdk.h"
 #include <string.h>
@@ -202,12 +204,22 @@ int main(void) {
                                           0,
                                           0};
       result = cas_evaluate_phase(api, &evaluation);
+      view.result_valid = result == AX_OK && evaluation.status == 0;
       if (result != AX_OK)
         eigen_snprintf(view.message, sizeof(view.message), "Compute resource failed (%d)", result);
       else if (evaluation.status == 0)
         view.notebook_pending = 1;
       if (evaluation.exit_requested && !save())
         break;
+    } else if (request == CAS_UI_SEND_HOME) {
+      size_t length = view.result_valid ? cas_home_length(view.answer) : 0;
+      if (!(api->capabilities & AX_CAP_HOME_INPUT) || !length) {
+        eigen_snprintf(view.message, sizeof(view.message), "Result cannot be sent to Home");
+      } else if (!save()) {
+        view.answer[length] = 0;
+        cas_runtime_result_home(view.answer);
+        break;
+      }
     } else if (request == CAS_UI_SAVE)
       save();
     else if (request == CAS_UI_SAVE_EXIT) {

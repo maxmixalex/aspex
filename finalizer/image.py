@@ -272,6 +272,8 @@ def build(original: Path, fence: Path, output: Path) -> dict[str, object]:
             "ax_fence_run",
             "ax_fence_probe_record",
             "ax_fence_file_record",
+            "ax_fence_content_record",
+            "ax_fence_pass_record",
             "ax_fence_released",
             "ax_fence_park",
         ):

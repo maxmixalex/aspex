@@ -6,4 +6,7 @@ int cas_runtime_begin(const struct ax_api*);
 /* End only after all owned objects and borrowed callbacks have retired.
  * A nonzero return means allocator cleanup was required or failed. */
 unsigned cas_runtime_end(void);
+/* Supervisor-only exit result. Text must stay in application static storage
+ * until Core has copied it; the optional provider revalidates the target. */
+void cas_runtime_result_home(const char*);
 #endif

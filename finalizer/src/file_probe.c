@@ -49,7 +49,10 @@ void ax_fence_check_file(struct ax_fence_file_probe* state, const struct ax_fenc
       state->owns_handle = 1;
       ++state->opened;
       ops->record(state, entry);
-      state->status = state->close_status = ops->close(state->handle);
+      state->status = ops->capture ? ops->capture(state->handle, entry) : 0;
+      state->close_status = ops->close(state->handle);
+      if (!state->status)
+        state->status = state->close_status;
       if (!state->close_status) {
         state->owns_handle = 0;
         ++state->closed;
