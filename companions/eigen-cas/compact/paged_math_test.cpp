@@ -146,6 +146,16 @@ static ax_u32 key_wait(ax_u32 timeout) {
 extern "C" void cas_set_host(const struct cas_host*) {
   assert(!callbacks_forbidden);
 }
+extern "C" void __real_eigen_set_interrupt(eigen_interrupt, void*);
+extern "C" void __wrap_eigen_set_interrupt(eigen_interrupt callback, void* context) {
+  static bool injected;
+  __real_eigen_set_interrupt(callback, context);
+  const char* failure = std::getenv("ASPEX_TEST_FAIL_AFTER");
+  if (callback && failure && !injected) {
+    injected = true;
+    eigen_fail_after(std::strtoul(failure, NULL, 10));
+  }
+}
 int eigen_read_rule(unsigned index, char* output, unsigned capacity) {
   /* Only the complete product contract opts into the exact generated rules.
    * Determinant tests still reject any unexpected integration-engine call. */

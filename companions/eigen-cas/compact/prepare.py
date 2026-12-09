@@ -11,6 +11,7 @@ import struct
 from pathlib import Path
 
 from bigint import optimize_bigints
+from prepare_decimal import transform_decimal
 from prepare_display import transform_display
 from prepare_errors import transform_errors
 
@@ -38,6 +39,7 @@ def transform(root: Path) -> dict[str, object]:
             raise ValueError((name, old))
         p.write_text(source.replace(old, new))
 
+    transform_decimal(port, change)
     change("src/defs.h", "#define NSYM 500", "#define NSYM 256")
     change("src/defs.h", "#define NSYM 256", "#define NSYM 256\n#define HAS_LIMIT_SOLVER 1")
     change("src/defs.h", "\tROOTS,", "\tROOTS,\n\tCOMPACT_SOLVE,\n\tCOMPACT_NSOLVE,")

@@ -115,7 +115,9 @@ def compile_fixture(port: Path, output: Path, policy: int = 0) -> Path:
         if result.returncode:
             raise RuntimeError(" ".join(command) + "\n" + result.stdout + result.stderr)
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as workers:
+    with concurrent.futures.ThreadPoolExecutor(
+        max_workers=int(os.environ.get("ASPEX_COMPACT_JOBS", "4"))
+    ) as workers:
         list(workers.map(run, commands))
     binary = output / "paged-math"
     command = [
@@ -123,6 +125,7 @@ def compile_fixture(port: Path, output: Path, policy: int = 0) -> Path:
         *flags,
         *objects,
         "-Wl,--gc-sections",
+        "-Wl,--wrap=eigen_set_interrupt",
         "-lm",
         "-o",
         str(binary),
