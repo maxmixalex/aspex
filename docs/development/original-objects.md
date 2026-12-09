@@ -154,12 +154,18 @@ returns a28B table containing that same24B prefix and `open_backing`. Its20B
 ordinary scope-owned file token. Only a currently lazy L0–L9 root is eligible.
 A missing root fails; a live nonlazy root never falls back to an older file.
 
-Core opens the fixed read-only `A:/data/Ln.hplist` path and never changes the
+Core opens the fixed read-only `A:/Ln.hplist` path and never changes the
 working directory, invokes the throwing getter, frees a placeholder, allocates
-an original object or publishes a new root. The original absolute-path parser
-and directory setup establish this path's static contract; the new absolute
-path still requires its own original-OS execution gate. The actual diagnostic
-above used the original getter's relative `L9.hplist` path.
+an original object or publishes a new root. The original getter and independent
+archive enumeration both opened the relative `L9.hplist` in drive A's root.
+The original directory-setup spelling does not establish a `data` subdirectory:
+an exact-firmware ARM parser replay resolves that spelling to the drive root.
+Core30126's attempted `A:/data/L9.hplist` returned an original directory error;
+the SDK correctly returned `AX_E_IO`, published no token or value, and released
+its temporary owner. Core30127 removes that unsupported directory component.
+The corrected absolute path still requires its own original-OS execution gate.
+The failed cold30126 run is retained as failure evidence and has no normal
+save/OFF checkpoint; it is not relabeled as cold-reader acceptance.
 
 A backing descriptor adds12B of identity state to the ordinary44B ARM file
 owner, for56B total. Root address, all four header bytes and saved file length

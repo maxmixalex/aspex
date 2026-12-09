@@ -136,7 +136,7 @@ static struct ax_object_backing open_backing(const struct ax_objects_api_v2* api
   assert(result.root == 56 && result.format == AX_OBJECT_BACKING_REV19148 && result.bytes == 68);
   assert(result.file > 0 && owner.files && owner.files->token == result.file);
   assert(header == before && roots[56] == 0x1000);
-  static const char expected[] = "A:/data/L9.hplist";
+  static const char expected[] = "A:/L9.hplist";
   for (ax_u32 i = 0; i < sizeof(expected); ++i)
     assert(actual_name[i] == (ax_u8)expected[i]);
   return result;
@@ -159,6 +159,29 @@ int main(void) {
   assert(ax_app_file_read(&owner, b.file, buffer, 32) == 8 && !memcmp(buffer, data + 60, 8));
   assert(ax_app_file_close(&owner, b.file) == AX_OK && !owner.files && !syncs);
   assert(ax_app_file_close(&owner, b.file) == AX_E_HANDLE);
+  assert(ax_services_end(&owner) == AX_OK);
+  for (ax_u32 ordinal = AX_OBJECT_ROOT_LIST; ordinal < AX_OBJECT_ROOT_ANS; ++ordinal) {
+    api = begin();
+    roots[ordinal] = 0x1000;
+    b = (struct ax_object_backing){.size = sizeof(b)};
+    assert(api->open_backing(&owner, ordinal, &b) == AX_OK && b.root == ordinal);
+    char expected[] = "A:/L0.hplist";
+    expected[4] = (char)('0' + ordinal - AX_OBJECT_ROOT_LIST);
+    for (ax_u32 i = 0; i < sizeof(expected); ++i)
+      assert(actual_name[i] == (ax_u8)expected[i]);
+    assert(ax_app_file_close(&owner, b.file) == AX_OK);
+    assert(ax_services_end(&owner) == AX_OK && allocated == released);
+  }
+  api = begin();
+  for (ax_u32 ordinal = 0; ordinal <= AX_OBJECT_ROOT_COUNT; ++ordinal) {
+    if (ordinal >= AX_OBJECT_ROOT_LIST && ordinal < AX_OBJECT_ROOT_ANS)
+      continue;
+    struct ax_object_backing unchanged = {sizeof(unchanged), 909, 909, 909, 909};
+    b = unchanged;
+    ax_u32 before = opened;
+    assert(api->open_backing(&owner, ordinal, &b) == AX_E_ARGUMENT);
+    assert(!memcmp(&b, &unchanged, sizeof(b)) && opened == before && !owner.files);
+  }
   assert(ax_services_end(&owner) == AX_OK);
   for (ax_u32 fault = 0; fault < 8; ++fault) {
     api = begin();

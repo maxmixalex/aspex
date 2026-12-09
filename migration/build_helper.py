@@ -19,6 +19,8 @@ V2_SOURCES = [
     ROOT / "migration/src/archive_stock19148.c",
     ROOT / "migration/src/archive_v2.c",
     ROOT / "bootstrap/src/sha256.c",
+    ROOT / "sdk/src/ax_ui.c",
+    ROOT / "integration/support.c",
 ]
 MODES = ("legacy", "uninstall", "archive", "archive-v2")
 DEPENDENCIES = [
@@ -44,7 +46,19 @@ def mode_sources(mode: str) -> list[Path]:
 
 def mode_dependencies(mode: str) -> list[Path]:
     return DEPENDENCIES + (
-        [ROOT / "migration/include/ax_archive_v2.h", ROOT / "bootstrap/include/ax_sha256.h"]
+        [
+            ROOT / relative
+            for relative in (
+                "migration/include/ax_archive_v2.h",
+                "bootstrap/include/ax_sha256.h",
+                "sdk/include/ax_ui.h",
+                "sdk/include/aspex_display.h",
+                "sdk/include/aspex_lcd.h",
+                "sdk/include/aspex_services.h",
+                "sdk/include/aspex_text_service.h",
+                "sdk/include/aspex_system_information_service.h",
+            )
+        ]
         if mode == "archive-v2"
         else []
     )
@@ -84,6 +98,7 @@ def compile_command(output: Path, mode: str, compiler: str) -> list[str]:
         "-DAX_UNINSTALL_ARCHIVE_ONLY=" + str(int(mode == "archive")),
         *map(str, mode_sources(mode)),
         "-nostdlib",
+        *(["-Wl,--gc-sections"] if mode == "archive-v2" else []),
         "-Wl,--emit-relocs,--build-id=none,--no-undefined,--fatal-warnings,-z,max-page-size=4",
         "-Wl,-T," + str(ROOT / "apps/app.ld"),
         "-o",
@@ -128,7 +143,7 @@ def build_helper(output: Path, mode: str, compiler: str | None = None) -> dict[s
                 "legacy": "Prepare Aspex 3 upgrade",
                 "uninstall": "Aspex removal preparation",
                 "archive": "Archive original data",
-                "archive-v2": "Archive original raw identity",
+                "archive-v2": "Back up original data",
             }[mode],
             "description": "Read-only original-filesystem export; no conversion or deletion."
             if mode in ("archive", "archive-v2")

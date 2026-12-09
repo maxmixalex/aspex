@@ -15,6 +15,22 @@ and ordinary OFF; physical-device and full-removal gates remain open.
 覆盖所记录构建的外部主机核验及普通 OFF，实体机和完整卸载仍需单独验收。
 旧 v1 归档和旧回执不会获得新的身份保证。
 
+The current v2 helper uses the same application-side `ax_ui` controls as SDK
+examples and CAS: a compact title, bounded text, six softkeys and inherited
+English/Chinese labels when the ordinary text service is available. It paints
+only between file operations and uses the optional display-present service;
+it never calls original redraw while borrowing the maintenance display.
+Unavailable fonts fall back to the resident ASCII renderer. An uncertain source
+close also selects resident ASCII, keeps the helper and quiet owner, and offers
+no ordinary return or USB action. The export protocol and close discipline are
+unchanged. A successful USB session is described as a session ending, not as
+proof that an external backup was copied or verified.
+
+新版 v2 助手复用 SDK UI Kit 的标题、软键及中英文标签，不在文件操作中插入绘制。
+字体不可用时使用驻留 ASCII；源文件关闭状态不确定时同样退回驻留绘制，并继续保留
+助手及 quiet 所有权。成功结束 USB 会话不会显示成外部备份已经复制或校验。
+这项界面源码改进另需最终组合构建的实际 LCD 验收，不借用此前归档截图作为证明。
+
 ## Version and enclosing records
 
 The 256-byte begin and 96-byte completion keep their v1 layouts and CRC rules,

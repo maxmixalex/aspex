@@ -1,5 +1,13 @@
 # Archive v2 original-OS acceptance / 原厂系统归档 v2 验收
 
+The later [Core30125 full lifecycle](archive-core30125.md) records the complete
+18-step export, external USB verification, resource release and normal OFF on
+the 15-page Core. It has its own exact artifacts and scope; the historical
+receipts below remain unchanged.
+
+后续 [Core30125 完整生命周期](archive-core30125.md)记录 15 页 Core 上的 18 步导出、
+外部 USB 核验、释放及正常 OFF，精确构建与范围单独列出；下列历史回执保持不变。
+
 **PASS for the recorded artifact and run:** `archive-v2-export-run2` completed
 on 2026-12-07 UTC (2026-12-08 UTC+08:00). This is actual execution of the original
 Rev19148 ARM OS in the maintained model, followed by an independent offline

@@ -2,7 +2,8 @@
  * handle. No LongName, file-write, delete or apply ABI is linked. These records
  * are observations, not a handle-to-slot or raw directory-EOF proof. */
 #include "aspex.h"
-#include "aspex_text.h"
+#include "aspex_display.h"
+#include "ax_ui.h"
 #include "aspex_boot.h"
 #include "ax_archive_v2.h"
 #include "ax_diagnostic.h"
@@ -346,10 +347,87 @@ static void status_text(char* text, const char* label, uint32_t status) {
     *text++ = "0123456789ABCDEF"[(status >> (i * 4)) & 15];
   *text = 0;
 }
-static void screen(const struct ax_api* api, void* surface, const char* title) {
-  for (int y = 0; y < 127; ++y)
-    api->line(surface, 0, y, 255, y, 0);
-  aspex_draw_text(api, surface, 4, 8, title, 7);
+enum archive_page { ARCHIVE_INTRO, ARCHIVE_WORKING, ARCHIVE_RESULT, ARCHIVE_USB };
+
+static void screen(struct axui* ui, enum archive_page page, int status) {
+  /* Draw only between original file operations. Source close attempts finish
+   * before the result/USB pages; uncertainty still retains all owners. A quiet USB
+   * lease is not an outer NAND mutex; text uses the ordinary scoped service. */
+  if (close_uncertain) {
+    /* Keep the uncertain-close path entirely in this owned image. */
+    ui->text = 0;
+    ui->line_height = 7;
+  }
+  ui->status = AX_OK;
+  axui_begin(ui, axui_label(ui, "Back up original data", "备份原厂数据"));
+  const char* keys[6] = {"", "", "", "", "", ""};
+  if (page == ARCHIVE_INTRO) {
+    axui_text(ui, 5, 25, 246,
+              axui_label(ui, "Back up the calculator files.", "保存计算器内的原厂文件。"), 7);
+    axui_text(ui, 5, 44, 246,
+              axui_label(ui, "Then copy the backup to your computer.",
+                         "完成后通过 USB 将备份复制到电脑。"),
+              7);
+    axui_text(ui, 5, 80, 246, axui_label(ui, "Original files are kept.", "原厂文件保持不变。"), 7);
+    keys[1] = axui_label(ui, "Back up", "备份");
+    keys[5] = axui_label(ui, "Back", "返回");
+  } else if (page == ARCHIVE_WORKING) {
+    axui_text(ui, 5, 32, 246, axui_label(ui, "Saving the backup...", "正在保存备份…"), 7);
+    axui_text(ui, 5, 64, 246,
+              axui_label(ui, "Keep the calculator switched on.", "请保持计算器开启。"), 7);
+  } else if (close_uncertain) {
+    axui_text(ui, 5, 25, 246, axui_label(ui, "Backup needs recovery", "备份需要恢复处理"), 7);
+    axui_text(ui, 5, 46, 246,
+              axui_label(ui, "A source file could not be closed.", "未能确认原厂文件已正常关闭。"),
+              7);
+    axui_text(ui, 5, 67, 246,
+              axui_label(ui, "Restart with the recovery instructions.", "请按照恢复说明重新启动。"),
+              7);
+  } else if (status) {
+    axui_text(ui, 5, 25, 246,
+              axui_label(
+                  ui, page == ARCHIVE_USB ? "USB transfer did not finish" : "Backup did not finish",
+                  page == ARCHIVE_USB ? "USB 传输未完成" : "备份未完成"),
+              7);
+    axui_text(ui, 5, 46, 246,
+              axui_label(ui,
+                         page == ARCHIVE_USB ? "The saved backup is kept."
+                                             : "Partial backup files are kept.",
+                         page == ARCHIVE_USB ? "已保存的备份仍保留。" : "已写入的备份文件仍保留。"),
+              7);
+    char text[20];
+    status_text(text, axui_label(ui, "Code ", "错误 "), (uint32_t)status);
+    axui_text(ui, 5, 82, 246, text, 7);
+    if (page == ARCHIVE_USB)
+      keys[0] = axui_label(ui, "Retry", "重试");
+    keys[5] = axui_label(ui, "Back", "返回");
+  } else {
+    axui_text(ui, 5, 25, 246,
+              axui_label(ui, page == ARCHIVE_USB ? "USB session ended" : "Backup saved",
+                         page == ARCHIVE_USB ? "USB 会话已结束" : "备份已保存"),
+              7);
+    axui_text(ui, 5, 46, 246,
+              axui_label(ui, "Copy the backup to your computer.", "将备份复制到电脑并保留。"), 7);
+    axui_text(ui, 5, 67, 246,
+              axui_label(ui, "Verify the copy before removing Aspex.",
+                         "卸载 Aspex 前，请先校验电脑上的备份。"),
+              7);
+    keys[0] = "USB";
+    keys[5] = axui_label(ui, "Back", "返回");
+  }
+  axui_softkeys(ui, keys);
+  if (ui->status && ui->text) {
+    /* An optional font failure must not leave clipped instructions or release
+     * a busy archive owner. Repaint once with the shared resident ASCII path. */
+    ui->text = 0;
+    ui->line_height = 7;
+    screen(ui, page, status);
+    return;
+  }
+  /* Older callers retain the legacy automatic G0 refresh. Never use redraw:
+   * it would reconstruct the original UI while the helper owns this surface. */
+  if (!ui->status && !close_uncertain)
+    (void)aspex_display_present(ui->api);
 }
 ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
                         struct ax_result* result) {
@@ -368,18 +446,21 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
   void* surface = api->managed_surface(api->context);
   if (!surface)
     return AX_E_RESOURCE;
+  struct axui ui;
+  status = axui_init(&ui, api, surface);
+  if (status)
+    return status;
   /* startup_context requires the resident archive transport. Its caller owns
    * the borrowed display until archive/quiet cleanup and helper unload finish;
    * returning here must not reconstruct the original UI under that lease. */
-  screen(api, surface, "ASPEX ORIGINAL DATA ARCHIVE");
-  aspex_draw_text(api, surface, 4, 30, "RAW DIRECTORY AND FILE CONTENT", 7);
-  aspex_draw_text(api, surface, 4, 52, "F2 EXPORT  F6 CANCEL", 7);
+  screen(&ui, ARCHIVE_INTRO, AX_OK);
   uint32_t key;
   do {
     key = api->key_wait(100);
   } while (key != AX_KEY_F2 && key != AX_KEY_F6 && key != AX_KEY_ON_C);
   if (key != AX_KEY_F2)
     return AX_E_CANCELLED;
+  screen(&ui, ARCHIVE_WORKING, AX_OK);
   backing = 0;
   status = transport->begin(transport->context, &backing);
   if (!status && (!backing || !equal(backing->magic, "AXMSCAP2", 8) || backing->format != 2 ||
@@ -397,19 +478,7 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
   int finished = transport->finish(transport->context, status);
   if (!status)
     status = finished;
-  char text[40];
-  screen(api, surface, "ASPEX ORIGINAL DATA ARCHIVE");
-  status_text(text, "ARCHIVE STATUS ", (uint32_t)status);
-  aspex_draw_text(api, surface, 4, 52, text, 7);
-  aspex_draw_text(api, surface, 4, 72,
-                  close_uncertain ? "SOURCE CLOSE UNCERTAIN" : "HOST MUST VERIFY BACKUP", 7);
-  aspex_draw_text(api, surface, 4, 90,
-                  close_uncertain ? "RECOVERY RESTART REQUIRED"
-                  : status        ? "PARTIAL FILES RETAINED"
-                                  : "F1 USB BACKUP TO COMPUTER",
-                  7);
-  if (!close_uncertain)
-    aspex_draw_text(api, surface, 4, 108, "NO CONVERSION   F6 RETURN", 7);
+  screen(&ui, ARCHIVE_RESULT, status);
   for (;;) {
     key = api->key_wait(100);
     /* Failed close lacks a proved consuming-close contract. Retain this image,
@@ -419,11 +488,7 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
       continue;
     if (key == AX_KEY_F1 && !status) {
       int transferred = transport->transfer(transport->context);
-      screen(api, surface, "ASPEX ORIGINAL DATA ARCHIVE");
-      status_text(text, "USB STATUS ", (uint32_t)transferred);
-      aspex_draw_text(api, surface, 4, 52, text, 7);
-      aspex_draw_text(api, surface, 4, 72, "HOST MUST VERIFY BACKUP", 7);
-      aspex_draw_text(api, surface, 4, 90, "F1 USB AGAIN  F6 RETURN", 7);
+      screen(&ui, ARCHIVE_USB, transferred);
     }
     if (key == AX_KEY_F6 || key == AX_KEY_ON_C)
       return status ? status : AX_E_CANCELLED;

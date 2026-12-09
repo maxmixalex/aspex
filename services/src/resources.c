@@ -227,9 +227,10 @@ ax_i32 ax_resource_object_open(struct ax_service_scope* s,
   *owner = (struct object_file){.identity = *identity};
   struct ax_scope_file* f = &owner->file;
   f->token = (ax_i32)(*tokens(s))++;
-  ax_u16 name[] = {'A', ':', '/', 'd', 'a', 't', 'a', '/', 'L',
-                   '0', '.', 'h', 'p', 'l', 'i', 's', 't', 0};
-  name[9] = (ax_u16)('0' + identity->root - AX_OBJECT_ROOT_LIST);
+  /* Rev19148 stores typed objects directly in drive A's root. Its legacy
+     directory-setup string does not establish a separate data directory. */
+  ax_u16 name[] = {'A', ':', '/', 'L', '0', '.', 'h', 'p', 'l', 'i', 's', 't', 0};
+  name[4] = (ax_u16)('0' + identity->root - AX_OBJECT_ROOT_LIST);
   f->raw = s->backend->open(name, "r");
   if (f->raw < 0) {
     s->backend->release(owner);
