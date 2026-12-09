@@ -156,10 +156,10 @@ def phase_evidence(build: Path, receipt: dict[str, object]) -> list[dict[str, ob
             or evidence.get("file_handles_live_at_return") != 0
             or evidence.get("original_os_execution") is not False
             or evidence.get("physical_hardware_execution") is not False
-            or len(list_value(evidence.get("cases"))) != 28
+            or len(list_value(evidence.get("cases"))) != 30
             or evidence.get("io_failure_checks") != 9
-            or len(list_value(evidence.get("io_cases"))) != 28
-            or len(list_value(evidence.get("phase_execution"))) != 40
+            or len(list_value(evidence.get("io_cases"))) != 30
+            or len(list_value(evidence.get("phase_execution"))) != 42
         ):
             raise ValueError(f"Missing or mismatched successful ARM phase evidence: {offset}")
         # Publish only this fixture's structured facts, never incidental paths,

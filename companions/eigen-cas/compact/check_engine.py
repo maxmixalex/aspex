@@ -96,12 +96,32 @@ def check(build: Path) -> dict[str, object]:
         if at != len(rules) or len(offsets) != 161 or max(n for _, n in offsets) > 256:
             raise ValueError("Generated compact rules do not match the bounded profile")
         bridge = output / "rules.cpp"
+        # Host-only rule providers exercise capability boundaries without
+        # changing the production resource or exporting a test API in ARM.
+        rule_cases = (
+            ("f(erf(a*x),0)", "f(x,x^2/2)"),
+            ("f(sin(erfc(a*x)),0)", "f(x,x^2/2)"),
+            ("f(x,0,erf(a))", "f(x,x^2/2)"),
+            ("f(x,0,1+erf(a))", "f(x,x^2/2)"),
+            ("f(sin(x),erf(x))", "f(x,x^2/2)"),
+            ("f(x,erf(x))", "f(x,x^2/2)"),
+            ("f(x,0,0)", "f(x,x^2/2)"),
+            ("f(x,x^2/2,1)",),
+            ("f(x,0,1/0)", "f(x,x^2/2)"),
+        )
         bridge.write_text(
             "#include <cstring>\nstatic const unsigned char data[]={"
             + ",".join(map(str, rules))
             + "};\nstatic const unsigned bounds[][2]={"
             + ",".join("{" + str(at) + "," + str(size) + "}" for at, size in offsets)
-            + "};\nint eigen_read_rule(unsigned i,char* out,unsigned cap) {"
+            + "};\nstatic const char* const cases[][3]={"
+            + ",".join("{" + ",".join(json.dumps(s) for s in case) + ",0}" for case in rule_cases)
+            + "};\nstatic unsigned selected;\n"
+            + "void eigen_contract_rules(unsigned n) { selected=n; }\n"
+            + "int eigen_read_rule(unsigned i,char* out,unsigned cap) {"
+            + "if(selected) {if(i>=3 || !cases[selected-1][i])return 0;"
+            + "unsigned n=std::strlen(cases[selected-1][i])+1;if(n>cap)return -1;"
+            + "std::memcpy(out,cases[selected-1][i],n);return 1;}"
             + "if(i>=161)return 0; if(bounds[i][1]>cap)return -1;"
             + "std::memcpy(out,data+bounds[i][0],bounds[i][1]);return 1;}\n"
         )

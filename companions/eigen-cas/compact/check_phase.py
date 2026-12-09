@@ -26,7 +26,7 @@ from unicorn.arm_const import (
 )
 from unicorn.unicorn import Uc, UcError
 
-CASE_COUNT = 28
+CASE_COUNT = 30
 STACK_BYTES = 16384
 
 

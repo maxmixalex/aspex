@@ -261,6 +261,29 @@ void* eigen_malloc(size_t n) {""",
         "\t\t++index;",
         "\t\tp1 = p2 = A = B = C = symbol(NIL);\n\t\tgc();\n\t\t++index;",
     )
+    # Some early rules contain an excluded operation in their pattern, such as
+    # erf(a*x), before later ordinary exponential-polynomial rules. Evaluating
+    # that pattern must not abort a search which has not matched it. Inspect
+    # only pattern/condition syntax, without allocation or evaluation; a
+    # matched answer still has the ordinary explicit unsupported-operation
+    # behavior. All resource bytes and candidate order remain unchanged.
+    unsupported = " ||\n        ".join("car(p) == symbol(" + name + ")" for name in EXCLUDED)
+    change(
+        "src/transform.cpp",
+        "#define C p7",
+        "#define C p7\n\n"
+        "static int compact_pattern_supported(U* p)\n{\n"
+        "    if (!iscons(p)) return 1;\n"
+        "    if (" + unsupported + ") return 0;\n"
+        "    for (; iscons(p); p = cdr(p))\n"
+        "        if (!compact_pattern_supported(car(p))) return 0;\n"
+        "    return 1;\n}\n",
+    )
+    change(
+        "src/transform.cpp",
+        "if (f_equals_a(h))",
+        "if (compact_pattern_supported(A) && compact_pattern_supported(C) && f_equals_a(h))",
+    )
     (root / "prime-reference.bin").write_bytes(struct.pack("<10000I", *values))
     return {
         "excluded_operations": list(EXCLUDED),
@@ -274,6 +297,7 @@ void* eigen_malloc(size_t n) {""",
         "atom_collection_interval": ATOM_COLLECTION_INTERVAL,
         "integral_rules": len(rules),
         "integral_resource_bytes": len(data),
+        "integral_pattern_capabilities": "skip excluded operations in pattern/condition syntax only",
         "stack_bytes": 16384,
         "polynomial_solve": True,
         "paged_numeric_determinant": "finite all-DOUBLE matrices with side >= 12; optional transient service",

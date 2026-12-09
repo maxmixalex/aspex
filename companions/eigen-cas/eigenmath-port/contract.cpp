@@ -21,8 +21,42 @@ static void equal(const char* expression, const char* expected) {
   require(r == EIGEN_OK, expression);
   require(strcmp(output, expected) == 0, expression);
 }
+#ifdef EIGEN_COMPACT_PROFILE
+/* Defined only by the host contract's synthetic rule provider. */
+extern void eigen_contract_rules(unsigned);
+static void rule_capabilities(void) {
+  for (unsigned mode = 1; mode <= 9; ++mode) {
+    eigen_contract_rules(mode);
+    if (mode == 6 || mode == 9) {
+      require(eigen_eval("integral(x,x)", output, sizeof(output)) == EIGEN_ERROR,
+              "matched unsupported answer / ordinary condition failure must not be skipped");
+      require(eigen_statistics().live_bytes == 0, "rule failure releases evaluator memory");
+    } else
+      equal("integral(x,x)", "1/2 x^2\n");
+  }
+  eigen_contract_rules(0);
+  static const char* const disabled[] = {
+      "besselj(x)", "bessely(x)", "eigen(x)",    "eigenval(x)", "eigenvec(x)", "erf(x)", "erfc(x)",
+      "Gamma(x)",   "hermite(x)", "laguerre(x)", "legendre(x)", "dsolve(x)",   "invg(x)"};
+  for (unsigned i = 0; i < sizeof(disabled) / sizeof(disabled[0]); ++i) {
+    require(eigen_eval(disabled[i], output, sizeof(output)) == EIGEN_ERROR,
+            "explicit excluded operation stays unavailable");
+    require(strstr(eigen_error(), "Unavailable in compact CAS") != NULL,
+            "explicit excluded operation reports its capability limit");
+    require(eigen_statistics().live_bytes == 0, "excluded operation releases evaluator memory");
+  }
+  equal("simplify(integral(x^2*exp(x),x)-exp(x)*(x^2-2*x+2))", "0\n");
+  equal("simplify(d(integral(x^3*exp(2*x+1),x),x)-x^3*exp(2*x+1))", "0\n");
+  require(eigen_eval("integral(exp(x^2),x)", output, sizeof(output)) == EIGEN_ERROR,
+          "matched production answer requiring erf stays unavailable");
+  equal("2+2", "4\n");
+}
+#endif
 int main(void) {
   eigen_configure(512u * 1024u, 1000000u);
+#ifdef EIGEN_COMPACT_PROFILE
+  rule_capabilities();
+#endif
   equal("1/3+1/6", "1/2\n");
   equal("100!", "93326215443944152681699238856266700490715968264381621468592963"
                 "89521759999322991560894146397615651828625369792082722375825118"

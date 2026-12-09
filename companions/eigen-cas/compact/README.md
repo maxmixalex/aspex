@@ -24,6 +24,13 @@ to individual call frames, including nested integration. A failed pattern is
 collected after dropping only its finished temporary roots. Atom blocks grow
 only when collection cannot recover a free atom.
 
+Rule matching checks whether a candidate's pattern or conditions contain an
+explicitly excluded operation before evaluating that candidate. Such a rule
+cannot match an evaluable compact-profile input, and does not block later
+supported rules. Answers are checked by ordinary evaluation only after a rule
+matches: an answer requiring an excluded operation still fails explicitly.
+The original resource bytes and rule order are retained.
+
 The engine also collects at every 64th atom allocation, at the existing
 `alloc()` collection boundary. This reclaims unreachable rationals and their
 separate big-integer allocations before an atom block becomes full. The same

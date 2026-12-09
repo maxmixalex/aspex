@@ -251,6 +251,8 @@ static const struct {
              {"float(sin(1))", "0.8414709848\n"},
              {"integral(integral(x,x),x)", "1/6 x^3\n"},
              {"simplify(d(integral(x*sin(x),x),x)-x*sin(x))", "0\n"},
+             {"simplify(integral(x^2*exp(x),x)-exp(x)*(x^2-2*x+2))", "0\n"},
+             {"simplify(d(integral(x^3*exp(2*x+1),x),x)-x^3*exp(2*x+1))", "0\n"},
              {"f(x)=x^2+1\nb=quote(a)\ns=\"hello world\"\nq=float(1/7)\nm=((1/3,2),(3,4))", ""},
              {"a=9\nb\nf(a)\nq==float(1/7)\ns\nm[1,1]", "9\n82\n1\nhello world\n1/3\n"}};
 static int evaluate(const char* expression, unsigned budget, unsigned expected) {
