@@ -105,9 +105,13 @@ Original objects reads the original OS's current A–Z/theta, Z0–Z9, M0–M9,
 L0–L9 and Ans roots through optional public service ID9. Up/Down chooses a root;
 Left/Right or F3 changes the group. F1/Enter or F2 copies the selected value into
 the Expression field. F4 returns to Tools; F6 or ON cancels the picker. Copying
-does not evaluate, write a variable, call a stock allocator, or trigger lazy
-loading. A lazy list is explicitly shown as not loaded in the original OS.
-If the service is absent, the other CAS tools continue to work.
+does not evaluate, write a variable, or load a saved value into the original
+OS. Current live values use ID9 version 1 copied-value callbacks. With the
+optional ID9 version 2 reader, a currently lazy L0–L9 value is shown as a
+saved list and can be copied directly from its validated read-only stream.
+An unsaved live value never falls back to an older file. Without the optional
+reader, lazy lists retain the instruction to open the value in the original
+OS first; the other CAS tools continue to work.
 
 Supported values are finite real/integer/complex scalars, flat numeric lists
 with 2–16 elements, and numeric matrices containing at most 16 elements with
@@ -121,11 +125,20 @@ Complex values use `sqrt(-1)` so a user binding of `i` cannot change the value.
 
 All object reads build a complete temporary literal before the input is
 replaced. A failed read, malformed value, unsupported shape, cancellation or
-capacity error preserves the expression and the original value. No original
+capacity error preserves the expression and the original value. Saved-list
+imports use a 560-byte stack reader with a 512-byte cache, capped at 4096 input
+bytes, 33 serialized nodes and depth 2 before applying the stricter numeric
+shape and expression limits above. The current root identity and stream length
+are checked even on cache hits. Its scoped file is closed before publishing
+the literal; a failed close also preserves the input and consumes the token
+without retry. No reader or file owner survives the Copy action. No original
 object pointer is exposed by ID9. Its scoped Core table is borrowed only during
 the UI phase and cleared at every return; this adds no supervisor state,
 resident allocation or callback. Importing a value does not guarantee that a
 later expensive calculation will fit the unchanged engine budget.
+
+Natural input uses the readable `Natural / 自然` mode label in the Expression
+header. Alphabetic input still shows its case and lock state in that position.
 
 Physical digits, decimal, addition, subtraction, multiplication, division,
 parentheses, comma, power, negative, Delete, Enter, ALPHA, and Shift are enabled.
@@ -212,9 +225,15 @@ every long-value glyph checked; only the transient status message cleared by
 Save is excluded. A same-height cursor movement must retain differential drawing.
 The copied-object contracts cover malformed discovery, exact decimal/complex
 text, list/matrix shape, every failed element read and bounded atomic output.
+Saved-list contracts execute the real bounded SDK decoder, including reversed
+serialized element order, stale pointer words, every cache identity check,
+open/read/short-read/close errors, malformed numbers, structural limits,
+insufficient input space, a missing v2 service, and live-value precedence.
+They require unchanged input through close and a successful copy after failure.
 The ARM926 and Thumb fixtures execute both the production serializer and the
-UI Copy/Cancel paths with the existing 16 KiB stack, including the eighth-menu
-row's actual raster bounds. Providers and framebuffer are synthetic; they do
+UI Copy/Cancel paths with the existing 16 KiB stack, including saved-list copy,
+close failure and recovery, and the eighth-menu row's actual raster bounds.
+Providers and framebuffer are synthetic; they do
 not replace actual original-OS acceptance of a matched candidate.
 
 Optional PGM images are production C renderer fixtures on a synthetic public

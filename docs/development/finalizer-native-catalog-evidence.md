@@ -94,3 +94,69 @@ automatically permit other settings changes. Each capture's actual handle to
 raw-slot proof is checked independently, and before/after slot, SFN, cluster
 and directory metadata are included separately in the report. This comparison
 does not authorize container deletion or firmware restoration.
+
+The subsequent model-only capture has now completed on a new copied medium.
+The original updater installed the unchanged stock-derived F5 SB
+`46edb7580d75fe23e1aa1bf5054571d0bdd072ee4abbda90a32b702f5bbbf2fc`
+into all three system drives, with 3,118 exact 2,048-byte write/read sectors per
+drive. A separate cold process then captured 89 files and 34,087,284 bytes in
+each of two passes. Independent raw RSP replay checked all 6,026,432 records,
+311,507 semantic events, 22,536 actual reads, file constructors, raw-slot
+identities, EOFs and closes, followed by F6 arena release and diagnostic park.
+The original 90-file capture was independently replayed again too. The seed
+and all 556 frozen preparation inputs stayed unchanged.
+
+The strict byte comparison remains **failed**, and its original report is
+retained. The canonical entry is absent, with no additional or missing names.
+All other 88 files retain exact contents and attributes. The settings file
+has the expected 2,530-byte length after the 16-byte Catalog-name removal,
+but 34 bytes differ from the typed-removal result. No general SAVE exception
+has been added to the comparator.
+
+A separate structural explanation parsed all 23 history/Ans value records
+and 44 nodes. The 34 bytes are within 21 type-6/type-8 child-pointer words;
+the fixed settings header, other typed records, value headers, numeric and
+string data, command names, callee and command-descriptor words, child order,
+and null presence are exact. Pinned original reader spans
+`0x136AAA..0x136BF2` overwrite the stored child arrays and recursively rebuild
+their pointers. Writer spans `0x136E7E..0x136EAE` and
+`0x136ECC..0x136F2A` copy the headers and serialize their children in reverse
+array order. Private source fingerprints and the per-node differences are
+preserved. This explains the representation difference; it is not a new
+acceptance exception or observation of every dynamic serializer store.
+
+Physical placement was compared separately. Eighty retained raw directory
+entries match all 32 bytes. The settings file and eight byte-identical
+30-byte original Program companions have changed first clusters; their raw
+directory slots, tokens and short names remain equal. Each capture proves
+its own actual handle-to-slot relation. No inference of unchanged physical
+identity is made from content equality. All twelve inspected platform
+resources remain unchanged. Container removal, pure-stock firmware restoration
+and stock cold functional validation still require their own completion gates.
+
+`finalizer.compare_native_save` now provides a separate, explicit semantic
+report. It independently replays both complete wires again, checks that the
+saved strict report and its verifier hash equal the recomputed result, and
+then applies only the parsed type-6/+8 and type-8/+12 child-pointer contract.
+No raw offset mask is accepted as input. Both complete bounded trees must
+have identical nodes, ordering, lengths and command structure. All bytes
+between the proved child slots, and each slot's null presence, remain exact.
+Other value classes, callee and command-descriptor words, non-value records,
+all other files and all attributes retain the default exact comparison.
+Both captures' complete physical-identity mappings remain in the new report.
+
+That separately named semantic report passed for this actual capture while
+the original byte report remained failed and unchanged. The result covers
+21 reconstructed child-pointer words across 23 value records and 44 nodes.
+The new report SHA-256 is
+`f1c04fc9617eef67a30c093e15483ad765029d811c758fcfa6fd797f6554992e`;
+the retained strict-failure report SHA-256 is
+`df35d519c3928cf97f0de14ad5985ad65250eef7b803988fe3ae8234e3b08833`.
+Component tests reject changed types, sizes, counts, nesting, leaf values,
+order, descriptor/callee words, null presence, attributes and unselected
+files. A 1,500-level case checks that comparison stays iterative. The complete
+worktree suite passed 28 tests; the exact frozen Python comparison suite
+passed 18. A separate broader frozen test attempt retained a C-fixture setup
+error because those C inputs were absent from the Python-only snapshot; that
+attempt is not counted as passed. These checks do not enable a physical write
+or complete the remaining resource-removal and pure-stock lifecycle gates.

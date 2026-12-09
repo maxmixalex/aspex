@@ -531,7 +531,9 @@ static void draw_objects(void) {
     const char* value = label("Number", "数值");
     char detail[48];
     if (status == AX_E_UNAVAILABLE && info.state == AX_OBJECT_LAZY)
-      value = label("Not loaded in original OS", "原厂系统尚未加载");
+      value = object_choice >= AX_OBJECT_ROOT_LIST && object_choice < AX_OBJECT_ROOT_ANS
+                  ? label("Saved list", "已保存列表")
+                  : label("Not loaded in original OS", "原厂系统尚未加载");
     else if (status == AX_E_NOT_FOUND)
       value = label("Not set", "尚未设置");
     else if (status)
@@ -756,10 +758,12 @@ static void draw_chrome(void) {
       view->input_flags & INPUT_ALPHA
           ? (view->input_flags & INPUT_UPPER ? (view->input_flags & INPUT_LOCK ? "ABC*" : "ABC")
                                              : (view->input_flags & INPUT_LOCK ? "abc*" : "abc"))
-          : (view->natural ? "2D" : NULL);
+          : NULL;
   section(12, label("Expression", "算式"), NULL);
   if (input_mode)
     literal_text(188, 15, 64, input_mode, AX_LCD_BLACK);
+  else if (view->natural)
+    chrome_text(188, 12, 64, label("Natural", "自然"), AX_LCD_BLACK);
   char detail[20];
   const char* result_detail = NULL;
   if (picker()) {

@@ -5,6 +5,7 @@
 #include <string.h>
 
 unsigned cas_objects_checks;
+int cas_objects_backing_test(void);
 static unsigned query_shape, root_bad, fail_read, reads, bad_arguments;
 static ax_status read_status;
 static int context;
@@ -122,7 +123,8 @@ int cas_objects_test(void) {
                        .capabilities = AX_CAP_SYSTEM_SERVICES,
                        .context = &context,
                        .query_service = query};
-  struct cas_object_provider provider = {&table, &context}, unchanged = provider;
+  struct cas_object_provider provider = {.table = &table, .context = &context},
+                             unchanged = provider;
   for (query_shape = 1; query_shape <= 8; ++query_shape) {
     CHECK(cas_objects_open(&api, &provider) == (query_shape == 1 ? AX_E_UNAVAILABLE : AX_E_ABI));
     CHECK(!memcmp(&provider, &unchanged, sizeof(provider)));
@@ -272,5 +274,5 @@ int cas_objects_test(void) {
   CHECK(cas_objects_literal(&provider, 0, output.out, sizeof(output.out), &problem) == AX_E_RANGE);
   CHECK(problem == CAS_OBJECT_CAPACITY && !memcmp(output.out, before, sizeof(before)));
   CHECK(output.guard == 0xabcdef01 && !bad_arguments);
-  return 0;
+  return cas_objects_backing_test();
 }

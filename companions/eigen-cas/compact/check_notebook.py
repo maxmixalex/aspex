@@ -37,6 +37,7 @@ SOURCES = (
             "ax_softgfx.c",
             "ax_font.c",
             "ax_ui.c",
+            "ax_object_reader.c",
             "ax_mathui.c",
             "ax_mathdoc.c",
         )

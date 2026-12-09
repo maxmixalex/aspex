@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Read-only original-object copies, serialized without binary floating point.
- * No allocator, original write, evaluator, file, lazy load or callback survives
- * a call. The UI commits a complete expression only after every read succeeds.
+ * No allocator, original write, evaluator, file or callback survives a call.
+ * A current lazy fixed list may use the optional bounded SDK reader without
+ * loading it into the original OS. Commit only after every read and close.
  */
 #include "objects.h"
+#include "ax_object_reader.h"
 #include <stdint.h>
 
 ax_status cas_objects_open(const struct ax_api* api, struct cas_object_provider* output) {
@@ -22,7 +24,7 @@ ax_status cas_objects_open(const struct ax_api* api, struct cas_object_provider*
   if (table->size < sizeof(*table) || table->size > service.table_bytes || !table->root ||
       !table->inspect || !table->number || !table->matrix_number)
     return AX_E_ABI;
-  *output = (struct cas_object_provider){table, service.context};
+  *output = (struct cas_object_provider){table, service.context, api};
   return AX_OK;
 }
 ax_status cas_objects_root(const struct cas_object_provider* provider, ax_u32 ordinal,
@@ -142,6 +144,68 @@ static enum cas_object_issue issue(ax_status status, const struct ax_object_info
     return CAS_OBJECT_ABSENT;
   return CAS_OBJECT_READ;
 }
+static int saved_reader_available(const struct ax_api* api) {
+  const ax_u32 required = AX_CAP_APP_FILES | AX_CAP_FILE_SEEK | AX_CAP_SYSTEM_SERVICES;
+  return api && (api->capabilities & required) == required && api->file_read && api->file_size &&
+         api->file_seek && api->file_close;
+}
+static ax_status copy_literal(const struct cas_object_provider* provider, ax_u32 ordinal,
+                              const struct ax_object_info* info, struct ax_object_reader* reader,
+                              struct literal* literal, enum cas_object_issue* problem) {
+  if (info->state != AX_OBJECT_READY)
+    return AX_E_ABI;
+  unsigned list = info->kind == AX_OBJECT_LIST, matrix = info->kind == AX_OBJECT_MATRIX;
+  if (!list && !matrix && info->kind != AX_VALUE_INTEGER && info->kind != AX_VALUE_REAL &&
+      info->kind != AX_OBJECT_COMPLEX) {
+    *problem = CAS_OBJECT_KIND;
+    return AX_E_TYPE;
+  }
+  if ((list && (info->count < 2 || info->count > CAS_OBJECT_ELEMENTS)) ||
+      (matrix && (info->rows < 2 || info->columns < 2 || info->rows > CAS_OBJECT_ELEMENTS ||
+                  info->columns > CAS_OBJECT_ELEMENTS / info->rows ||
+                  info->count != info->rows * info->columns))) {
+    *problem = CAS_OBJECT_SHAPE;
+    return AX_E_RANGE;
+  }
+  struct ax_object_path path = {ordinal, 0, NULL};
+  ax_u32 index = 0, count = list || matrix ? info->count : 1;
+  if (list) {
+    path.depth = 1;
+    path.indices = &index;
+  }
+  if (list || matrix)
+    emit(literal, '(');
+  for (index = 0; index < count; ++index) {
+    if (index)
+      emit(literal, ',');
+    if (matrix && index % info->columns == 0)
+      emit(literal, '(');
+    struct ax_object_number value = {.size = sizeof(value)};
+    ax_status status =
+        reader   ? ax_object_reader_number(reader, &path, &value)
+        : matrix ? provider->table->matrix_number(provider->context, &path, index / info->columns,
+                                                  index % info->columns, &value)
+                 : provider->table->number(provider->context, &path, &value);
+    if (status) {
+      *problem = status == AX_E_TYPE ? CAS_OBJECT_KIND : CAS_OBJECT_READ;
+      return status;
+    }
+    if (!list && !matrix && value.kind != info->kind)
+      return AX_E_DIRTY;
+    status = number(literal, &value);
+    if (status) {
+      *problem = status == AX_E_RANGE ? CAS_OBJECT_CAPACITY : CAS_OBJECT_READ;
+      return status;
+    }
+    if (matrix && index % info->columns == info->columns - 1u)
+      emit(literal, ')');
+  }
+  if (list || matrix)
+    emit(literal, ')');
+  if (literal->status)
+    *problem = CAS_OBJECT_CAPACITY;
+  return literal->status;
+}
 ax_status cas_objects_literal(const struct cas_object_provider* provider, ax_u32 ordinal,
                               char* output, size_t capacity, enum cas_object_issue* problem) {
   if (!output || !capacity || !problem)
@@ -149,60 +213,47 @@ ax_status cas_objects_literal(const struct cas_object_provider* provider, ax_u32
   *problem = CAS_OBJECT_READ;
   struct ax_object_info info = {.size = sizeof(info)};
   ax_status status = cas_objects_inspect(provider, ordinal, &info);
-  if (status) {
+  struct ax_object_reader reader = {0};
+  const struct ax_object_path root = {ordinal, 0, NULL};
+  if (status == AX_E_UNAVAILABLE && info.state == AX_OBJECT_LAZY &&
+      saved_reader_available(provider->api) && ordinal >= AX_OBJECT_ROOT_LIST &&
+      ordinal < AX_OBJECT_ROOT_ANS) {
+    /* UI-only stack/cache; no allocation or retained provider callback. These
+     * independent structural bounds precede the 16-number/256-character limit. */
+    const struct ax_object_reader_limits limits = {4096, 33, 2};
+    status = ax_object_reader_open(&reader, provider->api, ordinal, &limits);
+    if (!status)
+      status = ax_object_reader_inspect(&reader, &root, &info);
+    if (!status && info.kind != AX_OBJECT_LIST)
+      status = AX_E_ABI;
+  }
+  if (status)
     *problem = issue(status, &info);
-    return status;
-  }
-  if (info.state != AX_OBJECT_READY)
-    return AX_E_ABI;
-  unsigned list = info.kind == AX_OBJECT_LIST, matrix = info.kind == AX_OBJECT_MATRIX;
-  if (!list && !matrix && info.kind != AX_VALUE_INTEGER && info.kind != AX_VALUE_REAL &&
-      info.kind != AX_OBJECT_COMPLEX) {
-    *problem = CAS_OBJECT_KIND;
-    return AX_E_TYPE;
-  }
-  if ((list && (info.count < 2 || info.count > CAS_OBJECT_ELEMENTS)) ||
-      (matrix && (info.rows < 2 || info.columns < 2 || info.rows > CAS_OBJECT_ELEMENTS ||
-                  info.columns > CAS_OBJECT_ELEMENTS / info.rows ||
-                  info.count != info.rows * info.columns))) {
-    *problem = CAS_OBJECT_SHAPE;
-    return AX_E_RANGE;
-  }
   struct literal literal = {.used = 0, .status = AX_OK};
-  struct ax_object_path path = {ordinal, 0, NULL};
-  ax_u32 index = 0, count = list || matrix ? info.count : 1;
-  if (list) {
-    path.depth = 1;
-    path.indices = &index;
-  }
-  if (list || matrix)
-    emit(&literal, '(');
-  for (index = 0; index < count; ++index) {
-    if (index)
-      emit(&literal, ',');
-    if (matrix && index % info.columns == 0)
-      emit(&literal, '(');
-    struct ax_object_number value = {.size = sizeof(value)};
-    status = matrix ? provider->table->matrix_number(provider->context, &path, index / info.columns,
-                                                     index % info.columns, &value)
-                    : provider->table->number(provider->context, &path, &value);
-    if (status) {
-      *problem = status == AX_E_TYPE ? CAS_OBJECT_KIND : CAS_OBJECT_READ;
-      return status;
+  if (!status)
+    status = copy_literal(provider, ordinal, &info, reader.api ? &reader : NULL, &literal, problem);
+  if (reader.api) {
+    if (!status) {
+      /* A cache hit must still validate the current root before publication. */
+      struct ax_object_info final = {.size = sizeof(final)};
+      status = ax_object_reader_inspect(&reader, &root, &final);
+      if (!status &&
+          (final.kind != info.kind || final.state != info.state || final.count != info.count))
+        status = AX_E_DIRTY;
+      if (status)
+        *problem = CAS_OBJECT_READ;
     }
-    if (!list && !matrix && value.kind != info.kind)
-      return AX_E_DIRTY;
-    status = number(&literal, &value);
-    if (status) {
-      *problem = status == AX_E_RANGE ? CAS_OBJECT_CAPACITY : CAS_OBJECT_READ;
-      return status;
+    /* Close consumes the scope token even on I/O failure. Never retry it or
+     * publish an expression when the closing operation reported an error. */
+    ax_status closed = ax_object_reader_close(&reader);
+    if (closed) {
+      status = closed;
+      *problem = CAS_OBJECT_READ;
     }
-    if (matrix && index % info.columns == info.columns - 1u)
-      emit(&literal, ')');
   }
-  if (list || matrix)
-    emit(&literal, ')');
-  if (literal.status || literal.used >= capacity) {
+  if (status)
+    return status;
+  if (literal.used >= capacity) {
     *problem = CAS_OBJECT_CAPACITY;
     return AX_E_RANGE;
   }

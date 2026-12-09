@@ -21,13 +21,17 @@ enum cas_object_issue {
 struct cas_object_provider {
   const struct ax_objects_api* table;
   void* context;
+  const struct ax_api* api;
 };
 ax_status cas_objects_open(const struct ax_api*, struct cas_object_provider*);
 ax_status cas_objects_root(const struct cas_object_provider*, ax_u32 ordinal,
                            struct ax_object_root*);
 ax_status cas_objects_inspect(const struct cas_object_provider*, ax_u32 ordinal,
                               struct ax_object_info*);
-/* Preserve output on every failure. Lists must contain numeric scalars;
+/* Preserve output on every failure, including closing a saved-list stream.
+ * Only a currently lazy fixed list may use the optional bounded SDK reader;
+ * live/unsaved values continue through the original copied-value callbacks.
+ * Lists must contain numeric scalars;
  * matrix shape is retained. Empty/singleton dimensions are rejected because
  * this Eigenmath grammar cannot express them as literal tensors. */
 ax_status cas_objects_literal(const struct cas_object_provider*, ax_u32 ordinal, char* output,

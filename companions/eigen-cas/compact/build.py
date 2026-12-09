@@ -264,6 +264,7 @@ if ui.exists():
                 "ax_mathui.c",
                 "ax_mathdoc.c",
                 "ax_ui.c",
+                "ax_object_reader.c",
                 "paged.c",
                 "paged_api.c",
             )
@@ -489,6 +490,7 @@ sdk_paths = [
             "sdk/src/ax_mathui.c",
             "sdk/src/ax_mathdoc.c",
             "sdk/src/ax_ui.c",
+            "sdk/src/ax_object_reader.c",
             "tools/arm_image.py",
             "tools/axrt.py",
             "tools/json_data.py",

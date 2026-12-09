@@ -9,6 +9,8 @@ static unsigned char raster[127][256];
 static const ax_u32* keys;
 static unsigned key_count, key_at, faults, draws, presented;
 static unsigned enabled, lazy, singleton, fail_at, reads, menu_extent;
+static unsigned saved, file_live, file_opens, file_closes, file_position, close_failure;
+static unsigned char saved_list[68];
 static int context;
 unsigned cas_objects_checks;
 #define CHECK(value)                                                                               \
@@ -129,17 +131,84 @@ static ax_status matrix(void* owner, const struct ax_object_path* path, ax_u32 r
   out->real.digits[0] = (ax_u8)(row * 2 + column + 1);
   return AX_OK;
 }
-static const struct ax_objects_api objects = {sizeof(objects), root, inspect, number, matrix, NULL};
+static ax_status open_backing(void* owner, ax_u32 ordinal, struct ax_object_backing* output) {
+  if (owner != &context || !saved || !lazy || file_live || ordinal != AX_OBJECT_ROOT_LIST ||
+      output->size != sizeof(*output)) {
+    ++faults;
+    return AX_E_ARGUMENT;
+  }
+  /* Fixed fixture extent; read requests are range checked before this copy. */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+  memset(saved_list, 0, sizeof(saved_list));
+  saved_list[0] = AX_OBJECT_LIST;
+  saved_list[1] = 1;
+  saved_list[2] = 9;
+  saved_list[4] = 3;
+  for (unsigned i = 0; i < 3; ++i) {
+    unsigned offset = 20 + i * 16;
+    saved_list[offset] = AX_VALUE_REAL;
+    saved_list[offset + 1] = 1;
+    saved_list[offset + 2] = 9;
+    saved_list[offset + 3] = 1;
+    saved_list[offset + 15] = (unsigned char)(8u >> i);
+  }
+  *output = (struct ax_object_backing){sizeof(*output), AX_OBJECT_BACKING_REV19148, ordinal,
+                                       sizeof(saved_list), 11};
+  file_live = 1;
+  file_position = 0;
+  ++file_opens;
+  return AX_OK;
+}
+static ax_i32 file_size(void* owner, ax_i32 token) {
+  if (owner != &context || token != 11 || !file_live) {
+    ++faults;
+    return AX_E_HANDLE;
+  }
+  return sizeof(saved_list);
+}
+static ax_i32 file_seek(void* owner, ax_i32 token, ax_i32 offset, ax_u32 whence) {
+  if (file_size(owner, token) < 0 || offset < 0 || (unsigned)offset > sizeof(saved_list) ||
+      whence != AX_SEEK_SET)
+    return AX_E_ARGUMENT;
+  file_position = (unsigned)offset;
+  return offset;
+}
+static ax_i32 file_read(void* owner, ax_i32 token, void* output, ax_u32 bytes) {
+  if (file_size(owner, token) < 0 || !output || bytes > sizeof(saved_list) - file_position)
+    return AX_E_ARGUMENT;
+  /* Fixed fixture extent; read requests are range checked before this copy. */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+  memcpy(output, saved_list + file_position, bytes);
+  file_position += bytes;
+  return (ax_i32)bytes;
+}
+static ax_status file_close(void* owner, ax_i32 token) {
+  if (file_size(owner, token) < 0 || strcmp(view.expression, "1/3+1/6")) {
+    ++faults;
+    return AX_E_HANDLE;
+  }
+  file_live = 0;
+  ++file_closes;
+  return close_failure ? AX_E_IO : AX_OK;
+}
+static const struct ax_objects_api_v2 objects = {
+    .copy = {sizeof(struct ax_objects_api), root, inspect, number, matrix, NULL},
+    .open_backing = open_backing};
 static const struct ax_display_api display = {sizeof(display), present};
 static ax_status query(void* owner, ax_u32 id, ax_u32 version, struct ax_service* out) {
-  if (owner != &context || version != 1 || out->size != sizeof(*out))
+  if (owner != &context || (version != 1 && version != 2) || out->size != sizeof(*out))
     return AX_E_ARGUMENT;
-  if (id == AX_SERVICE_ORIGINAL_OBJECTS && enabled) {
-    *out = (struct ax_service){sizeof(*out),    id,       version, AX_SERVICE_UI_THREAD,
-                               sizeof(objects), &objects, owner};
+  if (id == AX_SERVICE_ORIGINAL_OBJECTS && enabled && (version == 1 || saved)) {
+    *out = (struct ax_service){sizeof(*out),
+                               id,
+                               version,
+                               AX_SERVICE_UI_THREAD,
+                               version == 1 ? sizeof(objects.copy) : sizeof(objects),
+                               &objects,
+                               owner};
     return AX_OK;
   }
-  if (id == AX_SERVICE_DISPLAY) {
+  if (id == AX_SERVICE_DISPLAY && version == 1) {
     *out = (struct ax_service){sizeof(*out),    id,       version, AX_SERVICE_UI_THREAD,
                                sizeof(display), &display, owner};
     return AX_OK;
@@ -164,8 +233,16 @@ static int run(const ax_u32* sequence, unsigned count) {
   keys = sequence;
   key_count = count;
   key_at = reads = 0;
-  int result = cas_ui_entry(&api, &view);
-  return result == CAS_UI_SAVE && key_at == key_count && !faults;
+  struct ax_api selected_api = api;
+  if (saved) {
+    selected_api.capabilities |= AX_CAP_APP_FILES | AX_CAP_FILE_SEEK;
+    selected_api.file_read = file_read;
+    selected_api.file_close = file_close;
+    selected_api.file_size = file_size;
+    selected_api.file_seek = file_seek;
+  }
+  int result = cas_ui_entry(&selected_api, &view);
+  return result == CAS_UI_SAVE && key_at == key_count && !faults && !file_live;
 }
 int cas_objects_ui_test(void) {
   const ax_u32 unavailable[] = {AX_KEY_F4, AX_KEY_UP, AX_KEY_F1, AX_KEY_F5};
@@ -195,6 +272,17 @@ int cas_objects_ui_test(void) {
   lazy = 1;
   CHECK(run(lazy_keys, sizeof(lazy_keys) / sizeof(*lazy_keys)));
   CHECK(!strcmp(view.expression, "1/3+1/6") && !reads);
+  saved = 1;
+  CHECK(run(list, sizeof(list) / sizeof(*list)));
+  CHECK(!strcmp(view.expression, "(2,4,8)") && !reads && file_opens == 1 && file_closes == 1 &&
+        !view.function_mode && !view.natural);
+  close_failure = 1;
+  CHECK(run(lazy_keys, sizeof(lazy_keys) / sizeof(*lazy_keys)));
+  CHECK(!strcmp(view.expression, "1/3+1/6") && !reads && file_opens == 2 && file_closes == 2);
+  close_failure = 0;
+  CHECK(run(list, sizeof(list) / sizeof(*list)));
+  CHECK(!strcmp(view.expression, "(2,4,8)") && !reads && file_opens == 3 && file_closes == 3);
+  saved = 0;
   lazy = 0;
   singleton = 1;
   CHECK(run(lazy_keys, sizeof(lazy_keys) / sizeof(*lazy_keys)));

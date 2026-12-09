@@ -79,7 +79,13 @@ def compile_command(
     output: Path, compiler: Path, *, thumb: bool = False, ui: bool = False
 ) -> list[str]:
     sysroot = compiler.resolve().parents[1]
-    sources = [HERE / "objects.c", HERE / ("objects_ui_fixture.c" if ui else "objects_test.c")]
+    sources = [
+        HERE / "objects.c",
+        ROOT / "sdk/src/ax_object_reader.c",
+        HERE / ("objects_ui_fixture.c" if ui else "objects_test.c"),
+    ]
+    if not ui:
+        sources.append(HERE / "objects_backing_test.c")
     if ui:
         sources += [
             HERE / "ui.c",
@@ -178,7 +184,7 @@ def check(path: Path, *, thumb: bool, ui: bool = False) -> dict[str, object]:
     assert not machine.reg_read(UC_ARM_REG_CPSR) & 0x20
     assert [machine.reg_read(r) for r in SAVED] == preserved
     checks = int.from_bytes(machine.mem_read(symbols["cas_objects_checks"], 4), "little")
-    assert checks >= (20 if ui else 100)
+    assert checks >= (26 if ui else 328)
     stack = machine.mem_read(STACK, STACK_BYTES)
     first = next(i for i, value in enumerate(stack) if value != 0xA5)
     assert first >= 32
@@ -194,7 +200,7 @@ def check(path: Path, *, thumb: bool, ui: bool = False) -> dict[str, object]:
         "callee_registers_preserved": True,
         "hardware_io": False,
         "original_os_execution": False,
-        "provider": "synthetic copied-value ID9; production UI/serializer executed",
+        "provider": "synthetic ID9 v1/v2; production UI/serializer and bounded SDK reader executed",
     }
 
 
@@ -231,6 +237,7 @@ def main() -> None:
             "objects.c",
             "objects.h",
             "objects_test.c",
+            "objects_backing_test.c",
             "check_objects.py",
             "objects_ui_fixture.c",
             "ui.c",
@@ -248,6 +255,7 @@ def main() -> None:
             "sdk/src/ax_softgfx.c",
             "sdk/src/ax_font.c",
             "sdk/src/ax_ui.c",
+            "sdk/src/ax_object_reader.c",
             "sdk/src/ax_mathui.c",
             "sdk/src/ax_mathdoc.c",
         )
