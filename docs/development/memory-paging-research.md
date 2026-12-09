@@ -195,6 +195,53 @@ short reads and contradictory lock counts. They test observer bounds and
 decoding, not the original pager or physical RAM. Original-OS captures and
 natural fill/refill evidence must retain their own exact run identities.
 
+### One natural fixed-image fill in the original model
+
+The private `natural-pager-run-r1` observation on 2026-12-09 followed a request
+already issued by the original firmware during boot. The exact installed SB
+was `c0746041067d809a6c9c3745c448adf0c63b59662501092da3f041988e3a958f`
+(Bootstrap 30119). No application mapping, fault invalidation or page-lock
+change was injected. The bounded observer watched the unchanged original sector
+read, its return and the completion boundary, then removed its observations.
+
+| Observed item | Result |
+| --- | --- |
+| Existing virtual page and backing offset | `0xF4000`, offset `0xC000` in that exact SB's HVMI section |
+| Physical page and original cache record index | `0x38000`, index 3 in the 75-record cache |
+| Original I/O | Two 2,048-byte sector reads, each returning zero |
+| Completed physical bytes | Four bounded 1,024-byte physical-mode reads, equal to all 4,096 expected HVMI bytes |
+| Completed page SHA256 | `063d04252095f491a90b666edc0d7851e46ac1a9a3ea24bd8cf875c76b743b62` |
+| Cache flags | 13 before fill, 9 at completion |
+| Class-0 primary free count | 71 before and 71 after |
+| Class-0 not-locked count | 71 before and 72 after; physical page index 3 loses its lock |
+
+The unchanged primary free count is direct evidence that this unlocked cached
+page did not become an immediately free ordinary allocation page. The result
+establishes a real fixed-HVMI page-in and unlock; it does not establish writable
+application paging or a separate external-file mapping API.
+
+An independent offline audit checked the 6,587-record RSP transcript, all five
+pager event register snapshots, every bounded memory-helper read, exact firmware
+bytes and the original kernel observation-point fingerprints. Initial model
+boot performed its normal memory/register loads; after the final bootstrap
+write at wire sequence 417 there were no guest memory/register writes, no
+continue/step command with a substituted PC and no monitor commands. All 62
+hardware-breakpoint insertions had matching removals, with no software
+breakpoints. Physical mode contained only the four page reads and was restored.
+Debugger pauses and single steps affect scheduling; this is not a timing or
+physical-device measurement.
+
+The later ordinary OFF path independently passed all 33 existing save-profile
+checks: matched original save/tail/completion order, live entry fingerprints,
+zero flush returns and no pending calls. Its 38 function entry/return register
+snapshots also matched the wire transcript. This reaches the original
+pre-power-reset save completion; separate cold reopening is still required to
+prove persisted user data. The two retained UI images were byte-identical and
+showed the original Aspex symbolic list, so historical `home` labels in that
+run do not prove an actual Home view. The configured Runtime SHA labels the
+source bank and must not be treated as an observed active Core allocation.
+This run is not a Core/Shell/CAS phase budget.
+
 ## ExistOS comparison
 
 The upstream implementation was read at commit
@@ -216,9 +263,10 @@ the optional [explicit paged storage library](../../sdk/paged-memory.md).
 
 ## Remaining evidence limits
 
-A current original allocator page-map capture and a safe writable original-VM
-mapping API remain unverified here. The source model layout above is separate
-from physical-device acceptance. No claim is made
+The boot captures above establish original allocator and pager state around one
+natural fill. A complete current Core/Shell/application phase budget and a safe
+writable original-VM mapping API remain unverified here. The source model layout
+and observations are separate from physical-device acceptance. No claim is made
 that an internal facility does not exist. The SDK therefore does not advertise
 transparent `malloc/new`, ordinary-pointer paging, POSIX `mmap`, a second MMU or
 RTOS, swap/zram, inter-application processes, or logical bytes exceeding a

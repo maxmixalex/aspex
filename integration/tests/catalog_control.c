@@ -8,6 +8,7 @@
 #include "system_services.h"
 #include "ax_module.h"
 #include "ax_exchange.h"
+#include "ax_migration_host.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
@@ -68,6 +69,17 @@ static struct session_fixture {
   const struct ax_boot_cold_context* cold;
 } fixture;
 #if defined(ASPEX_SPLIT_SHELL)
+/* Model the target's code alignment even when x86 -O1 packs host functions. */
+static __attribute__((aligned(4))) ax_status
+migration_entry(struct ax_service_scope* scope, const struct axl_io* io,
+                const struct ax_native_legacy_backend* stock) {
+  (void)scope;
+  (void)io;
+  (void)stock;
+  return AX_OK;
+}
+const struct ax_migration_host ax_core_migration_host = {.size = sizeof(ax_core_migration_host),
+                                                         .abi = AX_MIGRATION_HOST_ABI};
 static const struct ax_boot_module_source module_source = {.size = sizeof(module_source),
                                                            .abi_version = AXRT_SHELL_MODULE_ABI};
 int32_t ax_module_load(const struct axl_io* io, const struct ax_boot_module_source* source,
@@ -77,6 +89,9 @@ int32_t ax_module_load(const struct axl_io* io, const struct ax_boot_module_sour
   image->allocation = malloc(8);
   assert(image->allocation);
   image->entry = (uintptr_t)ax_shell_run;
+  image->base = (uint8_t*)((uintptr_t)migration_entry & ~(uintptr_t)1u);
+  image->bytes = 8u + 7u;
+  image->image_bytes = 8u;
   ++fixture.modules_loaded;
   ++fixture.modules_live;
   return AXL_OK;
@@ -233,6 +248,26 @@ const struct axl_io ax_stock_io = {0};
 ax_status ax_stock_environment_prepare(struct ax_service_scope* scope) {
   assert(scope == fixture.parent && !fixture.live);
   return AX_OK;
+}
+ax_status ax_stock_environment_prepare_with(struct ax_service_scope* scope,
+                                            ax_native_prepare prepare) {
+  assert(scope == fixture.parent && !fixture.live && prepare);
+#if defined(ASPEX_SPLIT_SHELL)
+  const struct ax_shell_ops* ops = fixture.operations;
+  assert(prepare == migration_entry && ops);
+  assert(ops->migrate_phase(ops->context, prepare) == AX_E_BUSY);
+  assert(ops->set_ui_language(ops->context, AX_UI_LANGUAGE_ENGLISH) == AX_E_BUSY);
+#endif
+  return prepare(scope, &ax_stock_io, NULL);
+}
+static ax_status call_migrate(const struct ax_shell_ops* ops) {
+#if defined(ASPEX_SPLIT_SHELL)
+  assert(!ops->migrate && ops->migration_host == &ax_core_migration_host && ops->migrate_phase);
+  return ops->migrate_phase(ops->context, migration_entry);
+#else
+  assert(ops->migrate);
+  return ops->migrate(ops->context);
+#endif
 }
 ax_status ax_storage_session(void* context, ax_u32 sectors,
                              const struct ax_storage_presenter* presenter) {
@@ -413,7 +448,7 @@ static void assert_busy(void) {
   ax_i32 result = 0;
   assert(ops->launch(ops->context, "/Apps/Hello.axf", &result) == AX_E_BUSY);
   assert(ops->arm_diagnostic(ops->context, "/Apps/Diagnostics.axf") == AX_E_BUSY);
-  assert(ops->migrate(ops->context) == AX_E_BUSY);
+  assert(call_migrate(ops) == AX_E_BUSY);
   assert(ops->set_ui_language(ops->context, AX_UI_LANGUAGE_ENGLISH) == AX_E_BUSY);
   struct ax_package_info package = {.size = sizeof(package)};
   assert(ops->preview(ops->context, "/Apps/Hello.axf", &package) == AX_E_BUSY);
@@ -598,7 +633,13 @@ ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops)
   assert(ops->set_ui_language(ops->context, 7) == AX_E_ARGUMENT);
   fixture.expected_language = fixture.runs & 1u ? AX_UI_LANGUAGE_ENGLISH : AX_UI_LANGUAGE_CHINESE;
   assert(ops->set_ui_language(ops->context, fixture.expected_language) == AX_OK);
-  assert(ops->migrate && ops->arm_diagnostic && ops->migrate(ops->context) == AX_OK);
+  fixture.operations = ops;
+  assert(ops->arm_diagnostic && call_migrate(ops) == AX_OK);
+#if defined(ASPEX_SPLIT_SHELL)
+  assert(ops->migrate_phase(NULL, migration_entry) == AX_E_ARGUMENT);
+  assert(ops->migrate_phase(ops->context, NULL) == AX_E_ARGUMENT);
+  assert(ops->migrate_phase(ops->context, (ax_shell_migration_entry)(uintptr_t)1u) == AX_E_HANDLE);
+#endif
   struct ax_package_info preview = {.size = sizeof(preview)};
   assert(ops->preview && ops->preview(NULL, "/Apps/Hello.axf", &preview) == AX_E_ARGUMENT);
   assert(ops->preview(ops->context, "/Apps/Hello.axf", &preview) == AX_OK);

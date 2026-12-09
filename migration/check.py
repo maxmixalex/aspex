@@ -50,7 +50,7 @@ def environment_compile_command(output: Path) -> list[str]:
     ]
 
 
-def native_compile_command(output: Path) -> list[str]:
+def native_compile_command(output: Path, *, module: bool = False) -> list[str]:
     """Native legacy inventory and interrupted retirement over real FatFs."""
     command = environment_compile_command(output)
     command.remove("migration/tests/environment_test.c")
@@ -66,5 +66,14 @@ def native_compile_command(output: Path) -> list[str]:
         "services/src/usb_transfer.c",
         "migration/src/native.c",
         "migration/tests/native_test.c",
+        *(
+            [
+                "-DASPEX_MIGRATION_MODULE=1",
+                "integration/migration_host.c",
+                "integration/migration_imports.c",
+            ]
+            if module
+            else []
+        ),
         *command[-2:],
     ]

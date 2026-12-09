@@ -10,6 +10,12 @@
 #define AX_SHELL_RESTART 2
 #define AX_SHELL_LAUNCH 3
 struct ax_text_service;
+struct ax_service_scope;
+struct axl_io;
+struct ax_native_legacy_backend;
+struct ax_migration_host;
+typedef ax_status (*ax_shell_migration_entry)(struct ax_service_scope*, const struct axl_io*,
+                                              const struct ax_native_legacy_backend*);
 
 #define AX_SHELL_USAGE_ACTIVE 1u
 #define AX_SHELL_USAGE_BACKUPS 2u
@@ -99,6 +105,12 @@ struct ax_shell_ops {
    * nonzero value creates a volume through the normal admission checks.
    * The renderer stays in the Shell module and never survives this call. */
   ax_status (*storage_session)(void*, ax_u32 sectors, const struct ax_storage_presenter*);
+  /* Private paired-module tail. The immutable host table is borrowed only
+   * during the loaded Shell call. Core admits only an entry inside that live
+   * image, serializes the synchronous migration, and retains all scopes/FAT
+   * and original-OS ownership. No phase pointer survives Shell retirement. */
+  const struct ax_migration_host* migration_host;
+  ax_status (*migrate_phase)(void*, ax_shell_migration_entry);
 };
 
 ax_status ax_shell_run(const struct ax_api*, const struct ax_shell_ops*);

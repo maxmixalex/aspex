@@ -7,9 +7,9 @@ Replace it with comma/ASCII-whitespace-separated signed 16-bit integers, up to
 numbers, unsupported syntax, I/O errors and oversized input counts return errors.
 
 ```sh
-python sdk/examples/overlay-pipeline/build.py --out build/overlay-pipeline \
+python sdk/examples/overlay-pipeline/build_pipeline.py --out build/overlay-pipeline \
   --toolchain-prefix arm-none-eabi-
-python sdk/examples/overlay-pipeline/check_arm.py --build build/overlay-pipeline
+python sdk/examples/overlay-pipeline/check_pipeline_arm.py --build build/overlay-pipeline
 ```
 
 Install `dist/overlay-pipeline-0.1.0.axf` as an ordinary application and copy

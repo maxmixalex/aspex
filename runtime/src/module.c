@@ -90,7 +90,9 @@ MODULE_BOUNDARY int32_t ax_module_load(const struct axl_io* io,
 done:
   if (status)
     ax_module_unload(io, image);
-  else
+  else {
+    image->image_bytes = header.image_bytes;
     image->entry = (uintptr_t)image->base + header.entry_offset;
+  }
   return status;
 }

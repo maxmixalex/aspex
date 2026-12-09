@@ -92,6 +92,7 @@ int main(void) {
     alignment = at;
     assert(ax_module_load(&io, &source, &image) == AXL_OK);
     assert(raw_bytes == IMAGE_BYTES + BSS_BYTES + 7 && publishes == 1);
+    assert(image.image_bytes == IMAGE_BYTES);
     assert(image.entry == (uintptr_t)image.base);
     assert(ax_module_load(&io, &source, &image) == AXL_E_BUSY);
     for (uint32_t i = 0; i < RELOCATIONS; ++i)
@@ -99,14 +100,15 @@ int main(void) {
     for (uint32_t i = 0; i < BSS_BYTES; ++i)
       assert(!image.base[IMAGE_BYTES + i]);
     ax_module_unload(&io, &image);
-    assert(!image.allocation && !image.base && !image.entry && !image.bytes);
+    assert(!image.allocation && !image.base && !image.entry && !image.bytes && !image.image_bytes);
     assert(releases == 1);
   }
   for (unsigned failed = 1; failed <= 5; ++failed) {
     setup();
     fail_read = failed;
     assert(ax_module_load(&io, &source, &image) == AXL_E_IO);
-    assert(!owned && !image.allocation && !publishes && allocations == releases);
+    assert(!owned && !image.allocation && !image.image_bytes && !publishes &&
+           allocations == releases);
   }
   setup();
   fail_allocate = 1;

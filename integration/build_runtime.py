@@ -82,6 +82,11 @@ SHELL_SOURCES = {
     "runtime/src/shell_strings_en.c",
     "runtime/src/shell_strings_zh_cn.c",
 }
+MIGRATION_SHELL_SOURCES = {
+    "migration/src/environment.c",
+    "migration/src/native.c",
+    "integration/migration_imports.c",
+}
 
 # Keep the current original-OS adapters and AXRT entry in ARM state. In the
 # optional mixed profile, also disable sibling calls in these C units so a
@@ -195,7 +200,12 @@ def main() -> None:
     if args.experimental_home_input:
         sources += ["runtime/src/home_input.c"]
     if args.split_shell:
-        sources += ["runtime/src/module.c", "integration/shell_entry.c"]
+        sources += [
+            "runtime/src/module.c",
+            "integration/shell_entry.c",
+            "integration/migration_host.c",
+            "integration/migration_imports.c",
+        ]
     out, dist = args.out.resolve(), args.dist.resolve()
     out.mkdir(parents=True, exist_ok=True)
     dist.mkdir(parents=True, exist_ok=True)
@@ -319,6 +329,8 @@ def main() -> None:
             obj = out / f"{index}-{Path(src).stem}.o"
             # The default ARM profile retains its exact flags.
             source_flags = source_compiler_flags(src, args.instruction_set, flags, lto=args.lto)
+            if args.split_shell and src in MIGRATION_SHELL_SOURCES:
+                source_flags.append("-DASPEX_MIGRATION_MODULE=1")
             run(
                 [
                     cc,
@@ -362,7 +374,7 @@ def main() -> None:
                 [
                     obj
                     for source, obj in objects.items()
-                    if source in SHELL_SOURCES
+                    if source in SHELL_SOURCES | MIGRATION_SHELL_SOURCES
                     or source in ("integration/support.c", "integration/shell_entry.c")
                 ],
             )
@@ -377,7 +389,8 @@ def main() -> None:
                 [
                     obj
                     for source, obj in objects.items()
-                    if source not in SHELL_SOURCES and source != "integration/shell_entry.c"
+                    if source not in SHELL_SOURCES | MIGRATION_SHELL_SOURCES
+                    and source != "integration/shell_entry.c"
                 ],
             )
         else:
@@ -426,6 +439,8 @@ def main() -> None:
                 else []
             ),
             split_shell=args.split_shell,
+            migration_in_shell=args.split_shell,
+            migration_host_abi=1 if args.split_shell else None,
             shell_elf_sha256=(
                 hashlib.sha256((out / "aspex-shell.elf").read_bytes()).hexdigest()
                 if args.split_shell

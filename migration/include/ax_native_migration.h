@@ -20,4 +20,7 @@ struct ax_native_legacy_backend {
 ax_status ax_native_environment_prepare(struct ax_service_scope*, const struct axl_io*,
                                         const struct ax_native_legacy_backend*);
 ax_status ax_stock_environment_prepare(struct ax_service_scope*);
+typedef ax_status (*ax_native_prepare)(struct ax_service_scope*, const struct axl_io*,
+                                       const struct ax_native_legacy_backend*);
+ax_status ax_stock_environment_prepare_with(struct ax_service_scope*, ax_native_prepare);
 #endif

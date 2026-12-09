@@ -97,6 +97,16 @@ def execute(
         core_elf, entry_symbol="ax_runtime_dispatch", instruction_set=receipt["instruction_set"]
     )
     core_symbols, shell_symbols = symbols(core_elf), symbols(shell_elf)
+    assert receipt["migration_in_shell"] and receipt["migration_host_abi"] == 1
+    assert "ax_native_environment_prepare" not in core_symbols
+    assert "ax_native_environment_prepare" in shell_symbols
+    with core_elf.open("rb") as file:
+        rodata = ELFFile(file).get_section_by_name(".rodata")
+        assert rodata is not None and not int(rodata["sh_flags"]) & 1
+        assert int(rodata["sh_addr"]) <= core_symbols["ax_core_migration_host"]
+        assert core_symbols["ax_core_migration_host"] + 92 <= int(rodata["sh_addr"]) + int(
+            rodata["sh_size"]
+        )
     payload = bytearray(source["payload"])
     assert payload == raw[64 : 64 + header["image_bytes"]]
     for site in source["relocations"]:
@@ -175,11 +185,17 @@ def execute(
     if short or corrupt:
         assert status == (-15 if short else -7), status
         assert not owned and not published and freed == 1
-        assert bytes(uc.mem_read(image, 16)) == bytes(16)
+        assert bytes(uc.mem_read(image, 20)) == bytes(20)
     else:
         assert status == 0 and published == 1 and owned
-        block, base, entry, count = struct.unpack("<4I", uc.mem_read(image, 16))
-        assert (block, base, entry, count) == (allocation, heap + 8, heap + 8, owned)
+        block, base, entry, count, image_bytes = struct.unpack("<5I", uc.mem_read(image, 20))
+        assert (block, base, entry, count, image_bytes) == (
+            allocation,
+            heap + 8,
+            heap + 8,
+            owned,
+            shell["image_bytes"],
+        )
         expected = bytearray(child[64 : 64 + shell["image_bytes"]])
         for site in struct.unpack_from(f"<{shell['reloc_count']}I", child, 64 + len(expected)):
             struct.pack_into(
@@ -204,7 +220,31 @@ def execute(
         for name in ("ax_runtime_dispatch", "ax_shell_run"):
             address = base + (shell_symbols[name] & ~1)
             uc.hook_add(UC_HOOK_CODE, record, name, begin=address, end=address)
-        assert invoke(entry, 0, 0) == -2  # The real Shell rejects a missing service API.
+        # First reject a missing private host before reading it. A valid paired
+        # descriptor then reaches the real Shell, which rejects the missing API.
+        assert invoke(entry, 0, 0) == -2
+        assert len(states) == 1
+        states.clear()
+        operations, bad_host = DATA + 256, DATA + 512
+        host = CORE + core_symbols["ax_core_migration_host"]
+        host_bytes = int.from_bytes(uc.mem_read(host, 4), "little")
+        assert host_bytes == 92
+        # ARM private ax_shell_ops tail: 19 old words followed by host/migrate.
+        uc.mem_write(operations, struct.pack("<21I", 84, DATA, *([0] * 17), host, STOP + 80))
+        for offset, value in ((0, host_bytes - 4), (4, 2), (88, 0)):
+            uc.mem_write(bad_host, bytes(uc.mem_read(host, host_bytes)))
+            uc.mem_write(bad_host + offset, struct.pack("<I", value))
+            uc.mem_write(operations + 76, struct.pack("<I", bad_host))
+            assert invoke(entry, 0, operations) == -2
+            assert len(states) == 1 and states[0]["function"] == "ax_runtime_dispatch"
+            states.clear()
+        uc.mem_write(operations + 76, struct.pack("<I", host))
+        assert invoke(base + shell_symbols["ax_migration_bind"], host) == 0
+        assert invoke(entry, 0, operations) == -11
+        assert len(states) == 1
+        states.clear()
+        invoke(base + shell_symbols["ax_migration_unbind"])
+        assert invoke(entry, 0, operations) == -2
         assert states == [
             {"function": "ax_runtime_dispatch", "address": base, "thumb": False},
             {
@@ -213,8 +253,49 @@ def execute(
                 "thumb": receipt["instruction_set"] == "arm-thumb-v5tej",
             },
         ]
+        for name in ("ax_migration_imports", "active_operations"):
+            assert bytes(uc.mem_read(base + shell_symbols[name], 4)) == bytes(4)
+        # Execute Core's real admission/busy lifecycle up to the opaque original
+        # OS adapter. The migration algorithms themselves have a separate full
+        # native-file/real-FatFs fault fixture through this same imports table.
+        environment, scope = DATA + 1024, DATA + 1280
+        phase = base + shell_symbols["ax_native_environment_prepare"]
+        gate = CORE + core_symbols["migrate_phase"]
+        uc.mem_write(
+            environment, struct.pack("<10I", scope, 0, 0, 0, 0, 0, 0, 0, base, image_bytes)
+        )
+        prepared = 0
+
+        def original_adapter(machine: ArmMachine, address: int, size: int, user: object) -> None:
+            nonlocal prepared
+            del address, size, user
+            assert machine.reg_read(REGS[0]) == scope and machine.reg_read(REGS[1]) == phase
+            assert int.from_bytes(machine.mem_read(environment + 8, 4), "little") == 1
+            assert not machine.reg_read(UC_ARM_REG_CPSR) & 32
+            prepared += 1
+            machine.reg_write(UC_ARM_REG_R0, (-8) & 0xFFFFFFFF)
+            machine.reg_write(UC_ARM_REG_PC, machine.reg_read(UC_ARM_REG_LR))
+
+        adapter = CORE + core_symbols["ax_stock_environment_prepare_with"]
+        uc.hook_add(UC_HOOK_CODE, original_adapter, begin=adapter, end=adapter)
+        assert invoke(gate, 0, phase) == -1
+        assert invoke(gate, environment, 0) == -1
+        assert invoke(gate, environment, CORE) == -10
+        assert invoke(gate, environment, base + 2) == -10  # Misaligned ARM entry.
+        assert invoke(gate, environment, base + image_bytes) == -10  # BSS, not image.
+        assert invoke(gate, environment, base + image_bytes + 1) == -10  # Thumb BSS.
+        assert invoke(gate, environment, base + image_bytes - 1) == -10  # Only one Thumb halfword.
+        assert invoke(gate, environment, base + count - 7) == -10  # Past the BSS.
+        for flag in (8, 12):
+            uc.mem_write(environment + flag, struct.pack("<I", 1))
+            assert invoke(gate, environment, phase) == -11
+            uc.mem_write(environment + flag, bytes(4))
+        assert invoke(gate, environment, phase) == -8 and prepared == 1
+        assert bytes(uc.mem_read(environment + 8, 4)) == bytes(4)
+        uc.mem_write(environment + 32, bytes(8))
+        assert invoke(gate, environment, phase) == -10 and prepared == 1
         invoke(CORE + core_symbols["ax_module_unload"], io, image)
-        assert not owned and freed == 1 and bytes(uc.mem_read(image, 16)) == bytes(16)
+        assert not owned and freed == 1 and bytes(uc.mem_read(image, 20)) == bytes(20)
     return {
         "heap_base": heap,
         "short_read": short,

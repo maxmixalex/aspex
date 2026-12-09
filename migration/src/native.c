@@ -4,6 +4,7 @@
 #include "stock_services.h"
 #include <string.h>
 #include <stdarg.h>
+#include "ax_migration_imports.h"
 
 #define JOURNAL_MAGIC 0x334a4d41u
 #define JOURNAL_READY 1u

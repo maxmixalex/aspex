@@ -3,6 +3,9 @@
 #include "stock_services.h"
 #include "aspex_boot.h"
 #include "ax_transfer.h"
+#if defined(ASPEX_MIGRATION_MODULE)
+#include "ax_migration_host.h"
+#endif
 #include <assert.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -287,9 +290,9 @@ ax_i32 ax_stock_file_long_name(ax_i32 handle, ax_i32 index, ax_u16* name) {
   }
   return 0;
 }
-const struct ax_storage_api ax_storage_services = {.status = ax_storage_status,
-                                                   .create = ax_storage_create};
-const struct ax_api ax_services = {0};
+const struct ax_storage_api ax_storage_services = {
+    .size = sizeof(ax_storage_services), .status = ax_storage_status, .create = ax_storage_create};
+const struct ax_api ax_services = {.size = sizeof(ax_services), .magic = AX_API_MAGIC, .major = 1};
 static int32_t bank_open(void* context, uint32_t id, int writing) {
   (void)context;
   assert((id == 2 || id == 6) && !writing);
@@ -898,6 +901,44 @@ static void first_volume_test(void) {
        "unknown/close failures and lost READY/DONE recovery passed");
 }
 int main(void) {
+#if defined(ASPEX_MIGRATION_MODULE)
+  assert(ax_migration_bind(NULL) == AX_E_ABI && !ax_migration_imports);
+  struct ax_migration_host invalid = ax_core_migration_host;
+  invalid.size--;
+  assert(ax_migration_bind(&invalid) == AX_E_ABI && !ax_migration_imports);
+  invalid = ax_core_migration_host;
+  ++invalid.abi;
+  assert(ax_migration_bind(&invalid) == AX_E_ABI && !ax_migration_imports);
+#define CHECK_MISSING(member)                                                                      \
+  invalid = ax_core_migration_host;                                                                \
+  invalid.member = 0;                                                                              \
+  assert(ax_migration_bind(&invalid) == AX_E_ABI && !ax_migration_imports)
+  CHECK_MISSING(services);
+  CHECK_MISSING(storage);
+  CHECK_MISSING(scope);
+  CHECK_MISSING(volume);
+  CHECK_MISSING(status);
+  CHECK_MISSING(prepare);
+  CHECK_MISSING(creation_check);
+  CHECK_MISSING(open);
+  CHECK_MISSING(read);
+  CHECK_MISSING(write);
+  CHECK_MISSING(size_of);
+  CHECK_MISSING(close);
+  CHECK_MISSING(stat);
+  CHECK_MISSING(mkdir);
+  CHECK_MISSING(rename);
+  CHECK_MISSING(unlink);
+  CHECK_MISSING(find_first);
+  CHECK_MISSING(find_next);
+  CHECK_MISSING(long_name);
+  CHECK_MISSING(enumerate);
+  CHECK_MISSING(upper);
+#undef CHECK_MISSING
+  assert(ax_migration_bind(&ax_core_migration_host) == AX_OK);
+  assert(ax_migration_imports == &ax_core_migration_host);
+  assert(ax_migration_bind(&ax_core_migration_host) == AX_E_BUSY);
+#endif
   assert(original_inventory_test() == 0);
   rewrite_and_resume_test();
   ledger_fallback_test();
@@ -910,5 +951,9 @@ int main(void) {
   first_volume_test();
   puts("native retirement: destructor rewrites, persistent names, source changes, torn ledger, "
        "flush/unlink boundaries, exact final backups, corrupt receipts and ledger fallback passed");
+#if defined(ASPEX_MIGRATION_MODULE)
+  ax_migration_unbind();
+  assert(!ax_migration_imports);
+#endif
   return 0;
 }

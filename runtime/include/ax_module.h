@@ -10,6 +10,8 @@ struct ax_module_image {
   uint8_t* base;
   uintptr_t entry;
   uint32_t bytes;
+  /* Validated, published AXRT image; excludes BSS and allocation alignment. */
+  uint32_t image_bytes;
 };
 int32_t ax_module_load(const struct axl_io*, const struct ax_boot_module_source*,
                        struct ax_module_image*);

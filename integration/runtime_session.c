@@ -17,6 +17,7 @@
 #endif
 #if defined(ASPEX_SPLIT_SHELL)
 #include "ax_module.h"
+#include "ax_migration_host.h"
 #endif
 
 /* One AXRT allocation owns this complete synchronous environment session.
@@ -33,6 +34,10 @@ struct environment {
   uint32_t diagnostic_armed;
   uint32_t ui_language;
   struct shell_handoff pending;
+#if defined(ASPEX_SPLIT_SHELL)
+  const uint8_t* shell_base;
+  uint32_t shell_bytes;
+#endif
 };
 /* A busy cleanup still owns the invocation's scope, API, stack and image.
  * Keep this complete call frame alive while the original scheduler drains its
@@ -86,12 +91,35 @@ static ax_status storage_session(void* context, ax_u32 sectors,
 }
 #define MAINTENANCE_CAPS AX_PLATFORM_MAINTENANCE_CAPS
 _Static_assert(AX_DIAGNOSTIC_APP_ID == AX_BOOT_MAINTENANCE_APP_ID, "diagnostic identity");
+#if defined(ASPEX_SPLIT_SHELL)
+static ax_status migrate_phase(void* context, ax_shell_migration_entry entry) {
+  struct environment* environment = context;
+  if (!environment || !environment->shell || !entry)
+    return AX_E_ARGUMENT;
+  if (environment->running || environment->diagnostic_armed)
+    return AX_E_BUSY;
+  uintptr_t address = (uintptr_t)entry & ~(uintptr_t)1u;
+  uintptr_t base = (uintptr_t)environment->shell_base;
+  /* A Thumb BL/BLX can occupy two halfwords. This private, trusted callback
+   * must have room for that prefix inside the initialized image, not BSS. */
+  const uintptr_t instruction = 4u;
+  if ((!((uintptr_t)entry & 1u) && (address & 3u)) || !base || address < base ||
+      address - base > environment->shell_bytes ||
+      environment->shell_bytes - (address - base) < instruction)
+    return AX_E_HANDLE;
+  environment->running = 1;
+  ax_status status = ax_stock_environment_prepare_with(environment->shell, entry);
+  environment->running = 0;
+  return status;
+}
+#else
 static ax_status migrate(void* context) {
   struct environment* environment = context;
   if (!environment || !environment->shell || environment->running || environment->diagnostic_armed)
     return AX_E_BUSY;
   return ax_stock_environment_prepare(environment->shell);
 }
+#endif
 static ax_status loader_status(int32_t status) {
   /* Private loader errors occupy a small negative range. Keep the public
    * mapping in bytes instead of resident ARM comparisons. Reserved values
@@ -359,10 +387,15 @@ static ax_status run_shell(const struct ax_boot_api* boot, const struct ax_api* 
   ax_status status = loader_status(ax_module_load(&ax_stock_io, boot->shell_module, &image));
   if (status)
     return status;
+  struct environment* environment = operations->context;
+  environment->shell_base = image.base;
+  environment->shell_bytes = image.image_bytes;
   /* The validated ARM image entry includes its original instruction-state bit. */
   // NOLINTNEXTLINE(performance-no-int-to-ptr)
   status = ((ax_status (*)(const struct ax_api*, const struct ax_shell_ops*))image.entry)(
       api, operations);
+  environment->shell_base = 0;
+  environment->shell_bytes = 0;
   /* No Shell frame or pointer survives the synchronous return. The opaque
    * resume snapshot contains data only and belongs to the resident caller. */
   ax_module_unload(&ax_stock_io, &image);
@@ -385,7 +418,12 @@ static __attribute__((noinline)) uintptr_t environment_session(const struct ax_b
       .size = sizeof(operations),
       .context = &environment,
       .launch = launch,
+#if defined(ASPEX_SPLIT_SHELL)
+      .migration_host = &ax_core_migration_host,
+      .migrate_phase = migrate_phase,
+#else
       .migrate = migrate,
+#endif
       .arm_diagnostic = arm_diagnostic,
       .preview = preview,
       .text = !text_status && text.table_bytes >= sizeof(ax_scoped_text) ? text.table : 0,

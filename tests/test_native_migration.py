@@ -20,9 +20,15 @@ class NativeMigration(unittest.TestCase):
         fetch(ROOT / "external/fatfs")
 
     def test_private_workspace_inventory_and_interrupted_retirement(self) -> None:
+        self.check_profile(False)
+
+    def test_module_imports_preserve_verified_retirement_and_retry(self) -> None:
+        self.check_profile(True)
+
+    def check_profile(self, module: bool) -> None:
         with tempfile.TemporaryDirectory(prefix="aspex-native-migration-") as directory:
             output = Path(directory) / "native-migration"
-            command = native_compile_command(output)
+            command = native_compile_command(output, module=module)
             command[1:1] = ["-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-no-pie"]
             compiled = subprocess.run(
                 command, cwd=ROOT, capture_output=True, text=True, check=False

@@ -20,6 +20,7 @@ released before entering an application.
 | 30116, Thumb newlib and immutable USB restore table | 93,656 B | 328 B | 94,055 B | 23 |
 | 30118, Home input and USB candidate, reproduced at `86b127a` | 93,800 B | 328 B | 94,199 B | 23 |
 | 30119, portable session/storage/font code with opaque ARM calls | 89,544 B | 328 B | 89,943 B | 22 |
+| 30120, complete migration engine owned by the temporary Shell | 74,176 B | 328 B | 74,575 B | 19 |
 
 The 30118 reproduction is byte-identical to AXRT SHA-256
 `cdf14c4e165252a49a69b1f0dcf3f531f2337edc251039dbbde8d00200fe6354`.
@@ -57,6 +58,97 @@ synthetic-font host and actual ARM/mixed executions, and four exact Core/Shell
 loader/relocation executions. The original filesystem-lock and pixel fixtures
 assert an independently linked ARM return address even when their caller is
 Thumb. Those instruction fixtures do not execute the original OS.
+
+## Migration lifetime in 30120
+
+The exact 30120 development AXRT is
+`c26c0880ad4a59ea588142f2b483df84ca0e44fbce6f9e045e5c22328584c55e`,
+built with the same pinned compiler, mixed instruction profile and development
+switches as 30119. The complete legacy inventory and environment-copy engines
+now belong to the existing temporary Shell module. Their verification,
+journaling, exact source/target comparisons, durability barriers and retirement
+algorithms remain unchanged. Core retains the original ARM adapters, invocation
+scope, mounted FAT owner, shared file/loader validators and original allocator.
+The cold startup archive does not load these migration engines or the Shell.
+
+The 30121 boundary correction has AXRT SHA256
+`5ca7abd45fa5d32f0298cd106bd08b014bb2778f8d7c9bfec96a2db7353fa1be`
+and the same image, BSS, file and requested-page sizes as 30120. The private
+module descriptor now retains the validated, published `image_bytes` extent.
+Core uses that extent for the migration callback and excludes both BSS and
+allocation slack. A callback must have at least four initialized bytes left,
+including a possible two-halfword Thumb BL/BLX prefix. This is an initialized
+image bound for a trusted private callback; AXRT does not expose per-section
+execute permissions, and initialized read-only/data bytes are not distinguished
+by this check.
+
+| Allocation lifetime | 30119 request / pages | 30120 request / pages |
+| --- | ---: | ---: |
+| Core, including retained Bootstrap header and alignment | 89,943 B / 22 | 74,575 B / 19 |
+| Temporary Shell, including migration in 30120 | 38,623 B / 10 | 55,111 B / 14 |
+| Simultaneously requested code in the Shell session | 128,566 B / 32 | 129,686 B / 33 |
+| Core code remaining during AXF execution | 89,943 B / 22 | 74,575 B / 19 |
+
+The Core request is 15,368 bytes smaller than 30119, with 3,249 bytes of room
+inside its nineteenth page. Relative to the reproduced 30118 baseline, the
+Core request is 19,624 bytes smaller and requires four fewer computed pages.
+The total AXRT file grows to 134,204 bytes: resource size and active RAM again
+move in different directions. The independent module and explicit imports
+increase the simultaneous Shell request by 1,120 bytes, which rounds to one
+additional page. Thus original-OS validation must cover both the application
+benefit and the Shell/migration peak, including allocation failure and retry.
+These are exact build bounds, not observed original allocator availability.
+
+The private boundary is `ax_migration_host`: 92 immutable ARM32 bytes containing
+size/ABI, two borrowed service tables and nineteen fixed callbacks. There is
+no symbol-name lookup or general dynamic linker. The Shell entry rejects a
+short or incompatible table, missing callbacks and nested binding. It adapts
+the existing Shell migration callback in a call-local operations record and
+clears both borrowed bindings when the Shell returns. Core admits only an
+appropriately aligned entry within the current Shell initialized image, excluding
+BSS and allocation alignment slack, and marks the synchronous environment busy
+until migration returns, including an error return. Core clears its Shell span
+before unloading.
+No module pointer or file owner is registered for a later invocation.
+
+The additional call-local record uses stack; it does not reduce any existing
+stack reservation. The 30120 Shell ARM entry frame is 112 bytes, and the ordinary
+Core environment frame is 432 bytes. The migration engine's entry frame is
+720 bytes, versus 728 in 30119; these individual prologues are not a total stack
+bound. Application stacks and the guarded USB callback stack are unchanged.
+The 30121 descriptor extension increases the Core environment frame to 440 bytes
+after stack alignment; it does not change the reserved Runtime stack.
+
+The complete native migration failure fixture runs through both direct calls
+and the actual private import table under ASan/UBSan and real FatFs. It covers
+destructor rewrites, source changes, torn retirement ledgers, flush/unlink
+failures, corrupt receipts, restart/retry and exact final backups. The paired
+ARM gate also executes the exact relocated module entry at two allocation
+addresses, malformed/busy host bindings, Core phase admission and its busy/error
+cleanup up to the opaque original-OS adapter. It verifies the host table lies
+in read-only ELF data and migration entry code is absent from Core. The actual
+original OS, USB, clean OFF and physical-device gates remain separate.
+
+### Why migration precedes another USB move
+
+Source attribution for 30119 assigns 9,612 code bytes to native migration and
+4,372 to environment copying, plus 580 to the resident original adapter. A
+diagnostic relink with migration removed entirely reduces the request by
+17,640 bytes, but that nonfunctional image is only a size upper bound: the real
+implementation retains shared validation/import owners and saves 15,368 bytes.
+The diagnostic image is never a release or acceptance candidate.
+
+The USB original adapter contains 6,812 code bytes, 217 constant bytes and
+260 BSS bytes; the SCSI entry adds 52 code bytes. A separate diagnostic relink
+removing the driver and entry saves 7,880 requested bytes. Even that incomplete
+image would still require 21 Core pages, exceeding the twenty-page boundary by
+143 bytes. Moreover, the same driver's quiet lease spans cold archive capture,
+host transfer, receipt verification and final HID restoration. Moving it into
+the current Shell would add the entire Shell to that cold path. A future private
+maintenance module must retain its code, callback stack, DMA and quiet lease
+until every original worker detaches and the final restoration completes.
+USB callback or lock-held code must remain in ordinary resident allocation;
+the fixed-image NAND pager is not a safe substitute for that ownership proof.
 
 The 30116 row's AXRT SHA-256 is
 `2aae7cd9c93a250414086b18829173ccb59c327bbb1c77eeb9fd4f5979351d27`.
@@ -124,7 +216,10 @@ Runtime and application benchmarks must continue to report this distinction.
 
 混合配置保留原厂调用边界的 ARM 代码与返回约束，选择同一固定工具链中的 Thumb
 标准库，并删除 USB 会话里仅复制固定常量的恢复表。Core 映像与 BSS 的请求范围由
-25 页依次降到 24 页、23 页。上述页数由准确构建大小计算；实际原厂锁页、分配器
+25 页依次降到 24 页、23 页、22 页。30120 又将完整迁移引擎放入临时 Shell，Core
+请求降至 74,575 字节／19 页，所有验证、journal 与原件退休流程保留。代价是 Shell
+从 10 页增至 14 页，Shell 阶段代码合计从 32 页增至 33 页；应用阶段减少 3 页。
+上述页数由准确构建大小计算；实际原厂锁页、分配器
 开销和应用余量仍须在该 SHA 的运行中确认，不能把未锁页直接当作可分配内存。
 
 USB 原厂平台和完整回调表的身份检查仍然保留。会话结构缩小后，私有观察器必须

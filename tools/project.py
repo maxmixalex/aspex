@@ -537,7 +537,7 @@ def build(output: Path, env: dict[str, str]) -> None:
     run(
         [
             sys.executable,
-            "sdk/examples/overlay-pipeline/build.py",
+            "sdk/examples/overlay-pipeline/build_pipeline.py",
             "--out",
             str(output / "overlay-pipeline"),
         ],
@@ -605,6 +605,7 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(migration_compile_command(output / "analysis-migration"))
     result.append(environment_compile_command(output / "analysis-environment"))
     result.append(native_compile_command(output / "analysis-native-migration"))
+    result.append(native_compile_command(output / "analysis-native-migration-module", module=True))
     result.append(removal_compile_command(output / "analysis-removal-protocol"))
     result.append(platform_compile_command(output / "analysis-platform"))
     result.append(archive_compile_command(output / "analysis-archive"))
@@ -717,9 +718,10 @@ def compile_entries(
             or argument.startswith(("-Wl,", "-l", "-L"))
         ):
             continue
-        elif argument in ("-mthumb-interwork", "-Wa,--noexecstack"):
+        elif argument in ("-mthumb-interwork", "-Wa,--noexecstack", "-fno-merge-constants"):
             # GCC code-generation switches; Clang uses ARM/Thumb interworking by
-            # default; the assembler stack note does not affect C analysis.
+            # default; the stack note and constant merging affect generation,
+            # not C analysis. Preserve these switches in the real GCC build.
             # Keep -mthumb/-marm and the ARM926 EABI settings intact.
             continue
         else:

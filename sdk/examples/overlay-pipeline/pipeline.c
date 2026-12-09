@@ -9,6 +9,9 @@ struct phase_context {
 };
 static ax_status call_phase(void* context, uintptr_t entry) {
   struct phase_context* call = context;
+  /* The checked loader publishes the relocated ARM/Thumb address; this
+   * supervisor adapter supplies the exact shared phase function signature. */
+  // NOLINTNEXTLINE(performance-no-int-to-ptr)
   return ((phase_entry)entry)(call->api, call->file, call->data);
 }
 ax_status overlay_pipeline_end(const struct ax_api* api, struct overlay_pipeline* pipeline) {

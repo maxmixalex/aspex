@@ -2,6 +2,7 @@
 #include "ax_exchange.h"
 #include "ff.h"
 #include "stock_services.h"
+#include "ax_migration_imports.h"
 
 #define MANIFEST_MAGIC 0x33474d41u
 #define CLAIM_MAGIC 0x33434d41u

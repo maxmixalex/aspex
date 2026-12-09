@@ -140,7 +140,7 @@ def check(output: Path, prefix: str) -> dict[str, object]:
         [
             sys.executable,
             "-I",
-            kit / "sdk/examples/overlay-pipeline/build.py",
+            kit / "sdk/examples/overlay-pipeline/build_pipeline.py",
             "--out",
             pipeline,
             "--toolchain-prefix",
@@ -151,7 +151,7 @@ def check(output: Path, prefix: str) -> dict[str, object]:
         [
             sys.executable,
             "-I",
-            kit / "sdk/examples/overlay-pipeline/check_arm.py",
+            kit / "sdk/examples/overlay-pipeline/check_pipeline_arm.py",
             "--build",
             pipeline,
         ]

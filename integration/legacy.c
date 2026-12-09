@@ -49,11 +49,19 @@ static ax_status select_platform(void* context) {
 static void remove_app(void* context, struct ax_stock_app* app) {
   ((void (*)(void*, struct ax_stock_app*))0x10b6adu)(context, app);
 }
-ax_status ax_stock_environment_prepare(struct ax_service_scope* scope) {
+ax_status ax_stock_environment_prepare_with(struct ax_service_scope* scope,
+                                            ax_native_prepare prepare) {
+  if (!prepare)
+    return AX_E_ARGUMENT;
   void* manager = ax_catalog_stock_manager();
   if (!manager)
     return AX_E_UNAVAILABLE;
   const struct ax_native_legacy_backend backend = {
       manager, count, at, typed_open, program_source, select_platform, remove_app, typed_remove};
-  return ax_native_environment_prepare(scope, &ax_stock_io, &backend);
+  return prepare(scope, &ax_stock_io, &backend);
 }
+#if !defined(ASPEX_SPLIT_SHELL)
+ax_status ax_stock_environment_prepare(struct ax_service_scope* scope) {
+  return ax_stock_environment_prepare_with(scope, ax_native_environment_prepare);
+}
+#endif
