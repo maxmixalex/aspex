@@ -7,9 +7,50 @@ static ax_u8 memory[4096], original[4096];
 static ax_u32 roots[AX_OBJECT_ROOT_COUNT], reads, fail_read;
 static struct ax_service_scope scope;
 static int foreground = 1;
+static ax_u8 backing_bytes[68];
+static ax_u32 backing_position, backing_live, backing_enabled, backing_fail, backing_closes;
 ax_status axf_app_entry(const struct ax_api*, const struct ax_call*, struct ax_result*);
 struct ax_service_scope* ax_resource_scope(void* context) {
   return context == &scope && foreground ? &scope : 0;
+}
+/* This fixture isolates the unchanged v1 copying provider. The v2 file owner
+ * is exercised together with production resources.c in objects_backing_test. */
+ax_i32 ax_resource_object_open(struct ax_service_scope* owner,
+                               const struct ax_object_identity* identity, ax_u32* bytes) {
+  assert(owner == &scope && identity->root == 56 && !backing_live);
+  if (!backing_enabled)
+    return AX_E_UNAVAILABLE;
+  backing_live = 1;
+  backing_position = 0;
+  *bytes = sizeof(backing_bytes);
+  return 77;
+}
+static ax_i32 backing_read(void* context, ax_i32 file, void* output, ax_u32 count) {
+  assert(context == &scope && file == 77 && backing_live);
+  if (backing_fail == 1)
+    return AX_E_IO;
+  if (count > sizeof(backing_bytes) - backing_position)
+    count = sizeof(backing_bytes) - backing_position;
+  for (ax_u32 i = 0; i < count; ++i)
+    ((ax_u8*)output)[i] = backing_bytes[backing_position + i];
+  backing_position += count;
+  return (ax_i32)count;
+}
+static ax_i32 backing_size(void* context, ax_i32 file) {
+  assert(context == &scope && file == 77 && backing_live);
+  return sizeof(backing_bytes);
+}
+static ax_i32 backing_seek(void* context, ax_i32 file, ax_i32 offset, ax_u32 origin) {
+  assert(context == &scope && file == 77 && backing_live && offset >= 0 &&
+         (ax_u32)offset <= sizeof(backing_bytes) && origin == AX_SEEK_SET);
+  backing_position = (ax_u32)offset;
+  return offset;
+}
+static ax_status backing_close(void* context, ax_i32 file) {
+  assert(context == &scope && file == 77 && backing_live);
+  backing_live = 0;
+  ++backing_closes;
+  return backing_fail == 2 ? AX_E_IO : AX_OK;
 }
 static ax_status root_address(ax_u32 ordinal, ax_u32* address) {
   assert(ordinal < AX_OBJECT_ROOT_COUNT);
@@ -68,13 +109,16 @@ static ax_status app_present(void* context) {
 }
 static const struct ax_display_api app_display = {sizeof(app_display), app_present};
 static ax_status app_query(void* context, ax_u32 id, ax_u32 version, struct ax_service* output) {
-  assert(context == &scope && version == 1 && output->size == sizeof(*output));
+  assert(context == &scope && output->size == sizeof(*output));
   if (id == AX_SERVICE_ORIGINAL_OBJECTS) {
-    ax_status status = ax_objects_query(context, output);
+    assert(version == 1 || version == 2);
+    ax_status status = version == 2 ? ax_objects_backing_query(context, output)
+                                    : ax_objects_query(context, output);
     if (wrong_service_flags)
       output->flags |= 0x80000000u;
     return status;
   }
+  assert(version == 1);
   if (id == AX_SERVICE_TEXT)
     return AX_E_UNAVAILABLE;
   assert(id == AX_SERVICE_DISPLAY);
@@ -114,6 +158,19 @@ static void app_prepare(const ax_u8* real, const ax_u8* two) {
   }
   pixels = lines = presents = key_index = reads = fail_read = 0;
   wrong_service_flags = 0;
+  assert(!backing_live);
+  backing_enabled = backing_fail = backing_closes = 0;
+  for (ax_u32 i = 0; i < sizeof(backing_bytes); ++i)
+    backing_bytes[i] = 0;
+  backing_bytes[0] = 6;
+  backing_bytes[1] = 1;
+  backing_bytes[4] = 3;
+  for (ax_u32 i = 0; i < 3; ++i) {
+    backing_bytes[8u + 4u * i] = 0xad;
+    backing_bytes[11u + 4u * i] = 0xde;
+    backing_bytes[23u + 16u * i] = 1;
+    backing_bytes[35u + 16u * i] = (ax_u8)(8u >> i);
+  }
 }
 static void check_example(const ax_u8* real, const ax_u8* two) {
   struct ax_api app = {.magic = AX_API_MAGIC,
@@ -125,6 +182,10 @@ static void check_example(const ax_u8* real, const ax_u8* two) {
                        .pixel = app_pixel,
                        .line = app_line,
                        .key_wait = app_key,
+                       .file_read = backing_read,
+                       .file_size = backing_size,
+                       .file_seek = backing_seek,
+                       .file_close = backing_close,
                        .query_service = app_query};
   const struct ax_call call = {0};
   struct ax_result output = {0};
@@ -172,10 +233,35 @@ static void check_example(const ax_u8* real, const ax_u8* two) {
       wrong_service_flags = 1;
     // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     memcpy(original, memory, sizeof(memory));
-    ax_status expected = scenario == 0 ? AX_E_UNAVAILABLE : scenario == 5 ? AX_E_ABI : AX_E_DIRTY;
+    if (!scenario)
+      keys[0] = AX_KEY_F6;
+    ax_status expected = scenario == 0 ? AX_OK : scenario == 5 ? AX_E_ABI : AX_E_DIRTY;
     assert(axf_app_entry(&app, &call, &output) == expected);
-    assert(!pixels && !lines && !presents && !key_index && output.kind == AX_RESULT_U32 &&
-           !memcmp(original, memory, sizeof(memory)));
+    if (scenario)
+      assert(!pixels && !lines && !presents && !key_index);
+    else
+      assert(pixels && lines && presents == 1 && key_index == 1);
+    assert(output.kind == AX_RESULT_U32 && !memcmp(original, memory, sizeof(memory)));
+  }
+  for (ax_u32 fault = 0; fault < 4; ++fault) {
+    app_prepare(real, two);
+    memory[0x101] = 3;
+    backing_enabled = 1;
+    backing_fail = fault;
+    if (fault == 3)
+      backing_bytes[35] = 9;
+    app.capabilities |= AX_CAP_APP_FILES | AX_CAP_FILE_SEEK | AX_CAP_HOME_INPUT;
+    keys[0] = fault ? AX_KEY_F6 : AX_KEY_F1;
+    /* Both fixture arrays have the same complete static extent. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+    memcpy(original, memory, sizeof(memory));
+    assert(axf_app_entry(&app, &call, &output) == AX_OK);
+    assert(!backing_live && backing_closes == 1 && !memcmp(original, memory, sizeof(memory)));
+    assert(presents == 1 && key_index == 1);
+    if (!fault)
+      assert(output.kind == AX_RESULT_HOME_INPUT && !strcmp(output.value.input, "314159"));
+    else
+      assert(output.kind == AX_RESULT_U32 && output.value.number == 0);
   }
 }
 int main(void) {

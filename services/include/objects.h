@@ -10,4 +10,12 @@ struct ax_object_backend {
 };
 extern const struct ax_object_backend ax_stock_objects;
 ax_status ax_objects_query(void*, struct ax_service*);
+ax_status ax_objects_backing_query(void*, struct ax_service*);
+/* Private fixed-root identity, retained only by a larger read-only file owner. */
+struct ax_object_identity {
+  ax_u32 root, address, header;
+};
+ax_status ax_objects_identity_check(const struct ax_object_identity*);
+ax_i32 ax_resource_object_open(struct ax_service_scope*, const struct ax_object_identity*,
+                               ax_u32* bytes);
 #endif

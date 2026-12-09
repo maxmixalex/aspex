@@ -170,7 +170,7 @@ unchanged G0 contents, actual LCD pixels and subsequent original-OS operation.
 | 6, original computation tasks | 1 | Experimental foreground-owned workers, finite joins and original mutexes; no worker C-library or UI access |
 | 7, hardware observation | 1 | Experimental read-only configured clocks, nominal 1 MHz counter, raw RTC and chip ID; no battery validity, epoch, clock or voltage writes |
 | 8, executable memory | 1 | Experimental cache publication restricted to a span inside the current invocation's owned allocation |
-| 9, original objects | 1 | Experimental copied reads of live fixed variables, lists, strings and matrices; no original pointers or writes |
+| 9, original objects | 1 / 2 | Version1 copied live values; version2 adds a scope-owned read-only stream for current lazy fixed lists. No original pointers or writes |
 
 IDs3/4/7/8/9 carry `AX_SERVICE_UI_THREAD`; the experimental rows also carry
 `AX_SERVICE_EXPERIMENTAL`. The task table does not carry the blanket UI-thread

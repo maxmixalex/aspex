@@ -3,6 +3,8 @@
 #include "aspex_services.h"
 
 #define AX_OBJECTS_VERSION 1u
+#define AX_OBJECTS_BACKING_VERSION 2u
+#define AX_OBJECT_BACKING_REV19148 1u
 #define AX_OBJECT_ROOT_GLOBAL 0u
 #define AX_OBJECT_ROOT_COMPLEX 27u
 #define AX_OBJECT_ROOT_MATRIX 37u
@@ -63,6 +65,27 @@ struct ax_objects_api {
   ax_status (*string)(void*, const struct ax_object_path*, ax_u32 first, ax_u16*, ax_u32 capacity,
                       ax_u32* copied);
 };
+/* Optional v2 tail. Querying version 1 still returns the exact v1 table.
+ * A backing stream is available only for a current lazy fixed L0..L9 root.
+ * Opening it never invokes the original getter, changes a root, or starts
+ * original deserialization. The token belongs to this foreground scope and
+ * uses ordinary file_read/file_seek/file_size/file_close. It is read-only;
+ * close consumes it even when reporting I/O failure. Scope exit closes it.
+ *
+ * Reads, seeks and size queries check the original root identity/header and
+ * saved length before and after I/O. A change invalidates this token until
+ * close. Cached readers must call file_size before committing a cached value.
+ * A live nonlazy object never falls back to an older saved file. Serialized
+ * pointer words are stale file data, never addresses an application may use.
+ */
+struct ax_object_backing {
+  ax_u32 size, format, root, bytes;
+  ax_i32 file;
+};
+struct ax_objects_api_v2 {
+  struct ax_objects_api copy;
+  ax_status (*open_backing)(void*, ax_u32 root, struct ax_object_backing*);
+};
 /* Checked exact integer conversion, useful to applications without libm.
  * Fractional values and overflow fail without changing the destination. */
 static inline ax_status ax_decimal_i32(const struct ax_decimal* decimal, ax_i32* output) {
@@ -96,9 +119,13 @@ static inline ax_status ax_decimal_i32(const struct ax_decimal* decimal, ax_i32*
 #ifdef __arm__
 #if defined(__cplusplus)
 static_assert(sizeof(struct ax_objects_api) == 24, "objects service v1");
+static_assert(sizeof(struct ax_objects_api_v2) == 28, "objects service v2");
+static_assert(sizeof(struct ax_object_backing) == 20, "owned object backing");
 static_assert(sizeof(struct ax_object_number) == 56, "copied original number");
 #else
 _Static_assert(sizeof(struct ax_objects_api) == 24, "objects service v1");
+_Static_assert(sizeof(struct ax_objects_api_v2) == 28, "objects service v2");
+_Static_assert(sizeof(struct ax_object_backing) == 20, "owned object backing");
 _Static_assert(sizeof(struct ax_object_number) == 56, "copied original number");
 #endif
 #endif

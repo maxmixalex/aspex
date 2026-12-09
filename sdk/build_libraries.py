@@ -26,6 +26,7 @@ LIBRARIES = {
     "sync": ("sdk/src/ax_sync.c",),
     "paged": ("sdk/src/paged.c", "sdk/src/paged_api.c"),
     "overlay": ("sdk/src/ax_overlay.c",),
+    "objects": ("sdk/src/ax_object_reader.c",),
 }
 HEADERS = {
     "unicode": ("sdk/include/aspex_unicode.h", "services/include/aspex.h"),
@@ -55,6 +56,13 @@ HEADERS = {
     "overlay": (
         "sdk/include/ax_overlay.h",
         "sdk/include/aspex_executable_memory_service.h",
+        "sdk/include/aspex_services.h",
+        "services/include/aspex.h",
+    ),
+    "objects": (
+        "sdk/include/ax_object_reader.h",
+        "sdk/include/aspex_object_encoding.h",
+        "sdk/include/aspex_objects.h",
         "sdk/include/aspex_services.h",
         "services/include/aspex.h",
     ),

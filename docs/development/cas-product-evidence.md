@@ -302,3 +302,85 @@ release; its SHA-256 is
 The compressed healthy checkpoint was read to EOF and matched the original
 138,412,032-byte medium before any duplicate was removed. No physical-device
 test or original-OS validation of the corrected complex integral is implied.
+
+## Complete mathematical, natural-input and session sequence
+
+The subsequent r24/Core `0x30125` original-OS model sequence completed all
+280 commands, 26 evaluator invocations and three application launches. It used
+the exact AXF, engine, UI and rules identified above, starting from the preceding
+normal-OFF checkpoint. The final original save/OFF completed, all journals
+closed, no call remained pending and the input checkpoint was unchanged.
+The original-OS evidence for the capability correction is now closed by this
+separate run; the earlier interrupted and host-only records remain unchanged.
+
+| Actual calculation | Independently checked result |
+| --- | --- |
+| Inverse of `((1,2,0),(0,1,3),(0,0,1))` | `((1,-2,6),(0,1,-3),(0,0,1))`; multiplication by the input gives the identity |
+| `det(((2,1,3),(0,4,5),(1,0,6)))` | `41` |
+| `inner(((1,2),(3,4)),((5,6),(7,8)))` | `((19,22),(43,50))` |
+| Both `roots` and `solve` for `x^3-6*x^2+11*x-6` | All three distinct exact roots `(1,2,3)` |
+| `integral(x^2*exp(x),x)` | `2 exp(x) - 2 x exp(x) + x^2 exp(x)` |
+| `integral(x*sin(x),x)` | `sin(x) - x cos(x)` |
+| `integral(1/(1+x^2),x)` | `arctan(x)` |
+| `100!` and `200!` | Every one of their 158 and 375 decimal digits |
+
+Independent SymPy differentiation of all three **actual returned** integral
+strings produced zero residual against their respective integrands. The guest
+also returned zero for the derivative identity involving `integral(x*sin(x),x)`.
+Guest counter durations were 11.770383, 3.732352 and 0.751338 seconds for the
+three integrals in table order. These are instrumented model durations, not
+physical-device timings or an I/O-policy A/B comparison.
+
+The shared natural-input UI built `1/3` as a fraction and `defint(x,x,0,1)` as
+a bounded integral; their actual evaluator results were `1/3` and `1/2`.
+The exact matrix result rendered as a complete bracketed 3 by 3 matrix.
+For `100!`, all 158 digits fit the ordinary result pane; expanding the natural
+input pane changed the same result to two pages, with the last 38 digits on
+page two. Both navigation clamps, Save followed by UI reload, and exact
+158-character result reuse passed. The 375-digit `200!` occupied three pages;
+all three pages, including their white cells, were checked against independent
+integer arithmetic and glyph bitmaps. Recall retained the entire result.
+Attempting to reuse that result beyond the 256-character input capacity
+preserved the existing expression and answer.
+
+The variable sequence distinguished result recall from restoring a record's
+variables. After `a=7` and then `a=9`, recalling the old result `8` left a new
+`a+1` equal to `10`; explicitly restoring the old record's variables made it
+`8`. Division by zero preserved that binding and the next calculation still
+returned `8`. Saving the 48 KiB choice and full `200!` result, exiting, selecting
+Chinese and launching again restored the choice, complete history and variable.
+Restoring 32 KiB and cancelling a later choice preserved 32 KiB, which remained
+saved on the third launch. This is workspace selection and persistence evidence;
+it does not establish that a 48 KiB allocation ceiling is fully obtainable.
+
+All 26 engine returns had zero evaluator live bytes, no numeric-pager store,
+files, child scopes, threads, mutexes or cleanup error, and only the exact
+100,431-byte engine allocation in the application scope. Every observed API
+and original allocation interval returned to its entry count, with no rejected
+allocation. The largest interval was the exponential-polynomial integral:
+API requested bytes were 100,431 / 116,845 / 100,431; original requested bytes
+were 202,257 / 218,887 / 202,257. Its evaluator-charged peak was 12,540 bytes.
+These layers are nested and must not be added. Engine physical sampling was
+intentionally disabled for this long mathematics workload; no physical peak
+or available-heap inference is made. Final Core release was separately observed
+with 15 primary-free, 67 not-locked and 8 locked pages.
+
+All three actual invocation guards, returned SP and saved-register contracts
+passed with the unchanged 16 KiB stack. Across 20,256 call-boundary SP samples,
+the lowest observed point used at least 3,056 bytes and left 13,328 bytes.
+These are sparse observations, not a continuous stack watermark.
+
+The independent audit verified all 5,266,248 contiguous wire records, 75 selected
+CPU entry/return pairs, 109 actual result-state copies and 18 coherent native
+framebuffer/LCD cases. Its SHA-256 is
+`3ffe53ccf692a10616a29780fdf23f5546edab5dc64542c039bdf6662ffb6d3d`.
+A separate module replay compared all 57 actual overlay loads against their
+exact relocations: 3,533,376 code/data bytes and 800,752 fresh-zero BSS bytes.
+The independent memory audit also checked 196 CPU boundaries, 384 snapshot
+reads and all 181,732 erased bytes across three supervisors and the final Core;
+its SHA-256 is
+`b5957cf9a6d2a339bc538cf45a136734d838e2cde411487b1a0064a52bb1f867`.
+The healthy checkpoint was fully decompressed and compared with the original
+medium twice before deleting its duplicate raw copy. This remains model
+evidence; physical-device acceptance and a new cold-original-list reader are
+separate work.

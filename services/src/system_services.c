@@ -69,7 +69,8 @@ ax_status ax_system_query(void* context, ax_u32 id, ax_u32 version, struct ax_se
       id != AX_SERVICE_EXECUTABLE_MEMORY && id != AX_SERVICE_THREADS &&
       id != AX_SERVICE_ORIGINAL_OBJECTS && id != AX_SERVICE_HARDWARE)
     return AX_E_UNAVAILABLE;
-  if (version != 1u && !(id == AX_SERVICE_THREADS && version == AX_THREADS_CONTEXT_VERSION))
+  if (version != 1u && !(id == AX_SERVICE_THREADS && version == AX_THREADS_CONTEXT_VERSION) &&
+      !(id == AX_SERVICE_ORIGINAL_OBJECTS && version == 2u))
     return AX_E_ABI;
   if (id == AX_SERVICE_HARDWARE) {
 #ifdef ASPEX_EXPERIMENTAL_HARDWARE
@@ -83,7 +84,8 @@ ax_status ax_system_query(void* context, ax_u32 id, ax_u32 version, struct ax_se
   }
   if (id == AX_SERVICE_ORIGINAL_OBJECTS) {
 #ifdef ASPEX_EXPERIMENTAL_OBJECTS
-    return ax_objects_query(context, result);
+    return version == AX_OBJECTS_BACKING_VERSION ? ax_objects_backing_query(context, result)
+                                                 : ax_objects_query(context, result);
 #else
     return AX_E_UNAVAILABLE;
 #endif

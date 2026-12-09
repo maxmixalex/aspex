@@ -99,6 +99,29 @@ def _phase(value: object, source: str, *, name: str | None = None) -> dict[str, 
     }
 
 
+def unsampled_event(event: dict[str, object]) -> dict[str, object]:
+    """Keep observed lifecycle events distinct from absent physical samples."""
+    kind = str_value(event["kind"])
+    if kind == "cas_supervisor_retired" and "memory" not in event:
+        return {
+            "phase": "application-returned-before-image-release",
+            "source": "events:cas_supervisor_retired",
+            "wire_seq": int_value(event["wire_seq"]),
+            "allocation": int_value(event["allocation"]),
+            "reason": "No physical sample attached to this lifecycle event",
+            "physical_sample_observed": False,
+        }
+    if kind == "memory_phase_skipped":
+        return {
+            "phase": str_value(event["phase"]),
+            "source": "events:memory_phase_skipped",
+            "wire_seq": int_value(event["wire_seq"]),
+            "reason": str_value(event["reason"]),
+            "physical_sample_observed": False,
+        }
+    raise ValueError("Event does not explicitly lack a physical sample")
+
+
 def bind_return_sample(value: object, call: dict[str, object]) -> dict[str, object]:
     """Bind a stopped sample to a return recorded after observer-only reads.
 
@@ -207,6 +230,7 @@ def summarize_run(folder: Path) -> dict[str, object]:
     owners: list[dict[str, object]] = []
     evaluations: list[dict[str, object]] = []
     notebook: list[dict[str, object]] = []
+    unsampled: list[dict[str, object]] = []
     return_samples: dict[int, tuple[dict[str, object], dict[str, object]]] = {}
     allocation_bounds: dict[int, tuple[int, int, int]] = {}
     for call in journal(folder, observation["calls"]):
@@ -263,7 +287,9 @@ def summarize_run(folder: Path) -> dict[str, object]:
             )
     for event in journal(folder, observation["events"]):
         kind = str_value(event["kind"])
-        if kind == "cas_supervisor_retired":
+        if kind == "cas_supervisor_retired" and "memory" not in event:
+            unsampled.append(unsampled_event(event))
+        elif kind == "cas_supervisor_retired":
             phases.append(
                 _phase(
                     event["memory"],
@@ -271,6 +297,8 @@ def summarize_run(folder: Path) -> dict[str, object]:
                     name="application-returned-before-image-release",
                 )
             )
+        if kind == "memory_phase_skipped":
+            unsampled.append(unsampled_event(event))
         if kind == "memory_phase":
             sample = object_value(event["memory"])
             phase = _phase(sample, f"events:memory_phase:{event['wire_seq']}")
@@ -419,6 +447,7 @@ def summarize_run(folder: Path) -> dict[str, object]:
             phases, stock, api, allocation_bounds, intervals, evaluations
         ),
         paged_backing=notebook,
+        unsampled_phase_events=unsampled,
         limits=[
             "Stock requests and API payloads are nested accounting layers; do not add them.",
             "Physical counts are stopped samples, not an unsampled lifetime peak.",

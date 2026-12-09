@@ -1,4 +1,5 @@
 #include "objects.h"
+#include "aspex_object_encoding.h"
 
 #ifdef ASPEX_EXPERIMENTAL_OBJECTS
 static ax_u32 u16(const ax_u8* p) {
@@ -129,78 +130,6 @@ static ax_status inspect(void* context, const struct ax_object_path* path,
     *output = info;
   return status;
 }
-static ax_status decimal(const ax_u8* data, int packed, struct ax_decimal* output) {
-  ax_u8 coefficient[8];
-  zero(output, sizeof(*output));
-  if (packed) {
-    ax_u32 sign = data[7] >> 4;
-    if (sign != 0 && sign != 9)
-      return AX_E_TYPE;
-    output->sign = sign ? -1 : 1;
-    ax_u32 exponent = u16(data) & 0xfffu;
-    output->exponent = exponent & 0x800u ? (ax_i32)exponent - 4096 : (ax_i32)exponent;
-    for (ax_u32 i = 0; i < 8; ++i)
-      coefficient[i] = data[i];
-    coefficient[0] = 0;
-    coefficient[1] &= 0xf0u;
-    coefficient[7] &= 15u;
-  } else {
-    if (data[3] != 1 && data[3] != 255)
-      return AX_E_TYPE;
-    output->sign = data[3] == 1 ? 1 : -1;
-    output->exponent = (ax_i32)u32(data + 4);
-    for (ax_u32 i = 0; i < 8; ++i)
-      coefficient[i] = data[i + 8];
-    if (coefficient[7] & 0xf0u)
-      return AX_E_TYPE;
-  }
-  ax_u32 nonzero = 0;
-  for (ax_u32 i = 0; i < 15; ++i) {
-    ax_u32 nibble = 14u - i;
-    ax_u8 digit = (ax_u8)((coefficient[nibble / 2] >> ((nibble & 1u) * 4u)) & 15u);
-    if (digit > 9)
-      return AX_E_TYPE;
-    output->digits[i] = digit;
-    nonzero |= digit;
-  }
-  if (!nonzero) {
-    output->sign = 0;
-    output->exponent = 0;
-  }
-  return AX_OK;
-}
-static void integer(const ax_u8* data, struct ax_decimal* output) {
-  ax_u8 magnitude[5];
-  ax_u32 carry = data[7] >> 7;
-  zero(output, sizeof(*output));
-  output->sign = carry ? -1 : 1;
-  for (ax_u32 i = 0; i < 5; ++i) {
-    ax_u32 value = data[i + 3];
-    if (output->sign < 0) {
-      value = (value ^ 255u) + carry;
-      carry = value >> 8;
-    }
-    magnitude[i] = (ax_u8)value;
-  }
-  for (ax_u32 bit = 40; bit--;) {
-    carry = (magnitude[bit / 8] >> (bit & 7u)) & 1u;
-    for (ax_u32 i = 15; i--;) {
-      ax_u32 value = 2u * output->digits[i] + carry;
-      carry = value >= 10;
-      output->digits[i] = (ax_u8)(value - 10u * carry);
-    }
-  }
-  ax_u32 first = 0;
-  while (first < 15 && !output->digits[first])
-    ++first;
-  if (first == 15) {
-    output->sign = 0;
-    return;
-  }
-  output->exponent = 14 - (ax_i32)first;
-  for (ax_u32 i = 0; i < 15; ++i)
-    output->digits[i] = i + first < 15 ? output->digits[i + first] : 0;
-}
 static ax_status number(void* context, const struct ax_object_path* path,
                         struct ax_object_number* output) {
   if (!output || output->size < sizeof(*output))
@@ -225,11 +154,11 @@ static ax_status number(void* context, const struct ax_object_path* path,
   result.size = sizeof(result);
   result.kind = info.kind;
   if (info.kind == AX_VALUE_INTEGER)
-    integer(data, &result.real);
+    ax_object_decode_integer(data, &result.real);
   else
-    status = decimal(data, 0, &result.real);
+    status = ax_object_decode_decimal(data, 0, &result.real);
   if (!status && info.kind == AX_OBJECT_COMPLEX)
-    status = decimal(data + 16, 0, &result.imaginary);
+    status = ax_object_decode_decimal(data + 16, 0, &result.imaginary);
   if (!status)
     *output = result;
   return status;
@@ -264,9 +193,9 @@ static ax_status matrix_number(void* context, const struct ax_object_path* path,
   zero(&result, sizeof(result));
   result.size = sizeof(result);
   result.kind = stride == 16 ? AX_OBJECT_COMPLEX : AX_VALUE_REAL;
-  status = decimal(data, 1, &result.real);
+  status = ax_object_decode_decimal(data, 1, &result.real);
   if (!status && stride == 16)
-    status = decimal(data + 8, 1, &result.imaginary);
+    status = ax_object_decode_decimal(data + 8, 1, &result.imaginary);
   if (!status)
     *output = result;
   return status;
@@ -304,6 +233,46 @@ static ax_status string(void* context, const struct ax_object_path* path, ax_u32
 }
 static const struct ax_objects_api objects = {sizeof(objects), root,          inspect,
                                               number,          matrix_number, string};
+ax_status ax_objects_identity_check(const struct ax_object_identity* identity) {
+  ax_u32 address;
+  ax_status status = ax_stock_objects.root(identity->root, &address);
+  if (status)
+    return status;
+  if (address != identity->address)
+    return AX_E_DIRTY;
+  ax_u8 header[4];
+  status = read_at(address, 0, header, sizeof(header));
+  return status ? status : u32(header) == identity->header ? AX_OK : AX_E_DIRTY;
+}
+static ax_status open_backing(void* context, ax_u32 ordinal, struct ax_object_backing* output) {
+  ax_status status = foreground(context);
+  if (status)
+    return status;
+  if (!output || output->size < sizeof(*output) || ordinal < AX_OBJECT_ROOT_LIST ||
+      ordinal >= AX_OBJECT_ROOT_ANS)
+    return AX_E_ARGUMENT;
+  struct ax_object_identity identity = {.root = ordinal};
+  status = ax_stock_objects.root(ordinal, &identity.address);
+  if (status)
+    return status;
+  if (!identity.address)
+    return AX_E_NOT_FOUND;
+  ax_u8 header[4];
+  status = read_at(identity.address, 0, header, sizeof(header));
+  if (status)
+    return status;
+  if (header[0] != AX_OBJECT_LIST || !(header[1] & 2u))
+    return AX_E_UNAVAILABLE;
+  identity.header = u32(header);
+  struct ax_object_backing result = {sizeof(result), AX_OBJECT_BACKING_REV19148, ordinal, 0, 0};
+  result.file = ax_resource_object_open(ax_resource_scope(context), &identity, &result.bytes);
+  if (result.file < 0)
+    return result.file;
+  *output = result;
+  return AX_OK;
+}
+static const struct ax_objects_api_v2 objects_v2 = {
+    {sizeof(objects), root, inspect, number, matrix_number, string}, open_backing};
 ax_status ax_objects_query(void* context, struct ax_service* result) {
   ax_status status = foreground(context);
   if (status)
@@ -318,5 +287,14 @@ ax_status ax_objects_query(void* context, struct ax_service* result) {
                                 &objects,
                                 context};
   return AX_OK;
+}
+ax_status ax_objects_backing_query(void* context, struct ax_service* result) {
+  ax_status status = ax_objects_query(context, result);
+  if (!status) {
+    result->version = AX_OBJECTS_BACKING_VERSION;
+    result->table_bytes = sizeof(objects_v2);
+    result->table = &objects_v2;
+  }
+  return status;
 }
 #endif

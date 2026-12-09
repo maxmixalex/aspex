@@ -2,17 +2,17 @@
   "abi": 65544,
   "min_core": 65544,
   "apps": [{
-    "artifact": "original-objects-probe-0.2.0",
+    "artifact": "original-objects-probe-0.3.0",
     "sources": ["main.c", "../home-input/bytes.c"],
     "name": "ORIGINAL_OBJECTS_PROBE",
     "display_name": "Original objects probe",
-    "description": "Verify original scalar, complex, matrix and list values, then optionally send Z to Home.",
+    "description": "Verify live original values and a cold saved list, then optionally send Z to Home.",
     "app_id": 1096307778,
-    "app_version": 512,
-    "capabilities": 132130,
+    "app_version": 768,
+    "capabilities": 149026,
     "stack_bytes": 8192,
     "heap_bytes": 0,
     "entry_kind": "gui",
-    "sdk_libraries": ["uikit"]
+    "sdk_libraries": ["uikit", "objects"]
   }]
 }

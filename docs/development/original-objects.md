@@ -1,8 +1,9 @@
 # Original object reads
 
 The optional original-object provider lets an ordinary, zero-argument AXF read
-current original variables, lists and matrices. It is selected by service ID9,
-version1, with `sdk/include/aspex_objects.h`. Build it explicitly with
+current original variables, lists and matrices. Service ID9 version1 supplies
+live copies; the optional version2 tail supplies read-only backing streams for
+current lazy fixed lists. Both use `sdk/include/aspex_objects.h`. Build it explicitly with
 `integration/build_runtime.py --experimental-objects`; the flag is recorded in
 the build receipt. The default build does not include an enabled provider.
 Actual original-OS acceptance remains required before promotion.
@@ -108,7 +109,7 @@ persistence evidence.
 
 ## Save and independent cold-read gate
 
-The pending original-OS gate uses ordinary front-panel input to store the four
+The original-OS gate uses ordinary front-panel input to store the four
 values. It records the exact input edges, the original Home identity and
 independent read-only root decodes, then completes the original save/OFF path.
 No debugger write, synthetic evaluator call or direct root replacement is part
@@ -125,9 +126,121 @@ repeating the probe is useful to locate the missing loading boundary, but it
 does not close the requirement that an application read a saved list without
 the user first opening it.
 
-A future loading service requires a separately verified contract for the
-existing original getter: file backing, original allocation/exception handling,
-temporary references, synchronization and retirement must all be bounded.
-Calling that getter merely because its address is known is insufficient.
-Version1 remains a synchronous copy of available live objects while that
-independent cold-start evidence and loading contract are being established.
+The actual revision19148 model gate is now recorded separately from the v2
+implementation. Ordinary UI input created all four values and completed
+save/OFF. On an independent cold start, v1 copied Z, Z0 and all M1 cells exactly;
+L9 was genuinely lazy and returned -6. Normal original `L9` evaluation then
+read a68B `L9.hplist`, closed its file, deserialized three values and published
+a new live root. A second SDK invocation copied all four roots and sent only
+unevaluated `314159` to empty Home input after every owner retired. The30-step
+run completed normal save/OFF. This proves the diagnostic UI-load path, not
+cold SDK list support or physical-device acceptance.
+
+The private evidence is bound by whole-run audit SHA256
+`989062ff5a540bb7743e96332f0f1bad661dc0021141db5ae938eec44777e93a`
+and saved file SHA256
+`da1f6b507960e56c34a3ee3118883c37954addcf81b9bb0b7f0afc0e87dbebfa`.
+The audit independently replayed1,632,164 continuous RSP records,386 CPU
+boundaries,364 memory packets, all137 copied SDK outputs, the native file and
+publication chain, actual release erasure, and the normal save/OFF profile.
+Original firmware, raw media, journals and serialized pointer bytes remain
+private; synthetic public fixtures contain none of them.
+
+## Version2 read-only backing
+
+Version1's24B ARM table and exact version1 query remain unchanged. Version2
+returns a28B table containing that same24B prefix and `open_backing`. Its20B
+`ax_object_backing` result names a fixed-root identity, format, exact length and
+ordinary scope-owned file token. Only a currently lazy L0–L9 root is eligible.
+A missing root fails; a live nonlazy root never falls back to an older file.
+
+Core opens the fixed read-only `A:/data/Ln.hplist` path and never changes the
+working directory, invokes the throwing getter, frees a placeholder, allocates
+an original object or publishes a new root. The original absolute-path parser
+and directory setup establish this path's static contract; the new absolute
+path still requires its own original-OS execution gate. The actual diagnostic
+above used the original getter's relative `L9.hplist` path.
+
+A backing descriptor adds12B of identity state to the ordinary44B ARM file
+owner, for56B total. Root address, all four header bytes and saved file length
+are checked around I/O. Any mismatch permanently invalidates that token with
+`AX_E_DIRTY`; a cached application must check `file_size` before committing a
+value. Reads, seeks, size queries and close use existing foreground scope
+checks. The token is read-only, blocks USB handover like every open scope file,
+and cannot open while that scope's storage is host-owned. Close consumes the
+token even when reporting an I/O failure. Scope exit closes an abandoned token
+through the existing original-file owner; no application callback is retained.
+
+The original getter frees the old placeholder before allocating/reading the
+file and can throw. Calling it from an application cannot meet this contract.
+The v2 path therefore copies a saved representation only while the matching
+live lazy root remains authoritative. It does not claim general original
+object loading, mutation, transactions or access to unsaved disk snapshots.
+
+## Bounded SDK reader
+
+Select `"sdk_libraries": ["objects"]` and include `ax_object_reader.h`.
+`ax_object_reader` occupies560B on ARM, including a512B cache, and uses no heap.
+The caller chooses `max_bytes`, `max_nodes` and `max_depth` (at most16).
+`open` checks the whole structural stream before exposing it; every access
+checks identity/length again, including cache hits. Numeric and string outputs
+remain unchanged on failure. Structural or I/O errors latch until close;
+selection range/type errors leave a valid reader usable.
+
+```c
+struct ax_object_reader reader = {0};
+const struct ax_object_reader_limits limits = {65536, 4096, 8};
+ax_status status = ax_object_reader_open(&reader, api, AX_OBJECT_ROOT_LIST + 9, &limits);
+if (!status) {
+    ax_u32 index = 0;
+    struct ax_object_path path = {AX_OBJECT_ROOT_LIST + 9, 1, &index};
+    struct ax_object_number number = {.size = sizeof(number)};
+    status = ax_object_reader_number(&reader, &path, &number);
+    /* Use number only after success; always consume the file token. */
+    ax_status closed = ax_object_reader_close(&reader);
+    if (closed) status = closed;
+}
+```
+
+The reader supports the independently inspected revision19148 serialization:
+
+| Kind | Saved extent and interpretation |
+| --- | --- |
+| Real0 |16B; fifteen decimal coefficient digits and signed exponent |
+| Integer1 |8B; signed40-bit integer |
+| String2 |8+2×lengthB; UTF-16 units and checked zero terminator |
+| Complex3 |32B; two real representations |
+| Matrix4 |16+rows×columns×strideB; stride8 for real,16 for complex |
+| List6 |8+4×countB header, then serialized child subtrees **last to first** |
+
+List pointer words are ignored. Checked arithmetic bounds every extent and
+matrix dimension. Unknown kinds fail with `AX_E_TYPE`; unsupported/nonfinite
+numeric representations never become a fabricated number. An iterative
+counter stack bounds traversal; no recursive C call follows nested lists.
+`string` copies at most64 UTF-16 units per call. Format support for these kinds
+has public synthetic host/ARM coverage; the native saved-file observation
+above specifically covers a three-real list, not every possible original type.
+
+The version0.3 four-root probe preserves v1 copying for live values and uses
+this reader only after v1 reports L9 lazy. Its explicit limits are4096B,
+64nodes and depth4. It closes backing before showing Send/Cancel. A backing
+failure shows a bilingual unavailable message and offers Back without a Home
+result. The8KiB declared app stack remains unchanged.
+
+`tests.test_objects_backing` combines production Core copying and file owners
+under ASan/UBSan, including identity changes during open/read/seek/size, sticky
+invalidation, USB/suspended-scope rejection, file write denial, close failure and
+scope cleanup. `tests.test_sdk_object_reader` covers reverse/nested lists,
+complex matrix cells, Unicode slices, cache boundaries, every truncation of a
+mixed fixture, explicit limits, I/O failures and unchanged cached output.
+`tests.test_sdk_object_reader_arm` executes those contracts as actual ARM
+instructions at two independently linked addresses and checks callee-saved
+registers, exact SP restoration and8KiB stack guards. These tests use synthetic
+files, not the original OS.
+
+The Core30126 candidate requests60,919B (60,704B initialized +144B BSS
++71B loader/alignment), still15ordinary4KiB pages. This is864B above30125;
+521B remain inside its fifteenth page. The optional SDK reader resides only in
+applications that select it. Actual cold v2 reading, unchanged lazy-root
+identity, scope retirement and normal Home/save/OFF are pending a fresh,
+exact-binary original-OS gate; host/ARM results do not close that gate.

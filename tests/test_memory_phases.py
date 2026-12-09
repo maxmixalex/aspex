@@ -25,10 +25,32 @@ from tools.summarize_memory_phases import (
     bind_return_sample,
     interval_category,
     journal,
+    unsampled_event,
 )
 
 
 class MemoryPhaseAccounting(unittest.TestCase):
+    def test_retirement_without_snapshot_is_not_a_physical_measurement(self) -> None:
+        event = {"kind": "cas_supervisor_retired", "allocation": 0x60000, "wire_seq": 100}
+        result = unsampled_event(event)
+        self.assertIs(result["physical_sample_observed"], False)
+        self.assertNotIn("memory", result)
+        self.assertEqual(result["allocation"], 0x60000)
+        event["memory"] = None
+        with self.assertRaises(ValueError):
+            unsampled_event(event)
+        skipped = unsampled_event(
+            {
+                "kind": "memory_phase_skipped",
+                "phase": "cas_phase_engine-return",
+                "reason": "disabled-for-this-workload",
+                "wire_seq": 101,
+            }
+        )
+        self.assertEqual(skipped["reason"], "disabled-for-this-workload")
+        self.assertNotIn("allocation", skipped)
+        self.assertIs(skipped["physical_sample_observed"], False)
+
     def test_explicit_maintenance_owner_is_not_a_shell_interval(self) -> None:
         self.assertEqual(interval_category({"name": "ax_module_load"}), "shell")
         for name in ("ax_module_load", "ax_module_unload"):

@@ -112,6 +112,7 @@ SDK_FILES = (
     "sdk/tests/overlay.c",
     "sdk/examples/original-objects/manifest.json",
     "sdk/examples/original-objects/main.c",
+    "sdk/examples/home-input/bytes.c",
     "sdk/examples/threads/manifest.json",
     "sdk/examples/threads/main.c",
     "sdk/examples/thread-progress/manifest.json",
@@ -457,7 +458,7 @@ and [AXF distribution](docs/development/native-app-distribution.md)
 ([中文](docs/zh-CN/native-app-distribution.md)).
 
 Optional application libraries: [English / 中文](sdk/optional-libraries.md).
-Select `unicode`, `softgfx`, `mathui`, `uikit`, `paged` or `overlay` with the manifest's `sdk_libraries`
+Select `unicode`, `softgfx`, `mathui`, `uikit`, `sync`, `paged`, `overlay` or `objects` with the manifest's `sdk_libraries`
 array. The SDK contains their complete MIT source, headers and independent
 archive builder; they are not linked into the resident Runtime. Build the
 separate six-template example using its own manifest:

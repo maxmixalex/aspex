@@ -51,8 +51,11 @@ from tests.test_maintenance_lease import compile_command as maintenance_lease_co
 from tests.test_module_resource import compile_command as module_resource_compile_command
 from tests.test_msc_tree_native import compile_command as msc_tree_compile_command
 from tests.test_objects import compile_command as objects_compile_command
+from tests.test_objects_backing import compile_command as objects_backing_compile_command
 from tests.test_platform import platform_compile_command
 from tests.test_sdk_extensions import compile_command as extension_compile_command
+from tests.test_sdk_object_reader import compile_command as object_reader_compile_command
+from tests.test_sdk_object_reader_arm import build_command as object_reader_arm_compile_command
 from tests.test_sdk_paged import compile_command as paged_compile_command
 from tests.test_sdk_paged_runtime import compile_command as paged_runtime_compile_command
 from tests.test_sdk_sync import compile_command as sync_compile_command
@@ -676,6 +679,9 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(sync_arm_compile_command(output / "analysis-sync-ownership.elf"))
     result.append(sync_arm_compile_command(output / "analysis-sync-baseline.elf", baseline=True))
     result.append(objects_compile_command(output / "analysis-objects"))
+    result.append(objects_backing_compile_command(output / "analysis-objects-backing"))
+    result.append(object_reader_compile_command(output / "analysis-object-reader"))
+    result.append(object_reader_arm_compile_command(output / "analysis-object-reader.elf"))
     result.append(graphpad_objects_compile_command(output / "analysis-graphpad-objects"))
     result.append(reader_compile_command(output / "analysis-reader.so"))
     result.append(reader_target_compile_command(output / "analysis-reader-driver"))

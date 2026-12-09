@@ -30,6 +30,7 @@ def compile_command(output: Path) -> list[str]:
         str(ROOT / "services/src/objects.c"),
         str(ROOT / "sdk/examples/original-objects/main.c"),
         str(ROOT / "sdk/src/ax_ui.c"),
+        str(ROOT / "sdk/src/ax_object_reader.c"),
         str(ROOT / "services/tests/objects_test.c"),
         "-o",
         str(output),

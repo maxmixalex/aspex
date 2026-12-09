@@ -98,7 +98,9 @@ def wait_exact(
                 report["completed"] = True
                 publish(report)
                 return report
-            require(elapsed < VIRTUAL_BUDGET_US and attempt < 30, "Catalog refresh did not converge")
+            require(
+                elapsed < VIRTUAL_BUDGET_US and attempt < 30, "Catalog refresh did not converge"
+            )
             advance(min(INTERVAL_US, VIRTUAL_BUDGET_US - elapsed))
         raise AssertionError("Unreachable bounded Catalog refresh")
     except BaseException as error:
@@ -124,7 +126,10 @@ def wait_for_frame(
         )
         raw = reader.read(words[4], STRIDE * HEIGHT)
         frame = screenshot()
-        pixels_path, frame_path = out / f"{label}-{attempt:02d}.bin", out / f"{label}-{attempt:02d}.png"
+        pixels_path, frame_path = (
+            out / f"{label}-{attempt:02d}.bin",
+            out / f"{label}-{attempt:02d}.png",
+        )
         pixels_path.write_bytes(raw)
         frame_path.write_bytes(frame)
         return {

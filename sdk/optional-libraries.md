@@ -2,14 +2,14 @@
 
 These libraries compile into ordinary ARM archives and are linked only by an
 application that selects them. They do not add resident code to the Runtime,
-or contain a CAS engine. All seven are MIT-licensed
+or contain a CAS engine. All eight are MIT-licensed
 Aspex source; the compact ASCII font is included as source. Keep the root
 `LICENSE` and the notices for any linked newlib/GCC routines with a distribution.
 The paging core accepts an injected backend; its default runtime adapter needs
 the ABI 1.8 optional transient-file service and reports unavailable without it.
 
 这些库独立编译为 ARM 静态库，仅链接到选择使用它们的应用中，不增加 Runtime
-常驻代码，也不包含 CAS 引擎。七个库及紧凑 ASCII
+常驻代码，也不包含 CAS 引擎。八个库及紧凑 ASCII
 字体均为 MIT 许可的 Aspex 源码。发行时保留根目录 `LICENSE`，并保留实际链接的
 newlib/GCC 运行库所要求的声明。
 分页核心可注入后端；默认后端需要 ABI 1.8 的可选临时文件服务，缺少时报告不可用。
@@ -23,6 +23,7 @@ newlib/GCC 运行库所要求的声明。
 | `sync` | `libaspex_sync.a` | `ax_sync.h` |
 | `paged` | `libaspex_paged.a` | `aspex_paged.h` |
 | `overlay` | `libaspex_overlay.a` | `ax_overlay.h` |
+| `objects` | `libaspex_objects.a` | `ax_object_reader.h` |
 
 ## Build and select / 编译与选择
 
@@ -43,14 +44,14 @@ application may name a distinct subset with `"sdk_libraries": ["unicode",
 builder compiles those archives, links them after application objects, and uses
 section garbage collection. `softgfx`, `mathui` and `paged` require `standard_c: true`
 for their C-library/compiler runtime dependencies. `unicode` can also be used
-from a freestanding application, as can `uikit`, `sync` and `overlay`. Direct linker users must supply those support
+from a freestanding application, as can `uikit`, `sync`, `overlay` and `objects`. Direct linker users must supply those support
 routines and use the same ARM, soft-float and relocation configuration.
 
 构建器支持 `--toolchain-prefix` 和 `--newlib-include`。每个应用在 manifest 中用
 `sdk_libraries` 选择需要的库；未知名称或重复名称会被拒绝。应用构建器先生成
 对应静态库，再链接并删除未引用的代码节。`softgfx`、`mathui` 和 `paged` 需要
 `standard_c: true`，以提供其 C 库和编译器运行库依赖；`unicode` 也可用于不链接
-newlib 的应用，`uikit`、`sync` 与 `overlay` 也可以。自行调用链接器时，必须提供这些依赖并保持 ARM、软浮点及重定位
+newlib 的应用，`uikit`、`sync`、`overlay` 与 `objects` 也可以。自行调用链接器时，必须提供这些依赖并保持 ARM、软浮点及重定位
 配置一致。
 
 An archive is rebuilt from its exact current member list, so rebuilding does
@@ -61,6 +62,22 @@ evidence that an application ran on the original OS or a physical calculator.
 静态库每次均由当前完整成员列表重新生成，避免旧目标文件残留。`build.json`
 记录输入哈希、命令、产物哈希和编译范围。编译成功不代表应用已在原厂系统或
 实体计算器上运行通过。
+
+## Original saved lists / 原厂已保存列表
+
+The `objects` reader uses optional serviceID9 version2 to open a current lazy
+L0–L9 backing stream. It owns no heap: its application-owned560B structure includes
+a512B cache. The application sets explicit file-byte, node-count and nesting
+limits. Reads verify the original root identity and file length even on a cache
+hit; all numeric/string outputs are copied, and saved pointer words are never
+followed. Close before returning or changing application phases. See the
+[provider and format contract](../docs/development/original-objects.md).
+
+`objects` 通过可选服务ID9版本2读取当前尚未载入的 L0–L9 列表。560B 工作对象由
+应用持有，其中512B为缓存，不申请堆内存。调用方明确设置文件字节数、节点数和
+嵌套深度上限；缓存命中也要复查原厂根身份和文件长度。返回值全部复制，文件中
+遗留的指针字段不作为地址使用。应用退出或切换代码阶段前必须关闭 reader。
+此接口不调用原厂 getter，不替换活对象，也不把旧保存值冒充未保存的新值。
 
 ## Explicit executable phases / 显式可执行阶段
 

@@ -1,5 +1,9 @@
 #include "stock_services.h"
 #include <stddef.h>
+#ifdef ASPEX_EXPERIMENTAL_OBJECTS
+#include "objects.h"
+#include "ax_transfer.h"
+#endif
 #ifdef ASPEX_EXPERIMENTAL_THREADS
 #include "threads.h"
 #endif
@@ -8,6 +12,16 @@
  * transient descriptor without changing the ordinary descriptor/RAM layout. */
 #define TRANSIENT_RAW (-2147483647)
 #define TRANSIENT_RETIRED_RAW (-2147483646)
+#define OBJECT_BACKING_MODE 0x80000001u
+#ifdef ASPEX_EXPERIMENTAL_OBJECTS
+struct object_file {
+  struct ax_scope_file file;
+  struct ax_object_identity identity;
+};
+#ifdef __arm__
+_Static_assert(sizeof(struct object_file) == 56, "read-only backing owner");
+#endif
+#endif
 struct transient_file {
   struct ax_scope_file file;
   ax_status close_error;
@@ -105,7 +119,7 @@ static struct ax_scope_file* file(struct ax_service_scope* s, ax_i32 token) {
 }
 static int readable(ax_u32 mode) {
   return mode == AX_FILE_READ || mode == AX_FILE_UPDATE || mode == AX_FILE_REPLACE ||
-         mode == AX_FILE_APPEND_READ;
+         mode == AX_FILE_APPEND_READ || mode == OBJECT_BACKING_MODE;
 }
 static int writable(ax_u32 mode) {
   return mode >= AX_FILE_WRITE && mode <= AX_FILE_APPEND_READ;
@@ -118,6 +132,26 @@ static ax_i32 stream_size(struct ax_service_scope* s, struct ax_scope_file* f) {
     return s->paths->size(f->external);
   if (!s->backend->size)
     return AX_E_UNAVAILABLE;
+#ifdef ASPEX_EXPERIMENTAL_OBJECTS
+  if (f->mode == OBJECT_BACKING_MODE) {
+    if (s->child_scopes)
+      return AX_E_BUSY;
+    if (f->write_error)
+      return f->write_error;
+    const struct ax_object_identity* identity = &((const struct object_file*)f)->identity;
+    ax_status status = ax_objects_identity_check(identity);
+    ax_i32 size = status ? status : s->backend->size(f->raw);
+    if (!status)
+      status = ax_objects_identity_check(identity);
+    if (!status && size < 0)
+      status = AX_E_IO;
+    if (!status && (ax_u32)size != f->length)
+      status = AX_E_DIRTY;
+    if (status)
+      f->write_error = status;
+    return status ? status : size;
+  }
+#endif
   ax_i32 size = s->backend->size(f->raw);
   return size < 0 ? AX_E_IO : size;
 }
@@ -170,6 +204,56 @@ static ax_i32 open_named(struct ax_service_scope* s, const ax_u16* name, ax_u32 
   s->files = f;
   return f->token;
 }
+#ifdef ASPEX_EXPERIMENTAL_OBJECTS
+ax_i32 ax_resource_object_open(struct ax_service_scope* s,
+                               const struct ax_object_identity* identity, ax_u32* bytes) {
+  if (!scope(s) || !identity || !bytes || identity->root < AX_OBJECT_ROOT_LIST ||
+      identity->root >= AX_OBJECT_ROOT_ANS)
+    return AX_E_ARGUMENT;
+  if (!s->backend || !s->backend->allocate || !s->backend->release || !s->backend->open ||
+      !s->backend->close || !s->backend->read || !s->backend->seek || !s->backend->size)
+    return AX_E_UNAVAILABLE;
+  if (*tokens(s) > 0x7fffffffu)
+    return AX_E_RESOURCE;
+  if (s->path_volume || s->path_parent) {
+    struct ax_storage_status storage;
+    ax_status status = ax_storage_status(s, &storage);
+    if (status || storage.host_owned)
+      return status ? status : AX_E_BUSY;
+  }
+  struct object_file* owner = s->backend->allocate(sizeof(*owner));
+  if (!owner)
+    return AX_E_RESOURCE;
+  *owner = (struct object_file){.identity = *identity};
+  struct ax_scope_file* f = &owner->file;
+  f->token = (ax_i32)(*tokens(s))++;
+  ax_u16 name[] = {'A', ':', '/', 'd', 'a', 't', 'a', '/', 'L',
+                   '0', '.', 'h', 'p', 'l', 'i', 's', 't', 0};
+  name[9] = (ax_u16)('0' + identity->root - AX_OBJECT_ROOT_LIST);
+  f->raw = s->backend->open(name, "r");
+  if (f->raw < 0) {
+    s->backend->release(owner);
+    return AX_E_IO;
+  }
+  f->mode = OBJECT_BACKING_MODE;
+  f->next = s->files;
+  s->files = f;
+  ax_i32 length = s->backend->size(f->raw);
+  if (length >= 8) {
+    f->length = (ax_u32)length;
+    length = stream_size(s, f);
+  } else
+    length = AX_E_IO;
+  if (length < 0) {
+    ax_status closed = ax_app_file_close(s, f->token);
+    if (closed && !s->cleanup_error)
+      s->cleanup_error = closed;
+    return length;
+  }
+  *bytes = (ax_u32)length;
+  return f->token;
+}
+#endif
 static void hex8(ax_u16* out, ax_u32 value) {
   static const char hex[] = "0123456789ABCDEF";
   for (ax_u32 j = 0; j < 8; ++j)
@@ -412,8 +496,10 @@ ax_i32 ax_app_file_read(void* context, ax_i32 token, void* buffer, ax_u32 count)
     return AX_E_HANDLE;
   if ((!buffer && count) || count > 0x7FFFFFFFu)
     return AX_E_ARGUMENT;
-  if (!count)
-    return 0;
+  if (!count) {
+    ax_i32 size = f->mode == OBJECT_BACKING_MODE ? stream_size(s, f) : 0;
+    return size < 0 ? size : 0;
+  }
   if (f->workspace_name) {
     if (f->position >= f->length)
       return 0;
@@ -439,6 +525,11 @@ ax_i32 ax_app_file_read(void* context, ax_i32 token, void* buffer, ax_u32 count)
     return n;
   if (n < 0 || (ax_u32)n > count)
     return AX_E_IO;
+  if (f->mode == OBJECT_BACKING_MODE) {
+    ax_i32 size = stream_size(s, f);
+    if (size < 0)
+      return size;
+  }
   f->position += (ax_u32)n;
   return n;
 }
@@ -563,6 +654,11 @@ ax_i32 ax_app_file_seek(void* context, ax_i32 token, ax_i32 offset, ax_u32 origi
     ax_status status = stream_seek(s, f, target);
     if (status)
       return status;
+    if (f->mode == OBJECT_BACKING_MODE) {
+      ax_i32 current_size = stream_size(s, f);
+      if (current_size < 0)
+        return current_size;
+    }
   }
   f->position = position;
   return (ax_i32)position;
