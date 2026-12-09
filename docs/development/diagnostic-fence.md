@@ -185,6 +185,14 @@ buffer and checks their tail. The observation has a declared 1200-second
 capture deadline. Its source and candidate fingerprints must be frozen before
 running, just like the installer and pager evidence.
 
+If an ordinary single-step returns at the same PC, the observer records that
+reply and rereads every core register and the current thread. Only an identical
+state permits another ordinary step, with the breakpoint still removed and a
+limit of eight attempts. It does not replay the ownership event or supply an
+execution address. Changed state or repeated lack of progress stops the run
+with outstanding owners retained. The independent verifier checks these extra
+snapshots and each actual step/PC pair against the wire.
+
 ```sh
 python -m finalizer.verify_capture --run /path/to/stopped-observation \
   --candidate-dir build/fence-image --out /path/to/new-independent-receipt.json

@@ -71,6 +71,7 @@ class FixtureRSP:
         self.commands: list[str] = []
         self.error: str | None = None
         self.released = False
+        self.same_pc_steps = 0
         self.put(0x1BB90, 0xA3C4)
         self.put(0x1939C, 200)
 
@@ -113,7 +114,9 @@ class FixtureRSP:
             raise AssertionError("Synthetic observer tried a non-step command: " + body)
         self.commands.append(body)
         self.seq += 2
-        if self.g["r15"] == 0x3B0C14 and self.g["cpsr"] & (1 << 30):
+        if self.same_pc_steps:
+            self.same_pc_steps -= 1
+        elif self.g["r15"] == 0x3B0C14 and self.g["cpsr"] & (1 << 30):
             self.g["r15"] = 0x3B0CFE
         else:
             self.g["r15"] += 4
@@ -261,6 +264,41 @@ class ObserverContract(unittest.TestCase):
         self.observer.process(RETURN)
         self.assertEqual(len(self.observer.pending), 1)
         self.assertEqual(self.observer.returns["find_first"], 0)
+
+    def test_same_pc_steps_do_not_replay_call_ownership(self) -> None:
+        self.allocate()
+        self.r.same_pc_steps = 2
+        before = len(self.r.commands)
+        self.stop("find_first", r0=ARENA + 140)
+        self.assertEqual(len(self.r.commands) - before, 3)
+        self.assertEqual(self.observer.calls["find_first"], 1)
+        self.assertEqual(len(self.observer.pending), 1)
+        self.assertIn(EXTERNAL_CALLS["find_first"] & ~1, self.r.breakpoints)
+
+    def test_same_pc_retries_are_bounded_with_owner_retained(self) -> None:
+        self.allocate()
+        self.r.same_pc_steps = 8
+        before = len(self.r.commands)
+        with self.assertRaisesRegex(ValueError, "eight attempts"):
+            self.stop("find_first", r0=ARENA + 140)
+        self.assertEqual(len(self.r.commands) - before, 8)
+        self.assertEqual(len(self.observer.pending), 1)
+
+    def test_same_pc_changed_register_is_not_retried(self) -> None:
+        self.allocate()
+
+        def changed_register(command: str) -> str:
+            self.assertEqual(command, "s")
+            self.r.g["r13"] -= 4
+            return "T05"
+
+        with (
+            mock.patch.object(self.r, "command", side_effect=changed_register) as step,
+            self.assertRaisesRegex(ValueError, "ownership is uncertain"),
+        ):
+            self.stop("find_first", r0=ARENA + 140)
+        step.assert_called_once_with("s")
+        self.assertEqual(len(self.observer.pending), 1)
 
     def test_exact_e14_preserves_minimum_then_single_steps_without_claiming_entry(self) -> None:
         self.r.error = "E14"

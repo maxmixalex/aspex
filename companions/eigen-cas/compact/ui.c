@@ -699,12 +699,11 @@ static void draw_chrome(void) {
     memcpy(preview, view->answer, length);
     preview[length] = 0;
     axui_fill(&chrome, 0, 12, 256, 103, AX_LCD_WHITE);
-    section(12, label("Send complete result", "发送完整结果"), NULL);
-    literal_text(8, 34, 240, preview, AX_LCD_BLACK);
-    chrome_text(8, 55, 240, label("Save and exit CAS", "保存会话并退出 CAS"), AX_LCD_DARK);
-    chrome_text(8, 73, 240, label("Fill empty original Home input", "填入原厂主页空输入框"),
+    axui_fill(&chrome, 16, 26, 224, 24, AX_LCD_LIGHT);
+    literal_text(24, 34, 208, preview, AX_LCD_BLACK);
+    chrome_text(16, 64, 224, label("Save and exit to Home", "保存并退出，填入主页空输入框"),
                 AX_LCD_DARK);
-    chrome_text(8, 91, 240, label("Press Enter yourself to calculate", "请自行按原厂确认键计算"),
+    chrome_text(16, 82, 224, label("Press Enter in Home to calculate", "回到主页后按确认键计算"),
                 AX_LCD_DARK);
     const char* keys[6] = {label("Send", "发送"), "", "", "", "", label("Cancel", "取消")};
     axui_softkeys(&chrome, keys);

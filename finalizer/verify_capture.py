@@ -558,13 +558,31 @@ class Audit:
                 "Raw EOF zero branch differs",
             )
             self.zero_parent = event["parent_entry_wire_seq"]
-        elif (
-            kind == "single_step" and event["address"] == 0x3B0C14 and self.zero_parent is not None
-        ):
-            check(event["after_pc"] == 0x3B0CFE, "Raw zero branch did not take exact EOF successor")
+        elif kind == "single_step":
             self.wire.exact_pair(event["wire_seq"] - 2, "s", event["response"])
-            self.wire.exact_pair(event["wire_seq"], "pf", struct.pack("<I", 0x3B0CFE).hex())
-            self.zero_stepped = True
+            self.wire.exact_pair(
+                event["wire_seq"], "pf", struct.pack("<I", event["after_pc"]).hex()
+            )
+            if (
+                event["address"] == 0x3B0C14
+                and self.zero_parent is not None
+                and event["after_pc"] != event["address"]
+            ):
+                check(
+                    event["after_pc"] == 0x3B0CFE,
+                    "Raw zero branch did not take exact EOF successor",
+                )
+                self.zero_stepped = True
+        elif kind == "single_step_no_progress":
+            self.wire.stop(event)
+            check(self.stop_event is not None, "Same-PC retry lacks an original stop")
+            assert self.stop_event is not None
+            check(
+                event["registers"] == self.stop_event["registers"]
+                and event["thread"] == self.stop_event["thread"]
+                and 1 <= event["attempt"] <= 8,
+                "Same-PC retry differs from its original actual stop",
+            )
         elif kind == "file_content_record":
             self.content(event)
         elif kind == "inventory_terminal":

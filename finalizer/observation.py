@@ -1015,13 +1015,37 @@ class FenceObserver:
         else:
             self.record("point", name=name, registers=registers)
 
-    def step(self, pc: int) -> None:
+    def step(self, pc: int, registers: dict[str, int], thread: int) -> None:
         self.r.bp(pc, False)
         self.active.remove(pc)
-        response = self.r.command("s")
-        require(response.startswith(("T", "S")), "Single-step did not stop")
-        after_pc = self.r.reg(15)
-        self.record("single_step", address=pc, response=response, after_pc=after_pc)
+        for attempt in range(1, 9):
+            response = self.r.command("s")
+            require(response.startswith(("T", "S")), "Single-step did not stop")
+            after_pc = self.r.reg(15)
+            self.record(
+                "single_step", address=pc, response=response, after_pc=after_pc, attempt=attempt
+            )
+            if after_pc != pc:
+                break
+            # A stop at the same instruction must not replay its call/return
+            # ownership event. Keep the point removed while making a bounded
+            # ordinary step; never supply a PC, register or instruction.
+            after = self.r.regs()
+            after_thread, count = self.r.word(0x1BB90), self.r.word(0x1939C)
+            self.record(
+                "single_step_no_progress",
+                address=pc,
+                attempt=attempt,
+                registers=after,
+                thread=after_thread,
+                allocation_count=count,
+            )
+            require(
+                after == registers and after_thread == thread,
+                "Same-PC step changed registers or thread; ownership is uncertain",
+            )
+        else:
+            raise ValueError("Single-step made no PC progress within eight attempts")
         if (
             self.raw_directory is not None
             and pc == self.raw_points["raw_directory_zero_branch"]["address"]
@@ -1037,7 +1061,7 @@ class FenceObserver:
         self.record("stop", registers=registers, thread=thread, allocation_count=count)
         require(registers["r15"] == pc and pc in self.active, "Unexpected stop")
         if not self.matches_code(pc):
-            self.step(pc)
+            self.step(pc, registers, thread)
             return
         for call in reversed(self.pending):
             if (
@@ -1055,7 +1079,7 @@ class FenceObserver:
         if self.done and pc == self.bindings.points["ax_fence_park"]["address"]:
             self.sync_points()
         else:
-            self.step(pc)
+            self.step(pc, registers, thread)
 
     def assessment(self) -> dict[str, Any]:
         inventory = self.terminal or {}

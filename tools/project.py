@@ -30,6 +30,7 @@ from migration.check import compile_command as migration_compile_command
 from migration.check import environment_compile_command, native_compile_command
 from migration.check_archive_v2 import compile_command as archive_v2_compile_command
 from migration.check_removal import compile_command as removal_compile_command
+from migration.check_removal_owner import compile_command as removal_owner_compile_command
 from runtime.tools.axf import parse as parse_application
 from sdk.tests.check_overlay import compile_command as overlay_compile_command
 from services.tests.check_hardware import compile_command as hardware_compile_command
@@ -630,6 +631,7 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(native_compile_command(output / "analysis-native-migration"))
     result.append(native_compile_command(output / "analysis-native-migration-module", module=True))
     result.append(removal_compile_command(output / "analysis-removal-protocol"))
+    result.append(removal_owner_compile_command(output / "analysis-removal-owner"))
     result.append(platform_compile_command(output / "analysis-platform"))
     result.append(archive_compile_command(output / "analysis-archive"))
     result.append(archive_v2_compile_command(output / "analysis-archive-v2-codec"))

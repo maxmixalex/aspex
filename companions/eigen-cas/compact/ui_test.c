@@ -24,6 +24,7 @@ static unsigned page_hints, page_markers;
 static ax_u32 preferred_language;
 static unsigned objects_enabled, original_reads, original_lazy;
 static unsigned home_enabled;
+static unsigned home_ascii_hints;
 static unsigned unavailable_object_messages, lazy_object_messages;
 int cas_objects_test(void);
 static const char* waiting_capture;
@@ -60,6 +61,13 @@ static ax_u32 wait_key(ax_u32 timeout) {
       for (unsigned y = 110; y < 114; ++y)
         for (unsigned x = 0; x < 256; ++x)
           assert(raster[y][x] == 255); /* menu covers the preceding status strip */
+    if (!strcmp(waiting_capture, "home-confirmation-30")) {
+      unsigned ink = 0;
+      for (unsigned y = 34; y < 41; ++y)
+        for (unsigned x = 24 + 29 * 6; x < 24 + 30 * 6; ++x)
+          ink += raster[y][x] == 0;
+      assert(ink); /* The final complete character is visible inside the preview. */
+    }
     capture(waiting_capture);
     waiting_capture = NULL;
   }
@@ -107,6 +115,17 @@ static ax_status native_draw(void* context, const char* value, ax_u32 bytes,
   assert(rect->x >= 0 && rect->y >= 0 && rect->width && rect->height &&
          rect->x + rect->width <= 256 && rect->y + rect->height <= 127);
   assert(style->shade == 0 || style->shade == 2 || style->shade == 4 || style->shade == 7);
+  if (rect->x == 16 && rect->width == 224 && (rect->y == 64 || rect->y == 82) &&
+      (unsigned char)value[0] < 0x80u) {
+    /* English confirmation uses only verified bitmap letters and spaces;
+     * punctuation cannot silently become the fallback question mark. */
+    assert(!strcmp(value, "Save and exit to Home") ||
+           !strcmp(value, "Press Enter in Home to calculate"));
+    for (ax_u32 i = 0; i < bytes; ++i)
+      assert(value[i] == ' ' || (value[i] >= 'A' && value[i] <= 'Z') ||
+             (value[i] >= 'a' && value[i] <= 'z'));
+    ++home_ascii_hints;
+  }
   if (!strcmp(value, "算式") || !strcmp(value, "结果") || !strcmp(value, "工具") ||
       !strcmp(value, "计算"))
     ++chinese_calls;
@@ -516,6 +535,7 @@ static void home_handoff(void) {
   const ax_u32 enter[] = {AX_KEY_F4, AX_KEY_F2, 50};
   const ax_u32 invalid[] = {AX_KEY_F4, AX_KEY_F2, AX_KEY_F5};
   for (native_fonts = 0; native_fonts <= 2; ++native_fonts) {
+    unsigned hints_before = home_ascii_hints;
     value = fresh();
     strcpy(value.answer, "1/2\n");
     value.result_valid = 1;
@@ -525,6 +545,12 @@ static void home_handoff(void) {
            !strcmp(value.expression, "1/3+1/6") && value.result_valid);
     assert(run(&value, send, 3) == CAS_UI_SEND_HOME && !strcmp(value.answer, "1/2\n"));
     assert(run(&value, enter, 3) == CAS_UI_SEND_HOME);
+    assert(native_fonts != 1 || home_ascii_hints > hints_before);
+    strcpy(value.answer, "123456789012345678901234567890\n");
+    waiting_capture = "home-confirmation-30";
+    capture_key = 2;
+    assert(run(&value, send, 3) == CAS_UI_SEND_HOME &&
+           !strcmp(value.answer, "123456789012345678901234567890\n"));
     value.result_valid = 0; /* An error message is never a result, even when short. */
     strcpy(value.answer, "allocator exhausted");
     assert(run(&value, invalid, 3) == CAS_UI_SAVE);
