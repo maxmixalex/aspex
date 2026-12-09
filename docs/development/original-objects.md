@@ -18,7 +18,7 @@ exposing any original address or retaining an original object.
 All calls use the existing foreground resource-scope guard; background
 computation workers and a suspended parent scope with live children are
 rejected. Original objects are borrowed only within a provider call. The
-provider does not invoke the original dispatcher, UI, file loader, poll loop,
+provider does not invoke the original dispatcher, UI, object loader, poll loop,
 allocator, reference-count helpers or arithmetic operators. No callbacks or
 original pointers escape. Reading depends on the original foreground
 invocation keeping its object manager and object graph valid, the same trusted
@@ -84,7 +84,7 @@ probe for four independently prepared roots:
 | M1 | 38 | Real2×2 matrix with rows1,2 and3,4 |
 | L9 | 56 | Three-element list2,4,8 |
 
-It enumerates all58 roots, checks the scalar and complex value, copies all four
+It enumerates all 58 roots, checks the scalar and complex value, copies all four
 matrix cells with zero-based coordinates, and then inspects and reads the list.
 A cold lazy list returns `AX_E_UNAVAILABLE` after the first three roots have
 been checked. A different value returns `AX_E_DIRTY`. Neither outcome opens a
@@ -126,8 +126,8 @@ repeating the probe is useful to locate the missing loading boundary, but it
 does not close the requirement that an application read a saved list without
 the user first opening it.
 
-The actual revision19148 model gate is now recorded separately from the v2
-implementation. Ordinary UI input created all four values and completed
+The earlier revision19148 v1 diagnostic gate is recorded separately from the
+v2 cold-reader gate below. Ordinary UI input created all four values and completed
 save/OFF. On an independent cold start, v1 copied Z, Z0 and all M1 cells exactly;
 L9 was genuinely lazy and returned -6. Normal original `L9` evaluation then
 read a68B `L9.hplist`, closed its file, deserialized three values and published
@@ -162,8 +162,8 @@ The original directory-setup spelling does not establish a `data` subdirectory:
 an exact-firmware ARM parser replay resolves that spelling to the drive root.
 Core30126's attempted `A:/data/L9.hplist` returned an original directory error;
 the SDK correctly returned `AX_E_IO`, published no token or value, and released
-its temporary owner. Core30127 removes that unsupported directory component.
-The corrected absolute path still requires its own original-OS execution gate.
+its temporary owner. Core30127 removes that unsupported directory component;
+the completed cold original-OS model gate below verifies the corrected path.
 The failed cold30126 run is retained as failure evidence and has no normal
 save/OFF checkpoint; it is not relabeled as cold-reader acceptance.
 
@@ -244,9 +244,60 @@ instructions at two independently linked addresses and checks callee-saved
 registers, exact SP restoration and8KiB stack guards. These tests use synthetic
 files, not the original OS.
 
-The Core30126 candidate requests60,919B (60,704B initialized +144B BSS
-+71B loader/alignment), still15ordinary4KiB pages. This is864B above30125;
-521B remain inside its fifteenth page. The optional SDK reader resides only in
-applications that select it. Actual cold v2 reading, unchanged lazy-root
-identity, scope retirement and normal Home/save/OFF are pending a fresh,
-exact-binary original-OS gate; host/ARM results do not close that gate.
+The accepted Core30127 candidate requests 60,911 B (60,696 B initialized +144 B BSS
++71 B loader/alignment), still 15 ordinary 4 KiB pages. This is 856 B above Core30125;
+529 B remain inside its fifteenth page. The optional SDK reader resides only in
+applications that select it.
+
+## Actual cold v2 model acceptance
+
+The exact Core30127 AXRT SHA256 is
+`9345b3d7b2cecaffdf8e0fba459101eda20150c27b8eff7dc1d86155e7df9aa3`.
+Its ordinary USB installation completed normal save/OFF while preserving all
+four roots. A new model process then booted that healthy saved medium and
+completed all 15 cold-reader commands with the unchanged version 0.3 probe.
+The first independent root read occurred before the application: Z, Z0 and M1
+were ready with their exact expected values, while L9 remained lazy.
+
+The app enumerated all 58 roots and rejected ordinal 58, copied the scalar,
+complex value and four matrix cells through v1, and received v1 unavailable for
+L9. Its exact v2 query then opened `A:/L9.hplist` read-only. The original file
+read returned 68 B matching a separately extracted healthy-seed file in full.
+That oracle uses the original NAND metadata decoder, the 2048-byte-sector FAT BPB,
+matching long/short directory names, primary FAT termination and a unique data
+page. All 41 relevant complete pages and an independent review are retained
+privately. No header field or serialized pointer word is masked during this
+comparison, and SDK output is not used to construct its expected bytes.
+
+The 560 B SDK reader decoded the three elements as 2, 4, 8. The original lazy-root
+pointer and all four header bytes stayed unchanged around every operation;
+the watched original getter was never entered. Original close returned success,
+the 56 B scope-owned file descriptor was released, the scope file list became
+empty, and the reader was cleared before the explicit Send confirmation.
+The actual confirmation view visibly showed all four copied values.
+
+After Send, the 18,823 B application allocation, Shell allocation and 60,911 B Core
+allocation were erased and released before Bootstrap inserted only unevaluated
+`314159` into the validated original Home editor. Raw reads independently
+confirm the editor identity, capacity and complete UTF-16 buffer. The immediate
+Home screenshot does not prove that this text had already been painted, so this
+probe does not claim final Home text-pixel acceptance. Original HID and the
+original save/OFF profile completed, with no pending call or finalization error.
+
+The independent complete audit SHA256 is
+`3acd693defdaa7222f43a2da5cc6b2232a48623cd7c2ef3796e27716c5038369`.
+It replays 669,258 continuous RSP records, 5,267 CPU boundaries, 542 exact memory
+packets, 24 additional Home-identity packets and 91 stopped output-copy intervals.
+The 68 B file SHA256 is
+`b150aa70714ecf504e89b2071d6365bff194f4078d41ead9069e51345ef4556c`.
+All private observer files and the actual imported public host-source closure
+are bound to immutable source hashes. An earlier Core27 run stopped on an
+outdated whole-file oracle; its failed report and host-source provenance
+correction remain separate and are not relabeled as success.
+
+This closes cold SDK reads for these ready scalar/complex/matrix roots and the
+saved three-real list without requiring a user to open L9 first. It does not
+establish physical-device acceptance, cold decoding of every serialization
+kind, concurrent content snapshots, mutation or arbitrary native object
+loading. Dirty-root, short-I/O and close-failure cases retain their synthetic
+host/ARM coverage; no original-OS failure injection is claimed here.

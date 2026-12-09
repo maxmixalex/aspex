@@ -31,6 +31,7 @@ from migration.check import environment_compile_command, native_compile_command
 from migration.check_archive_v2 import compile_command as archive_v2_compile_command
 from migration.check_removal import compile_command as removal_compile_command
 from migration.check_removal_owner import compile_command as removal_owner_compile_command
+from migration.check_removal_purge import compile_command as removal_purge_compile_command
 from runtime.tools.axf import parse as parse_application
 from sdk.tests.check_overlay import compile_command as overlay_compile_command
 from services.tests.check_hardware import compile_command as hardware_compile_command
@@ -134,6 +135,7 @@ RECEIPTS = (
     "reader-build/build.json",
     "reader-v2-checks/checks.json",
     "finalizer-build/build.json",
+    "finalizer-transaction-core/build.json",
     "optional-sdk/build.json",
     "optional-example/build-report.json",
     "memory-benchmark/build-report.json",
@@ -392,6 +394,32 @@ def build(output: Path, env: dict[str, str]) -> None:
         [sys.executable, "-m", "finalizer.build", "--output", str(output / "finalizer-build")],
         env,
     )
+    # This is the portable resident engine only. Its instruction contracts do
+    # not imply that original filesystem callbacks or a deployable SB exist.
+    run(
+        [
+            sys.executable,
+            "-m",
+            "finalizer.build_transaction_core",
+            "--output",
+            str(output / "finalizer-transaction-core"),
+            "--cc",
+            env.get("CROSS_COMPILE", "arm-none-eabi-") + "gcc",
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "-m",
+            "finalizer.check_transaction_core",
+            "--build",
+            str(output / "finalizer-transaction-core"),
+            "--output",
+            str(output / "finalizer-transaction-core/entry-contract.json"),
+        ],
+        env,
+    )
     run([sys.executable, "-m", "sdk.build_libraries", "--out", str(output / "optional-sdk")], env)
     run(
         [
@@ -635,6 +663,7 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(native_compile_command(output / "analysis-native-migration-module", module=True))
     result.append(removal_compile_command(output / "analysis-removal-protocol"))
     result.append(removal_owner_compile_command(output / "analysis-removal-owner"))
+    result.append(removal_purge_compile_command(output / "analysis-removal-purge"))
     result.append(platform_compile_command(output / "analysis-platform"))
     result.append(archive_compile_command(output / "analysis-archive"))
     result.append(archive_v2_compile_command(output / "analysis-archive-v2-codec"))
@@ -744,6 +773,10 @@ def arm_includes(compiler: str, env: dict[str, str], *, default_newlib: bool = T
 def compile_entries(
     command: list[str], include_cache: dict[tuple[str, bool], list[str]], env: dict[str, str]
 ) -> list[CompileEntry]:
+    # Dependency discovery precedes the actual compile in some frozen build
+    # receipts. Analyze the compile entry, never the preprocessor-only pass.
+    if "-M" in command or "-MM" in command:
+        return []
     inputs = [item for item in command[1:] if not item.startswith("-") and item.endswith(".c")]
     if not inputs:
         return []
@@ -759,10 +792,18 @@ def compile_entries(
             or argument.startswith(("-Wl,", "-l", "-L"))
         ):
             continue
-        elif argument in ("-mthumb-interwork", "-Wa,--noexecstack", "-fno-merge-constants"):
+        elif argument in (
+            "-mthumb-interwork",
+            "-Wa,--noexecstack",
+            "-fno-merge-constants",
+            "-fno-tree-loop-distribute-patterns",
+            "-fstack-usage",
+        ):
             # GCC code-generation switches; Clang uses ARM/Thumb interworking by
             # default; the stack note and constant merging affect generation,
-            # not C analysis. Preserve these switches in the real GCC build.
+            # not C analysis. The resident core also forbids GCC loop-pattern
+            # libc calls and emits stack-usage receipts. Preserve these switches
+            # in the real GCC build.
             # Keep -mthumb/-marm and the ARM926 EABI settings intact.
             continue
         else:

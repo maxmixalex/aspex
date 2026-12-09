@@ -1,0 +1,219 @@
+"""Build the fixed resident purge core; this does not build a deployable SB.
+
+The exact ARM artifact measures linked code/rodata, relocation closure and the
+private stack. Original filesystem/chain/lease adapters remain required; this
+artifact must never be described as a tested original-firmware transaction.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+from tools.arm_image import read_arm_image
+from tools.axrt import pack
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCES = (
+    "finalizer/transaction/entry.S",
+    "migration/src/removal_codec.c",
+    "migration/src/removal_journal.c",
+    "migration/src/removal_owner.c",
+    "migration/src/removal_purge.c",
+    "bootstrap/src/sha256.c",
+    "finalizer/transaction/memory.c",
+)
+FLAGS = (
+    "-mcpu=arm926ej-s",
+    "-marm",
+    "-mthumb-interwork",
+    "-mfloat-abi=soft",
+    "-Os",
+    "-g0",
+    "-ffreestanding",
+    "-fno-builtin",
+    "-fno-tree-loop-distribute-patterns",
+    "-fno-pic",
+    "-fno-pie",
+    "-fno-ident",
+    "-fno-common",
+    "-fno-stack-protector",
+    "-fno-jump-tables",
+    "-fno-unwind-tables",
+    "-fno-asynchronous-unwind-tables",
+    "-ffunction-sections",
+    "-fdata-sections",
+    "-fstack-usage",
+    "-Wa,--noexecstack",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+)
+INCLUDES = (
+    "-Imigration/include",
+    "-Ibootstrap/include",
+    "-Iruntime/include",
+    "-Iruntime/src",
+    "-Isdk/include",
+    "-Iservices/include",
+)
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def build(output: Path, compiler: str = "arm-none-eabi-gcc") -> dict[str, Any]:
+    resolved = shutil.which(compiler)
+    if resolved is None:
+        raise ValueError("Select the pinned ARM compiler")
+    compiler = str(Path(resolved).resolve())
+    prefix = compiler.removesuffix("gcc")
+    output = output.resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    report: dict[str, Any] = {
+        "schema": "aspex.finalizer.resident-purge-core-build.v1",
+        "status": "started",
+        "firmware_adapter_linked": False,
+        "deployable_sb": False,
+        "guest_executed": False,
+        "physical_device_test": False,
+    }
+
+    def save() -> None:
+        (output / "build.json").write_text(json.dumps(report, indent=2) + "\n")
+
+    save()
+    commands: list[list[str]] = []
+    try:
+        with (output / "build.log").open("w") as log:
+
+            def run(command: list[str]) -> str:
+                commands.append(command)
+                log.write(repr(command) + "\n")
+                log.flush()
+                result = subprocess.run(
+                    command, cwd=ROOT, capture_output=True, text=True, check=False
+                )
+                log.write(result.stdout + result.stderr)
+                log.flush()
+                if result.returncode:
+                    raise RuntimeError(f"Build command exited {result.returncode}")
+                return result.stdout
+
+            report["compiler"] = run([compiler, "--version"])
+            objects = []
+            dependencies = set(SOURCES) | {
+                "integration/module.ld",
+                "finalizer/build_transaction_core.py",
+                "tools/arm_image.py",
+                "tools/axrt.py",
+            }
+            for index, source in enumerate(SOURCES):
+                obj = output / f"part-{index}.o"
+                dep = obj.with_suffix(".d")
+                run([compiler, *FLAGS, *INCLUDES, "-MM", "-MF", str(dep), source])
+                for item in dep.read_text().replace("\\\n", " ").split(":", 1)[1].split():
+                    path = (ROOT / item).resolve()
+                    dependencies.add(str(path.relative_to(ROOT)))
+            sources = {name: digest(ROOT / name) for name in sorted(dependencies)}
+            for index, source in enumerate(SOURCES):
+                obj = output / f"part-{index}.o"
+                run(
+                    [
+                        compiler,
+                        *FLAGS,
+                        *INCLUDES,
+                        "-c",
+                        source,
+                        "-o",
+                        str(obj),
+                    ]
+                )
+                objects.append(str(obj))
+            elf = output / "purge-core.elf"
+            run(
+                [
+                    compiler,
+                    *FLAGS,
+                    *objects,
+                    "-nostdlib",
+                    "-Wl,--emit-relocs,--build-id=none,--no-undefined,--gc-sections",
+                    "-Wl,--undefined=ax_removal_owner_init,--undefined=ax_removal_owner_backend",
+                    "-Wl,--undefined=ax_removal_owner_quiescent,--undefined=ax_removal_start",
+                    "-Wl,--undefined=ax_removal_mirror_terminal",
+                    "-Wl,-T,integration/module.ld",
+                    "-Wl,-Map," + str(output / "purge-core.map"),
+                    "-o",
+                    str(elf),
+                ]
+            )
+            symbols_text = run([prefix + "nm", "-n", str(elf)])
+            (output / "symbols.txt").write_text(symbols_text)
+            disassembly = run([prefix + "objdump", "-dr", str(elf)])
+            (output / "disassembly.txt").write_text(disassembly)
+            symbols = {
+                columns[2]: int(columns[0], 16)
+                for row in symbols_text.splitlines()
+                if len(columns := row.split()) == 3
+            }
+            if symbols["ax_purge_stack_top"] - symbols["ax_purge_stack_bottom"] != 16384:
+                raise ValueError("Private transaction stack extent changed")
+            if symbols["ax_purge_stack_top"] % 8 or symbols["ax_runtime_dispatch"]:
+                raise ValueError("Private stack/entry alignment changed")
+            image = read_arm_image(elf, entry_symbol="ax_runtime_dispatch")
+            metadata = pack(elf, output / "purge-core.axrt", 0xF1000001)
+            if sources != {name: digest(ROOT / name) for name in sources}:
+                raise ValueError("Source changed while compiling the core")
+            for name in sources:
+                target = output / "source-snapshot" / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((ROOT / name).read_bytes())
+            if sources != {name: digest(ROOT / name) for name in sources}:
+                raise ValueError("Source changed while freezing the build")
+            usage = {p.name: p.read_text() for p in sorted(output.glob("*.su"))}
+            report.update(
+                status="built-core-only",
+                axrt=metadata,
+                code_bytes=image["text"],
+                rodata_bytes=image["rodata"],
+                data_bytes=image["data"],
+                bss_bytes=image["bss"],
+                relocation_kinds=image["relocation_kinds"],
+                sources=sources,
+                private_stack_bytes=16384,
+                stack_guards_bytes=32,
+                individual_function_stack_usage=usage,
+                original_fs_stack_bound_verified=False,
+                all_callback_residency_verified=False,
+                capsule_and_adapter_memory_included=False,
+                elf_sha256=digest(elf),
+                symbols_sha256=digest(output / "symbols.txt"),
+                disassembly_sha256=digest(output / "disassembly.txt"),
+            )
+    except Exception as error:
+        report.update(status="failed", error=repr(error))
+        raise
+    finally:
+        report["commands"] = commands
+        save()
+    return report
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--cc", default="arm-none-eabi-gcc")
+    args = parser.parse_args()
+    result = build(args.output, args.cc)
+    print(json.dumps({key: result[key] for key in ("status", "axrt", "private_stack_bytes")}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

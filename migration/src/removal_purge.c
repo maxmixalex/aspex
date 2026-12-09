@@ -87,13 +87,13 @@ static int32_t capsule_valid(const struct ax_removal_purge* engine,
   for (uint32_t i = 0; i < sizeof(indexes); ++i)
     if (!equal(bytes + 32 + 32 * i, record->hash[indexes[i]], 32))
       return AX_REMOVAL_E_CONFLICT;
-  const uint8_t* previous = record->hash[AX_REMOVAL_TERMINAL_INVENTORY];
+  const uint8_t* previous = 0;
   struct ax_removal_purge_action item;
   for (uint32_t i = 0; i < record->total; ++i) {
     const uint8_t* current = bytes + AX_REMOVAL_PURGE_CAPSULE_HEADER + i * AX_REMOVAL_PURGE_BYTES;
     copy(item.wire, current, AX_REMOVAL_PURGE_BYTES);
     if (word(current + 8) != i || ax_removal_purge_digest(&item, digest) ||
-        !equal(current + 128, previous, 32))
+        (previous && !equal(current + 128, previous, 32)))
       return AX_REMOVAL_E_FORMAT;
     previous = current + 160;
     if (i == record->cursor && !equal(current, action->wire, AX_REMOVAL_PURGE_BYTES))
@@ -105,7 +105,9 @@ static int32_t capsule_valid(const struct ax_removal_purge* engine,
         return AX_REMOVAL_E_CONFLICT;
     }
   }
-  return AX_REMOVAL_OK;
+  return previous && equal(previous, record->hash[AX_REMOVAL_TERMINAL_INVENTORY], 32)
+             ? AX_REMOVAL_OK
+             : AX_REMOVAL_E_CONFLICT;
 }
 static int32_t fail(struct ax_removal_purge* engine, int32_t status) {
   if (!engine->poisoned)

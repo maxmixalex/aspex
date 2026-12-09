@@ -8,26 +8,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.test_catalog_control import ROOT, compile_command
+from migration.check_removal_purge import compile_command
 
 
 class RemovalPurge(unittest.TestCase):
     def test_ordering_restart_proofs_and_physical_owners(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aspex-removal-purge-") as temporary:
             binary = Path(temporary) / "purge"
-            command = compile_command(
-                [
-                    "migration/src/removal_codec.c",
-                    "migration/src/removal_journal.c",
-                    "migration/src/removal_owner.c",
-                    "migration/src/removal_purge.c",
-                    "bootstrap/src/sha256.c",
-                    "migration/tests/removal_purge_test.c",
-                ],
-                (),
-                binary,
-            )
-            command[1:1] = ["-I", str(ROOT / "runtime/src")]
+            command = compile_command(binary)
             compiled = subprocess.run(command, capture_output=True, text=True, check=False)
             self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
             checked = subprocess.run(

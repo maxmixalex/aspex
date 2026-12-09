@@ -8,13 +8,17 @@ existing meaning and do not link this code.
 
 An immutable `AXUPURG1` capsule binds the exact transaction, plan, native capture,
 independent backup receipt, active identity, finalizer, original firmware and
-pre-purge terminal inventory. Its complete SHA256 must equal the v2 record's
+final retained inventory. Its complete SHA256 must equal the v2 record's
 expected capsule. Each 320-byte action binds the exact UTF16 name, raw directory
 slot/SFN/token/first cluster, length, full content SHA256, complete chain SHA256,
 and inventories before and after the action. The twelve existing resource names
 are an exact allowlist; matching a name does not establish ownership. Capsule
 membership, inventory continuity and duplicate physical identities are checked
-before any callback. There is no editable authorization boolean.
+before any callback. The last action's post-inventory must equal the v2 terminal
+retained-inventory digest; it is not the full inventory before the first purge.
+Every pre-inventory, including the first, must separately match the fresh full
+inventory observed by the trusted verifier before any action intent or unlink.
+There is no editable authorization boolean.
 
 The engine requires a healthy, freshly reread v2 pair and an already verified
 `FINAL_PURGE_READY` or `FINAL_PURGING` record with zero typed actions. Ordinary
@@ -71,3 +75,22 @@ frontier and full readback of all three drives; unknown bytes require recovery.
 Pure-stock cold Apps, Program, Note, objects, HID and normal SAVE/OFF are the
 acceptance gate. Diagnostic park is not OFF, and leaving the control resources
 behind is not complete uninstall.
+
+`python -m finalizer.build_transaction_core --output <new-directory> --cc <gcc>`
+builds a separate AXRT **core-only** artifact. It retains the complete journal
+and owner functions, includes all compiler-generated copies, emits and validates
+every internal relocation, freezes compiler-discovered project dependencies,
+and records function stack usage. The ARM entry uses a separate aligned 16 KiB
+stack with two 16-byte guards and retains its module-busy state on any error.
+It restores the exact entry SP and callee registers before returning to its
+owning fence. The caller must keep the allocation on failure; this is not an
+automatic unload or manager return path.
+
+`python -m finalizer.check_transaction_core --build <build> --output <new-json>`
+executes the actual linked entry instructions in an isolated ARM CPU harness.
+Forty cases cover both entry alignments, ARM/Thumb returns, every guard word and
+failed/repeated entries. The step boundary is synthetic; the C engine is tested
+separately. Neither command starts a calculator model, provides an original
+filesystem adapter, proves all callback residency, or creates a deployable SB.
+The resident capsule, physical adapter state and original callback/IRQ stack
+costs still require a complete candidate budget and actual model evidence.
