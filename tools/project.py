@@ -546,7 +546,7 @@ def build(output: Path, env: dict[str, str]) -> None:
     run(
         [
             sys.executable,
-            "sdk/examples/overlay-pipeline/check_arm.py",
+            "sdk/examples/overlay-pipeline/check_pipeline_arm.py",
             "--build",
             str(output / "overlay-pipeline"),
         ],
