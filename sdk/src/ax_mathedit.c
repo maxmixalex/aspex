@@ -282,6 +282,7 @@ static uint16_t mark_text_span(struct axme_editor* e, uint16_t id, uint16_t begi
     e->source_spans[id] = ((uint32_t)end << 16) | begin;
   return end;
 }
+static int pure_text(const struct axm_tree*, uint16_t, unsigned);
 static uint16_t convert(struct axme_editor*, const struct axd_document*, uint16_t, int*, unsigned);
 static uint16_t sequence(struct axme_editor* e, const struct axd_document* d, uint16_t first,
                          unsigned count, enum axm_kind join, int* rc, unsigned depth) {
@@ -322,7 +323,17 @@ static uint16_t convert_inner(struct axme_editor* e, const struct axd_document* 
     if (length < 32) {
       memcpy(name, d->source + n.begin, length);
       name[length] = 0;
-      if (!axm_symbol_bitmap(name, bitmap)) {
+      if (!strcmp(name, "infty") || !strcmp(name, "minfty")) {
+        uint16_t infinity = new_node(e, AXM_CONSTANT, rc);
+        if (!*rc)
+          strcpy(e->tree.nodes[infinity].text, "infinity");
+        if (!strcmp(name, "minfty")) {
+          uint16_t minus = text_tree(e, "-", 1, rc);
+          return combine(e, AXM_ROW, minus, infinity, rc);
+        }
+        return infinity;
+      }
+      if (strcmp(name, "infinity") && !axm_symbol_bitmap(name, bitmap)) {
         uint16_t id = new_node(e, AXM_SYMBOL, rc);
         if (!*rc)
           strcpy(e->tree.nodes[id].text, name);
@@ -543,7 +554,7 @@ static uint16_t convert(struct axme_editor* e, const struct axd_document* d, uin
   uint16_t id = convert_inner(e, d, at, rc, depth);
   if (!*rc && e->source_spans) {
     const struct axd_node* n = &d->nodes[at];
-    if (n->kind == AXD_TEXT && e->tree.nodes[id].kind != AXM_SYMBOL)
+    if (n->kind == AXD_TEXT && pure_text(&e->tree, id, 0))
       (void)mark_text_span(e, id, n->begin);
     /* Forward endpoints identify an original semantic source node. */
     e->source_spans[id] = ((uint32_t)n->begin << 16) | n->end;
@@ -1458,8 +1469,11 @@ int axme_move(struct axme_editor* e, enum axm_direction direction) {
                  (direction == AXM_LEFT && !e->tree.cursor))) {
     int after = direction == AXM_RIGHT;
     uint16_t edge = enclosing_edge(&e->tree, leaf, leaf, after);
-    if (edge == AXM_NONE && leaf == e->tree.root && structural(e->tree.nodes[leaf].kind))
-      edge = leaf;
+    if (edge == AXM_NONE && structural(e->tree.nodes[leaf].kind)) {
+      uint16_t p = parent(&e->tree, leaf);
+      if (p == AXM_NONE || e->tree.nodes[p].kind == AXM_ROW)
+        edge = leaf;
+    }
     if (edge != AXM_NONE) {
       e->boundary_node = edge;
       e->boundary_after = (uint8_t)after;

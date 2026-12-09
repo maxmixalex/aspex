@@ -13,6 +13,7 @@ from pathlib import Path
 
 from check_engine import HERE, PROJECT
 from elftools.elf.elffile import ELFFile
+from elftools.elf.sections import SymbolTableSection
 
 FIELDS = (
     "matrices",
@@ -88,7 +89,13 @@ def profile(build: Path, out: Path) -> dict[str, object]:
     subprocess.run(command, check=True, capture_output=True)
     with obj.open("rb") as stream:
         elf = ELFFile(stream)
-        symbol = elf.get_section_by_name(".symtab").get_symbol_by_name("offsets")[0]
+        layout_symbols = elf.get_section_by_name(".symtab")
+        if not isinstance(layout_symbols, SymbolTableSection):
+            raise TypeError("Compiled matrix layout has no exact symbol table")
+        offsets = layout_symbols.get_symbol_by_name("offsets")
+        if not offsets or len(offsets) != 1:
+            raise ValueError("Compiled matrix layout offsets are absent or ambiguous")
+        symbol = offsets[0]
         data = elf.get_section(symbol["st_shndx"]).data()[
             symbol["st_value"] : symbol["st_value"] + symbol["st_size"]
         ]
@@ -102,6 +109,8 @@ def profile(build: Path, out: Path) -> dict[str, object]:
     }
     with (build / "engine/engine.elf").open("rb") as stream:
         table = ELFFile(stream).get_section_by_name(".symtab")
+        if not isinstance(table, SymbolTableSection):
+            raise TypeError("Production engine ELF has no exact symbol table")
         for key, prefix in names.items():
             matches = [
                 s

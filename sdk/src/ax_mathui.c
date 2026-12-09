@@ -740,7 +740,7 @@ static int serial(const struct axm_tree* t, uint16_t id, struct writer* w, unsig
     if (!strcmp(n->text, "i"))
       return append(w, w->dialect == AXM_EIGENMATH ? "sqrt(-1)" : "i");
     if (!strcmp(n->text, "infinity"))
-      return w->dialect == AXM_EIGENMATH ? AXM_UNSUPPORTED : append(w, "infinity");
+      return append(w, "infty");
     return AXM_INVALID;
   }
   int rc = 0;
@@ -864,8 +864,6 @@ static int serial(const struct axm_tree* t, uint16_t id, struct writer* w, unsig
     CHILD(2);
     PUT(")");
   } else if (n->kind == AXM_LIMIT) {
-    if (w->dialect == AXM_EIGENMATH)
-      return AXM_UNSUPPORTED;
     PUT("limit(");
     CHILD(0);
     PUT(",");

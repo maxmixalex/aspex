@@ -20,6 +20,9 @@ six-pixel cell, regardless of its ASCII identifier length. `symbol(theta)` is
 the variable `theta`; `constant(i)` is an atomic imaginary unit, serialized to
 `sqrt(-1)` for Eigenmath. `constant(e)` becomes `exp(1)`. `constant(ans)`
 displays `Ans` and becomes the CAS `last` value, independent of OS Home Ans.
+The engine names `infty`/`minfty` import as atomic positive/negative infinity;
+the neutral name remains `constant(infinity)`. The ordinary identifier
+`infinity` is not silently reinterpreted as an engine constant.
 
 `axme_layout`/`axme_render` use the same natural typography for edited input,
 imported results and history. Plain text uses the existing 6×7 ASCII callback;
@@ -130,13 +133,14 @@ bytes; the separately available original source spelling is not duplicated in it
 | Derivative | `d(body,var,order)` | Same |
 | Integral | `integral(body,var)` / `defint(body,var,lo,hi)` | Same |
 | Sum / product | `sum` / `product(body,var,lo,hi)` | Same |
-| Limit | `limit(body,var,target,direction)` | Unsupported; neutral preserved |
+| Limit | `limit(body,var,target,direction)` | Same call; the engine determines its supported forms |
 | Equation / system | `eq(left,right)` / `system(...)` | Standalone values unsupported; explicit `solve`/`nsolve` first arguments become residuals |
 | List | `list(...)` | Unsupported; never coerced to a tensor |
 | Vector / matrix | `vector(...)` / `matrix(vector(...),...)` | Tuples when both tensor axes are representable |
 | Singleton tensor axis | Explicit shape retained | Unsupported; never scalar |
 | Complex | `complex(real,imaginary)` | `real+imaginary*sqrt(-1)` with explicit grouping |
 | Constant / Greek symbol | `constant(i)` / `symbol(theta)` | `sqrt(-1)` / `theta` |
+| Infinity | `constant(infinity)` / `-constant(infinity)` | Reserved `infty` / `-infty`; printed `minfty` imports as negative infinity |
 | CAS answer | `constant(ans)` | `last` |
 
 `AXME_SOURCE` returns exact input before edits, then the neutral serialization.
@@ -158,8 +162,9 @@ does not invent variables or intervals, nor convert a standalone equation into
 an assignment or an implicit solve request.
 
 `AXME_EIGENMATH` is a deliberate conversion, not an assertion that every model
-construct is implemented by the engine. In particular a limit or equation value
-cannot silently become an unrelated engine operation. Unsupported conversion
+construct is implemented by the engine. Limits retain their explicit target
+and direction (`-1` left, `0` both, `1` right), and unsupported cases remain
+engine errors. An equation value cannot silently become an assignment. Unsupported conversion
 leaves the output untouched; callers retain source/checkpoint data and explain
 that the selected operation has no engine representation.
 

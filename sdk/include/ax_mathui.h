@@ -113,8 +113,8 @@ int axm_row_product(const struct axm_tree*, uint16_t row);
 int axm_symbol_bitmap(const char* name, uint8_t rows[7]);
 enum axm_dialect { AXM_EIGENMATH, AXM_NEUTRAL };
 /* NEUTRAL uses explicit list/vector/matrix/system/eq/limit calls. EIGENMATH
- * rejects semantic constructs the engine cannot express (notably limits,
- * equation values, lists, singleton tensor axes), instead of reinterpreting
+ * rejects semantic constructs the engine cannot express (equation values,
+ * lists, singleton tensor axes), instead of reinterpreting
  * them as assignments/scalars. Empty fields are rejected. Output is cleared
  * on failure; a NULL output measures the required bytes INCLUDING NUL. */
 int axm_serialize_ex(const struct axm_tree*, enum axm_dialect, char* output, size_t capacity,

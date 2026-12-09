@@ -50,15 +50,23 @@ def main() -> None:
             if sample % 2:
                 matrix[0], matrix[-1] = matrix[-1], matrix[0]
             equations = []
-            for row in matrix:
-                right = sum((a * b for a, b in zip(row, solution, strict=True)), Fraction())
-                left = "+".join(f"({a})*{x}" for a, x in zip(row, variables, strict=True))
-                equations.append(f"{left}=({right})" if sample % 2 else f"{left}-({right})")
+            for matrix_row in matrix:
+                right_hand_side = sum(
+                    (a * b for a, b in zip(matrix_row, solution, strict=True)), Fraction()
+                )
+                left_hand_side = "+".join(
+                    f"({a})*{x}" for a, x in zip(matrix_row, variables, strict=True)
+                )
+                equations.append(
+                    f"{left_hand_side}=({right_hand_side})"
+                    if sample % 2
+                    else f"{left_hand_side}-({right_hand_side})"
+                )
             expression = "solve((" + ",".join(equations) + "),(" + ",".join(variables) + "))"
             check(expression, "(" + ",".join(map(str, solution)) + ")")
-    for left, right in ((-7, 3), (0, 9), (-2, -1), (3, 3)):
-        expected = str(left) if left == right else f"({left},{right})"
-        check(f"solve((x-({left}))*(x-({right})),x)", expected)
+    for left_root, right_root in ((-7, 3), (0, 9), (-2, -1), (3, 3)):
+        expected = str(left_root) if left_root == right_root else f"({left_root},{right_root})"
+        check(f"solve((x-({left_root}))*(x-({right_root})),x)", expected)
     for expression, expected in (
         ("solve((x+y-3,2*x-y,3*x-3),(x,y))", "(1,2)"),
         ("solve((y-2,x+y-3),(x,y))", "(1,2)"),
@@ -80,12 +88,12 @@ def main() -> None:
         ("nsolve(cos(x)-x,x,0,1)", 0.7390851332151607),
         ("nsolve(1.0e-100*(x^2-2),x,0,2)", math.sqrt(2)),
     )
-    for expression, expected in numeric:
+    for expression, numeric_expected in numeric:
         row = execute(binary, expression, enabled=1)
         if row["evaluation_status"] or not math.isclose(
-            float(row["answer"]), expected, rel_tol=5e-10
+            float(row["answer"]), numeric_expected, rel_tol=5e-10
         ):
-            raise ValueError((expression, expected, row))
+            raise ValueError((expression, numeric_expected, row))
         records.append(row)
     for expression, error in (
         ("solve((x+y-3,2*x+2*y-7),(x,y))", "solve: inconsistent system"),

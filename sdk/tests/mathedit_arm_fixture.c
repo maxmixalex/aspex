@@ -131,6 +131,13 @@ int axme_contract_entry(void) {
   assert(axme_navigate(&e, selected, AXD_FIRST_CHILD) == selected);
   selected = axme_navigate(&e, selected, AXD_NEXT);
   assert(axme_extract(&e, selected, output, sizeof(output)) == 0 && !strcmp(output, "(1/2)"));
+  assert(axme_load(&e, "minfty", 6, 0) == 0 && axme_layout(&e) == 0);
+  assert(e.boxes[e.tree.root].width == 12);
+  assert(axme_export(&e, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "-infty"));
+  assert(axme_load(&e, "limit(x,x,infty,-1)", strlen("limit(x,x,infty,-1)"), 0) == 0);
+  assert(axme_export(&e, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "limit(x,x,infty,-1)"));
   /* Exercise grammar and geometric recursion well beyond a shallow sample. */
   char nested[192] = "theta";
   for (unsigned i = 0; i < 24; ++i) {

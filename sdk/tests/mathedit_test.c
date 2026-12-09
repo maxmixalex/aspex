@@ -214,10 +214,36 @@ int main(void) {
   assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
          !strcmp(output, "solve((((x+y)-(3)),((x-y)-(1))),(x,y))"));
   load("limit(x,x,0)");
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "limit(x,x,0,0)"));
+  source("limit(x,x,0)");
+  load("limit(x,x,infty,-1)");
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "limit(x,x,infty,-1)"));
+  load("infty");
+  assert(editor.tree.nodes[editor.tree.root].kind == AXM_CONSTANT);
+  assert(axme_export(&editor, AXME_NEUTRAL, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "constant(infinity)"));
+  load("minfty");
+  assert(width == 12);
+  assert(axme_extract(&editor, editor.tree.root, output, sizeof(output)) == 0 &&
+         !strcmp(output, "minfty"));
+  assert(axme_navigate(&editor, editor.tree.root, AXD_FIRST_CHILD) == editor.tree.root);
+  assert(axme_export(&editor, AXME_NEUTRAL, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "-constant(infinity)"));
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "-infty"));
+  assert(axme_move(&editor, AXM_RIGHT) == 0 && axme_insert(&editor, "+1", 2) == 0);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "-infty+1"));
+  assert(axme_undo(&editor) == 0);
+  source("minfty");
+  load("infinity");
+  assert(editor.tree.nodes[editor.tree.root].kind == AXM_TEXT);
+  load("list(1)");
   strcpy(output, "unchanged");
   assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == AXM_UNSUPPORTED &&
          !strcmp(output, "unchanged"));
-  source("limit(x,x,0)");
   load("x");
   assert(axme_constant(&editor, "i") == 0);
   assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
@@ -240,7 +266,8 @@ int main(void) {
   assert(axme_constant(&editor, "infinity") == 0);
   render();
   assert(width == 6);
-  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == AXM_UNSUPPORTED);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "infty"));
   load("x");
   assert(axme_constant(&editor, "ans") == 0);
   render();
