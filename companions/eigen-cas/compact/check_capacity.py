@@ -72,6 +72,38 @@ CASES = (
             "legendre(x,3,2)-15*x*(1-x^2)",
         )
     ),
+    *(
+        (expression, budget, status, answer)
+        for budget in (32768, 49152)
+        for expression, status, answer in (
+            ("solve(x^2=1,x)", 0, "(-1,1)\n"),
+            ("solve((2*x+y+z-2,x-2*y+z-15/2,3*x+y-z+7/2),(x,y,z))", 0, "(1/2,-2,3)\n"),
+            ("nsolve(cos(x)-x,x,0,1)", 0, "0.7390851332\n"),
+            ("solve((x+y-3,2*x+2*y-6),(x,y))", 1, "solve: underdetermined system"),
+            ("solve((x*y-1,x+y-2),(x,y))", 1, "solve: nonlinear system is not supported"),
+            ("x=7\nsolve((x+y-3,2*x-y),(x,y))\nx", 0, "(1,2)\n7\n"),
+        )
+    ),
+    *(
+        (expression, budget, status, answer)
+        for budget in (32768, 49152)
+        for expression, status, answer in (
+            ("2+3", 0, "5\n"),
+            ("last+1", 0, "6\n"),
+            ("a=11", 0, ""),
+            ("last", 0, "6\n"),
+            ("last=99", 1, "last is reserved for Ans"),
+            ("last", 0, "6\n"),
+            ("1/0", 1, "divide by zero"),
+            ("last", 0, "6\n"),
+            ("nsolve(cos(x)-x,x,0,1)", 6, "cancelled"),
+            ("last", 0, "6\n"),
+            ("x=quote(x)", 0, ""),
+            ("x", 0, "x\n"),
+            ("x=9", 0, ""),
+            ("last", 0, "x\n"),
+        )
+    ),
 )
 
 

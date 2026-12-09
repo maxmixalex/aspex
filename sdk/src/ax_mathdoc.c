@@ -44,7 +44,7 @@ static void child(struct parser* p, uint16_t parent, uint16_t id) {
   ++a->count;
 }
 static int enter(struct parser* p) {
-  if (++p->depth > AXD_MAX_DEPTH) {
+  if (++p->depth > ((p->flags & AXD_PARSE_NATURAL) ? 4u * AXD_LIMIT_DEPTH : AXD_MAX_DEPTH)) {
     p->status = AXD_DEPTH;
     return 0;
   }
@@ -366,7 +366,7 @@ static int basic(const struct axd_document* d) {
 }
 static int validate_node(const struct axd_document* d, uint16_t id, uint16_t parent, unsigned depth,
                          uint8_t* seen) {
-  if (id >= d->used || seen[id] || depth > AXD_MAX_DEPTH)
+  if (id >= d->used || seen[id] || depth > AXD_LIMIT_DEPTH)
     return AXD_INVALID;
   seen[id] = 1;
   const struct axd_node* n = &d->nodes[id];
@@ -735,7 +735,7 @@ int axd_render_ex(const struct axd_document* d, const struct axd_box* boxes, int
     return status;
   if (!boxes || !p || !p->text || !p->line)
     return AXD_INVALID;
-  int32_t margin = AXD_MAX_EXTENT * (AXD_MAX_DEPTH + 2);
+  int32_t margin = AXD_MAX_EXTENT * (AXD_LIMIT_DEPTH + 2);
   if (x < INT32_MIN + margin || x > INT32_MAX - margin || baseline < INT32_MIN + margin ||
       baseline > INT32_MAX - margin)
     return AXD_RANGE;
@@ -750,7 +750,7 @@ int axd_position(const struct axd_document* d, const struct axd_box* boxes, uint
   if (!basic(d) || !boxes || id >= d->used || !x || !baseline)
     return AXD_INVALID;
   int32_t dx = 0, dy = 0;
-  for (unsigned depth = 0; depth <= AXD_MAX_DEPTH; ++depth) {
+  for (unsigned depth = 0; depth <= AXD_LIMIT_DEPTH; ++depth) {
     if (!extent(&boxes[id]))
       return AXD_RANGE;
     dx += boxes[id].x;

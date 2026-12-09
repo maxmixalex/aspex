@@ -58,6 +58,12 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--output", type=Path, default=PROJECT / "build/cas-compact")
 parser.add_argument("--upstream", type=Path, default=ROOT / "eigenmath-upstream")
 parser.add_argument("--jobs", type=int, choices=range(1, 5), default=4)
+parser.add_argument(
+    "--matrix-policy",
+    choices=("auto", "paged", "legacy-paged"),
+    default="auto",
+    help="Reproducible matrix comparison build; production default is auto",
+)
 args = parser.parse_args()
 OUT = args.output.resolve()
 OUT.mkdir(parents=True, exist_ok=False)
@@ -88,6 +94,7 @@ def run(command: list[object]) -> str:
 
 run([sys.executable, SOURCE / "prepare_port.py"])
 profile = transform(SOURCE)
+profile["matrix_policy"] = args.matrix_policy
 PORT = SOURCE / "eigenmath-port"
 SYSROOT = Path(os.environ.get("ARM_SYSROOT", PROJECT / "toolchain/sysroot/usr")).resolve()
 PREFIX = str(SYSROOT / "bin/arm-none-eabi-")
@@ -110,6 +117,7 @@ FLAGS = [
     "-fno-builtin",
     "-DLINUX",
     "-DCAS_COMPONENT",
+    "-DCAS_MATRIX_POLICY=" + str(("auto", "paged", "legacy-paged").index(args.matrix_policy)),
     "-isystem",
     str(SYSROOT / "include/newlib"),
     *[
@@ -264,6 +272,7 @@ if ui.exists():
                 "ax_mathui.c",
                 "ax_mathdoc.c",
                 "ax_mathedit.c",
+                "ax_mathlayout.c",
                 "ax_ui.c",
                 "ax_object_reader.c",
                 "paged.c",
@@ -491,6 +500,7 @@ sdk_paths = [
             "sdk/src/ax_mathui.c",
             "sdk/src/ax_mathdoc.c",
             "sdk/src/ax_mathedit.c",
+            "sdk/src/ax_mathlayout.c",
             "sdk/src/ax_ui.c",
             "sdk/src/ax_object_reader.c",
             "tools/arm_image.py",

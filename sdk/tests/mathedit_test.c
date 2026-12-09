@@ -58,7 +58,7 @@ static void render(void) {
   top = -b->ascent;
   bottom = b->descent;
   struct axm_painter p = {NULL, text, line};
-  assert(axm_render(&editor.tree, editor.boxes, 0, 0, &p) == 0);
+  assert(axme_render(&editor, 0, 0, &p) == 0);
 }
 static void source(const char* expected) {
   assert(axme_export(&editor, AXME_SOURCE, output, sizeof(output), NULL) == 0);
@@ -88,6 +88,20 @@ int main(void) {
                            "A[1,2]",
                            "root(x,3)",
                            "constant(i)",
+                           "constant(ans)",
+                           "sum(x+1,x,1,n)",
+                           "sum(d(x+1,x,2),x,1/2,root(n,2))",
+                           "d(product(x+1,x,1,n),theta,root(n,2))",
+                           "limit(x,x,1/(n+1),root(n,2))",
+                           "d(x+1,x,2)",
+                           "complex(1,x+2)",
+                           "d(sqrt(theta)/(x^2+1),x,3)",
+                           "sum((1/(k+1))^(n^2),k,1,10)",
+                           "product(sqrt((k+1)/(k+2)),k,1,n)",
+                           "defint(1/(x^2+1),x,-constant(infinity),constant(infinity))",
+                           "limit((sin(theta)/theta)^2,theta,0,+1)",
+                           "A[(n+1)^2]",
+                           "abs(((1/(x+1),sqrt(theta)),(x^(1/(n+1)),root(2,n))))",
                            "symbol(theta)",
                            "pi+theta",
                            "x^-2",
@@ -100,6 +114,53 @@ int main(void) {
     assert(axme_load(&editor, again, strlen(again), 0) >= 0);
     render();
   }
+  /* Source spans follow displayed nodes through conversion, edits and undo. */
+  load("( x + 1 ) / sqrt( 3 )");
+  uint16_t original_root = editor.tree.root;
+  uint16_t numerator = axme_navigate(&editor, original_root, AXD_FIRST_CHILD);
+  uint16_t denominator = axme_navigate(&editor, numerator, AXD_NEXT);
+  assert(axme_navigate(&editor, denominator, AXD_PREVIOUS) == numerator);
+  assert(axme_navigate(&editor, numerator, AXD_PARENT) == original_root);
+  assert(axme_extract(&editor, numerator, output, sizeof(output)) == 0 &&
+         !strcmp(output, "( x + 1 )"));
+  assert(axme_extract(&editor, denominator, output, sizeof(output)) == 0 &&
+         !strcmp(output, "sqrt( 3 )"));
+  strcpy(output, "guard");
+  assert(axme_extract(&editor, numerator, output, 3) == AXM_FULL && !strcmp(output, "guard"));
+  assert(axme_insert(&editor, "4", 1) == 0 && editor.source_spans == NULL);
+  assert(axme_undo(&editor) == 0);
+  assert(axme_extract(&editor, numerator, output, sizeof(output)) == 0 &&
+         !strcmp(output, "( x + 1 )"));
+  load("12345678901234567890123456789012345678901234567890+(1/2)");
+  uint16_t whole = editor.tree.root;
+  uint16_t logical_left = axme_navigate(&editor, whole, AXD_FIRST_CHILD);
+  uint16_t logical_right = axme_navigate(&editor, logical_left, AXD_NEXT);
+  assert(axme_navigate(&editor, logical_left, AXD_FIRST_CHILD) == logical_left);
+  assert(axme_extract(&editor, logical_left, output, sizeof(output)) == 0 &&
+         !strcmp(output, "12345678901234567890123456789012345678901234567890"));
+  assert(axme_extract(&editor, logical_right, output, sizeof(output)) == 0 &&
+         !strcmp(output, "(1/2)"));
+  assert(axme_navigate(&editor, logical_right, AXD_PREVIOUS) == logical_left);
+  assert(axme_navigate(&editor, logical_right, AXD_PARENT) == whole);
+  assert(axme_insert(&editor, "3", 1) == 0 && axme_undo(&editor) == 0);
+  assert(axme_navigate(&editor, logical_left, AXD_NEXT) == logical_right);
+  assert(axme_extract(&editor, logical_right, output, sizeof(output)) == 0 &&
+         !strcmp(output, "(1/2)"));
+  /* Nested typography remains structural, without a fixed sample depth. */
+  char nested[512] = "theta";
+  for (unsigned i = 0; i < 24; ++i) {
+    size_t count = strlen(nested);
+    assert(count + 7 < sizeof(nested));
+    memmove(nested + 5, nested, count);
+    memcpy(nested, "sqrt(", 5);
+    nested[count + 5] = ')';
+    nested[count + 6] = 0;
+    load(nested);
+    assert(!editor.fallback && editor.tree.nodes[editor.tree.root].kind == AXM_ROOT);
+  }
+  load("x^(y^(z^(n^2)))");
+  assert(!editor.fallback);
+  render();
   load("((1,222),(10000,2))");
   int32_t centers[4] = {0};
   unsigned ci = 0;
@@ -110,6 +171,48 @@ int main(void) {
       centers[ci++] = x + editor.boxes[i].width / 2;
     }
   assert(ci == 4 && centers[0] == centers[2] && centers[1] == centers[3]);
+  load("x^2");
+  assert(editor.boxes[editor.tree.nodes[editor.tree.root].child[1]].width == 4 &&
+         editor.boxes[editor.tree.nodes[editor.tree.root].child[1]].ascent == 5);
+  render();
+  int32_t script_x, script_y, expected_x, expected_y;
+  assert(axm_position(&editor.tree, editor.boxes, editor.tree.selected, &expected_x, &expected_y) ==
+         0);
+  assert(axme_cursor_position(&editor, &script_x, &script_y) == 0 && script_x == expected_x + 4 &&
+         script_y == expected_y);
+  load("x+y");
+  assert(axme_select_node(&editor, editor.tree.root) == 0);
+  assert(axme_power(&editor, "2") == 0);
+  render();
+  assert(editor.boxes[editor.tree.root].x[0] == 6);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "((x+y)^(2))"));
+  load("x/2");
+  assert(axme_move(&editor, AXM_RIGHT) == 0);
+  assert(axme_insert(&editor, "3", 1) == 0);
+  render();
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "((x)/(2))*3"));
+  assert(axme_wrap(&editor, AXM_ROOT) == 0);
+  render();
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "((x)/(2))*sqrt(3)"));
+  load("x");
+  axme_history_limit(&editor, 1);
+  assert(axme_power(&editor, "2") == 0 && editor.boundary_node == editor.tree.root);
+  assert(axme_undo(&editor) == 0);
+  source("x");
+  assert(axme_redo(&editor) == 0);
+  assert(axme_insert(&editor, "+1", 2) == 0);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "((x)^(2))+1"));
+  axme_history_limit(&editor, 4);
+  load("solve(eq(x^2,1),x)");
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "solve(((((x)^(2)))-(1)),x)"));
+  load("solve(system(eq(x+y,3),eq(x-y,1)),vector(x,y))");
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "solve((((x+y)-(3)),((x-y)-(1))),(x,y))"));
   load("limit(x,x,0)");
   strcpy(output, "unchanged");
   assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == AXM_UNSUPPORTED &&
@@ -138,6 +241,32 @@ int main(void) {
   render();
   assert(width == 6);
   assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == AXM_UNSUPPORTED);
+  load("x");
+  assert(axme_constant(&editor, "ans") == 0);
+  render();
+  assert(width == 18);
+  assert(axme_export(&editor, AXME_NEUTRAL, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "constant(ans)"));
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "last"));
+  load("1+");
+  assert(axme_insert_constant(&editor, "ans") == 0);
+  render();
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "1+last"));
+  assert(axme_insert(&editor, "+2", 2) == 0);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "1+last+2"));
+  assert(axme_undo(&editor) == 0 && axme_undo(&editor) == 0);
+  source("1+");
+  load("23");
+  assert(axm_select(&editor.tree, editor.tree.root, 1) == 0);
+  assert(axme_insert_symbol(&editor, "theta") == 0);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "2*theta*3"));
+  assert(axme_insert_constant(&editor, "ans") == 0);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "2*theta*last*3"));
   load("list(1)");
   assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == AXM_UNSUPPORTED);
   load("x=1");

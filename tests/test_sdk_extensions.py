@@ -16,6 +16,7 @@ SOURCES = {
         "sdk/src/ax_mathui.c",
         "sdk/src/ax_mathdoc.c",
         "sdk/src/ax_mathedit.c",
+        "sdk/src/ax_mathlayout.c",
         "sdk/tests/mathedit_test.c",
     ),
     "mathdoc": ("sdk/src/ax_mathdoc.c", "sdk/tests/mathdoc_test.c"),

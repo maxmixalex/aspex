@@ -41,14 +41,19 @@ def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def build(original: Path, component: Path, output: Path, compiler: str) -> dict[str, Any]:
+def build(
+    original: Path, component: Path, output: Path, compiler: str, *, stock_chain: bool = False
+) -> dict[str, Any]:
     compiler = str(Path(shutil.which(compiler) or compiler).resolve(strict=True))
     prefix = compiler.removesuffix("gcc")
     component = component.resolve(strict=True)
     receipt = json.loads((component / "build.json").read_text())
     if (
-        receipt["status"] != "built-stock-journal-component"
-        or receipt["entry_target"] != "ax_stock_journal_trial"
+        receipt["status"]
+        != ("built-stock-chain-component" if stock_chain else "built-stock-journal-component")
+        or receipt["entry_target"]
+        != ("ax_stock_chain_trial" if stock_chain else "ax_stock_journal_trial")
+        or bool(receipt.get("stock_chain_adapter_linked")) != stock_chain
         or not receipt["stock_journal_adapter_linked"]
         or receipt["stock_purge_adapter_linked"]
         or receipt["deployable_sb"]
@@ -131,14 +136,22 @@ def build(original: Path, component: Path, output: Path, compiler: str) -> dict[
                 ):
                     raise ValueError("Mutable or noncontiguous immutable loader")
     candidate, packed = assemble(original.read_bytes(), addon)
-    target = output / "aspex-journal-model-only-rev19148.sb"
+    target = output / (
+        "aspex-chain-model-only-rev19148.sb"
+        if stock_chain
+        else "aspex-journal-model-only-rev19148.sb"
+    )
     target.write_bytes(candidate)
     if frozen != {name: sha(ROOT / name) for name in frozen}:
         raise ValueError("Image source changed during build")
     report = {
-        "schema": "aspex.finalizer.journal-model-image.v1",
+        "schema": "aspex.finalizer.chain-model-image.v1"
+        if stock_chain
+        else "aspex.finalizer.journal-model-image.v1",
         "status": "built-and-verified",
-        "stage": "synthetic-preparing-journal-original-io-v1",
+        "stage": "readonly-original-allocation-chain-v1"
+        if stock_chain
+        else "synthetic-preparing-journal-original-io-v1",
         "model_only": True,
         "physical_device_test": False,
         "uninstall_available": False,
@@ -163,8 +176,11 @@ def main() -> None:
     parser.add_argument("--component", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--cc", default="arm-none-eabi-gcc")
+    parser.add_argument("--stock-chain", action="store_true")
     args = parser.parse_args()
-    report = build(args.original, args.component, args.output, args.cc)
+    report = build(
+        args.original, args.component, args.output, args.cc, stock_chain=args.stock_chain
+    )
     print(json.dumps({key: report[key] for key in ("status", "candidate_sha256", "model_only")}))
 
 

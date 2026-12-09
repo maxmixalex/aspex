@@ -15,12 +15,12 @@
 static uint8_t pixels[32u * 127u], gradient[64u * 8u];
 static struct axg_image canvas = {pixels, sizeof(pixels), 32, 256, 127, AXG_MONO1};
 static struct axm_node nodes[EDIT_NODES];
-static struct axm_box boxes[EDIT_NODES];
-static uint8_t workspace[EDIT_NODES];
-static struct axm_tree tree;
-static struct axd_node document_nodes[DOCUMENT_NODES];
+/* Both views share one document painter and bounded layout workspace. */
 static struct axd_box document_boxes[DOCUMENT_NODES];
 static uint8_t document_workspace[DOCUMENT_NODES];
+static char editor_source[128];
+static struct axm_tree tree;
+static struct axd_node document_nodes[DOCUMENT_NODES];
 static struct axd_document document;
 static uint16_t document_selection;
 static unsigned page, document_page, document_mode, input_digit = 1;
@@ -37,8 +37,6 @@ struct drawing {
   const struct ax_graphics_api* graphics;
   const struct ax_text_service* text;
   void *surface, *graphics_context, *text_context;
-  int32_t cursor_x, cursor_y;
-  unsigned cursor_found;
   struct axui controls;
 };
 
@@ -46,13 +44,8 @@ static void label(int32_t x, int32_t y, const char* text) {
   (void)axg_text(&canvas, x, y, text, strlen(text), 255);
 }
 static void math_text(void* opaque, int32_t x, int32_t baseline, const char* text, size_t length) {
-  struct drawing* drawing = opaque;
+  (void)opaque;
   (void)axg_text(&canvas, x, baseline - 7, text, length, 255);
-  if (!document_mode && text == nodes[tree.selected].text) {
-    drawing->cursor_x = x + (int32_t)tree.cursor * 6;
-    drawing->cursor_y = baseline;
-    drawing->cursor_found = 1;
-  }
 }
 static void math_line(void* opaque, int32_t x, int32_t y, int32_t x2, int32_t y2) {
   (void)opaque;
@@ -96,12 +89,133 @@ static int set_template(void) {
 }
 static int set_document(void) {
   const char* source = documents[document_page];
-  if (axd_parse(&document, source, strlen(source), document_nodes, DOCUMENT_NODES) ||
-      axd_layout(&document, document_boxes, DOCUMENT_NODES, document_workspace,
-                 sizeof(document_workspace)))
+  if (axd_parse(&document, source, strlen(source), document_nodes, DOCUMENT_NODES))
     return 0;
   document_selection = document.root;
   return 1;
+}
+/* This small example's six templates are shallow. Retain their editable
+ * fields, and describe them to the same source-span painter used by results.
+ * No duplicate renderer or CAS exporter is linked into the demonstration. */
+static void attach(uint16_t parent, uint16_t child) {
+  struct axd_node* p = &document_nodes[parent];
+  if (p->first == AXD_NONE)
+    p->first = child;
+  else {
+    uint16_t tail = p->first;
+    while (document_nodes[tail].next != AXD_NONE)
+      tail = document_nodes[tail].next;
+    document_nodes[tail].next = child;
+  }
+  document_nodes[child].parent = parent;
+  ++p->count;
+}
+static int editor_document(void) {
+  if (tree.used > 5 || tree.root >= tree.used)
+    return 0;
+  unsigned length = 0;
+  for (uint16_t i = 0; i < tree.used; ++i) {
+    size_t bytes = strlen(nodes[i].text);
+    if (i != tree.root && nodes[i].kind != AXM_TEXT)
+      return 0;
+    if (length + (bytes ? bytes : 1) > sizeof(editor_source))
+      return 0;
+    uint16_t begin = (uint16_t)length;
+    if (bytes) {
+      memcpy(editor_source + length, nodes[i].text, bytes);
+      length += (unsigned)bytes;
+    } else
+      editor_source[length++] = '_';
+    document_nodes[i] = (struct axd_node){.kind = AXD_TEXT,
+                                          .parent = AXD_NONE,
+                                          .first = AXD_NONE,
+                                          .next = AXD_NONE,
+                                          .begin = begin,
+                                          .end = (uint16_t)length};
+  }
+  document = (struct axd_document){editor_source,  document_nodes, (uint16_t)length,
+                                   DOCUMENT_NODES, tree.used,      tree.root};
+  struct axd_node* root = &document_nodes[tree.root];
+  enum axm_kind kind = nodes[tree.root].kind;
+  if (kind == AXM_TEXT)
+    return 1;
+  if (kind != AXM_FRACTION && kind != AXM_POWER && kind != AXM_ROOT && kind != AXM_MATRIX2 &&
+      kind != AXM_INTEGRAL && kind != AXM_SUM)
+    return 0;
+  root->begin = 0;
+  root->end = (uint16_t)length;
+  if (kind == AXM_MATRIX2) {
+    root->kind = AXD_MATRIX;
+    root->rows = root->columns = 2;
+    for (unsigned row = 0; row < 2; ++row) {
+      uint16_t id = document.used++;
+      document_nodes[id] = (struct axd_node){.kind = AXD_MATRIX_ROW,
+                                             .parent = AXD_NONE,
+                                             .first = AXD_NONE,
+                                             .next = AXD_NONE,
+                                             .end = (uint16_t)length,
+                                             .rows = 1,
+                                             .columns = 2};
+      attach(tree.root, id);
+      attach(id, nodes[tree.root].child[row * 2]);
+      attach(id, nodes[tree.root].child[row * 2 + 1]);
+    }
+  } else if (kind == AXM_SUM || kind == AXM_INTEGRAL) {
+    root->kind = kind == AXM_SUM ? AXD_SUM : AXD_INTEGRAL;
+    uint16_t name = document.used++;
+    document_nodes[name] = document_nodes[nodes[tree.root].child[0]];
+    attach(tree.root, name); /* Hidden function-name span required by AXD. */
+    const unsigned order[] = {0, 3, 1, 2};
+    for (unsigned i = 0; i < 4; ++i)
+      attach(tree.root, nodes[tree.root].child[order[i]]);
+  } else {
+    root->kind = kind == AXM_FRACTION ? AXD_FRACTION : kind == AXM_POWER ? AXD_POWER : AXD_ROOT;
+    for (unsigned i = 0; i < (kind == AXM_ROOT ? 1u : 2u); ++i)
+      attach(tree.root, nodes[tree.root].child[i]);
+  }
+  return 1;
+}
+static int move_field(enum axm_direction direction) {
+  size_t length = strlen(nodes[tree.selected].text);
+  if (direction == AXM_LEFT && tree.cursor)
+    return axm_select(&tree, tree.selected, tree.cursor - 1);
+  if (direction == AXM_RIGHT && tree.cursor < length)
+    return axm_select(&tree, tree.selected, tree.cursor + 1);
+  uint16_t target = tree.selected;
+  int32_t x, y, score = INT32_MAX;
+  if (axd_position(&document, document_boxes, tree.selected, &x, &y))
+    return AXM_INVALID;
+  x += document_boxes[tree.selected].width / 2;
+  for (unsigned i = 0; i < 4; ++i) {
+    uint16_t child = nodes[tree.root].child[i];
+    if (child == AXM_NONE)
+      break;
+    if (direction == AXM_LEFT || direction == AXM_RIGHT) {
+      if (child == tree.selected) {
+        unsigned next = direction == AXM_LEFT ? i ? i - 1 : i : i < 3 ? i + 1 : i;
+        if (nodes[tree.root].child[next] != AXM_NONE)
+          target = nodes[tree.root].child[next];
+        break;
+      }
+    } else {
+      int32_t xx, yy;
+      if (axd_position(&document, document_boxes, child, &xx, &yy))
+        return AXM_INVALID;
+      int32_t dx = xx + document_boxes[child].width / 2 - x, dy = yy - y;
+      if ((direction == AXM_UP && dy >= 0) || (direction == AXM_DOWN && dy <= 0))
+        continue;
+      int32_t distance = (dx < 0 ? -dx : dx) + 4 * (dy < 0 ? -dy : dy);
+      if (distance < score) {
+        score = distance;
+        target = child;
+      }
+    }
+  }
+  if (target == tree.selected)
+    return AXM_OK;
+  length = strlen(nodes[target].text);
+  size_t cursor = direction == AXM_LEFT ? length : direction == AXM_RIGHT ? 0 : tree.cursor;
+  return axm_select(&tree, target, cursor > length ? length : cursor);
 }
 static ax_status service(const struct ax_api* api, ax_u32 id, ax_u32 bytes,
                          struct ax_service* result) {
@@ -220,27 +334,26 @@ static ax_status draw(struct drawing* drawing) {
   label(78, 32, document_mode ? "RESULT" : template_names[page]);
   if (font_missing_count)
     label(166, 32, "FONT SUB");
-  drawing->cursor_found = 0;
   selected_source[0] = 0;
-  int32_t width, ascent, descent;
   if (document_mode) {
-    const struct axd_box* box = &document_boxes[document.root];
-    width = box->width;
-    ascent = box->ascent;
-    descent = box->descent;
-  } else {
-    if (axm_layout(&tree, boxes, EDIT_NODES, workspace, sizeof(workspace), NULL, NULL))
+    uint16_t retained = document_selection;
+    if (!set_document())
       return AX_E_TYPE;
-    width = boxes[tree.root].width;
-    ascent = boxes[tree.root].ascent;
-    descent = boxes[tree.root].descent;
-  }
+    document_selection = retained < document.used ? retained : document.root;
+  } else if (!editor_document())
+    return AX_E_TYPE;
+  if (axd_layout(&document, document_boxes, DOCUMENT_NODES, document_workspace,
+                 sizeof(document_workspace)))
+    return AX_E_TYPE;
+  const struct axd_box* box = &document_boxes[document.root];
+  int32_t width = box->width, ascent = box->ascent, descent = box->descent;
   if (width <= 240 && ascent + descent <= 46) {
     int32_t x = (256 - width) / 2, baseline = 44 + (48 - ascent - descent) / 2 + ascent;
+    const struct axd_painter painter = {drawing, math_text, math_line};
+    if (axd_render_ex(&document, document_boxes, x, baseline, &painter, document_workspace,
+                      sizeof(document_workspace)))
+      return AX_E_TYPE;
     if (document_mode) {
-      const struct axd_painter painter = {drawing, math_text, math_line};
-      if (axd_render(&document, document_boxes, x, baseline, &painter))
-        return AX_E_TYPE;
       int32_t sx, sy;
       if (axd_position(&document, document_boxes, document_selection, &sx, &sy))
         return AX_E_TYPE;
@@ -250,14 +363,15 @@ static ax_status draw(struct drawing* drawing) {
       if (axd_extract(&document, document_selection, selected_source, sizeof(selected_source)))
         return AX_E_TYPE;
     } else {
-      const struct axm_painter painter = {drawing, math_text, math_line};
-      if (axm_render(&tree, boxes, x, baseline, &painter))
+      int32_t sx, sy;
+      if (axd_position(&document, document_boxes, tree.selected, &sx, &sy))
         return AX_E_TYPE;
-      if (drawing->cursor_found)
-        math_line(NULL, drawing->cursor_x, drawing->cursor_y - 7, drawing->cursor_x,
-                  drawing->cursor_y + 2);
-      if (axm_serialize(&tree, selected_source, sizeof(selected_source)))
-        selected_source[0] = 0;
+      sx += x + (int32_t)tree.cursor * 6;
+      sy += baseline;
+      math_line(NULL, sx, sy - 7, sx, sy + 2);
+      /* This graphics demonstration reads the selected field; a CAS dialect
+       * exporter is not part of its executable dependency closure. */
+      strcpy(selected_source, nodes[tree.selected].text);
     }
   } else {
     label(4, 63, "Layout exceeds view; F5 deletes");
@@ -317,7 +431,7 @@ static int action(ax_u32 key) {
                                      : key == AX_KEY_DOWN ? AXM_DOWN
                                      : key == AX_KEY_LEFT ? AXM_LEFT
                                                           : AXM_RIGHT;
-      status = axm_move(&tree, boxes, direction);
+      status = move_field(direction);
     }
     if (status)
       message = "Editor capacity reached; F5 deletes";

@@ -63,3 +63,21 @@ These are component and ABI results. The new combined CAS has not yet passed
 original-OS key/LCD acceptance or physical-device acceptance. Actual final
 candidate screenshots and continuous operation evidence must be collected
 from the same frozen build before claiming product completion.
+
+## Unified input and result layout
+
+Both panes now use `axme_layout` and `axme_render`, including the smaller script
+font, stretched delimiters and explicit multiplication between adjacent
+structures. The earlier fixed source-document buffer was removed. A separate
+application-owned result model retains exact source spans, skips internal
+operator/concatenation nodes during navigation and releases all allocations at
+the same overlay return boundary as the input editor. Long atomic values keep
+their complete paged text view.
+
+Square is one undoable edit. Shift plus the physical negative-sign key inserts
+the protected CAS Ans value without replacing adjacent input; it is independent
+of original Home Ans. The UI contract now covers nested fractions, fractional
+exponents, atomic square/undo, `1+Ans`, full-result pages, exact subexpression
+reuse and visible complete upper/lower script glyphs. The real production key
+loop passes ASan/UBSan with zero outstanding model allocations after each return.
+This remains a synthetic drawing contract, not original-LCD acceptance.

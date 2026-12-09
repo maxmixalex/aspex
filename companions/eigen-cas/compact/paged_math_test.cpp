@@ -137,6 +137,8 @@ static ax_u32 key_wait(ax_u32 timeout) {
   assert(!callbacks_forbidden);
   assert(!timeout);
   ++polls;
+  if (!strcmp(fault, "cancel-poll") && polls > after)
+    return AX_KEY_ON_C;
   if (!strcmp(fault, "cancel-ram") && memory && !file_owned && polls > after)
     return AX_KEY_ON_C;
   return !strcmp(fault, "cancel") && io_calls > after ? AX_KEY_ON_C : AX_KEY_NONE;
@@ -199,12 +201,21 @@ int main(int argc, char** argv) {
   assert(strlen(expression) < sizeof(view.expression));
   memcpy(view.expression, expression, strlen(expression) + 1);
   char session[CAS_SESSION_BYTES] = "a=7\n";
+  const char* supplied_session = std::getenv("ASPEX_TEST_SESSION");
+  if (supplied_session) {
+    assert(strlen(supplied_session) < sizeof(session));
+    strcpy(session, supplied_session);
+  }
+  char previous_session[CAS_SESSION_BYTES];
+  strcpy(previous_session, session);
+  const char* supplied_heap = std::getenv("ASPEX_TEST_HEAP");
+  size_t heap_budget = supplied_heap ? std::strtoul(supplied_heap, NULL, 10) : 512u * 1024u;
   struct cas_evaluation evaluation = {CAS_PHASE_VERSION,
                                       sizeof(evaluation),
                                       &view,
                                       session,
                                       sizeof(session),
-                                      512u * 1024u,
+                                      heap_budget,
                                       1000000,
                                       0,
                                       0,
@@ -249,7 +260,9 @@ int main(int argc, char** argv) {
     assert(result == AX_OK && !memory && !file_owned && !stream_live && !evaluation.live_bytes);
   }
   if (evaluation.status != EIGEN_OK)
-    assert(!strcmp(session, "a=7\n"));
+    assert(!strcmp(session, previous_session));
+  char committed_session[CAS_SESSION_BYTES];
+  strcpy(committed_session, session);
   char answer[CAS_ANSWER_BYTES];
   memcpy(answer, view.answer, strlen(view.answer) + 1);
   int saved_status = evaluation.status;
@@ -257,9 +270,9 @@ int main(int argc, char** argv) {
   unsigned saved_reads = reads, saved_writes = writes, saved_seeks = seeks, saved_io = io_calls;
   if (evaluation.status != EIGEN_OK && !stats.retained) {
     fault = "none";
-    strcpy(view.expression, "a+1");
+    strcpy(view.expression, "2+2");
     assert(cas_engine_entry(&api, &host, &evaluation) == AX_OK && evaluation.status == EIGEN_OK &&
-           !strcmp(view.answer, "8\n") && !memory && !file_owned && !evaluation.live_bytes);
+           !strcmp(view.answer, "4\n") && !memory && !file_owned && !evaluation.live_bytes);
   }
   /* The runner receives JSON via independently escaped strings, not printf
    * interpolation of an expression or error message. */
@@ -269,6 +282,6 @@ int main(int argc, char** argv) {
               saved_seeks, saved_io, stats.ram_matrices, stats.row_cached_matrices);
   std::fputs(answer, stdout);
   std::putchar('\036');
-  std::fputs(session, stdout);
+  std::fputs(committed_session, stdout);
   return 0;
 }

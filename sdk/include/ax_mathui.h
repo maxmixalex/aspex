@@ -86,6 +86,14 @@ int axm_layout(const struct axm_tree*, struct axm_box*, size_t box_count, uint8_
                size_t workspace_bytes, axm_measure_text, void*);
 int axm_render(const struct axm_tree*, const struct axm_box*, int32_t x, int32_t baseline,
                const struct axm_painter*);
+/* Natural typography uses the same model/box/painter ABI, with 3x5 script
+ * glyphs drawn by line callbacks and a four-pixel script cell. Script size has
+ * a legible floor; nested scripts retain structural offsets. All rules and
+ * large symbols follow their measured children. Match these two entry points. */
+int axm_layout_natural(const struct axm_tree*, struct axm_box*, size_t count, uint8_t* workspace,
+                       size_t bytes);
+int axm_render_natural(const struct axm_tree*, const struct axm_box*, int32_t x, int32_t baseline,
+                       const struct axm_painter*);
 /* Bounded conventional CAS text: sqrt, power, quotient,2x2 tuple, definite
  * integral(body,var,lo,hi),sum(body,var,lo,hi). Empty leaves are invalid. */
 int axm_serialize(const struct axm_tree*, char* output, size_t capacity);
@@ -94,9 +102,12 @@ int axm_serialize(const struct axm_tree*, char* output, size_t capacity);
  * nth-root(body,index); complex(real,imag); indefinite-integral(body,var).
  * VECTOR/LIST/MATRIX/SYSTEM own one child. COMMA joins cells; STACK joins
  * rows/equations. FUNCTION uses text as an ASCII function identifier.
- * CONSTANT text is one of pi,e,i,infinity. The original eight kinds retain
+ * CONSTANT text is one of pi,e,i,infinity,ans. The original eight kinds retain
  * their values and binary layout. */
 unsigned axm_child_count(enum axm_kind);
+/* ROW concatenates raw text fragments; juxtaposed structured operands require
+ * multiplication. This shared predicate keeps rendering and export consistent. */
+int axm_row_product(const struct axm_tree*, uint16_t row);
 /* Original 5x7 mathematical glyphs. Symbols retain ASCII semantic names and
  * occupy one six-pixel cell, independently of their identifier byte length. */
 int axm_symbol_bitmap(const char* name, uint8_t rows[7]);

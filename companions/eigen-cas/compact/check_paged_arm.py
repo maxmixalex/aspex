@@ -71,7 +71,7 @@ CASES = (
 )
 
 
-def prepare(build: Path, output: Path) -> tuple[Path, dict[str, Any]]:
+def prepare(build: Path, output: Path, comparison: bool = False) -> tuple[Path, dict[str, Any]]:
     receipt = cast(dict[str, Any], json.loads((build / "build.json").read_text()))
     for name in (
         "paged_math_contract.c",
@@ -97,6 +97,8 @@ def prepare(build: Path, output: Path) -> tuple[Path, dict[str, Any]]:
         else x
         for x in original_compile
     ]
+    if comparison:
+        compile_command.insert(1, "-DCAS_MATRIX_COMPARISON")
     link_command = [
         str(elf)
         if x.endswith("/phase-contract.elf")
@@ -119,8 +121,14 @@ def prepare(build: Path, output: Path) -> tuple[Path, dict[str, Any]]:
     return elf, receipt
 
 
-def execute(build: Path, output: Path) -> dict[str, Any]:
-    elf_path, receipt = prepare(build, output)
+def execute(build: Path, output: Path, comparison: bool = False) -> dict[str, Any]:
+    elf_path, receipt = prepare(build, output, comparison)
+    policy = receipt["profile"].get("matrix_policy", "auto")
+    cases = (
+        tuple((0, "16777216\n", budget, policy != "auto") for budget in (32768, 49152))
+        if comparison
+        else CASES
+    )
     machine = create_arm_machine(UC_ARCH_ARM, UC_MODE_ARM)
     machine.ctl_set_cpu_model(UC_CPU_ARM_926)
     with elf_path.open("rb") as stream:
@@ -161,10 +169,10 @@ def execute(build: Path, output: Path) -> dict[str, Any]:
     def checkpoint(cpu: ArmMachine, address: int, size: int, opaque: object) -> None:
         del cpu, address, size, opaque
         count = scalar("paged_cases")
-        if count != len(records) + 1 or count > len(CASES):
+        if count != len(records) + 1 or count > len(cases):
             raise RuntimeError("Pager case sequence changed")
         row = record(count - 1)
-        status, answer, budget, paging = CASES[count - 1]
+        status, answer, budget, paging = cases[count - 1]
         if (
             row["status"] != status
             or row["answer"] != answer
@@ -176,13 +184,21 @@ def execute(build: Path, output: Path) -> dict[str, Any]:
             raise RuntimeError("Mathematical matrix did not use backing I/O")
         if scalar("fixture_live") or scalar("fixture_file_open"):
             raise RuntimeError("Completed invocation retained a Core fixture owner")
-        if count in (18, 19, 24):
+        if not comparison and count in (18, 19, 24):
             if not row["entry_result"] or not row["retained_ram"]:
                 raise RuntimeError("Terminal owner was erased before scope cleanup")
         elif row["entry_result"] or row["retained_ram"] or row["retained_file"]:
             raise RuntimeError("Ordinary evaluation failed to release its owner")
-        if count in (20, 21, 22, 24) and (row["reads"] or row["writes"] or row["closes"]):
+        if (
+            not comparison
+            and count in (20, 21, 22, 24)
+            and (row["reads"] or row["writes"] or row["closes"])
+        ):
             raise RuntimeError("Resident matrix unexpectedly used a transient file")
+        if comparison:
+            expected = {"auto": (0, 0), "paged": (888, 72), "legacy-paged": (2160, 1232)}[policy]
+            if (row["reads"], row["writes"]) != expected:
+                raise RuntimeError("Compiled matrix policy did not take its declared I/O sequence")
         records.append(row)
         save(
             output / "progress.json",
@@ -206,7 +222,7 @@ def execute(build: Path, output: Path) -> dict[str, Any]:
         and machine.reg_read(UC_ARM_REG_R0) == 0
         and machine.reg_read(UC_ARM_REG_SP) == stack + STACK_BYTES
         and [machine.reg_read(r) for r in SAVED] == preserved
-        and len(records) == len(CASES)
+        and len(records) == len(cases)
         and first >= 32
         and not scalar("fixture_live")
         and not scalar("fixture_file_open")
@@ -233,8 +249,10 @@ def execute(build: Path, output: Path) -> dict[str, Any]:
         "file_handles_live_at_return": scalar("fixture_file_open"),
         "runner_sha256": sha(Path(__file__)),
         "completed_cases": len(records),
+        "matrix_policy": policy,
+        "matrix_comparison": comparison,
         "cases": records,
-        "pending_case": record(len(records)) if len(records) < len(CASES) else None,
+        "pending_case": record(len(records)) if len(records) < len(cases) else None,
         "host_seconds": round(time.monotonic() - started, 3),
     }
     save(output / "contract.json", report)
@@ -245,9 +263,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build", type=Path)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--comparison", action="store_true")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=False)
-    report = execute(args.build.resolve(), args.out.resolve())
+    report = execute(args.build.resolve(), args.out.resolve(), args.comparison)
     print(json.dumps(report, indent=2))
     if report["status"] != "PASS":
         raise SystemExit(1)

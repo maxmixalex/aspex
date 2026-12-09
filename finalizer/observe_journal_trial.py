@@ -79,17 +79,32 @@ def observe(
     libraries: Path,
     output: Path,
     seconds: float,
+    *,
+    stock_chain: bool = False,
 ) -> dict[str, Any]:
     image = json.loads((candidate / "candidate.json").read_text())
-    if image["schema"] != "aspex.finalizer.journal-model-image.v1" or not image["model_only"]:
+    expected_schema = (
+        "aspex.finalizer.chain-model-image.v1"
+        if stock_chain
+        else "aspex.finalizer.journal-model-image.v1"
+    )
+    if image["schema"] != expected_schema or not image["model_only"]:
         raise ValueError("Expected the separate model journal image")
-    sb = candidate / "aspex-journal-model-only-rev19148.sb"
+    sb = candidate / (
+        "aspex-chain-model-only-rev19148.sb"
+        if stock_chain
+        else "aspex-journal-model-only-rev19148.sb"
+    )
     if digest(sb) != image["candidate_sha256"]:
         raise ValueError("Candidate changed")
     component = Path(image["component_directory"])
     if digest(component / "build.json") != image["component_receipt_sha256"]:
         raise ValueError("Component receipt changed")
     build = json.loads((component / "build.json").read_text())
+    if build["entry_target"] != (
+        "ax_stock_chain_trial" if stock_chain else "ax_stock_journal_trial"
+    ):
+        raise ValueError("Component entry differs from selected trial")
     if digest(component / "purge-core.elf") != build["elf_sha256"]:
         raise ValueError("Component ELF changed")
     if digest(component / "symbols.txt") != build["symbols_sha256"]:
@@ -102,10 +117,12 @@ def observe(
     linked = read_arm_image(component / "purge-core.elf", entry_symbol="ax_runtime_dispatch")
     identity = check_model(binary, receipt)
     holders: list[Any] = []
-    stages: list[dict[str, int]] = []
+    stages: list[dict[str, Any]] = []
     events: list[dict[str, Any]] = []
     result: dict[str, Any] = {
-        "schema": "aspex.finalizer.journal-model-observation.v1",
+        "schema": "aspex.finalizer.chain-model-observation.v1"
+        if stock_chain
+        else "aspex.finalizer.journal-model-observation.v1",
         "status": "started",
         "candidate_sha256": image["candidate_sha256"],
         "seed_sha256": digest(seed),
@@ -138,6 +155,16 @@ def observe(
                 0x108408: "cache",
                 0x3B5A80: "media",
             }
+            self.forbidden = {0x3B0944, 0x28F76, 0x3B0828} if stock_chain else set()
+            if stock_chain:
+                self.apis = {
+                    0x3B0D58: "first",
+                    0x108720: "chain_next",
+                    0x108D34: "raw_slot",
+                    0x28F58: "close",
+                    0x108408: "cache",
+                    0x3B5A80: "media",
+                }
             for address in self.active:
                 self.bp(address)
 
@@ -145,6 +172,8 @@ def observe(
             pc_sequence = self.seq
             if pc == 0x13B168:
                 raise ValueError("Original manager restoration became reachable")
+            if pc in self.forbidden:
+                raise ValueError("Read-only chain census reached a file mutation/open boundary")
             if pc in self.pending:
                 for completed in self.pending.pop(pc):
                     completed["return_pc_seq"] = pc_sequence
@@ -170,9 +199,13 @@ def observe(
                     elif completed["api"] in ("raw_slot", "long_name"):
                         count = 32 if completed["api"] == "raw_slot" else 520
                         completed["returned_r1"] = self.reg(1)
+                        completed["returned_r1_seq"] = self.seq
                         completed["output_hex"] = self.read(
                             completed["registers"]["r2"], count
                         ).hex()
+                        completed["output_seq"] = self.seq
+                    elif completed["api"] == "first":
+                        completed["output_hex"] = self.read(completed["registers"]["r0"], 40).hex()
                         completed["output_seq"] = self.seq
             if pc == entry:
                 self.sealed = True
@@ -198,9 +231,11 @@ def observe(
                     "sha256": hashlib.sha256(actual).hexdigest(),
                     "wire_seq": resident_seq,
                 }
-                self.mark = self.module + symbols["ax_stock_journal_trial_record"]
-                self.active.update({self.mark, *self.apis})
-                for address in {self.mark, *self.apis}:
+                self.mark = self.module + symbols[
+                    "ax_stock_chain_trial_record" if stock_chain else "ax_stock_journal_trial_record"
+                ]
+                self.active.update({self.mark, *self.apis, *self.forbidden})
+                for address in {self.mark, *self.apis, *self.forbidden}:
                     self.bp(address)
             elif pc == self.mark:
                 state = self.reg(0)
@@ -208,10 +243,29 @@ def observe(
                 stages.append(
                     {"stage": stage, "status": status, "state": state, "wire_seq": self.seq}
                 )
-                # Preserve the complete resident owner only in private evidence.
-                (output / f"stage-{len(stages):02d}-resident.bin").write_bytes(
-                    self.read(self.module, len(linked["payload"]) + linked["bss"])
-                )
+                if stock_chain:
+                    raw = self.read(state, 92)
+                    row = stages[-1]
+                    row.update(header_hex=raw.hex(), header_seq=self.seq)
+                    count = struct.unpack_from("<I", raw, 20)[0]
+                    if count > 8192:
+                        raise ValueError("Guest allocation census exceeds resident link bound")
+                    if stage == 4 and count:
+                        address = self.module + symbols["ax_stock_chain_trial_links"]
+                        links = self.read(address, count * 8)
+                        row.update(links_hex=links.hex(), links_address=address, links_seq=self.seq)
+                    if stage == 2:
+                        row["volume_hex"] = self.read(0x1A6B4, 80).hex()
+                        row["volume_seq"] = self.seq
+                        row["volume_pointer"] = self.word(0x1F884)
+                        row["volume_pointer_seq"] = self.seq
+                        row["volume_count"] = self.word(0x24064)
+                        row["volume_count_seq"] = self.seq
+                else:
+                    # Preserve the complete resident owner only in private evidence.
+                    (output / f"stage-{len(stages):02d}-resident.bin").write_bytes(
+                        self.read(self.module, len(linked["payload"]) + linked["bss"])
+                    )
             elif pc == park:
                 result["park"] = self.regs()
                 result["park_seq"] = self.seq
@@ -230,6 +284,17 @@ def observe(
                 self.done = True
                 return
             elif pc in self.apis:
+                # The original raw-directory implementation can itself call
+                # the FAT reader. The census records its fixed component's
+                # own ABI invocations; nested original implementation calls
+                # remain in the complete wire but are not separate census
+                # links or new externally owned directory acquisitions.
+                caller = self.reg(14) & ~1
+                if stock_chain and not self.module <= caller < self.module + len(linked["payload"]):
+                    self.bp(pc, False)
+                    self.command("s")
+                    self.bp(pc)
+                    return
                 event: dict[str, Any] = {"api": self.apis[pc], "pc": pc, "registers": self.regs()}
                 event["registers_seq"] = self.seq
                 event["instruction_hex"] = self.read(pc, 8).hex()
@@ -239,6 +304,9 @@ def observe(
                     event["name_seq"] = self.seq
                     event["mode_hex"] = self.read(self.reg(1), 3).hex()
                     event["mode_seq"] = self.seq
+                elif event["api"] == "first":
+                    event["pattern_hex"] = self.read(self.reg(1), 4).hex()
+                    event["pattern_seq"] = self.seq
                 elif event["api"] == "write":
                     count = self.reg(2)
                     if count != 512:
@@ -252,7 +320,10 @@ def observe(
                 self.active.add(return_pc)
             self.bp(pc, False)
             self.command("s")
-            if pc in {entry, ready, park, self.mark, *self.apis, 0x13B168} or pc in self.pending:
+            if (
+                pc in {entry, ready, park, self.mark, *self.apis, *self.forbidden, 0x13B168}
+                or pc in self.pending
+            ):
                 self.bp(pc)
             else:
                 self.active.discard(pc)
@@ -291,18 +362,28 @@ def observe(
         panel.boot()
         if not holders or not holders[0].done:
             raise ValueError("Journal trial did not reach its natural park")
+        stage_ids = [s["stage"] for s in stages]
+        lifecycle = (
+            stage_ids[:2] == [1, 2]
+            and len(stage_ids) > 3
+            and stage_ids[2:-1] == [4] * (len(stage_ids) - 3)
+            and stage_ids[-1] == 6
+            if stock_chain
+            else stage_ids in ([1, 2, 3, 4, 5], [1, 2, 6, 5])
+        )
         good = (
-            [s["stage"] for s in stages] in ([1, 2, 3, 4, 5], [1, 2, 6, 5])
+            lifecycle
             and all(s["status"] == 0 for s in stages)
             and result["park"]["r0"] == 0
             and result["park_manager"] == 0
             and all(v == "53505841" * 4 for v in result["stack_guards"].values())
             and not holders[0].pending
         )
-        result["status"] = "journal-component-completed" if good else "journal-component-failed"
+        prefix = "chain" if stock_chain else "journal"
+        result["status"] = prefix + ("-component-completed" if good else "-component-failed")
     except BaseException as error:
         result["error"] = repr(error)
-        result["status"] = "journal-component-failed"
+        result["status"] = "chain-component-failed" if stock_chain else "journal-component-failed"
         raise
     finally:
         if panel:
@@ -315,7 +396,9 @@ def observe(
         result["original_io_calls"] = {
             name: sum(e["api"] == name for e in events) for name in {e["api"] for e in events}
         }
-        (output / "journal-run.json").write_text(json.dumps(result, indent=2) + "\n")
+        (output / ("chain-run.json" if stock_chain else "journal-run.json")).write_text(
+            json.dumps(result, indent=2) + "\n"
+        )
     return result
 
 
@@ -324,6 +407,7 @@ def main() -> None:
     for name in ("candidate", "seed", "binary", "receipt", "seed-receipt", "libraries", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--seconds", type=float, default=180)
+    parser.add_argument("--stock-chain", action="store_true")
     args = parser.parse_args()
     result = observe(
         args.candidate,
@@ -334,8 +418,14 @@ def main() -> None:
         args.libraries,
         args.output,
         args.seconds,
+        stock_chain=args.stock_chain,
     )
-    print(json.dumps({key: result[key] for key in ("status", "stages", "original_io_calls")}))
+    print(
+        json.dumps(
+            {key: result[key] for key in ("status", "original_io_calls")}
+            | {"stages": len(result["stages"])}
+        )
+    )
 
 
 if __name__ == "__main__":

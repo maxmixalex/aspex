@@ -225,6 +225,10 @@ int cas_paged_entry(void) {
     if (failure)                                                                                   \
       return 100 + (int)paged_cases * 10 + failure;                                                \
   } while (0)
+#ifdef CAS_MATRIX_COMPARISON
+  CASE("det(float(2*unit(24)))", 32768, EIGEN_OK, "16777216\n", PG_NONE, 1);
+  CASE("det(float(2*unit(24)))", 49152, EIGEN_OK, "16777216\n", PG_NONE, 1);
+#else
   CASE("det(float(2*unit(12)))", 32768, EIGEN_OK, "4096\n", PG_NONE, 0);
   CASE("det(float(2*unit(12)))", 32768, EIGEN_OK, "4096\n", PG_NONE, 2);
   CASE("m=float(2*unit(12))\nm[1,1]=0.0\nm[1,2]=3.0\nm[2,1]=2.0\ndet(m)", 32768, EIGEN_OK,
@@ -259,6 +263,7 @@ int cas_paged_entry(void) {
        PG_FREE_ALWAYS, 1);
   CASE("det(float(2*unit(24)))", 21500, EIGEN_OK, "16777216\n", PG_NONE, 1);
   CASE("det(float(2*unit(24)))", 32768, EIGEN_OK, "16777216\n", PG_NONE, 3);
+#endif
 #undef CASE
   return 0;
 }

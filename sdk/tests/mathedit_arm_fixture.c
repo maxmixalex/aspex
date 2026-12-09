@@ -98,21 +98,68 @@ int axme_contract_entry(void) {
                                "complex(1,2)",
                                "root(x,3)",
                                "symbol(theta)",
-                               "constant(infinity)"};
+                               "constant(infinity)",
+                               "constant(ans)",
+                               "d(sqrt(theta)/(x^2+1),x,3)",
+                               "sum((1/(k+1))^(n^2),k,1,10)",
+                               "product(sqrt((k+1)/(k+2)),k,1,n)",
+                               "defint(1/(x^2+1),x,-constant(infinity),constant(infinity))",
+                               "limit((sin(theta)/theta)^2,theta,0,+1)",
+                               "A[(n+1)^2]",
+                               "abs(((1/(x+1),sqrt(theta)),(x^(1/(n+1)),root(2,n))))",
+                               "solve(eq(x^2,1),x)",
+                               "solve(system(eq(x+y,3),eq(x-y,1)),vector(x,y))"};
   unsigned count = sizeof(expressions) / sizeof(*expressions);
   for (unsigned i = 0; i < count; ++i) {
     assert(axme_load(&e, expressions[i], strlen(expressions[i]), 0) == 0);
+    assert(axme_extract(&e, e.tree.root, output, sizeof(output)) == 0 &&
+           !strcmp(output, expressions[i]));
     assert(axme_layout(&e) == 0);
     width = e.boxes[e.tree.root].width;
     top = -e.boxes[e.tree.root].ascent;
     bottom = e.boxes[e.tree.root].descent;
     struct axm_painter painter = {NULL, text, line};
-    assert(axm_render(&e.tree, e.boxes, 0, 0, &painter) == 0);
+    assert(axme_render(&e, 0, 0, &painter) == 0);
     size_t needed;
     assert(axme_checkpoint_export(&e, checkpoint, sizeof(checkpoint), &needed) == 0);
     assert(axme_checkpoint_import(&e, checkpoint, needed - 1) == 0);
     assert(axme_export(&e, AXME_NEUTRAL, output, sizeof(output), NULL) == 0);
   }
+  const char* navigation = "12345678901234567890123456789012345678901234567890+(1/2)";
+  assert(axme_load(&e, navigation, strlen(navigation), 0) == 0);
+  uint16_t selected = axme_navigate(&e, e.tree.root, AXD_FIRST_CHILD);
+  assert(axme_navigate(&e, selected, AXD_FIRST_CHILD) == selected);
+  selected = axme_navigate(&e, selected, AXD_NEXT);
+  assert(axme_extract(&e, selected, output, sizeof(output)) == 0 && !strcmp(output, "(1/2)"));
+  /* Exercise grammar and geometric recursion well beyond a shallow sample. */
+  char nested[192] = "theta";
+  for (unsigned i = 0; i < 24; ++i) {
+    size_t n = strlen(nested);
+    memmove(nested + 5, nested, n);
+    memcpy(nested, "sqrt(", 5);
+    nested[n + 5] = ')';
+    nested[n + 6] = 0;
+  }
+  assert(axme_load(&e, nested, strlen(nested), 0) == 0);
+  assert(axme_layout(&e) == 0 && e.tree.nodes[e.tree.root].kind == AXM_ROOT);
+  assert(axme_load(&e, "x", 1, 0) == 0);
+  assert(axme_power(&e, "2") == 0 && e.boundary_node == e.tree.root);
+  assert(axme_undo(&e) == 0);
+  assert(axme_extract(&e, e.tree.root, output, sizeof(output)) == 0 && !strcmp(output, "x"));
+  assert(axme_redo(&e) == 0);
+  assert(axme_export(&e, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "((x)^(2))"));
+  assert(axme_load(&e, "x+y", 3, 0) == 0);
+  assert(axme_select_node(&e, e.tree.root) == 0 && axme_power(&e, "2") == 0);
+  assert(e.boxes[e.tree.root].x[0] == 6);
+  assert(axme_load(&e, "x/2", 3, 0) == 0 && axme_move(&e, AXM_RIGHT) == 0);
+  assert(axme_insert(&e, "3", 1) == 0);
+  assert(axme_export(&e, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "((x)/(2))*3"));
+  assert(axme_load(&e, "1+", 2, 0) == AXME_FALLBACK);
+  assert(axme_insert_constant(&e, "ans") == 0);
+  assert(axme_export(&e, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "1+last"));
   for (unsigned i = 0; i < 375; ++i)
     number[i] = (char)('0' + i % 10);
   number[375] = 0;

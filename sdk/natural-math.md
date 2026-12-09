@@ -18,22 +18,35 @@ application-owned lines. Pi, infinity and the 24 named lowercase Greek symbols
 use original 5×7 bitmaps drawn through the line callback; each occupies one
 six-pixel cell, regardless of its ASCII identifier length. `symbol(theta)` is
 the variable `theta`; `constant(i)` is an atomic imaginary unit, serialized to
-`sqrt(-1)` for Eigenmath. `constant(e)` becomes `exp(1)`.
+`sqrt(-1)` for Eigenmath. `constant(e)` becomes `exp(1)`. `constant(ans)`
+displays `Ans` and becomes the CAS `last` value, independent of OS Home Ans.
 
-Plain text uses the existing 6×7 ASCII callback. Exponents are raised and
-subscripts lowered at the same legible cell size; this API does not promise
-Unicode shaping or reduced-size script glyphs. Unsupported UTF-8 input is
-rejected without replacing the current document. Symbol templates and the
-ASCII neutral vocabulary provide mathematical glyphs without passing UTF-8
-byte lengths to an ASCII painter. Named Greek variables also become symbols
-when a source document is imported.
+`axme_layout`/`axme_render` use the same natural typography for edited input,
+imported results and history. Plain text uses the existing 6×7 ASCII callback;
+exponents, subscripts, root indices, derivative orders and operator bounds use
+an original 3×5 alphabet drawn through the line callback with four-pixel cells.
+Nested scripts keep a five-pixel legibility floor and continue to nest spatially.
+Compound bases and operator bodies receive precedence-preserving parentheses;
+structure juxtaposition renders a multiplication dot and exports an explicit
+asterisk. Contiguous raw text chunks still join without multiplication.
+Root bars, integral signs, sums/products and parentheses/braces stretch with their
+measured children. Matrix columns align across differently sized nested cells.
+The low-level equivalents are `axm_layout_natural` and `axm_render_natural`;
+match these two functions. The original `axm_layout`/`axm_render` pair remains
+available for callers with custom text measurement.
+
+Unsupported UTF-8 input is rejected without replacing the current document.
+Symbol templates and the ASCII neutral vocabulary provide mathematical glyphs
+without passing UTF-8 byte lengths to an ASCII painter. Named Greek variables
+also become symbols when a source document is imported.
 
 ## Ownership and limits
 
 Supply allocate/release callbacks to `axme_init`. No allocator is assumed.
 Node/box/workspace arrays grow when needed. A node uses 42 bytes on the pinned
 ARM ABI (44 on the host), its box uses 44, and validation uses one byte/node.
-Undo stores only used logical nodes and optional original source. The initial
+Imported sources additionally retain four bytes per node for exact spans.
+Undo stores only used logical nodes, optional original source and its spans. The initial
 history limit is four operations; applications can set 0–32. Allocation or
 capacity failure preserves content, cursor and undo state. Growth, temporary
 parse trees, compaction and transaction snapshots contribute to peak memory;
@@ -41,7 +54,7 @@ parse trees, compaction and transaction snapshots contribute to peak memory;
 
 A practical embedded starting point is 32 nodes, a ceiling of 256, and one
 undo step. The ARM926 fixture's mixed structures, 375-digit value, edits,
-checkpoints and undo sequence peaks at 8,456 allocator bytes. The fixture owns
+checkpoints and undo sequence peaks at 9,280 allocator bytes. The fixture owns
 a larger synthetic arena for instrumentation; that arena is not linked into
 an application. Every allocation is freed by `axme_destroy` before an overlay
 returns. Never retain the editor or its pointers in a resident phase record.
@@ -80,8 +93,14 @@ Thus typing `1 / 3 RIGHT + 1 / 6` exports `1/3+1/6`, and applying power after
 `3+4` wraps `4`. The operand scan respects grouped calls, indexing, powers,
 postfixes and scientific exponent signs. Long operands cross text-leaf boundaries
 without losing digits. Explicit node/range selection still wraps exactly the
-selected expression. `axme_function(name, argument_count)`
-wraps it as argument zero of a named function and creates real empty additional
+selected expression.
+
+`axme_power(exponent)` fills the exponent and leaves the caret outside the
+completed power in one undo transaction. `axme_insert_constant` and
+`axme_insert_symbol` insert atomic values at the caret, preserve surrounding
+text and add explicit multiplication at adjacent operand boundaries. The
+original `axme_constant`/`axme_symbol` replace the current field or selected
+subtree. `axme_function(name, argument_count)` wraps it as argument zero of a named function and creates real empty additional
 arguments in the same undo transaction; the cursor enters the first new argument. Wrapping a substring adds explicit
 multiplication at adjacent operand boundaries, so the resulting expression is
 not accidentally parsed as a new function identifier. Backspace/delete replace
@@ -112,14 +131,32 @@ bytes; the separately available original source spelling is not duplicated in it
 | Integral | `integral(body,var)` / `defint(body,var,lo,hi)` | Same |
 | Sum / product | `sum` / `product(body,var,lo,hi)` | Same |
 | Limit | `limit(body,var,target,direction)` | Unsupported; neutral preserved |
-| Equation / system | `eq(left,right)` / `system(...)` | Unsupported; never assignment |
+| Equation / system | `eq(left,right)` / `system(...)` | Standalone values unsupported; explicit `solve`/`nsolve` first arguments become residuals |
 | List | `list(...)` | Unsupported; never coerced to a tensor |
 | Vector / matrix | `vector(...)` / `matrix(vector(...),...)` | Tuples when both tensor axes are representable |
 | Singleton tensor axis | Explicit shape retained | Unsupported; never scalar |
 | Complex | `complex(real,imaginary)` | `real+imaginary*sqrt(-1)` with explicit grouping |
 | Constant / Greek symbol | `constant(i)` / `symbol(theta)` | `sqrt(-1)` / `theta` |
+| CAS answer | `constant(ans)` | `last` |
 
 `AXME_SOURCE` returns exact input before edits, then the neutral serialization.
+`axme_extract(node)` copies a displayed imported node's exact original byte
+span, including internal spacing; generated join nodes fall back to neutral
+serialization. `axme_navigate` traverses that same displayed tree using
+`AXD_PARENT`, `AXD_FIRST_CHILD`, `AXD_PREVIOUS` and `AXD_NEXT`. Imported
+source navigation skips operator joins and long-number chunks: a long number
+is one logical operand, and its next sibling is the next source expression. Applications can
+therefore use one dynamic editor/painter for input, results and history without
+keeping a second fixed-size document scratch buffer. Edits discard original
+spans; undo restores them together with the original source. Checkpoints retain
+logical structure rather than duplicating the original spelling.
+
+An explicit `solve(eq(lhs,rhs),x)` exports `solve(((lhs)-(rhs)),x)`; an explicit
+system becomes a tuple of residuals with a separately supplied variable tuple.
+`nsolve` preserves the application's explicit lower/upper bounds. The adapter
+does not invent variables or intervals, nor convert a standalone equation into
+an assignment or an implicit solve request.
+
 `AXME_EIGENMATH` is a deliberate conversion, not an assertion that every model
 construct is implemented by the engine. In particular a limit or equation value
 cannot silently become an unrelated engine operation. Unsupported conversion
@@ -144,11 +181,12 @@ python sdk/tests/check_mathedit_arm.py --out build/natural-math-arm
 python sdk/build_libraries.py --library mathui --out build/natural-math
 ```
 
-Host tests use ASan/UBSan and independently check geometry bounds, exact digits,
+Host tests use ASan/UBSan and independently check geometry bounds, reduced
+script cells/carets, 24 nested roots, exact source selection, exact digits,
 round trips, placeholder checkpoints, range replacement, structural undo/redo,
 capacity limits and allocation failure. The ARM926 and Thumb fixtures execute
 production instructions with a guarded 16 KiB stack, verify callee-saved
 registers and ARM return state, and require zero outstanding allocations.
-The current fixture writes at most 1,208 stack bytes (ARM) / 1,200 (Thumb).
+The current fixture writes at most 4,452 stack bytes (ARM) / 4,652 (Thumb).
 These are synthetic public fixtures, not original-OS or physical-device
 acceptance evidence. The exact integrated UI must still be measured separately.

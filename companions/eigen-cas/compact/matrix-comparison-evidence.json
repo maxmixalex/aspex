@@ -1,0 +1,168 @@
+{
+  "status": "PASS",
+  "same_source_policies": [
+    {
+      "policy": "auto",
+      "build_receipt_sha256": "38defa2a30e9fa265d3f31ccfe9a92da432ad44ec707ab0f19d539899565b27d",
+      "engine": {
+        "format": 1,
+        "firmware_revision": 19148,
+        "module_version": 196865,
+        "image_bytes": 95864,
+        "bss_bytes": 11440,
+        "entry_offset": 0,
+        "reloc_count": 1526,
+        "file_bytes": 102032,
+        "crc32": 3131794507,
+        "sha256": "b3f30df3cb07d6d961897679de46b1db8539431104dcd066b0415484b8f68b76",
+        "allocation_bytes": 107311,
+        "elf_sha256": "52917dc5f66f44ff0967884a905a0863e4b05b4cc4561fe1bc95761715016c25"
+      },
+      "arm_cases": [
+        {
+          "entry_result": 0,
+          "status": 0,
+          "budget": 32768,
+          "engine_peak": 24472,
+          "api_peak": 133808,
+          "reads": 0,
+          "writes": 0,
+          "closes": 0,
+          "frees": 1,
+          "retained_ram": 0,
+          "retained_file": 0,
+          "answer": "16777216\n"
+        },
+        {
+          "entry_result": 0,
+          "status": 0,
+          "budget": 49152,
+          "engine_peak": 24472,
+          "api_peak": 133808,
+          "reads": 0,
+          "writes": 0,
+          "closes": 0,
+          "frees": 1,
+          "retained_ram": 0,
+          "retained_file": 0,
+          "answer": "16777216\n"
+        }
+      ],
+      "observation_profile_sha256": "9c5ad128dc34f8b3b9aae6101b85baf3a9e21bac15a49c0dbfc93de9be00506b",
+      "arm_stack_bytes": 1196
+    },
+    {
+      "policy": "paged",
+      "build_receipt_sha256": "ff36d944046010e8759b6c7f82989a2c7fd51055006636d95707d9bc5fad835b",
+      "engine": {
+        "format": 1,
+        "firmware_revision": 19148,
+        "module_version": 196865,
+        "image_bytes": 95760,
+        "bss_bytes": 11440,
+        "entry_offset": 0,
+        "reloc_count": 1522,
+        "file_bytes": 101912,
+        "crc32": 2718594444,
+        "sha256": "956e97c32eceeaf4b1af5cb0fb7251a511e44ce04e0b038cb0ea095f497df85c",
+        "allocation_bytes": 107207,
+        "elf_sha256": "8e40fc866b18c8b48a8056c875d46e075f44bb3c454d65cd5604d50f27462d7b"
+      },
+      "arm_cases": [
+        {
+          "entry_result": 0,
+          "status": 0,
+          "budget": 32768,
+          "engine_peak": 21312,
+          "api_peak": 130560,
+          "reads": 888,
+          "writes": 72,
+          "closes": 1,
+          "frees": 1,
+          "retained_ram": 0,
+          "retained_file": 0,
+          "answer": "16777216\n"
+        },
+        {
+          "entry_result": 0,
+          "status": 0,
+          "budget": 49152,
+          "engine_peak": 21312,
+          "api_peak": 130560,
+          "reads": 888,
+          "writes": 72,
+          "closes": 1,
+          "frees": 1,
+          "retained_ram": 0,
+          "retained_file": 0,
+          "answer": "16777216\n"
+        }
+      ],
+      "observation_profile_sha256": "8e9e9364de07753562826744fb96876d33acd1cb6a224890bd62c6f11e42f07d",
+      "arm_stack_bytes": 1188
+    },
+    {
+      "policy": "legacy-paged",
+      "build_receipt_sha256": "735c44c477f0d88a900234b6c6cab5372955ca14f949fe571e430d610c0cd647",
+      "engine": {
+        "format": 1,
+        "firmware_revision": 19148,
+        "module_version": 196865,
+        "image_bytes": 95576,
+        "bss_bytes": 11440,
+        "entry_offset": 0,
+        "reloc_count": 1522,
+        "file_bytes": 101728,
+        "crc32": 1916114201,
+        "sha256": "fa57da346731f6daa19b9e09a3f1c9cc856787d94ad8b31abe96dceef876add5",
+        "allocation_bytes": 107023,
+        "elf_sha256": "c7fcb15ac0d3f6db62aebc60808e272243ae77621917b639dd9fc8eff90d2cdb"
+      },
+      "arm_cases": [
+        {
+          "entry_result": 0,
+          "status": 0,
+          "budget": 32768,
+          "engine_peak": 21120,
+          "api_peak": 130176,
+          "reads": 2160,
+          "writes": 1232,
+          "closes": 1,
+          "frees": 1,
+          "retained_ram": 0,
+          "retained_file": 0,
+          "answer": "16777216\n"
+        },
+        {
+          "entry_result": 0,
+          "status": 0,
+          "budget": 49152,
+          "engine_peak": 21120,
+          "api_peak": 130176,
+          "reads": 2160,
+          "writes": 1232,
+          "closes": 1,
+          "frees": 1,
+          "retained_ram": 0,
+          "retained_file": 0,
+          "answer": "16777216\n"
+        }
+      ],
+      "observation_profile_sha256": "c21344058613082bd393da6c2f3f3cb7ad3f7bd10836475f79329af0b109e17e",
+      "arm_stack_bytes": 1188
+    }
+  ],
+  "host_sanitizer_cases": 19,
+  "host_sanitizers": [
+    "address",
+    "undefined"
+  ],
+  "arm_cases": 6,
+  "reference_expression": "det(float(2*unit(24)))",
+  "reference_answer": "16777216",
+  "static_profiles": 3,
+  "original_os_execution": false,
+  "physical_hardware_execution": false,
+  "guest_timing_measured": false,
+  "host_contract_sha256": "87748aedb804ea0524af3c58c0d58774d711a9ae75dadb708b0d9e0c11fbcc5b"
+}

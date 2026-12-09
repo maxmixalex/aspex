@@ -23,6 +23,7 @@
 #define KEY_ALPHA 36u
 #define KEY_SHIFT 41u
 #define KEY_ENTER 50u
+#define KEY_NEGATIVE 49u
 #define INPUT_ALPHA 1u
 #define INPUT_LOCK 2u
 #define INPUT_UPPER 4u
@@ -53,18 +54,10 @@ static unsigned objects_open, object_choice;
 static struct cas_object_provider original_objects;
 /* Rebuilt for each result frame; no preference or borrowed pointer survives. */
 static unsigned result_pages, result_can_2d;
-/* Natural input and source documents are laid out at separate times. The
- * selected editable nodes live in cas_view; these rebuilt layouts never do. */
-static struct {
-  struct {
-    struct axd_document doc;
-    struct axd_node nodes[AXD_MAX_NODES];
-    struct axd_box boxes[AXD_MAX_NODES];
-    uint8_t workspace[AXD_MAX_NODES];
-  } source;
-} scratch;
-static struct axme_editor editor;
-static unsigned editor_ready, editor_release_failed, shift_pending;
+/* Both input and output use the application-owned optional math model.
+ * No borrowed result pointers or layout state survive an overlay return. */
+static struct axme_editor editor, document;
+static unsigned editor_ready, document_ready, editor_release_failed, shift_pending;
 #define math_tree editor.tree
 static int natural_from_expression(void);
 static const enum axm_kind math_kinds[] = {
@@ -313,7 +306,7 @@ static void apply_template(void) {
   int status;
   if (kind == AXM_CONSTANT) {
     static const char* constants[] = {"pi", "e", "i", "infinity"};
-    status = axme_constant(&editor, constants[choice - 20u]);
+    status = axme_insert_constant(&editor, constants[choice - 20u]);
   } else if (kind == AXM_VECTOR || kind == AXM_LIST || kind == AXM_SYSTEM)
     status = axme_container(&editor, kind, 1, 2);
   else
@@ -418,25 +411,31 @@ static int load_document(const char* source, uint16_t* selection) {
   size_t length = strlen(source);
   while (length && source[length - 1] == '\n')
     --length;
-  if (axd_parse_ex(&scratch.source.doc, source, length, scratch.source.nodes, AXD_MAX_NODES,
-                   AXD_PARSE_SPACED_PRODUCTS) ||
-      axd_layout(&scratch.source.doc, scratch.source.boxes, AXD_MAX_NODES, scratch.source.workspace,
-                 sizeof(scratch.source.workspace)))
+  if (!document_ready) {
+    const struct axme_allocator allocator = {(void*)api, editor_allocate, editor_release};
+    if (axme_init(&document, &allocator, 16, CAS_MATH_NODES))
+      return 0;
+    document_ready = 1;
+    axme_history_limit(&document, 0);
+  }
+  if ((!document.source || document.source_length != length ||
+       memcmp(document.source, source, length)) &&
+      axme_load(&document, source, length, AXD_PARSE_SPACED_PRODUCTS) < 0)
     return 0;
-  if (*selection >= scratch.source.doc.used)
-    *selection = scratch.source.doc.root;
+  if (axme_layout(&document))
+    return 0;
+  if (*selection >= document.tree.used)
+    *selection = document.tree.root;
   return 1;
 }
 static int paint_document(uint16_t selection, int top, int height, int highlight, int right_align) {
-  struct axg_image view = {
+  struct axg_image region = {
       pixels + (unsigned)top * 32u, (size_t)height * 32u, 32, 256, (uint16_t)height, AXG_MONO1};
-  const struct axd_box* box = &scratch.source.boxes[scratch.source.doc.root];
-  const struct axd_box* focus = &scratch.source.boxes[selection];
+  const struct axm_box* box = &document.boxes[document.tree.root];
+  const struct axm_box* focus = &document.boxes[selection];
   int32_t fx = 0, fy = 0;
-  if (axd_position(&scratch.source.doc, scratch.source.boxes, selection, &fx, &fy))
+  if (axm_position(&document.tree, document.boxes, selection, &fx, &fy))
     return 0;
-  /* Short answers use the available result area. Selection stays at 1x so
-   * every cursor/source-span coordinate retains the original layout units. */
   int scale = right_align && !highlight && box->width <= 120 &&
                       (box->ascent + box->descent) * 2 <= height - 2
                   ? 2
@@ -446,14 +445,14 @@ static int paint_document(uint16_t selection, int top, int height, int highlight
   int32_t y = box->ascent + box->descent <= extent - 2
                   ? (extent - box->ascent - box->descent) / 2 + box->ascent
                   : extent / 2 - fy + (focus->ascent - focus->descent) / 2;
-  struct math_target target = {&view, (unsigned)scale};
-  struct axd_painter painter = {&target, math_text, math_line};
-  if (axd_render(&scratch.source.doc, scratch.source.boxes, x, y, &painter))
+  struct math_target target = {&region, (unsigned)scale};
+  struct axm_painter painter = {&target, math_text, math_line};
+  if (axme_render(&document, x, y, &painter))
     return 0;
   if (highlight) {
     int32_t left = x + fx, bottom = y + fy + focus->descent + 1;
-    axg_fill(&view, (struct axg_rect){left, bottom, focus->width, 1}, 255);
-    axg_fill(&view,
+    axg_fill(&region, (struct axg_rect){left, bottom, focus->width, 1}, 255);
+    axg_fill(&region,
              (struct axg_rect){left, y + fy - focus->ascent, 1, focus->ascent + focus->descent + 1},
              255);
   }
@@ -473,7 +472,7 @@ static void navigate_document(const char* source, uint16_t* selection, ax_u32 ke
                        : key == AX_KEY_DOWN ? AXD_FIRST_CHILD
                        : key == AX_KEY_LEFT ? AXD_PREVIOUS
                                             : AXD_NEXT;
-  *selection = axd_navigate(&scratch.source.doc, *selection, move);
+  *selection = axme_navigate(&document, *selection, move);
 }
 static void select_matrix(void) {
   char matrix[257];
@@ -529,7 +528,7 @@ static void draw_input(void) {
                     : 1 - editor.scroll_y;
     struct math_target target = {&region, 1};
     struct axm_painter painter = {&target, math_text, math_line};
-    axm_render(&math_tree, editor.boxes, x, y, &painter);
+    axme_render(&editor, x, y, &painter);
     if (editor.selected_node != AXM_NONE) {
       const struct axm_box* chosen = &editor.boxes[selected];
       math_line(&target, x + fx, y + fy + chosen->descent + 1, x + fx + chosen->width,
@@ -571,11 +570,13 @@ static void draw_result(void) {
   if (picker() || view->function_mode == 6 || result_empty())
     return;
   if (load_document(view->answer, &view->result_selection)) {
-    uint16_t root = scratch.source.doc.root;
+    uint16_t root = document.tree.root;
     /* A single wide value has no smaller field to select and pan to. Show
      * every original digit in rows; compound results retain natural layout. */
-    result_can_2d =
-        scratch.source.nodes[root].kind != AXD_TEXT || scratch.source.boxes[root].width <= 240;
+    result_can_2d = document.boxes[root].width <= 240;
+    for (uint16_t i = 0; i < document.tree.used; ++i)
+      if (document.tree.nodes[i].kind != AXM_TEXT && document.tree.nodes[i].kind != AXM_ROW)
+        result_can_2d = 1;
   }
   if (!view->result_text && result_can_2d &&
       paint_document(view->result_selection, result_top(), result_height(),
@@ -1091,6 +1092,9 @@ static int32_t leave(int32_t request) {
   if (editor_ready)
     axme_destroy(&editor);
   editor_ready = 0;
+  if (document_ready)
+    axme_destroy(&document);
+  document_ready = 0;
   if (editor_release_failed)
     request = AX_E_IO;
   chrome = (struct axui){0};
@@ -1149,8 +1153,8 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
   view = state;
   active_session = session;
   notebook = (struct cas_notebook){0};
-  editor = (struct axme_editor){0};
-  editor_ready = editor_release_failed = shift_pending = 0;
+  editor = document = (struct axme_editor){0};
+  editor_ready = document_ready = editor_release_failed = shift_pending = 0;
   if (!view->initialized) {
     *view = (struct cas_view){.magic = CAS_PHASE_MAGIC,
                               .version = CAS_PHASE_VERSION,
@@ -1324,6 +1328,12 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
         natural_wrap(AXM_ROOT);
         continue;
       }
+      if (key == KEY_NEGATIVE) { /* Shift + (-): internal CAS Ans, independent of Home. */
+        int status = axme_insert_constant(&editor, "ans");
+        if (status)
+          editor_error(status);
+        continue;
+      }
     }
     unsigned square = key == KEY_SQUARE && !(view->input_flags & INPUT_ALPHA);
     char typed = physical_character(key);
@@ -1332,8 +1342,12 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
       if (view->function_mode == 2 || view->function_mode == 4 || view->function_mode == 6)
         view->function_mode = view->selected = 0;
       if (view->natural && (square || typed == '^' || typed == '/')) {
-        if (natural_wrap(typed == '/' ? AXM_FRACTION : AXM_POWER) && square)
-          insert("2");
+        if (square) {
+          int status = axme_power(&editor, "2");
+          if (status)
+            editor_error(status);
+        } else
+          natural_wrap(typed == '/' ? AXM_FRACTION : AXM_POWER);
       } else
         insert(square ? "^2" : value);
       continue;
@@ -1429,8 +1443,13 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
           message("Complete the expression before editing", "请先补全算式");
           continue;
         }
-        view->cursor = scratch.source.nodes[view->input_selection].begin;
-        view->replace_end = scratch.source.nodes[view->input_selection].end;
+        size_t begin, end;
+        if (axme_source_span(&document, view->input_selection, &begin, &end)) {
+          message("Choose an original expression field", "请选择原算式区域");
+          continue;
+        }
+        view->cursor = (uint32_t)begin;
+        view->replace_end = (uint32_t)end;
         view->natural = 0;
         view->function_mode = 0;
         view->selected = 0;
@@ -1470,8 +1489,8 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
         size_t bytes = strlen(view->answer);
         while (bytes && view->answer[bytes - 1u] == '\n')
           --bytes;
-        if ((parsed && axd_extract(&scratch.source.doc, view->result_selection, view->expression,
-                                   sizeof(view->expression))) ||
+        if ((parsed && axme_extract(&document, view->result_selection, view->expression,
+                                    sizeof(view->expression))) ||
             (!parsed && bytes >= sizeof(view->expression))) {
           message("Selection cannot be reused", "无法使用所选结果");
           continue;

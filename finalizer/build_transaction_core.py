@@ -34,6 +34,13 @@ STOCK_JOURNAL_SOURCES = (
     "finalizer/transaction/stock_journal_native.c",
     "finalizer/transaction/stock_journal_trial.c",
 )
+STOCK_CHAIN_SOURCES = (
+    "finalizer/transaction/stock_journal.c",
+    "finalizer/transaction/stock_journal_native.c",
+    "finalizer/transaction/stock_chain.c",
+    "finalizer/transaction/stock_chain_native.c",
+    "finalizer/transaction/stock_chain_trial.c",
+)
 FLAGS = (
     "-mcpu=arm926ej-s",
     "-marm",
@@ -76,8 +83,14 @@ def digest(path: Path) -> str:
 
 
 def build(
-    output: Path, compiler: str = "arm-none-eabi-gcc", *, stock_journal: bool = False
+    output: Path,
+    compiler: str = "arm-none-eabi-gcc",
+    *,
+    stock_journal: bool = False,
+    stock_chain: bool = False,
 ) -> dict[str, Any]:
+    if stock_journal and stock_chain:
+        raise ValueError("Select exactly one immutable trial entry")
     resolved = shutil.which(compiler)
     if resolved is None:
         raise ValueError("Select the pinned ARM compiler")
@@ -88,8 +101,9 @@ def build(
     report: dict[str, Any] = {
         "schema": "aspex.finalizer.resident-purge-core-build.v1",
         "status": "started",
-        "firmware_adapter_linked": stock_journal,
-        "stock_journal_adapter_linked": stock_journal,
+        "firmware_adapter_linked": stock_journal or stock_chain,
+        "stock_journal_adapter_linked": stock_journal or stock_chain,
+        "stock_chain_adapter_linked": stock_chain,
         "stock_purge_adapter_linked": False,
         "deployable_sb": False,
         "guest_executed": False,
@@ -119,14 +133,26 @@ def build(
 
             report["compiler"] = run([compiler, "--version"])
             objects = []
-            selected_sources = SOURCES + (STOCK_JOURNAL_SOURCES if stock_journal else ())
+            selected_sources = SOURCES + (
+                STOCK_CHAIN_SOURCES
+                if stock_chain
+                else STOCK_JOURNAL_SOURCES
+                if stock_journal
+                else ()
+            )
             dependencies = set(selected_sources) | {
                 "integration/module.ld",
                 "finalizer/build_transaction_core.py",
                 "tools/arm_image.py",
                 "tools/axrt.py",
             }
-            variant = ["-DASPEX_STOCK_JOURNAL_TRIAL=1"] if stock_journal else []
+            variant = (
+                ["-DASPEX_STOCK_CHAIN_TRIAL=1"]
+                if stock_chain
+                else ["-DASPEX_STOCK_JOURNAL_TRIAL=1"]
+                if stock_journal
+                else []
+            )
             for index, source in enumerate(selected_sources):
                 obj = output / f"part-{index}.o"
                 dep = obj.with_suffix(".d")
@@ -166,7 +192,7 @@ def build(
                             "-Wl,--undefined=ax_stock_journal_" + name
                             for name in ("acquire", "release", "quiescent")
                         ]
-                        if stock_journal
+                        if stock_journal or stock_chain
                         else []
                     ),
                     *[
@@ -213,7 +239,11 @@ def build(
                 raise ValueError("Source changed while freezing the build")
             usage = {p.name: p.read_text() for p in sorted(output.glob("*.su"))}
             report.update(
-                status="built-stock-journal-component" if stock_journal else "built-core-only",
+                status="built-stock-chain-component"
+                if stock_chain
+                else "built-stock-journal-component"
+                if stock_journal
+                else "built-core-only",
                 axrt=metadata,
                 code_bytes=image["text"],
                 rodata_bytes=image["rodata"],
@@ -229,8 +259,16 @@ def build(
                 capsule_and_adapter_memory_included=False,
                 ram_channel_code_linked=True,
                 ram_channel_owner_storage_included=False,
-                entry_target="ax_stock_journal_trial" if stock_journal else "ax_removal_purge_step",
-                trial_bindings="MODEL-ONLY synthetic PREPARING records" if stock_journal else None,
+                entry_target="ax_stock_chain_trial"
+                if stock_chain
+                else "ax_stock_journal_trial"
+                if stock_journal
+                else "ax_removal_purge_step",
+                trial_bindings="MODEL-ONLY read-only original FAT chain census"
+                if stock_chain
+                else "MODEL-ONLY synthetic PREPARING records"
+                if stock_journal
+                else None,
                 elf_sha256=digest(elf),
                 symbols_sha256=digest(output / "symbols.txt"),
                 disassembly_sha256=digest(output / "disassembly.txt"),
@@ -253,8 +291,15 @@ def main() -> int:
         action="store_true",
         help="Link the fixed Rev19148 original journal I/O adapter for model integration",
     )
+    parser.add_argument(
+        "--stock-chain",
+        action="store_true",
+        help="Link the fixed read-only original allocation-chain census for model integration",
+    )
     args = parser.parse_args()
-    result = build(args.output, args.cc, stock_journal=args.stock_journal)
+    result = build(
+        args.output, args.cc, stock_journal=args.stock_journal, stock_chain=args.stock_chain
+    )
     print(json.dumps({key: result[key] for key in ("status", "axrt", "private_stack_bytes")}))
     return 0
 

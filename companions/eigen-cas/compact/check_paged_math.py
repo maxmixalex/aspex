@@ -51,7 +51,9 @@ CASES = (
 )
 
 
-def compile_fixture(port: Path, output: Path) -> Path:
+def compile_fixture(port: Path, output: Path, policy: int = 0) -> Path:
+    if policy not in (0, 1, 2):
+        raise ValueError("Unknown compiled matrix policy")
     output.mkdir(parents=True, exist_ok=False)
     flags = [
         "-O1",
@@ -63,6 +65,7 @@ def compile_fixture(port: Path, output: Path) -> Path:
         "-fno-omit-frame-pointer",
         "-no-pie",
         "-DLINUX",
+        f"-DCAS_MATRIX_POLICY={policy}",
         *[
             "-I" + str(path)
             for path in (
@@ -130,14 +133,25 @@ def compile_fixture(port: Path, output: Path) -> Path:
 
 
 def execute(
-    binary: Path, expression: str, fault: str = "none", after: int = 0, enabled: int = 2
+    binary: Path,
+    expression: str,
+    fault: str = "none",
+    after: int = 0,
+    enabled: int = 2,
+    session: str | None = None,
+    heap_budget: int | None = None,
 ) -> dict[str, Any]:
+    environment = dict(os.environ, ASAN_OPTIONS="detect_leaks=0", UBSAN_OPTIONS="halt_on_error=1")
+    if session is not None:
+        environment["ASPEX_TEST_SESSION"] = session
+    if heap_budget is not None:
+        environment["ASPEX_TEST_HEAP"] = str(heap_budget)
     result = subprocess.run(
         [str(binary), fault, str(after), str(int(enabled)), expression],
         text=True,
         capture_output=True,
         check=False,
-        env=dict(os.environ, ASAN_OPTIONS="detect_leaks=0", UBSAN_OPTIONS="halt_on_error=1"),
+        env=environment,
     )
     if result.returncode:
         raise RuntimeError(

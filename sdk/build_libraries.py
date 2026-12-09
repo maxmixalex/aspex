@@ -21,7 +21,12 @@ ROOT = Path(__file__).resolve().parents[1]
 LIBRARIES = {
     "unicode": ("sdk/src/unicode.c",),
     "softgfx": ("sdk/src/ax_softgfx.c", "sdk/src/ax_font.c"),
-    "mathui": ("sdk/src/ax_mathui.c", "sdk/src/ax_mathdoc.c", "sdk/src/ax_mathedit.c"),
+    "mathui": (
+        "sdk/src/ax_mathui.c",
+        "sdk/src/ax_mathdoc.c",
+        "sdk/src/ax_mathedit.c",
+        "sdk/src/ax_mathlayout.c",
+    ),
     "uikit": ("sdk/src/ax_ui.c",),
     "sync": ("sdk/src/ax_sync.c",),
     "paged": ("sdk/src/paged.c", "sdk/src/paged_api.c"),

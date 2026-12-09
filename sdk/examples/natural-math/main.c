@@ -58,7 +58,7 @@ int main(void) {
     if (rc)
       break;
     struct axm_painter painter = {NULL, text, line};
-    rc = axm_render(&editor.tree, editor.boxes, -editor.scroll_x, -editor.scroll_y, &painter);
+    rc = axme_render(&editor, -editor.scroll_x, -editor.scroll_y, &painter);
     if (rc)
       break;
     int32_t x, y;
@@ -71,7 +71,7 @@ int main(void) {
                    pixels[yy * 32 + xx / 8] & (0x80u >> (xx % 8)) ? 7 : 0);
     axui_header(&ui, "Natural math SDK");
     axui_text(&ui, 4, 101, 248, status, 7);
-    const char* keys[6] = {"Next", "Root", "2", "Undo", "Redo", "Exit"};
+    const char* keys[6] = {"Next", "Root", "Square", "Undo", "Redo", "Exit"};
     axui_softkeys(&ui, keys);
     if (ui.status) {
       rc = ui.status;
@@ -94,7 +94,7 @@ int main(void) {
     } else if (key == AX_KEY_F2)
       rc = axme_wrap(&editor, AXM_ROOT);
     else if (key == AX_KEY_F3)
-      rc = axme_insert(&editor, "2", 1);
+      rc = axme_power(&editor, "2");
     else if (key == AX_KEY_F4)
       rc = axme_undo(&editor);
     else if (key == AX_KEY_F5)

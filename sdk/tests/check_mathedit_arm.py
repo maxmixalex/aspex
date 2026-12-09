@@ -47,6 +47,7 @@ SOURCES = (
     "sdk/src/ax_mathui.c",
     "sdk/src/ax_mathdoc.c",
     "sdk/src/ax_mathedit.c",
+    "sdk/src/ax_mathlayout.c",
     "sdk/tests/mathedit_arm_fixture.c",
 )
 INPUTS = (
@@ -183,7 +184,7 @@ def check(elf_path: Path, *, thumb: bool) -> dict[str, object]:
     assert machine.reg_read(UC_ARM_REG_SP) == STACK + STACK_BYTES
     assert [machine.reg_read(r) for r in SAVED] == preserved
     result = struct.unpack("<6I", bytes(machine.mem_read(symbols["axme_contract_result"], 24)))
-    assert result[0] == 0x41584D45 and result[1] == 14 and result[3:] == (0, 42, 44), result
+    assert result[0] == 0x41584D45 and result[1] == 24 and result[3:] == (0, 42, 44), result
     stack = bytes(machine.mem_read(STACK, STACK_BYTES))
     first = next(i for i, value in enumerate(stack) if value != 0xA5)
     return {

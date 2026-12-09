@@ -102,6 +102,7 @@ def compile_command(
                 "ax_mathui.c",
                 "ax_mathdoc.c",
                 "ax_mathedit.c",
+                "ax_mathlayout.c",
                 "paged.c",
                 "paged_api.c",
             )
@@ -263,6 +264,7 @@ def main() -> None:
             "sdk/src/ax_mathui.c",
             "sdk/src/ax_mathdoc.c",
             "sdk/src/ax_mathedit.c",
+            "sdk/src/ax_mathlayout.c",
         )
     ]
     inputs += list((ROOT / "sdk/include").glob("*.h"))

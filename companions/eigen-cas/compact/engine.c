@@ -48,7 +48,7 @@ int32_t cas_engine_entry(const struct ax_api* api, const struct cas_host* host,
   struct cas_view* view = request->view;
   int status = EIGEN_OK;
   if (request->session[0])
-    status = eigen_eval(request->session, view->answer, sizeof(view->answer));
+    status = eigen_import_session(request->session, view->answer, sizeof(view->answer));
   struct eigen_stats statistics = eigen_statistics();
   request->peak_bytes = statistics.peak_bytes;
   request->polls += statistics.poll_count;

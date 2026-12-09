@@ -30,7 +30,7 @@ ax_u32 fixture_io_checks;
 ax_u32 fixture_fail_after_allocation;
 struct record {
   ax_u32 api_peak, engine_peak, polls, publish, reads, status, allocations;
-} fixture_records[32];
+} fixture_records[64];
 /* Total and rule-only operations, copied after every complete evaluation. */
 struct io_record {
   ax_u32 opens, seeks, reads, bytes, closes, sizes;
@@ -278,7 +278,7 @@ static int evaluate(const char* expression, unsigned budget, unsigned expected) 
   ax_u32 published = fixture_publish, reads = fixture_reads, allocations = fixture_calls;
   struct io_record io_before = fixture_io;
   ax_i32 status = cas_evaluate_phase(&api, &request);
-  if (fixture_cases < 32) {
+  if (fixture_cases < 64) {
     fixture_records[fixture_cases] =
         (struct record){fixture_phase_peak,          request.peak_bytes,    request.polls,
                         fixture_publish - published, fixture_reads - reads, request.status,

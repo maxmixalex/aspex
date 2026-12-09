@@ -88,6 +88,8 @@ NORMAL_KEYS = [
     RIGHT,
     DOWN,
     F3,
+    RIGHT,
+    RIGHT,
     F6,
 ]
 
@@ -133,6 +135,12 @@ def check(axf: Path, elf: Path, output: Path, scenario: str, base: int) -> dict[
             symbol.name: base + int(symbol["st_value"]) for symbol in symbol_table.iter_symbols()
         }
         sizes = {symbol.name: int(symbol["st_size"]) for symbol in symbol_table.iter_symbols()}
+    # One shared painter and no CAS adapter are part of this example's closure.
+    assert "axd_render_ex" in symbols
+    assert (
+        not {"axm_layout", "axm_render", "axm_serialize", "axm_serialize_ex", "axme_init"}
+        & symbols.keys()
+    )
     node_bytes = sizes["nodes"] // 16
     assert node_bytes in (42, 44), "Respect target enum layout; do not assume host sizeof"
     create_machine = cast(Callable[[int, int], Machine], Uc)
@@ -472,6 +480,7 @@ def check(axf: Path, elf: Path, output: Path, scenario: str, base: int) -> dict[
         assert frames[19]["source"] == "1/2" and frames[19]["mode"] == 1
         assert frames[20]["leaf"] == "1/2" and frames[20]["mode"] == 0
         assert frames[-1]["leaf"] == "sqrt(3)" and frames[-1]["mode"] == 0
+        assert frames[-1]["cursor"] == frames[-2]["cursor"] == frames[-3]["cursor"] == 7
     if scenario == "capacity":
         assert len(str(frames[-2]["leaf"])) == 31 and frames[-2]["message"]
         assert len(str(frames[-1]["leaf"])) == 30 and not frames[-1]["message"]

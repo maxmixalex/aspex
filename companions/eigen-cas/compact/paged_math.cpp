@@ -8,6 +8,16 @@
 #include "aspex_system_information_service.h"
 #include "aspex_transient_service.h"
 
+/* Explicit comparison builds use the same source and math order. A policy is
+ * frozen into build.json and compiler arguments, never selected by user data.
+ * 0: adaptive production; 1: optimized pager; 2: original scalar I/O sequence. */
+#ifndef CAS_MATRIX_POLICY
+#define CAS_MATRIX_POLICY 0
+#endif
+#if CAS_MATRIX_POLICY < 0 || CAS_MATRIX_POLICY > 2
+#error Invalid matrix policy
+#endif
+
 #if defined(__clang__)
 /* The pinned port-generated stop() always longjmps to the evaluator boundary. */
 __attribute__((analyzer_noreturn)) void stop(char*);
@@ -54,7 +64,7 @@ static void* allocate(void* context, ax_u32 bytes) {
   const struct ax_api* api = static_cast<const struct ax_api*>(context);
   /* The pivot row shares the pager's single independently owned block.
    * Refusing this optional cache still permits the original two-frame route. */
-  void* memory = try_allocate(api, bytes + row_bytes);
+  void* memory = row_bytes ? try_allocate(api, bytes + row_bytes) : NULL;
   if (memory) {
     pivot_row = reinterpret_cast<double*>(static_cast<ax_u8*>(memory) + bytes);
     return memory;
@@ -229,13 +239,14 @@ int cas_paged_determinant(void) {
     return 0;
   if (store || ram || report.retained)
     stop((char*)"paged matrix owner still active");
-  ram = static_cast<double*>(try_allocate(current, bytes));
+  if (CAS_MATRIX_POLICY == 0)
+    ram = static_cast<double*>(try_allocate(current, bytes));
   if (ram) {
     ++report.ram_matrices;
   } else {
     if (!available(bytes))
       return 0;
-    row_bytes = n * 8u;
+    row_bytes = CAS_MATRIX_POLICY == 2 ? 0 : n * 8u;
     const struct axp_config config = {sizeof(config), bytes, 512, 2, 32768};
     const struct axp_backend backend = {const_cast<struct ax_api*>(current),
                                         allocate,
@@ -285,7 +296,7 @@ int cas_paged_determinant(void) {
     for (ax_u32 row = d + 1u; row != n; ++row) {
       double leading = read_cell(row * n + d);
       double multiplier = -(leading / pivot);
-      if (ram || different(leading, 0.0))
+      if (CAS_MATRIX_POLICY == 2 || ram || different(leading, 0.0))
         write_cell(row * n + d, 0.0);
       for (ax_u32 j = d + 1u; j != n; ++j) {
         /* Keep multiply then add separately rounded, as in lu_decomp(). */
@@ -297,7 +308,7 @@ int cas_paged_determinant(void) {
           stop((char*)"numeric determinant overflow");
         /* Still evaluate every multiply/add. Identical binary64 output needs
          * no store and must not turn an unchanged backing page dirty. */
-        if (ram || different(old, value))
+        if (CAS_MATRIX_POLICY == 2 || ram || different(old, value))
           write_cell(row * n + j, value);
       }
     }

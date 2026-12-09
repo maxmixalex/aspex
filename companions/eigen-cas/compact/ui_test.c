@@ -368,15 +368,15 @@ static void natural_empty_selected(struct cas_view* view) {
   axme_destroy(&editor);
   assert(!editor_live);
 }
-static int complete_bound_glyph(const unsigned char rows[7]) {
+static int complete_bound_glyph(const unsigned char rows[5]) {
   /* A complete upper/lower bound must fit inside the natural input pane.
    * Searching the rendered pixels catches clipping missed by serialization. */
-  for (unsigned y = 24; y + 7 <= 62; ++y)
-    for (unsigned x = 8; x + 5 <= 30; ++x) {
+  for (unsigned y = 24; y + 5 <= 62; ++y)
+    for (unsigned x = 8; x + 3 <= 30; ++x) {
       unsigned matches = 1;
-      for (unsigned row = 0; row < 7; ++row)
-        for (unsigned col = 0; col < 5; ++col)
-          if (raster[y + row][x + col] != ((rows[row] & (16u >> col)) ? 0 : 255))
+      for (unsigned row = 0; row < 5; ++row)
+        for (unsigned col = 0; col < 3; ++col)
+          if (raster[y + row][x + col] != ((rows[row] & (4u >> col)) ? 0 : 255))
             matches = 0;
       if (matches)
         return 1;
@@ -632,8 +632,19 @@ static void natural_keyboard(void) {
   value.natural = 1;
   const ax_u32 fractions[] = {AX_KEY_ON_C, 42, 30, 44, AX_KEY_RIGHT, 45, 42, 30, 39, AX_KEY_F1};
   assert(run(&value, fractions, sizeof(fractions) / sizeof(*fractions)) == CAS_UI_EVALUATE);
-  fprintf(stderr, "Natural fraction sequence: %s\n", value.expression);
   assert(!strcmp(value.expression, "((1)/(3))+((1)/(6))"));
+  const ax_u32 square_undo[] = {AX_KEY_ON_C, 43, 26, 41, AX_KEY_F3, AX_KEY_F1};
+  assert(run(&value, square_undo, sizeof(square_undo) / sizeof(*square_undo)) == CAS_UI_EVALUATE);
+  assert(!strcmp(value.expression, "2"));
+  const ax_u32 ans[] = {AX_KEY_ON_C, 42, 45, 41, 49, AX_KEY_F1};
+  assert(run(&value, ans, sizeof(ans) / sizeof(*ans)) == CAS_UI_EVALUATE);
+  assert(!strcmp(value.expression, "1+last"));
+  const ax_u32 nested[] = {AX_KEY_ON_C, 42, 30, 43, 30, 44, AX_KEY_F1};
+  assert(run(&value, nested, sizeof(nested) / sizeof(*nested)) == CAS_UI_EVALUATE);
+  assert(!strcmp(value.expression, "((1)/(((2)/(3))))"));
+  const ax_u32 power[] = {AX_KEY_ON_C, 43, 27, 42, 30, 43, AX_KEY_F1};
+  assert(run(&value, power, sizeof(power) / sizeof(*power)) == CAS_UI_EVALUATE);
+  assert(!strcmp(value.expression, "((2)^(((1)/(2))))"));
 }
 int main(void) {
   int object_contract = cas_objects_test();
@@ -702,8 +713,8 @@ int main(void) {
     assert(run(&view, save, 1) == CAS_UI_SAVE);
     assert(!memcmp(before, view.math_checkpoint, view.math_checkpoint_bytes + 1));
     if (kinds[i] == AXM_INTEGRAL || kinds[i] == AXM_SUM) {
-      const unsigned char lower[7] = {30, 1, 1, 14, 1, 1, 30};
-      const unsigned char upper[7] = {2, 6, 10, 18, 31, 2, 2};
+      const unsigned char lower[5] = {7, 1, 7, 1, 7};
+      const unsigned char upper[5] = {5, 5, 7, 1, 1};
       assert(complete_bound_glyph(lower) && complete_bound_glyph(upper));
     }
     capture(names[i]);

@@ -9,7 +9,7 @@ before restoring the original screen.
 F1 cycles through fractions, derivatives, integrals, sum/product, a limit,
 rectangular matrix, equations, indexed roots, Greek symbols and a complex value.
 Arrows move within and between fields. F2 wraps the current field in a root,
-F3 inserts `2`, F4 undoes, F5 redoes, and F6/ON exits. Failed operations preserve
+F3 squares the current operand atomically, F4 undoes, F5 redoes, and F6/ON exits. Failed operations preserve
 the expression and show a status. The pane scrolls in both axes to the cursor.
 
 Build its manifest through the normal SDK app pipeline, just like

@@ -5,11 +5,18 @@
 struct saved {
   struct saved* next;
   uint16_t used, root, selected, selected_node, range_leaf, boundary_node;
-  uint8_t cursor, range_begin, range_end, fallback, boundary_after;
+  uint8_t cursor, range_begin, range_end, fallback, boundary_after, has_spans;
   int32_t scroll_x, scroll_y;
   size_t source_length;
   /* Node array, then NUL-terminated original source, follow this header. */
 };
+static size_t saved_span_offset(uint16_t used) {
+  return (sizeof(struct saved) + (size_t)used * sizeof(struct axm_node) + 3u) & ~(size_t)3u;
+}
+static const char* saved_source(const struct saved* s) {
+  return (const char*)s + saved_span_offset(s->used) +
+         (s->has_spans ? (size_t)s->used * sizeof(uint32_t) : 0);
+}
 static struct axm_node blank(void) {
   struct axm_node n = {AXM_TEXT, {AXM_NONE, AXM_NONE, AXM_NONE, AXM_NONE}, {0}};
   return n;
@@ -46,20 +53,29 @@ static int reserve(struct axme_editor* e, unsigned want) {
   struct axm_node* nodes = alloc(e, cap * sizeof(*nodes));
   struct axm_box* boxes = alloc(e, cap * sizeof(*boxes));
   uint8_t* work = alloc(e, cap);
-  if (!nodes || !boxes || !work) {
+  uint32_t* spans = e->source_spans ? alloc(e, cap * sizeof(*spans)) : NULL;
+  if (!nodes || !boxes || !work || (e->source_spans && !spans)) {
     release(e, nodes);
     release(e, boxes);
     release(e, work);
+    release(e, spans);
     return AXM_FULL;
   }
   if (e->tree.nodes)
     memcpy(nodes, e->tree.nodes, e->tree.used * sizeof(*nodes));
+  if (spans) {
+    for (unsigned i = 0; i < cap; ++i)
+      spans[i] = UINT32_MAX;
+    memcpy(spans, e->source_spans, e->tree.used * sizeof(*spans));
+  }
   release(e, e->tree.nodes);
   release(e, e->boxes);
   release(e, e->workspace);
   e->tree.nodes = nodes;
   e->boxes = boxes;
   e->workspace = work;
+  release(e, e->source_spans);
+  e->source_spans = spans;
   e->tree.capacity = (uint16_t)cap;
   return AXM_OK;
 }
@@ -88,6 +104,7 @@ void axme_destroy(struct axme_editor* e) {
   release(e, e->boxes);
   release(e, e->workspace);
   release(e, e->source);
+  release(e, e->source_spans);
   *e = (struct axme_editor){0};
 }
 static void trim(struct axme_editor* e, void** head) {
@@ -111,7 +128,8 @@ void axme_history_limit(struct axme_editor* e, unsigned steps) {
   trim(e, &e->redo);
 }
 static struct saved* save(struct axme_editor* e) {
-  size_t bytes = sizeof(struct saved) + e->tree.used * sizeof(struct axm_node) +
+  size_t bytes = saved_span_offset(e->tree.used) +
+                 (e->source_spans ? (size_t)e->tree.used * sizeof(uint32_t) : 0) +
                  (e->source ? e->source_length + 1 : 0);
   struct saved* s = alloc(e, bytes);
   if (!s)
@@ -128,12 +146,15 @@ static struct saved* save(struct axme_editor* e) {
                       .range_end = e->range_end,
                       .fallback = e->fallback,
                       .boundary_after = e->boundary_after,
+                      .has_spans = e->source_spans != NULL,
                       .scroll_x = e->scroll_x,
                       .scroll_y = e->scroll_y,
                       .source_length = e->source ? e->source_length : SIZE_MAX};
   memcpy(s + 1, e->tree.nodes, e->tree.used * sizeof(struct axm_node));
+  if (e->source_spans)
+    memcpy((char*)s + saved_span_offset(s->used), e->source_spans, e->tree.used * sizeof(uint32_t));
   if (e->source)
-    memcpy((struct axm_node*)(s + 1) + s->used, e->source, e->source_length + 1);
+    memcpy((char*)saved_source(s), e->source, e->source_length + 1);
   return s;
 }
 static void restore_tree(struct axme_editor* e, const struct saved* s) {
@@ -161,6 +182,8 @@ static int finish(struct axme_editor* e, struct saved* old, int rc) {
   release(e, e->source);
   e->source = NULL;
   e->source_length = 0;
+  release(e, e->source_spans);
+  e->source_spans = NULL;
   e->fallback = 0;
   old->next = e->undo;
   e->undo = old;
@@ -246,6 +269,19 @@ static void normalize_rows(struct axm_tree* t, uint16_t id) {
     normalize_cells(t, t->nodes[id].child[0]);
   }
 }
+static uint16_t mark_text_span(struct axme_editor* e, uint16_t id, uint16_t begin) {
+  uint16_t end = begin;
+  if (e->tree.nodes[id].kind == AXM_TEXT)
+    end = (uint16_t)(begin + strlen(e->tree.nodes[id].text));
+  else if (e->tree.nodes[id].kind == AXM_ROW) {
+    end = mark_text_span(e, e->tree.nodes[id].child[0], begin);
+    end = mark_text_span(e, e->tree.nodes[id].child[1], end);
+  }
+  if (e->source_spans)
+    /* Reversed endpoints mark generated chunks; extraction normalizes them. */
+    e->source_spans[id] = ((uint32_t)end << 16) | begin;
+  return end;
+}
 static uint16_t convert(struct axme_editor*, const struct axd_document*, uint16_t, int*, unsigned);
 static uint16_t sequence(struct axme_editor* e, const struct axd_document* d, uint16_t first,
                          unsigned count, enum axm_kind join, int* rc, unsigned depth) {
@@ -266,8 +302,8 @@ static int source_is(const struct axd_document* d, uint16_t id, const char* name
   return (size_t)(n->end - n->begin) == strlen(name) &&
          !memcmp(d->source + n->begin, name, strlen(name));
 }
-static uint16_t convert(struct axme_editor* e, const struct axd_document* d, uint16_t at, int* rc,
-                        unsigned depth) {
+static uint16_t convert_inner(struct axme_editor* e, const struct axd_document* d, uint16_t at,
+                              int* rc, unsigned depth) {
   if (*rc || depth > 60 || at >= d->used) {
     *rc = AXM_RANGE;
     return AXM_NONE;
@@ -439,6 +475,7 @@ static uint16_t convert(struct axme_editor* e, const struct axd_document* d, uin
                          : source_is(d, c[1], "e")        ? "e"
                          : source_is(d, c[1], "i")        ? "i"
                          : source_is(d, c[1], "infinity") ? "infinity"
+                         : source_is(d, c[1], "ans")      ? "ans"
                                                           : NULL;
       if (name) {
         uint16_t id = new_node(e, AXM_CONSTANT, rc);
@@ -501,6 +538,18 @@ static uint16_t convert(struct axme_editor* e, const struct axd_document* d, uin
   }
   return id;
 }
+static uint16_t convert(struct axme_editor* e, const struct axd_document* d, uint16_t at, int* rc,
+                        unsigned depth) {
+  uint16_t id = convert_inner(e, d, at, rc, depth);
+  if (!*rc && e->source_spans) {
+    const struct axd_node* n = &d->nodes[at];
+    if (n->kind == AXD_TEXT && e->tree.nodes[id].kind != AXM_SYMBOL)
+      (void)mark_text_span(e, id, n->begin);
+    /* Forward endpoints identify an original semantic source node. */
+    e->source_spans[id] = ((uint32_t)n->begin << 16) | n->end;
+  }
+  return id;
+}
 int axme_load(struct axme_editor* e, const char* text, size_t length, unsigned flags) {
   if (!valid(e) || !text || length > AXD_LIMIT_SOURCE ||
       (flags & ~(AXD_PARSE_SPACED_PRODUCTS | AXD_PARSE_NATURAL)))
@@ -518,6 +567,14 @@ int axme_load(struct axme_editor* e, const char* text, size_t length, unsigned f
     release(e, old);
     return rc;
   }
+  next.source_spans = alloc(&next, next.tree.capacity * sizeof(uint32_t));
+  if (!next.source_spans) {
+    axme_destroy(&next);
+    release(e, old);
+    return AXM_FULL;
+  }
+  for (unsigned i = 0; i < next.tree.capacity; ++i)
+    next.source_spans[i] = UINT32_MAX;
   next.tree.used = 0;
   unsigned parser_capacity = e->maximum_nodes < 32 ? e->maximum_nodes : 32;
   struct axd_node* nodes = NULL;
@@ -552,6 +609,10 @@ int axme_load(struct axme_editor* e, const char* text, size_t length, unsigned f
     next.tree.used = 0;
     rc = 0;
     next.tree.root = text_tree(&next, text, length, &rc);
+    if (!rc) {
+      (void)mark_text_span(&next, next.tree.root, 0);
+      next.source_spans[next.tree.root] = (uint32_t)length;
+    }
     next.fallback = length != 0;
   }
   release(e, nodes);
@@ -584,6 +645,8 @@ int axme_load(struct axme_editor* e, const char* text, size_t length, unsigned f
   e->tree = next.tree;
   e->boxes = next.boxes;
   e->workspace = next.workspace;
+  release(e, e->source_spans);
+  e->source_spans = next.source_spans;
   e->source = original;
   e->source_length = length;
   e->selected_node = e->range_leaf = e->boundary_node = AXM_NONE;
@@ -901,7 +964,7 @@ static size_t operand_begin(const char* text, size_t end) {
   return 0;
 }
 static int wrap_named(struct axme_editor* e, enum axm_kind kind, const char* function,
-                      unsigned arguments) {
+                      unsigned arguments, const char* default_exponent) {
   if (!valid(e) || !axm_child_count(kind) || axm_child_count(kind) > 4)
     return AXM_INVALID;
   struct saved* old = save(e);
@@ -967,6 +1030,8 @@ static int wrap_named(struct axme_editor* e, enum axm_kind kind, const char* fun
     if (!rc)
       e->tree.nodes[target].child[i] = child;
   }
+  if (!rc && kind == AXM_POWER && default_exponent)
+    strcpy(e->tree.nodes[e->tree.nodes[target].child[1]].text, default_exponent);
   if (!rc && kind == AXM_DERIVATIVE)
     strcpy(e->tree.nodes[e->tree.nodes[target].child[2]].text, "1");
   if (!rc && kind == AXM_LIMIT)
@@ -1019,7 +1084,7 @@ static int wrap_named(struct axme_editor* e, enum axm_kind kind, const char* fun
 }
 
 int axme_wrap(struct axme_editor* e, enum axm_kind kind) {
-  return wrap_named(e, kind, NULL, 1);
+  return wrap_named(e, kind, NULL, 1, NULL);
 }
 int axme_function(struct axme_editor* e, const char* name, unsigned arguments) {
   if (!name || !arguments || arguments > 64)
@@ -1031,11 +1096,31 @@ int axme_function(struct axme_editor* e, const char* name, unsigned arguments) {
     if (!((name[i] >= 'a' && name[i] <= 'z') || (name[i] >= 'A' && name[i] <= 'Z') ||
           name[i] == '_' || (i && name[i] >= '0' && name[i] <= '9')))
       return AXM_INVALID;
-  return wrap_named(e, AXM_FUNCTION, name, arguments);
+  return wrap_named(e, AXM_FUNCTION, name, arguments, NULL);
+}
+int axme_power(struct axme_editor* e, const char* exponent) {
+  if (!exponent)
+    return AXM_INVALID;
+  size_t n = strlen(exponent);
+  if (!n || n > 31)
+    return AXM_INVALID;
+  for (size_t i = 0; i < n; ++i)
+    if ((unsigned char)exponent[i] < 32 || (unsigned char)exponent[i] > 126)
+      return AXM_INVALID;
+  int rc = wrap_named(e, AXM_POWER, NULL, 1, exponent);
+  if (!rc) {
+    uint16_t power = parent(&e->tree, e->tree.selected);
+    if (power != AXM_NONE && e->tree.nodes[power].kind == AXM_POWER) {
+      e->boundary_node = power;
+      e->boundary_after = 1;
+    }
+  }
+  return rc;
 }
 int axme_constant(struct axme_editor* e, const char* name) {
   if (!valid(e) || !name ||
-      (strcmp(name, "pi") && strcmp(name, "e") && strcmp(name, "i") && strcmp(name, "infinity")))
+      (strcmp(name, "pi") && strcmp(name, "e") && strcmp(name, "i") && strcmp(name, "infinity") &&
+       strcmp(name, "ans")))
     return AXM_INVALID;
   struct saved* old = save(e);
   if (!old)
@@ -1078,6 +1163,100 @@ int axme_symbol(struct axme_editor* e, const char* name) {
   e->tree.selected = target;
   e->tree.cursor = 1;
   return commit(e, old, 0);
+}
+static int insert_atom(struct axme_editor* e, enum axm_kind kind, const char* name) {
+  uint8_t bitmap[7];
+  if (!valid(e) || !name || strlen(name) > 31 ||
+      (kind == AXM_SYMBOL ? axm_symbol_bitmap(name, bitmap)
+                          : (strcmp(name, "pi") && strcmp(name, "e") && strcmp(name, "i") &&
+                             strcmp(name, "infinity") && strcmp(name, "ans"))))
+    return AXM_INVALID;
+  struct saved* old = save(e);
+  if (!old)
+    return AXM_FULL;
+  int rc = 0;
+  uint16_t target = e->selected_node != AXM_NONE ? e->selected_node : e->tree.selected;
+  if (target >= e->tree.used)
+    return finish(e, old, AXM_INVALID);
+  char* flat = NULL;
+  size_t length = 0, begin = 0, end = 0;
+  int edge_after = e->boundary_after;
+  if (e->boundary_node == AXM_NONE && e->selected_node == AXM_NONE &&
+      e->tree.nodes[target].kind != AXM_TEXT) {
+    e->boundary_node = target;
+    edge_after = e->boundary_after = e->tree.cursor != 0;
+  }
+  if (e->boundary_node != AXM_NONE) {
+    target = boundary_slot(e, &rc);
+    flat = alloc(e, 2);
+    if (flat) {
+      strcpy(flat, "*");
+      length = 1;
+      begin = end = edge_after ? 1 : 0;
+    } else
+      rc = AXM_FULL;
+  } else if (e->selected_node == AXM_NONE) {
+    uint16_t leaf = target;
+    for (unsigned depth = 0; depth < 64; ++depth) {
+      uint16_t p = parent(&e->tree, target);
+      if (p == AXM_NONE || !pure_text(&e->tree, p, 0))
+        break;
+      target = p;
+    }
+    length = row_length(&e->tree, target, 0);
+    flat = alloc(e, length + 1);
+    if (flat) {
+      size_t at = 0, offset = 0;
+      copy_text(&e->tree, target, flat, &at, leaf, &offset);
+      flat[length] = 0;
+      begin = offset + (e->range_leaf == leaf ? e->range_begin : e->tree.cursor);
+      end = offset + (e->range_leaf == leaf ? e->range_end : e->tree.cursor);
+      if (begin > end || end > length)
+        rc = AXM_INVALID;
+    } else
+      rc = AXM_FULL;
+  }
+  uint16_t atom = target;
+  if (!rc) {
+    if (flat && (begin || end < length))
+      atom = new_node(e, kind, &rc);
+    if (!rc) {
+      e->tree.nodes[atom] = blank();
+      e->tree.nodes[atom].kind = kind;
+      strcpy(e->tree.nodes[atom].text, name);
+    }
+  }
+  uint16_t joined = atom;
+  if (!rc && flat && begin) {
+    uint16_t prefix = text_tree(e, flat, begin, &rc);
+    if (operand_character(flat[begin - 1]))
+      prefix = combine(e, AXM_ROW, prefix, text_tree(e, "*", 1, &rc), &rc);
+    joined = combine(e, AXM_ROW, prefix, joined, &rc);
+  }
+  if (!rc && flat && end < length) {
+    uint16_t suffix = text_tree(e, flat + end, length - end, &rc);
+    if (operand_character(flat[end]) || flat[end] == '(')
+      suffix = combine(e, AXM_ROW, text_tree(e, "*", 1, &rc), suffix, &rc);
+    joined = combine(e, AXM_ROW, joined, suffix, &rc);
+  }
+  if (!rc) {
+    e->tree.nodes[target] = e->tree.nodes[joined];
+    e->tree.selected = atom;
+    e->tree.cursor = 1;
+  }
+  release(e, flat);
+  rc = commit(e, old, rc);
+  if (!rc) {
+    e->boundary_node = e->tree.selected;
+    e->boundary_after = 1;
+  }
+  return rc;
+}
+int axme_insert_constant(struct axme_editor* e, const char* name) {
+  return insert_atom(e, AXM_CONSTANT, name);
+}
+int axme_insert_symbol(struct axme_editor* e, const char* name) {
+  return insert_atom(e, AXM_SYMBOL, name);
 }
 static uint16_t blank_sequence(struct axme_editor* e, unsigned count, enum axm_kind join, int* rc) {
   if (count == 1)
@@ -1216,8 +1395,12 @@ int axme_delete(struct axme_editor* e) {
 int axme_layout(struct axme_editor* e) {
   if (!valid(e))
     return AXM_INVALID;
-  return axm_layout(&e->tree, e->boxes, e->tree.capacity, e->workspace, e->tree.capacity, NULL,
-                    NULL);
+  return axm_layout_natural(&e->tree, e->boxes, e->tree.capacity, e->workspace, e->tree.capacity);
+}
+int axme_render(struct axme_editor* e, int32_t x, int32_t baseline,
+                const struct axm_painter* painter) {
+  int rc = axme_layout(e);
+  return rc ? rc : axm_render_natural(&e->tree, e->boxes, x, baseline, painter);
 }
 static int structural(enum axm_kind kind) {
   return kind != AXM_TEXT && kind != AXM_ROW && kind != AXM_COMMA && kind != AXM_CELLS &&
@@ -1298,8 +1481,10 @@ int axme_cursor_position(struct axme_editor* e, int32_t* x, int32_t* baseline) {
   if (e->boundary_node != AXM_NONE) {
     if (e->boundary_after)
       *x += e->boxes[id].width;
-  } else
-    *x += (int32_t)e->tree.cursor * 6;
+  } else {
+    size_t length = field_length(&e->tree, id);
+    *x += length ? e->boxes[id].width * (int32_t)e->tree.cursor / (int32_t)length : 0;
+  }
   return AXM_OK;
 }
 
@@ -1317,14 +1502,28 @@ static int history(struct axme_editor* e, void** from, void** to) {
     if (!source)
       rc = AXM_FULL;
     else
-      memcpy(source, (struct axm_node*)(next + 1) + next->used, next->source_length + 1);
+      memcpy(source, saved_source(next), next->source_length + 1);
+  }
+  uint32_t* spans = NULL;
+  if (!rc && next->has_spans) {
+    spans = alloc(e, e->tree.capacity * sizeof(*spans));
+    if (!spans)
+      rc = AXM_FULL;
+    else {
+      for (unsigned i = 0; i < e->tree.capacity; ++i)
+        spans[i] = UINT32_MAX;
+      memcpy(spans, (const char*)next + saved_span_offset(next->used), next->used * sizeof(*spans));
+    }
   }
   if (rc) {
     release(e, now);
     release(e, source);
+    release(e, spans);
     return rc;
   }
   restore_tree(e, next);
+  release(e, e->source_spans);
+  e->source_spans = spans;
   release(e, e->source);
   e->source = source;
   e->source_length = source ? next->source_length : 0;
@@ -1359,8 +1558,10 @@ int axme_scroll(struct axme_editor* e, int32_t width, int32_t height) {
       return rc;
     top = y - 7;
     bottom = y + 1;
-  } else if (e->selected_node == AXM_NONE)
-    x += (int32_t)e->tree.cursor * 6;
+  } else if (e->selected_node == AXM_NONE) {
+    size_t length = field_length(&e->tree, id);
+    x += length ? e->boxes[id].width * (int32_t)e->tree.cursor / (int32_t)length : 0;
+  }
   if (x < e->scroll_x + 2)
     e->scroll_x = x - 2;
   if (x > e->scroll_x + width - 4)
@@ -1370,6 +1571,120 @@ int axme_scroll(struct axme_editor* e, int32_t width, int32_t height) {
   if (bottom > e->scroll_y + height - 2)
     e->scroll_y = bottom - height + 2;
   return AXM_OK;
+}
+int axme_source_span(const struct axme_editor* e, uint16_t id, size_t* begin, size_t* end) {
+  if (!valid(e) || id >= e->tree.used || !begin || !end)
+    return AXM_INVALID;
+  if (!e->source || !e->source_spans || e->source_spans[id] == UINT32_MAX)
+    return AXM_UNSUPPORTED;
+  size_t a = e->source_spans[id] >> 16, b = e->source_spans[id] & 65535u;
+  if (a > b) {
+    size_t swap = a;
+    a = b;
+    b = swap;
+  }
+  if (b > e->source_length)
+    return AXM_INVALID;
+  *begin = a;
+  *end = b;
+  return AXM_OK;
+}
+int axme_extract(const struct axme_editor* e, uint16_t id, char* output, size_t capacity) {
+  if (!valid(e) || id >= e->tree.used || !output || !capacity)
+    return AXM_INVALID;
+  size_t begin, end;
+  int rc = axme_source_span(e, id, &begin, &end);
+  if (!rc) {
+    if (end - begin >= capacity)
+      return AXM_FULL;
+    memmove(output, e->source + begin, end - begin);
+    output[end - begin] = 0;
+    return AXM_OK;
+  }
+  struct axm_tree selected = e->tree;
+  selected.root = id;
+  size_t bytes;
+  rc = axm_serialize_ex(&selected, AXM_NEUTRAL, NULL, 0, &bytes);
+  if (rc)
+    return rc;
+  if (bytes > capacity)
+    return AXM_FULL;
+  return axm_serialize_ex(&selected, AXM_NEUTRAL, output, capacity, NULL);
+}
+static int semantic_source(const struct axme_editor* e, uint16_t id) {
+  if (id >= e->tree.used)
+    return 0;
+  uint32_t span = e->source_spans[id];
+  return span != UINT32_MAX && (span >> 16) <= (span & 65535u);
+}
+struct navigation {
+  uint16_t current, previous, target;
+  enum axd_move direction;
+  int after;
+};
+static int semantic_children(const struct axme_editor* e, uint16_t at, struct navigation* nav,
+                             unsigned depth) {
+  if (at >= e->tree.used || depth > 64)
+    return 0;
+  if (semantic_source(e, at)) {
+    if (nav->direction == AXD_FIRST_CHILD || (nav->direction == AXD_NEXT && nav->after)) {
+      nav->target = at;
+      return 1;
+    }
+    if (at == nav->current) {
+      if (nav->direction == AXD_PREVIOUS) {
+        nav->target = nav->previous;
+        return 1;
+      }
+      nav->after = 1;
+    }
+    nav->previous = at;
+    return 0;
+  }
+  unsigned count = axm_child_count(e->tree.nodes[at].kind);
+  for (unsigned i = 0; i < count && i < 4; ++i)
+    if (semantic_children(e, e->tree.nodes[at].child[i], nav, depth + 1))
+      return 1;
+  return 0;
+}
+uint16_t axme_navigate(const struct axme_editor* e, uint16_t id, enum axd_move move) {
+  if (!valid(e) || id >= e->tree.used)
+    return AXM_NONE;
+  uint16_t p = parent(&e->tree, id);
+  if (e->source && e->source_spans) {
+    for (unsigned depth = 0; p != AXM_NONE && !semantic_source(e, p) && depth < 64; ++depth)
+      p = parent(&e->tree, p);
+    if (move == AXD_PARENT)
+      return p == AXM_NONE ? id : p;
+    uint16_t from = move == AXD_FIRST_CHILD ? id : p;
+    if (from == AXM_NONE)
+      return id;
+    struct navigation nav = {id, AXM_NONE, AXM_NONE, move, 0};
+    unsigned count = axm_child_count(e->tree.nodes[from].kind);
+    for (unsigned i = 0; i < count && i < 4; ++i)
+      if (semantic_children(e, e->tree.nodes[from].child[i], &nav, 0))
+        break;
+    return nav.target == AXM_NONE ? id : nav.target;
+  }
+  if (move == AXD_PARENT)
+    return p == AXM_NONE ? id : p;
+  unsigned count = axm_child_count(e->tree.nodes[id].kind);
+  if (move == AXD_FIRST_CHILD)
+    return count && count <= 4 ? e->tree.nodes[id].child[0] : id;
+  if (p == AXM_NONE)
+    return id;
+  count = axm_child_count(e->tree.nodes[p].kind);
+  if (count > 4)
+    return AXM_NONE;
+  for (unsigned i = 0; i < count; ++i)
+    if (e->tree.nodes[p].child[i] == id) {
+      if (move == AXD_PREVIOUS && i)
+        return e->tree.nodes[p].child[i - 1];
+      if (move == AXD_NEXT && i + 1 < count)
+        return e->tree.nodes[p].child[i + 1];
+      break;
+    }
+  return id;
 }
 int axme_export(const struct axme_editor* e, enum axme_dialect dialect, char* output,
                 size_t capacity, size_t* needed) {
@@ -1619,6 +1934,8 @@ int axme_checkpoint_import(struct axme_editor* e, const char* text, size_t lengt
   e->tree = next.tree;
   e->boxes = next.boxes;
   e->workspace = next.workspace;
+  release(e, e->source_spans);
+  e->source_spans = next.source_spans;
   e->source = NULL;
   e->source_length = 0;
   e->selected_node = next.selected_node;

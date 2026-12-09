@@ -33,7 +33,9 @@ ax_runtime_dispatch:
     str r8, [r7, #4]
     str r8, [r7, #8]
     str r8, [r7, #12]
-#ifdef ASPEX_STOCK_JOURNAL_TRIAL
+#if defined(ASPEX_STOCK_CHAIN_TRIAL)
+    bl ax_stock_chain_trial
+#elif defined(ASPEX_STOCK_JOURNAL_TRIAL)
     bl ax_stock_journal_trial
 #else
     bl ax_removal_purge_step

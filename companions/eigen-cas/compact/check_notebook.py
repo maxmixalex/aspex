@@ -41,6 +41,7 @@ SOURCES = (
             "ax_mathui.c",
             "ax_mathdoc.c",
             "ax_mathedit.c",
+            "ax_mathlayout.c",
         )
     ],
 )

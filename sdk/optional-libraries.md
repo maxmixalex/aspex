@@ -373,3 +373,11 @@ small MIT layout/editing example, not an executing CAS or a hardware-gray claim.
 [独立示例](examples/optional-libraries/README.md) 已有单独审核的
 [原厂系统 LCD 记录](../docs/media/3.1-sdk/README.md)，覆盖 Unicode 字形、批量图形、
 矩阵与原文子表达式复用。它是小型 MIT 排版／编辑示例，不代表 CAS 执行或硬件灰阶能力。
+
+The dynamic editor's `axme_layout`/`axme_render` pair uses reduced 3×5 script
+letters and geometry that stretches with nested children. `axme_extract` and
+`axme_navigate` expose exact source selection on that same displayed tree, so
+result and history panes can reuse its typography and dynamic capacity. Original
+spans cost four bytes/node only while source spelling is retained. Atomic
+`axme_power`, constant insertion and symbol insertion each create one undo step;
+see [natural-math.md](natural-math.md) for ownership and explicit CAS conversion.

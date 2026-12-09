@@ -42,13 +42,82 @@ def transform(root: Path) -> dict[str, object]:
         p.write_text(source.replace(old, new))
 
     change("src/defs.h", "#define NSYM 500", "#define NSYM 256")
-    change("src/defs.h", "\tROOTS,", "\tROOTS,\n\tCOMPACT_SOLVE,")
+    change("src/defs.h", "\tROOTS,", "\tROOTS,\n\tCOMPACT_SOLVE,\n\tCOMPACT_NSOLVE,")
     change(
         "src/init.cpp",
         '\tstd_symbol("roots", ROOTS);',
-        '\tstd_symbol("roots", ROOTS);\n\tstd_symbol("solve", COMPACT_SOLVE);',
+        '\tstd_symbol("roots", ROOTS);\n\tstd_symbol("solve", COMPACT_SOLVE);'
+        '\n\tstd_symbol("nsolve", COMPACT_NSOLVE);',
     )
-    change("src/eval.cpp", "case ROOTS:", "case COMPACT_SOLVE:\n\tcase ROOTS:")
+    change(
+        "src/eval.cpp",
+        "case ROOTS:",
+        "case COMPACT_SOLVE: eval_compact_solve(); break;\n\t"
+        "case COMPACT_NSOLVE: eval_compact_nsolve(); break;\n\tcase ROOTS:",
+    )
+    change(
+        "src/defs.h",
+        '#include "prototypes.h"',
+        '#include "prototypes.h"\nvoid eval_compact_solve(void);\nvoid eval_compact_nsolve(void);',
+    )
+    (port / "src/compact_solver.cpp").write_text((Path(__file__).parent / "solver.cpp").read_text())
+    (port / "src/compact_ans.cpp").write_text((Path(__file__).parent / "ans.cpp").read_text())
+    change(
+        "src/defs.h",
+        '#include "prototypes.h"',
+        '#include "prototypes.h"\nvoid eigen_last_store(U*);\nvoid eigen_last_restore(void);',
+    )
+    change("src/run.cpp", "set_binding(symbol(LAST), p2);", "eigen_last_store(p2);")
+    change("src/init.cpp", '\t"last=0",\n', "")
+    change(
+        "src/eval.cpp",
+        "void\neval_sym(void)\n{",
+        """void
+eval_sym(void)
+{
+    if (p1 == symbol(LAST)) {
+        p2 = get_binding(p1);
+        if (p2 == p1) stop((char*)"Ans is not available");
+        push(p2); // Return the saved value; never reevaluate it in new bindings.
+        return;
+    }""",
+    )
+    change(
+        "src/eval.cpp",
+        "void\neval_setq(void)\n{",
+        """void
+eval_setq(void)
+{
+    if (cadr(p1) == symbol(LAST)) {
+        eigen_last_restore();
+        return;
+    }""",
+    )
+    for signature in ("set_binding(U *p, U *q)", "set_binding_and_arglist(U *p, U *q, U *r)"):
+        change(
+            "src/symbol.cpp",
+            signature + "\n{",
+            signature + '\n{\n\tif (p == symbol(LAST)) stop((char*)"last is reserved for Ans");',
+        )
+    change(
+        "include/eigen_cas.h",
+        "int eigen_export_session(char* output, size_t capacity);",
+        "int eigen_export_session(char* output, size_t capacity);\n"
+        "/* Compact replay additionally accepts the reserved last=quote(value) record. */\n"
+        "int eigen_import_session(const char* input, char* output, size_t capacity);",
+    )
+    change(
+        "include/eigen_cas.h",
+        " * Internal constants/control symbols and the last result are not included.",
+        " * Compact saves additionally contain the reserved last=quote(value) result record.\n"
+        " * Replay compact saves with eigen_import_session, not ordinary eigen_eval.",
+    )
+    change(
+        "port.cpp",
+        "for (int i = SYMBOL_A; i < NSYM; ++i) {\n      if (i > SYMBOL_Z && i < USR_SYMBOLS)",
+        "for (int i = LAST; i < NSYM; ++i) {\n"
+        "      if (i != LAST && (i < SYMBOL_A || (i > SYMBOL_Z && i < USR_SYMBOLS)))",
+    )
     # The dedicated graph/vector helper definitions are absent from this profile.
     p = port / "src/init.cpp"
     source = p.read_text()
@@ -302,6 +371,8 @@ void* eigen_malloc(size_t n) {""",
         "integral_pattern_capabilities": "skip excluded operations in pattern/condition syntax only",
         "stack_bytes": 16384,
         "polynomial_solve": True,
+        "linear_system_solve": "explicit variables; exact real constant coefficients; unique solution",
+        "numeric_equation_solve": "explicit variable and finite sign-changing bracket; one real root",
         "orthogonal_polynomials": ["hermite", "laguerre", "legendre"],
         "paged_numeric_determinant": "finite all-DOUBLE matrices with side >= 12; quota-bound RAM first, row-cached transient fallback",
     }

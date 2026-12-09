@@ -21,6 +21,13 @@ static void equal(const char* expression, const char* expected) {
   require(r == EIGEN_OK, expression);
   require(strcmp(output, expected) == 0, expression);
 }
+static int replay(const char* expression) {
+#ifdef EIGEN_COMPACT_PROFILE
+  return eigen_import_session(expression, output, sizeof(output));
+#else
+  return eigen_eval(expression, output, sizeof(output));
+#endif
+}
 #ifdef EIGEN_COMPACT_PROFILE
 /* Defined only by the host contract's synthetic rule provider. */
 extern void eigen_contract_rules(unsigned);
@@ -106,7 +113,7 @@ int main(void) {
   require(strstr(saved, "a=quote(7)\n") && strstr(saved, "f(x)=x^2 + 1\n"),
           "session contains bindings");
   eigen_reset();
-  require(eigen_eval(saved, output, sizeof(output)) == EIGEN_OK, "session replay");
+  require(replay(saved) == EIGEN_OK, "session replay");
   equal("f(a)", "50\n");
   require(eigen_export_session(saved, 2) == EIGEN_OUTPUT_FULL, "bounded session export");
   equal("f(a)", "50\n");
@@ -118,13 +125,15 @@ int main(void) {
   require(eigen_export_session(saved, sizeof(saved)) == EIGEN_OK, "typed session export");
   require(strstr(saved, "0.14285714285714285") != NULL, "roundtrip double precision");
   eigen_reset();
-  require(eigen_eval(saved, output, sizeof(output)) == EIGEN_OK, "typed session replay");
+  require(replay(saved) == EIGEN_OK, "typed session replay");
   equal("a=9", "");
   equal("b", "9\n");
   equal("s", "hello world\n");
   equal("q==float(1/7)", "1\n");
   equal("m[1,1]", "1/3\n");
   equal("r", "x^(-3)\n");
+  equal("f(2)", "5\n");
+  require(eigen_export_session(saved, sizeof(saved)) == EIGEN_OK, "stable bounded export fixture");
   size_t exported = strlen(saved);
   for (size_t cap = 1; cap < exported; ++cap) {
     require(eigen_export_session(saved, cap) == EIGEN_OUTPUT_FULL, "each bounded export offset");

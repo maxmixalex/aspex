@@ -34,6 +34,7 @@ SOURCES = (
     ROOT / "sdk/src/ax_mathui.c",
     ROOT / "sdk/src/ax_mathdoc.c",
     ROOT / "sdk/src/ax_mathedit.c",
+    ROOT / "sdk/src/ax_mathlayout.c",
     ROOT / "sdk/src/paged.c",
     ROOT / "sdk/src/paged_api.c",
 )

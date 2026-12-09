@@ -10,6 +10,7 @@ extern "C" {
 #define AXD_MAX_SOURCE 4095u
 #define AXD_MAX_NODES 192u
 #define AXD_MAX_DEPTH 24u
+#define AXD_LIMIT_DEPTH 64u
 #define AXD_MAX_EXTENT 4096
 #define AXD_MAX_MATRIX 6u
 #define AXD_LIMIT_SOURCE 65534u

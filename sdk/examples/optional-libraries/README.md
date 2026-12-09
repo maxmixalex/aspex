@@ -68,6 +68,15 @@ the example uses 16 editor nodes and 32 document nodes, and an oversized layout
 shows a limit message while retaining its input. F1 selects a fresh template.
 No file, original object or persistent preference is modified.
 
+The six shallow editor templates and source documents share one document
+layout/painter and scratch buffer. The editor footer shows the selected field;
+the result footer retains the exact selected source. This example therefore
+does not pull a second template renderer or the full CAS dialect exporter into
+its executable. The complete optional `mathui` archive and independent
+[natural editor example](../natural-math/README.md) retain those capabilities.
+The ARM gate still includes the original 8 KiB declared stack and a 50 KiB
+combined image/BSS/stack/heap ceiling; it also checks the linked symbol closure.
+
 数字选择器仅使用已验证的功能键编码；示例不假定未经验证的实体数字键映射。
 SDK 字段编辑组件本身支持有界 ASCII。每字段最多 31 字节，本示例使用 16 个
 编辑节点和 32 个文档节点。排版超出视图时保留输入并显示限制提示；F1 切换到
