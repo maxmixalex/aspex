@@ -739,12 +739,16 @@ internal static partial class Contracts
         int arm = vectorPath == null ? 0 : ArmVectors(vectorPath);
         int rom = RomContracts(vectorPath);
         WorkflowContracts();
+        int locations = DevicePathContracts.Run();
+        int diagnostics = UsbPathDiagnosticContracts.Run();
         return new Dictionary<string, object> { { "schema", "aspex.csharp-reader-v2-contracts.v1" },
                                                 { "status", "passed" },
                                                 { "cases", cases },
                                                 { "assertions", assertions },
                                                 { "arm_vectors", arm },
                                                 { "synthetic_rom_vectors", rom },
+                                                { "usb_location_assertions", locations },
+                                                { "usb_diagnostic_assertions", diagnostics },
                                                 { "native_device_calls", 0 },
                                                 { "physical_device_acceptance", false },
                                                 { "rom_download_implemented", true },

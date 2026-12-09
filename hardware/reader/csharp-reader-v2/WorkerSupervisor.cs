@@ -183,7 +183,8 @@ internal static class WorkerSupervisor
         if (log == null || request == null || totalMilliseconds < 100 ||
             totalMilliseconds > 7200000)
             throw new ArgumentException("Bounded supervisor parameters required");
-        Acquisition.CheckCancelled(cancelled);
+        if (cancelled != null && cancelled())
+            throw new OperationCanceledException("Cancelled before worker start");
         IntPtr job = SupervisorNative.CreateJobObjectW(IntPtr.Zero, null);
         if (job == IntPtr.Zero)
             throw new IOException("Cannot create the worker ownership job");

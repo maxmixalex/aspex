@@ -30,6 +30,7 @@ from tools.json_data import list_value, object_value, str_value
 from tools.model_checkpoint import NAND_BYTES, digest, source_stream, stream_copy
 from tools.model_identity import check_model
 from tools.model_protocol import QMP, RSP, port
+from tools.run_resources import admit_run, atomic_json, check_reserve
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -37,7 +38,7 @@ UPDATER_SHA256 = "471915a767d1cbe4f9c1f0f919fef84984862eeb3568094c3173d09280c062
 
 
 def save(path: Path, value: object) -> None:
-    path.write_text(json.dumps(value, indent=2) + "\n")
+    atomic_json(path, value)
 
 
 def qemu_host_command(
@@ -61,6 +62,8 @@ def wire_log(out: Path) -> Iterator[TextIO]:
 
 class LoggedRSP(RSP):
     def __init__(self, tcp_port: int, out: Path) -> None:
+        self.output_directory = out
+        check_reserve(out)
         self._resources = ExitStack()
         self.log = self._resources.enter_context(wire_log(out))
         self.seq = 0
@@ -74,6 +77,8 @@ class LoggedRSP(RSP):
         self._resources.close()
 
     def record(self, direction: str, body: str) -> None:
+        if self.seq % 4096 == 0:
+            check_reserve(self.output_directory)
         self.seq += 1
         self.log.write(json.dumps({"seq": self.seq, "direction": direction, "body": body}) + "\n")
 
@@ -179,6 +184,7 @@ def main(
     inspect(args.firmware.read_bytes(), firmware_gate)
     source_sha = digest(args.seed)
     out.mkdir(parents=True, exist_ok=False)
+    host_budget = admit_run(out)
     nand = out / "nand-working.bin"
     with source_stream(args.seed) as source, nand.open("xb") as target:
         size, initial_sha = stream_copy(source, target)
@@ -199,6 +205,7 @@ def main(
         "qemu_model": identity["model_name"],
         "qemu_identity": identity,
         "seed_sha256": source_sha,
+        "host_budget": host_budget,
         "nand": nand_record,
         "gate": gate,
         "candidate_gate": firmware_gate,

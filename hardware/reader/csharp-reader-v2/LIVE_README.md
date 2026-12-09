@@ -6,6 +6,8 @@ This first-device candidate only loads the pinned SRAM reader, verifies INFO and
 
 CI checks the executable on Windows x86/x64/AnyCPU, the official Windows ABI, child-process cancellation and the linked reader ARM code under register fixtures. It does not connect to a calculator. ROM acceptance, SRAM handoff and return to the original OS require the separately coordinated first-device trial; NAND page-read timing remains outside this INFO trial.
 
+If read-only inspection cannot resolve the physical port, the separate [USB path diagnostic](USB_PATH_DIAGNOSTICS.md) captures the Windows property and native return codes without including transport code or an SRAM payload. The reader selects exactly one complete PCI/USB path from LocationPaths, ignores alternate ACPI aliases for the versioned port hash, and refuses ambiguous or unsupported topologies. Its ordinary logs include path hashes and classification; only the separate diagnostic records raw topology.
+
 ## Included program
 
 `Aspex.ReaderInfo.Candidate.exe` runs on .NET Framework 4.5.2 or later. Double-click it; Python, administrator rights and driver replacement are not required. The console uses English and Chinese, with normal user privileges. `--self-check` and `--release-check` are entirely offline. The program accepts no external firmware, SB files, arbitrary addresses or user-entered hashes.

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import TextIO
 
 from tools.model_protocol import RSP
+from tools.run_resources import check_reserve
 
 
 @contextmanager
@@ -16,6 +17,8 @@ def wire_log(path: Path) -> Iterator[TextIO]:
 
 class ObservedRSP(RSP):
     def __init__(self, port: int, out: Path) -> None:
+        self.output_directory = out
+        check_reserve(out)
         self._streams = ExitStack()
         self.log = self._streams.enter_context(wire_log(out / "rsp-wire.jsonl.gz"))
         self.seq = 0
@@ -29,6 +32,8 @@ class ObservedRSP(RSP):
         self._streams.close()
 
     def record(self, direction: str, body: str) -> None:
+        if self.seq % 4096 == 0:
+            check_reserve(self.output_directory)
         self.seq += 1
         self.log.write(json.dumps({"seq": self.seq, "direction": direction, "body": body}) + "\n")
         self.log.flush()

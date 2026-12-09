@@ -1,0 +1,19 @@
+<Project ToolsVersion="4.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType><TargetFrameworkVersion>v4.5.2</TargetFrameworkVersion>
+    <AssemblyName>Aspex.UsbPathDiagnostics</AssemblyName><RootNamespace>Aspex.ReaderV2</RootNamespace>
+    <StartupObject>Aspex.ReaderV2.UsbPathDiagnostics</StartupObject><PlatformTarget>AnyCPU</PlatformTarget>
+    <OutputPath>bin\</OutputPath><ApplicationManifest>app.manifest</ApplicationManifest>
+    <MetadataRoot>..\csharp-metadata-v2</MetadataRoot>
+    <MetadataRoot Condition="Exists('MetadataV2.cs')">.</MetadataRoot>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors><LangVersion>5</LangVersion><CodePage>65001</CodePage>
+  </PropertyGroup>
+  <ItemGroup><Reference Include="System"/><Reference Include="System.Core"/><Reference Include="System.Web.Extensions"/></ItemGroup>
+  <ItemGroup>
+    <Compile Include="$(MetadataRoot)\MetadataV2.cs"/><Compile Include="$(MetadataRoot)\ValueCaps.cs"/>
+    <Compile Include="DevicePath.cs"/><Compile Include="DevicePathContracts.cs"/>
+    <Compile Include="DescriptorLog.cs"/><Compile Include="WorkerSupervisor.cs"/>
+    <Compile Include="UsbPathDiagnostics.cs"/><Compile Include="UsbPathDiagnosticContracts.cs"/>
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets"/>
+</Project>

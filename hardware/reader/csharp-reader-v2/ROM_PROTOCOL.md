@@ -92,8 +92,10 @@ ROM handle release, bounded re-enumeration, exact reader INFO. A ROM disconnect
 before validated status is preserved as a failure even if a reader later
 appears; it never triggers a new download. After accepted status, normal ROM
 disappearance is handled by the read-only enumeration wait. The new reader must
-appear on the same physical USB device location-path list, not merely share its
-private VID/PID. Missing topology or ambiguous interfaces fail closed.
+appear at the same complete PCI/USB location path on an identity-matched physical
+USB parent. A versioned hash excludes optional ACPI aliases, which need not contain
+a USB segment. More than one canonical path, missing/unsupported topology or
+ambiguous interfaces fail closed. The private VID/PID alone cannot select a device.
 
 A parent-owned kill-on-close Windows Job bounds synchronous native calls. It
 attaches the worker before sending the request handshake. Cancellation signals

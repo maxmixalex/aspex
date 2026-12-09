@@ -35,4 +35,17 @@ The [build guide](../docs/building.md) lists dependencies and offline object-cac
 
 Use `-accel tcg,tb-size=64` for model sessions to bound translation-cache memory. Do not run several large source extractions/builds alongside stateful acceptance sessions in a constrained host environment. A host OOM kill is not a guest crash, and neither is a successful peripheral test evidence of native application integration.
 
+The panel and updater check host space before creating a working NAND. Their
+`host-budget.json` includes one raw working medium, a worst-case compressed
+checkpoint, 128 MiB of observation output and a further 128 MiB reserve. This
+is an admission check, not a reservation against other processes. Long custom
+suites must call `tools.run_resources.admit_run` with their larger evidence
+and external-backup budgets before starting; budget separate filesystems
+separately. The RSP transports recheck the reserve every 4,096 records and
+stop with a host-space error before it is exhausted. Such a run is incomplete.
+Session and updater reports use flushed atomic replacement, so a failed write
+keeps the preceding complete report instead of truncating it. Private suite
+observers should use the same `atomic_json` helper for progress reports and
+retain their existing streamed, bounded raw journals.
+
 The functional ROM loader, physical USB inputs, host USB transactions and front-panel events are declared in each run's receipt. After boot, acceptance observers reject guest CPU/register/code writes. The model does not prove physical silicon ROM/OTP acceptance, NAND bad-block behavior or power-loss tolerance on a real calculator.

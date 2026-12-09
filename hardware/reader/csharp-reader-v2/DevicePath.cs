@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using Aspex.MetadataV2;
 
 namespace Aspex.ReaderV2
@@ -53,7 +54,11 @@ internal sealed class ReaderEndpoint
 }
 internal static class DevicePath
 {
-    internal static string LocationList(byte[] bytes)
+    // Windows supplies alternate location paths (for example an ACPI namespace
+    // path beside the PCI/USB path). Only a complete, anchored PCI/USB port path
+    // is an authorization key. Unknown alternatives remain diagnostic data.
+    internal const string PortScheme = "pci-usb-location-v2";
+    internal static string[] DecodeLocations(byte[] bytes)
     {
         if (bytes == null || bytes.Length < 4 || bytes.Length > 8192 || (bytes.Length & 1) != 0)
             throw new IOException("Invalid USB location-path property size");
@@ -65,75 +70,175 @@ internal static class DevicePath
             throw new IOException("Unexpected USB location-path count");
         for (int i = 0; i < paths.Length; ++i)
         {
-            if (paths[i].Length == 0 || paths[i].Length > 1024 ||
-                paths[i].IndexOf("USB(", StringComparison.OrdinalIgnoreCase) < 0)
-                throw new IOException("USB port location is unavailable");
+            if (paths[i].Length == 0 || paths[i].Length > 1024)
+                throw new IOException("Invalid USB location-path entry size");
+            foreach (char c in paths[i])
+                if (c < 32 || c > 126)
+                    throw new IOException("Invalid USB location-path character");
             paths[i] = paths[i].ToUpperInvariant();
         }
         Array.Sort(paths, StringComparer.Ordinal);
         for (int i = 1; i < paths.Length; ++i)
             if (paths[i] == paths[i - 1])
                 throw new IOException("Duplicate USB location path");
-        // Hash the complete sorted list; do not expose host topology in the log.
-        return Data.Hash(Encoding.UTF8.GetBytes(String.Join("\n", paths)));
+        return paths;
+    }
+    internal static bool IsUsbPortPath(string path)
+    {
+        if (path == null || !Regex.IsMatch(path,
+                @"\APCIROOT\([0-9A-F]+\)(?:#PCI\([0-9A-F]+\))*#USBROOT\([0-9]+\)(?:#USB\([1-9][0-9]*\))+\z",
+                RegexOptions.CultureInvariant))
+            return false;
+        foreach (Match port in Regex.Matches(path, @"#USB\(([0-9]+)\)"))
+        {
+            uint number;
+            if (!UInt32.TryParse(port.Groups[1].Value, out number) || number > 255)
+                return false;
+        }
+        return true;
+    }
+    internal static string LocationList(byte[] bytes)
+    {
+        string[] paths = DecodeLocations(bytes);
+        string chosen = null;
+        foreach (string path in paths)
+        {
+            if (!IsUsbPortPath(path))
+                continue;
+            if (chosen != null)
+                throw new IOException("Multiple canonical USB port locations; selection refused");
+            chosen = path;
+        }
+        if (chosen == null)
+            throw new IOException("No supported physical USB port path; retain the path diagnostic");
+        // Do not let optional aliases or their ordering alter a physical port key.
+        // Include the parser version so old all-list hashes cannot be reused.
+        return Data.Hash(Encoding.UTF8.GetBytes(PortScheme + "\n" + chosen));
+    }
+    internal static bool IsPhysicalUsbInstance(string value, uint identity)
+    {
+        if (value == null || identity == 0 || value.Length > 511)
+            return false;
+        string prefix = "USB\\VID_" + (identity >> 16).ToString("X4") + "&PID_" +
+                        (identity & 0xffff).ToString("X4");
+        return Regex.IsMatch(value, @"\A" + Regex.Escape(prefix) +
+            @"(?:&REV_[0-9A-F]{4})?\\[^\\\x00-\x1F]+\z",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    }
+    private static void Emit(Action<Dictionary<string, object>> log,
+                              Dictionary<string, object> value)
+    {
+        if (log != null)
+            log(value);
     }
     internal static string Port(string exactPath, uint identity)
     {
+        return Port(exactPath, identity, null, false);
+    }
+    internal static string Port(string exactPath, uint identity,
+                                 Action<Dictionary<string, object>> log, bool includePaths)
+    {
+        if (String.IsNullOrEmpty(exactPath) || Data.Identity(exactPath) != identity || identity == 0)
+            throw new IOException("USB interface identity is invalid");
         Guid guid;
         NativeMethods.HidD_GetHidGuid(out guid);
         IntPtr set = NativeMethods.SetupDiGetClassDevsW(ref guid, null, IntPtr.Zero, 0x12);
         if (set == IntPtr.Zero || set == new IntPtr(-1))
+        {
+            Emit(log, Data.Map("event", "usb-tree-error", "operation", "get-hid-device-set",
+                               "win32_error", Marshal.GetLastWin32Error()));
             throw new IOException("Cannot inspect USB device tree");
+        }
         try
         {
             InterfaceData data =
                 new InterfaceData { Size = (uint)Marshal.SizeOf(typeof(InterfaceData)) };
             if (PathNative.SetupDiOpenDeviceInterfaceW(set, exactPath, 0, ref data) == 0)
+            {
+                Emit(log, Data.Map("event", "usb-tree-error", "operation", "open-interface",
+                                   "win32_error", Marshal.GetLastWin32Error()));
                 throw new IOException("ROM/reader interface disappeared");
+            }
             ReaderDeviceInfo info =
                 new ReaderDeviceInfo { Size = (uint)Marshal.SizeOf(typeof(ReaderDeviceInfo)) };
             uint required;
             int result = PathNative.SetupDiGetDeviceInterfaceDetailW(set, ref data, IntPtr.Zero, 0,
                                                                      out required, ref info);
-            if (result != 0 || Marshal.GetLastWin32Error() != 122 || required < 8 ||
+            int detailError = Marshal.GetLastWin32Error();
+            Emit(log, Data.Map("event", "usb-interface-devnode", "api_result", result,
+                               "win32_error", detailError, "detail_bytes", required));
+            if (result != 0 || detailError != 122 || required < 8 ||
                 required > 65536)
                 throw new IOException("Cannot resolve USB interface devnode");
             // Even the documented size query fills SP_DEVINFO_DATA. No device-path
             // string is parsed as an instance ID; CM uses this returned DEVINST.
             uint node = info.Instance;
-            string prefix = "USB\\VID_" + (identity >> 16).ToString("X4") + "&PID_" +
-                            (identity & 0xffff).ToString("X4");
+            var visited = new HashSet<uint>();
             for (int depth = 0; depth < 8; ++depth)
             {
+                if (!visited.Add(node))
+                    throw new IOException("USB parent chain contains a cycle");
                 var id = new StringBuilder(512);
-                if (PathNative.CM_Get_Device_IDW(node, id, 512, 0) != 0)
+                uint idStatus = PathNative.CM_Get_Device_IDW(node, id, 512, 0);
+                if (idStatus != 0)
+                {
+                    Emit(log, Data.Map("event", "usb-parent", "depth", depth,
+                                       "id_status", idStatus));
                     throw new IOException("Cannot inspect USB parent identity");
+                }
                 string value = id.ToString().ToUpperInvariant();
-                int split = value.IndexOf('\\');
-                int serial = split < 0 ? -1 : value.IndexOf('\\', split + 1);
-                if (value.StartsWith(prefix + "\\", StringComparison.Ordinal) ||
-                    (value.StartsWith(prefix + "&", StringComparison.Ordinal) && serial > 0 &&
-                     value.Substring(0, serial).IndexOf("&MI_", StringComparison.Ordinal) < 0))
+                bool physical = IsPhysicalUsbInstance(value, identity);
+                int firstSlash = value.IndexOf('\\');
+                int instanceSlash = firstSlash < 0 ? -1 : value.IndexOf('\\', firstSlash + 1);
+                Emit(log, Data.Map("event", "usb-parent", "depth", depth, "id_status", idStatus,
+                    "instance_sha256", Data.Hash(Encoding.UTF8.GetBytes(value)),
+                    "device_id_prefix", instanceSlash < 0 ? null : value.Substring(0, instanceSlash),
+                    "enumerator", value.StartsWith("USB\\", StringComparison.Ordinal) ? "USB" :
+                                  value.StartsWith("HID\\", StringComparison.Ordinal) ? "HID" : "other",
+                    "physical_identity_match", physical));
+                if (physical)
                 {
                     var key = new ReaderPropertyKey {
                         Format = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), Id = 37
                     };
                     uint type, size = 0;
-                    if (PathNative.CM_Get_DevNode_PropertyW(node, ref key, out type, null, ref size,
-                                                            0) != 0x1a ||
-                        size < 4 || size > 8192 || (size & 1) != 0)
+                    uint query = PathNative.CM_Get_DevNode_PropertyW(node, ref key, out type, null,
+                                                                   ref size, 0);
+                    Emit(log, Data.Map("event", "usb-location-query", "depth", depth,
+                        "native_status", query, "property_type", type, "property_bytes", size));
+                    if (query != 0x1a || size < 4 || size > 8192 || (size & 1) != 0)
                         throw new IOException("USB location-path property unavailable");
                     byte[] bytes = new byte[size];
                     uint capacity = size;
-                    if (PathNative.CM_Get_DevNode_PropertyW(node, ref key, out type, bytes,
-                                                            ref size, 0) != 0 ||
-                        type != 0x2012 || size != capacity)
+                    uint read = PathNative.CM_Get_DevNode_PropertyW(node, ref key, out type, bytes,
+                                                                  ref size, 0);
+                    Emit(log, Data.Map("event", "usb-location-read", "depth", depth,
+                        "native_status", read, "property_type", type, "property_bytes", size,
+                        "buffer_bytes", capacity, "property_sha256", Data.Hash(bytes)));
+                    if (includePaths && read == 0 && size <= capacity)
+                        // Exact bytes survive even a malformed MULTI_SZ. A bounded
+                        // single record stays below the supervisor's line limit.
+                        Emit(log, Data.Map("event", "usb-location-raw", "depth", depth,
+                            "encoding", "utf-16le", "property_type", type,
+                            "base64", Convert.ToBase64String(bytes, 0, (int)size)));
+                    if (read != 0 || type != 0x2012 || size != capacity)
                         throw new IOException("USB location-path property changed");
+                    string[] locations = DecodeLocations(bytes);
+                    foreach (string location in locations)
+                        Emit(log, Data.Map("event", "usb-location-path", "depth", depth,
+                            "path", includePaths ? location : null,
+                            "path_sha256", Data.Hash(Encoding.UTF8.GetBytes(location)),
+                            "canonical_usb_port", IsUsbPortPath(location), "port_scheme", PortScheme));
                     return LocationList(bytes);
                 }
                 uint parent;
-                if (PathNative.CM_Get_Parent(out parent, node, 0) != 0 || parent == node)
+                uint parentStatus = PathNative.CM_Get_Parent(out parent, node, 0);
+                if (parentStatus != 0 || parent == node)
+                {
+                    Emit(log, Data.Map("event", "usb-parent-failure", "depth", depth,
+                                       "native_status", parentStatus));
                     throw new IOException("Cannot identify the physical USB port");
+                }
                 node = parent;
             }
             throw new IOException("USB parent chain exceeds the bounded profile");
@@ -141,13 +246,18 @@ internal static class DevicePath
         finally
         {
             if (NativeMethods.SetupDiDestroyDeviceInfoList(set) == 0)
+            {
+                Emit(log, Data.Map("event", "usb-tree-error", "operation", "release-device-set",
+                                   "win32_error", Marshal.GetLastWin32Error()));
                 throw new IOException("Device-tree snapshot release failed");
+            }
         }
     }
-    internal static List<ReaderEndpoint> Inventory(ReaderEndpoint departing = null)
+    internal static List<ReaderEndpoint> Inventory(ReaderEndpoint departing = null,
+        Action<Dictionary<string, object>> log = null)
     {
         return Snapshot(new WindowsDescriptors(new WindowsNative()).Inventory().Paths, departing,
-                        Port);
+                        (path, identity) => Port(path, identity, log, false));
     }
     internal static List<ReaderEndpoint> Snapshot(IList<string> paths, ReaderEndpoint departing,
                                                   Func<string, uint, string> location)

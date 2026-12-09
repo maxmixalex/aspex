@@ -38,6 +38,7 @@ from tools.json_data import bool_value, decode_object, int_value, object_value, 
 from tools.model_checkpoint import digest, source_stream, stream_copy
 from tools.model_install import dispatch_updater
 from tools.model_protocol import QMP, port
+from tools.run_resources import admit_run, atomic_json
 
 KEYS = set("0123456789") | {
     "ret",
@@ -117,9 +118,10 @@ class Panel:
         }
 
     def save(self) -> None:
-        (self.out / "session.json").write_text(json.dumps(self.report, indent=2) + "\n")
+        atomic_json(self.out / "session.json", self.report)
 
     def boot(self) -> None:
+        self.report["host_budget"] = admit_run(self.out)
         tcg_cache_mib = int(os.environ.get("ASPEX_MODEL_TCG_CACHE_MIB", "64"))
         if not 8 <= tcg_cache_mib <= 64:
             raise ValueError("ASPEX_MODEL_TCG_CACHE_MIB must be between 8 and 64")

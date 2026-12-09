@@ -80,7 +80,7 @@ internal sealed class WindowsReaderPlatform : IReaderPlatform
     }
     public List<ReaderEndpoint> Inventory()
     {
-        return DevicePath.Inventory(departing);
+        return DevicePath.Inventory(departing, log);
     }
     public IRomReports OpenRom(ReaderEndpoint endpoint)
     {

@@ -18,6 +18,36 @@ permissions:
   contents: read
 
 jobs:
+  path-diagnostics:
+    name: Standalone read-only USB path diagnostic
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Compile x86/x64/AnyCPU and verify metadata-only scope
+        shell: pwsh
+        run: ./hardware/reader/csharp-reader-v2/build-path-diagnostics-ci.ps1
+      - name: Retain standalone diagnostic and build evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: reader-v2-usb-path-diagnostics
+          path: |
+            dist/windows-usb-path-diagnostics/aspex-usb-path-diagnostics.zip
+            dist/windows-usb-path-diagnostics/aspex-usb-path-diagnostics.zip.sha256
+            dist/windows-usb-path-diagnostics/build-receipt.json
+            dist/windows-usb-path-diagnostics/validation/*.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retain path diagnostic build failures
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: reader-v2-usb-path-build-failure
+          path: dist/windows-usb-path-diagnostics/validation/*
+          if-no-files-found: ignore
+          retention-days: 7
   arm:
     name: ASan and linked ARM926 reader contracts
     runs-on: ubuntu-24.04

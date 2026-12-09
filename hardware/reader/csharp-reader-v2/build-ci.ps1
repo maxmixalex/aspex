@@ -65,7 +65,7 @@ foreach ($platform in @('x86','x64')) {
 $program = Join-Path $kit 'Aspex.ReaderV2.Contracts.exe'
 Compile $program 'anycpu'
 foreach ($source in $sources) { Copy-Item -LiteralPath $source -Destination $kit }
-foreach ($name in @('app.manifest','Aspex.ReaderV2.Contracts.exe.config','README.md','ROM_PROTOCOL.md','LIVE_README.md','ReaderV2.csproj')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $kit }
+foreach ($name in @('app.manifest','Aspex.ReaderV2.Contracts.exe.config','README.md','ROM_PROTOCOL.md','LIVE_README.md','USB_PATH_DIAGNOSTICS.md','ReaderV2.csproj')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $kit }
 $content = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'build.cmd')).Replace("`r`n","`n").Replace("`n","`r`n")
 [IO.File]::WriteAllText((Join-Path $kit 'build.cmd'),$content,[Text.ASCIIEncoding]::new())
 Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination $kit

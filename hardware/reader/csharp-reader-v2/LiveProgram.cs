@@ -63,7 +63,7 @@ internal static class LiveProgram
                 Log(Data.Map("event", "worker-start", "mode", mode, "release", release.Record()));
                 if (mode == "inspect")
                 {
-                    ReaderEndpoint rom = DevicePath.RequireRom(DevicePath.Inventory());
+                    ReaderEndpoint rom = DevicePath.RequireRom(DevicePath.Inventory(null, Log));
                     Descriptor descriptor = new WindowsDescriptors(new WindowsNative())
                                                 .Describe(rom.Path, rom.Identity);
                     DescriptorLog.Write("rom-inspection", descriptor, Log);
@@ -71,7 +71,8 @@ internal static class LiveProgram
                     Log(Data.Map("event", "result", "status", "rom-inspected-no-commands",
                                  "path_sha256", ReaderWorkflow.PathHash(rom.Path),
                                  "usb_port_sha256", rom.Port, "input_api_capacity", 65,
-                                 "output_api_capacity", 49, "wire_bytes", null));
+                                 "output_api_capacity", 49, "wire_bytes", null,
+                                 "port_scheme", DevicePath.PortScheme));
                     return 0;
                 }
                 var result = new ReaderWorkflow().Run(
