@@ -33,6 +33,7 @@ SOURCES = (
     ROOT / "sdk/src/ax_object_reader.c",
     ROOT / "sdk/src/ax_mathui.c",
     ROOT / "sdk/src/ax_mathdoc.c",
+    ROOT / "sdk/src/ax_mathedit.c",
     ROOT / "sdk/src/paged.c",
     ROOT / "sdk/src/paged_api.c",
 )
@@ -69,8 +70,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--captures", type=Path)
     args = parser.parse_args()
-    # LeakSanitizer cannot attach in the maintained ptrace executor. The UI
-    # exposes no allocation callback; ASan and UBSan remain active.
+    # LeakSanitizer cannot attach in the maintained ptrace executor. The fixture
+    # independently accounts for every editor allocation and requires zero live
+    # bytes at each overlay return; ASan and UBSan remain active.
     environment = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
     if args.captures:
         args.captures.mkdir(parents=True, exist_ok=True)

@@ -25,9 +25,6 @@ EXCLUDED = (
     "ERF",
     "ERFC",
     "GAMMA",
-    "HERMITE",
-    "LAGUERRE",
-    "LEGENDRE",
     "DSOLVE",
     "INVG",
 )
@@ -74,6 +71,8 @@ def transform(root: Path) -> dict[str, object]:
     p = port / "src/derivative.cpp"
     source = p.read_text()
     for name in ("HERMITE", "ERF", "ERFC", "BESSELJ", "BESSELY"):
+        if name not in EXCLUDED:
+            continue
         start = source.index("\tif (car(p1) == symbol(" + name + ")) {")
         end = source.index("{", start) + 1
         depth = 1
@@ -303,5 +302,6 @@ void* eigen_malloc(size_t n) {""",
         "integral_pattern_capabilities": "skip excluded operations in pattern/condition syntax only",
         "stack_bytes": 16384,
         "polynomial_solve": True,
+        "orthogonal_polynomials": ["hermite", "laguerre", "legendre"],
         "paged_numeric_determinant": "finite all-DOUBLE matrices with side >= 12; quota-bound RAM first, row-cached transient fallback",
     }

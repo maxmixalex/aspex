@@ -35,9 +35,9 @@ static void rule_capabilities(void) {
       equal("integral(x,x)", "1/2 x^2\n");
   }
   eigen_contract_rules(0);
-  static const char* const disabled[] = {
-      "besselj(x)", "bessely(x)", "eigen(x)",    "eigenval(x)", "eigenvec(x)", "erf(x)", "erfc(x)",
-      "Gamma(x)",   "hermite(x)", "laguerre(x)", "legendre(x)", "dsolve(x)",   "invg(x)"};
+  static const char* const disabled[] = {"besselj(x)",  "bessely(x)", "eigen(x)", "eigenval(x)",
+                                         "eigenvec(x)", "erf(x)",     "erfc(x)",  "Gamma(x)",
+                                         "dsolve(x)",   "invg(x)"};
   for (unsigned i = 0; i < sizeof(disabled) / sizeof(disabled[0]); ++i) {
     require(eigen_eval(disabled[i], output, sizeof(output)) == EIGEN_ERROR,
             "explicit excluded operation stays unavailable");
@@ -50,6 +50,13 @@ static void rule_capabilities(void) {
   require(eigen_eval("integral(exp(x^2),x)", output, sizeof(output)) == EIGEN_ERROR,
           "matched production answer requiring erf stays unavailable");
   equal("2+2", "4\n");
+  equal("hermite(x,4)-(16*x^4-48*x^2+12)", "0\n");
+  equal("hermite(x+1,3)-(8*(x+1)^3-12*(x+1))", "0\n");
+  equal("d(hermite(x,n),x)-2*n*hermite(x,n-1)", "0\n");
+  equal("laguerre(x,3)-(-x^3/6+3*x^2/2-3*x+1)", "0\n");
+  equal("laguerre(x,3,2)-(-x^3/6+5*x^2/2-10*x+10)", "0\n");
+  equal("legendre(x,4)-(35*x^4/8-15*x^2/4+3/8)", "0\n");
+  equal("legendre(x,3,2)-15*x*(1-x^2)", "0\n");
 }
 #endif
 int main(void) {

@@ -87,7 +87,7 @@ static uint16_t factor(struct parser* p) {
         n->kind = AXD_MATRIX;
         n->rows = 1;
         n->columns = n->count;
-        if (n->count > AXD_MAX_MATRIX)
+        if (n->count > ((p->flags & AXD_PARSE_NATURAL) ? AXD_LIMIT_MATRIX : AXD_MAX_MATRIX))
           p->status = AXD_UNSUPPORTED;
         uint16_t cell = n->first;
         if (p->d->nodes[cell].kind == AXD_MATRIX) {
@@ -142,6 +142,23 @@ static uint16_t factor(struct parser* p) {
           n->kind = AXD_INTEGRAL;
         if (text_is(p->d, name, "sum") && n->count == 5)
           n->kind = AXD_SUM;
+        if (text_is(p->d, name, "product") && n->count == 5)
+          n->kind = AXD_PRODUCT;
+        if (text_is(p->d, name, "abs") && n->count == 2)
+          n->kind = AXD_ABS;
+        if ((text_is(p->d, name, "d") || text_is(p->d, name, "derivative")) &&
+            (n->count == 3 || n->count == 4))
+          n->kind = AXD_DERIVATIVE;
+        if (text_is(p->d, name, "limit") && (n->count == 4 || n->count == 5))
+          n->kind = AXD_LIMIT;
+        if (p->flags & AXD_PARSE_NATURAL) {
+          if (text_is(p->d, name, "vector") && n->count > 1)
+            n->kind = AXD_VECTOR;
+          if (text_is(p->d, name, "list") && n->count > 1)
+            n->kind = AXD_LIST;
+          if (text_is(p->d, name, "system") && n->count > 1)
+            n->kind = AXD_SYSTEM;
+        }
       }
     }
   } else if (digit(c) || c == '.') {
@@ -208,7 +225,20 @@ static uint16_t power(struct parser* p) {
   uint16_t left = factor(p);
   if (!p->status && peek(p) == '^') {
     ++p->at;
-    uint16_t saved_used = p->d->used, right = power(p);
+    uint16_t saved_used = p->d->used, right;
+    int sign = peek(p);
+    if ((p->flags & AXD_PARSE_NATURAL) && (sign == '+' || sign == '-')) {
+      uint16_t begin = p->at++;
+      uint16_t body = power(p);
+      right = body;
+      if (!p->status) {
+        right = node(p, AXD_PREFIX, begin, p->d->nodes[body].end);
+        child(p, right, body);
+        if (!p->status)
+          p->d->nodes[right].token = (uint16_t)sign;
+      }
+    } else
+      right = power(p);
     if (!p->status) {
       uint16_t begin = p->d->nodes[left].begin, end = p->d->nodes[right].end;
       uint16_t exponent = ungroup(p->d, right);
@@ -252,7 +282,7 @@ static uint16_t term(struct parser* p) {
   }
   return left;
 }
-static uint16_t expression(struct parser* p) {
+static uint16_t sum_expression(struct parser* p) {
   if (!enter(p))
     return AXD_NONE;
   int token = peek(p);
@@ -283,6 +313,22 @@ static uint16_t expression(struct parser* p) {
   --p->depth;
   return left;
 }
+static uint16_t expression(struct parser* p) {
+  uint16_t left = sum_expression(p);
+  if (!p->status && (p->flags & AXD_PARSE_NATURAL) && peek(p) == '=') {
+    ++p->at;
+    uint16_t right = sum_expression(p);
+    if (!p->status) {
+      uint16_t eq = node(p, AXD_EQUATION, p->d->nodes[left].begin, p->d->nodes[right].end);
+      child(p, eq, left);
+      child(p, eq, right);
+      if (!p->status)
+        p->d->nodes[eq].token = '=';
+      left = eq;
+    }
+  }
+  return left;
+}
 int axd_parse(struct axd_document* d, const char* source, size_t length, struct axd_node* nodes,
               size_t capacity) {
   return axd_parse_ex(d, source, length, nodes, capacity, 0);
@@ -293,8 +339,9 @@ int axd_parse_ex(struct axd_document* d, const char* source, size_t length, stru
     return AXD_INVALID;
   *d = (struct axd_document){0};
   d->root = AXD_NONE;
-  if (!source || !nodes || !length || length > AXD_MAX_SOURCE || !capacity ||
-      capacity > AXD_MAX_NODES || (flags & ~AXD_PARSE_SPACED_PRODUCTS))
+  if (!source || !nodes || !length ||
+      length > ((flags & AXD_PARSE_NATURAL) ? AXD_LIMIT_SOURCE : AXD_MAX_SOURCE) || !capacity ||
+      capacity > AXD_LIMIT_NODES || (flags & ~(AXD_PARSE_SPACED_PRODUCTS | AXD_PARSE_NATURAL)))
     return AXD_INVALID;
   for (size_t i = 0; i < length; ++i)
     if ((unsigned char)source[i] < 32 || (unsigned char)source[i] > 126 || source[i] == '"')
@@ -314,8 +361,8 @@ int axd_parse_ex(struct axd_document* d, const char* source, size_t length, stru
 }
 
 static int basic(const struct axd_document* d) {
-  return d && d->source && d->nodes && d->length && d->length <= AXD_MAX_SOURCE && d->capacity &&
-         d->capacity <= AXD_MAX_NODES && d->used && d->used <= d->capacity && d->root < d->used;
+  return d && d->source && d->nodes && d->length && d->length <= AXD_LIMIT_SOURCE && d->capacity &&
+         d->capacity <= AXD_LIMIT_NODES && d->used && d->used <= d->capacity && d->root < d->used;
 }
 static int validate_node(const struct axd_document* d, uint16_t id, uint16_t parent, unsigned depth,
                          uint8_t* seen) {
@@ -323,7 +370,7 @@ static int validate_node(const struct axd_document* d, uint16_t id, uint16_t par
     return AXD_INVALID;
   seen[id] = 1;
   const struct axd_node* n = &d->nodes[id];
-  if (n->parent != parent || n->begin >= n->end || n->end > d->length || n->kind > AXD_MATRIX_ROW)
+  if (n->parent != parent || n->begin >= n->end || n->end > d->length || n->kind > AXD_SYSTEM)
     return AXD_INVALID;
   unsigned count = 0;
   for (uint16_t c = n->first; c != AXD_NONE; c = d->nodes[c].next) {
@@ -334,13 +381,20 @@ static int validate_node(const struct axd_document* d, uint16_t id, uint16_t par
     return AXD_INVALID;
   if ((n->kind == AXD_TEXT && count) ||
       ((n->kind == AXD_PREFIX || n->kind == AXD_POSTFIX || n->kind == AXD_GROUP) && count != 1) ||
-      ((n->kind == AXD_INFIX || n->kind == AXD_FRACTION || n->kind == AXD_POWER) && count != 2) ||
+      ((n->kind == AXD_INFIX || n->kind == AXD_FRACTION || n->kind == AXD_POWER ||
+        n->kind == AXD_EQUATION) &&
+       count != 2) ||
       (n->kind == AXD_ROOT && count != 1 && count != 2) || (n->kind == AXD_CALL && !count) ||
       (n->kind == AXD_SUBSCRIPT && count < 2) ||
-      (n->kind == AXD_INTEGRAL && count != 3 && count != 5) || (n->kind == AXD_SUM && count != 5))
+      (n->kind == AXD_INTEGRAL && count != 3 && count != 5) ||
+      ((n->kind == AXD_SUM || n->kind == AXD_PRODUCT) && count != 5) ||
+      (n->kind == AXD_ABS && count != 2) ||
+      (n->kind == AXD_DERIVATIVE && count != 3 && count != 4) ||
+      (n->kind == AXD_LIMIT && count != 4 && count != 5) ||
+      ((n->kind == AXD_VECTOR || n->kind == AXD_LIST || n->kind == AXD_SYSTEM) && count < 2))
     return AXD_INVALID;
   if (n->kind == AXD_MATRIX || n->kind == AXD_MATRIX_ROW) {
-    if (!n->rows || n->rows > AXD_MAX_MATRIX || n->columns < 2 || n->columns > AXD_MAX_MATRIX ||
+    if (!n->rows || n->rows > AXD_LIMIT_MATRIX || n->columns < 2 || n->columns > AXD_LIMIT_MATRIX ||
         count != (n->rows > 1 ? n->rows : n->columns))
       return AXD_INVALID;
     for (uint16_t c = n->first; c != AXD_NONE; c = d->nodes[c].next) {
@@ -427,6 +481,38 @@ static void inline_child(struct axd_box* b, struct axd_box* c, int32_t gap) {
   b->ascent = max32(b->ascent, c->ascent);
   b->descent = max32(b->descent, c->descent);
 }
+static void measure_matrix(const struct axd_document* d, struct axd_box* box, uint16_t id) {
+  const struct axd_node* n = &d->nodes[id];
+  struct axd_box* b = &box[id];
+  uint16_t first = n->first;
+  int32_t columns[AXD_LIMIT_MATRIX] = {0}, height = 0;
+  for (uint16_t row = first; row != AXD_NONE; row = d->nodes[row].next) {
+    unsigned column = 0;
+    for (uint16_t cell = d->nodes[row].first; cell != AXD_NONE; cell = d->nodes[cell].next)
+      columns[column] = max32(columns[column], box[cell].width), ++column;
+    height += box[row].ascent + box[row].descent + 4;
+  }
+  height -= 4;
+  b->width = 8 + (n->columns - 1) * 6;
+  for (unsigned c = 0; c < n->columns; ++c)
+    b->width += columns[c];
+  b->ascent = (height + 1) / 2;
+  b->descent = height - b->ascent;
+  int32_t y = -b->ascent;
+  for (uint16_t row = first; row != AXD_NONE; row = d->nodes[row].next) {
+    box[row].x = 4;
+    box[row].y = y + box[row].ascent;
+    box[row].width = b->width - 8;
+    y += box[row].ascent + box[row].descent + 4;
+    int32_t x = 0;
+    unsigned column = 0;
+    for (uint16_t cell = d->nodes[row].first; cell != AXD_NONE; cell = d->nodes[cell].next) {
+      box[cell].x = x + (columns[column] - box[cell].width) / 2;
+      box[cell].y = 0;
+      x += columns[column++] + 6;
+    }
+  }
+}
 static int measure_node(const struct axd_document* d, struct axd_box* box, uint16_t id) {
   const struct axd_node* n = &d->nodes[id];
   struct axd_box* b = &box[id];
@@ -473,35 +559,22 @@ static int measure_node(const struct axd_document* d, struct axd_box* box, uint1
     b->width = a->width + 10;
     b->ascent = a->ascent + 3;
     b->descent = a->descent;
+  } else if (n->kind == AXD_ABS) {
+    *a = (struct axd_box){0};
+    z->x = 4;
+    b->width = z->width + 8;
+    b->ascent = z->ascent;
+    b->descent = z->descent;
+  } else if (n->kind == AXD_VECTOR || n->kind == AXD_LIST || n->kind == AXD_SYSTEM) {
+    *a = (struct axd_box){0};
+    b->width = 6;
+    b->ascent = 7;
+    for (uint16_t c = second; c != AXD_NONE; c = d->nodes[c].next)
+      inline_child(b, &box[c], c == second ? 0 : 6);
+    b->width += 6;
   } else if (n->kind == AXD_MATRIX && n->rows > 1) {
-    int32_t columns[AXD_MAX_MATRIX] = {0}, height = 0;
-    for (uint16_t row = first; row != AXD_NONE; row = d->nodes[row].next) {
-      unsigned column = 0;
-      for (uint16_t cell = d->nodes[row].first; cell != AXD_NONE; cell = d->nodes[cell].next)
-        columns[column] = max32(columns[column], box[cell].width), ++column;
-      height += box[row].ascent + box[row].descent + 4;
-    }
-    height -= 4;
-    b->width = 8 + (n->columns - 1) * 6;
-    for (unsigned c = 0; c < n->columns; ++c)
-      b->width += columns[c];
-    b->ascent = (height + 1) / 2;
-    b->descent = height - b->ascent;
-    int32_t y = -b->ascent;
-    for (uint16_t row = first; row != AXD_NONE; row = d->nodes[row].next) {
-      box[row].x = 4;
-      box[row].y = y + box[row].ascent;
-      box[row].width = b->width - 8;
-      y += box[row].ascent + box[row].descent + 4;
-      int32_t x = 0;
-      unsigned column = 0;
-      for (uint16_t cell = d->nodes[row].first; cell != AXD_NONE; cell = d->nodes[cell].next) {
-        box[cell].x = x + (columns[column] - box[cell].width) / 2;
-        box[cell].y = 0;
-        x += columns[column++] + 6;
-      }
-    }
-  } else if (n->kind == AXD_INTEGRAL || n->kind == AXD_SUM) {
+    measure_matrix(d, box, id);
+  } else if (n->kind == AXD_INTEGRAL || n->kind == AXD_SUM || n->kind == AXD_PRODUCT) {
     uint16_t body = second, variable = d->nodes[body].next;
     uint16_t lower = d->nodes[variable].next;
     uint16_t upper = lower == AXD_NONE ? AXD_NONE : d->nodes[lower].next;
@@ -528,13 +601,16 @@ static int measure_node(const struct axd_document* d, struct axd_box* box, uint1
       b->width = n->kind == AXD_MATRIX ? 4 : 6;
     unsigned index = 0;
     for (uint16_t c = first; c != AXD_NONE; c = d->nodes[c].next, ++index) {
-      int32_t gap = index && (n->kind == AXD_INFIX || n->kind == AXD_CALL ||
-                              n->kind == AXD_MATRIX || n->kind == AXD_MATRIX_ROW)
-                        ? 6
-                        : 0;
+      int32_t gap =
+          index && (n->kind == AXD_INFIX || n->kind == AXD_EQUATION || n->kind == AXD_CALL ||
+                    n->kind == AXD_DERIVATIVE || n->kind == AXD_LIMIT || n->kind == AXD_MATRIX ||
+                    n->kind == AXD_MATRIX_ROW)
+              ? 6
+              : 0;
       inline_child(b, &box[c], gap);
     }
-    if (n->kind == AXD_POSTFIX || n->kind == AXD_GROUP || n->kind == AXD_CALL)
+    if (n->kind == AXD_POSTFIX || n->kind == AXD_GROUP || n->kind == AXD_CALL ||
+        n->kind == AXD_DERIVATIVE || n->kind == AXD_LIMIT)
       b->width += n->kind == AXD_CALL && n->count == 1 ? 12 : 6;
     if (n->kind == AXD_MATRIX)
       b->width += 4;
@@ -597,9 +673,13 @@ static void render_node(const struct axd_document* d, const struct axd_box* boxe
     glyph(p, x, y, (char)n->token);
   else if (n->kind == AXD_POSTFIX)
     glyph(p, x + b->width - 6, y, (char)n->token);
-  else if (n->kind == AXD_GROUP || n->kind == AXD_MATRIX)
-    brackets(p, x, y, b, n->kind == AXD_MATRIX);
-  else if (n->kind == AXD_INTEGRAL || n->kind == AXD_SUM) {
+  else if (n->kind == AXD_ABS) {
+    p->line(p->context, x + 1, y - b->ascent, x + 1, y + b->descent);
+    p->line(p->context, x + b->width - 2, y - b->ascent, x + b->width - 2, y + b->descent);
+  } else if (n->kind == AXD_GROUP || n->kind == AXD_MATRIX || n->kind == AXD_VECTOR ||
+             n->kind == AXD_LIST || n->kind == AXD_SYSTEM)
+    brackets(p, x, y, b, n->kind != AXD_GROUP);
+  else if (n->kind == AXD_INTEGRAL || n->kind == AXD_SUM || n->kind == AXD_PRODUCT) {
     uint16_t body = d->nodes[first].next, variable = d->nodes[body].next;
     int32_t center = x + (boxes[body].x - 4) / 2;
     if (n->kind == AXD_INTEGRAL) {
@@ -607,6 +687,10 @@ static void render_node(const struct axd_document* d, const struct axd_box* boxe
       p->line(p->context, center, y - 8, center, y + 6);
       p->line(p->context, center, y + 6, center - 2, y + 6);
       glyph(p, x + boxes[variable].x - 6, y, 'd');
+    } else if (n->kind == AXD_PRODUCT) {
+      p->line(p->context, center - 4, y - 7, center + 4, y - 7);
+      p->line(p->context, center - 3, y - 7, center - 3, y + 5);
+      p->line(p->context, center + 3, y - 7, center + 3, y + 5);
     } else {
       p->line(p->context, center + 4, y - 7, center - 4, y - 7);
       p->line(p->context, center - 4, y - 7, center + 2, y - 1);
@@ -619,18 +703,21 @@ static void render_node(const struct axd_document* d, const struct axd_box* boxe
   for (uint16_t c = first; c != AXD_NONE; c = d->nodes[c].next, ++index) {
     const struct axd_box* cb = &boxes[c];
     int hidden = !index && ((n->kind == AXD_ROOT && n->count == 2) || n->kind == AXD_INTEGRAL ||
-                            n->kind == AXD_SUM);
+                            n->kind == AXD_SUM || n->kind == AXD_PRODUCT || n->kind == AXD_ABS ||
+                            n->kind == AXD_VECTOR || n->kind == AXD_LIST || n->kind == AXD_SYSTEM);
     if (hidden)
       continue;
-    if (index && n->kind == AXD_INFIX)
+    if (index && (n->kind == AXD_INFIX || n->kind == AXD_EQUATION))
       glyph(p, x + cb->x - 6, y, (char)n->token);
-    if (index && n->kind == AXD_CALL)
+    if (index && (n->kind == AXD_CALL || n->kind == AXD_DERIVATIVE || n->kind == AXD_LIMIT))
       glyph(p, x + cb->x - 6, y, index == 1 ? '(' : ',');
+    if (index > 1 && (n->kind == AXD_VECTOR || n->kind == AXD_LIST || n->kind == AXD_SYSTEM))
+      glyph(p, x + cb->x - 6, y, ',');
     if (index > 1 && n->kind == AXD_SUBSCRIPT)
       glyph(p, x + cb->x - 6, y + cb->y, ',');
     render_node(d, boxes, c, x + cb->x, y + cb->y, p);
   }
-  if (n->kind == AXD_CALL) {
+  if (n->kind == AXD_CALL || n->kind == AXD_DERIVATIVE || n->kind == AXD_LIMIT) {
     if (n->count == 1)
       glyph(p, x + b->width - 12, y, '(');
     glyph(p, x + b->width - 6, y, ')');
@@ -639,7 +726,11 @@ static void render_node(const struct axd_document* d, const struct axd_box* boxe
 int axd_render(const struct axd_document* d, const struct axd_box* boxes, int32_t x,
                int32_t baseline, const struct axd_painter* p) {
   uint8_t workspace[AXD_MAX_NODES];
-  int status = axd_validate(d, workspace, sizeof(workspace));
+  return axd_render_ex(d, boxes, x, baseline, p, workspace, sizeof(workspace));
+}
+int axd_render_ex(const struct axd_document* d, const struct axd_box* boxes, int32_t x,
+                  int32_t baseline, const struct axd_painter* p, uint8_t* workspace, size_t bytes) {
+  int status = axd_validate(d, workspace, bytes);
   if (status)
     return status;
   if (!boxes || !p || !p->text || !p->line)

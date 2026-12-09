@@ -1,0 +1,342 @@
+"""Observe the separate journal I/O trial during natural original-OS model boot.
+
+No post-boot guest writes, service injection or synthesized return values are
+permitted. Only normal SB boot writes precede the sealed observer. All media
+and wire evidence remains private. This never accepts a physical uninstall.
+"""
+
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import json
+import struct
+import time
+from pathlib import Path
+from typing import Any
+
+from emulator import ui
+from tools.arm_image import read_arm_image
+from tools.model_checkpoint import NAND_BYTES, source_stream
+from tools.model_identity import check_model
+from tools.model_protocol import RunStop, port
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def seed_identity(seed: Path, provenance: Path, candidate_sha: str) -> dict[str, Any]:
+    prior = json.loads(provenance.read_text())
+    if prior["candidate_sha256"] != candidate_sha:
+        raise ValueError("Seed was produced by a different candidate")
+    if prior["schema"] == "aspex.runtime.model-install.v1":
+        copies = prior["usb_session"]["firmware_transfers"]
+        if (
+            prior["status"] != "installed-and-readback-verified"
+            or prior.get("error")
+            or prior["exit_code"] != 0
+            or not prior["seed_unchanged"]
+            or {c["tag"] for c in copies} != {"0x50", "0x60", "0x70"}
+            or len(copies) != 3
+            or not all(
+                c["matches_input"] and c["original_bytes_sha256"] == candidate_sha for c in copies
+            )
+        ):
+            raise ValueError("Incomplete original-updater replica proof")
+        expected = prior["nand"]["after_sha256"]
+    elif prior["schema"] == "aspex.finalizer.journal-model-observation.v1":
+        panel = prior["panel"]
+        if (
+            prior["status"] != "journal-component-completed"
+            or prior.get("error")
+            or not panel["closed"]
+            or panel["exit_code"] != 0
+            or not panel["seed_unchanged"]
+        ):
+            raise ValueError("Prior journal boot did not close successfully")
+        expected = panel["final_nand_sha256"]
+    else:
+        raise ValueError("Unsupported stopped-seed provenance")
+    sha = hashlib.sha256()
+    count = 0
+    with source_stream(seed) as stream:
+        while block := stream.read(1024 * 1024):
+            sha.update(block)
+            count += len(block)
+    if count != NAND_BYTES or sha.hexdigest() != expected:
+        raise ValueError("Seed differs from stopped, verified predecessor")
+    return {"receipt_sha256": digest(provenance), "raw_sha256": expected, "raw_bytes": count}
+
+
+def observe(
+    candidate: Path,
+    seed: Path,
+    binary: Path,
+    receipt: Path,
+    seed_receipt: Path,
+    libraries: Path,
+    output: Path,
+    seconds: float,
+) -> dict[str, Any]:
+    image = json.loads((candidate / "candidate.json").read_text())
+    if image["schema"] != "aspex.finalizer.journal-model-image.v1" or not image["model_only"]:
+        raise ValueError("Expected the separate model journal image")
+    sb = candidate / "aspex-journal-model-only-rev19148.sb"
+    if digest(sb) != image["candidate_sha256"]:
+        raise ValueError("Candidate changed")
+    component = Path(image["component_directory"])
+    if digest(component / "build.json") != image["component_receipt_sha256"]:
+        raise ValueError("Component receipt changed")
+    build = json.loads((component / "build.json").read_text())
+    if digest(component / "purge-core.elf") != build["elf_sha256"]:
+        raise ValueError("Component ELF changed")
+    if digest(component / "symbols.txt") != build["symbols_sha256"]:
+        raise ValueError("Component symbols changed")
+    symbols = {
+        parts[2]: int(parts[0], 16)
+        for line in (component / "symbols.txt").read_text().splitlines()
+        if len(parts := line.split()) == 3
+    }
+    linked = read_arm_image(component / "purge-core.elf", entry_symbol="ax_runtime_dispatch")
+    identity = check_model(binary, receipt)
+    holders: list[Any] = []
+    stages: list[dict[str, int]] = []
+    events: list[dict[str, Any]] = []
+    result: dict[str, Any] = {
+        "schema": "aspex.finalizer.journal-model-observation.v1",
+        "status": "started",
+        "candidate_sha256": image["candidate_sha256"],
+        "seed_sha256": digest(seed),
+        "model_identity": identity,
+        "physical_device_test": False,
+        "uninstall_accepted": False,
+        "observer_sha256": digest(Path(__file__)),
+        "seed_provenance": seed_identity(seed, seed_receipt, image["candidate_sha256"]),
+        "stages": stages,
+    }
+    ready = image["symbols"]["ax_journal_trial_ready"] & ~1
+    park = image["symbols"]["ax_journal_trial_park"] & ~1
+    entry = image["symbols"]["ax_fence_entry"] & ~1
+    original = ui.BootRSP
+
+    class JournalRSP(ui.BootRSP):
+        def __init__(self, tcp_port: int, out: Path) -> None:
+            super().__init__(tcp_port, out)
+            holders.append(self)
+            self.active = {entry, ready, park, 0x13B168}
+            self.pending: dict[int, list[dict[str, Any]]] = {}
+            self.module = 0
+            self.done = False
+            self.mark = 0
+            self.apis = {
+                0x3B0944: "open",
+                0x28F76: "write",
+                0x29000: "read",
+                0x28F58: "close",
+                0x108408: "cache",
+                0x3B5A80: "media",
+            }
+            for address in self.active:
+                self.bp(address)
+
+        def process(self, pc: int) -> None:
+            pc_sequence = self.seq
+            if pc == 0x13B168:
+                raise ValueError("Original manager restoration became reachable")
+            if pc in self.pending:
+                for completed in self.pending.pop(pc):
+                    completed["return_pc_seq"] = pc_sequence
+                    completed["returned"] = self.reg(0)
+                    completed["returned_seq"] = self.seq
+                    completed["return_sp"] = self.reg(13)
+                    completed["return_sp_seq"] = self.seq
+                    if completed["api"] == "read" and completed["returned"] <= 512:
+                        completed["output_hex"] = self.read(
+                            completed["registers"]["r1"], completed["returned"]
+                        ).hex()
+                        completed["output_seq"] = self.seq
+                    if completed["api"] == "open" and self.reg(0) < 0x80000000:
+                        table = self.word(0x1F87C)
+                        completed["handle_hex"] = self.read(table + 44 * self.reg(0), 44).hex()
+                        completed["handle_address"] = table + 44 * completed["returned"]
+                        completed["handle_seq"] = self.seq
+                        if bytes.fromhex(completed["mode_hex"]).startswith(b"w\0"):
+                            for address, name in ((0x108D34, "raw_slot"), (0x3B0728, "long_name")):
+                                self.apis[address] = name
+                                self.active.add(address)
+                                self.bp(address)
+                    elif completed["api"] in ("raw_slot", "long_name"):
+                        count = 32 if completed["api"] == "raw_slot" else 520
+                        completed["returned_r1"] = self.reg(1)
+                        completed["output_hex"] = self.read(
+                            completed["registers"]["r2"], count
+                        ).hex()
+                        completed["output_seq"] = self.seq
+            if pc == entry:
+                self.sealed = True
+                result["entry"] = self.regs()
+                result["entry_seq"] = self.seq
+                result["entry_manager"] = self.word(0x91A4)
+            elif pc == ready:
+                self.module = self.reg(0)
+                total = self.reg(1)
+                expected = bytearray(linked["payload"])
+                for off in linked["relocations"]:
+                    value = struct.unpack_from("<I", expected, off)[0]
+                    struct.pack_into("<I", expected, off, value + self.module)
+                if total != len(expected) + linked["bss"]:
+                    raise ValueError("Resident extent mismatch")
+                actual = self.read(self.module, total)
+                resident_seq = self.seq
+                if actual != bytes(expected) + bytes(linked["bss"]):
+                    raise ValueError("Resident copy/relocations/BSS differ from the exact ELF")
+                result["resident"] = {
+                    "base": self.module,
+                    "bytes": total,
+                    "sha256": hashlib.sha256(actual).hexdigest(),
+                    "wire_seq": resident_seq,
+                }
+                self.mark = self.module + symbols["ax_stock_journal_trial_record"]
+                self.active.update({self.mark, *self.apis})
+                for address in {self.mark, *self.apis}:
+                    self.bp(address)
+            elif pc == self.mark:
+                state = self.reg(0)
+                stage, status = struct.unpack("<Ii", self.read(state, 8))
+                stages.append(
+                    {"stage": stage, "status": status, "state": state, "wire_seq": self.seq}
+                )
+                # Preserve the complete resident owner only in private evidence.
+                (output / f"stage-{len(stages):02d}-resident.bin").write_bytes(
+                    self.read(self.module, len(linked["payload"]) + linked["bss"])
+                )
+            elif pc == park:
+                result["park"] = self.regs()
+                result["park_seq"] = self.seq
+                result["park_manager"] = self.word(0x91A4)
+                result["park_manager_seq"] = self.seq
+                result["park_fs_mutex"] = self.read(0x1F84C, 16).hex()
+                result["park_fs_mutex_seq"] = self.seq
+                if self.module:
+                    result["stack_guards"] = {}
+                    result["stack_guard_sequences"] = {}
+                    for side in ("low", "high"):
+                        result["stack_guards"][side] = self.read(
+                            self.module + symbols["ax_purge_stack_guard_" + side], 16
+                        ).hex()
+                        result["stack_guard_sequences"][side] = self.seq
+                self.done = True
+                return
+            elif pc in self.apis:
+                event: dict[str, Any] = {"api": self.apis[pc], "pc": pc, "registers": self.regs()}
+                event["registers_seq"] = self.seq
+                event["instruction_hex"] = self.read(pc, 8).hex()
+                event["instruction_seq"] = self.seq
+                if event["api"] == "open":
+                    event["name_hex"] = self.read(self.reg(0), 20).hex()
+                    event["name_seq"] = self.seq
+                    event["mode_hex"] = self.read(self.reg(1), 3).hex()
+                    event["mode_seq"] = self.seq
+                elif event["api"] == "write":
+                    count = self.reg(2)
+                    if count != 512:
+                        raise ValueError("Journal trial attempted an unbounded or non-record write")
+                    event["wire_hex"] = self.read(self.reg(1), count).hex()
+                    event["wire_seq"] = self.seq
+                events.append(event)
+                return_pc = self.reg(14) & ~1
+                self.pending.setdefault(return_pc, []).append(event)
+                self.bp(return_pc)
+                self.active.add(return_pc)
+            self.bp(pc, False)
+            self.command("s")
+            if pc in {entry, ready, park, self.mark, *self.apis, 0x13B168} or pc in self.pending:
+                self.bp(pc)
+            else:
+                self.active.discard(pc)
+
+        def run(self, seconds: float) -> RunStop:
+            deadline = time.monotonic() + seconds
+            while time.monotonic() < deadline:
+                pc = self.reg(15)
+                if pc in self.active:
+                    self.process(pc)
+                    if self.done:
+                        return {"timeout": False, "reason": "journal trial park"}
+                    continue
+                stopped = super().run(max(0.001, min(0.1, deadline - time.monotonic())))
+                if not stopped["timeout"] and self.reg(15) not in self.active:
+                    return stopped
+            return {"timeout": True, "reason": "journal trial bounded observation"}
+
+    ui.BootRSP = JournalRSP  # type: ignore[misc,assignment]
+    panel = None
+    try:
+        args = ui.PanelArguments(
+            binary=binary,
+            candidate=sb,
+            seed=seed,
+            out=output,
+            library_path=libraries,
+            port=0,
+            boot_seconds=seconds,
+            hold_ms=200,
+            release_ms=100,
+            qtest_port=port(),
+        )
+        panel = ui.Panel(args)
+        (output / "observer.py").write_bytes(Path(__file__).read_bytes())
+        panel.boot()
+        if not holders or not holders[0].done:
+            raise ValueError("Journal trial did not reach its natural park")
+        good = (
+            [s["stage"] for s in stages] in ([1, 2, 3, 4, 5], [1, 2, 6, 5])
+            and all(s["status"] == 0 for s in stages)
+            and result["park"]["r0"] == 0
+            and result["park_manager"] == 0
+            and all(v == "53505841" * 4 for v in result["stack_guards"].values())
+            and not holders[0].pending
+        )
+        result["status"] = "journal-component-completed" if good else "journal-component-failed"
+    except BaseException as error:
+        result["error"] = repr(error)
+        result["status"] = "journal-component-failed"
+        raise
+    finally:
+        if panel:
+            panel.close()
+            result["panel"] = panel.report
+        ui.BootRSP = original  # type: ignore[misc]
+        output.mkdir(parents=True, exist_ok=True)
+        with gzip.open(output / "original-io.json.gz", "wt") as log:
+            json.dump(events, log)
+        result["original_io_calls"] = {
+            name: sum(e["api"] == name for e in events) for name in {e["api"] for e in events}
+        }
+        (output / "journal-run.json").write_text(json.dumps(result, indent=2) + "\n")
+    return result
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("candidate", "seed", "binary", "receipt", "seed-receipt", "libraries", "output"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--seconds", type=float, default=180)
+    args = parser.parse_args()
+    result = observe(
+        args.candidate,
+        args.seed,
+        args.binary,
+        args.receipt,
+        args.seed_receipt,
+        args.libraries,
+        args.output,
+        args.seconds,
+    )
+    print(json.dumps({key: result[key] for key in ("status", "stages", "original_io_calls")}))
+
+
+if __name__ == "__main__":
+    main()

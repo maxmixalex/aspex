@@ -9,6 +9,7 @@
 #include "home.h"
 #include "runtime.h"
 #include "session.h"
+#include "draft.h"
 #include "aspex_sdk.h"
 #include <string.h>
 struct phase_io {
@@ -127,6 +128,8 @@ static int save(void) {
   int failed = cas_workspace_append(session, sizeof(session), view.heap_budget);
   int omitted = failed ? 0 : history_append(&view.command_history, session, sizeof(session));
   if (!failed)
+    failed = generation == UINT32_MAX ? -1 : cas_draft_stage(&view, generation + 1u);
+  if (!failed)
     failed = session_save(session, &generation);
   session[definition_bytes] = 0;
   eigen_snprintf(view.message, sizeof(view.message),
@@ -137,6 +140,17 @@ static int save(void) {
   view.save_failed = failed != 0;
   return failed;
 }
+static void editor_defaults(void) {
+  strcpy(view.expression, "1/3+1/6");
+  strcpy(view.answer, "Try 1/3+1/6, factor(x^4-1), d(x^3,x)");
+  view.cursor = 7;
+  view.matrix_rows = view.matrix_columns = 2;
+  view.result_selection = view.input_selection = 0xffffu;
+  view.natural = 1;
+  view.math_checkpoint[0] = 0;
+  view.math_checkpoint_bytes = view.input_flags = view.result_valid = 0;
+  view.result_text = view.answer_page = view.function_mode = view.selected = view.replace_end = 0;
+}
 int main(void) {
   const struct ax_api* api = aspex_api();
   if (!api || !api->managed_surface || !api->managed_redraw || !api->key_wait)
@@ -146,11 +160,9 @@ int main(void) {
   view.bytes = sizeof(view);
   view.initialized = 1;
   view.heap_budget = CAS_ENGINE_HEAP_BUDGET;
-  strcpy(view.expression, "1/3+1/6");
-  view.cursor = 7;
-  view.matrix_rows = view.matrix_columns = 2;
-  view.result_selection = view.input_selection = view.math_root = view.math_selected = 0xffffu;
+  editor_defaults();
   int restored = session_load(session, sizeof(session), &generation);
+  int draft = 0;
   if (restored > 0) {
     view.heap_budget = cas_workspace_restore(session);
     history_restore(&view.command_history, session);
@@ -174,12 +186,16 @@ int main(void) {
       read = end;
     }
     *write = 0;
+    draft = cas_draft_load(&view, generation);
+    if (draft < 0)
+      editor_defaults();
   }
   eigen_snprintf(view.message, sizeof(view.message),
-                 restored > 0   ? "Session restored"
+                 draft < 0      ? "Session restored; draft unavailable"
+                 : draft > 0    ? "Session and editor restored"
+                 : restored > 0 ? "Session restored"
                  : restored < 0 ? "Session read failed"
                                 : "ON clears input; F4 opens tools");
-  eigen_snprintf(view.answer, sizeof(view.answer), "Try 1/3+1/6, factor(x^4-1), d(x^3,x)");
   int result = 0;
   for (;;) {
     struct ax_overlay module = {0};

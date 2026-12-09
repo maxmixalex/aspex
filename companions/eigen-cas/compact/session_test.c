@@ -2,11 +2,12 @@
 #include "session.h"
 #include "workspace.h"
 #include "aspex_sdk.h"
+#include "draft.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 static FILE* opened;
-static int failed_close, failed_write;
+static int failed_close, failed_write, fail_read_at, fail_write_at, read_calls, write_calls;
 static ax_i32 open_named(void* context, const char* name, ax_u32 mode) {
   (void)context;
   assert(!opened);
@@ -16,6 +17,8 @@ static ax_i32 open_named(void* context, const char* name, ax_u32 mode) {
 static ax_i32 read_file(void* context, ax_i32 file, void* buffer, ax_u32 count) {
   (void)context;
   assert(file == 1 && opened);
+  if (++read_calls == fail_read_at)
+    return AX_E_IO;
   if (count > 3)
     count = 3;
   size_t read = fread(buffer, 1, count, opened);
@@ -24,7 +27,7 @@ static ax_i32 read_file(void* context, ax_i32 file, void* buffer, ax_u32 count) 
 static ax_i32 write_file(void* context, ax_i32 file, const void* buffer, ax_u32 count) {
   (void)context;
   assert(file == 1 && opened);
-  if (failed_write)
+  if (++write_calls == fail_write_at || failed_write)
     return AX_E_IO;
   if (count > 5)
     count = 5;
@@ -45,7 +48,82 @@ static const struct ax_api api = {.file_open_named = open_named,
 const struct ax_api* aspex_api(void) {
   return &api;
 }
+static void draft_transport(void) {
+  static struct cas_view original, recovered;
+  original = (struct cas_view){.natural = 1,
+                               .input_flags = 3,
+                               .result_valid = 1,
+                               .matrix_rows = 3,
+                               .matrix_columns = 4,
+                               .answer_page = 2};
+  /* Transport is deliberately independent of AST decoding. The UI tests use
+   * real AXME checkpoints; here all payload extents and late corruption matter. */
+  for (unsigned i = 0; i < 375; ++i)
+    original.expression[i] = (char)('0' + i % 10);
+  original.cursor = 375;
+  for (unsigned i = 0; i < CAS_ANSWER_BYTES - 1; ++i)
+    original.answer[i] = (char)('0' + (i + 7) % 10);
+  for (unsigned i = 0; i < CAS_MATH_CHECKPOINT_BYTES - 1; ++i)
+    original.math_checkpoint[i] = (char)('A' + i % 26);
+  original.math_checkpoint_bytes = CAS_MATH_CHECKPOINT_BYTES - 1;
+  assert(cas_draft_load(&recovered, 1) == 0);
+  assert(!cas_draft_stage(&original, 1));
+  memset(&recovered, 0xcc, sizeof(recovered));
+  assert(cas_draft_load(&recovered, 1) == 1);
+  assert(!strcmp(original.expression, recovered.expression) &&
+         !strcmp(original.answer, recovered.answer) &&
+         !strcmp(original.math_checkpoint, recovered.math_checkpoint) && recovered.cursor == 375 &&
+         recovered.natural == 1 && recovered.result_valid == 1 && recovered.input_flags == 3 &&
+         recovered.matrix_rows == 3 && recovered.matrix_columns == 4 &&
+         recovered.answer_page == 2 &&
+         recovered.math_checkpoint_bytes == CAS_MATH_CHECKPOINT_BYTES - 1);
+  original.expression[0] = '9';
+  assert(!cas_draft_stage(&original, 2));
+  /* An uncommitted next draft never changes which session generation loads. */
+  assert(cas_draft_load(&recovered, 1) == 1 && recovered.expression[0] == '0');
+  assert(cas_draft_load(&recovered, 2) == 1 && recovered.expression[0] == '9');
+  assert(cas_draft_load(&recovered, 4) == -1); /* Same slot, wrong generation. */
+  for (unsigned fail = 1; fail <= 20; ++fail) {
+    read_calls = write_calls = 0;
+    fail_write_at = (int)(fail * 7u);
+    assert(cas_draft_stage(&original, 3) == -1 && !opened);
+    fail_write_at = 0;
+    assert(cas_draft_load(&recovered, 2) == 1 && recovered.expression[0] == '9');
+  }
+  assert(!cas_draft_stage(&original, 3));
+  for (unsigned fail = 1; fail <= 20; ++fail) {
+    read_calls = 0;
+    fail_read_at = (int)(fail * 11u);
+    memset(&recovered, 0xcc, sizeof(recovered));
+    assert(cas_draft_load(&recovered, 3) == -1 && !opened);
+    assert((unsigned char)recovered.expression[0] == 0xcc); /* Validation precedes copy. */
+    fail_read_at = 0;
+  }
+  FILE* file = fopen("editor.1.cas", "r+b");
+  assert(file && !fseek(file, 6000, SEEK_SET));
+  int byte = fgetc(file);
+  assert(byte != EOF && !fseek(file, -1, SEEK_CUR) && fputc(byte ^ 1, file) != EOF &&
+         !fclose(file));
+  assert(cas_draft_load(&recovered, 3) == -1 && cas_draft_load(&recovered, 2) == 1);
+  assert(!cas_draft_stage(&original, 3));
+  file = fopen("editor.1.cas", "ab");
+  assert(file && fputc('!', file) != EOF && !fclose(file));
+  assert(cas_draft_load(&recovered, 3) == -1);
+  failed_close = 1;
+  assert(cas_draft_stage(&original, 3) == -1 && !opened);
+  failed_close = 0;
+  assert(cas_draft_load(&recovered, 2) == 1);
+  original.natural = 0;
+  original.expression[0] = '5';
+  assert(!cas_draft_stage(&original, 3) && cas_draft_load(&recovered, 3) == 1);
+  assert(!recovered.natural && !recovered.math_checkpoint_bytes && !recovered.math_checkpoint[0]);
+  original.cursor = CAS_EXPRESSION_BYTES;
+  assert(cas_draft_stage(&original, 4) == -1);
+  puts("editor draft: long payloads, generation binding, inactive-slot failures, CRC/EOF and short "
+       "I/O PASS");
+}
 int main(void) {
+  draft_transport();
   char data[4096];
   uint32_t generation = 0;
   assert(session_load(data, sizeof(data), &generation) == 0 && !data[0]);

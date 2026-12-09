@@ -14,9 +14,36 @@ enum axm_kind {
   AXM_ROOT,
   AXM_MATRIX2,
   AXM_INTEGRAL,
-  AXM_SUM
+  AXM_SUM,
+  AXM_GROUP,
+  AXM_ABS,
+  AXM_SUBSCRIPT,
+  AXM_NTH_ROOT,
+  AXM_DERIVATIVE,
+  AXM_PRODUCT,
+  AXM_LIMIT,
+  AXM_VECTOR,
+  AXM_LIST,
+  AXM_MATRIX,
+  AXM_SYSTEM,
+  AXM_COMMA,
+  AXM_STACK,
+  AXM_EQUATION,
+  AXM_COMPLEX,
+  AXM_FUNCTION,
+  AXM_CONSTANT,
+  AXM_INDEFINITE_INTEGRAL,
+  AXM_MATRIX_ROW,
+  AXM_CELLS,
+  AXM_SYMBOL
 };
-enum axm_status { AXM_OK = 0, AXM_INVALID = -1, AXM_FULL = -2, AXM_RANGE = -3 };
+enum axm_status {
+  AXM_OK = 0,
+  AXM_INVALID = -1,
+  AXM_FULL = -2,
+  AXM_RANGE = -3,
+  AXM_UNSUPPORTED = -4
+};
 #define AXM_NONE UINT16_MAX
 struct axm_node {
   enum axm_kind kind;
@@ -31,7 +58,7 @@ struct axm_tree {
   uint16_t capacity, used, root, selected;
   uint8_t cursor;
 };
-/* Node/text storage belongs to caller, no allocations. Up to1024 nodes,
+/* Node/text storage belongs to caller, no allocations. Up to65534 nodes,
  * depth64. A text leaf has31 bytes; compose long input with ROW nodes. */
 int axm_init(struct axm_tree* tree, struct axm_node* nodes, uint16_t capacity);
 int axm_insert(struct axm_tree* tree, char ascii);
@@ -62,6 +89,28 @@ int axm_render(const struct axm_tree*, const struct axm_box*, int32_t x, int32_t
 /* Bounded conventional CAS text: sqrt, power, quotient,2x2 tuple, definite
  * integral(body,var,lo,hi),sum(body,var,lo,hi). Empty leaves are invalid. */
 int axm_serialize(const struct axm_tree*, char* output, size_t capacity);
+/* Child counts are public for applications traversing a validated tree.
+ * New slots: derivative(body,var,order); limit(body,var,target,direction);
+ * nth-root(body,index); complex(real,imag); indefinite-integral(body,var).
+ * VECTOR/LIST/MATRIX/SYSTEM own one child. COMMA joins cells; STACK joins
+ * rows/equations. FUNCTION uses text as an ASCII function identifier.
+ * CONSTANT text is one of pi,e,i,infinity. The original eight kinds retain
+ * their values and binary layout. */
+unsigned axm_child_count(enum axm_kind);
+/* Original 5x7 mathematical glyphs. Symbols retain ASCII semantic names and
+ * occupy one six-pixel cell, independently of their identifier byte length. */
+int axm_symbol_bitmap(const char* name, uint8_t rows[7]);
+enum axm_dialect { AXM_EIGENMATH, AXM_NEUTRAL };
+/* NEUTRAL uses explicit list/vector/matrix/system/eq/limit calls. EIGENMATH
+ * rejects semantic constructs the engine cannot express (notably limits,
+ * equation values, lists, singleton tensor axes), instead of reinterpreting
+ * them as assignments/scalars. Empty fields are rejected. Output is cleared
+ * on failure; a NULL output measures the required bytes INCLUDING NUL. */
+int axm_serialize_ex(const struct axm_tree*, enum axm_dialect, char* output, size_t capacity,
+                     size_t* needed);
+int axm_position(const struct axm_tree*, const struct axm_box*, uint16_t, int32_t* x,
+                 int32_t* baseline);
+
 #ifdef __cplusplus
 }
 #endif

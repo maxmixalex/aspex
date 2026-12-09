@@ -29,6 +29,11 @@ SOURCES = (
     "finalizer/transaction/memory.c",
     "finalizer/transaction/capsule_channel.c",
 )
+STOCK_JOURNAL_SOURCES = (
+    "finalizer/transaction/stock_journal.c",
+    "finalizer/transaction/stock_journal_native.c",
+    "finalizer/transaction/stock_journal_trial.c",
+)
 FLAGS = (
     "-mcpu=arm926ej-s",
     "-marm",
@@ -70,7 +75,9 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def build(output: Path, compiler: str = "arm-none-eabi-gcc") -> dict[str, Any]:
+def build(
+    output: Path, compiler: str = "arm-none-eabi-gcc", *, stock_journal: bool = False
+) -> dict[str, Any]:
     resolved = shutil.which(compiler)
     if resolved is None:
         raise ValueError("Select the pinned ARM compiler")
@@ -81,7 +88,9 @@ def build(output: Path, compiler: str = "arm-none-eabi-gcc") -> dict[str, Any]:
     report: dict[str, Any] = {
         "schema": "aspex.finalizer.resident-purge-core-build.v1",
         "status": "started",
-        "firmware_adapter_linked": False,
+        "firmware_adapter_linked": stock_journal,
+        "stock_journal_adapter_linked": stock_journal,
+        "stock_purge_adapter_linked": False,
         "deployable_sb": False,
         "guest_executed": False,
         "physical_device_test": False,
@@ -110,26 +119,29 @@ def build(output: Path, compiler: str = "arm-none-eabi-gcc") -> dict[str, Any]:
 
             report["compiler"] = run([compiler, "--version"])
             objects = []
-            dependencies = set(SOURCES) | {
+            selected_sources = SOURCES + (STOCK_JOURNAL_SOURCES if stock_journal else ())
+            dependencies = set(selected_sources) | {
                 "integration/module.ld",
                 "finalizer/build_transaction_core.py",
                 "tools/arm_image.py",
                 "tools/axrt.py",
             }
-            for index, source in enumerate(SOURCES):
+            variant = ["-DASPEX_STOCK_JOURNAL_TRIAL=1"] if stock_journal else []
+            for index, source in enumerate(selected_sources):
                 obj = output / f"part-{index}.o"
                 dep = obj.with_suffix(".d")
-                run([compiler, *FLAGS, *INCLUDES, "-MM", "-MF", str(dep), source])
+                run([compiler, *FLAGS, *variant, *INCLUDES, "-MM", "-MF", str(dep), source])
                 for item in dep.read_text().replace("\\\n", " ").split(":", 1)[1].split():
                     path = (ROOT / item).resolve()
                     dependencies.add(str(path.relative_to(ROOT)))
             sources = {name: digest(ROOT / name) for name in sorted(dependencies)}
-            for index, source in enumerate(SOURCES):
+            for index, source in enumerate(selected_sources):
                 obj = output / f"part-{index}.o"
                 run(
                     [
                         compiler,
                         *FLAGS,
+                        *variant,
                         *INCLUDES,
                         "-c",
                         source,
@@ -149,6 +161,14 @@ def build(output: Path, compiler: str = "arm-none-eabi-gcc") -> dict[str, Any]:
                     "-Wl,--undefined=ax_removal_owner_init,--undefined=ax_removal_owner_backend",
                     "-Wl,--undefined=ax_removal_owner_quiescent,--undefined=ax_removal_start",
                     "-Wl,--undefined=ax_removal_mirror_terminal",
+                    *(
+                        [
+                            "-Wl,--undefined=ax_stock_journal_" + name
+                            for name in ("acquire", "release", "quiescent")
+                        ]
+                        if stock_journal
+                        else []
+                    ),
                     *[
                         "-Wl,--undefined=ax_capsule_channel_" + name
                         for name in (
@@ -193,7 +213,7 @@ def build(output: Path, compiler: str = "arm-none-eabi-gcc") -> dict[str, Any]:
                 raise ValueError("Source changed while freezing the build")
             usage = {p.name: p.read_text() for p in sorted(output.glob("*.su"))}
             report.update(
-                status="built-core-only",
+                status="built-stock-journal-component" if stock_journal else "built-core-only",
                 axrt=metadata,
                 code_bytes=image["text"],
                 rodata_bytes=image["rodata"],
@@ -209,6 +229,8 @@ def build(output: Path, compiler: str = "arm-none-eabi-gcc") -> dict[str, Any]:
                 capsule_and_adapter_memory_included=False,
                 ram_channel_code_linked=True,
                 ram_channel_owner_storage_included=False,
+                entry_target="ax_stock_journal_trial" if stock_journal else "ax_removal_purge_step",
+                trial_bindings="MODEL-ONLY synthetic PREPARING records" if stock_journal else None,
                 elf_sha256=digest(elf),
                 symbols_sha256=digest(output / "symbols.txt"),
                 disassembly_sha256=digest(output / "disassembly.txt"),
@@ -226,8 +248,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--cc", default="arm-none-eabi-gcc")
+    parser.add_argument(
+        "--stock-journal",
+        action="store_true",
+        help="Link the fixed Rev19148 original journal I/O adapter for model integration",
+    )
     args = parser.parse_args()
-    result = build(args.output, args.cc)
+    result = build(args.output, args.cc, stock_journal=args.stock_journal)
     print(json.dumps({key: result[key] for key in ("status", "axrt", "private_stack_bytes")}))
     return 0
 

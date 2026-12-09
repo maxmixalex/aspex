@@ -1,0 +1,154 @@
+# Natural mathematics SDK
+
+The optional MIT `mathui` archive contains three layers: `ax_mathui.h` owns the
+neutral editable model and painter, `ax_mathdoc.h` parses source with exact
+spans, and `ax_mathedit.h` adds application-owned dynamic storage, transactions,
+selection, undo/redo, viewport following, and a versioned editing checkpoint.
+None links an evaluator, GPL source, Runtime service, resident allocation, or
+Core registration. Existing `axm_node`/`axm_tree` fields and original enum values
+are unchanged. Existing applications only pull the archive members they use.
+
+The model covers fractions, powers, square/indexed roots, subscripts, grouped
+expressions, absolute values, definite/indefinite integrals, derivative orders,
+sums/products, directed limits, rectangular matrices, vectors, lists, equations,
+systems, complex components, constants, generic functions, and nested forms.
+Matrices align each column across all rows; bounds and script fields occupy
+separate navigable positions. Root, integral, sum/product and bracket marks are
+application-owned lines. Pi, infinity and the 24 named lowercase Greek symbols
+use original 5×7 bitmaps drawn through the line callback; each occupies one
+six-pixel cell, regardless of its ASCII identifier length. `symbol(theta)` is
+the variable `theta`; `constant(i)` is an atomic imaginary unit, serialized to
+`sqrt(-1)` for Eigenmath. `constant(e)` becomes `exp(1)`.
+
+Plain text uses the existing 6×7 ASCII callback. Exponents are raised and
+subscripts lowered at the same legible cell size; this API does not promise
+Unicode shaping or reduced-size script glyphs. Unsupported UTF-8 input is
+rejected without replacing the current document. Symbol templates and the
+ASCII neutral vocabulary provide mathematical glyphs without passing UTF-8
+byte lengths to an ASCII painter. Named Greek variables also become symbols
+when a source document is imported.
+
+## Ownership and limits
+
+Supply allocate/release callbacks to `axme_init`. No allocator is assumed.
+Node/box/workspace arrays grow when needed. A node uses 42 bytes on the pinned
+ARM ABI (44 on the host), its box uses 44, and validation uses one byte/node.
+Undo stores only used logical nodes and optional original source. The initial
+history limit is four operations; applications can set 0–32. Allocation or
+capacity failure preserves content, cursor and undo state. Growth, temporary
+parse trees, compaction and transaction snapshots contribute to peak memory;
+`maximum_nodes` is a node ceiling, not a total-heap-byte promise.
+
+A practical embedded starting point is 32 nodes, a ceiling of 256, and one
+undo step. The ARM926 fixture's mixed structures, 375-digit value, edits,
+checkpoints and undo sequence peaks at 8,456 allocator bytes. The fixture owns
+a larger synthetic arena for instrumentation; that arena is not linked into
+an application. Every allocation is freed by `axme_destroy` before an overlay
+returns. Never retain the editor or its pointers in a resident phase record.
+
+Each low-level text leaf still has 31 bytes. The dynamic editor joins longer
+fields with balanced rows, with no added spaces, operators, rounding or digit
+loss. Repeated insertion rebalances these rows. The host contract types 4,096
+characters one at a time, exports all 4,096 unchanged, then checkpoints and
+restores the tree. Such a large field needs a larger caller ceiling (the
+contract uses 512 nodes), and its transient peak is higher than the embedded
+375-digit case. Limits are explicit: at most 65,534 nodes/source bytes, tree
+depth 64, 64 rows/columns, and 32,767 pixels per layout dimension. Geometry or
+budget overflow returns a status; it never truncates an expression.
+
+## Editing and preserving unfinished input
+
+`axme_load` parses into the same tree that receives later edits. Fully unsupported
+or malformed ASCII syntax becomes balanced raw text and returns
+`AXME_FALLBACK`; the exact original source remains available. A successful edit
+invalidates that original spelling and produces an unambiguous neutral form.
+Allocation failure returns `AXM_FULL` and leaves the previous editor intact.
+
+Left/right cross field edges, and up/down use layout positions. Right from a
+completed final field reaches the enclosing structure's outside insertion
+boundary; Left reenters that structure. Moving to the boundary leaves the tree
+and its evaluated expression unchanged. Typing `+3` there creates a row after
+the entire fraction/power/function in one transaction. An empty required field
+is never inserted just for moving outside. `axme_cursor_position` returns the
+correct inside/outside caret coordinates; scrolling and checkpoints preserve
+that boundary as well. Select a whole
+subtree with `axme_select_node`, or a byte range within a text leaf with
+`axme_select_range`. Insertion replaces that selection; wrapping preserves it
+as the body of the selected template. With no explicit selection, a template
+wraps the complete operand before the caret, preserving surrounding operators.
+Thus typing `1 / 3 RIGHT + 1 / 6` exports `1/3+1/6`, and applying power after
+`3+4` wraps `4`. The operand scan respects grouped calls, indexing, powers,
+postfixes and scientific exponent signs. Long operands cross text-leaf boundaries
+without losing digits. Explicit node/range selection still wraps exactly the
+selected expression. `axme_function(name, argument_count)`
+wraps it as argument zero of a named function and creates real empty additional
+arguments in the same undo transaction; the cursor enters the first new argument. Wrapping a substring adds explicit
+multiplication at adjacent operand boundaries, so the resulting expression is
+not accidentally parsed as a new function identifier. Backspace/delete replace
+selected structures atomically. Backspace at an empty field first selects its
+parent; a subsequent deletion removes the selected structure. `axme_undo` and
+`axme_redo` restore content and editing state. All history is application-owned.
+
+Incomplete fields are real empty leaves. Evaluation exports return
+`AXM_INVALID` until required fields are filled. Use
+`axme_checkpoint_export/import` to cross an overlay boundary or save unfinished
+work. This `AXME2` format (also accepting previous `AXME1` checkpoints) encodes the logical tree with two printable tag bytes
+per node plus its text, and a short cursor/selection header. It contains no
+pointers, ABI padding, font boxes or engine objects. Empty slots remain empty;
+no zero is substituted. A 4,096-byte field fits an 8,192-byte checkpoint buffer.
+Import checks every length, kind, index, depth, geometry and caller capacity
+before replacing the editor. All truncated checkpoints in the host fixture are
+rejected atomically. A checkpoint preserves editing structure and raw fallback
+bytes; the separately available original source spelling is not duplicated in it.
+
+## Explicit dialects
+
+| Structure | Neutral form | Eigenmath export |
+| --- | --- | --- |
+| Fraction / power | Parenthesized quotient / power | Same |
+| Indexed root | `root(body,index)` | `(body)^(1/(index))` |
+| Absolute value | `abs(body)` | Same |
+| Derivative | `d(body,var,order)` | Same |
+| Integral | `integral(body,var)` / `defint(body,var,lo,hi)` | Same |
+| Sum / product | `sum` / `product(body,var,lo,hi)` | Same |
+| Limit | `limit(body,var,target,direction)` | Unsupported; neutral preserved |
+| Equation / system | `eq(left,right)` / `system(...)` | Unsupported; never assignment |
+| List | `list(...)` | Unsupported; never coerced to a tensor |
+| Vector / matrix | `vector(...)` / `matrix(vector(...),...)` | Tuples when both tensor axes are representable |
+| Singleton tensor axis | Explicit shape retained | Unsupported; never scalar |
+| Complex | `complex(real,imaginary)` | `real+imaginary*sqrt(-1)` with explicit grouping |
+| Constant / Greek symbol | `constant(i)` / `symbol(theta)` | `sqrt(-1)` / `theta` |
+
+`AXME_SOURCE` returns exact input before edits, then the neutral serialization.
+`AXME_EIGENMATH` is a deliberate conversion, not an assertion that every model
+construct is implemented by the engine. In particular a limit or equation value
+cannot silently become an unrelated engine operation. Unsupported conversion
+leaves the output untouched; callers retain source/checkpoint data and explain
+that the selected operation has no engine representation.
+
+`AXD_PARSE_SPACED_PRODUCTS` accepts printed products such as `1/3 x^3` while
+retaining their exact source spans. The natural editor also opts into
+`AXD_PARSE_NATURAL`, which accepts equation values and signed exponents. The
+strict legacy `axd_parse` entry retains its existing grammar. General implicit
+multiplication such as `2x` is not invented.
+
+## Build and verification
+
+Select `"mathui"` under `sdk_libraries`, with `standard_c: true`. The
+[standalone SDK example](examples/natural-math/README.md) links the model,
+software painter and UIKit without a CAS engine.
+
+```sh
+python -m unittest tests.test_sdk_extensions tests.test_sdk_libraries
+python sdk/tests/check_mathedit_arm.py --out build/natural-math-arm
+python sdk/build_libraries.py --library mathui --out build/natural-math
+```
+
+Host tests use ASan/UBSan and independently check geometry bounds, exact digits,
+round trips, placeholder checkpoints, range replacement, structural undo/redo,
+capacity limits and allocation failure. The ARM926 and Thumb fixtures execute
+production instructions with a guarded 16 KiB stack, verify callee-saved
+registers and ARM return state, and require zero outstanding allocations.
+The current fixture writes at most 1,208 stack bytes (ARM) / 1,200 (Thumb).
+These are synthetic public fixtures, not original-OS or physical-device
+acceptance evidence. The exact integrated UI must still be measured separately.

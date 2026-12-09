@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LIBRARIES = {
     "unicode": ("sdk/src/unicode.c",),
     "softgfx": ("sdk/src/ax_softgfx.c", "sdk/src/ax_font.c"),
-    "mathui": ("sdk/src/ax_mathui.c", "sdk/src/ax_mathdoc.c"),
+    "mathui": ("sdk/src/ax_mathui.c", "sdk/src/ax_mathdoc.c", "sdk/src/ax_mathedit.c"),
     "uikit": ("sdk/src/ax_ui.c",),
     "sync": ("sdk/src/ax_sync.c",),
     "paged": ("sdk/src/paged.c", "sdk/src/paged_api.c"),
@@ -31,7 +31,7 @@ LIBRARIES = {
 HEADERS = {
     "unicode": ("sdk/include/aspex_unicode.h", "services/include/aspex.h"),
     "softgfx": ("sdk/include/ax_softgfx.h",),
-    "mathui": ("sdk/include/ax_mathui.h", "sdk/include/ax_mathdoc.h"),
+    "mathui": ("sdk/include/ax_mathui.h", "sdk/include/ax_mathdoc.h", "sdk/include/ax_mathedit.h"),
     "uikit": (
         "sdk/include/ax_ui.h",
         "sdk/include/aspex_lcd.h",

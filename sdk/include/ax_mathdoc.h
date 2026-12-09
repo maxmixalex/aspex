@@ -12,6 +12,9 @@ extern "C" {
 #define AXD_MAX_DEPTH 24u
 #define AXD_MAX_EXTENT 4096
 #define AXD_MAX_MATRIX 6u
+#define AXD_LIMIT_SOURCE 65534u
+#define AXD_LIMIT_NODES 65534u
+#define AXD_LIMIT_MATRIX 64u
 enum axd_status {
   AXD_OK,
   AXD_INVALID,
@@ -35,7 +38,15 @@ enum axd_kind {
   AXD_INTEGRAL,
   AXD_SUM,
   AXD_MATRIX,
-  AXD_MATRIX_ROW
+  AXD_MATRIX_ROW,
+  AXD_ABS,
+  AXD_DERIVATIVE,
+  AXD_PRODUCT,
+  AXD_LIMIT,
+  AXD_EQUATION,
+  AXD_VECTOR,
+  AXD_LIST,
+  AXD_SYSTEM
 };
 struct axd_node {
   uint16_t kind, parent, first, next, begin, end, count, rows, columns, token;
@@ -56,7 +67,13 @@ struct axd_document {
  * tensor axes, strings, non-ASCII tokens and higher-rank tensors are rejected.
  * Any failure invalidates the document; a partial parse is never successful. */
 int axd_parse(struct axd_document*, const char*, size_t length, struct axd_node*, size_t capacity);
-enum axd_parse_flags { AXD_PARSE_SPACED_PRODUCTS = 1u };
+enum axd_parse_flags {
+  AXD_PARSE_SPACED_PRODUCTS = 1u,
+  /* Opt-in neutral document dialect: equations and explicit list/vector/
+   * matrix/system calls; storage may grow to LIMIT_SOURCE/LIMIT_NODES.
+   * No implicit multiplication is inferred by this flag. */
+  AXD_PARSE_NATURAL = 4u
+};
 /* Optional Eigenmath-style output dialect: a space between factors means
  * multiplication, and only an immediately adjacent '(' starts a function
  * call. Thus "x (y+1)" is a product and "x(y+1)" remains a call. Source spans
@@ -77,6 +94,9 @@ int axd_render(const struct axd_document*, const struct axd_box*, int32_t x, int
                const struct axd_painter*);
 /* Exact original source span, never a display reconstruction. Returns FULL
  * without touching output when its terminating zero cannot fit. */
+/* The extended renderer uses caller scratch instead of a fixed stack buffer. */
+int axd_render_ex(const struct axd_document*, const struct axd_box*, int32_t x, int32_t baseline,
+                  const struct axd_painter*, uint8_t* workspace, size_t workspace_bytes);
 int axd_extract(const struct axd_document*, uint16_t node, char*, size_t capacity);
 enum axd_move { AXD_PARENT, AXD_FIRST_CHILD, AXD_PREVIOUS, AXD_NEXT };
 uint16_t axd_navigate(const struct axd_document*, uint16_t node, enum axd_move);

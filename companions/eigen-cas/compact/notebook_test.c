@@ -219,8 +219,6 @@ static void ui_contract(void) {
                             .heap_budget = CAS_ENGINE_HEAP_BUDGET,
                             .matrix_rows = 2,
                             .matrix_columns = 2,
-                            .math_root = UINT16_MAX,
-                            .math_selected = UINT16_MAX,
                             .result_selection = UINT16_MAX,
                             .input_selection = UINT16_MAX,
                             .notebook_pending = 1};

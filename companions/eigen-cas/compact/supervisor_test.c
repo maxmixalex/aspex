@@ -76,6 +76,16 @@ int __wrap_session_save(const char* data, uint32_t* saved_generation) {
   ++*saved_generation;
   return 0;
 }
+int __wrap_cas_draft_stage(const struct cas_view* state, uint32_t target) {
+  assert(state == &view && target == generation + 1u && !module_live);
+  return 0;
+}
+int __wrap_cas_draft_load(struct cas_view* state, uint32_t target) {
+  (void)state;
+  (void)target;
+  assert(0); /* This fixture has no committed prior session. */
+  return -1;
+}
 const struct ax_api* aspex_api(void) {
   return &test_api;
 }

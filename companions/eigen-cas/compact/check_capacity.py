@@ -63,6 +63,15 @@ CASES = (
     ("a+1", 32768, 0, "8\n"),
     ("a=99", 49152, 2, "allocator exhausted"),
     ("a+1", 32768, 0, "8\n"),
+    *(
+        (expression, budget, 0, "0\n")
+        for budget in (32768, 49152)
+        for expression in (
+            "hermite(x,4)-(16*x^4-48*x^2+12)",
+            "laguerre(x,3,2)-(-x^3/6+5*x^2/2-10*x+10)",
+            "legendre(x,3,2)-15*x*(1-x^2)",
+        )
+    ),
 )
 
 

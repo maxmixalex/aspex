@@ -9,6 +9,7 @@
 #endif
 #include "ax_mathui.h"
 #include "ax_mathdoc.h"
+#include "ax_mathedit.h"
 #include "history.h"
 #include "ax_softgfx.h"
 #include "ax_ui.h"
@@ -36,6 +37,8 @@ static const char characters[] = "0123456789+-*/^(),.=<>![] "
 static const char* functions[] = {"factor(", "expand(", "simplify(", "d(",   "integral(", "defint(",
                                   "roots(",  "nroots(", "inv(",      "det(", "inner(",    "float(",
                                   "sin(",    "cos(",    "sqrt(",     "sum(", "clear"};
+static const unsigned char function_arguments[] = {1, 1, 1, 2, 2, 4, 2, 2, 1,
+                                                   1, 2, 1, 1, 1, 1, 4, 0};
 static const struct ax_api* api;
 static void* surface;
 static struct cas_view* view;
@@ -52,29 +55,58 @@ static struct cas_object_provider original_objects;
 static unsigned result_pages, result_can_2d;
 /* Natural input and source documents are laid out at separate times. The
  * selected editable nodes live in cas_view; these rebuilt layouts never do. */
-static union {
+static struct {
   struct {
     struct axd_document doc;
     struct axd_node nodes[AXD_MAX_NODES];
     struct axd_box boxes[AXD_MAX_NODES];
     uint8_t workspace[AXD_MAX_NODES];
   } source;
-  struct {
-    struct axm_box boxes[CAS_MATH_NODES];
-    uint8_t workspace[CAS_MATH_NODES];
-  } natural;
 } scratch;
-static struct axm_tree math_tree;
-static const enum axm_kind math_kinds[] = {AXM_FRACTION, AXM_POWER, AXM_ROOT, AXM_MATRIX2,
-                                           AXM_INTEGRAL, AXM_SUM,   AXM_ROW};
-static const char* math_names[] = {"Fraction",          "Power", "Square root", "2x2 matrix",
-                                   "Definite integral", "Sum",   "Join fields"};
-static const char* math_names_zh[] = {"分式",   "乘方", "平方根",  "二阶矩阵",
-                                      "定积分", "求和", "连接输入"};
-static const char* mode_names[] = {"Calculate", "Functions",  "Use result", "Templates",
-                                   "History",   "Edit input", "Matrix",     "Original objects"};
-static const char* mode_names_zh[] = {"计算", "函数",     "使用结果", "数学模板",
-                                      "历史", "编辑输入", "矩阵",     "原厂变量"};
+static struct axme_editor editor;
+static unsigned editor_ready, editor_release_failed, shift_pending;
+#define math_tree editor.tree
+static int natural_from_expression(void);
+static const enum axm_kind math_kinds[] = {
+    AXM_FRACTION,   AXM_POWER,    AXM_ROOT,      AXM_MATRIX2,
+    AXM_INTEGRAL,   AXM_SUM,      AXM_ROW,       AXM_NTH_ROOT,
+    AXM_ABS,        AXM_GROUP,    AXM_SUBSCRIPT, AXM_INDEFINITE_INTEGRAL,
+    AXM_DERIVATIVE, AXM_PRODUCT,  AXM_LIMIT,     AXM_VECTOR,
+    AXM_LIST,       AXM_EQUATION, AXM_SYSTEM,    AXM_COMPLEX,
+    AXM_CONSTANT,   AXM_CONSTANT, AXM_CONSTANT,  AXM_CONSTANT};
+static const char* math_names[] = {"Fraction",
+                                   "Power",
+                                   "Square root",
+                                   "2x2 matrix",
+                                   "Definite integral",
+                                   "Sum",
+                                   "Next field",
+                                   "Nth root",
+                                   "Absolute value",
+                                   "Brackets",
+                                   "Subscript",
+                                   "Integral",
+                                   "Derivative",
+                                   "Product",
+                                   "Limit",
+                                   "Vector",
+                                   "List",
+                                   "Equation",
+                                   "System of equations",
+                                   "Complex number",
+                                   "Pi",
+                                   "Euler constant",
+                                   "Imaginary unit",
+                                   "Infinity"};
+static const char* math_names_zh[] = {
+    "分式",   "乘方", "平方根", "二阶矩阵", "定积分", "求和",     "下一项",   "高次根式",
+    "绝对值", "括号", "下标",   "不定积分", "微分",   "连乘",     "极限",     "向量",
+    "列表",   "方程", "方程组", "复数",     "圆周率", "自然常数", "虚数单位", "无穷大"};
+static const char* mode_names[] = {"Calculate", "Functions",        "Use result",
+                                   "Templates", "History",          "Edit input",
+                                   "Matrix",    "Original objects", "Input style"};
+static const char* mode_names_zh[] = {"计算",     "函数", "使用结果", "数学模板",    "历史",
+                                      "编辑输入", "矩阵", "原厂变量", "切换输入方式"};
 #define TOOL_COUNT (sizeof(mode_names) / sizeof(mode_names[0]))
 static const char* function_names[] = {
     "Factor", "Expand",        "Simplify",    "Derivative",  "Integral",       "Definite integral",
@@ -123,6 +155,7 @@ static void load_notebook(void) {
     view->selected = view->command_history.count ? view->command_history.count - 1u : 0;
 }
 static void recall_notebook(unsigned restore_variables) {
+  unsigned natural = view->natural;
   ax_status status =
       cas_notebook_recall_at(&notebook, view->selected, view, active_session, restore_variables);
   if (status) {
@@ -134,6 +167,8 @@ static void recall_notebook(unsigned restore_variables) {
   view->result_text = 0;
   view->result_valid = 1;
   view->input_selection = view->result_selection = UINT16_MAX;
+  if (natural)
+    natural_from_expression();
   if (restore_variables)
     message("Calculation and variables restored", "已恢复计算与变量");
   else
@@ -185,23 +220,129 @@ static void math_line(void* ctx, int32_t x, int32_t y, int32_t x2, int32_t y2) {
     }
   }
 }
-static int field_position(uint16_t id, int32_t x, int32_t y, int32_t* outx, int32_t* outy) {
-  if (id == math_tree.selected) {
-    *outx = x;
-    *outy = y;
-    return 1;
+static void* editor_allocate(void* context, size_t bytes) {
+  const struct ax_api* owner = context;
+  return bytes <= UINT32_MAX && owner->mem_alloc && owner->mem_free
+             ? owner->mem_alloc(owner->context, (ax_u32)bytes)
+             : NULL;
+}
+static void editor_release(void* context, void* pointer) {
+  const struct ax_api* owner = context;
+  if (!pointer)
+    return;
+  ax_status status = owner->mem_free(owner->context, pointer);
+  if (status)
+    status = owner->mem_free(owner->context, pointer);
+  /* The Runtime retains ownership on a failed release. End this application
+   * instead of entering the engine with a stranded UI allocation. */
+  if (status)
+    editor_release_failed = 1;
+}
+static int prepare_editor(void) {
+  if (editor_ready)
+    return AXM_OK;
+  const struct axme_allocator allocator = {(void*)api, editor_allocate, editor_release};
+  int status = axme_init(&editor, &allocator, 32, CAS_MATH_NODES);
+  if (!status) {
+    editor_ready = 1;
+    axme_history_limit(&editor, 1);
   }
-  for (unsigned i = 0; i < 4; ++i)
-    if (view->math_nodes[id].child[i] != AXM_NONE &&
-        field_position(view->math_nodes[id].child[i], x + scratch.natural.boxes[id].x[i],
-                       y + scratch.natural.boxes[id].y[i], outx, outy))
-      return 1;
-  return 0;
+  return status;
+}
+static void editor_error(int status) {
+  if (status == AXM_UNSUPPORTED)
+    message("This structure is retained; no CAS conversion", "已保留此结构；暂无法求值");
+  else if (status == AXM_FULL)
+    message("Not enough expression space", "算式空间不足");
+  else
+    message("Complete or select an input field", "请补全或选择输入区域");
+}
+static int natural_from_expression(void) {
+  int status = prepare_editor();
+  if (!status)
+    status = axme_load(&editor, view->expression, strlen(view->expression), 0);
+  if (status < 0) {
+    editor_error(status);
+    return 0;
+  }
+  view->natural = 1;
+  view->math_checkpoint_bytes = 0;
+  view->replace_end = 0;
+  return 1;
+}
+static int natural_checkpoint(void) {
+  if (!view->natural) {
+    view->math_checkpoint_bytes = 0;
+    return AXM_OK;
+  }
+  if (!editor_ready)
+    return AXM_OK;
+  size_t bytes;
+  int status =
+      axme_checkpoint_export(&editor, view->math_checkpoint, sizeof(view->math_checkpoint), &bytes);
+  if (!status)
+    view->math_checkpoint_bytes = (uint32_t)(bytes - 1u);
+  return status;
+}
+static void natural_parent(void) {
+  uint16_t id = editor.selected_node == AXM_NONE ? math_tree.selected : editor.selected_node;
+  for (uint16_t i = 0; i < math_tree.used; ++i)
+    for (unsigned child = 0; child < axm_child_count(math_tree.nodes[i].kind); ++child)
+      if (math_tree.nodes[i].child[child] == id) {
+        axme_select_node(&editor, i);
+        return;
+      }
+  axme_select_node(&editor, math_tree.root);
+}
+static int natural_wrap(enum axm_kind kind) {
+  if (!view->natural && !natural_from_expression())
+    return 0;
+  int status = axme_wrap(&editor, kind);
+  if (status) {
+    editor_error(status);
+    return 0;
+  }
+  view->function_mode = view->selected = 0;
+  return 1;
+}
+static void apply_template(void) {
+  unsigned choice = view->selected;
+  if (!view->natural && !natural_from_expression())
+    return;
+  enum axm_kind kind = math_kinds[choice];
+  int status;
+  if (kind == AXM_CONSTANT) {
+    static const char* constants[] = {"pi", "e", "i", "infinity"};
+    status = axme_constant(&editor, constants[choice - 20u]);
+  } else if (kind == AXM_VECTOR || kind == AXM_LIST || kind == AXM_SYSTEM)
+    status = axme_container(&editor, kind, 1, 2);
+  else
+    status = axme_wrap(&editor, kind);
+  if (status)
+    editor_error(status);
+  else {
+    view->function_mode = view->selected = 0;
+    message("Arrows move fields; Shift-Up selects a group", "方向键移位；Shift上选子式");
+  }
+}
+static void toggle_input_style(void) {
+  if (!view->natural) {
+    natural_from_expression();
+    return;
+  }
+  int status = axme_export(&editor, AXME_SOURCE, view->expression, sizeof(view->expression), NULL);
+  if (status) {
+    editor_error(status);
+    return;
+  }
+  view->cursor = (uint32_t)strlen(view->expression);
+  view->natural = view->replace_end = view->math_checkpoint_bytes = 0;
+  axme_destroy(&editor);
+  editor_ready = 0;
+  message("Linear input", "线性输入");
 }
 static void move_natural(enum axm_direction direction) {
-  if (axm_layout(&math_tree, scratch.natural.boxes, 64, scratch.natural.workspace,
-                 sizeof(scratch.natural.workspace), NULL, NULL) ||
-      axm_move(&math_tree, scratch.natural.boxes, direction))
+  if (axme_move(&editor, direction))
     message("Choose another input field", "请选择其他输入区域");
 }
 static size_t page_offset(size_t page) {
@@ -357,6 +498,13 @@ static void select_matrix(void) {
   view->natural = 0;
   view->input_selection = AXD_NONE;
   view->function_mode = 5;
+  natural_from_expression();
+  if (view->natural) {
+    uint16_t first = math_tree.root;
+    while (axm_child_count(math_tree.nodes[first].kind))
+      first = math_tree.nodes[first].child[0];
+    axm_select(&math_tree, first, 0);
+  }
   message("Select a cell then Edit", "选择单元格后编辑");
 }
 static void draw_input(void) {
@@ -364,22 +512,30 @@ static void draw_input(void) {
   if (view->function_mode == 5 && !view->natural &&
       draw_document(view->expression, &view->input_selection, INPUT_TOP, height, 1, 0)) {
     /* Selection refers to exact source, never the displayed glyphs. */
-  } else if (view->natural && axm_layout(&math_tree, scratch.natural.boxes, CAS_MATH_NODES,
-                                         scratch.natural.workspace,
-                                         sizeof(scratch.natural.workspace), NULL, NULL) == 0) {
+  } else if (view->natural && editor_ready && !axme_scroll(&editor, 240, height - 2)) {
     struct axg_image region = {
         pixels + INPUT_TOP * 32u, (size_t)height * 32u, 32, 256, (uint16_t)height, AXG_MONO1};
     int32_t fx = 0, fy = 0;
-    field_position(math_tree.root, 0, 0, &fx, &fy);
-    const struct axm_box* box = &scratch.natural.boxes[math_tree.root];
-    int32_t x = box->width <= 240 ? 8 : 8 - fx;
+    uint16_t selected =
+        editor.selected_node == AXM_NONE ? math_tree.selected : editor.selected_node;
+    if (editor.selected_node != AXM_NONE)
+      axm_position(&math_tree, editor.boxes, selected, &fx, &fy);
+    else
+      axme_cursor_position(&editor, &fx, &fy);
+    const struct axm_box* box = &editor.boxes[math_tree.root];
+    int32_t x = box->width <= 240 ? 8 : 8 - editor.scroll_x;
     int32_t y = box->ascent + box->descent <= height - 2
                     ? (height - box->ascent - box->descent) / 2 + box->ascent
-                    : height / 2 - fy;
+                    : 1 - editor.scroll_y;
     struct math_target target = {&region, 1};
     struct axm_painter painter = {&target, math_text, math_line};
-    axm_render(&math_tree, scratch.natural.boxes, x, y, &painter);
-    axg_fill(&region, (struct axg_rect){x + fx + math_tree.cursor * 6, y + fy + 1, 5, 1}, 255);
+    axm_render(&math_tree, editor.boxes, x, y, &painter);
+    if (editor.selected_node != AXM_NONE) {
+      const struct axm_box* chosen = &editor.boxes[selected];
+      math_line(&target, x + fx, y + fy + chosen->descent + 1, x + fx + chosen->width,
+                y + fy + chosen->descent + 1);
+    } else
+      axg_fill(&region, (struct axg_rect){x + fx, y + fy - 7, 1, 9}, 255);
   } else {
     size_t offset = view->cursor > 70 ? view->cursor - 70 : 0;
     int cursor_drawn = 0;
@@ -490,6 +646,7 @@ static void object_error(enum cas_object_issue issue) {
     message("Original value could not be copied", "无法复制原厂变量");
 }
 static void import_object(void) {
+  unsigned natural = view->natural;
   char name[10];
   if (object_name(object_choice, name)) {
     object_error(CAS_OBJECT_READ);
@@ -504,6 +661,8 @@ static void import_object(void) {
   view->cursor = (uint32_t)strlen(view->expression);
   view->natural = view->replace_end = view->function_mode = view->selected = 0;
   view->input_selection = AXD_NONE;
+  if (natural)
+    natural_from_expression();
   eigen_snprintf(view->message, sizeof(view->message),
                  label("Copied %s into expression", "已复制%s到算式"), name);
   close_objects();
@@ -629,6 +788,10 @@ static const char* status_message(void) {
     return NULL;
   if (!strcmp(message, "Session restored"))
     return label("Session restored", "已恢复会话");
+  if (!strcmp(message, "Session and editor restored"))
+    return label("Session and editor restored", "已恢复会话与算式");
+  if (!strcmp(message, "Session restored; draft unavailable"))
+    return label("Session restored; draft unavailable", "已恢复变量；算式恢复失败");
   if (!strcmp(message, "Session and history saved"))
     return label("Session and history saved", "已保存会话与历史");
   if (!strcmp(message, "Session saved; result history unavailable"))
@@ -848,22 +1011,15 @@ static void draw(void) {
 }
 static void insert(const char* s) {
   if (view->natural) {
-    size_t n = strlen(view->math_nodes[math_tree.selected].text), extra = strlen(s);
-    if (extra > 31u - n) {
-      message("Field full / Use Join fields", "输入已满；可用连接输入");
-      return;
-    }
-    while (*s)
-      if (axm_insert(&math_tree, *s++)) {
-        message("Choose an editable field", "请选择可编辑的区域");
-        return;
-      }
+    int status = axme_insert(&editor, s, strlen(s));
+    if (status)
+      editor_error(status);
     return;
   }
   size_t n = strlen(view->expression), extra = strlen(s);
   size_t end = view->replace_end > view->cursor ? view->replace_end : view->cursor;
-  if (extra > 256u - n + end - view->cursor) {
-    message("Input limit: 256 characters", "算式最多可输入256字符");
+  if (extra > sizeof(view->expression) - 1u - n + end - view->cursor) {
+    message("Expression capacity reached", "算式已达到容量上限");
     return;
   }
   /* Extents are bounded by the validated state and local capacity checks. */
@@ -930,11 +1086,13 @@ static int32_t leave(int32_t request) {
     closed = cas_notebook_close(&notebook);
   if (closed != AX_OK)
     request = closed;
-  view->math_used = math_tree.used;
-  view->math_root = math_tree.root;
-  view->math_selected = math_tree.selected;
-  view->math_cursor = math_tree.cursor;
-  math_tree = (struct axm_tree){0};
+  if (natural_checkpoint())
+    request = AX_E_RANGE;
+  if (editor_ready)
+    axme_destroy(&editor);
+  editor_ready = 0;
+  if (editor_release_failed)
+    request = AX_E_IO;
   chrome = (struct axui){0};
   view = NULL;
   api = NULL;
@@ -946,6 +1104,8 @@ static int valid_view(void) {
   if (view->initialized > 1 || !bounded(view->expression, sizeof(view->expression)) ||
       !bounded(view->answer, sizeof(view->answer)) ||
       !bounded(view->message, sizeof(view->message)) || view->function_mode > 6 ||
+      view->math_checkpoint_bytes >= sizeof(view->math_checkpoint) ||
+      (view->math_checkpoint_bytes && view->math_checkpoint[view->math_checkpoint_bytes]) ||
       view->natural > 1 || view->result_text > 1 || view->save_failed > 1 ||
       view->notebook_available > 1 || view->notebook_pending > 1 || view->result_valid > 1 ||
       (view->heap_budget != CAS_ENGINE_HEAP_BUDGET && view->heap_budget != CAS_ENGINE_HEAP_LARGE) ||
@@ -970,12 +1130,6 @@ static int valid_view(void) {
                                             : 1u;
   if (view->selected >= (count ? count : 1u))
     return 0;
-  if (view->natural &&
-      (axm_select(&math_tree, view->math_selected, view->math_cursor) ||
-       axm_layout(&math_tree, scratch.natural.boxes, CAS_MATH_NODES, scratch.natural.workspace,
-                  sizeof(scratch.natural.workspace), NULL, NULL) ||
-       scratch.natural.workspace[math_tree.selected] != 2))
-    return 0;
   return 1;
 }
 int32_t cas_ui_entry(const struct ax_api* input_api, struct cas_view* state) {
@@ -995,11 +1149,14 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
   view = state;
   active_session = session;
   notebook = (struct cas_notebook){0};
+  editor = (struct axme_editor){0};
+  editor_ready = editor_release_failed = shift_pending = 0;
   if (!view->initialized) {
     *view = (struct cas_view){.magic = CAS_PHASE_MAGIC,
                               .version = CAS_PHASE_VERSION,
                               .bytes = sizeof(*view),
                               .initialized = 1,
+                              .natural = 1,
                               .heap_budget = CAS_ENGINE_HEAP_BUDGET,
                               .expression = "1/3+1/6",
                               .cursor = 7,
@@ -1007,17 +1164,22 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
                               .matrix_columns = 2,
                               .result_selection = AXD_NONE,
                               .input_selection = AXD_NONE};
-    axm_init(&math_tree, view->math_nodes, CAS_MATH_NODES);
-  } else {
-    math_tree = (struct axm_tree){view->math_nodes, CAS_MATH_NODES,      view->math_used,
-                                  view->math_root,  view->math_selected, view->math_cursor};
   }
   if (!valid_view()) {
     view = NULL;
     api = NULL;
-    math_tree = (struct axm_tree){0};
     active_session = NULL;
     return AX_E_TYPE;
+  }
+  if (view->natural) {
+    int status = prepare_editor();
+    if (!status)
+      status =
+          view->math_checkpoint_bytes
+              ? axme_checkpoint_import(&editor, view->math_checkpoint, view->math_checkpoint_bytes)
+              : axme_load(&editor, view->expression, strlen(view->expression), 0);
+    if (status < 0)
+      return leave(status == AXM_FULL ? AX_E_RESOURCE : AX_E_TYPE);
   }
   surface = api->managed_surface(api->context);
   if (!surface)
@@ -1097,6 +1259,12 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
       } else if (key == AX_KEY_UP || key == AX_KEY_DOWN)
         tool_choice = (tool_choice + (key == AX_KEY_DOWN ? 1u : TOOL_COUNT - 1u)) % TOOL_COUNT;
       else if (key == AX_KEY_F1 || key == KEY_ENTER) {
+        if (tool_choice == 8) {
+          tools_open = 0;
+          view->function_mode = view->selected = 0;
+          toggle_input_style();
+          continue;
+        }
         if (tool_choice == 7) {
           tools_open = 0;
           view->message[0] = 0;
@@ -1131,7 +1299,31 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
     }
     if (key == KEY_SHIFT) {
       view->input_flags ^= INPUT_UPPER;
+      shift_pending = 1;
       continue;
+    }
+    unsigned shifted = shift_pending;
+    shift_pending = 0;
+    if (shifted && view->natural && !(view->input_flags & INPUT_ALPHA)) {
+      if (key == AX_KEY_F3 || key == AX_KEY_F2) {
+        int status = key == AX_KEY_F3 ? axme_undo(&editor) : axme_redo(&editor);
+        if (status)
+          message("No further edit to restore", "没有可恢复的编辑");
+        continue;
+      }
+      if (key == AX_KEY_UP) {
+        natural_parent();
+        continue;
+      }
+      if (key == AX_KEY_DOWN) {
+        view->function_mode = view->function_mode == 2 ? 0 : 2;
+        view->selected = 0;
+        continue;
+      }
+      if (key == KEY_SQUARE) {
+        natural_wrap(AXM_ROOT);
+        continue;
+      }
     }
     unsigned square = key == KEY_SQUARE && !(view->input_flags & INPUT_ALPHA);
     char typed = physical_character(key);
@@ -1139,7 +1331,11 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
       char value[2] = {typed, 0};
       if (view->function_mode == 2 || view->function_mode == 4 || view->function_mode == 6)
         view->function_mode = view->selected = 0;
-      insert(square ? "^2" : value);
+      if (view->natural && (square || typed == '^' || typed == '/')) {
+        if (natural_wrap(typed == '/' ? AXM_FRACTION : AXM_POWER) && square)
+          insert("2");
+      } else
+        insert(square ? "^2" : value);
       continue;
     }
     if (key == KEY_DELETE) {
@@ -1149,17 +1345,27 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
     }
     if (key == KEY_ENTER)
       key = AX_KEY_F1;
+    if (key == AX_KEY_F1 && (view->function_mode == 1 || view->function_mode == 3 ||
+                             view->function_mode == 4 || view->function_mode == 6))
+      key = AX_KEY_F2;
     if (key == AX_KEY_ON_C) {
       view->expression[0] = 0;
       view->cursor = 0;
-      view->natural = 0;
+      if (view->natural) {
+        int status = axme_load(&editor, "", 0, 0);
+        if (status < 0)
+          editor_error(status);
+      }
+      view->math_checkpoint_bytes = 0;
       view->replace_end = 0;
       view->input_selection = AXD_NONE;
       message("Expression cleared", "已清空算式");
     } else if ((key == AX_KEY_LEFT || key == AX_KEY_RIGHT || key == AX_KEY_UP ||
                 key == AX_KEY_DOWN) &&
-               (view->function_mode == 5 || (view->function_mode == 2 && !result_pages))) {
-      if (view->function_mode == 5 && view->natural) {
+               (view->function_mode == 5 || (view->function_mode == 2 && !result_pages) ||
+                (view->natural && !picker() && view->function_mode != 2 &&
+                 view->function_mode != 6))) {
+      if (view->natural && view->function_mode != 2) {
         move_natural(key == AX_KEY_LEFT    ? AXM_LEFT
                      : key == AX_KEY_RIGHT ? AXM_RIGHT
                      : key == AX_KEY_UP    ? AXM_UP
@@ -1211,11 +1417,12 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
       }
       if (view->function_mode == 5) {
         if (view->natural) {
-          view->math_nodes[math_tree.selected].text[0] = 0;
-          math_tree.cursor = 0;
+          uint16_t selected =
+              editor.selected_node == AXM_NONE ? math_tree.selected : editor.selected_node;
+          axme_select_node(&editor, selected);
           view->function_mode = 0;
           view->selected = 0;
-          message("Enter a new value", "请输入新值");
+          message("Next input replaces the selection", "下一次输入将替换所选部分");
           continue;
         }
         if (!load_document(view->expression, &view->input_selection)) {
@@ -1243,6 +1450,7 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
           message("Complete history record unavailable", "完整历史记录当前不可用");
           continue;
         }
+        unsigned natural = view->natural;
         eigen_snprintf(view->expression, sizeof(view->expression), "%s",
                        view->command_history.entry[view->selected]);
         view->cursor = strlen(view->expression);
@@ -1251,10 +1459,13 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
         view->input_selection = AXD_NONE;
         view->function_mode = 0;
         view->selected = 0;
+        if (natural)
+          natural_from_expression();
         message("Recalled expression", "已调出算式");
         continue;
       }
       if (view->function_mode == 2) {
+        unsigned natural = view->natural;
         int parsed = load_document(view->answer, &view->result_selection);
         size_t bytes = strlen(view->answer);
         while (bytes && view->answer[bytes - 1u] == '\n')
@@ -1275,27 +1486,31 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
         view->input_selection = AXD_NONE;
         view->function_mode = 0;
         view->selected = 0;
+        if (natural)
+          natural_from_expression();
         message("Result copied to expression", "已复制结果到算式");
         continue;
       }
       if (view->function_mode == 3) {
-        if (!view->natural) {
-          if (strlen(view->expression) > 31) {
-            message("Clear the expression to use a template", "请先清空算式再使用模板");
-            continue;
-          }
-          axm_init(&math_tree, view->math_nodes, 64);
-          for (size_t i = 0; view->expression[i]; ++i)
-            axm_insert(&math_tree, view->expression[i]);
-          view->natural = 1;
-        }
-        if (axm_wrap(&math_tree, math_kinds[view->selected]))
-          message("Input full / ON starts a new expression", "输入已满；按ON重新输入");
+        apply_template();
+      } else if (view->function_mode) {
+        int status = AXM_OK;
+        if (view->natural && function_arguments[view->selected]) {
+          char name[16];
+          size_t bytes = strlen(functions[view->selected]) - 1u;
+          memcpy(name, functions[view->selected], bytes);
+          name[bytes] = 0;
+          status = axme_function(&editor, name, function_arguments[view->selected]);
+        } else
+          insert(functions[view->selected]);
+        if (status)
+          editor_error(status);
         else
-          message("Arrows move between fields", "方向键切换输入区域");
-      } else if (view->function_mode)
-        insert(functions[view->selected]);
-      else {
+          view->function_mode = view->selected = 0;
+      } else if (view->natural) {
+        view->function_mode = 3;
+        view->selected = 0;
+      } else {
         char s[2] = {characters[view->selected], 0};
         insert(s);
       }
@@ -1320,9 +1535,11 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
         memmove(view->expression + view->cursor, view->expression + view->replace_end,
                 strlen(view->expression + view->replace_end) + 1);
         view->replace_end = 0;
-      } else if (view->natural)
-        axm_backspace(&math_tree);
-      else if (view->cursor) {
+      } else if (view->natural) {
+        int status = axme_backspace(&editor);
+        if (status)
+          editor_error(status);
+      } else if (view->cursor) {
         /* Extents are bounded by the validated state and local capacity checks. */
         // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
         memmove(view->expression + view->cursor - 1, view->expression + view->cursor,
@@ -1336,12 +1553,12 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
       return leave(CAS_UI_SAVE);
     } else if (key == AX_KEY_F1) {
       if (view->natural) {
-        char serialized[CAS_EXPRESSION_BYTES];
-        if (axm_serialize(&math_tree, serialized, sizeof(serialized))) {
-          message("Complete all fields within input capacity", "请补全输入并检查算式容量");
+        int status =
+            axme_export(&editor, AXME_EIGENMATH, view->expression, sizeof(view->expression), NULL);
+        if (status) {
+          editor_error(status);
           continue;
         }
-        eigen_snprintf(view->expression, sizeof(view->expression), "%s", serialized);
         view->cursor = (uint32_t)strlen(view->expression);
         view->replace_end = 0;
         view->input_selection = AXD_NONE;

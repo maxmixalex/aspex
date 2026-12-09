@@ -228,8 +228,18 @@ static const struct ax_api api = {.magic = AX_API_MAGIC,
                                   .key_wait = key_wait,
                                   .query_service = query};
 static int run(const ax_u32* sequence, unsigned count) {
-  view = (struct cas_view){
-      .magic = CAS_PHASE_MAGIC, .version = CAS_PHASE_VERSION, .bytes = sizeof(view)};
+  view = (struct cas_view){.magic = CAS_PHASE_MAGIC,
+                           .version = CAS_PHASE_VERSION,
+                           .bytes = sizeof(view),
+                           .initialized = 1,
+                           .expression = "1/3+1/6",
+                           .cursor = 7,
+                           .matrix_rows = 2,
+                           .matrix_columns = 2,
+                           .heap_budget = CAS_ENGINE_HEAP_BUDGET,
+                           .input_selection = 0xffffu,
+                           .result_selection =
+                               0xffffu}; /* This fixture exercises explicit linear import. */
   keys = sequence;
   key_count = count;
   key_at = reads = 0;
@@ -245,18 +255,19 @@ static int run(const ax_u32* sequence, unsigned count) {
   return result == CAS_UI_SAVE && key_at == key_count && !faults && !file_live;
 }
 int cas_objects_ui_test(void) {
-  const ax_u32 unavailable[] = {AX_KEY_F4, AX_KEY_UP, AX_KEY_F1, AX_KEY_F5};
-  const ax_u32 scalar[] = {AX_KEY_F4, AX_KEY_UP, AX_KEY_F1, AX_KEY_F1, AX_KEY_F5};
-  const ax_u32 complex[] = {AX_KEY_F4, AX_KEY_UP, AX_KEY_F1, AX_KEY_RIGHT, AX_KEY_F1, AX_KEY_F5};
-  const ax_u32 list[] = {AX_KEY_F4, AX_KEY_UP, AX_KEY_F1, AX_KEY_F3,
+  const ax_u32 unavailable[] = {AX_KEY_F4, AX_KEY_UP, AX_KEY_UP, AX_KEY_F1, AX_KEY_F5};
+  const ax_u32 scalar[] = {AX_KEY_F4, AX_KEY_UP, AX_KEY_UP, AX_KEY_F1, AX_KEY_F1, AX_KEY_F5};
+  const ax_u32 complex[] = {AX_KEY_F4,    AX_KEY_UP, AX_KEY_UP, AX_KEY_F1,
+                            AX_KEY_RIGHT, AX_KEY_F1, AX_KEY_F5};
+  const ax_u32 list[] = {AX_KEY_F4, AX_KEY_UP, AX_KEY_UP, AX_KEY_F1, AX_KEY_F3,
                          AX_KEY_F3, AX_KEY_F3, AX_KEY_F1, AX_KEY_F5};
-  const ax_u32 matrix_keys[] = {AX_KEY_F4,    AX_KEY_UP, AX_KEY_F1, AX_KEY_RIGHT,
-                                AX_KEY_RIGHT, AX_KEY_F1, AX_KEY_F5};
-  const ax_u32 lazy_keys[] = {AX_KEY_F4,    AX_KEY_UP, AX_KEY_F1, AX_KEY_RIGHT, AX_KEY_RIGHT,
-                              AX_KEY_RIGHT, AX_KEY_F1, AX_KEY_F6, AX_KEY_F5};
-  const ax_u32 failed_matrix[] = {AX_KEY_F4,    AX_KEY_UP, AX_KEY_F1, AX_KEY_RIGHT,
+  const ax_u32 matrix_keys[] = {AX_KEY_F4,    AX_KEY_UP,    AX_KEY_UP, AX_KEY_F1,
+                                AX_KEY_RIGHT, AX_KEY_RIGHT, AX_KEY_F1, AX_KEY_F5};
+  const ax_u32 lazy_keys[] = {AX_KEY_F4,    AX_KEY_UP,    AX_KEY_UP, AX_KEY_F1, AX_KEY_RIGHT,
+                              AX_KEY_RIGHT, AX_KEY_RIGHT, AX_KEY_F1, AX_KEY_F6, AX_KEY_F5};
+  const ax_u32 failed_matrix[] = {AX_KEY_F4,    AX_KEY_UP, AX_KEY_UP, AX_KEY_F1, AX_KEY_RIGHT,
                                   AX_KEY_RIGHT, AX_KEY_F1, AX_KEY_F6, AX_KEY_F5};
-  const ax_u32 cancel[] = {AX_KEY_F4, AX_KEY_UP, AX_KEY_F1, AX_KEY_F6, AX_KEY_F5};
+  const ax_u32 cancel[] = {AX_KEY_F4, AX_KEY_UP, AX_KEY_UP, AX_KEY_F1, AX_KEY_F6, AX_KEY_F5};
   menu_extent = 1;
   CHECK(run(unavailable, sizeof(unavailable) / sizeof(*unavailable)));
   CHECK(!strcmp(view.expression, "1/3+1/6") && !reads && !menu_extent);

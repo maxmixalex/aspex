@@ -1,4 +1,6 @@
-/* Compile-only transaction core. No original-firmware adapter is linked.
+/* Resident transaction entry. The default target is the compile-only purge
+ * component. ASPEX_STOCK_JOURNAL_TRIAL selects the explicit model-only journal
+ * lifecycle and its fixed native adapter; it never selects a purge operation.
  * The eventual immutable fence owns the allocation, verifies all callback and
  * capsule residency, and retains it after ANY nonzero result. This entry never
  * releases a lease/allocation or resumes the original manager.
@@ -31,7 +33,11 @@ ax_runtime_dispatch:
     str r8, [r7, #4]
     str r8, [r7, #8]
     str r8, [r7, #12]
+#ifdef ASPEX_STOCK_JOURNAL_TRIAL
+    bl ax_stock_journal_trial
+#else
     bl ax_removal_purge_step
+#endif
     ldr r7, =ax_purge_stack_guard_low
     mov r9, #4
 .Llow:

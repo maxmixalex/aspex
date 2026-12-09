@@ -18,7 +18,7 @@ newlib/GCC 运行库所要求的声明。
 | --- | --- | --- |
 | `unicode` | `libaspex_unicode.a` | `aspex_unicode.h` |
 | `softgfx` | `libaspex_softgfx.a` | `ax_softgfx.h` |
-| `mathui` | `libaspex_mathui.a` | `ax_mathui.h`, `ax_mathdoc.h` |
+| `mathui` | `libaspex_mathui.a` | `ax_mathui.h`, `ax_mathdoc.h`, `ax_mathedit.h` |
 | `uikit` | `libaspex_uikit.a` | `ax_ui.h` |
 | `sync` | `libaspex_sync.a` | `ax_sync.h` |
 | `paged` | `libaspex_paged.a` | `aspex_paged.h` |
@@ -266,28 +266,20 @@ LCD 输出。示例先导出逻辑灰度，通过现有 API 绘制，显示请�
 
 ## Mathematical layout / 数学排版
 
-`mathui` uses caller-owned nodes, layout boxes and traversal workspace. It
-supports ASCII leaves, rows, fractions, powers, square roots, 2×2 matrices,
-definite-integral and summation templates. Editing, measurement, rendering and
-serialization are separate. Text measurement and drawing are callbacks, so an
-application can use a different font. The layout pass rejects cycles, repeated
-nodes, malformed indices, excessive depth and geometry overflow.
+`mathui` provides the neutral structured model, exact-span source documents,
+and the optional dynamic `ax_mathedit` editor. It supports fractions, powers,
+indexed roots, subscripts, groups/absolute values, integrals, derivatives,
+sum/product, limits, aligned rectangular matrices, vectors/lists, equations and
+systems, complex values, constants and named Greek symbols. The dynamic editor
+adds transactional allocation, balanced long fields, selection, undo/redo and
+lossless unfinished-input checkpoints. See [the complete contract and dialect
+mapping](natural-math.md) and [the independent example](examples/natural-math/README.md).
 
-`mathui` 使用调用者持有的节点、布局框和遍历工作区，支持 ASCII 文本叶节点、行、
-分数、乘方、根式、2×2 矩阵、定积分和求和模板。编辑、测量、绘制及文本序列化
-相互分离；文字测量与绘制采用回调，可接入其他字体。布局过程拒绝循环、重复
-节点、无效索引、过深结构及几何范围溢出。
-
-The current limits are 1,024 nodes, depth 64 and 31 bytes in one text leaf. This
-is a small optional building block, not a complete Unicode mathematical editor,
-arbitrary-size matrix editor or CAS result parser. Node storage and validated
-layout must remain unchanged during rendering. It performs no allocation and
-does not understand any CAS engine's private expression representation.
-
-当前限制为 1,024 个节点、64 层深度、每个文本叶节点 31 字节。这是可选的轻量
-组件，尚不构成完整 Unicode 数学编辑器、任意尺寸矩阵编辑器或 CAS 结果解析器。
-绘制期间节点和已验证的布局必须保持不变。库不分配内存，也不依赖任何 CAS
-引擎的私有表达式结构。
+数学组件新增可选动态编辑器：完整结构、对齐矩阵、长字段、结构光标、选择/包裹、
+撤销/重做，以及保留空占位符的版本化检查点。它仍为 MIT 应用侧库，不引入
+CAS 引擎、Core 服务或常驻注册。无对应引擎语义的结构保留中性形式，不能默默
+将方程转换为赋值、将单元素向量转换为标量。低层节点、布局框和工作区仍由
+调用者持有；原有字段及枚举值兼容。完整预算和限制见上述契约。
 
 ## Verification / 验证
 
@@ -337,7 +329,8 @@ it directly when parsing, capacity, depth or layout limits reject a result.
 导航可用于子表达式复用。它不执行运算，也不依赖引擎 AST；解析或资源限制超出
 时，应用应保留并展示原文本。
 
-The document limit is 4,095 source bytes, 192 nodes, parser depth 24 and a
+The legacy document path uses 4,095 source bytes, a 192-byte render validation
+workspace, parser depth 24 and a
 4,096-pixel extent per box. The font is fixed 6×7 ASCII with baseline callbacks;
 there is no Unicode shaping. Source and nodes remain immutable through layout
 and drawing. The existing `axd_parse` entry point requires explicit `*`;
@@ -355,7 +348,7 @@ under address/undefined-behavior sanitizers.
 
 `axm_move` adds cursor movement across natural fields. Left/right cross field edges; up/down use the validated layout to select a nearby field and clamp the text cursor. The API performs no allocation and requires the same unchanged layout used for drawing.
 
-数学文档上限为 4,095 字节源码、192 个节点、24 层解析深度及每框 4,096 像素范围。
+旧文档入口使用 4,095 字节源码、192 字节绘制验证区、24 层解析深度及每框 4,096 像素范围。
 通过基线回调绘制固定 6×7 ASCII；不提供 Unicode 塑形。原有 `axd_parse` 仍要求显式写
 `*`；`axd_parse_ex(..., AXD_PARSE_SPACED_PRODUCTS)` 可选择接受 Eigenmath 输出的
 空格乘法，例如 `1/3 x^3` 和 `(-1+x) (1+x)`。此模式把 `x (y+1)` 视为乘积，
@@ -364,6 +357,13 @@ under address/undefined-behavior sanitizers.
 不支持。`x^(-2)` 可解析，`x^-2` 应保留为文本。
 源码和节点在布局／绘制期间不可变。`axm_move` 左右跨字段，上下按已验证布局选择
 邻近字段并限制光标；它不分配内存，调用时使用的布局须与绘制时一致。
+
+The opt-in natural dialect permits caller storage up to 65,534 source bytes/nodes
+and 64 matrix rows/columns. `axd_render_ex` accepts caller-owned validation
+workspace for larger trees. The dynamic editor uses this parser and its own
+larger scrolling geometry; the low-level source-span renderer keeps its explicit
+extent limit. The strict legacy grammar and `axd_extract` source fidelity remain
+unchanged.
 
 The [independent example](examples/optional-libraries/README.md) has separately
 audited [original-OS LCD evidence](../docs/media/3.1-sdk/README.md), including

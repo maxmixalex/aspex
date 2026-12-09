@@ -4,6 +4,7 @@
 #include "session.h"
 #include "workspace.h"
 #include "aspex_sdk.h"
+#include "draft.h"
 #include <limits.h>
 #include <string.h>
 static const char* names[2] = {"session.0.cas", "session.1.cas"};
@@ -140,4 +141,134 @@ int session_save(const char* data, uint32_t* generation) {
   if (ok)
     *generation = next;
   return ok ? 0 : -1;
+}
+
+static const char* draft_names[2] = {"editor.0.cas", "editor.1.cas"};
+static uint32_t crc_step(uint32_t value, const unsigned char* data, size_t bytes) {
+  for (size_t i = 0; i < bytes; ++i) {
+    value ^= data[i];
+    for (unsigned bit = 0; bit < 8; ++bit)
+      value = (value >> 1) ^ (0xedb88320u & (0u - (value & 1u)));
+  }
+  return value;
+}
+static size_t bounded_length(const char* data, size_t capacity) {
+  size_t n = 0;
+  while (n < capacity && data[n])
+    ++n;
+  return n;
+}
+static int draft_read(uint32_t generation, struct cas_view* view, const unsigned char* expected) {
+  const struct ax_api* api = aspex_api();
+  if (!api || !generation)
+    return -1;
+  ax_i32 file = api->file_open_named(api->context, draft_names[generation & 1u], AX_FILE_READ);
+  if (file < 0)
+    return 0;
+  unsigned char header[64], buffer[512];
+  int valid = read_exact(api, file, header, sizeof(header)) && !memcmp(header, "ECED", 4) &&
+              u32(header + 4) == 1 && u32(header + 8) == generation &&
+              u32(header + 60) == crc(header, 60) &&
+              (!expected || !memcmp(header, expected, sizeof(header)));
+  uint32_t lengths[3] = {0, 0, 0};
+  if (valid) {
+    for (unsigned i = 0; i < 3; ++i)
+      lengths[i] = u32(header + 12 + 4 * i);
+    valid = lengths[0] < CAS_EXPRESSION_BYTES && lengths[1] < CAS_ANSWER_BYTES &&
+            lengths[2] < CAS_MATH_CHECKPOINT_BYTES && u32(header + 24) <= lengths[0] &&
+            u32(header + 28) <= 1 && u32(header + 32) <= 7 && u32(header + 36) <= 1 &&
+            u32(header + 40) >= 2 && u32(header + 40) <= 6 && u32(header + 44) >= 2 &&
+            u32(header + 44) <= 6 && u32(header + 48) <= 1 &&
+            u32(header + 52) <= CAS_ANSWER_BYTES && (u32(header + 28) || !lengths[2]);
+  }
+  char* outputs[3] = {view ? view->expression : NULL, view ? view->answer : NULL,
+                      view ? view->math_checkpoint : NULL};
+  uint32_t value = ~0u;
+  for (unsigned part = 0; valid && part < 3; ++part) {
+    uint32_t offset = 0;
+    while (valid && offset < lengths[part]) {
+      uint32_t bytes = lengths[part] - offset;
+      if (bytes > sizeof(buffer))
+        bytes = sizeof(buffer);
+      valid = read_exact(api, file, buffer, bytes) && !memchr(buffer, 0, bytes);
+      if (valid) {
+        value = crc_step(value, buffer, bytes);
+        if (outputs[part])
+          memcpy(outputs[part] + offset, buffer, bytes);
+        offset += bytes;
+      }
+    }
+    if (valid && outputs[part])
+      outputs[part][lengths[part]] = 0;
+  }
+  valid = valid && ~value == u32(header + 56) && api->file_read(api->context, file, buffer, 1) == 0;
+  if (api->file_close(api->context, file) != AX_OK)
+    valid = 0;
+  if (!valid)
+    return -1;
+  if (view) {
+    view->math_checkpoint_bytes = lengths[2];
+    view->cursor = u32(header + 24);
+    view->natural = u32(header + 28);
+    view->input_flags = (uint8_t)u32(header + 32);
+    view->result_valid = u32(header + 36);
+    view->matrix_rows = u32(header + 40);
+    view->matrix_columns = u32(header + 44);
+    view->result_text = u32(header + 48);
+    view->answer_page = u32(header + 52);
+    view->result_selection = view->input_selection = 0xffffu;
+    view->function_mode = view->selected = view->replace_end = 0;
+  }
+  return 1;
+}
+int cas_draft_load(struct cas_view* view, uint32_t generation) {
+  if (!view)
+    return -1;
+  /* A first streaming pass validates the complete record before touching any
+   * editor bytes. The application resets the editor if the second pass fails. */
+  int status = draft_read(generation, NULL, NULL);
+  return status == 1 ? draft_read(generation, view, NULL) : status;
+}
+int cas_draft_stage(const struct cas_view* view, uint32_t generation) {
+  const struct ax_api* api = aspex_api();
+  if (!api || !view || !generation || view->natural > 1 || view->input_flags > 7 ||
+      view->result_valid > 1 || view->result_text > 1 || view->matrix_rows < 2 ||
+      view->matrix_rows > 6 || view->matrix_columns < 2 || view->matrix_columns > 6)
+    return -1;
+  const char* inputs[3] = {view->expression, view->answer, view->math_checkpoint};
+  size_t lengths[3] = {bounded_length(inputs[0], CAS_EXPRESSION_BYTES),
+                       bounded_length(inputs[1], CAS_ANSWER_BYTES),
+                       view->natural ? view->math_checkpoint_bytes : 0};
+  if (lengths[0] >= CAS_EXPRESSION_BYTES || lengths[1] >= CAS_ANSWER_BYTES ||
+      lengths[2] >= CAS_MATH_CHECKPOINT_BYTES || view->cursor > lengths[0] ||
+      view->answer_page > CAS_ANSWER_BYTES ||
+      (lengths[2] && bounded_length(inputs[2], lengths[2] + 1u) != lengths[2]))
+    return -1;
+  unsigned char header[64] = {'E', 'C', 'E', 'D'};
+  put32(header + 4, 1);
+  put32(header + 8, generation);
+  uint32_t value = ~0u;
+  for (unsigned i = 0; i < 3; ++i) {
+    put32(header + 12 + 4 * i, (uint32_t)lengths[i]);
+    value = crc_step(value, (const unsigned char*)inputs[i], lengths[i]);
+  }
+  put32(header + 24, view->cursor);
+  put32(header + 28, view->natural);
+  put32(header + 32, view->input_flags);
+  put32(header + 36, view->result_valid);
+  put32(header + 40, view->matrix_rows);
+  put32(header + 44, view->matrix_columns);
+  put32(header + 48, view->result_text);
+  put32(header + 52, view->answer_page);
+  put32(header + 56, ~value);
+  put32(header + 60, crc(header, 60));
+  ax_i32 file = api->file_open_named(api->context, draft_names[generation & 1u], AX_FILE_WRITE);
+  if (file < 0)
+    return -1;
+  int valid = write_exact(api, file, header, sizeof(header));
+  for (unsigned i = 0; valid && i < 3; ++i)
+    valid = write_exact(api, file, inputs[i], lengths[i]);
+  if (api->file_close(api->context, file) != AX_OK)
+    valid = 0;
+  return valid && draft_read(generation, NULL, header) == 1 ? 0 : -1;
 }

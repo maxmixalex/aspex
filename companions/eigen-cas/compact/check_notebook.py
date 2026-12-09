@@ -40,6 +40,7 @@ SOURCES = (
             "ax_object_reader.c",
             "ax_mathui.c",
             "ax_mathdoc.c",
+            "ax_mathedit.c",
         )
     ],
 )

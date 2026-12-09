@@ -24,7 +24,7 @@ def main() -> None:
                 str(HERE / "format.c"),
                 str(HERE / "session.c"),
                 str(HERE.parent / "eigenmath-port/history.c"),
-                "-Wl,--wrap=session_load,--wrap=session_save",
+                "-Wl,--wrap=session_load,--wrap=session_save,--wrap=cas_draft_stage,--wrap=cas_draft_load",
             ]
         )
         subprocess.run(command, check=True)

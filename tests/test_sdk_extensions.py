@@ -12,6 +12,12 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = {
     "softgfx": ("sdk/src/ax_softgfx.c", "sdk/src/ax_font.c", "sdk/tests/graphics_test.c"),
     "mathui": ("sdk/src/ax_mathui.c", "sdk/tests/mathui_test.c"),
+    "mathedit": (
+        "sdk/src/ax_mathui.c",
+        "sdk/src/ax_mathdoc.c",
+        "sdk/src/ax_mathedit.c",
+        "sdk/tests/mathedit_test.c",
+    ),
     "mathdoc": ("sdk/src/ax_mathdoc.c", "sdk/tests/mathdoc_test.c"),
     "uikit": ("sdk/src/ax_ui.c", "sdk/tests/ui_test.c"),
 }
@@ -64,6 +70,9 @@ class ExtensionContracts(unittest.TestCase):
 
     def test_math_documents_and_exact_reuse(self) -> None:
         self.verify("mathdoc")
+
+    def test_dynamic_math_editor_undo_and_failures(self) -> None:
+        self.verify("mathedit")
 
     def test_lcd_controls_and_optional_fonts(self) -> None:
         self.verify("uikit")

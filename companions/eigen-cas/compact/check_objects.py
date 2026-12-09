@@ -101,6 +101,7 @@ def compile_command(
                 "ax_ui.c",
                 "ax_mathui.c",
                 "ax_mathdoc.c",
+                "ax_mathedit.c",
                 "paged.c",
                 "paged_api.c",
             )
@@ -175,7 +176,10 @@ def check(path: Path, *, thumb: bool, ui: bool = False) -> dict[str, object]:
     machine.reg_write(UC_ARM_REG_SP, STACK + STACK_BYTES)
     machine.reg_write(UC_ARM_REG_LR, RETURN)
     entry = "cas_objects_ui_test" if ui else "cas_objects_test"
-    machine.emu_start(symbols[entry] | int(thumb), RETURN, count=100000000 if ui else 5000000)
+    # Each import now traverses an additional real Tools row. A bounded Thumb
+    # trace at 100M reached check 21 with zero faults; it completed check 26
+    # below 120M. Keep a finite allowance for those added complete redraws.
+    machine.emu_start(symbols[entry] | int(thumb), RETURN, count=140000000 if ui else 5000000)
     assert machine.reg_read(UC_ARM_REG_PC) == RETURN, "Object contract instruction budget exhausted"
     assert machine.reg_read(UC_ARM_REG_R0) == 0, (
         f"Object contract failed at C line {machine.reg_read(UC_ARM_REG_R0)}"
@@ -258,6 +262,7 @@ def main() -> None:
             "sdk/src/ax_object_reader.c",
             "sdk/src/ax_mathui.c",
             "sdk/src/ax_mathdoc.c",
+            "sdk/src/ax_mathedit.c",
         )
     ]
     inputs += list((ROOT / "sdk/include").glob("*.h"))

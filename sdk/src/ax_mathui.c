@@ -1,26 +1,79 @@
 /* SPDX-License-Identifier: MIT */
 #include "ax_mathui.h"
 #include <string.h>
-static unsigned children(enum axm_kind k) {
+struct math_glyph {
+  const char* name;
+  uint8_t row[7];
+};
+static const struct math_glyph math_glyphs[] = {
+    {"alpha", {0, 0, 13, 18, 18, 19, 13}},   {"beta", {12, 18, 18, 28, 18, 18, 28}},
+    {"gamma", {0, 0, 17, 10, 4, 4, 4}},      {"delta", {6, 8, 4, 14, 17, 17, 14}},
+    {"epsilon", {0, 0, 14, 16, 28, 16, 14}}, {"zeta", {31, 2, 4, 8, 16, 17, 14}},
+    {"eta", {0, 0, 22, 25, 17, 1, 1}},       {"theta", {14, 17, 17, 31, 17, 17, 14}},
+    {"iota", {0, 0, 4, 4, 4, 4, 2}},         {"kappa", {0, 0, 18, 20, 24, 20, 18}},
+    {"lambda", {8, 4, 4, 10, 10, 17, 17}},   {"mu", {0, 0, 17, 17, 17, 30, 16}},
+    {"nu", {0, 0, 17, 17, 10, 10, 4}},       {"xi", {31, 8, 14, 4, 14, 1, 14}},
+    {"omicron", {0, 0, 14, 17, 17, 17, 14}}, {"pi", {0, 31, 10, 10, 10, 10, 9}},
+    {"rho", {0, 14, 17, 17, 30, 16, 16}},    {"sigma", {0, 0, 31, 18, 17, 17, 14}},
+    {"tau", {0, 0, 31, 4, 4, 4, 2}},         {"upsilon", {0, 0, 17, 17, 17, 17, 14}},
+    {"phi", {4, 14, 21, 21, 21, 14, 4}},     {"chi", {0, 17, 10, 4, 10, 17, 0}},
+    {"psi", {4, 21, 21, 21, 14, 4, 4}},      {"omega", {0, 0, 10, 17, 21, 21, 10}},
+    {"infinity", {0, 0, 10, 21, 21, 10, 0}}};
+int axm_symbol_bitmap(const char* name, uint8_t rows[7]) {
+  if (!name || !rows)
+    return AXM_INVALID;
+  for (unsigned i = 0; i < sizeof(math_glyphs) / sizeof(math_glyphs[0]); ++i)
+    if (!strcmp(name, math_glyphs[i].name)) {
+      memcpy(rows, math_glyphs[i].row, 7);
+      return AXM_OK;
+    }
+  return AXM_UNSUPPORTED;
+}
+static size_t cursor_length(const struct axm_node* n) {
+  return n->kind == AXM_CONSTANT || n->kind == AXM_SYMBOL ? 1 : strlen(n->text);
+}
+unsigned axm_child_count(enum axm_kind k) {
   switch (k) {
   case AXM_TEXT:
+  case AXM_CONSTANT:
+  case AXM_SYMBOL:
     return 0;
   case AXM_ROOT:
+  case AXM_GROUP:
+  case AXM_ABS:
+  case AXM_VECTOR:
+  case AXM_LIST:
+  case AXM_MATRIX:
+  case AXM_SYSTEM:
+  case AXM_FUNCTION:
+  case AXM_MATRIX_ROW:
     return 1;
   case AXM_ROW:
   case AXM_FRACTION:
   case AXM_POWER:
+  case AXM_SUBSCRIPT:
+  case AXM_NTH_ROOT:
+  case AXM_COMMA:
+  case AXM_CELLS:
+  case AXM_STACK:
+  case AXM_EQUATION:
+  case AXM_COMPLEX:
+  case AXM_INDEFINITE_INTEGRAL:
     return 2;
+  case AXM_DERIVATIVE:
+    return 3;
   case AXM_MATRIX2:
   case AXM_INTEGRAL:
   case AXM_SUM:
+  case AXM_PRODUCT:
+  case AXM_LIMIT:
     return 4;
   default:
     return 5;
   }
 }
 static int tree_ok(const struct axm_tree* t) {
-  return t && t->nodes && t->capacity > 0 && t->capacity <= 1024 && t->used > 0 &&
+  return t && t->nodes && t->capacity > 0 && t->capacity < AXM_NONE && t->used > 0 &&
          t->used <= t->capacity && t->root < t->used;
 }
 static size_t text_len(const char* s) {
@@ -37,15 +90,17 @@ static struct axm_node blank(void) {
   return n;
 }
 int axm_init(struct axm_tree* t, struct axm_node* nodes, uint16_t capacity) {
-  if (!t || !nodes || !capacity || capacity > 1024)
+  if (!t || !nodes || !capacity || capacity == AXM_NONE)
     return AXM_INVALID;
   *t = (struct axm_tree){nodes, capacity, 1, 0, 0, 0};
   nodes[0] = blank();
   return 0;
 }
 int axm_select(struct axm_tree* t, uint16_t id, size_t cursor) {
-  if (!tree_ok(t) || id >= t->used || t->nodes[id].kind != AXM_TEXT ||
-      cursor > text_len(t->nodes[id].text) || cursor > 31)
+  if (!tree_ok(t) || id >= t->used ||
+      (t->nodes[id].kind != AXM_TEXT && t->nodes[id].kind != AXM_CONSTANT &&
+       t->nodes[id].kind != AXM_SYMBOL) ||
+      cursor > cursor_length(&t->nodes[id]) || cursor > 31)
     return AXM_INVALID;
   t->selected = id;
   t->cursor = (uint8_t)cursor;
@@ -83,7 +138,7 @@ int axm_backspace(struct axm_tree* t) {
   return 0;
 }
 int axm_wrap(struct axm_tree* t, enum axm_kind k) {
-  unsigned n = children(k);
+  unsigned n = axm_child_count(k);
   if (!tree_ok(t) || !n || n > 4 || t->selected >= t->used ||
       t->nodes[t->selected].kind != AXM_TEXT)
     return AXM_INVALID;
@@ -110,13 +165,80 @@ struct layout {
   axm_measure_text measure;
   void* context;
 };
+static int collect(const struct axm_tree* t, uint16_t id, enum axm_kind join, uint16_t* out,
+                   unsigned* count, unsigned depth) {
+  if (id >= t->used || depth > 64)
+    return AXM_INVALID;
+  if (t->nodes[id].kind == join || (join == AXM_CELLS && t->nodes[id].kind == AXM_COMMA)) {
+    int rc = collect(t, t->nodes[id].child[0], join, out, count, depth + 1);
+    return rc ? rc : collect(t, t->nodes[id].child[1], join, out, count, depth + 1);
+  }
+  if (*count >= 64)
+    return AXM_RANGE;
+  out[(*count)++] = id;
+  return AXM_OK;
+}
+static int32_t align_cells(struct layout* l, uint16_t id, const int32_t* widths, unsigned* col) {
+  const struct axm_node* n = &l->tree->nodes[id];
+  if (n->kind != AXM_CELLS && n->kind != AXM_COMMA)
+    return widths[(*col)++];
+  int32_t left = align_cells(l, n->child[0], widths, col),
+          right = align_cells(l, n->child[1], widths, col);
+  struct axm_box* b = &l->box[id];
+  b->x[0] = (left - l->box[n->child[0]].width) / 2;
+  b->x[1] = left + 6 + (right - l->box[n->child[1]].width) / 2;
+  b->width = left + 6 + right;
+  return b->width;
+}
+static void stack_width(struct layout* l, uint16_t id, int32_t width) {
+  l->box[id].width = width;
+  if (l->tree->nodes[id].kind == AXM_STACK) {
+    l->box[id].x[0] = l->box[id].x[1] = 0;
+    stack_width(l, l->tree->nodes[id].child[0], width);
+    stack_width(l, l->tree->nodes[id].child[1], width);
+  }
+}
+static int matrix_grid(struct layout* l, uint16_t id) {
+  uint16_t rows[64], cells[64];
+  int32_t widths[64] = {0};
+  unsigned nr = 0, nc = 0;
+  int rc = collect(l->tree, l->tree->nodes[id].child[0], AXM_STACK, rows, &nr, 0);
+  if (rc)
+    return rc;
+  for (unsigned r = 0; r < nr; ++r) {
+    const struct axm_node* row = &l->tree->nodes[rows[r]];
+    if (row->kind != AXM_MATRIX_ROW && row->kind != AXM_VECTOR)
+      return AXM_INVALID;
+    unsigned count = 0;
+    rc = collect(l->tree, row->child[0], AXM_CELLS, cells, &count, 0);
+    if (rc)
+      return rc;
+    if (r && count != nc)
+      return AXM_INVALID;
+    nc = count;
+    for (unsigned c = 0; c < nc; ++c)
+      widths[c] = maximum(widths[c], l->box[cells[c]].width);
+  }
+  int32_t width = nc ? (int32_t)(nc - 1) * 6 : 0;
+  for (unsigned c = 0; c < nc; ++c)
+    width += widths[c];
+  for (unsigned r = 0; r < nr; ++r) {
+    uint16_t child = l->tree->nodes[rows[r]].child[0];
+    unsigned col = 0;
+    int32_t span = align_cells(l, child, widths, &col);
+    l->box[rows[r]].x[0] = (span - l->box[child].width) / 2;
+    l->box[rows[r]].width = width;
+  }
+  stack_width(l, l->tree->nodes[id].child[0], width);
+  return AXM_OK;
+}
 static int measure(struct layout* l, uint16_t id, unsigned depth) {
   if (id >= l->tree->used || depth > 64 || l->state[id] == 1)
     return AXM_INVALID;
   if (l->state[id] == 2)
     return AXM_INVALID;
   const struct axm_node* n = &l->tree->nodes[id];
-  unsigned count = children(n->kind);
+  unsigned count = axm_child_count(n->kind);
   if (count > 4)
     return AXM_INVALID;
   l->state[id] = 1;
@@ -129,7 +251,18 @@ static int measure(struct layout* l, uint16_t id, unsigned depth) {
       return rc;
     c[i] = &l->box[n->child[i]];
   }
-  if (n->kind == AXM_TEXT) {
+  if (n->kind == AXM_SYMBOL || n->kind == AXM_CONSTANT) {
+    if (text_len(n->text) > 31)
+      return AXM_INVALID;
+    uint8_t glyph[7];
+    if (n->kind == AXM_SYMBOL && axm_symbol_bitmap(n->text, glyph))
+      return AXM_INVALID;
+    if (n->kind == AXM_CONSTANT && strcmp(n->text, "pi") && strcmp(n->text, "e") &&
+        strcmp(n->text, "i") && strcmp(n->text, "infinity"))
+      return AXM_INVALID;
+    b->width = 6;
+    b->ascent = 7;
+  } else if (n->kind == AXM_TEXT) {
     size_t len = text_len(n->text);
     if (len > 31)
       return AXM_INVALID;
@@ -140,13 +273,15 @@ static int measure(struct layout* l, uint16_t id, unsigned depth) {
       b->width = (int32_t)(len ? len * 6 : 6);
       b->ascent = 7;
     }
-  } else if (n->kind == AXM_ROW) {
+  } else if (n->kind == AXM_ROW || n->kind == AXM_COMMA || n->kind == AXM_CELLS ||
+             n->kind == AXM_EQUATION) {
     if (!c[0] || !c[1])
       return AXM_INVALID;
-    b->width = c[0]->width + c[1]->width;
+    int32_t gap = n->kind == AXM_ROW ? 0 : 6;
+    b->width = c[0]->width + c[1]->width + gap;
     b->ascent = maximum(c[0]->ascent, c[1]->ascent);
     b->descent = maximum(c[0]->descent, c[1]->descent);
-    b->x[1] = c[0]->width;
+    b->x[1] = c[0]->width + gap;
   } else if (n->kind == AXM_FRACTION) {
     if (!c[0] || !c[1])
       return AXM_INVALID;
@@ -157,7 +292,7 @@ static int measure(struct layout* l, uint16_t id, unsigned depth) {
     b->descent = 1 + c[1]->ascent + c[1]->descent;
     b->x[0] = (b->width - c[0]->width) / 2;
     b->x[1] = (b->width - c[1]->width) / 2;
-  } else if (n->kind == AXM_POWER) {
+  } else if (n->kind == AXM_POWER || n->kind == AXM_SUBSCRIPT) {
     if (!c[0] || !c[1])
       return AXM_INVALID;
     int32_t lift = maximum(3, c[0]->ascent / 2 + c[1]->descent);
@@ -165,7 +300,9 @@ static int measure(struct layout* l, uint16_t id, unsigned depth) {
     b->ascent = maximum(c[0]->ascent, lift + c[1]->ascent);
     b->descent = maximum(c[0]->descent, c[1]->descent - lift);
     b->x[1] = c[0]->width + 1;
-    b->y[1] = -lift;
+    b->y[1] = n->kind == AXM_SUBSCRIPT ? maximum(4, c[0]->descent + c[1]->ascent / 2) : -lift;
+    b->ascent = maximum(c[0]->ascent, c[1]->ascent - b->y[1]);
+    b->descent = maximum(c[0]->descent, c[1]->descent + b->y[1]);
   } else if (n->kind == AXM_ROOT) {
     if (!c[0])
       return AXM_INVALID;
@@ -185,6 +322,76 @@ static int measure(struct layout* l, uint16_t id, unsigned depth) {
       b->x[i] = 4 + (i % 2 ? w0 + 4 : 0) + ((i % 2 ? w1 : w0) - c[i]->width) / 2;
       b->y[i] = i < 2 ? -4 - td : 1 + ba;
     }
+  } else if (n->kind == AXM_MATRIX_ROW) {
+    b->width = c[0]->width;
+    b->ascent = c[0]->ascent;
+    b->descent = c[0]->descent;
+  } else if (n->kind == AXM_GROUP || n->kind == AXM_ABS || n->kind == AXM_VECTOR ||
+             n->kind == AXM_LIST || n->kind == AXM_MATRIX || n->kind == AXM_SYSTEM ||
+             n->kind == AXM_FUNCTION) {
+    if (n->kind == AXM_MATRIX) {
+      int rc = matrix_grid(l, id);
+      if (rc)
+        return rc;
+    }
+    int32_t label = n->kind == AXM_FUNCTION ? (int32_t)text_len(n->text) * 6 : 0;
+    if (label > 31 * 6)
+      return AXM_INVALID;
+    b->width = c[0]->width + 12 + label;
+    b->ascent = maximum(7, c[0]->ascent);
+    b->descent = c[0]->descent;
+    b->x[0] = 6 + label;
+  } else if (n->kind == AXM_NTH_ROOT) {
+    b->x[0] = c[1]->width + 8;
+    b->x[1] = 0;
+    b->y[1] = -maximum(4, c[0]->ascent / 2 + c[1]->descent);
+    b->width = b->x[0] + c[0]->width + 2;
+    b->ascent = maximum(c[0]->ascent + 3, c[1]->ascent - b->y[1]);
+    b->descent = c[0]->descent;
+  } else if (n->kind == AXM_STACK) {
+    b->width = maximum(c[0]->width, c[1]->width);
+    b->ascent = 3 + c[0]->ascent + c[0]->descent;
+    b->descent = 2 + c[1]->ascent + c[1]->descent;
+    b->y[0] = -3 - c[0]->descent;
+    b->y[1] = 2 + c[1]->ascent;
+  } else if (n->kind == AXM_DERIVATIVE) {
+    int32_t den = 6 + c[1]->width + c[2]->width;
+    int32_t num = 6 + c[2]->width;
+    int32_t left = maximum(den, num) + 4;
+    b->x[0] = left + 3;
+    b->x[1] = 8;
+    b->y[1] = 2 + c[1]->ascent;
+    b->x[2] = 8 + c[1]->width;
+    b->y[2] = b->y[1] - 4 - c[2]->descent;
+    b->width = left + 3 + c[0]->width;
+    b->ascent = maximum(14, maximum(c[0]->ascent, 9 + c[2]->ascent + c[2]->descent));
+    b->descent = maximum(c[0]->descent, 2 + c[1]->ascent + c[1]->descent);
+    b->ascent = maximum(b->ascent, c[2]->ascent - b->y[2]);
+  } else if (n->kind == AXM_LIMIT) {
+    int32_t lower = c[1]->width + c[2]->width + c[3]->width + 12;
+    int32_t left = maximum(18, lower);
+    b->x[0] = left + 4;
+    b->x[1] = 0;
+    b->x[2] = c[1]->width + 12;
+    b->x[3] = b->x[2] + c[2]->width;
+    int32_t lower_ascent = maximum(c[1]->ascent, maximum(c[2]->ascent, c[3]->ascent));
+    b->y[1] = b->y[2] = b->y[3] = 3 + lower_ascent;
+    b->width = left + 4 + c[0]->width;
+    b->ascent = maximum(7, c[0]->ascent);
+    b->descent =
+        maximum(c[0]->descent,
+                3 + lower_ascent + maximum(c[1]->descent, maximum(c[2]->descent, c[3]->descent)));
+  } else if (n->kind == AXM_COMPLEX) {
+    b->x[1] = c[0]->width + 6;
+    b->width = b->x[1] + c[1]->width + 6;
+    b->ascent = maximum(c[0]->ascent, c[1]->ascent);
+    b->descent = maximum(c[0]->descent, c[1]->descent);
+  } else if (n->kind == AXM_INDEFINITE_INTEGRAL) {
+    b->x[0] = 12;
+    b->x[1] = 20 + c[0]->width;
+    b->width = b->x[1] + c[1]->width;
+    b->ascent = maximum(9, maximum(c[0]->ascent, c[1]->ascent));
+    b->descent = maximum(7, maximum(c[0]->descent, c[1]->descent));
   } else {
     if (!c[0] || !c[1] || !c[2] || !c[3])
       return AXM_INVALID;
@@ -198,6 +405,17 @@ static int measure(struct layout* l, uint16_t id, unsigned depth) {
     b->x[3] = left + 4 + c[0]->width + 7;
     b->y[1] = 9 + c[1]->ascent;
     b->y[2] = -10 - c[2]->descent;
+    if (n->kind == AXM_SUM || n->kind == AXM_PRODUCT) {
+      left = maximum(9, maximum(c[2]->width, c[3]->width + 6 + c[1]->width));
+      b->x[0] = left + 4;
+      b->x[3] = 0;
+      b->x[1] = c[3]->width + 6;
+      b->x[2] = (left - c[2]->width) / 2;
+      b->y[3] = b->y[1] = 9 + maximum(c[3]->ascent, c[1]->ascent);
+      b->width = b->x[0] + c[0]->width;
+      b->ascent = maximum(c[0]->ascent, 10 + c[2]->ascent + c[2]->descent);
+      b->descent = maximum(c[0]->descent, b->y[1] + maximum(c[1]->descent, c[3]->descent));
+    }
   }
   if (b->width < 0 || b->ascent < 0 || b->descent < 0 || b->width > 32767 || b->ascent > 32767 ||
       b->descent > 32767)
@@ -222,7 +440,7 @@ static int render(const struct axm_tree* t, const struct axm_box* boxes, uint16_
   --*remaining;
   const struct axm_node* n = &t->nodes[id];
   const struct axm_box* b = &boxes[id];
-  unsigned count = children(n->kind);
+  unsigned count = axm_child_count(n->kind);
   if (count > 4)
     return AXM_INVALID;
   if (b->width < 0 || b->width > 32767 || b->ascent < 0 || b->ascent > 32767 || b->descent < 0 ||
@@ -231,7 +449,21 @@ static int render(const struct axm_tree* t, const struct axm_box* boxes, uint16_
   for (unsigned i = 0; i < count; ++i)
     if (b->x[i] < -32767 || b->x[i] > 32767 || b->y[i] < -32767 || b->y[i] > 32767)
       return AXM_RANGE;
-  if (n->kind == AXM_TEXT) {
+  if (n->kind == AXM_SYMBOL || n->kind == AXM_CONSTANT) {
+    uint8_t glyph[7];
+    if (text_len(n->text) > 31)
+      return AXM_INVALID;
+    if (!axm_symbol_bitmap(n->text, glyph)) {
+      for (unsigned row = 0; row < 7; ++row)
+        for (unsigned col = 0; col < 5; ++col)
+          if (glyph[row] & (16u >> col))
+            p->line(p->context, x + (int32_t)col, y - 7 + (int32_t)row, x + (int32_t)col,
+                    y - 7 + (int32_t)row);
+    } else if (n->kind == AXM_CONSTANT && (!strcmp(n->text, "e") || !strcmp(n->text, "i")))
+      p->text(p->context, x, y, n->text, 1);
+    else
+      return AXM_INVALID;
+  } else if (n->kind == AXM_TEXT) {
     size_t len = text_len(n->text);
     if (len > 31)
       return AXM_INVALID;
@@ -250,13 +482,74 @@ static int render(const struct axm_tree* t, const struct axm_box* boxes, uint16_
     p->line(p->context, x + b->width - 3, y - b->ascent, x + b->width - 1, y - b->ascent);
     p->line(p->context, x + b->width - 1, y - b->ascent, x + b->width - 1, y + b->descent);
     p->line(p->context, x + b->width - 1, y + b->descent, x + b->width - 3, y + b->descent);
-  } else if (n->kind == AXM_INTEGRAL || n->kind == AXM_SUM) {
+  } else if (n->kind == AXM_GROUP || n->kind == AXM_ABS || n->kind == AXM_VECTOR ||
+             n->kind == AXM_LIST || n->kind == AXM_MATRIX || n->kind == AXM_SYSTEM ||
+             n->kind == AXM_FUNCTION) {
+    int32_t xx = x + b->x[0] - 6, right = x + b->width - 1;
+    if (n->kind == AXM_FUNCTION)
+      p->text(p->context, x, y, n->text, text_len(n->text));
+    if (n->kind == AXM_GROUP || n->kind == AXM_FUNCTION) {
+      p->line(p->context, xx + 4, y - b->ascent, xx + 1, y - b->ascent + 3);
+      p->line(p->context, xx + 1, y - b->ascent + 3, xx + 1, y + b->descent - 3);
+      p->line(p->context, xx + 1, y + b->descent - 3, xx + 4, y + b->descent);
+      p->line(p->context, right - 4, y - b->ascent, right - 1, y - b->ascent + 3);
+      p->line(p->context, right - 1, y - b->ascent + 3, right - 1, y + b->descent - 3);
+      p->line(p->context, right - 1, y + b->descent - 3, right - 4, y + b->descent);
+    } else {
+      p->line(p->context, xx + 1, y - b->ascent, xx + 1, y + b->descent);
+      p->line(p->context, right - 1, y - b->ascent, right - 1, y + b->descent);
+      if (n->kind != AXM_ABS) {
+        p->line(p->context, xx + 1, y - b->ascent, xx + 4, y - b->ascent);
+        p->line(p->context, xx + 1, y + b->descent, xx + 4, y + b->descent);
+        p->line(p->context, right - 1, y - b->ascent, right - 4, y - b->ascent);
+        p->line(p->context, right - 1, y + b->descent, right - 4, y + b->descent);
+      }
+    }
+  } else if (n->kind == AXM_NTH_ROOT) {
+    int32_t xx = x + b->x[0] - 8;
+    p->line(p->context, xx, y - 2, xx + 2, y);
+    p->line(p->context, xx + 2, y, xx + 4, y + b->descent);
+    p->line(p->context, xx + 4, y + b->descent, xx + 7, y - boxes[n->child[0]].ascent - 2);
+    p->line(p->context, xx + 7, y - boxes[n->child[0]].ascent - 2, x + b->width - 1,
+            y - boxes[n->child[0]].ascent - 2);
+  } else if (n->kind == AXM_COMMA || n->kind == AXM_EQUATION || n->kind == AXM_COMPLEX) {
+    p->text(p->context, x + b->x[1] - 6, y,
+            n->kind == AXM_COMMA      ? ","
+            : n->kind == AXM_EQUATION ? "="
+                                      : "+",
+            1);
+    if (n->kind == AXM_COMPLEX)
+      p->text(p->context, x + b->width - 6, y, "i", 1);
+  } else if (n->kind == AXM_DERIVATIVE) {
+    p->text(p->context, x + 2, y - 5, "d", 1);
+    unsigned order_remaining = t->used;
+    int order_status = render(t, boxes, n->child[2], x + 8, y - 9 - boxes[n->child[2]].descent, p,
+                              depth + 1, &order_remaining);
+    if (order_status)
+      return order_status;
+    p->text(p->context, x + 2, y + b->y[1], "d", 1);
+    p->line(p->context, x, y - 2, x + b->x[0] - 4, y - 2);
+  } else if (n->kind == AXM_LIMIT) {
+    p->text(p->context, x, y, "lim", 3);
+    p->text(p->context, x + b->x[2] - 12, y + b->y[2], "->", 2);
+  } else if (n->kind == AXM_INDEFINITE_INTEGRAL) {
+    p->line(p->context, x + 7, y - 8, x + 5, y - 8);
+    p->line(p->context, x + 5, y - 8, x + 5, y + 6);
+    p->line(p->context, x + 5, y + 6, x + 3, y + 6);
+    p->text(p->context, x + b->x[1] - 6, y, "d", 1);
+  } else if (n->kind == AXM_INTEGRAL || n->kind == AXM_SUM || n->kind == AXM_PRODUCT) {
     int32_t center = x + (b->x[0] - 4) / 2;
+    if (n->kind == AXM_SUM || n->kind == AXM_PRODUCT)
+      p->text(p->context, x + b->x[1] - 6, y + b->y[1], "=", 1);
     if (n->kind == AXM_INTEGRAL) {
       p->line(p->context, center + 2, y - 8, center, y - 8);
       p->line(p->context, center, y - 8, center, y + 6);
       p->line(p->context, center, y + 6, center - 2, y + 6);
       p->text(p->context, x + b->x[3] - 6, y, "d", 1);
+    } else if (n->kind == AXM_PRODUCT) {
+      p->line(p->context, center - 4, y - 7, center + 4, y - 7);
+      p->line(p->context, center - 3, y - 7, center - 3, y + 5);
+      p->line(p->context, center + 3, y - 7, center + 3, y + 5);
     } else {
       p->line(p->context, center + 4, y - 7, center - 4, y - 7);
       p->line(p->context, center - 4, y - 7, center + 2, y - 1);
@@ -265,6 +558,9 @@ static int render(const struct axm_tree* t, const struct axm_box* boxes, uint16_
     }
   }
   for (unsigned i = 0; i < count; ++i) {
+    if (n->kind == AXM_LIMIT && i == 3 && t->nodes[n->child[i]].kind == AXM_TEXT &&
+        !strcmp(t->nodes[n->child[i]].text, "0"))
+      continue;
     int64_t xx = (int64_t)x + b->x[i], yy = (int64_t)y + b->y[i];
     if (xx < -1048576 || xx > 1048576 || yy < -1048576 || yy > 1048576)
       return AXM_RANGE;
@@ -285,30 +581,81 @@ int axm_render(const struct axm_tree* t, const struct axm_box* boxes, int32_t x,
 struct writer {
   char* text;
   size_t used, capacity;
+  enum axm_dialect dialect;
 };
 static int append(struct writer* w, const char* s) {
   size_t n = strlen(s);
-  if (n >= w->capacity - w->used)
-    return AXM_FULL;
-  /* The checked remainder includes n bytes and the terminator. Input is a
-   * validated leaf or an internal literal; output never aliases the tree. */
-  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
-  memcpy(w->text + w->used, s, n + 1);
+  if (n > SIZE_MAX - w->used - 1)
+    return AXM_RANGE;
+  if (w->text) {
+    if (w->used >= w->capacity || n >= w->capacity - w->used)
+      return AXM_FULL;
+    memcpy(w->text + w->used, s, n + 1);
+  }
   w->used += n;
-  return 0;
+  return AXM_OK;
+}
+static int identifier(const char* s) {
+  size_t n = text_len(s);
+  if (!n || n > 31)
+    return 0;
+  for (size_t i = 0; i < n; ++i)
+    if (!((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= 'A' && s[i] <= 'Z') || s[i] == '_' ||
+          (i && s[i] >= '0' && s[i] <= '9')))
+      return 0;
+  return 1;
 }
 static int serial(const struct axm_tree* t, uint16_t id, struct writer* w, unsigned depth,
-                  unsigned* remaining) {
+                  unsigned* remaining, int allow_empty) {
   if (id >= t->used || depth > 64 || !*remaining)
     return AXM_INVALID;
   --*remaining;
   const struct axm_node* n = &t->nodes[id];
-  unsigned count = children(n->kind);
+  unsigned count = axm_child_count(n->kind);
   if (count > 4)
     return AXM_INVALID;
   if (n->kind == AXM_TEXT) {
     size_t len = text_len(n->text);
-    return len == 0 || len > 31 ? AXM_INVALID : append(w, n->text);
+    if ((!len && !allow_empty) || len > 31)
+      return AXM_INVALID;
+    for (size_t i = 0; i < len; ++i)
+      if ((unsigned char)n->text[i] < 32 || (unsigned char)n->text[i] > 126)
+        return AXM_INVALID;
+    return append(w, n->text);
+  }
+  if (n->kind == AXM_SYMBOL) {
+    uint8_t glyph[7];
+    if (text_len(n->text) > 31 || axm_symbol_bitmap(n->text, glyph))
+      return AXM_INVALID;
+    if (w->dialect == AXM_NEUTRAL) {
+      int rc = append(w, "symbol(");
+      if (!rc)
+        rc = append(w, n->text);
+      return rc ? rc : append(w, ")");
+    }
+    return append(w, n->text);
+  }
+  if (n->kind == AXM_CONSTANT) {
+    if (!text_len(n->text) || text_len(n->text) > 31)
+      return AXM_INVALID;
+    if (w->dialect == AXM_NEUTRAL) {
+      if (strcmp(n->text, "pi") && strcmp(n->text, "e") && strcmp(n->text, "i") &&
+          strcmp(n->text, "infinity"))
+        return AXM_INVALID;
+      int rc = append(w, "constant(");
+      if (!rc)
+        rc = append(w, n->text);
+      return rc ? rc : append(w, ")");
+    }
+    if (!strcmp(n->text, "pi"))
+      return append(w, "pi");
+    if (!strcmp(n->text, "e"))
+      return append(w, w->dialect == AXM_EIGENMATH ? "exp(1)" : "e");
+    if (!strcmp(n->text, "i"))
+      return append(w, w->dialect == AXM_EIGENMATH ? "sqrt(-1)" : "i");
+    if (!strcmp(n->text, "infinity"))
+      return w->dialect == AXM_EIGENMATH ? AXM_UNSUPPORTED : append(w, "infinity");
+    return AXM_INVALID;
   }
   int rc = 0;
 #define PUT(s)                                                                                     \
@@ -319,23 +666,46 @@ static int serial(const struct axm_tree* t, uint16_t id, struct writer* w, unsig
   } while (0)
 #define CHILD(i)                                                                                   \
   do {                                                                                             \
-    rc = serial(t, n->child[i], w, depth + 1, remaining);                                          \
+    rc = serial(t, n->child[i], w, depth + 1, remaining, n->kind == AXM_ROW);                      \
     if (rc)                                                                                        \
       return rc;                                                                                   \
   } while (0)
-  if (n->kind == AXM_ROW) {
+  if (n->kind == AXM_ROW || n->kind == AXM_COMMA || n->kind == AXM_CELLS || n->kind == AXM_STACK) {
     CHILD(0);
+    if (n->kind != AXM_ROW)
+      PUT(",");
     CHILD(1);
-  } else if (n->kind == AXM_ROOT) {
-    PUT("sqrt(");
+  } else if (n->kind == AXM_ROOT || n->kind == AXM_ABS || n->kind == AXM_GROUP ||
+             n->kind == AXM_FUNCTION) {
+    if (n->kind == AXM_FUNCTION) {
+      if (!identifier(n->text))
+        return AXM_INVALID;
+      PUT(n->text);
+    } else if (n->kind == AXM_ROOT)
+      PUT("sqrt");
+    else if (n->kind == AXM_ABS)
+      PUT("abs");
+    PUT("(");
     CHILD(0);
     PUT(")");
-  } else if (n->kind == AXM_FRACTION || n->kind == AXM_POWER) {
+  } else if (n->kind == AXM_SUBSCRIPT) {
+    PUT("(");
+    CHILD(0);
+    PUT(")[");
+    CHILD(1);
+    PUT("]");
+  } else if (n->kind == AXM_NTH_ROOT && w->dialect == AXM_NEUTRAL) {
+    PUT("root(");
+    CHILD(0);
+    PUT(",");
+    CHILD(1);
+    PUT(")");
+  } else if (n->kind == AXM_FRACTION || n->kind == AXM_POWER || n->kind == AXM_NTH_ROOT) {
     PUT("((");
     CHILD(0);
-    PUT(n->kind == AXM_FRACTION ? ")/(" : ")^(");
+    PUT(n->kind == AXM_FRACTION ? ")/(" : n->kind == AXM_POWER ? ")^(" : ")^(1/(");
     CHILD(1);
-    PUT("))");
+    PUT(n->kind == AXM_NTH_ROOT ? ")))" : "))");
   } else if (n->kind == AXM_MATRIX2) {
     PUT("((");
     CHILD(0);
@@ -346,8 +716,75 @@ static int serial(const struct axm_tree* t, uint16_t id, struct writer* w, unsig
     PUT(",");
     CHILD(3);
     PUT("))");
-  } else {
-    PUT(n->kind == AXM_INTEGRAL ? "defint(" : "sum(");
+  } else if (n->kind == AXM_VECTOR || n->kind == AXM_MATRIX_ROW || n->kind == AXM_LIST ||
+             n->kind == AXM_MATRIX || n->kind == AXM_SYSTEM) {
+    if (w->dialect == AXM_EIGENMATH) {
+      if (n->kind == AXM_LIST || n->kind == AXM_SYSTEM)
+        return AXM_UNSUPPORTED;
+      if (n->child[0] >= t->used)
+        return AXM_INVALID;
+      if (((n->kind == AXM_VECTOR || n->kind == AXM_MATRIX_ROW) &&
+           t->nodes[n->child[0]].kind != AXM_COMMA && t->nodes[n->child[0]].kind != AXM_CELLS) ||
+          (n->kind == AXM_MATRIX && t->nodes[n->child[0]].kind != AXM_STACK))
+        return AXM_UNSUPPORTED;
+    } else
+      PUT((n->kind == AXM_VECTOR || n->kind == AXM_MATRIX_ROW) ? "vector"
+          : n->kind == AXM_LIST                                ? "list"
+          : n->kind == AXM_MATRIX                              ? "matrix"
+                                                               : "system");
+    PUT("(");
+    CHILD(0);
+    PUT(")");
+  } else if (n->kind == AXM_EQUATION) {
+    if (w->dialect == AXM_EIGENMATH)
+      return AXM_UNSUPPORTED;
+    PUT("eq(");
+    CHILD(0);
+    PUT(",");
+    CHILD(1);
+    PUT(")");
+  } else if (n->kind == AXM_COMPLEX) {
+    if (w->dialect == AXM_NEUTRAL) {
+      PUT("complex(");
+      CHILD(0);
+      PUT(",");
+      CHILD(1);
+      PUT(")");
+    } else {
+      PUT("((");
+      CHILD(0);
+      PUT(")+((");
+      CHILD(1);
+      PUT(")*sqrt(-1)))");
+    }
+  } else if (n->kind == AXM_DERIVATIVE) {
+    PUT("d(");
+    CHILD(0);
+    PUT(",");
+    CHILD(1);
+    PUT(",");
+    CHILD(2);
+    PUT(")");
+  } else if (n->kind == AXM_LIMIT) {
+    if (w->dialect == AXM_EIGENMATH)
+      return AXM_UNSUPPORTED;
+    PUT("limit(");
+    CHILD(0);
+    PUT(",");
+    CHILD(1);
+    PUT(",");
+    CHILD(2);
+    PUT(",");
+    CHILD(3);
+    PUT(")");
+  } else if (n->kind == AXM_INDEFINITE_INTEGRAL) {
+    PUT("integral(");
+    CHILD(0);
+    PUT(",");
+    CHILD(1);
+    PUT(")");
+  } else if (n->kind == AXM_INTEGRAL || n->kind == AXM_SUM || n->kind == AXM_PRODUCT) {
+    PUT(n->kind == AXM_INTEGRAL ? "defint(" : n->kind == AXM_SUM ? "sum(" : "product(");
     CHILD(0);
     PUT(",");
     CHILD(3);
@@ -356,21 +793,44 @@ static int serial(const struct axm_tree* t, uint16_t id, struct writer* w, unsig
     PUT(",");
     CHILD(2);
     PUT(")");
-  }
-  return 0;
+  } else
+    return AXM_INVALID;
+  return AXM_OK;
 #undef PUT
 #undef CHILD
 }
-int axm_serialize(const struct axm_tree* t, char* output, size_t capacity) {
-  if (!tree_ok(t) || !output || !capacity)
+int axm_serialize_ex(const struct axm_tree* t, enum axm_dialect dialect, char* output,
+                     size_t capacity, size_t* needed) {
+  if (needed)
+    *needed = 0;
+  if (output && capacity)
+    output[0] = 0;
+  if (!tree_ok(t) || (unsigned)dialect > AXM_NEUTRAL || (output && !capacity))
     return AXM_INVALID;
-  output[0] = 0;
-  struct writer w = {output, 0, capacity};
+  struct writer w = {NULL, 0, 0, dialect};
   unsigned remaining = t->used;
-  int rc = serial(t, t->root, &w, 0, &remaining);
+  int rc = serial(t, t->root, &w, 0, &remaining, 0);
+  if (rc)
+    return rc;
+  if (!w.used)
+    return AXM_INVALID;
+  if (needed)
+    *needed = w.used + 1;
+  if (!output)
+    return AXM_OK;
+  if (capacity <= w.used)
+    return AXM_FULL;
+  w = (struct writer){output, 0, capacity, dialect};
+  remaining = t->used;
+  rc = serial(t, t->root, &w, 0, &remaining, 0);
   if (rc)
     output[0] = 0;
   return rc;
+}
+int axm_serialize(const struct axm_tree* t, char* output, size_t capacity) {
+  if (!output || !capacity)
+    return AXM_INVALID;
+  return axm_serialize_ex(t, AXM_EIGENMATH, output, capacity, NULL);
 }
 
 struct movement {
@@ -388,7 +848,7 @@ static int find_field(struct movement* m, uint16_t id, int32_t x, int32_t y, uns
   --m->remaining;
   const struct axm_node* n = &m->tree->nodes[id];
   const struct axm_box* b = &m->boxes[id];
-  unsigned count = children(n->kind);
+  unsigned count = axm_child_count(n->kind);
   if (count > 4 || b->width < 0 || b->width > 32767)
     return AXM_INVALID;
   if (!count) {
@@ -424,9 +884,10 @@ static int find_field(struct movement* m, uint16_t id, int32_t x, int32_t y, uns
 }
 int axm_move(struct axm_tree* t, const struct axm_box* boxes, enum axm_direction direction) {
   if (!tree_ok(t) || !boxes || (unsigned)direction > AXM_DOWN || t->selected >= t->used ||
-      t->nodes[t->selected].kind != AXM_TEXT)
+      (t->nodes[t->selected].kind != AXM_TEXT && t->nodes[t->selected].kind != AXM_CONSTANT &&
+       t->nodes[t->selected].kind != AXM_SYMBOL))
     return AXM_INVALID;
-  size_t length = text_len(t->nodes[t->selected].text);
+  size_t length = cursor_length(&t->nodes[t->selected]);
   if (length > 31 || t->cursor > length)
     return AXM_INVALID;
   struct movement m = {t, boxes,     AXM_NONE, AXM_NONE, AXM_NONE,   AXM_NONE, 0,
@@ -453,9 +914,43 @@ int axm_move(struct axm_tree* t, const struct axm_box* boxes, enum axm_direction
   }
   if (target == AXM_NONE)
     return AXM_OK;
-  length = text_len(t->nodes[target].text);
+  length = cursor_length(&t->nodes[target]);
   size_t cursor = direction == AXM_LEFT ? length : direction == AXM_RIGHT ? 0 : t->cursor;
   if (cursor > length)
     cursor = length;
   return axm_select(t, target, cursor);
+}
+
+static int position_walk(const struct axm_tree* t, const struct axm_box* b, uint16_t at,
+                         uint16_t target, int32_t x, int32_t y, int32_t* ox, int32_t* oy,
+                         unsigned depth, unsigned* left) {
+  if (at >= t->used || depth > 64 || !*left)
+    return AXM_INVALID;
+  --*left;
+  if (at == target) {
+    *ox = x;
+    *oy = y;
+    return 1;
+  }
+  unsigned count = axm_child_count(t->nodes[at].kind);
+  if (count > 4)
+    return AXM_INVALID;
+  for (unsigned i = 0; i < count; ++i) {
+    int64_t xx = (int64_t)x + b[at].x[i], yy = (int64_t)y + b[at].y[i];
+    if (xx < -1048576 || xx > 1048576 || yy < -1048576 || yy > 1048576)
+      return AXM_RANGE;
+    int rc = position_walk(t, b, t->nodes[at].child[i], target, (int32_t)xx, (int32_t)yy, ox, oy,
+                           depth + 1, left);
+    if (rc)
+      return rc;
+  }
+  return 0;
+}
+int axm_position(const struct axm_tree* t, const struct axm_box* b, uint16_t id, int32_t* x,
+                 int32_t* y) {
+  if (!tree_ok(t) || !b || id >= t->used || !x || !y)
+    return AXM_INVALID;
+  unsigned left = t->used;
+  int rc = position_walk(t, b, t->root, id, 0, 0, x, y, 0, &left);
+  return rc == 1 ? AXM_OK : rc ? rc : AXM_INVALID;
 }

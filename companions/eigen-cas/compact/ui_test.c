@@ -6,6 +6,7 @@
 #include "aspex_text_service.h"
 #include "aspex_system_information_service.h"
 #include "ax_mathdoc.h"
+#include "ax_mathedit.h"
 #include "objects.h"
 #include "ax_softgfx.h"
 #include <assert.h>
@@ -29,6 +30,7 @@ static unsigned unavailable_object_messages, lazy_object_messages;
 int cas_objects_test(void);
 static const char* waiting_capture;
 static unsigned capture_key;
+static struct cas_view* running_view;
 static void capture(const char* name);
 static void* surface(void* context) {
   assert(context == &token);
@@ -54,6 +56,10 @@ static void pixel(void* target, ax_i32 x, ax_i32 y, ax_u32 shade) {
   line(target, x, y, x, y, shade);
 }
 static ax_u32 wait_key(ax_u32 timeout) {
+  if (key_at >= key_count)
+    fprintf(stderr, "Unexpected wait: natural=%u mode=%u input=%s message=%s keys=%u last=%u\n",
+            running_view->natural, running_view->function_mode, running_view->expression,
+            running_view->message, key_count, key_count ? keys[key_count - 1] : AX_KEY_NONE);
   assert(timeout == 100 && key_at < key_count);
   assert(presents && presented_draws == draws);
   if (waiting_capture && key_at == capture_key) {
@@ -244,12 +250,40 @@ static ax_status query(void* context, ax_u32 id, ax_u32 version, struct ax_servi
                              sizeof(display), &display, context};
   return AX_OK;
 }
+static unsigned editor_live, editor_peak;
+static void* allocate(void* context, ax_u32 bytes) {
+  assert(context == &token);
+  size_t* memory = malloc((size_t)bytes + sizeof(size_t));
+  if (!memory)
+    return NULL;
+  *memory = bytes;
+  editor_live += bytes;
+  if (editor_live > editor_peak)
+    editor_peak = editor_live;
+  return memory + 1;
+}
+static ax_status release(void* context, void* pointer) {
+  assert(context == &token && pointer);
+  size_t* memory = (size_t*)pointer - 1;
+  assert(editor_live >= *memory);
+  editor_live -= (unsigned)*memory;
+  free(memory);
+  return AX_OK;
+}
+static void* editor_alloc_fixture(void* context, size_t bytes) {
+  return allocate(context, (ax_u32)bytes);
+}
+static void editor_free_fixture(void* context, void* value) {
+  assert(!release(context, value));
+}
 static const struct ax_api api = {.magic = AX_API_MAGIC,
                                   .major = 1,
                                   .minor = 8,
                                   .size = sizeof(api),
                                   .capabilities = AX_CAP_SYSTEM_SERVICES,
                                   .context = &token,
+                                  .mem_alloc = allocate,
+                                  .mem_free = release,
                                   .key_wait = wait_key,
                                   .line = line,
                                   .pixel = pixel,
@@ -257,6 +291,7 @@ static const struct ax_api api = {.magic = AX_API_MAGIC,
                                   .managed_redraw = redraw,
                                   .query_service = query};
 static int32_t run(struct cas_view* view, const ax_u32* input, unsigned count) {
+  running_view = view;
   assert(count <= sizeof(keys) / sizeof(keys[0]));
   /* The destination key capacity is asserted immediately above. */
   // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
@@ -267,7 +302,7 @@ static int32_t run(struct cas_view* view, const ax_u32* input, unsigned count) {
   if (home_enabled)
     selected_api.capabilities |= AX_CAP_HOME_INPUT;
   int32_t result = cas_ui_entry(&selected_api, view);
-  assert(key_at == count && !restored && !waiting_capture);
+  assert(key_at == count && !restored && !waiting_capture && !editor_live);
   return result;
 }
 static void capture(const char* name) {
@@ -291,25 +326,47 @@ static struct cas_view fresh(void) {
       .magic = CAS_PHASE_MAGIC, .version = CAS_PHASE_VERSION, .bytes = sizeof(view)};
   const ax_u32 save[] = {AX_KEY_F5};
   assert(run(&view, save, 1) == CAS_UI_SAVE);
+  assert(view.natural && view.math_checkpoint_bytes); /* New default is structured. */
+  /* Existing source-span tests explicitly exercise the retained linear mode. */
+  view.natural = view.math_checkpoint_bytes = 0;
   return view;
 }
+static void natural_store(struct cas_view* view, struct axme_editor* editor) {
+  size_t bytes;
+  assert(!axme_checkpoint_export(editor, view->math_checkpoint, sizeof(view->math_checkpoint),
+                                 &bytes));
+  view->math_checkpoint_bytes = (unsigned)(bytes - 1);
+  view->natural = 1;
+}
 static void natural_view(struct cas_view* view, enum axm_kind kind) {
-  struct axm_tree tree;
-  assert(!axm_init(&tree, view->math_nodes, CAS_MATH_NODES));
-  assert(!axm_insert(&tree, '1') && !axm_wrap(&tree, kind));
+  struct axme_editor editor;
+  const struct axme_allocator allocator = {&token, editor_alloc_fixture, editor_free_fixture};
+  assert(!axme_init(&editor, &allocator, 32, CAS_MATH_NODES));
+  assert(!axme_insert(&editor, "1", 1) && !axme_wrap(&editor, kind));
+  struct axm_tree* tree = &editor.tree;
   for (unsigned i = 0; i < 4; ++i) {
-    uint16_t child = tree.nodes[tree.root].child[i];
-    if (child != AXM_NONE && !tree.nodes[child].text[0]) {
-      assert(!axm_select(&tree, child, 0));
-      assert(!axm_insert(&tree, i == 3 ? 'x' : (char)('2' + i)));
+    uint16_t child = tree->nodes[tree->root].child[i];
+    if (child != AXM_NONE && !tree->nodes[child].text[0]) {
+      assert(!axm_select(tree, child, 0));
+      char value = i == 3 ? 'x' : (char)('2' + i);
+      assert(!axme_insert(&editor, &value, 1));
     }
   }
-  view->natural = 1;
-  view->math_used = tree.used;
-  view->math_root = tree.root;
-  view->math_selected = tree.selected;
-  view->math_cursor = tree.cursor;
+  natural_store(view, &editor);
+  axme_destroy(&editor);
+  assert(!editor_live);
   strcpy(view->answer, "1/3+sqrt(2)");
+}
+static void natural_empty_selected(struct cas_view* view) {
+  struct axme_editor editor;
+  const struct axme_allocator allocator = {&token, editor_alloc_fixture, editor_free_fixture};
+  assert(!axme_init(&editor, &allocator, 32, CAS_MATH_NODES));
+  assert(!axme_checkpoint_import(&editor, view->math_checkpoint, view->math_checkpoint_bytes));
+  assert(!axme_select_node(&editor, editor.tree.selected));
+  assert(!axme_delete(&editor));
+  natural_store(view, &editor);
+  axme_destroy(&editor);
+  assert(!editor_live);
 }
 static int complete_bound_glyph(const unsigned char rows[7]) {
   /* A complete upper/lower bound must fit inside the natural input pane.
@@ -373,6 +430,7 @@ static void same_as_fresh_panes(struct cas_view* value, const char* label) {
 }
 static void pane_transitions(void) {
   const ax_u32 reuse[] = {AX_KEY_F2, AX_KEY_F5};
+  const ax_u32 reuse_then_linear[] = {AX_KEY_F2, AX_KEY_F4, AX_KEY_UP, AX_KEY_F1, AX_KEY_F5};
   const ax_u32 clear[] = {AX_KEY_ON_C, AX_KEY_F5};
   const ax_u32 menu_cancel[] = {AX_KEY_F4, AX_KEY_UP, AX_KEY_F6, AX_KEY_F5};
   const ax_u32 edit_input[] = {AX_KEY_F4,   AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_DOWN,
@@ -386,10 +444,10 @@ static void pane_transitions(void) {
       value.answer[i] = factorial[i];
     value.function_mode = 2;
     value.answer_page = 1;
-    /* F2 changes the pane from 38 to 24 inside this call, after the first
-     * natural frame has painted its Result band at y=62..73. */
-    assert(run(&value, reuse, 2) == CAS_UI_SAVE && !value.natural && !value.function_mode &&
-           value.cursor == 158 && !value.answer_page);
+    /* Reuse retains natural editing. The explicit style command changes the
+     * pane from 38 to 24 after its previous Result band at y=62..73. */
+    assert(run(&value, reuse_then_linear, 5) == CAS_UI_SAVE && !value.natural &&
+           !value.function_mode && value.cursor == 158 && !value.answer_page);
     exact_result_rows(factorial, 0, 60, 4);
     if (!mode)
       capture("result-reuse-repaints-old-band");
@@ -417,9 +475,9 @@ static void pane_transitions(void) {
       value.answer[i] = factorial[i];
     assert(run(&value, menu_cancel, 4) == CAS_UI_SAVE && value.natural);
     same_as_fresh_panes(&value, "pane-menu-natural"); /* native menu over taller input */
-    assert(run(&value, clear, 2) == CAS_UI_SAVE && !value.natural && !value.expression[0]);
-    exact_result_rows(factorial, 0, 60, 4);
-    same_as_fresh_panes(&value, "pane-clear-natural"); /* 38 -> 24 directly on ON */
+    assert(run(&value, clear, 2) == CAS_UI_SAVE && value.natural && !value.expression[0]);
+    exact_result_rows(factorial, 0, 74, 3);
+    same_as_fresh_panes(&value, "pane-clear-natural"); /* ON keeps the chosen input style. */
   }
   native_fonts = 0;
 }
@@ -452,6 +510,7 @@ static void long_results(void) {
     unsigned hints = page_hints, markers = page_markers;
     assert(run(&value, save, 1) == CAS_UI_SAVE && !value.function_mode && !value.answer_page);
     exact_result_rows(factorial, 0, 74, 3);
+    value.function_mode = 2; /* Result focus; input arrows now navigate fields. */
     assert(run(&value, down, 2) == CAS_UI_SAVE && value.answer_page == 1 && !value.selected);
     exact_result_rows(factorial, 120, 74, 3);
     if (!fonts_mode)
@@ -475,6 +534,7 @@ static void long_results(void) {
   native_fonts = 0;
   struct cas_view maximum = fresh();
   natural_view(&maximum, AXM_FRACTION);
+  maximum.function_mode = 2;
   for (unsigned i = 0; i < sizeof(maximum.answer) - 1; ++i)
     maximum.answer[i] = (char)('0' + i % 10);
   maximum.answer[sizeof(maximum.answer) - 1] = 0;
@@ -565,6 +625,16 @@ static void home_handoff(void) {
   }
   home_enabled = native_fonts = 0;
 }
+static void natural_keyboard(void) {
+  /* Ordinary physical input codes exercise the complete UI loop. These are
+   * synthetic ABI tests; original-OS key/LCD acceptance is tracked separately. */
+  struct cas_view value = fresh();
+  value.natural = 1;
+  const ax_u32 fractions[] = {AX_KEY_ON_C, 42, 30, 44, AX_KEY_RIGHT, 45, 42, 30, 39, AX_KEY_F1};
+  assert(run(&value, fractions, sizeof(fractions) / sizeof(*fractions)) == CAS_UI_EVALUATE);
+  fprintf(stderr, "Natural fraction sequence: %s\n", value.expression);
+  assert(!strcmp(value.expression, "((1)/(3))+((1)/(6))"));
+}
 int main(void) {
   int object_contract = cas_objects_test();
   /* The fixture prints only a fixed format and its bounded source line. */
@@ -572,6 +642,7 @@ int main(void) {
     // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     fprintf(stderr, "Original-object contract failed at line %d\n", object_contract);
   assert(!object_contract);
+  natural_keyboard();
   struct ax_service unavailable = {sizeof(unavailable), 99, 98, 97, 96, &fonts, &token};
   struct ax_service unchanged = unavailable;
   assert(query(&token, AX_SERVICE_SYSTEM_INFORMATION, 1, &unavailable) == AX_E_UNAVAILABLE);
@@ -624,12 +695,12 @@ int main(void) {
   for (unsigned i = 0; i < sizeof(kinds) / sizeof(kinds[0]); ++i) {
     struct cas_view view = fresh();
     natural_view(&view, kinds[i]);
-    struct axm_node before[CAS_MATH_NODES];
+    char before[CAS_MATH_CHECKPOINT_BYTES];
     /* Exact local object bounds deliberately exercise copies and poisoned input. */
     // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
-    memcpy(before, view.math_nodes, sizeof(before));
+    memcpy(before, view.math_checkpoint, sizeof(before));
     assert(run(&view, save, 1) == CAS_UI_SAVE);
-    assert(!memcmp(before, view.math_nodes, sizeof(before)));
+    assert(!memcmp(before, view.math_checkpoint, view.math_checkpoint_bytes + 1));
     if (kinds[i] == AXM_INTEGRAL || kinds[i] == AXM_SUM) {
       const unsigned char lower[7] = {30, 1, 1, 14, 1, 1, 30};
       const unsigned char upper[7] = {2, 6, 10, 18, 31, 2, 2};
@@ -650,8 +721,7 @@ int main(void) {
   }
   struct cas_view view = fresh();
   natural_view(&view, AXM_FRACTION);
-  view.math_nodes[view.math_selected].text[0] = 0;
-  view.math_cursor = 0;
+  natural_empty_selected(&view);
   const ax_u32 incomplete[] = {AX_KEY_F1, AX_KEY_F5};
   assert(run(&view, incomplete, 2) == CAS_UI_SAVE && !strcmp(view.expression, "1/3+1/6") &&
          !view.command_history.count);
@@ -742,15 +812,17 @@ int main(void) {
   assert(!memcmp(saved_raster, raster, 103u * 256u) &&
          !memcmp(saved_raster + 115u * 256u, raster[115], 12u * 256u));
   const ax_u32 function_menu[] = {AX_KEY_ON_C, AX_KEY_F4, AX_KEY_DOWN, 50, AX_KEY_F2, AX_KEY_F5};
-  assert(run(&view, function_menu, 6) == CAS_UI_SAVE && view.function_mode == 1 &&
+  waiting_capture = "functions";
+  capture_key = 4;
+  assert(run(&view, function_menu, 6) == CAS_UI_SAVE && view.function_mode == 0 &&
          !strcmp(view.expression, "factor("));
-  capture("functions");
   const ax_u32 calculate_from_picker[] = {AX_KEY_F1};
   assert(run(&view, calculate_from_picker, 1) == CAS_UI_EVALUATE && !view.function_mode);
   const ax_u32 template_menu[] = {AX_KEY_ON_C, AX_KEY_F4, AX_KEY_DOWN, AX_KEY_DOWN,
                                   AX_KEY_DOWN, AX_KEY_F1, AX_KEY_F2,   AX_KEY_F5};
-  assert(run(&view, template_menu, 8) == CAS_UI_SAVE && view.function_mode == 3 && view.natural);
-  capture("templates");
+  waiting_capture = "templates";
+  capture_key = 6;
+  assert(run(&view, template_menu, 8) == CAS_UI_SAVE && view.function_mode == 0 && view.natural);
   view = fresh();
   history_push(&view.command_history, "factor(x^4-1)");
   history_push(&view.command_history, "d(x^3,x)");
@@ -790,6 +862,11 @@ int main(void) {
     const ax_u32 copy[] = {AX_KEY_F2, AX_KEY_F5};
     assert(run(&reused, copy, 2) == CAS_UI_SAVE && strlen(reused.expression) == length &&
            !strcmp(reused.expression, reused.answer));
+    if (length == CAS_EXPRESSION_BYTES - 1u) {
+      const ax_u32 full[] = {42, AX_KEY_F5};
+      assert(run(&reused, full, 2) == CAS_UI_SAVE && strlen(reused.expression) == length &&
+             !strcmp(reused.expression, reused.answer));
+    }
     const ax_u32 revise[] = {20, 42, AX_KEY_F1};
     assert(run(&reused, revise, 3) == CAS_UI_EVALUATE && strlen(reused.expression) == length &&
            reused.expression[length - 1u] == '1');
@@ -850,33 +927,33 @@ int main(void) {
   information_shape = 0;
   native_fonts = 1;
   view = fresh();
-  const ax_u32 open_objects[] = {AX_KEY_F4, AX_KEY_UP, AX_KEY_F1, AX_KEY_F5};
-  assert(run(&view, open_objects, 4) == CAS_UI_SAVE && !strcmp(view.expression, "1/3+1/6"));
+  const ax_u32 open_objects[] = {AX_KEY_F4, AX_KEY_UP, AX_KEY_UP, AX_KEY_F1, AX_KEY_F5};
+  assert(run(&view, open_objects, 5) == CAS_UI_SAVE && !strcmp(view.expression, "1/3+1/6"));
   assert(unavailable_object_messages == 1 && !original_reads);
   objects_enabled = 1;
   view = fresh();
-  const ax_u32 import_scalar[] = {AX_KEY_F4, AX_KEY_UP, AX_KEY_F1, AX_KEY_F1, AX_KEY_F5};
-  assert(run(&view, import_scalar, 5) == CAS_UI_SAVE && !strcmp(view.expression, "314159"));
+  const ax_u32 import_scalar[] = {AX_KEY_F4, AX_KEY_UP, AX_KEY_UP, AX_KEY_F1, AX_KEY_F1, AX_KEY_F5};
+  assert(run(&view, import_scalar, 6) == CAS_UI_SAVE && !strcmp(view.expression, "314159"));
   assert(original_reads == 1 && !view.natural && !view.function_mode && view.cursor == 6);
   view = fresh();
-  const ax_u32 import_list[] = {AX_KEY_F4,    AX_KEY_UP,   AX_KEY_F1, AX_KEY_RIGHT, AX_KEY_RIGHT,
-                                AX_KEY_RIGHT, AX_KEY_DOWN, AX_KEY_F1, AX_KEY_F5};
-  assert(run(&view, import_list, 9) == CAS_UI_SAVE && !strcmp(view.expression, "(2,4,8)"));
+  const ax_u32 import_list[] = {AX_KEY_F4,    AX_KEY_UP,    AX_KEY_UP,   AX_KEY_F1, AX_KEY_RIGHT,
+                                AX_KEY_RIGHT, AX_KEY_RIGHT, AX_KEY_DOWN, AX_KEY_F1, AX_KEY_F5};
+  assert(run(&view, import_list, 10) == CAS_UI_SAVE && !strcmp(view.expression, "(2,4,8)"));
   assert(original_reads == 4);
   original_lazy = 1;
   view = fresh();
   natural_view(&view, AXM_FRACTION);
-  const ax_u32 lazy_list[] = {AX_KEY_F4,    AX_KEY_UP, AX_KEY_F1, AX_KEY_RIGHT, AX_KEY_RIGHT,
-                              AX_KEY_RIGHT, AX_KEY_F1, AX_KEY_F6, AX_KEY_F5};
+  const ax_u32 lazy_list[] = {AX_KEY_F4,    AX_KEY_UP,    AX_KEY_UP, AX_KEY_F1, AX_KEY_RIGHT,
+                              AX_KEY_RIGHT, AX_KEY_RIGHT, AX_KEY_F1, AX_KEY_F6, AX_KEY_F5};
   unsigned reads_before = original_reads;
-  assert(run(&view, lazy_list, 9) == CAS_UI_SAVE && !strcmp(view.expression, "1/3+1/6"));
+  assert(run(&view, lazy_list, 10) == CAS_UI_SAVE && !strcmp(view.expression, "1/3+1/6"));
   assert(view.natural && original_reads == reads_before && lazy_object_messages >= 1);
   original_lazy = 0;
   /* Reentry reconstructs the optional provider; no borrowed table or object
    * pointer is stored in the phase's pointer-free view. */
   objects_enabled = 0;
   view = fresh();
-  assert(run(&view, open_objects, 4) == CAS_UI_SAVE && unavailable_object_messages == 2);
+  assert(run(&view, open_objects, 5) == CAS_UI_SAVE && unavailable_object_messages == 2);
   native_fonts = 2;
   native_height = 16;
   unsigned calls_before = native_calls;
@@ -904,7 +981,7 @@ int main(void) {
   assert(cas_ui_entry(&api, &bad) == AX_E_TYPE);
   bad = view;
   natural_view(&bad, AXM_FRACTION);
-  bad.math_nodes[bad.math_root].child[0] = bad.math_root;
+  bad.math_checkpoint[0] = '?';
   assert(cas_ui_entry(&api, &bad) == AX_E_TYPE);
   bad = view;
   bad.bytes--;

@@ -58,9 +58,25 @@ cache, metadata and row cache count toward the selected work budget, and the
 original allocator can still refuse them. See [PAGED-MATH.md](PAGED-MATH.md) for operation order, the extra engine
 page, full-application cleanup on permanent failures, and evidence boundaries.
 
-This profile explicitly rejects Bessel functions, eigensystems, erf/erfc,
-gamma, Hermite/Laguerre/Legendre polynomials, differential-equation solving and
-`invg`. Plot-range and vector helper startup definitions are omitted. Rules
+Hermite, Laguerre and Legendre polynomials now retain their upstream exact
+recurrences, including generalized Laguerre parameters and associated Legendre
+orders. The symbolic Hermite derivative is also retained. This restores three
+previously excluded operations; it does not replace their exact arithmetic
+with a numeric approximation. The tested module requests 102,783 bytes (26
+requested 4 KiB pages), 1,656 bytes more than the adaptive-determinant-only
+module. That additional resident page must be included in original-OS memory
+acceptance, even for expressions that do not call these functions.
+
+The [capability receipt](polynomial-evidence.json) covers 112 exact rational
+checks against independent finite coefficient sums under ASan/UBSan, plus the
+full engine contract. The production-ARM capacity contract verifies closed-form
+Hermite, generalized Laguerre and associated Legendre identities under both
+32 and 48 KiB ceilings, with zero remaining evaluator owners. Those selected
+identities peak at 7,132, 7,456 and 7,131 charged bytes respectively. Larger
+orders remain subject to the ordinary work, stack and allocation limits.
+
+This profile still explicitly rejects Bessel functions, eigensystems, erf/erfc,
+gamma, differential-equation solving and `invg`. Plot-range and vector helper startup definitions are omitted. Rules
 whose answers require an excluded operation can therefore fail. General
 rational-expression cancellation and arbitrary integral solvability are not
 promised. The symbol table has 256 slots; the small-integer free cache retains
@@ -143,6 +159,7 @@ python companions/eigen-cas/compact/check_notebook.py
 python companions/eigen-cas/compact/check_notebook_arm.py --out build/cas-notebook-arm
 python companions/eigen-cas/compact/check_engine.py build/cas-compact
 python companions/eigen-cas/compact/check_paged_math.py build/cas-compact
+python companions/eigen-cas/compact/check_polynomials.py build/cas-compact
 python companions/eigen-cas/compact/check_paged_arm.py build/cas-compact --out build/cas-compact/paged-arm-contract
 python companions/eigen-cas/compact/check_bigint.py build/cas-compact
 python companions/eigen-cas/compact/check_supervisor.py build/cas-compact

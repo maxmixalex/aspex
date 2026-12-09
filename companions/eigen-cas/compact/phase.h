@@ -7,13 +7,14 @@
 #include "workspace.h"
 #include <stdint.h>
 #define CAS_PHASE_MAGIC 0x31504345u
-#define CAS_PHASE_VERSION 0x00010004u
+#define CAS_PHASE_VERSION 0x00010005u
 /* Input and result reuse share the engine's complete source extent. This
  * application limit is independent of the original Home editor contract. */
 #define CAS_EXPRESSION_BYTES 4096u
 #define CAS_ANSWER_BYTES 4096u
 #define CAS_SESSION_BYTES 4096u
-#define CAS_MATH_NODES 64u
+#define CAS_MATH_NODES 256u
+#define CAS_MATH_CHECKPOINT_BYTES 8192u
 /* Only plain values survive a module return. No AST, module pointer,
  * surface lease, callback, or math-tree node pointer is stored here. */
 struct cas_view {
@@ -24,10 +25,12 @@ struct cas_view {
   uint32_t matrix_rows, matrix_columns;
   uint16_t result_selection, input_selection;
   struct history command_history;
-  struct axm_node math_nodes[CAS_MATH_NODES];
-  uint16_t math_used, math_root, math_selected;
+  /* Versioned logical editor state preserves incomplete fields. Dynamic tree,
+   * layout and undo allocations are released before every overlay return. */
+  char math_checkpoint[CAS_MATH_CHECKPOINT_BYTES];
+  uint32_t math_checkpoint_bytes;
   /* Input flags: ALPHA active=1, locked=2, uppercase=4. */
-  uint8_t math_cursor, input_flags;
+  uint8_t input_flags;
   /* UI-owned paged history is closed before return. Only availability and a
    * successful engine result waiting to be recorded cross phase boundaries. */
   uint32_t notebook_available, notebook_pending;

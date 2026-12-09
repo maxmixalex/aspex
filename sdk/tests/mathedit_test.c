@@ -1,0 +1,341 @@
+/* SPDX-License-Identifier: MIT */
+#include "ax_mathedit.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+struct memory {
+  unsigned calls, fail, live;
+  size_t bytes, peak;
+};
+struct block {
+  size_t bytes;
+};
+static void* take(void* c, size_t n) {
+  struct memory* m = c;
+  if (++m->calls == m->fail)
+    return NULL;
+  struct block* b = malloc(sizeof(*b) + n);
+  if (!b)
+    return NULL;
+  b->bytes = n;
+  ++m->live;
+  m->bytes += n;
+  if (m->bytes > m->peak)
+    m->peak = m->bytes;
+  return b + 1;
+}
+static void drop(void* c, void* p) {
+  struct memory* m = c;
+  struct block* b = (struct block*)p - 1;
+  assert(m->live && m->bytes >= b->bytes);
+  --m->live;
+  m->bytes -= b->bytes;
+  free(b);
+}
+static struct memory mem;
+static struct axme_allocator allocator = {&mem, take, drop};
+static struct axme_editor editor;
+static char output[16384];
+static int32_t width, top, bottom;
+static unsigned texts, lines;
+static void text(void* c, int32_t x, int32_t y, const char* s, size_t n) {
+  (void)c;
+  assert(s && n);
+  assert(x >= 0 && x + (int32_t)n * 6 <= width && y - 7 >= top && y <= bottom);
+  ++texts;
+}
+static void line(void* c, int32_t x, int32_t y, int32_t xx, int32_t yy) {
+  (void)c;
+  assert(x >= 0 && xx >= 0 && x < width && xx < width && y >= top && yy >= top && y <= bottom &&
+         yy <= bottom);
+  ++lines;
+}
+static void render(void) {
+  assert(axme_layout(&editor) == 0);
+  struct axm_box* b = &editor.boxes[editor.tree.root];
+  width = b->width;
+  top = -b->ascent;
+  bottom = b->descent;
+  struct axm_painter p = {NULL, text, line};
+  assert(axm_render(&editor.tree, editor.boxes, 0, 0, &p) == 0);
+}
+static void source(const char* expected) {
+  assert(axme_export(&editor, AXME_SOURCE, output, sizeof(output), NULL) == 0);
+  assert(!strcmp(output, expected));
+}
+static void load(const char* s) {
+  assert(axme_load(&editor, s, strlen(s), AXD_PARSE_SPACED_PRODUCTS) >= 0);
+  source(s);
+  render();
+}
+int main(void) {
+  assert(axme_init(&editor, &allocator, 8, 512) == 0);
+  const char* samples[] = {"(x^2+1)/(sqrt(3)+2)",
+                           "abs(x/2)",
+                           "d(x^3,x)",
+                           "d(x^3,x,2)",
+                           "product(k^2,k,1,9)",
+                           "limit(sin(x)/x,x,0)",
+                           "x=1",
+                           "system(eq(x+y,3),eq(x-y,1))",
+                           "list(1)",
+                           "vector(1)",
+                           "((1/2,x^2,3),(4,5,6))",
+                           "integral(sin(x),x)",
+                           "defint(x^2,x,0,1)",
+                           "complex(1,2)",
+                           "A[1,2]",
+                           "root(x,3)",
+                           "constant(i)",
+                           "symbol(theta)",
+                           "pi+theta",
+                           "x^-2",
+                           "f(x,sqrt(2))"};
+  for (unsigned i = 0; i < sizeof(samples) / sizeof(*samples); ++i) {
+    load(samples[i]);
+    assert(axme_export(&editor, AXME_NEUTRAL, output, sizeof(output), NULL) == 0);
+    char again[16384];
+    strcpy(again, output);
+    assert(axme_load(&editor, again, strlen(again), 0) >= 0);
+    render();
+  }
+  load("((1,222),(10000,2))");
+  int32_t centers[4] = {0};
+  unsigned ci = 0;
+  for (unsigned i = 0; i < editor.tree.used; ++i)
+    if (editor.tree.nodes[i].kind == AXM_TEXT) {
+      int32_t x, y;
+      assert(axm_position(&editor.tree, editor.boxes, (uint16_t)i, &x, &y) == 0);
+      centers[ci++] = x + editor.boxes[i].width / 2;
+    }
+  assert(ci == 4 && centers[0] == centers[2] && centers[1] == centers[3]);
+  load("limit(x,x,0)");
+  strcpy(output, "unchanged");
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == AXM_UNSUPPORTED &&
+         !strcmp(output, "unchanged"));
+  source("limit(x,x,0)");
+  load("x");
+  assert(axme_constant(&editor, "i") == 0);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "sqrt(-1)"));
+  render();
+  assert(axme_insert(&editor, "2", 1) == 0);
+  source("2");
+  assert(axme_undo(&editor) == 0);
+  assert(axme_backspace(&editor) == 0);
+  assert(axme_insert(&editor, "3", 1) == 0);
+  source("3");
+  load("x");
+  assert(axme_symbol(&editor, "theta") == 0);
+  assert(editor.tree.cursor == 1);
+  render();
+  assert(width == 6);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "theta"));
+  assert(axme_backspace(&editor) == 0);
+  assert(axme_constant(&editor, "infinity") == 0);
+  render();
+  assert(width == 6);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == AXM_UNSUPPORTED);
+  load("list(1)");
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == AXM_UNSUPPORTED);
+  load("x=1");
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == AXM_UNSUPPORTED);
+  load("opaque{preserve-me}");
+  assert(editor.fallback);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "opaque{preserve-me}"));
+  char number[376];
+  for (unsigned i = 0; i < 375; ++i)
+    number[i] = (char)('0' + i % 10);
+  number[375] = 0;
+  load(number);
+  assert(editor.tree.used > 10);
+  assert(!editor.fallback);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, number));
+  assert(axme_insert(&editor, "9", 1) == 0);
+  assert(axme_undo(&editor) == 0);
+  source(number);
+  assert(axme_redo(&editor) == 0);
+  assert(axme_backspace(&editor) == 0);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, number));
+  assert(axme_scroll(&editor, 240, 38) == 0 && editor.scroll_x > 0);
+  load("abcdef");
+  assert(axme_select_range(&editor, editor.tree.root, 1, 4) == 0);
+  assert(axme_wrap(&editor, AXM_ABS) == 0);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "a*abs(bcd)*ef"));
+  assert(axme_undo(&editor) == 0);
+  source("abcdef");
+  assert(axme_insert(&editor, "X", 1) == 0);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "aXef"));
+  load("x/2");
+  assert(axme_select_node(&editor, editor.tree.root) == 0);
+  assert(axme_function(&editor, "f", 3) == 0);
+  assert(axme_insert(&editor, "3", 1) == 0);
+  assert(axme_move(&editor, AXM_RIGHT) == 0);
+  assert(axme_insert(&editor, "4", 1) == 0);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "f(((x)/(2)),3,4)"));
+  assert(axme_undo(&editor) == 0);
+  assert(axme_undo(&editor) == 0);
+  assert(axme_undo(&editor) == 0);
+  source("x/2");
+  load("x/2");
+  assert(axme_select_node(&editor, editor.tree.root) == 0);
+  assert(axme_wrap(&editor, AXM_POWER) == 0);
+  assert(axme_insert(&editor, "3", 1) == 0);
+  render();
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "((((x)/(2)))^(3))"));
+  assert(axme_select_node(&editor, editor.tree.root) == 0);
+  assert(axme_delete(&editor) == 0);
+  assert(axme_insert(&editor, "7", 1) == 0);
+  source("7");
+  assert(axme_undo(&editor) == 0);
+  assert(axme_undo(&editor) == 0);
+  render();
+  load("x");
+  assert(axme_container(&editor, AXM_MATRIX, 3, 4) == 0);
+  render();
+  assert(editor.tree.used >= 12);
+  char checkpoint[8192];
+  size_t checkpoint_bytes;
+  assert(axme_checkpoint_export(&editor, checkpoint, sizeof(checkpoint), &checkpoint_bytes) == 0);
+  assert(axme_checkpoint_import(&editor, checkpoint, checkpoint_bytes - 1) == 0);
+  render();
+  assert(axme_insert(&editor, "9", 1) == 0);
+  assert(axme_undo(&editor) == 0);
+  char checkpoint_again[8192];
+  assert(axme_checkpoint_export(&editor, checkpoint_again, sizeof(checkpoint_again), NULL) == 0 &&
+         !strcmp(checkpoint, checkpoint_again));
+  load("x");
+  assert(axme_wrap(&editor, AXM_FRACTION) == 0);
+  assert(axme_checkpoint_export(&editor, checkpoint, sizeof(checkpoint), &checkpoint_bytes) == 0);
+  assert(axme_load(&editor, "replacement", 11, 0) == 0);
+  assert(axme_checkpoint_import(&editor, checkpoint, checkpoint_bytes - 1) == 0);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == AXM_INVALID);
+  assert(axme_insert(&editor, "2", 1) == 0);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "((x)/(2))"));
+  for (size_t cut = 0; cut < checkpoint_bytes - 1; ++cut) {
+    assert(axme_checkpoint_import(&editor, checkpoint, cut) != 0);
+    assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+           !strcmp(output, "((x)/(2))"));
+  }
+  load("");
+  assert(axme_insert(&editor, "1", 1) == 0);
+  assert(axme_wrap(&editor, AXM_FRACTION) == 0);
+  assert(axme_insert(&editor, "3", 1) == 0);
+  assert(axme_move(&editor, AXM_RIGHT) == 0);
+  assert(axme_insert(&editor, "+1", 2) == 0);
+  assert(axme_wrap(&editor, AXM_FRACTION) == 0);
+  assert(axme_insert(&editor, "6", 1) == 0);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "((1)/(3))+((1)/(6))"));
+  load("");
+  assert(axme_insert(&editor, "3+4", 3) == 0);
+  assert(axme_wrap(&editor, AXM_POWER) == 0);
+  assert(axme_insert(&editor, "2", 1) == 0);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "3+((4)^(2))"));
+  load("");
+  assert(axme_insert(&editor, "2*sin(x+1)", 10) == 0);
+  assert(axme_function(&editor, "abs", 1) == 0);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "2*abs(sin(x+1))"));
+  load("");
+  assert(axme_insert(&editor, "1e-10", 5) == 0);
+  assert(axme_wrap(&editor, AXM_POWER) == 0);
+  assert(axme_insert(&editor, "2", 1) == 0);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "((1e-10)^(2))"));
+  load(number);
+  assert(axme_wrap(&editor, AXM_FRACTION) == 0);
+  assert(axme_insert(&editor, "2", 1) == 0);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0);
+  assert(!memcmp(output + 2, number, 375) && !strcmp(output + 377, ")/(2))"));
+  load("x/2");
+  unsigned edge_used = editor.tree.used;
+  assert(axme_move(&editor, AXM_RIGHT) == 0 && editor.boundary_node == editor.tree.root &&
+         editor.tree.used == edge_used);
+  int32_t caret_x, caret_y;
+  assert(axme_cursor_position(&editor, &caret_x, &caret_y) == 0 &&
+         caret_x == editor.boxes[editor.tree.root].width && caret_y == 0);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "((x)/(2))"));
+  assert(axme_move(&editor, AXM_LEFT) == 0 && editor.boundary_node == AXM_NONE);
+  assert(axme_move(&editor, AXM_RIGHT) == 0 && editor.boundary_node != AXM_NONE);
+  assert(axme_checkpoint_export(&editor, checkpoint, sizeof(checkpoint), &checkpoint_bytes) == 0);
+  assert(axme_insert(&editor, "+3", 2) == 0);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "((x)/(2))+3"));
+  assert(axme_undo(&editor) == 0 && editor.boundary_node != AXM_NONE);
+  source("x/2");
+  assert(axme_checkpoint_import(&editor, checkpoint, checkpoint_bytes - 1) == 0 &&
+         editor.boundary_node == editor.tree.root);
+  assert(axme_insert(&editor, "+4", 2) == 0);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "((x)/(2))+4"));
+  load("x/2");
+  assert(axm_select(&editor.tree, editor.tree.nodes[editor.tree.root].child[0], 0) == 0);
+  assert(axme_move(&editor, AXM_LEFT) == 0 && editor.boundary_node == editor.tree.root &&
+         !editor.boundary_after);
+  assert(axme_insert(&editor, "1+", 2) == 0);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "1+((x)/(2))"));
+  const char* old_checkpoint = "AXME1:0,1,65535,65535,0,0,0;ABx";
+  assert(axme_checkpoint_import(&editor, old_checkpoint, strlen(old_checkpoint)) == 0);
+  source("x");
+  /* Allocation failure at every point of an edit must preserve content and
+   * history. Failures include growth, snapshots, compaction, and undo copies. */
+  for (unsigned fail = 1; fail < 20; ++fail) {
+    load("1234567890123456789012345678901");
+    unsigned oldcalls = mem.calls;
+    mem.fail = oldcalls + fail;
+    int rc = axme_insert(&editor, "23", 2);
+    mem.fail = 0;
+    if (rc) {
+      source("1234567890123456789012345678901");
+      render();
+    } else {
+      assert(axme_undo(&editor) == 0);
+      source("1234567890123456789012345678901");
+    }
+  }
+  for (unsigned fail = 1; fail < 18; ++fail) {
+    load("old");
+    mem.fail = mem.calls + fail;
+    int rc = axme_load(&editor, "((1,2),(3,4))", 13, 0);
+    mem.fail = 0;
+    if (rc < 0)
+      source("old");
+    else
+      source("((1,2),(3,4))");
+  }
+  load("");
+  axme_history_limit(&editor, 2);
+  for (unsigned i = 0; i < 4096; ++i)
+    assert(axme_insert(&editor, "7", 1) == 0);
+  size_t required = 0;
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), &required) == 0 &&
+         required == 4097);
+  for (unsigned i = 0; i < 4096; ++i)
+    assert(output[i] == '7');
+  render();
+  assert(axme_checkpoint_export(&editor, checkpoint, sizeof(checkpoint), &checkpoint_bytes) == 0 &&
+         checkpoint_bytes < 8192);
+  assert(axme_checkpoint_import(&editor, checkpoint, checkpoint_bytes - 1) == 0);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         strlen(output) == 4096);
+  assert(axme_scroll(&editor, 240, 38) == 0 && editor.scroll_x > 23000);
+  axme_destroy(&editor);
+  assert(!mem.live && !mem.bytes);
+  printf("{\"status\":\"passed\",\"text_draws\":%u,\"lines\":%u,\"peak_bytes\":%zu,\"allocation_"
+         "failure_atomic\":true,\"undo_redo\":true,\"long_digits\":375}\n",
+         texts, lines, mem.peak);
+}
