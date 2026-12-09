@@ -778,7 +778,28 @@ int main(void) {
   view.cursor = sizeof(view.expression) - 1;
   history_push(&view.command_history, view.expression);
   view.function_mode = 4;
-  assert(run(&view, save, 1) == CAS_UI_SAVE && strlen(view.command_history.entry[0]) == 256);
+  assert(run(&view, save, 1) == CAS_UI_SAVE && !view.command_history.count);
+  /* Full results remain editable across a complete UI module reentry. */
+  const unsigned reused_lengths[] = {375, CAS_EXPRESSION_BYTES - 1u};
+  for (unsigned test = 0; test < 2; ++test) {
+    unsigned length = reused_lengths[test];
+    struct cas_view reused = fresh();
+    memset(reused.answer, '7', length);
+    reused.answer[length] = 0;
+    reused.function_mode = 2;
+    const ax_u32 copy[] = {AX_KEY_F2, AX_KEY_F5};
+    assert(run(&reused, copy, 2) == CAS_UI_SAVE && strlen(reused.expression) == length &&
+           !strcmp(reused.expression, reused.answer));
+    const ax_u32 revise[] = {20, 42, AX_KEY_F1};
+    assert(run(&reused, revise, 3) == CAS_UI_EVALUATE && strlen(reused.expression) == length &&
+           reused.expression[length - 1u] == '1');
+  }
+  struct cas_view unsupported = fresh();
+  strcpy(unsupported.answer, "unknown{a;b}\n");
+  unsupported.function_mode = 2;
+  const ax_u32 copy_linear[] = {AX_KEY_F2, AX_KEY_F5};
+  assert(run(&unsupported, copy_linear, 2) == CAS_UI_SAVE &&
+         !strcmp(unsupported.expression, "unknown{a;b}"));
   natural_view(&view, AXM_INTEGRAL);
   view.function_mode = 2;
   view.result_text = 1;

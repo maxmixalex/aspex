@@ -7,8 +7,10 @@
 #include "workspace.h"
 #include <stdint.h>
 #define CAS_PHASE_MAGIC 0x31504345u
-#define CAS_PHASE_VERSION 0x00010003u
-#define CAS_EXPRESSION_BYTES 257u
+#define CAS_PHASE_VERSION 0x00010004u
+/* Input and result reuse share the engine's complete source extent. This
+ * application limit is independent of the original Home editor contract. */
+#define CAS_EXPRESSION_BYTES 4096u
 #define CAS_ANSWER_BYTES 4096u
 #define CAS_SESSION_BYTES 4096u
 #define CAS_MATH_NODES 64u

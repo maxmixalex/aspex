@@ -8,7 +8,8 @@
  * Payloads are ordinary source text, never engine pointers or heap images.
  * The complete owner lives only in the UI overlay. */
 #define CAS_NOTEBOOK_COUNT 8u
-#define CAS_NOTEBOOK_SLOT_BYTES 8704u
+#define CAS_NOTEBOOK_SLOT_BYTES                                                                    \
+  ((24u + CAS_EXPRESSION_BYTES + CAS_ANSWER_BYTES + CAS_SESSION_BYTES + 511u) & ~511u)
 #define CAS_NOTEBOOK_LOGICAL_BYTES ((CAS_NOTEBOOK_COUNT + 1u) * CAS_NOTEBOOK_SLOT_BYTES)
 struct cas_notebook_record {
   uint32_t slot, expression_crc, expression_bytes;

@@ -485,7 +485,7 @@ static void object_error(enum cas_object_issue issue) {
   else if (issue == CAS_OBJECT_KIND)
     message("Numeric scalars, flat lists or matrices only", "仅支持数值、数值列表和矩阵");
   else if (issue == CAS_OBJECT_CAPACITY)
-    message("This value exceeds the 256-character input", "此值超过256字符算式上限");
+    message("This value exceeds the current input capacity", "此值超过当前算式容量");
   else
     message("Original value could not be copied", "无法复制原厂变量");
 }
@@ -1239,6 +1239,10 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
           recall_notebook(0);
           continue;
         }
+        if (view->command_history.preview_mask & (1u << view->selected)) {
+          message("Complete history record unavailable", "完整历史记录当前不可用");
+          continue;
+        }
         eigen_snprintf(view->expression, sizeof(view->expression), "%s",
                        view->command_history.entry[view->selected]);
         view->cursor = strlen(view->expression);
@@ -1251,11 +1255,19 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
         continue;
       }
       if (view->function_mode == 2) {
-        if (!load_document(view->answer, &view->result_selection) ||
-            axd_extract(&scratch.source.doc, view->result_selection, view->expression,
-                        sizeof(view->expression))) {
+        int parsed = load_document(view->answer, &view->result_selection);
+        size_t bytes = strlen(view->answer);
+        while (bytes && view->answer[bytes - 1u] == '\n')
+          --bytes;
+        if ((parsed && axd_extract(&scratch.source.doc, view->result_selection, view->expression,
+                                   sizeof(view->expression))) ||
+            (!parsed && bytes >= sizeof(view->expression))) {
           message("Selection cannot be reused", "无法使用所选结果");
           continue;
+        }
+        if (!parsed) {
+          memcpy(view->expression, view->answer, bytes);
+          view->expression[bytes] = 0;
         }
         view->natural = 0;
         view->replace_end = 0;
@@ -1326,7 +1338,7 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
       if (view->natural) {
         char serialized[CAS_EXPRESSION_BYTES];
         if (axm_serialize(&math_tree, serialized, sizeof(serialized))) {
-          message("Complete all fields / Max 256 characters", "请补全输入；算式上限256字符");
+          message("Complete all fields within input capacity", "请补全输入并检查算式容量");
           continue;
         }
         eigen_snprintf(view->expression, sizeof(view->expression), "%s", serialized);

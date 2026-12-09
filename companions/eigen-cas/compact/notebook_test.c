@@ -417,6 +417,33 @@ int main(void) {
     assert(!cas_notebook_close(&book) && !book.store && !handles && !live);
   }
   ui_contract();
+  /* Complete long records cross cache pages. A menu preview must never be
+   * persisted or executed as though it were the complete input. */
+  assert(!cas_notebook_load(&book, &api));
+  memset(value.expression, '7', sizeof(value.expression) - 1u);
+  value.expression[sizeof(value.expression) - 1u] = 0;
+  memset(value.answer, '8', sizeof(value.answer) - 1u);
+  value.answer[sizeof(value.answer) - 1u] = 0;
+  strcpy(definitions, "a=12\n");
+  assert(!cas_notebook_append(&book, &value, definitions));
+  assert(!cas_notebook_save(&book));
+  assert(!cas_notebook_close(&book) && !handles && !live);
+  assert(!cas_notebook_load(&book, &api));
+  assert(!cas_notebook_history(&book, &recalled.command_history));
+  unsigned ordinal = book.count - 1u;
+  assert(recalled.command_history.preview_mask & (1u << ordinal));
+  assert(strlen(recalled.command_history.entry[ordinal]) == HISTORY_LENGTH);
+  char preview_session[4096] = "a=12\n";
+  assert(!history_append(&recalled.command_history, preview_session, sizeof(preview_session)));
+  assert(!strstr(preview_session, "..."));
+  assert(!cas_notebook_recall_at(&book, ordinal, &recalled, restored, 1));
+  assert(!strcmp(recalled.expression, value.expression) && !strcmp(recalled.answer, value.answer) &&
+         !strcmp(restored, definitions));
+  /* Corruption beyond the displayed prefix is still covered by its CRC. */
+  assert(!axp_write(book.store, book.records[ordinal].slot * CAS_NOTEBOOK_SLOT_BYTES + 24u + 600u,
+                    &corrupt, 1, &byte));
+  assert(cas_notebook_history(&book, &recalled.command_history) == AX_E_TYPE);
+  assert(!cas_notebook_close(&book) && !handles && !live);
 #ifndef CAS_NOTEBOOK_ARM
   printf("{\"status\":\"PASS\",\"host_sanitizers\":[\"address\",\"undefined\"],"
          "\"complete_records\":%u,\"write_fault_positions\":%u,\"save_fault_positions\":%u,"

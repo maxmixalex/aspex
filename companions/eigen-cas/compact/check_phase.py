@@ -216,7 +216,7 @@ def execute(output: Path, offset: int) -> dict[str, object]:
     }
     if not passed:
         report["answer"] = (
-            bytes(u.mem_read(symbols["view"] + 16 + 257, 4096))
+            bytes(u.mem_read(symbols["view"] + 16 + 4096, 4096))
             .split(b"\0")[0]
             .decode(errors="replace")
         )
