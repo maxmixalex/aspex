@@ -5,6 +5,12 @@ It is a build and instruction-contract result. Original-OS acceptance belongs
 to the exact AXRT hash and is recorded separately; the computed page counts
 below are not a measurement of all original-OS allocations.
 
+This page preserves the library and Core/Shell decisions through `0x30121`.
+The later fifteen-page Core, separate maintenance owner and actual locked-page
+comparison are in [the Core30124 evidence](maintenance-module-evidence.md).
+The subsequent measured loading improvement is in
+[the Core30125 comparison](module-load-performance.md).
+
 ## Resident image budget
 
 The ARM926 Core keeps original-OS calling adapters in ARM state, with LTO and
@@ -213,6 +219,10 @@ primitive faster. Directory comparison retains the previous `strcmp`.
 Runtime and application benchmarks must continue to report this distinction.
 
 ## 中文说明
+
+本页保留截至 `0x30121` 的标准库与 Core/Shell 预算决策。后续 Core 降至 15 页、
+维护模块独立及实际锁页对照见 [Core30124 记录](maintenance-module-evidence.md)，
+已完成的装载性能优化见 [Core30125 对照](module-load-performance.zh-CN.md)。
 
 混合配置保留原厂调用边界的 ARM 代码与返回约束，选择同一固定工具链中的 Thumb
 标准库，并删除 USB 会话里仅复制固定常量的恢复表。Core 映像与 BSS 的请求范围由

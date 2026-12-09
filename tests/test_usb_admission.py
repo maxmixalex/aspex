@@ -29,7 +29,9 @@ def sample() -> dict[str, bytes]:
     return {
         "usb_flags": bytes(flags),
         "connection_mode": struct.pack("<I", 2),
-        "monitor": struct.pack("<9I", 0x4154494D, 0, 0x1000, 100, 0x13AD49, 0, 0, 0, 1),
+        "monitor": struct.pack(
+            "<11I", 0x4154494D, 0x13B3E0, 13, 100, 0x13AD49, 0, 0, 0, 0x1BD70, 0x1150C, 0x1150C
+        ),
         "workers": struct.pack("<2I", 3, 0x2000),
         "scsi_table": struct.pack("<38I", *EXPECTED_TABLE),
         "msc_state_prefix": bytes(64),
@@ -234,6 +236,35 @@ class USBAdmission(unittest.TestCase):
         flags[16] = 1
         regions["usb_flags"], regions["connection_mode"] = bytes(flags), bytes(4)
         self.assertFalse(assess(regions)["binding_prerequisites_match"])
+
+    def test_full_timer_capture_does_not_claim_membership_or_an_owner(self) -> None:
+        regions = sample()
+        result = assess(regions)
+        fields = result["observed"]["monitor_fields"]
+        self.assertEqual(REGIONS["monitor"], (0x1150C, 44))
+        self.assertEqual(fields["remaining_ticks"], 13)
+        self.assertEqual(fields["period_ticks"], 100)
+        self.assertEqual(fields["active_list_head_pointer"], 0x1BD70)
+        self.assertEqual(fields["created_next"], 0x1150C)
+        self.assertEqual(fields["created_previous"], 0x1150C)
+        self.assertFalse(result["timer_created_list_membership_verified"])
+        self.assertFalse(result["timer_wheel_membership_verified"])
+        self.assertFalse(result["timer_callback_retirement_verified"])
+        self.assertFalse(any("owner" in name for name in result["checks"]))
+        self.assertFalse(any("owner" in name for name in fields))
+        for pointer in (0, 0x1C24C):
+            with self.subTest(active_list_head_pointer=pointer):
+                timer = bytearray(regions["monitor"])
+                struct.pack_into("<I", timer, 32, pointer)
+                observed = assess({**regions, "monitor": bytes(timer)})
+                self.assertEqual(
+                    observed["observed"]["monitor_fields"]["active_list_head_pointer"], pointer
+                )
+                self.assertFalse(observed["timer_wheel_membership_verified"])
+                self.assertFalse(observed["timer_callback_retirement_verified"])
+        regions["monitor"] = regions["monitor"][:36]
+        with self.assertRaisesRegex(ValueError, "Incomplete early USB RAM snapshot"):
+            assess(regions)
 
     def test_two_read_only_passes_and_instability_preserve_raw_evidence(self) -> None:
         class Reader:

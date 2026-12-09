@@ -18,6 +18,8 @@
 #define USB_VBUS_STATUS 0x800440b0u
 #define USB_CONNECTION_MODE 0x00011488u
 #define USB_MONITOR 0x0001150cu
+#define TIMER_WHEEL_BEGIN 0x0001bd4cu
+#define TIMER_WHEEL_END 0x0001bdccu
 #define USB_COMPLETION_TABLE 0x0001fcd4u
 #define USB_DMA_DESCRIPTORS 0x00030280u
 #define USB_DMA_QUEUE_HEADS 0x000346a4u
@@ -128,30 +130,55 @@ static int monitor_valid(void) {
   return read_word(USB_MONITOR) == 0x4154494du && read_word(USB_MONITOR + 12) == 100 &&
          read_word(USB_MONITOR + 16) == 0x0013ad49u && read_word(USB_MONITOR + 8);
 }
+/* The original timer worker replaces +32 with a stack-list pointer before
+ * calling OTG_DET with IRQs enabled. Only after the callback returns can it
+ * put this periodic timer back in the wheel. Pausing an in-flight callback
+ * merely clears its rearm marker; it does not wait for that callback. */
+static ax_status monitor_head_status(ax_u32 head) {
+  ax_u32 current = read_word(0x0001bd48u);
+  /* The 32 four-byte wheel slots have offsets 0, 4, ... 124. This mask
+   * checks their full unsigned range and alignment in one operation. */
+  const ax_u32 slot_bits = 0x7cu;
+  if (read_word(0x0001bd44u) != TIMER_WHEEL_BEGIN || read_word(0x0001bd20u) != TIMER_WHEEL_END ||
+      ((current - TIMER_WHEEL_BEGIN) & ~slot_bits))
+    return AX_E_FIRMWARE;
+  return head && ((head - TIMER_WHEEL_BEGIN) & ~slot_bits) ? AX_EXCHANGE_E_BUSY : AX_OK;
+}
 /* The original timer APIs are nonblocking and nest their own IRQ guard.
  * Call with our short guard held; never mask IRQs across I/O or shutdown. */
-static void pause_monitor_lease(ax_u32* paused) {
-  if (read_word(USB_MONITOR + 32))
-    ((int (*)(void*))0x000276e9u)((void*)USB_MONITOR);
+static ax_status pause_monitor_lease(ax_u32* paused) {
+  ax_u32 head = read_word(USB_MONITOR + 32);
+  ax_status result = monitor_head_status(head);
+  if (result != AX_OK)
+    return result;
+  if (!head && !*paused && !(paused == &usb.monitor_paused && quiet.owned && quiet.monitor_paused))
+    return AX_EXCHANGE_E_BUSY; /* A foreign zero is not our pause receipt. */
   *paused = 1;
+  if (head && ((int (*)(void*))0x000276e9u)((void*)USB_MONITOR) != 0)
+    return AX_EXCHANGE_E_BUSY;
+  return read_word(USB_MONITOR + 32) ? AX_EXCHANGE_E_BUSY : AX_OK;
 }
 static ax_status resume_monitor_lease(ax_u32* paused, ax_u32 was_active) {
   ax_status result = AX_OK;
   ax_u32 saved = enter_critical();
   if (*paused) {
-    if (was_active &&
-        (!monitor_valid() ||
-         (!read_word(USB_MONITOR + 32) && (((int (*)(void*))0x0002776du)((void*)USB_MONITOR) != 0 ||
-                                           !read_word(USB_MONITOR + 32)))))
-      result = AX_E_FIRMWARE;
+    if (was_active) {
+      result = monitor_valid() ? monitor_head_status(read_word(USB_MONITOR + 32)) : AX_E_FIRMWARE;
+      if (result == AX_OK && !read_word(USB_MONITOR + 32)) {
+        if (((int (*)(void*))0x0002776du)((void*)USB_MONITOR) != 0 || !read_word(USB_MONITOR + 32))
+          result = AX_E_FIRMWARE;
+        else
+          result = monitor_head_status(read_word(USB_MONITOR + 32));
+      }
+    }
     if (result == AX_OK)
       *paused = 0;
   }
   leave_critical(saved);
   return result;
 }
-static void pause_monitor(void) {
-  pause_monitor_lease(&usb.monitor_paused);
+static ax_status pause_monitor(void) {
+  return pause_monitor_lease(&usb.monitor_paused);
 }
 static ax_status resume_monitor(void) {
   return resume_monitor_lease(&usb.monitor_paused, usb.monitor_was_active);
@@ -670,8 +697,8 @@ static int media_init(void) {
 }
 static int task_init(ax_u32 interface_number) {
   (void)interface_number;
-  /* Cold initialization belongs to OTG_DET. Once SET_CONFIGURATION creates
-   * the MSC task, take its timer lease before the first BOT command. This
+  /* Cold initialization belongs to OTG_DET. Once the original MSC task is
+   * configured, take its timer lease before the first BOT command. This
    * prevents physical unplug from terminating an in-flight filesystem call. */
   ax_u32 saved = enter_critical();
   if (!monitor_valid() || usb.stopping) {
@@ -680,10 +707,10 @@ static int task_init(ax_u32 interface_number) {
     leave_critical(saved);
     return -1;
   }
-  pause_monitor();
-  if (read_word(USB_MONITOR + 32)) {
+  ax_status paused = pause_monitor();
+  if (paused != AX_OK) {
     usb.stopping = 1;
-    usb.error = (ax_u32)AX_E_FIRMWARE;
+    usb.error = (ax_u32)paused;
     leave_critical(saved);
     return -1;
   }
@@ -858,11 +885,14 @@ ax_status ax_usb_msc_quiet_begin(void) {
     leave_critical(saved);
     return result;
   }
-  quiet.owned = 1;
-  quiet.monitor_was_active = 1;
-  quiet.restore_hid = (ax_u32)device_initialized();
-  pause_monitor_lease(&quiet.monitor_paused);
-  result = read_word(USB_MONITOR + 32) ? AX_EXCHANGE_E_BUSY : AX_OK;
+  result = pause_monitor_lease(&quiet.monitor_paused);
+  if (quiet.monitor_paused) {
+    /* A pause call may have changed the timer even when it reports failure.
+     * Keep the restore obligation until quiet_end completes it. */
+    quiet.owned = 1;
+    quiet.monitor_was_active = 1;
+    quiet.restore_hid = (ax_u32)device_initialized();
+  }
   leave_critical(saved);
   return result == AX_OK ? run_on_worker(3) : result;
 }
@@ -876,10 +906,9 @@ ax_status ax_usb_msc_quiet_end(void) {
     leave_critical(saved);
     return AX_EXCHANGE_E_BUSY;
   }
-  pause_monitor_lease(&quiet.monitor_paused);
-  int paused = !read_word(USB_MONITOR + 32);
+  ax_status paused = pause_monitor_lease(&quiet.monitor_paused);
   leave_critical(saved);
-  if (!paused || run_on_worker(4) != AX_OK ||
+  if (paused != AX_OK || run_on_worker(4) != AX_OK ||
       resume_monitor_lease(&quiet.monitor_paused, quiet.monitor_was_active) != AX_OK)
     return AX_EXCHANGE_E_BUSY;
   if (!read_word(USB_MONITOR + 32))
@@ -898,6 +927,11 @@ ax_status ax_usb_msc_start(struct ax_exchange* volume) {
   ax_status result = stock_binding_status();
   if (result != AX_OK)
     return result;
+  /* A previous failed start/stop can still owe the original timer a resume.
+   * Discharge it before a fresh session can overwrite the owner. A valid
+   * quiet lease already owns the paused timer across successive sessions. */
+  if (usb.monitor_paused && !quiet.owned && resume_monitor() != AX_OK)
+    return AX_EXCHANGE_E_BUSY;
   struct ax_exchange_status status;
   result = ax_exchange_get_status(volume, &status);
   if (result != AX_OK)
@@ -966,9 +1000,8 @@ ax_status ax_usb_msc_start(struct ax_exchange* volume) {
   }
   usb.monitor_was_active =
       quiet.owned ? quiet.monitor_was_active : (ax_u32)(read_word(USB_MONITOR + 32) != 0);
-  pause_monitor();
-  if (read_word(USB_MONITOR + 32)) {
-    result = AX_EXCHANGE_E_BUSY;
+  result = pause_monitor();
+  if (result != AX_OK) {
     leave_critical(saved);
     goto failed;
   }
@@ -1040,8 +1073,7 @@ ax_status ax_usb_msc_stop(ax_u32 force) {
     leave_critical(saved);
     return AX_EXCHANGE_E_BUSY; /* Retain callbacks and ownership on an unknown binding. */
   }
-  pause_monitor();
-  if (read_word(USB_MONITOR + 32)) {
+  if (pause_monitor() != AX_OK) {
     leave_critical(saved);
     return AX_EXCHANGE_E_BUSY;
   }

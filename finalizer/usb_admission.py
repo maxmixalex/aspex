@@ -55,7 +55,7 @@ EXPECTED_TABLE = (
 REGIONS = {
     "usb_flags": (0x1ABC0, 20),
     "connection_mode": (0x11488, 4),
-    "monitor": (0x1150C, 36),
+    "monitor": (0x1150C, 44),
     "workers": (0x1C3AC, 8),
     "scsi_table": (0x5CF8, 152),
     "msc_state_prefix": (0x34250, 64),
@@ -79,7 +79,7 @@ def assess(regions: dict[str, bytes]) -> dict[str, Any]:
         raise ValueError("Incomplete early USB RAM snapshot")
     flags = regions["usb_flags"]
     mode = int.from_bytes(regions["connection_mode"], "little")
-    monitor = struct.unpack("<9I", regions["monitor"])
+    monitor = struct.unpack("<11I", regions["monitor"])
     workers, queue0 = struct.unpack("<2I", regions["workers"])
     platform = int.from_bytes(flags[12:16], "little")
     initialized, stop, disconnected = flags[16], flags[1], flags[0]
@@ -88,11 +88,11 @@ def assess(regions: dict[str, bytes]) -> dict[str, Any]:
         "all_38_original_callback_words": regions["scsi_table"]
         == struct.pack("<38I", *EXPECTED_TABLE),
         "no_stop_pending": stop == 0,
-        "monitor_magic_period_callback_owner": monitor[0] == 0x4154494D
+        "monitor_magic_period_callback_remaining_ticks": monitor[0] == 0x4154494D
         and monitor[3] == 100
         and monitor[4] == 0x13AD49
         and monitor[2] != 0,
-        "monitor_currently_active": monitor[8] != 0,
+        "monitor_active_list_head_pointer_present": monitor[8] != 0,
         "original_worker_count_and_queue0_present": 1 <= workers <= 3 and queue0 != 0,
         "supported_connection_mode": mode in (0, 2),
         "initialized_has_device_mode": initialized == 0 or (initialized == 1 and mode == 2),
@@ -108,11 +108,33 @@ def assess(regions: dict[str, bytes]) -> dict[str, Any]:
             "disconnect": disconnected,
             "connection_mode": mode,
             "monitor_words": list(monitor),
+            "monitor_fields": dict(
+                zip(
+                    (
+                        "magic",
+                        "name_pointer",
+                        "remaining_ticks",
+                        "period_ticks",
+                        "callback",
+                        "callback_input",
+                        "active_next",
+                        "active_previous",
+                        "active_list_head_pointer",
+                        "created_next",
+                        "created_previous",
+                    ),
+                    monitor,
+                    strict=True,
+                )
+            ),
             "worker_count": workers,
             "worker0_queue_pointer": queue0,
             "msc_phase_byte": regions["msc_state_prefix"][30],
         },
         "early_usb_initialization_executed": False,
+        "timer_created_list_membership_verified": False,
+        "timer_wheel_membership_verified": False,
+        "timer_callback_retirement_verified": False,
         "worker_queue_object_layout_verified": False,
         "dma_transfer_or_length_verified": False,
         "callback_publication_or_detach_verified": False,

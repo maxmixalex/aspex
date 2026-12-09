@@ -6,11 +6,18 @@ The reproducible offline entry points are
 start a model or alter guest state. Private raw observations and generated
 reports remain outside this repository.
 
-The latest three-image comparison is recorded in
+The original three-image reduction is recorded in
 [the Core30124 maintenance-module evidence](maintenance-module-evidence.md).
 It measures fifteen Core pages, four fewer than Core30123, while the USB
 coexistence phase needs one additional page. Its application-entry baseline
-difference is kept separate from the Core saving.
+difference is kept separate from the Core saving. The subsequent
+[Core30125 loader comparison](module-load-performance.md) records the completed
+read-batching optimization and its original-model measurements; the slower
+Core30124 loading figures are the preserved comparison baseline.
+
+Core30124 的三映像记录用于核对减少的实际锁页；后续装载优化及原厂模型对照见
+[Core30125 装载性能记录](module-load-performance.zh-CN.md)。不要把旧版本的
+装载开销当作当前实现，也不要把后续版本的结果反填到旧运行证据中。
 
 ```sh
 python tools/summarize_memory_phases.py \

@@ -105,12 +105,16 @@ made 158 reads. Maintenance preparation separately made 158 parent reads
 0.268 Guest seconds). Nested intervals must not be added. The observed
 7.418 seconds before host connection includes observer overhead.
 
-Bootstrap currently opens the selected bank, checks its exact parent header,
+Bootstrap opens the selected bank, checks its exact parent header,
 reads the requested extent and closes the original file for each source
-callback. Any optimization must preserve full CRC verification, bounded bank
-ownership, original handle cleanup and a measured stack margin. This loading
-cost remains an optimization target, rather than being hidden by the smaller
-resident Core.
+callback. The subsequent `0x30125` candidate increased the bounded read batch
+from 512 to 2,048 bytes while preserving full CRC verification, bounded bank
+ownership and original handle cleanup. Its original-model comparison reduced
+each Shell load from 203 to 56 parent reads. The measured loading intervals and
+foreground-stack observations are recorded in
+[the loader performance evidence](module-load-performance.md)
+([中文](module-load-performance.zh-CN.md)). The numbers above remain the exact
+`0x30124` baseline; they are not measurements of that later candidate.
 
 ## Remaining integration boundaries
 

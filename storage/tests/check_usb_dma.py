@@ -34,6 +34,8 @@ PA = 0x500000
 COUNT = 0x1939C
 COMPLETION_TABLE, DTD, QUEUES, REQUEST = 0x1FCD4, 0x30280, 0x346A4, 0x346CC
 CALLBACK_RETURN, CALLBACK_STACK = 0x400124, 0x300B000
+TIMER_BEGIN, TIMER_END = 0x1BD4C, 0x1BDCC
+TIMER_HEAD = TIMER_BEGIN + 12 * 4
 BOUNDARIES = {
     "ax_exchange_get_status": 0x400100,
     "ax_exchange_host_begin": 0x400104,
@@ -72,7 +74,25 @@ class Stock:
         self.uc.mem_write(0x44AC + 28, words(0x4500))
         self.uc.mem_write(0x5CF8, bytes(self.uc.mem_read(symbols["expected_table"], 152)))
         self.uc.mem_write(COUNT, words(17))
-        self.uc.mem_write(0x1150C, words(0x4154494D, 0, 13, 100, 0x13AD49, 0, 0, 0, 0x1C000))
+        self.uc.mem_write(
+            0x1150C,
+            words(
+                0x4154494D,
+                0x13B3E0,
+                13,
+                100,
+                0x13AD49,
+                0,
+                0x11514,
+                0x11514,
+                TIMER_HEAD,
+                0x1150C,
+                0x1150C,
+            ),
+        )
+        self.uc.mem_write(0x1BD44, words(TIMER_BEGIN, TIMER_BEGIN))
+        self.uc.mem_write(0x1BD20, words(TIMER_END))
+        self.uc.mem_write(TIMER_HEAD, words(0x11514))
         self.uc.mem_write(STATE + 8, words(3, 4))
         self.uc.mem_write(STATE + 20, words(COMMAND))
         self.owner = HEAP + 0x123
@@ -388,7 +408,7 @@ class Stock:
             assert self.word(a + 32) == 0 and self.word(a + 8) > 0
             self.timer_events.append("resume")
             if not self.resume_status and not self.resume_incomplete:
-                uc.mem_write(a + 32, words(0x1C000))
+                uc.mem_write(a + 32, words(TIMER_HEAD))
             result = self.resume_status
         elif address == 0xEF4C0:
             assert b in (8192, 16407) and (c, d) == (1, 2)
@@ -470,7 +490,7 @@ class Stock:
             if self.shutdown_pending:
                 uc.mem_write(0x1ABC1, b"\x01")
             if self.shutdown_resumes_monitor:
-                uc.mem_write(0x1152C, words(0x1C000))
+                uc.mem_write(0x1152C, words(TIMER_HEAD))
             if self.check_shutdown_dispatch:
                 other = Stock(self.image, self.symbols)
                 for base, count in ((0, 0x401000), (CODE, 0x100000), (HEAP, 0x10000)):
@@ -1064,8 +1084,141 @@ class DmaContract(unittest.TestCase):
                 stock.uc.mem_write(0x1ABC1, b"\0")
                 self.assertEqual(stock.invoke("ax_usb_msc_quiet_end"), 0)
                 self.assertEqual(stock.invoke("ax_usb_msc_quiet_end"), 0)
-                self.assertEqual(stock.word(0x1152C), 0x1C000)
+                self.assertEqual(stock.word(0x1152C), TIMER_HEAD)
                 self.assertEqual(stock.events.count("initialize"), int(fault == "shutdown_pending"))
+
+    def test_timer_inflight_or_foreign_inactive_rejects_before_first_pause(self) -> None:
+        for head in (0, CALLBACK_STACK, TIMER_BEGIN - 4, TIMER_END, TIMER_BEGIN + 1):
+            for quiet in (False, True):
+                with self.subTest(head=hex(head), quiet=quiet):
+                    stock = self.fixture()
+                    stock.uc.mem_write(0x1152C, words(head))
+                    before = bytes(stock.uc.mem_read(0x1150C, 44))
+                    result = stock.invoke("ax_usb_msc_quiet_begin") if quiet else stock.start()
+                    self.assertEqual(result, -11)
+                    self.assertEqual(bytes(stock.uc.mem_read(0x1150C, 44)), before)
+                    self.assertEqual(stock.timer_events, [])
+                    self.assertNotIn("shutdown", stock.events)
+                    self.assertNotIn("initialize", stock.events)
+                    self.assertEqual(stock.word(0x1ABCC), 0x44AC)
+                    self.assertEqual(stock.word(COUNT), 17)
+                    self.assertFalse(stock.owned)
+                    self.assertEqual(stock.invoke("ax_usb_msc_quiet_end"), 0)
+
+    def test_timer_wheel_binding_is_verified_before_any_pause(self) -> None:
+        for address, value in (
+            (0x1BD44, TIMER_BEGIN + 4),
+            (0x1BD20, TIMER_END + 4),
+            (0x1BD48, TIMER_BEGIN - 4),
+            (0x1BD48, TIMER_END),
+            (0x1BD48, TIMER_BEGIN + 1),
+        ):
+            for quiet in (False, True):
+                with self.subTest(address=hex(address), value=hex(value), quiet=quiet):
+                    stock = self.fixture()
+                    stock.uc.mem_write(address, words(value))
+                    result = stock.invoke("ax_usb_msc_quiet_begin") if quiet else stock.start()
+                    self.assertEqual(result, -3)
+                    self.assertEqual(stock.word(0x1152C), TIMER_HEAD)
+                    self.assertEqual(stock.timer_events, [])
+                    self.assertFalse(stock.owned)
+                    self.assertEqual(stock.word(0x1ABCC), 0x44AC)
+                    self.assertEqual(stock.invoke("ax_usb_msc_quiet_end"), 0)
+
+    def test_timer_inflight_stop_keeps_published_module_and_dma(self) -> None:
+        stock = self.fixture()
+        stock.uc.mem_write(0x1ABD0, b"\0")
+        stock.uc.mem_write(0x11488, words(0))
+        self.assertEqual(stock.start(), 0)
+        self.assertEqual(stock.word(0x1152C), TIMER_HEAD)
+        published = stock.word(0x1ABCC)
+        stock.uc.mem_write(0x1152C, words(CALLBACK_STACK))
+        stock.events.clear()
+        stock.timer_events.clear()
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), -11)
+        self.assertEqual(stock.word(0x1152C), CALLBACK_STACK)
+        self.assertEqual(stock.word(0x1ABCC), published)
+        self.assertEqual(stock.word(COUNT), 19)
+        self.assertEqual(stock.events, [])
+        self.assertEqual(stock.timer_events, [])
+        # Synthetic callback return: the original dispatcher rearms the timer.
+        stock.uc.mem_write(0x1152C, words(TIMER_HEAD))
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+        self.assertEqual(stock.word(COUNT), 17)
+
+    def test_timer_inflight_configuration_cannot_start_backend_io(self) -> None:
+        stock = self.fixture()
+        stock.uc.mem_write(0x1ABD0, b"\0")
+        stock.uc.mem_write(0x11488, words(0))
+        self.assertEqual(stock.start(), 0)
+        stock.uc.mem_write(0x1152C, words(CALLBACK_STACK))
+        stock.events.clear()
+        stock.timer_events.clear()
+        self.assertEqual(stock.invoke("task_init", 0), -1)
+        self.assertEqual(stock.command(0x2A), -1)
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), -11)
+        self.assertEqual(stock.word(0x1152C), CALLBACK_STACK)
+        self.assertEqual(stock.word(COUNT), 19)
+        self.assertNotIn("write", stock.events)
+        self.assertNotIn("release", stock.events)
+        self.assertEqual(stock.timer_events, [])
+        stock.uc.mem_write(0x1152C, words(TIMER_HEAD))
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+
+    def test_timer_inflight_quiet_release_keeps_lease_until_callback_returns(self) -> None:
+        stock = self.fixture()
+        self.assertEqual(stock.invoke("ax_usb_msc_quiet_begin"), 0)
+        stock.uc.mem_write(0x1152C, words(CALLBACK_STACK))
+        stock.events.clear()
+        stock.timer_events.clear()
+        self.assertEqual(stock.invoke("ax_usb_msc_quiet_end"), -11)
+        self.assertEqual(stock.word(0x1152C), CALLBACK_STACK)
+        self.assertEqual(stock.timer_events, [])
+        self.assertEqual(stock.events, [])
+        stock.uc.mem_write(0x1152C, words(TIMER_HEAD))
+        self.assertEqual(stock.invoke("ax_usb_msc_quiet_end"), 0)
+        self.assertEqual(stock.timer_events, ["pause", "resume"])
+
+    def test_timer_inflight_resume_does_not_clear_our_pause_obligation(self) -> None:
+        stock = self.fixture()
+        self.assertEqual(stock.start(), 0)
+        stock.uc.mem_write(0x1152C, words(CALLBACK_STACK))
+        stock.timer_events.clear()
+        self.assertEqual(stock.invoke("resume_monitor"), -11)
+        self.assertEqual(stock.invoke("resume_monitor"), -11)
+        self.assertEqual(stock.word(0x1152C), CALLBACK_STACK)
+        self.assertEqual(stock.timer_events, [])
+        stock.uc.mem_write(0x1152C, words(0))
+        self.assertEqual(stock.invoke("resume_monitor"), 0)
+        self.assertEqual(stock.timer_events, ["resume"])
+        self.assertEqual(stock.word(0x1152C), TIMER_HEAD)
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+
+    def test_new_start_cannot_overwrite_an_unfinished_timer_restore(self) -> None:
+        stock = self.fixture()
+        stock.queue_failure = True
+        stock.resume_status = 13
+        self.assertEqual(stock.start(), -11)
+        self.assertEqual(stock.word(0x1152C), 0)
+        self.assertFalse(stock.owned)
+        self.assertEqual(stock.timer_events, ["pause", "resume"])
+        stock.events.clear()
+        stock.timer_events.clear()
+        for _ in range(2):
+            self.assertEqual(stock.start(), -11)
+            self.assertEqual(stock.word(0x1152C), 0)
+            self.assertEqual(stock.events, [])
+            self.assertFalse(stock.owned)
+        self.assertEqual(stock.timer_events, ["resume", "resume"])
+        stock.queue_failure = False
+        stock.resume_status = 0
+        self.assertEqual(stock.start(), 0)
+        self.assertEqual(stock.timer_events, ["resume", "resume", "resume", "pause"])
+        self.assertEqual(stock.word(COUNT), 19)
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+        self.assertEqual(stock.word(0x1152C), TIMER_HEAD)
+        self.assertEqual(stock.word(0x1ABCC), 0x44AC)
+        self.assertEqual(stock.word(COUNT), 17)
 
     def test_quiet_msc_returns_to_quiet_for_two_host_cycles_then_restores_hid(self) -> None:
         for cold in (False, True):
@@ -1082,7 +1235,7 @@ class DmaContract(unittest.TestCase):
                     if cold and cycle == 0:
                         # The original monitor observes the new VBUS edge and
                         # initializes our platform before SET_CONFIGURATION.
-                        self.assertEqual(stock.word(0x1152C), 0x1C000)
+                        self.assertEqual(stock.word(0x1152C), TIMER_HEAD)
                         stock.uc.mem_write(0x1ABD0, b"\x01")
                         stock.uc.mem_write(0x11488, words(2))
                         stock.uc.mem_write(0x800440B0, words(2))
@@ -1103,7 +1256,7 @@ class DmaContract(unittest.TestCase):
                 before = stock.events.count("initialize")
                 self.assertEqual(stock.invoke("ax_usb_msc_quiet_end"), 0)
                 self.assertEqual(stock.events.count("initialize"), before + 1)
-                self.assertEqual(stock.word(0x1152C), 0x1C000)
+                self.assertEqual(stock.word(0x1152C), TIMER_HEAD)
 
     def test_quiet_failed_msc_start_does_not_reenable_hid(self) -> None:
         for fault in ("allocate_status", "begin_status", "queue_failure", "late_pending"):
@@ -1181,7 +1334,7 @@ class DmaContract(unittest.TestCase):
         self.assertEqual(stock.word(COUNT), 17)
         self.assertEqual(stock.word(0x1152C), 0)
         self.assertEqual(stock.invoke("ax_usb_msc_quiet_end"), 0)
-        self.assertEqual(stock.word(0x1152C), 0x1C000)
+        self.assertEqual(stock.word(0x1152C), TIMER_HEAD)
 
     def test_quiet_cold_configuration_and_stop_require_monitor_actually_paused(self) -> None:
         stock = self.fixture()
@@ -1358,7 +1511,7 @@ class DmaContract(unittest.TestCase):
                     self.assertEqual(stock.invoke("ax_usb_msc_quiet_end"), 0)
                 self.assertEqual(stock.events.count("initialize"), 2)
                 self.assertEqual(stock.word(0x1ABCC), 0x44AC)
-                self.assertEqual(stock.word(0x1152C), 0x1C000)
+                self.assertEqual(stock.word(0x1152C), TIMER_HEAD)
                 self.assertEqual(stock.word(COUNT), 17)
                 self.assertEqual(bytes(stock.uc.mem_read(0x11488, 84)), otg)
 
@@ -1468,7 +1621,7 @@ class DmaContract(unittest.TestCase):
         stock.uc.mem_write(0x1ABC1, b"\x00")
         self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
         self.assertEqual(stock.events.count("release"), 1)
-        self.assertEqual(stock.word(0x1150C + 32), 0x1C000)
+        self.assertEqual(stock.word(0x1150C + 32), TIMER_HEAD)
 
     def test_queue_full_before_start_rolls_back_but_stop_retains_dma_for_retry(self) -> None:
         stock = self.fixture()

@@ -56,12 +56,39 @@ The existing USB layer's early prerequisites are observed separately with
 `python -m finalizer.observe --usb-admission-only ...`. This mode uses the exact
 already installed read-only F candidate, verifies its normal source binding,
 and reads the original platform/lifecycle bytes, all 38 SCSI callback words,
-monitor, worker count/queue pointer and MSC state prefix twice while stopped at
+the complete 44-byte monitor timer, worker count/queue pointer and MSC state prefix twice while stopped at
 the first F instruction. An explicit host stop escapes before `Panel.boot` can
 continue. No F allocation, USB initialization or foreground key is performed.
 A match is only a prerequisite: it does not prove the worker queue object's
 layout, controller initialization, DMA length, callback publication/detach or
 global writer exclusion. Diagnostic capture is neither park nor normal OFF.
+
+The original timer has a name pointer at +4, remaining ticks at +8, period at
++12, callback/input at +16/+20, active next/previous links at +24/+28,
+an active-list head pointer at +32 and created-list next/previous links at
++36/+40. The +8 value is a tick count, not an owner pointer. The admission
+report names these fields and records the complete object; it does not verify
+created-list membership, the timer wheel or callback retirement from the object
+alone. A nonzero +32 field proves only that the pointer is present in this
+snapshot: the original timer dispatcher can temporarily point it to a list
+head on the timer thread's stack while a callback runs. Pausing can clear this
+field before that callback returns. A zero +32 value alone therefore does not
+prove that an already started callback has retired. Frozen observations retain
+their original field names; new observations use `active_list_head_pointer`.
+
+The first frozen model observation on 2026-12-09 used the earlier 36-byte
+capture. All nine captured timer words were zero and the prerequisite gate
+rejected before the first F instruction executed. That raw run remains
+unchanged: it did not read the last two created-list words, execute a USB
+service or establish the complete timer lifecycle. Its old `owner` check label
+was inaccurate and must not be used as an ownership claim. New observations
+require 44 bytes and use the corrected field names.
+
+The original timer constructor can leave a timer inactive, but activating the
+original OTG callback early is a separate problem: connection transitions can
+reach objects normally constructed after the F fence. Creating it active and
+then pausing it leaves a callback window. Neither that sequence nor moving F
+past object restoration is an accepted early initialization path.
 
 The physical adapter is not linked yet. It must retain its 16 KiB SCSI callback
 stack, DMA allocation, 38-word callback binding and six-word quiet owner in the
