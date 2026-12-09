@@ -1,5 +1,8 @@
 #include "ax_archive_v2.h"
 #include "ax_sha256.h"
+#if defined(ASPEX_MAINTENANCE_MODULE)
+#include "maintenance_imports.h"
+#endif
 
 static uint32_t get32(const uint8_t* p) {
   return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;

@@ -4,9 +4,12 @@
 numeric jobs on Aspex's original-OS tasks. It rebuilds the pinned newlib release
 with dynamic reentrancy and real retargetable locks, reserves all task heaps
 before `main`, and gives each SDK-created job a private failure boundary.
-It requires the separately queried **ID 6, version 2** service, introduced in
-the experimental Core `0x30122` candidate. The ordinary standard-C and C++
-profiles retain their existing contracts.
+It requires the separately queried **ID 6, version 2** service and the original
+task entry alignment fix in **Core `0x30123` or later**. Experimental `0x30122`
+first exposed the service but has a known four-byte task-stack/64-bit varargs
+bug; it is not a supported Core for this profile. The ordinary standard-C and
+C++ profiles retain their existing contracts. ID 6 versioning checks the
+service contract, not the installed Runtime package's bug-fix version.
 
 This is a memory/numeric worker contract. Files, streams, display, keyboard,
 scope allocation, locale/environment mutation and process-wide exit-handler
@@ -180,10 +183,10 @@ For the checked example:
 
 | Owner/request | Bytes | Interpretation |
 |---|---:|---|
-| AXF initialized image | 41,376 | Linked code and initialized data |
+| AXF initialized image | 40,960 | Linked code and initialized data |
 | AXF BSS | 984 | Separate zeroed static data |
 | Foreground stack | 16,384 | Preserved declaration |
-| AXF loader request | 58,775 | 58,744-byte image/BSS/stack budget plus 31 bytes |
+| AXF loader request | 58,359 | 58,328-byte image/BSS/stack budget plus 31 bytes |
 | C arenas and two contexts | 17,527 API / 17,543 stock | 8 KiB foreground, two 4 KiB arenas, two contexts and alignment |
 | Native libc mutex | 67 stock | Runtime descriptor, original 44-byte control and alignment |
 | Each 8 KiB worker | 8,399 stock | Stack, Runtime descriptor, original 156-byte control and alignment |
@@ -216,6 +219,25 @@ foreground `errno`. This is real ARM code execution **under a fixture**, not an
 original-OS or physical-device acceptance claim. The independent AXF and its
 checkpoint contract are described in
 [`examples/c-workers/README.md`](examples/c-workers/README.md).
+
+The exact example AXF `730f6d426c80686392fdcc63d82464d461a88c1ad636dcd862449209340d41a1`
+also completed two invocations on original Rev 19148 firmware in the model
+with Core `0x30123`. Both runs passed numeric conversions, independent errors,
+cross-worker free, prevention of a restart with a published live allocation,
+isolated conversion OOM, successful reuse and cooperative finalization. All
+sixteen native tasks retired, both 58,359-byte application allocations were
+erased and released, and Core/Shell release, original HID and normal SAVE/OFF
+completed. [Exact identities and independent wire replay](../docs/development/c-workers-original-evidence.md)
+are separate from the synthetic fixture and from pending physical-device tests.
+
+### 中文运行范围
+
+该可选配置为原厂任务提供独立 C 数值上下文和预先分配的工作区，需要
+`0x30123` 或更新的 Runtime，以及 ID 6 的 v2 服务。`0x30122` 工程候选的
+原厂任务栈对齐存在已确认问题，不应配合本配置使用。原厂 Rev 19148 模型中的
+两次连续调用、真实内存不足恢复、跨任务释放、退出取消和完整 OFF 已通过；
+这些记录不能代替 Rev 17818 实体机验收。工作线程仍不允许访问文件、界面、
+键盘及前台全局状态。声明的堆和栈预算也不等于原厂必定能够提供的物理内存。
 
 Keep the rebuilt dependency's `COPYING.NEWLIB` and the applicable notices under
 `sdk/licenses/` when distributing linked applications.

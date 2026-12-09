@@ -4,7 +4,11 @@
 #include "ax_usb_msc.h"
 #include "aspex_text.h"
 #include "ax_storage_view.h"
+#if defined(ASPEX_MAINTENANCE_MODULE)
+#include "maintenance_imports.h"
+#endif
 
+#if !defined(ASPEX_SPLIT_MAINTENANCE) || defined(ASPEX_MAINTENANCE_MODULE)
 static void clear_surface(void* surface) {
   for (ax_i32 y = 0; y < 127; ++y)
     ax_services.line(surface, 0, y, 255, y, 0);
@@ -53,6 +57,8 @@ static void draw_view(void* surface, const struct ax_storage_presenter* presente
     text(surface, 8, 52, "Keep power on.");
   }
 }
+#endif
+#if !defined(ASPEX_MAINTENANCE_MODULE)
 ax_status ax_storage_status(void* context, struct ax_storage_status* output) {
   struct ax_service_scope* scope = ax_resource_scope(context);
   if (!scope || !output)
@@ -73,6 +79,8 @@ ax_status ax_storage_status(void* context, struct ax_storage_status* output) {
   }
   return result;
 }
+#endif
+#if !defined(ASPEX_SPLIT_MAINTENANCE) || defined(ASPEX_MAINTENANCE_MODULE)
 static ax_status storage_create(void* context, ax_u32 sectors,
                                 const struct ax_storage_presenter* presenter) {
   struct ax_service_scope* scope = ax_resource_scope(context);
@@ -231,7 +239,9 @@ ax_status ax_storage_session(void* context, ax_u32 sectors,
   return sectors ? storage_create(context, sectors, presenter)
                  : storage_transfer(context, presenter);
 }
+#endif
 
+#if !defined(ASPEX_MAINTENANCE_MODULE)
 ax_status ax_storage_resize(void* context, ax_u32 sectors) {
   struct ax_service_scope* scope = ax_resource_scope(context);
   if (!scope)
@@ -261,3 +271,4 @@ ax_status ax_storage_original_space(void* context, struct ax_storage_space* outp
   output->allocation_unit = space.bytes_per_sector * space.sectors_per_cluster;
   return AX_OK;
 }
+#endif

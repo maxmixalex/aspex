@@ -11,7 +11,11 @@ static ax_status migrate(void* context) {
 
 /* The private module keeps an ARM entry and has no imported symbol table.
  * All resident dependencies are borrowed API/ops tables for this call only. */
+#if defined(ASPEX_SPLIT_MAINTENANCE)
+uintptr_t ax_shell_dispatch(const struct ax_api* api, const struct ax_shell_ops* operations) {
+#else
 uintptr_t ax_runtime_dispatch(const struct ax_api* api, const struct ax_shell_ops* operations) {
+#endif
   if (active_operations)
     return (uintptr_t)AX_E_BUSY;
   if (!operations || operations->size < sizeof(*operations) || !operations->migrate_phase)

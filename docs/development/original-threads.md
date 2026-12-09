@@ -80,8 +80,14 @@ It checks aligned C entry plus exact original SP and `r4`–`r11` restoration,
 while executing real `%lld`/double `snprintf`, conversions, isolated `mprec`
 OOM, interleaved jobs and BUSY retirement. The old frozen fixture binary fails
 its `snprintf` check with four-byte entry alignment; the gate passes all four
-alignment/retirement combinations. This fixture still uses a synthetic
-scheduler; the running original-OS worker application is a separate gate.
+alignment/retirement combinations. This fixture uses a synthetic scheduler.
+The separate original-OS model gate subsequently passed on exact Core
+`0x30123`: two unchanged AXF invocations, sixteen original tasks and 256 correct
+64-bit integer/double formatting calls, followed by complete resource release,
+original HID and normal SAVE/OFF. An independent wire replay verifies the
+incoming four-byte alignment, aligned C entry and exact return-stack restoration.
+See [the exact C-worker evidence](c-workers-original-evidence.md); this is not
+physical Rev 17818 acceptance.
 
 Host ASan/UBSan tests model a callback that has returned but remains inside the
 original scheduler transition. They verify retention of all resources across

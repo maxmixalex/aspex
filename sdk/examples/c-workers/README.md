@@ -12,6 +12,7 @@ python apps/build.py --manifest sdk/examples/c-workers/manifest.json \
   --out build/c-workers --dist dist/c-workers
 ```
 
+Use Core `0x30123` or later, including its original-task stack alignment fix.
 The application requires ID 6 v2. If the Core has only v1 or the original
 allocator cannot reserve the declared arenas, entry fails without creating
 workers. Its loader ABI is still 1.8; the service query checks the additional
@@ -43,3 +44,12 @@ scope/image cleanup. Original-OS acceptance must also observe native task
 retirement, the retained mutex during finalization, successful arena release,
 Runtime scope/image release, display restoration and normal OFF. A build or
 synthetic ARM fixture cannot establish those original-OS phases.
+
+The exact unchanged AXF has now passed two consecutive original Rev 19148
+model invocations with Core `0x30123`, including native retirement, isolated
+OOM, cooperative finalization, complete erase/release, original HID and OFF.
+This computation-only application acquires no display surface: its restore
+ticket must remain zero and no redraw callback should be fabricated. The
+independent [original-system audit](../../../docs/development/c-workers-original-evidence.md)
+also decodes all register snapshots and the full erased images from raw RSP.
+Physical Rev 17818 support remains a separate validation requirement.

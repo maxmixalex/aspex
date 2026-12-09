@@ -46,6 +46,8 @@ from tests.test_graphics_services import compile_command as graphics_compile_com
 from tests.test_graphpad_objects import compile_command as graphpad_objects_compile_command
 from tests.test_home_input import compile_command as home_input_compile_command
 from tests.test_lcd_services_arm import build_command as lcd_arm_compile_command
+from tests.test_maintenance_lease import compile_command as maintenance_lease_compile_command
+from tests.test_module_resource import compile_command as module_resource_compile_command
 from tests.test_msc_tree_native import compile_command as msc_tree_compile_command
 from tests.test_objects import compile_command as objects_compile_command
 from tests.test_platform import platform_compile_command
@@ -434,7 +436,11 @@ def build(output: Path, env: dict[str, str]) -> None:
             "--experimental-services",
             "--instruction-set",
             "arm-thumb-v5tej",
+            "--optimize-size",
+            "z",
+            "--lto",
             "--split-shell",
+            "--split-maintenance",
             "--out",
             str(output / "runtime-paired"),
             "--dist",
@@ -639,6 +645,8 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(localization_compile_command(output / "analysis-shell-localization"))
     result.append(settings_compile_command(output / "analysis-shell-settings"))
     result.append(shell_module_compile_command(output / "analysis-shell-module"))
+    result.append(module_resource_compile_command(output / "analysis-module-resource"))
+    result.append(maintenance_lease_compile_command(output / "analysis-maintenance-lease"))
     result.append(shell_renderer_compile_command(output / "analysis-shell-renderer"))
     result.append(threads_compile_command(output / "analysis-threads"))
     result.append(sync_compile_command(output / "analysis-sync"))
@@ -877,7 +885,18 @@ def check_task(task: str, output: Path, env: dict[str, str]) -> None:
 
 def test_contracts(output: Path, env: dict[str, str]) -> None:
     """Run the maintained contracts against an already completed build."""
-    run([sys.executable, "-m", "unittest", "tests.test_shell_module", "-v"], env)
+    run(
+        [
+            sys.executable,
+            "-m",
+            "unittest",
+            "tests.test_shell_module",
+            "tests.test_module_resource",
+            "tests.test_maintenance_lease",
+            "-v",
+        ],
+        env,
+    )
     run(
         [
             sys.executable,
@@ -925,6 +944,17 @@ def test_contracts(output: Path, env: dict[str, str]) -> None:
             str(output / "runtime-paired"),
             "--out",
             str(output / "runtime-paired/arm-contract.json"),
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "integration/tests/check_maintenance_module.py",
+            "--build-dir",
+            str(output / "runtime-paired"),
+            "--out",
+            str(output / "runtime-paired/maintenance-contract.json"),
         ],
         env,
     )

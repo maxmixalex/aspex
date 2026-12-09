@@ -40,4 +40,8 @@ ax_status ax_usb_msc_stop(ax_u32 force);
 ax_status ax_usb_msc_quiet_begin(void);
 ax_status ax_usb_msc_quiet_end(void);
 
+/* Private maintenance-module retirement check, after synchronous returns.
+ * Also retries an outstanding original-monitor restoration; false pins owners. */
+int ax_usb_msc_unload_ready(void);
+
 #endif

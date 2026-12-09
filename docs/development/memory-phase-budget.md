@@ -268,8 +268,9 @@ physical pages, and rounding each live request up to a page would be misleading.
 
 Whole-run tracked stock requests peak at 228,700 bytes. The 69 successful API
 allocations all have matching releases; 570 stock allocations have 569 matching
-releases, with the recorded 420-byte Bootstrap owner remaining. At each failed
-engine return the physical pool is 8 free / 12 not locked / 63 locked, with all
+releases, with the recorded 420-byte Bootstrap owner remaining. At the failed
+32 KiB return the pool is 8 free / 12 not locked / 63 locked; the 48 KiB return
+is 7 / 12 / 63, with all
 temporary API owners gone. Final Core release is 19 / 67 / 8 and removes the
 74,575-byte Core request. USB has no physical checkpoint in this run. Normal
 OFF is reported by the completed run; full wire/save-profile acceptance remains
@@ -289,3 +290,53 @@ have 19 free / 67 not-locked / 8 locked physical pages and zero remaining
 tracked request bytes. Its ordinary Shell returns retain no module allocation.
 This is a release-boundary audit; command labels alone are still insufficient
 to identify the original Home view or establish physical-device acceptance.
+
+## Generic big-integer revision on the same Core30121
+
+The completed 60-command `aspex31-cas-bigint30121-run-r1` keeps the exact
+`5ca7abd4…` Core and baseline healthy seed, installs CAS r13 through ordinary
+USB and repeats the same expression at both ceilings. Both still receive
+original allocator NULL and return evaluation status 2. Each preserves the
+variable snapshot and subsequently evaluates `a+1 = 8`. The later ordinary
+calculation and explicit product Home confirmation complete separately.
+
+| First-failure evidence | Earlier r8, 32 / 48 KiB | Generic big-integer r13, 32 / 48 KiB |
+|---|---|---|
+| Failed API request | 8,263 B / 8,263 B | 12,567 B / 12,567 B |
+| Nested original request | 8,279 B / 8,279 B | 12,583 B / 12,583 B |
+| Physical free / not locked / locked | 2 / 6 / 69, both | 3 / 8 / 67, both |
+| Allocated unlocked / fixed-image candidates | 4 / 4, both | 5 / 5, both |
+| Class 2 virtual free / largest run | 27 / 15; 24 / 9 | 32 / 15, both |
+| Live temporary stock request bytes | 15,837 B, five blocks | 13,598 B, four blocks |
+| Live API payload, including engine | 112,588 B | 110,381 B |
+| Evaluator-reported peak | 14,044 B | 14,512 B |
+| Evaluator work polls | 17,636 | 15,913 |
+
+The r13 nested pairs are API 5284 → stock 5285 and API 7276 → stock 7277.
+The four live temporary stock requests are 3,263, 2,000, 2,000 and 6,335 bytes;
+their total is 2,239 bytes below the earlier failure checkpoint. The later
+12,583-byte request exceeds three pages. Eight not-locked pages, including
+five allocated cache candidates, is not an eight-page application heap.
+These observations remain consistent with the researched reserve constraint,
+but do not reveal the exact internal rejection branch or assign physical
+pages to these individual blocks.
+
+Both versions enter these evaluators with physical 0 / 12 / 63. R13 returns
+from both failures at 7 / 12 / 63 with no temporary API owners. Its observed
+whole-run stock-request peak is **230,052 bytes**, above r8's 228,700 bytes,
+even though its first-failure checkpoint has fewer live request bytes
+(226,845 versus 228,700). An earlier transient overlap explains why the
+failure checkpoint must not substitute for the ledger peak. The larger
+supervisor and engine requests also change the comparison: 40,607 / 96,863
+stock bytes versus 40,239 / 96,847, while each image retains its prior page
+class. The algorithm and 48 KiB selection do not yet demonstrate completion
+of this workload in the original environment.
+
+All 58 observed API allocations have matched releases. Of 450 stock
+allocations, 449 are released and only the recorded 420-byte Bootstrap owner
+remains. USB start/stop are physically sampled at 0 / 24 / 51 and
+7 / 31 / 44. Final Core release adds its nineteen pages and is observed at
+19 / 65 / 10; this run leaves the original `1/2` input present, so its final
+original-object state differs from r8's empty UI state at 19 / 67 / 8.
+Home identity, insertion and normal saved OFF use separate UI/wire evidence;
+these pool/owner results alone do not prove those outcomes.

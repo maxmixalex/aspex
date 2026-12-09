@@ -8,6 +8,10 @@
 #include "system_services.h"
 #include "ax_exchange.h"
 #include "ax_transfer.h"
+#if defined(ASPEX_SPLIT_MAINTENANCE)
+#include "maintenance_module.h"
+#include "ax_module_resource.h"
+#endif
 #if defined(ASPEX_EXPERIMENTAL_HOME_INPUT)
 #define LAUNCH_SUCCEEDED(status) ((status) >= 0)
 #define SESSION_SUCCEEDED(status) ((status) >= 0)
@@ -45,7 +49,11 @@ struct environment {
 static ax_status finish_scope(struct ax_service_scope* scope, struct ax_display_restore* restore) {
   ax_status status;
   do {
-    status = restore ? ax_services_end_deferred(scope, restore) : ax_services_end(scope);
+#if defined(ASPEX_SPLIT_MAINTENANCE)
+    status = ax_maintenance_scope_end(scope);
+    if (!status)
+#endif
+      status = restore ? ax_services_end_deferred(scope, restore) : ax_services_end(scope);
     if (status == AX_E_BUSY)
       ax_services.key_wait(100);
   } while (status == AX_E_BUSY);
@@ -384,7 +392,11 @@ static ax_status run_shell(const struct ax_boot_api* boot, const struct ax_api* 
       !(boot->capabilities & AX_BOOT_CAP_SHELL_MODULE) || !boot->shell_module)
     return AX_E_ABI;
   struct ax_module_image image = {0};
+#if defined(ASPEX_SPLIT_MAINTENANCE)
+  ax_status status = loader_status(ax_module_load_prefix(&ax_stock_io, boot->shell_module, &image));
+#else
   ax_status status = loader_status(ax_module_load(&ax_stock_io, boot->shell_module, &image));
+#endif
   if (status)
     return status;
   struct environment* environment = operations->context;
@@ -493,9 +505,22 @@ uintptr_t ax_runtime_session(const struct ax_boot_api* boot,
     return (uintptr_t)AX_E_ABI;
   if (request->argc || request->argv)
     return (uintptr_t)AX_E_ARGUMENT;
+#if defined(ASPEX_SPLIT_MAINTENANCE)
+  if (request->op != AX_BOOT_MAINTENANCE && request->op != AX_BOOT_SHELL)
+    return (uintptr_t)AX_E_ARGUMENT;
+  ax_status bound = ax_maintenance_source_bind(boot);
+  if (bound)
+    return (uintptr_t)bound;
+  uintptr_t result = request->op == AX_BOOT_MAINTENANCE ? startup_diagnostic(boot, request)
+                                                        : environment_session(boot);
+  while (ax_maintenance_source_end() == AX_E_BUSY)
+    ax_services.key_wait(100);
+  return result;
+#else
   if (request->op == AX_BOOT_MAINTENANCE)
     return startup_diagnostic(boot, request);
   if (request->op != AX_BOOT_SHELL)
     return (uintptr_t)AX_E_ARGUMENT;
   return environment_session(boot);
+#endif
 }

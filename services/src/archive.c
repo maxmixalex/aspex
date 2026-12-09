@@ -9,6 +9,9 @@
 #include "private.h"
 #include "archive_v2.h"
 #include <stddef.h>
+#if defined(ASPEX_MAINTENANCE_MODULE)
+#include "maintenance_imports.h"
+#endif
 
 struct archive_writer {
   struct ax_service_scope* scope;

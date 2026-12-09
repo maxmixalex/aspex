@@ -12,6 +12,7 @@ import hashlib
 import json
 import struct
 import sys
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol, TypedDict, cast
@@ -70,6 +71,9 @@ class ExecutionResult(TypedDict):
     publishes: int
     releases: int
     entry_states: list[EntryState]
+    resource_tail_omitted: bool
+    resident_image_bytes: int
+    corruption: str | None
 
 
 def symbols(path: Path) -> dict[str, int]:
@@ -80,7 +84,12 @@ def symbols(path: Path) -> dict[str, int]:
 
 
 def execute(
-    folder: Path, heap: int, *, short: bool = False, corrupt: bool = False
+    folder: Path,
+    heap: int,
+    *,
+    short: bool = False,
+    corrupt: bool = False,
+    fault: str | None = None,
 ) -> ExecutionResult:
     receipt = json.loads((folder / "build.json").read_text())
     core_elf, shell_elf = folder / "aspex-runtime.elf", folder / "aspex-shell.elf"
@@ -90,7 +99,47 @@ def execute(
     header = parse(raw)
     assert header["format"] == 2 and header["sha256"] == receipt["sha256"]
     child = raw[64 + header["image_bytes"] + 4 * header["reloc_count"] :]
-    shell = header["shell"]
+    shell = header["shell"].copy()
+    trimmed = bool(receipt.get("split_maintenance"))
+    resident = struct.unpack_from("<I", child, 84)[0] if trimmed else shell["image_bytes"]
+    omitted = shell["image_bytes"] - resident
+    failure_status = -15 if short else -7
+    if fault:
+        assert trimmed
+        changed = bytearray(child)
+        first_site = struct.unpack_from("<I", changed, 64 + shell["image_bytes"])[0]
+        if fault == "tail-target":
+            struct.pack_into("<I", changed, 64 + first_site, resident)
+            failure_status = -9
+        elif fault == "bss-end":
+            struct.pack_into(
+                "<I", changed, 64 + first_site, shell["image_bytes"] + shell["bss_bytes"]
+            )
+            failure_status = -9
+        elif fault == "tail-site":
+            struct.pack_into("<I", changed, 64 + shell["image_bytes"], resident)
+            failure_status = -9
+        elif fault == "old-directory":
+            struct.pack_into("<I", changed, 68, 0)
+            failure_status = -2
+        elif fault == "bad-entry":
+            struct.pack_into("<I", changed, 64, 0xEA000000 | ((resident - 8) // 4))
+            failure_status = -10
+        elif fault == "wrong-resource-abi":
+            struct.pack_into("<I", changed, 76, 1)
+            failure_status = -2
+        elif fault == "wrong-resource-version":
+            struct.pack_into("<I", changed, 80, shell["module_version"] - 1)
+            failure_status = -2
+        elif fault == "resource-overlap":
+            struct.pack_into("<I", changed, 84, resident - 8)
+            failure_status = -2
+        else:
+            raise AssertionError(f"unknown corruption {fault}")
+        struct.pack_into("<I", changed, 40, 0)
+        shell["crc32"] = zlib.crc32(changed)
+        struct.pack_into("<I", changed, 40, shell["crc32"])
+        child = bytes(changed)
     if corrupt:
         child = child[:64] + bytes([child[64] ^ 1]) + child[65:]
     source = read_arm_image(
@@ -144,7 +193,7 @@ def execute(
             machine.mem_write(c, child[b : b + result])
         elif address == ALLOCATE:
             assert a == DATA and not owned
-            assert b == shell["image_bytes"] + shell["bss_bytes"] + 7
+            assert b == resident + shell["bss_bytes"] + 7
             owned = b
             machine.mem_write(allocation, b"\xa5" * owned)
             result = allocation
@@ -155,7 +204,7 @@ def execute(
             freed += 1
             result = 0
         elif address == PUBLISH:
-            assert a == DATA and b == heap + 8 and c == shell["image_bytes"] and owned
+            assert a == DATA and b == heap + 8 and c == resident and owned
             published += 1
             result = 0
         else:
@@ -181,10 +230,12 @@ def execute(
         result = uc.reg_read(UC_ARM_REG_R0)
         return result if result < 0x80000000 else result - 0x100000000
 
-    status = invoke(CORE + core_symbols["ax_module_load"], io, descriptor, image)
-    if short or corrupt:
-        assert status == (-15 if short else -7), status
-        assert not owned and not published and freed == 1
+    loader = "ax_module_load_prefix" if trimmed else "ax_module_load"
+    status = invoke(CORE + core_symbols[loader], io, descriptor, image)
+    if short or corrupt or fault:
+        assert status == failure_status, status
+        expected_release = 1 if not trimmed or fault in ("tail-target", "bss-end") else 0
+        assert not owned and not published and freed == expected_release
         assert bytes(uc.mem_read(image, 20)) == bytes(20)
     else:
         assert status == 0 and published == 1 and owned
@@ -194,13 +245,18 @@ def execute(
             heap + 8,
             heap + 8,
             owned,
-            shell["image_bytes"],
+            resident,
         )
-        expected = bytearray(child[64 : 64 + shell["image_bytes"]])
-        for site in struct.unpack_from(f"<{shell['reloc_count']}I", child, 64 + len(expected)):
-            struct.pack_into(
-                "<I", expected, site, base + struct.unpack_from("<I", expected, site)[0]
-            )
+        expected = bytearray(child[64 : 64 + resident])
+        for site in struct.unpack_from(
+            f"<{shell['reloc_count']}I", child, 64 + shell["image_bytes"]
+        ):
+            assert site < resident
+            target = struct.unpack_from("<I", expected, site)[0]
+            assert target < resident or target >= shell["image_bytes"]
+            if target >= shell["image_bytes"]:
+                target -= omitted
+            struct.pack_into("<I", expected, site, base + target)
         assert bytes(uc.mem_read(base, len(expected))) == expected
         assert bytes(uc.mem_read(base + len(expected), shell["bss_bytes"])) == bytes(
             shell["bss_bytes"]
@@ -254,7 +310,10 @@ def execute(
             },
         ]
         for name in ("ax_migration_imports", "active_operations"):
-            assert bytes(uc.mem_read(base + shell_symbols[name], 4)) == bytes(4)
+            symbol = shell_symbols[name]
+            if symbol >= shell["image_bytes"]:
+                symbol -= omitted
+            assert bytes(uc.mem_read(base + symbol, 4)) == bytes(4)
         # Execute Core's real admission/busy lifecycle up to the opaque original
         # OS adapter. The migration algorithms themselves have a separate full
         # native-file/real-FatFs fault fixture through this same imports table.
@@ -305,6 +364,9 @@ def execute(
         "publishes": published,
         "releases": freed,
         "entry_states": states,
+        "resource_tail_omitted": trimmed,
+        "resident_image_bytes": resident,
+        "corruption": fault,
     }
 
 
@@ -316,6 +378,20 @@ def main() -> None:
     folder = args.build_dir.resolve()
     cases = [execute(folder, heap) for heap in (0x500000, 0x900000)]
     cases += [execute(folder, 0x500000, short=True), execute(folder, 0x900000, corrupt=True)]
+    if json.loads((folder / "build.json").read_text()).get("split_maintenance"):
+        cases += [
+            execute(folder, 0x500000, fault=fault)
+            for fault in (
+                "tail-target",
+                "bss-end",
+                "tail-site",
+                "old-directory",
+                "bad-entry",
+                "wrong-resource-abi",
+                "wrong-resource-version",
+                "resource-overlap",
+            )
+        ]
     report = {
         "schema": "aspex.shell-module.arm-contract.v1",
         "original_os_acceptance": False,

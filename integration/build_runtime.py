@@ -9,6 +9,7 @@ import json
 import os
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -16,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from storage.fetch_fatfs import fetch as fetch_fatfs
-from tools.axrt import pack
+from tools.axrt import pack, parse
 from tools.versions import project_versions
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -87,6 +88,14 @@ MIGRATION_SHELL_SOURCES = {
     "migration/src/native.c",
     "integration/migration_imports.c",
 }
+MAINTENANCE_SOURCES = {
+    "services/src/archive.c",
+    "services/src/archive_v2.c",
+    "migration/src/archive_v2.c",
+    "storage/src/usb_msc19148.c",
+    "storage/src/msc_entry.S",
+    "integration/maintenance_entry.c",
+}
 
 # Keep the current original-OS adapters and AXRT entry in ARM state. In the
 # optional mixed profile, also disable sibling calls in these C units so a
@@ -106,6 +115,7 @@ ARM_BOUNDARIES = {
     "storage/src/stock_space19148.c",
     "storage/src/usb_msc19148.c",
     "integration/shell_entry.c",
+    "integration/maintenance_entry.c",
 }
 # migration/src/native.c only calls the public backend and ax_native_stock_ops
 # adapters. Their original-OS calls stay in opaque ARM units (legacy.c and
@@ -132,6 +142,111 @@ def source_compiler_flags(
         # points; current LTO made it larger, so gains are pursued in Core.
         result.append("-fno-lto")
     return result
+
+
+def maintenance_resource_source(package: Path, version: int) -> str:
+    """Wrap one independently linked AXRT as opaque Shell rodata, never code."""
+    metadata = parse(package.read_bytes())
+    if metadata["format"] != 1 or metadata["module_version"] != version:
+        raise ValueError("maintenance resource identity")
+    return f""".syntax unified
+.arm
+.section .text.ax_runtime_dispatch,"ax",%progbits
+.balign 8
+.global ax_runtime_dispatch
+.type ax_runtime_dispatch,%function
+ax_runtime_dispatch:
+  b ax_shell_dispatch
+.size ax_runtime_dispatch, .-ax_runtime_dispatch
+  .word 0x31524d41, 32, 2, {version}
+  .word ax_maintenance_package - ax_runtime_dispatch, {metadata["file_bytes"]}, {metadata["crc32"]}, 0
+.section .ax_resources,"a",%progbits
+.balign 8
+.global ax_maintenance_package
+.type ax_maintenance_package,%object
+ax_maintenance_package:
+  .incbin {json.dumps(str(package))}
+.size ax_maintenance_package, .-ax_maintenance_package
+.section .note.GNU-stack,"",%progbits
+"""
+
+
+def verify_shell_resource(elf: Path, shell: bytes, package: bytes) -> dict[str, int]:
+    """Prove that dropping this exact linked tail changes only ABS32 BSS values."""
+    from elftools.elf.elffile import ELFFile
+    from elftools.elf.relocation import RelocationSection
+    from elftools.elf.sections import SymbolTableSection
+
+    metadata, resource = parse(shell), parse(package)
+    branch, magic, size, abi, version, prefix, count, crc, reserved = struct.unpack_from(
+        "<9I", shell, 64
+    )
+    image, bss = metadata["image_bytes"], metadata["bss_bytes"]
+    if (
+        metadata["entry_offset"]
+        or branch & 0xFF000000 != 0xEA000000
+        or (magic, size, abi, version, count, crc, reserved)
+        != (0x31524D41, 32, 2, resource["module_version"], len(package), resource["crc32"], 0)
+        or version != metadata["module_version"]
+        or prefix < 40
+        or prefix % 8
+        or prefix + count > image
+        or image - prefix - count >= 8
+        or shell[64 + prefix : 64 + prefix + count] != package
+        or any(shell[64 + prefix + count : 64 + image])
+    ):
+        raise ValueError("private Shell resource directory/tail mismatch")
+    displacement = (branch & 0xFFFFFF) * 4
+    if displacement & 0x2000000:
+        displacement -= 0x4000000
+    if not 36 <= 8 + displacement <= prefix - 4:
+        raise ValueError("Shell branch enters the resource or directory")
+    for site in struct.unpack_from(f"<{metadata['reloc_count']}I", shell, 64 + image):
+        target = struct.unpack_from("<I", shell, 64 + site)[0] & ~1
+        if not 36 <= site <= prefix - 4 or prefix <= target < image:
+            raise ValueError("Shell relocation reaches the resource or directory")
+    with elf.open("rb") as source:
+        linked = ELFFile(source)
+        readonly = linked.get_section_by_name(".rodata")
+        if readonly is None or int(readonly["sh_flags"]) & 1:
+            raise ValueError("Shell resource must belong to immutable rodata")
+        relative_directory = 0
+        for section in linked.iter_sections():
+            if not isinstance(section, RelocationSection):
+                continue
+            owner = linked.get_section(section["sh_info"])
+            if not int(owner["sh_flags"]) & 2:
+                continue
+            symbols = linked.get_section(section["sh_link"])
+            if not isinstance(symbols, SymbolTableSection):
+                raise TypeError("Shell relocation symbol table missing")
+            for relocation in section.iter_relocations():
+                kind, site = int(relocation["r_info_type"]), int(relocation["r_offset"])
+                symbol = symbols.get_symbol(relocation["r_info_sym"])
+                target = int(symbol["st_value"]) & ~1
+                if (
+                    kind == 3
+                    and site == 20
+                    and symbol.name == "ax_maintenance_package"
+                    and target == prefix
+                ):
+                    relative_directory += 1
+                    continue  # Link-resolved integer offset; never an AXRT relocation/pointer.
+                if site >= prefix or (prefix <= target < image) or (kind == 3 and target >= image):
+                    raise ValueError("ELF relocation is incompatible with an omitted resource tail")
+        if relative_directory != 1:
+            raise ValueError("Shell directory lacks its unique link-resolved offset")
+    return {
+        "directory_abi": abi,
+        "prefix_bytes": prefix,
+        "resource_tail_offset": prefix,
+        "resource_file_bytes": count,
+        "omitted_tail_bytes": image - prefix,
+        "original_bss_offset": image,
+        "bss_bytes": bss,
+        "resident_bss_offset": prefix,
+        "resident_allocation_bytes": prefix + bss + 7,
+    }
 
 
 def main() -> None:
@@ -190,12 +305,20 @@ def main() -> None:
         help="build an AXRT v2 Core/Shell pair; requires Bootstrap ABI 1.5",
     )
     parser.add_argument(
+        "--split-maintenance",
+        action="store_true",
+        help="opt-in private USB/archive module stored inside the v2 Shell resource; "
+        "requires --split-shell and original-OS phase acceptance",
+    )
+    parser.add_argument(
         "--experimental-memory-reserve",
         action="store_true",
         help="experimentally reject new allocations below seven original not-locked pages; "
         "not a general original-service memory guarantee",
     )
     args = parser.parse_args()
+    if args.split_maintenance and not args.split_shell:
+        parser.error("--split-maintenance requires --split-shell")
     sources = [*SOURCES]
     if args.experimental_home_input:
         sources += ["runtime/src/home_input.c"]
@@ -205,6 +328,13 @@ def main() -> None:
             "integration/shell_entry.c",
             "integration/migration_host.c",
             "integration/migration_imports.c",
+        ]
+    if args.split_maintenance:
+        sources += [
+            "runtime/src/module_resource.c",
+            "integration/maintenance.c",
+            "integration/maintenance_host.c",
+            "integration/maintenance_entry.c",
         ]
     out, dist = args.out.resolve(), args.dist.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -279,6 +409,8 @@ def main() -> None:
         flags.append("-DASPEX_EXPERIMENTAL_MEMORY_RESERVE=1")
     if args.split_shell:
         flags.append("-DASPEX_SPLIT_SHELL=1")
+    if args.split_maintenance:
+        flags += ["-DASPEX_SPLIT_MAINTENANCE=1", f"-DASPEX_MAINTENANCE_VERSION={args.version}"]
     tracked = {
         *sources,
         "integration/module.ld",
@@ -331,6 +463,8 @@ def main() -> None:
             source_flags = source_compiler_flags(src, args.instruction_set, flags, lto=args.lto)
             if args.split_shell and src in MIGRATION_SHELL_SOURCES:
                 source_flags.append("-DASPEX_MIGRATION_MODULE=1")
+            if args.split_maintenance and src in MAINTENANCE_SOURCES:
+                source_flags.append("-DASPEX_MAINTENANCE_MODULE=1")
             run(
                 [
                     cc,
@@ -366,7 +500,75 @@ def main() -> None:
                 ]
             )
 
+        maintenance_report = None
+        resource_object = None
+        if args.split_maintenance:
+            # Aggregate copies can become memcpy after LTO's symbol pass.
+            # Keep this tiny compiler-support object visible to final codegen.
+            maintenance_support = out / "maintenance-support.o"
+            run(
+                [
+                    cc,
+                    *source_compiler_flags("integration/support.c", args.instruction_set, flags),
+                    "-fno-lto",
+                    "-std=c11",
+                    "-c",
+                    "integration/support.c",
+                    "-o",
+                    maintenance_support,
+                ]
+            )
+            transfer_object = out / "maintenance-usb-transfer.o"
+            run(
+                [
+                    cc,
+                    *source_compiler_flags(
+                        "services/src/usb_transfer.c", args.instruction_set, flags, lto=args.lto
+                    ),
+                    "-DASPEX_MAINTENANCE_MODULE=1",
+                    "-std=c11",
+                    *["-I" + path for path in includes],
+                    "-c",
+                    "services/src/usb_transfer.c",
+                    "-o",
+                    transfer_object,
+                ]
+            )
+            maintenance_elf = out / "aspex-maintenance.elf"
+            link(
+                maintenance_elf,
+                [obj for source, obj in objects.items() if source in MAINTENANCE_SOURCES]
+                + [transfer_object, maintenance_support],
+            )
+            maintenance_package = out / "aspex-maintenance.axrt"
+            maintenance_report = pack(
+                maintenance_elf,
+                maintenance_package,
+                args.version,
+                instruction_set=args.instruction_set,
+            )
+            (out / "maintenance-symbols.txt").write_text(
+                run([args.toolchain_prefix + "nm", "-n", maintenance_elf])
+            )
+            resource_source = out / "shell-resource.S"
+            resource_source.write_text(
+                maintenance_resource_source(maintenance_package, args.version)
+            )
+            resource_object = out / "shell-resource.o"
+            run(
+                [
+                    cc,
+                    *source_compiler_flags(
+                        "shell-resource.S", args.instruction_set, flags, lto=args.lto
+                    ),
+                    "-c",
+                    resource_source,
+                    "-o",
+                    resource_object,
+                ]
+            )
         shell_data = None
+        shell_resource = None
         if args.split_shell:
             shell_elf = out / "aspex-shell.elf"
             link(
@@ -376,7 +578,8 @@ def main() -> None:
                     for source, obj in objects.items()
                     if source in SHELL_SOURCES | MIGRATION_SHELL_SOURCES
                     or source in ("integration/support.c", "integration/shell_entry.c")
-                ],
+                ]
+                + ([resource_object] if resource_object else []),
             )
             shell_package = out / "aspex-shell.axrt"
             pack(shell_elf, shell_package, args.version, instruction_set=args.instruction_set)
@@ -384,6 +587,10 @@ def main() -> None:
                 run([args.toolchain_prefix + "nm", "-n", shell_elf])
             )
             shell_data = shell_package.read_bytes()
+            if args.split_maintenance:
+                shell_resource = verify_shell_resource(
+                    shell_elf, shell_data, (out / "aspex-maintenance.axrt").read_bytes()
+                )
             link(
                 elf,
                 [
@@ -391,6 +598,7 @@ def main() -> None:
                     for source, obj in objects.items()
                     if source not in SHELL_SOURCES | MIGRATION_SHELL_SOURCES
                     and source != "integration/shell_entry.c"
+                    and not (args.split_maintenance and source in MAINTENANCE_SOURCES)
                 ],
             )
         else:
@@ -439,6 +647,14 @@ def main() -> None:
                 else []
             ),
             split_shell=args.split_shell,
+            split_maintenance=args.split_maintenance,
+            maintenance=maintenance_report,
+            shell_resource=shell_resource,
+            maintenance_elf_sha256=(
+                hashlib.sha256((out / "aspex-maintenance.elf").read_bytes()).hexdigest()
+                if args.split_maintenance
+                else None
+            ),
             migration_in_shell=args.split_shell,
             migration_host_abi=1 if args.split_shell else None,
             shell_elf_sha256=(

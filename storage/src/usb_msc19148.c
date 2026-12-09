@@ -1,6 +1,9 @@
 #include "ax_usb_msc.h"
 #include "stock_memory.h"
 #include "msc_stack.h"
+#if defined(ASPEX_MAINTENANCE_MODULE)
+#include "maintenance_imports.h"
+#endif
 
 #define USB_PLATFORM 0x0001abccu
 #define USB_INITIALIZED 0x0001abd0u
@@ -901,3 +904,19 @@ ax_status ax_usb_msc_stop(ax_u32 force) {
   ax_status resumed = quiet.owned ? AX_OK : resume_monitor();
   return result != AX_OK ? result : ended != AX_OK ? ended : resumed;
 }
+#if defined(ASPEX_MAINTENANCE_MODULE)
+int ax_usb_msc_unload_ready(void) {
+  /* The caller is the foreground after a synchronous API return. Every
+   * successfully queued worker handoff waits for its original worker to
+   * finish; a failed enqueue published no callback. Never infer retirement
+   * from a timeout or from the original not-locked physical-page count. */
+  if (usb.active || usb.busy || usb.scsi_stack_owner || ax_usb_scsi_stack || usb.dma_owner ||
+      quiet.owned)
+    return 0;
+  /* A failed start/stop may have detached callbacks but still own a paused
+   * original monitor. Retry its existing idempotent restoration, retaining
+   * this module and the caller's scope until it succeeds. Quiet end may have
+   * restored the same timer already; resume_monitor then only clears our flag. */
+  return !usb.monitor_paused || resume_monitor() == AX_OK;
+}
+#endif
