@@ -34,6 +34,7 @@ each SDK extraction. Ordinary C builds do not require the optional C++ inputs.
 | Add containers and RAII | [Optional synchronous C++17](cpp-profile.md) |
 | Discover text, batch graphics and display requests | [Versioned native services](native-services.md) |
 | Convert Unicode or draw images, math and LCD controls | [Application-side static libraries](optional-libraries.md) |
+| Edit natural mathematics, preserve unfinished drafts and reuse exact source | [Natural mathematics](natural-math.md), [independent example](examples/natural-math/README.md) |
 | Process larger data with a bounded cache | [Explicit paged storage](paged-memory.md), [Memory Benchmark](examples/memory-benchmark/README.md) |
 | Explicitly load and retire executable phases | [Synchronous overlays](overlays.md) |
 | Read current original variables and lists | [Copied original objects](../docs/development/original-objects.md), [probe source](examples/original-objects/main.c) |

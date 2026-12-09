@@ -28,6 +28,8 @@ PYTHON_SOURCES = [
     "tools/check_cpp_profile.py",
     "tools/project.py",
     "sdk/examples/optional-libraries/tests/check_optional_arm.py",
+    "sdk/examples/natural-math/check_natural_arm.py",
+    "sdk/tests/check_mathedit_arm.py",
     "tests/test_cpp_profile.py",
     "tests/test_cpp_sync.py",
     "tests/test_optional_example_gate.py",
@@ -40,6 +42,7 @@ CPP_SOURCES = [
     "sdk/examples/cpp-hello/main.cpp",
     "sdk/examples/cpp-sync/main.cpp",
     "sdk/tests/cpp_contract.cpp",
+    "sdk/tests/math_linkage.cpp",
 ]
 
 
@@ -144,9 +147,6 @@ def check(output: Path, cpp: Path, prefix: str) -> None:
             expected_cpp = {
                 str((ROOT / source).resolve()) for source in CPP_SOURCES if source.endswith(".cpp")
             }
-            if checked != expected_cpp:
-                raise ValueError("C++ analysis coverage differs from the maintained sources")
-
             sample = output / "sample-dist/cpp-hello-0.1.0.axf"
             run(
                 [
@@ -279,6 +279,59 @@ def check(output: Path, cpp: Path, prefix: str) -> None:
                 cwd=kit,
                 isolated=True,
             )
+            run(
+                [
+                    sys.executable,
+                    "-I",
+                    str(kit / "sdk/examples/natural-math/check_natural_arm.py"),
+                    "--toolchain-prefix",
+                    prefix,
+                    "--out",
+                    str(output / "natural-sdk"),
+                ],
+                cwd=kit,
+                isolated=True,
+            )
+            natural = load_object(output / "natural-sdk/contract.json")
+            for raw in list_value(natural["commands"]):
+                command = [str_value(value) for value in list_value(raw)]
+                if "-c" not in command:
+                    continue
+                at = command.index("-c")
+                natural_source = Path(command[at + 1])
+                relative = natural_source.relative_to(kit)
+                if relative != Path("sdk/tests/math_linkage.cpp"):
+                    raise ValueError("Unexpected standalone C++ math contract source")
+                if natural_source.read_bytes() != (ROOT / relative).read_bytes():
+                    raise ValueError("Standalone C++ contract differs from packaged source")
+                run(
+                    [
+                        "clang-tidy",
+                        str(natural_source),
+                        "--config-file=" + str(ROOT / ".clang-tidy"),
+                        "--",
+                        "--target=arm-none-eabi",
+                        *command[1:at],
+                    ],
+                    cwd=kit,
+                    isolated=True,
+                )
+                checked.add(str((ROOT / relative).resolve()))
+            if checked != expected_cpp:
+                raise ValueError("C++ analysis coverage differs from the maintained sources")
+            run(
+                [
+                    sys.executable,
+                    "-I",
+                    str(kit / "sdk/tests/check_mathedit_arm.py"),
+                    "--toolchain-prefix",
+                    prefix,
+                    "--out",
+                    str(output / "natural-editor-arm"),
+                ],
+                cwd=kit,
+                isolated=True,
+            )
             report.update(
                 {
                     "arm_contract": load_object(output / "arm-contract.json"),
@@ -296,9 +349,14 @@ def check(output: Path, cpp: Path, prefix: str) -> None:
                     "optional_example_arm_contract": load_object(
                         output / "optional-example-arm/arm-contract.json"
                     ),
+                    "natural_math_sdk_contract": natural,
+                    "natural_editor_arm_contract": load_object(
+                        output / "natural-editor-arm/contract.json"
+                    ),
                     "optional_examples_without_cpp_inputs": [
                         "optional-libraries",
                         "memory-benchmark",
+                        "natural-math",
                     ],
                 }
             )

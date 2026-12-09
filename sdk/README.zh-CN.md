@@ -43,6 +43,7 @@ glibc 2.38+。完整源码中的测试任务另外需要开发依赖。正常清
 | 可选服务 | [查询与生命周期](native-services.md)，服务查询存在不等于提供程序可用 |
 | 原厂字体／UTF-8 | [文字服务](native-services.md#text-and-language)，或独立 `unicode` 编解码库 |
 | 软件绘图、数学布局 | [可选库](optional-libraries.md)：`softgfx`、`mathui`；只链接应用所选库 |
+| 自然数学编辑、未完成草稿、精确原文复用 | [数学公共契约](natural-math.md)、[独立示例与验证](examples/natural-math/README.md)；不含 CAS 引擎 |
 | 有界大数据 | [显式分页](paged-memory.md#中文用法与边界)，通过字节偏移与短期 page view 访问 |
 | 显式装入并卸载代码阶段 | [同步覆盖模块](overlays.md)，缺少 ID8 时返回不可用 |
 | C 数值工作线程、独立 errno 与作业内存恢复 | [显式 newlib 工作线程配置](newlib-workers.md)、[完整示例](examples/c-workers/README.md)，需 ID6 v2 |

@@ -510,6 +510,16 @@ class PlatformDistribution(unittest.TestCase):
             "toolchain/newlib-threads.json",
             "sdk/include/ax_softgfx.h",
             "sdk/include/ax_mathui.h",
+            "sdk/include/ax_mathdoc.h",
+            "sdk/include/ax_mathedit.h",
+            "sdk/natural-math.md",
+            "sdk/examples/natural-math/main.c",
+            "sdk/examples/natural-math/manifest.json",
+            "sdk/examples/natural-math/README.md",
+            "sdk/examples/natural-math/check_natural_arm.py",
+            "sdk/tests/check_mathedit_arm.py",
+            "sdk/tests/mathedit_arm_fixture.c",
+            "sdk/tests/math_linkage.cpp",
             "sdk/examples/optional-libraries/main.c",
             "sdk/examples/optional-libraries/tests/check_optional_arm.py",
             "sdk/optional-libraries.md",
@@ -562,6 +572,10 @@ class PlatformDistribution(unittest.TestCase):
                         self.assertEqual(entries[name], header.read_bytes(), name)
         self.assertGreater(len(entries["sdk/licenses/newlib.txt"]), 1000)
         self.assertNotIn("apps/src/files.c", entries)
+        self.assertFalse(any(name.startswith("companions/") for name in entries))
+        natural = json.loads(entries["sdk/examples/natural-math/manifest.json"])["apps"][0]
+        self.assertEqual(natural["sdk_libraries"], ["mathui", "softgfx", "uikit"])
+        self.assertNotIn("cxx_profile", natural)
 
     def test_sdk_guides_have_closed_links_and_a_content_receipt(self) -> None:
         entries = sdk_entries("3.1.0")
@@ -664,6 +678,8 @@ class PlatformDistribution(unittest.TestCase):
                 "sdk/examples/overlay-pipeline/build_pipeline.py",
                 "sdk/tests/check_overlay.py",
                 "sdk/examples/optional-libraries/tests/check_optional_arm.py",
+                "sdk/examples/natural-math/check_natural_arm.py",
+                "sdk/tests/check_mathedit_arm.py",
                 "runtime/tools/axf.py",
                 "tools/axrt.py",
                 "toolchain/install.py",

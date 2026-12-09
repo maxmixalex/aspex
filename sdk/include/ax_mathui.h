@@ -94,8 +94,8 @@ int axm_layout_natural(const struct axm_tree*, struct axm_box*, size_t count, ui
                        size_t bytes);
 int axm_render_natural(const struct axm_tree*, const struct axm_box*, int32_t x, int32_t baseline,
                        const struct axm_painter*);
-/* Bounded conventional CAS text: sqrt, power, quotient,2x2 tuple, definite
- * integral(body,var,lo,hi),sum(body,var,lo,hi). Empty leaves are invalid. */
+/* Bounded Eigenmath text: sqrt, power, quotient,2x2 tuple, definite
+ * defint(body,var,lo,hi),sum(var,lo,hi,body). Empty leaves are invalid. */
 int axm_serialize(const struct axm_tree*, char* output, size_t capacity);
 /* Child counts are public for applications traversing a validated tree.
  * New slots: derivative(body,var,order); limit(body,var,target,direction);

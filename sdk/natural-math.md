@@ -8,6 +8,24 @@ None links an evaluator, GPL source, Runtime service, resident allocation, or
 Core registration. Existing `axm_node`/`axm_tree` fields and original enum values
 are unchanged. Existing applications only pull the archive members they use.
 
+| Public header | Responsibility and ownership |
+| --- | --- |
+| `ax_mathui.h` | Caller-owned nodes, validation, neutral/Eigenmath serialization and natural layout/painter callbacks |
+| `ax_mathdoc.h` | Bounded source parser, exact byte spans and logical subexpression navigation; the source must outlive this low-level document |
+| `ax_mathedit.h` | Allocator-backed editor; copies imported source, manages transactions, caret/selection, history and checkpoints |
+| `aspex_unicode.h` | Separate optional `unicode` archive for UTF-8/UTF-16 encoding; no fonts, parser or evaluator |
+
+These headers supply their own `extern "C"` guards. Include them normally from
+C or C++; compile the implementation as C and link `libaspex_mathui.a` (and
+`libaspex_unicode.a` when used). Application manifests select the archives with
+`sdk_libraries`; they do not need to list the four math implementation files.
+C++ applications additionally use the [documented C++ profile](cpp-profile.md).
+The bundled C++ linkage contract calls the C-built archives directly without a
+C++ standard library, exceptions or RTTI.
+Use the same ARM ABI for both languages: the pinned bare-metal GCC uses short
+enums. The linkage fixture explicitly selects `-fshort-enums` and checks the
+42-byte `axm_node` layout before calling the C archive.
+
 The model covers fractions, powers, square/indexed roots, subscripts, grouped
 expressions, absolute values, definite/indefinite integrals, derivative orders,
 sums/products, directed limits, rectangular matrices, vectors, lists, equations,
@@ -42,6 +60,12 @@ Unsupported UTF-8 input is rejected without replacing the current document.
 Symbol templates and the ASCII neutral vocabulary provide mathematical glyphs
 without passing UTF-8 byte lengths to an ASCII painter. Named Greek variables
 also become symbols when a source document is imported.
+The `unicode` archive does not make arbitrary Unicode valid math input: it
+converts bounded code units and reports byte/code-unit counts, not glyph widths.
+Its conversions neither add a NUL terminator nor choose replacement characters.
+Use `axme_insert_symbol(editor, "theta")` or
+`axme_insert_constant(editor, "pi")` for mathematical glyphs. General UI labels
+may separately use the [native text service](native-services.md#text-and-language).
 
 ## Ownership and limits
 
@@ -79,6 +103,18 @@ or malformed ASCII syntax becomes balanced raw text and returns
 `AXME_FALLBACK`; the exact original source remains available. A successful edit
 invalidates that original spelling and produces an unambiguous neutral form.
 Allocation failure returns `AXM_FULL` and leaves the previous editor intact.
+`AXME_FALLBACK` is a positive success status: render the retained raw text and
+let the application decide whether its selected engine accepts it. It does not
+certify the syntax or convert it into a supported mathematical structure.
+Unsupported non-ASCII bytes return `AXM_UNSUPPORTED` and preserve the old document.
+
+`AXM_OK` is zero; `AXM_INVALID`, `AXM_FULL`, `AXM_RANGE` and
+`AXM_UNSUPPORTED` are negative. Check each operation's status before using new
+layout/output. Node indices and layout boxes may change after any successful
+edit; retain selection through the editor or a checkpoint rather than saving
+raw pointers. The allocator must return suitably aligned, disjoint live blocks
+or NULL, and its release callback must reliably release each owned block.
+Destroy a successfully initialized editor exactly once when its owner exits.
 
 Left/right cross field edges, and up/down use layout positions. Right from a
 completed final field reaches the enclosing structure's outside insertion
@@ -123,6 +159,52 @@ before replacing the editor. All truncated checkpoints in the host fixture are
 rejected atomically. A checkpoint preserves editing structure and raw fallback
 bytes; the separately available original source spelling is not duplicated in it.
 
+For a durable draft, first measure the checkpoint with a NULL output, reserve
+exactly the returned capacity, and write the completed buffer only on success:
+
+```c
+size_t bytes = 0;
+int status = axme_checkpoint_export(editor, NULL, 0, &bytes);
+if (status == AXM_OK && bytes <= draft_capacity) {
+    status = axme_checkpoint_export(editor, draft, draft_capacity, &bytes);
+    if (status == AXM_OK) {
+        /* Persist bytes - 1 bytes; the final NUL is not part of import length. */
+    }
+}
+/* After initializing a new editor, validate/import the saved bytes: */
+status = axme_checkpoint_import(editor, saved_draft, saved_length);
+```
+
+The application supplies the file or overlay record and handles its own write
+errors. Keep the old durable draft until a complete new one is saved. Import
+does not restore undo history; it restores the current editing state. An 8 KiB
+buffer is an example budget, not a bound for every 65,534-node tree. Measure
+arbitrary checkpoints and reject a draft that exceeds the chosen budget.
+
+## Keyboard integration
+
+The SDK consumes editing commands, not physical key events. An application
+maps its own key scheme and modifiers; one user action should call one
+transactional operation. The standalone example uses this complete mapping:
+
+| Physical key (`AX_KEY_*`) | Numeric code | Example action |
+| --- | --- | --- |
+| F1 | 0 | Load the next neutral sample |
+| F2 | 1 | `axme_wrap(editor, AXM_ROOT)` |
+| F3 | 2 | `axme_power(editor, "2")`, one square/undo transaction |
+| F4 / F5 | 3 / 4 | `axme_undo` / `axme_redo` |
+| F6 / ON_C | 5 / 46 | Destroy the editor and restore the managed screen |
+| UP / RIGHT / LEFT / DOWN | 9 / 10 / 14 / 15 | `axme_move` with the corresponding direction |
+
+A text-entry application maps digits/operators to `axme_insert`, Backspace to
+`axme_backspace`, Delete to `axme_delete`, and template keys to `axme_wrap`,
+`axme_function` or `axme_container`. Use the atomic square operation above
+instead of a wrap followed by a second insertion. Function names and argument
+counts are application policy; the SDK does not assign the SIN/COS/TAN keys or
+invoke an evaluator. After a successful move or edit, call `axme_scroll` with
+the actual pane dimensions, draw at `(-scroll_x, -scroll_y)`, and use
+`axme_cursor_position` for the caret. Clip both painter callbacks to the pane.
+
 ## Explicit dialects
 
 | Structure | Neutral form | Eigenmath export |
@@ -132,7 +214,7 @@ bytes; the separately available original source spelling is not duplicated in it
 | Absolute value | `abs(body)` | Same |
 | Derivative | `d(body,var,order)` | Same |
 | Integral | `integral(body,var)` / `defint(body,var,lo,hi)` | Same |
-| Sum / product | `sum` / `product(body,var,lo,hi)` | Same |
+| Sum / product | `sum(body,var,lo,hi)` / `product(body,var,lo,hi)` | `sum(var,lo,hi,body)` / `product(var,lo,hi,body)` |
 | Limit | `limit(body,var,target,direction)` | Same call; the engine determines its supported forms |
 | Equation / system | `eq(left,right)` / `system(...)` | Standalone values unsupported; explicit `solve`/`nsolve` first arguments become residuals |
 | List | `list(...)` | Unsupported; never coerced to a tensor |
@@ -155,6 +237,15 @@ keeping a second fixed-size document scratch buffer. Edits discard original
 spans; undo restores them together with the original source. Checkpoints retain
 logical structure rather than duplicating the original spelling.
 
+Imported Eigenmath expressions must pass `AXD_PARSE_EIGENMATH` to `axme_load`
+(or `axd_parse_ex`). This explicitly distinguishes the engine's aggregate
+argument order from the neutral order above, including nested calls, while
+preserving exact source spans. `AXME_EIGENMATH` exports the engine order;
+`AXME_NEUTRAL` exports the neutral order. When switching an editable expression
+to a linear CAS input, use the engine dialect: `AXME_SOURCE` may contain neutral
+syntax after an edit. A byte span from an engine source belongs to that original
+string, not to a newly serialized neutral or engine string.
+
 An explicit `solve(eq(lhs,rhs),x)` exports `solve(((lhs)-(rhs)),x)`; an explicit
 system becomes a tuple of residuals with a separately supplied variable tuple.
 `nsolve` preserves the application's explicit lower/upper bounds. The adapter
@@ -167,6 +258,13 @@ and direction (`-1` left, `0` both, `1` right), and unsupported cases remain
 engine errors. An equation value cannot silently become an assignment. Unsupported conversion
 leaves the output untouched; callers retain source/checkpoint data and explain
 that the selected operation has no engine representation.
+Measure export capacity with `axme_export(editor, dialect, NULL, 0, &needed)`;
+`needed` includes the terminating NUL. A complete output requires at least that
+many bytes. Do not submit a previous buffer after a failed export. Dynamic
+`axme_export` leaves it unchanged on failure, while the legacy low-level
+`axm_serialize_ex` clears it as documented in `ax_mathui.h`. Neither returns a
+successful shortened expression. Save unfinished content as a checkpoint when
+evaluation export returns `AXM_INVALID` for an empty required field.
 
 `AXD_PARSE_SPACED_PRODUCTS` accepts printed products such as `1/3 x^3` while
 retaining their exact source spans. The natural editor also opts into
@@ -179,6 +277,30 @@ multiplication such as `2x` is not invented.
 Select `"mathui"` under `sdk_libraries`, with `standard_c: true`. The
 [standalone SDK example](examples/natural-math/README.md) links the model,
 software painter and UIKit without a CAS engine.
+
+The extracted SDK contains the example, the standalone ARM verifier, the C++
+linkage contract, and the ARM/Thumb editor contract. After installing the
+[pinned development inputs](README.md#start-here), run from that extraction:
+
+```sh
+python -I apps/build.py --manifest sdk/examples/natural-math/manifest.json \
+  --out build/natural-app --dist dist/natural-app
+python -I runtime/tools/axf.py verify dist/natural-app/natural-math-0.1.0.axf
+python -I sdk/examples/natural-math/check_natural_arm.py --out build/natural-check
+python -I sdk/tests/check_mathedit_arm.py --out build/natural-contract
+```
+
+Each verifier accepts `--toolchain-prefix /path/to/arm-none-eabi-`. A new output
+directory is required by the example verifier. It builds the actual GUI AXF,
+executes both relocations and failure paths with synthetic public services,
+checks every math-pane pixel against the application's raster, and requires all
+allocations to be released. It also links and executes a C++ caller of the
+separately C-compiled math and Unicode archives. No engine, firmware, repository
+checkout, prebuilt library or optional C++ standard-library package is required.
+The ordinary C example itself needs only the C compiler/newlib; the linkage
+verifier also invokes the pinned GCC `g++` frontend.
+
+The full repository additionally supplies sanitizer tests:
 
 ```sh
 python -m unittest tests.test_sdk_extensions tests.test_sdk_libraries
@@ -195,12 +317,3 @@ registers and ARM return state, and require zero outstanding allocations.
 The current fixture writes at most 4,452 stack bytes (ARM) / 4,652 (Thumb).
 These are synthetic public fixtures, not original-OS or physical-device
 acceptance evidence. The exact integrated UI must still be measured separately.
-
-Imported Eigenmath expressions must pass `AXD_PARSE_EIGENMATH` to `axme_load`
-(or `axd_parse_ex`). This explicitly distinguishes Eigenmath's
-`sum(index,lower,upper,body)` and `product(index,lower,upper,body)` from the neutral
-`sum(body,index,lower,upper)` and `product(body,index,lower,upper)`. The flag keeps
-exact source spans and normalizes the displayed fields, including nested calls.
-`AXME_EIGENMATH` exports the engine order; `AXME_NEUTRAL` exports the neutral order.
-When switching an editable expression to a linear CAS input, use the engine
-dialect, since `AXME_SOURCE` may contain neutral syntax after an edit.

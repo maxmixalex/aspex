@@ -20,6 +20,10 @@ static void drop(void* context, void* allocation) {
   const struct ax_api* api = context;
   (void)api->mem_free(api->context, allocation);
 }
+static int finish(const struct ax_api* api, int status) {
+  ax_status restored = api->managed_redraw(api->context);
+  return status ? status : restored ? 5 : 0;
+}
 static void text(void* context, int32_t x, int32_t baseline, const char* value, size_t length) {
   (void)context;
   (void)axg_text(&pane, x, baseline - 7, value, length, 255);
@@ -39,15 +43,17 @@ static void line(void* context, int32_t x, int32_t y, int32_t xx, int32_t yy) {
 int main(void) {
   const struct ax_api* api = aspex_api();
   void* surface = api->managed_surface(api->context);
-  if (!surface || !api->mem_alloc || !api->mem_free)
+  if (!surface)
     return 1;
+  if (!api->mem_alloc || !api->mem_free)
+    return finish(api, 1);
   struct axui ui;
   if (axui_init(&ui, api, surface))
-    return 2;
+    return finish(api, 2);
   struct axme_allocator memory = {(void*)api, take, drop};
   struct axme_editor editor;
   if (axme_init(&editor, &memory, 32, 256))
-    return 3;
+    return finish(api, 3);
   axme_history_limit(&editor, 1);
   unsigned sample = 0;
   int rc = axme_load(&editor, samples[0], strlen(samples[0]), 0);
@@ -109,6 +115,5 @@ int main(void) {
     rc = 0;
   }
   axme_destroy(&editor);
-  ax_status restored = api->managed_redraw(api->context);
-  return rc < 0 ? 4 : restored ? 5 : 0;
+  return finish(api, rc < 0 ? 4 : 0);
 }
