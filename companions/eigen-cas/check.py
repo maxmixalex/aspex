@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -97,6 +98,29 @@ def main() -> None:
         )
     for script in ("check_host.py", "build_arm.py", "check_arm.py", "check_axf_app.py"):
         run([sys.executable, script])
+    # This adapter belongs to the GPL companion, not the MIT Core closure.
+    # Reuse its actual sanitizer compile flags rather than a guessed prototype.
+    sys.path.insert(0, str(ROOT / "compact"))
+    from check_math_adapter import compile_command as math_adapter_command
+
+    with tempfile.TemporaryDirectory(prefix="aspex-math-adapter-analysis-") as directory:
+        database = Path(directory)
+        command = math_adapter_command(database / "adapter")
+        source = str(ROOT / "compact/math_adapter_contract.c")
+        flags = [part for part in command[1:-2] if not part.endswith(".c") and part != "-no-pie"]
+        (database / "compile_commands.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "directory": str(PROJECT),
+                        "file": source,
+                        "arguments": [command[0], *flags, "-c", source],
+                    }
+                ]
+            )
+            + "\n"
+        )
+        run(["clang-tidy", "-p", str(database), source], PROJECT)
     if original != {
         str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in source_files
     }:

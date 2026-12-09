@@ -195,3 +195,12 @@ registers and ARM return state, and require zero outstanding allocations.
 The current fixture writes at most 4,452 stack bytes (ARM) / 4,652 (Thumb).
 These are synthetic public fixtures, not original-OS or physical-device
 acceptance evidence. The exact integrated UI must still be measured separately.
+
+Imported Eigenmath expressions must pass `AXD_PARSE_EIGENMATH` to `axme_load`
+(or `axd_parse_ex`). This explicitly distinguishes Eigenmath's
+`sum(index,lower,upper,body)` and `product(index,lower,upper,body)` from the neutral
+`sum(body,index,lower,upper)` and `product(body,index,lower,upper)`. The flag keeps
+exact source spans and normalizes the displayed fields, including nested calls.
+`AXME_EIGENMATH` exports the engine order; `AXME_NEUTRAL` exports the neutral order.
+When switching an editable expression to a linear CAS input, use the engine
+dialect, since `AXME_SOURCE` may contain neutral syntax after an edit.

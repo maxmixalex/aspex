@@ -73,7 +73,11 @@ enum axd_parse_flags {
   /* Opt-in neutral document dialect: equations and explicit list/vector/
    * matrix/system calls; storage may grow to LIMIT_SOURCE/LIMIT_NODES.
    * No implicit multiplication is inferred by this flag. */
-  AXD_PARSE_NATURAL = 4u
+  AXD_PARSE_NATURAL = 4u,
+  /* Eigenmath sum/product take (index,lower,upper,body); the neutral
+   * document dialect takes (body,index,lower,upper). This explicit flag
+   * normalizes argument children without changing their source spans. */
+  AXD_PARSE_EIGENMATH = 8u
 };
 /* Optional Eigenmath-style output dialect: a space between factors means
  * multiplication, and only an immediately adjacent '(' starts a function

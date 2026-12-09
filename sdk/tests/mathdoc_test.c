@@ -74,6 +74,13 @@ int main(void) {
   assert(nodes[document.root].kind == AXD_CALL);
   verify("x (y+1)");
   assert(nodes[document.root].kind == AXD_CALL); /* Original grammar is unchanged. */
+  verify_mode("sum(k,1,4,k^2)", AXD_PARSE_EIGENMATH);
+  uint16_t sum_name = nodes[document.root].first;
+  uint16_t sum_body = nodes[sum_name].next;
+  char sum_source[16];
+  assert(axd_extract(&document, sum_body, sum_source, sizeof(sum_source)) == AXD_OK &&
+         !strcmp(sum_source, "k^2"));
+  verify_mode("sum(k,1,4,product(j,1,2,k+j))", AXD_PARSE_EIGENMATH);
   assert(axd_parse(&document, "1/3 x^3", 7, nodes, AXD_MAX_NODES) == AXD_SYNTAX);
   assert(axd_parse_ex(&document, "2x", 2, nodes, AXD_MAX_NODES, AXD_PARSE_SPACED_PRODUCTS) ==
          AXD_SYNTAX);

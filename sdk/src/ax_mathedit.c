@@ -606,7 +606,7 @@ static uint16_t convert(struct axme_editor* e, const struct axd_document* d, uin
 }
 int axme_load(struct axme_editor* e, const char* text, size_t length, unsigned flags) {
   if (!valid(e) || !text || length > AXD_LIMIT_SOURCE ||
-      (flags & ~(AXD_PARSE_SPACED_PRODUCTS | AXD_PARSE_NATURAL)))
+      (flags & ~(AXD_PARSE_SPACED_PRODUCTS | AXD_PARSE_NATURAL | AXD_PARSE_EIGENMATH)))
     return AXM_INVALID;
   for (size_t i = 0; i < length; ++i)
     if ((unsigned char)text[i] < 32 || (unsigned char)text[i] > 126)

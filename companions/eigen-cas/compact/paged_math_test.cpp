@@ -146,8 +146,35 @@ static ax_u32 key_wait(ax_u32 timeout) {
 extern "C" void cas_set_host(const struct cas_host*) {
   assert(!callbacks_forbidden);
 }
-int eigen_read_rule(unsigned, char*, unsigned) {
-  assert(0); /* This determinant contract must not enter the integral engine. */
+int eigen_read_rule(unsigned index, char* output, unsigned capacity) {
+  /* Only the complete product contract opts into the exact generated rules.
+   * Determinant tests still reject any unexpected integration-engine call. */
+  const char* path = std::getenv("ASPEX_TEST_RULES");
+  assert(path);
+  if (index == ~0u) {
+    assert(!output && !capacity); /* End the bounded rules capability lease. */
+    return 0;
+  }
+  assert(output && capacity);
+  FILE* file = std::fopen(path, "rb");
+  assert(file);
+  unsigned rule = 0, used = 0;
+  int value;
+  while ((value = std::fgetc(file)) != EOF) {
+    if (rule == index) {
+      if (used == capacity) {
+        assert(!std::fclose(file));
+        return -1;
+      }
+      output[used++] = static_cast<char>(value);
+      if (!value) {
+        assert(!std::fclose(file));
+        return 1;
+      }
+    } else if (!value)
+      ++rule;
+  }
+  assert(!std::ferror(file) && !std::fclose(file));
   return 0;
 }
 extern "C" int cas_runtime_begin(const struct ax_api*) {

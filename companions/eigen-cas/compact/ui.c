@@ -323,7 +323,7 @@ static void editor_error(int status) {
 static int natural_from_expression(void) {
   int status = prepare_editor();
   if (!status)
-    status = axme_load(&editor, view->expression, strlen(view->expression), 0);
+    status = axme_load(&editor, view->expression, strlen(view->expression), AXD_PARSE_EIGENMATH);
   if (status < 0) {
     editor_error(status);
     return 0;
@@ -393,7 +393,12 @@ static void toggle_input_style(void) {
     natural_from_expression();
     return;
   }
-  int status = axme_export(&editor, AXME_SOURCE, view->expression, sizeof(view->expression), NULL);
+  int status = AXM_OK;
+  const struct axm_node* root = &editor.tree.nodes[editor.tree.root];
+  if (root->kind == AXM_TEXT && !root->text[0])
+    view->expression[0] = 0;
+  else
+    status = axme_export(&editor, AXME_EIGENMATH, view->expression, sizeof(view->expression), NULL);
   if (status) {
     editor_error(status);
     return;
@@ -489,7 +494,7 @@ static int load_document_n(const char* source, size_t length, uint16_t* selectio
   }
   if ((!document.source || document.source_length != length ||
        memcmp(document.source, source, length)) &&
-      axme_load(&document, source, length, AXD_PARSE_SPACED_PRODUCTS) < 0)
+      axme_load(&document, source, length, AXD_PARSE_SPACED_PRODUCTS | AXD_PARSE_EIGENMATH) < 0)
     return 0;
   if (axme_layout(&document))
     return 0;
@@ -1326,6 +1331,10 @@ static void insert(const char* s) {
 static void apply_function(unsigned selected) {
   if (selected == 19 && !view->natural && !natural_from_expression())
     return;
+  if (view->natural && (selected == 15 || selected == 24)) {
+    natural_wrap(selected == 15 ? AXM_SUM : AXM_PRODUCT);
+    return;
+  }
   int status = AXM_OK;
   if (view->natural && function_arguments[selected]) {
     char name[16];
@@ -1498,7 +1507,7 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
       status =
           view->math_checkpoint_bytes
               ? axme_checkpoint_import(&editor, view->math_checkpoint, view->math_checkpoint_bytes)
-              : axme_load(&editor, view->expression, strlen(view->expression), 0);
+              : axme_load(&editor, view->expression, strlen(view->expression), AXD_PARSE_EIGENMATH);
     if (status < 0)
       return leave(status == AXM_FULL ? AX_E_RESOURCE : AX_E_TYPE);
   }

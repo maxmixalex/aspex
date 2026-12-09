@@ -96,7 +96,7 @@ int main(void) {
   fill(1, "1");
   fill(2, "n");
   fill(3, "k");
-  check("sum(k^2,k,1,n)");
+  check("sum(k,1,n,k^2)");
   assert(axm_serialize(&tree, out, 3) == AXM_FULL && out[0] == 0);
   boxes[tree.root].x[0] = INT_MIN;
   struct axm_painter malformed = {NULL, text, line};
@@ -147,4 +147,5 @@ int main(void) {
   printf("{\"status\":\"passed\",\"structures\":6,\"text_draws\":%u,\"rule_"
          "draws\":%u,\"cycles_depth_capacity_range\":true}\n",
          texts, lines);
+  return 0;
 }

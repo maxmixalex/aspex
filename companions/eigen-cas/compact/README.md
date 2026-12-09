@@ -268,7 +268,7 @@ distribution with a fresh output directory:
 python companions/eigen-cas/compact/bundle.py --build build/cas-compact --out dist/cas-compact
 ```
 
-The ZIP contains the AXF, all 21 resources, the full source archive and the GPL,
+The ZIP contains the AXF, all matching phase and mathematical resources, the full source archive and the GPL,
 MIT, newlib and GCC notices. The source archive includes the pinned upstream,
 port and compact generators, exact generated engine/rules, SDK compilation
 inputs, toolchain/dependency locks and the modeled ARM receipts. Packaging

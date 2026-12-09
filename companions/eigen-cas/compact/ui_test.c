@@ -739,7 +739,7 @@ static void acceptance_keys(void) {
     acceptance_case(output, name, sequence, sizeof(sequence) / sizeof(*sequence), expected);       \
   } while (0)
   ACCEPT("fraction", "1/2", 46, 42, 30, 44, 10, 45, 42, 30, 39, 0);
-  ACCEPT("fraction-exponent", "sqrt(2)", 46, 43, 27, 42, 30, 43, 0);
+  ACCEPT("fraction-exponent", "2^(1/2)", 46, 43, 27, 42, 30, 43, 0);
   ACCEPT("cube-root", "2", 46, 33, 1, 15, 15, 15, 15, 15, 15, 15, 0, 44, 0);
   ACCEPT("bounded-integral", "1/2", 46, 36, 42, 1, 15, 15, 15, 15, 0, 47, 10, 42, 10, 36, 42, 0);
   ACCEPT("composite-second-derivative", "2 cos(x^2) - 4 x^2 sin(x^2)", 46, 36, 42, 26, 21, 41, 9,
@@ -761,6 +761,32 @@ static void acceptance_keys(void) {
   if (output)
     assert(!fclose(output));
 }
+static void aggregate_dialects(void) {
+  const char* sources[] = {"sum(x,1,3,x)", "product(x,1,4,x)"};
+  for (unsigned i = 0; i < 2; ++i) {
+    struct cas_view value = fresh();
+    assert(snprintf(value.expression, sizeof(value.expression), "%s", sources[i]) > 0);
+    value.cursor = (uint32_t)strlen(value.expression);
+    const ax_u32 style_and_evaluate[] = {AX_KEY_F4, AX_KEY_UP, AX_KEY_F1, AX_KEY_F1};
+    assert(run(&value, style_and_evaluate, 4) == CAS_UI_EVALUATE && value.natural &&
+           !strcmp(value.expression, sources[i]));
+    /* Reenter without a checkpoint, as a recalled linear source would. */
+    value.math_checkpoint_bytes = 0;
+    const ax_u32 evaluate[] = {AX_KEY_F1};
+    assert(run(&value, evaluate, 1) == CAS_UI_EVALUATE && !strcmp(value.expression, sources[i]));
+    assert(run(&value, style_and_evaluate, 4) == CAS_UI_EVALUATE && !value.natural &&
+           !strcmp(value.expression, sources[i]));
+    value = fresh();
+    value.natural = 1;
+    assert(snprintf(value.expression, sizeof(value.expression), "x") == 1);
+    value.cursor = 1;
+    value.function_mode = 1;
+    value.selected = i ? 24 : 15;
+    const ax_u32 fill[] = {AX_KEY_F2,    42, AX_KEY_RIGHT, i ? 37u : 44u,
+                           AX_KEY_RIGHT, 36, 42,           AX_KEY_F1};
+    assert(run(&value, fill, 8) == CAS_UI_EVALUATE && !strcmp(value.expression, sources[i]));
+  }
+}
 int main(void) {
   int object_contract = cas_objects_test();
   /* The fixture prints only a fixed format and its bounded source line. */
@@ -771,6 +797,7 @@ int main(void) {
   natural_keyboard();
   product_keys();
   acceptance_keys();
+  aggregate_dialects();
   struct ax_service unavailable = {sizeof(unavailable), 99, 98, 97, 96, &fonts, &token};
   struct ax_service unchanged = unavailable;
   assert(query(&token, AX_SERVICE_SYSTEM_INFORMATION, 1, &unavailable) == AX_E_UNAVAILABLE);

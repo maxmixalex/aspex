@@ -122,3 +122,38 @@ This evidence covers ordinary Shell/USB/application/exit lifecycle. It does
 not cover the cold archive helper on this candidate, complete uninstall,
 final CAS capacity, or physical Rev17818. The same candidate must still be
 combined with those separately audited workflows before release.
+
+## Core29: complete English cold archive sequence
+
+The subsequent exact `0x30129` candidate completed a separate 49-command
+original-OS model sequence, including ordinary calculator keys, USB storage
+transfer, two complete Core lifetimes, original Home/HID, and normal SAVE/OFF.
+The [machine-readable receipt](core29-archive-en49-evidence.json) binds this run
+to its Core, helper, frozen observer, complete wire stream, and saved medium.
+It does not inherit the earlier Core24 results above.
+
+Core29 requests 61,039 bytes, still fifteen physical pages. Its archive enumerated
+89 original directory entries and copied 88 original-file payloads. The active
+Aspex container is excluded from recursively archiving itself. A separate Linux
+USB storage host mounted the exported filesystem read-only and independently
+copied all 99 files in that volume, including the native archive. The original
+content stream observed before USB exactly matched the stream read through USB;
+root verification separately rehashed all 88 native and 99 volume payloads.
+
+All 49 command starts have matching results. Independent review checked 3,998
+completed calls, 2,921,949 continuous RSP records, seventeen coherent display
+captures and both Core allocation releases. The original HID control exchange
+completed after maintenance shutdown. Ordinary keys then launched the same Core
+again, rearmed the same helper, selected original Chinese language 2, preserved
+the complete existing Home edit (empty in this run), and completed original
+SAVE/OFF. The healthy saved medium is the explicitly validated predecessor for
+the separate Chinese cold sequence; it is not the original installation-stage
+checkpoint and must not be represented as one.
+
+The current backup receipt retains its `logical-tree` guarantee and
+`raw-observed-open-binding-unproven` name-binding classification. Matching bytes
+do not yet prove every opened original handle belongs to its captured raw slot.
+That separate contract, full resource uninstall, pure-stock recovery, physical
+Rev17818 deployment and qualification of newer CAS/SDK binaries are not established
+by this English run. No proprietary firmware, NAND or raw execution log is
+included in the public receipt.

@@ -278,7 +278,7 @@
         42,
         0
       ],
-      "cas_source": "sum(x,x,1,3)",
+      "cas_source": "sum(x,1,3,x)",
       "expected_answer": "6",
       "cursor_field": "x",
       "cursor_offset": 1,
@@ -314,7 +314,7 @@
         42,
         0
       ],
-      "cas_source": "product(x,x,1,4)",
+      "cas_source": "product(x,1,4,x)",
       "expected_answer": "24",
       "cursor_field": "x",
       "cursor_offset": 1,

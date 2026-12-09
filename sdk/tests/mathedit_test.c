@@ -486,6 +486,27 @@ int main(void) {
   const char* old_checkpoint = "AXME1:0,1,65535,65535,0,0,0;ABx";
   assert(axme_checkpoint_import(&editor, old_checkpoint, strlen(old_checkpoint)) == 0);
   source("x");
+  /* Dialect selection is explicit even when all four arguments are symbols.
+   * Nested aggregates normalize once, retain source spans, and survive edits. */
+  const char* eigen_sum = "sum(k,a,b,product(j,c,d,k+j))";
+  assert(axme_load(&editor, eigen_sum, strlen(eigen_sum), AXD_PARSE_EIGENMATH) == 0);
+  source(eigen_sum);
+  assert(axme_export(&editor, AXME_NEUTRAL, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "sum(product(k+j,j,c,d),k,a,b)"));
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, eigen_sum));
+  uint16_t body = editor.tree.nodes[editor.tree.root].child[0];
+  assert(axme_extract(&editor, body, output, sizeof(output)) == 0 &&
+         !strcmp(output, "product(j,c,d,k+j)"));
+  assert(axme_select_node(&editor, editor.tree.nodes[editor.tree.root].child[1]) == 0);
+  assert(axme_insert(&editor, "1", 1) == 0);
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "sum(k,1,b,product(j,c,d,k+j))"));
+  assert(axme_undo(&editor) == 0);
+  source(eigen_sum);
+  load("sum(product(k+j,j,c,d),k,a,b)");
+  assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, eigen_sum));
   /* Allocation failure at every point of an edit must preserve content and
    * history. Failures include growth, snapshots, compaction, and undo copies. */
   for (unsigned fail = 1; fail < 20; ++fail) {
@@ -533,4 +554,5 @@ int main(void) {
   printf("{\"status\":\"passed\",\"text_draws\":%u,\"lines\":%u,\"peak_bytes\":%zu,\"allocation_"
          "failure_atomic\":true,\"undo_redo\":true,\"long_digits\":375}\n",
          texts, lines, mem.peak);
+  return 0;
 }

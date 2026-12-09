@@ -144,6 +144,15 @@ static uint16_t factor(struct parser* p) {
           n->kind = AXD_SUM;
         if (text_is(p->d, name, "product") && n->count == 5)
           n->kind = AXD_PRODUCT;
+        if ((p->flags & AXD_PARSE_EIGENMATH) && (n->kind == AXD_SUM || n->kind == AXD_PRODUCT)) {
+          uint16_t index = p->d->nodes[name].next;
+          uint16_t lower = p->d->nodes[index].next;
+          uint16_t upper = p->d->nodes[lower].next;
+          uint16_t body = p->d->nodes[upper].next;
+          p->d->nodes[name].next = body;
+          p->d->nodes[body].next = index;
+          p->d->nodes[upper].next = AXD_NONE;
+        }
         if (text_is(p->d, name, "abs") && n->count == 2)
           n->kind = AXD_ABS;
         if ((text_is(p->d, name, "d") || text_is(p->d, name, "derivative")) &&
@@ -341,7 +350,8 @@ int axd_parse_ex(struct axd_document* d, const char* source, size_t length, stru
   d->root = AXD_NONE;
   if (!source || !nodes || !length ||
       length > ((flags & AXD_PARSE_NATURAL) ? AXD_LIMIT_SOURCE : AXD_MAX_SOURCE) || !capacity ||
-      capacity > AXD_LIMIT_NODES || (flags & ~(AXD_PARSE_SPACED_PRODUCTS | AXD_PARSE_NATURAL)))
+      capacity > AXD_LIMIT_NODES ||
+      (flags & ~(AXD_PARSE_SPACED_PRODUCTS | AXD_PARSE_NATURAL | AXD_PARSE_EIGENMATH)))
     return AXD_INVALID;
   for (size_t i = 0; i < length; ++i)
     if ((unsigned char)source[i] < 32 || (unsigned char)source[i] > 126 || source[i] == '"')

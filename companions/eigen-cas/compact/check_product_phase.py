@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from check_math_adapter import check as check_adapter
 from check_paged_math import compile_fixture, execute
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -64,4 +65,15 @@ report = {
     "physical_hardware_execution": False,
 }
 (build / "product-phase-host.json").write_text(json.dumps(report, indent=2) + "\n")
-print(json.dumps({"status": "PASS", "case_count": len(rows), "heap_budgets": [32768, 49152]}))
+adapter = check_adapter(build, binary)
+print(
+    json.dumps(
+        {
+            "status": "PASS",
+            "case_count": len(rows),
+            "adapter_cases": len(adapter["cases"]),
+            "unsupported_preserved": len(adapter["unsupported_preserved"]),
+            "heap_budgets": [32768, 49152],
+        }
+    )
+)

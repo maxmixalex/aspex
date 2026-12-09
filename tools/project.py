@@ -143,6 +143,8 @@ RECEIPTS = (
     "finalizer-transaction-core/build.json",
     "finalizer-stock-journal/build.json",
     "finalizer-stock-chain/build.json",
+    "finalizer-stock-quiet-chain/build.json",
+    "finalizer-stock-worker-chain/build.json",
     "finalizer-journal-loader/candidate.json",
     "optional-sdk/build.json",
     "optional-example/build-report.json",

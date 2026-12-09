@@ -387,6 +387,7 @@ Rebuild on Linux x86-64 with Python 3.12 or later and the pinned GCC 14.2.1/newl
     aspex-sdk-snapshot/.venv/bin/python compact/check_notebook_arm.py --out build/notebook-arm
     aspex-sdk-snapshot/.venv/bin/python compact/check_ui.py
     aspex-sdk-snapshot/.venv/bin/python compact/check_engine.py build/rebuilt
+    aspex-sdk-snapshot/.venv/bin/python compact/check_product_phase.py build/rebuilt
     aspex-sdk-snapshot/.venv/bin/python compact/check_display.py build/rebuilt
     aspex-sdk-snapshot/.venv/bin/python compact/check_limits.py build/rebuilt
     aspex-sdk-snapshot/.venv/bin/python compact/check_special.py build/rebuilt
@@ -506,6 +507,7 @@ def rebuild_source(archive: bytes, receipt: dict[str, object], sysroot: Path) ->
                 )
             ],
             ("check_engine", [str(restored / "compact/check_engine.py"), str(build)]),
+            ("check_product_phase", [str(restored / "compact/check_product_phase.py"), str(build)]),
             ("check_display", [str(restored / "compact/check_display.py"), str(build)]),
             ("check_limits", [str(restored / "compact/check_limits.py"), str(build)]),
             ("check_special", [str(restored / "compact/check_special.py"), str(build)]),

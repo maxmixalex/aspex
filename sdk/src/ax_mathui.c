@@ -905,13 +905,23 @@ static int serial(const struct axm_tree* t, uint16_t id, struct writer* w, unsig
     PUT(")");
   } else if (n->kind == AXM_INTEGRAL || n->kind == AXM_SUM || n->kind == AXM_PRODUCT) {
     PUT(n->kind == AXM_INTEGRAL ? "defint(" : n->kind == AXM_SUM ? "sum(" : "product(");
-    CHILD(0);
-    PUT(",");
-    CHILD(3);
-    PUT(",");
-    CHILD(1);
-    PUT(",");
-    CHILD(2);
+    if (w->dialect == AXM_EIGENMATH && n->kind != AXM_INTEGRAL) {
+      CHILD(3);
+      PUT(",");
+      CHILD(1);
+      PUT(",");
+      CHILD(2);
+      PUT(",");
+      CHILD(0);
+    } else {
+      CHILD(0);
+      PUT(",");
+      CHILD(3);
+      PUT(",");
+      CHILD(1);
+      PUT(",");
+      CHILD(2);
+    }
     PUT(")");
   } else
     return AXM_INVALID;
