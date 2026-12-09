@@ -49,6 +49,8 @@ def words(*values: int) -> bytes:
 
 
 class Fence:
+    open_mode: ClassVar[bytes] = b"r\0"
+
     def __init__(self, image: bytes, symbols: dict[str, int]) -> None:
         self.uc = create_arm_machine(UC_ARCH_ARM, UC_MODE_ARM)
         for start, length in (
@@ -136,7 +138,7 @@ class Fence:
             self.file_records.append(struct.unpack("<8I", uc.mem_read(a, 32)))
         if address == (self.symbols["ax_fence_pass_record"] & ~1):
             self.passes.append(a)
-        if address == (self.symbols["ax_fence_content_record"] & ~1):
+        if address == (self.symbols.get("ax_fence_content_record", 0) & ~1):
             assert a == ARENA + 212 and b == ARENA + 244
             state = struct.unpack("<8I", uc.mem_read(a, 32))
             length = state[5] if 0 < state[5] <= state[4] <= 3072 else 0
@@ -178,7 +180,7 @@ class Fence:
             result = self.next_status
         elif name == "open_readonly":
             assert bytes(uc.mem_read(a, 12)) == "A.BIN\0".encode("utf-16le")
-            assert bytes(uc.mem_read(b, 2)) == b"r\0"
+            assert bytes(uc.mem_read(b, len(self.open_mode))) == self.open_mode
             result = self.file_open_status
             self.file_offset = 0
         elif name == "read_original":
@@ -314,6 +316,10 @@ class ArmFenceContract(unittest.TestCase):
         self.assertLess(fixture.calls.index("close"), fixture.calls.index("release_raw"))
         self.assertEqual(fixture.release_stacks, [STACK])
         self.assertEqual(fixture.passes, [1, 2])
+        if fixture.open_mode == b"r+\0":
+            self.assertNotIn("read_original", fixture.calls)
+            self.assertEqual(fixture.content_records, [])
+            return
         self.assertEqual([row[0][7] for row in fixture.content_records], [0, 1, 0, 1])
         self.assertEqual(
             [row[1] for row in fixture.content_records], [b"fixture", b"", b"fixture", b""]
@@ -328,6 +334,10 @@ class ArmFenceContract(unittest.TestCase):
             fixture.run(self.image)
             self.assertEqual(fixture.passes, [1, 2])
             self.assertEqual(fixture.file_closes, 2)
+            if fixture.open_mode == b"r+\0":
+                self.assertNotIn("read_original", fixture.calls)
+                self.assertEqual(fixture.content_records, [])
+                continue
             for number in (1, 2):
                 rows = [row for row in fixture.content_records if row[0][0] == number]
                 self.assertEqual(b"".join(row[1] for row in rows), data)
@@ -343,6 +353,12 @@ class ArmFenceContract(unittest.TestCase):
             )
             fixture.keys = [5]
             fixture.run(self.image)
+            if fixture.open_mode == b"r+\0":
+                self.assertEqual(fixture.passes, [1, 2])
+                self.assertEqual(fixture.file_closes, 2)
+                self.assertNotIn("read_original", fixture.calls)
+                self.assertEqual(fixture.content_records, [])
+                continue
             self.assertEqual(fixture.passes, [1])
             self.assertEqual(fixture.file_closes, 1)
             self.assertEqual(fixture.calls.count("close"), 2)
@@ -415,8 +431,10 @@ class ArmFenceContract(unittest.TestCase):
         self.assertEqual(fixture.calls.count("open_readonly"), 1)
         self.assertEqual(fixture.calls.count("close"), 1)
         self.assertEqual(fixture.file_closes, 0)
-        self.assertEqual(fixture.file_records[-1][2:], (0xFFFFFFF7, 0xFFFFFFF7, 1, 0, 0, 0))
-        self.assertEqual(fixture.calls.count("release_raw"), 1)
+        unknown = int(fixture.open_mode == b"r+\0")
+        self.assertEqual(fixture.file_records[-1][2:], (0xFFFFFFF7, 0xFFFFFFF7, 1, 0, 0, unknown))
+        self.assertEqual(fixture.calls.count("release_raw"), 1 - unknown)
+        self.assertEqual(fixture.stopped, "bounded-wait" if unknown else "park")
 
     def test_failed_file_close_keeps_arena_after_directory_close_and_f6(self) -> None:
         fixture = self.fixture()
@@ -491,6 +509,11 @@ def main() -> None:
         parser.error("The binary does not match its build receipt")
     symbols = {name: int_value(value) for name, value in object_value(report["symbols"]).items()}
     ArmFenceContract.image, ArmFenceContract.symbols = image, symbols
+    mode = report.get("file_open_mode", "r")
+    if mode not in ("r", "r+"):
+        parser.error("Unexpected diagnostic mode")
+    assert isinstance(mode, str)
+    Fence.open_mode = mode.encode("ascii") + b"\0"
     result = unittest.TextTestRunner(verbosity=2).run(
         unittest.defaultTestLoader.loadTestsFromTestCase(ArmFenceContract)
     )

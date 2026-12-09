@@ -4,9 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define IMAGE_BYTES 144u
+#define IMAGE_BYTES 5072u
 #define RESOURCE_OFFSET 64u
-#define RESOURCE_BYTES 80u
+#define RESOURCE_BYTES 5003u
 static uint8_t bytes[64 + IMAGE_BYTES + 8];
 static struct ax_boot_module_source parent;
 static uint32_t calls, short_read;
@@ -96,7 +96,7 @@ int main(void) {
   uint8_t output[RESOURCE_BYTES];
   assert(resource.source.read(&resource, 0, output, sizeof(output)) == sizeof(output));
   for (uint32_t i = 0; i < sizeof(output); ++i)
-    assert(output[i] == i);
+    assert(output[i] == (uint8_t)i);
   uint32_t before = calls;
   assert(resource.source.read(&resource, RESOURCE_BYTES - 1, output, 2) == AXL_E_ARGUMENT);
   assert(resource.source.read(&resource, UINT32_MAX, output, 1) == AXL_E_ARGUMENT);
@@ -138,6 +138,17 @@ int main(void) {
   setup();
   bytes[64 + 48] ^= 1; /* corruption outside the embedded resource is covered */
   assert(ax_module_resource_open(&parent, &resource) == AXL_E_CRC && !resource.parent);
+  const uint32_t corruptions[] = {64 + RESOURCE_OFFSET, 64 + 2048, 64 + 4096,
+                                  64 + RESOURCE_OFFSET + RESOURCE_BYTES - 1};
+  for (uint32_t i = 0; i < sizeof(corruptions) / sizeof(corruptions[0]); ++i) {
+    setup();
+    bytes[corruptions[i]] ^= 1;
+    assert(ax_module_resource_open(&parent, &resource) == AXL_E_CRC && !resource.parent);
+  }
+  setup();
+  bytes[64 + IMAGE_BYTES - 1] = 1; /* Even correctly sealed alignment padding must be zero. */
+  seal();
+  assert(ax_module_resource_open(&parent, &resource) == AXL_E_FORMAT && !resource.parent);
   setup();
   axl_w32(bytes + 28, 4); /* arbitrary old ARM entry cannot stand in for the directory */
   seal();

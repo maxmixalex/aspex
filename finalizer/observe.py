@@ -33,6 +33,8 @@ SOURCE_FILES = (
     "finalizer/raw_directory.py",
     "finalizer/file_identity.py",
     "finalizer/content.py",
+    "finalizer/event_codec.py",
+    "finalizer/update_io.py",
     "finalizer/name_evidence.py",
     "migration/msc_v2_records.py",
     "finalizer/pager_identity.py",
@@ -359,6 +361,7 @@ def main() -> int:
         "--observe-file-identity requires --observe-raw-directory",
     )
     file_points = bindings.file_identity_points() if args.observe_file_identity else {}
+    io_points = bindings.original_io_points() if bindings.open_mode == "r+" else {}
     page_points = (
         bindings.expanded_page_points()
         if args.observe_file_identity
@@ -379,6 +382,7 @@ def main() -> int:
                     "source_points": len(bindings.points),
                     "raw_directory_points": raw_points,
                     "file_identity_points": file_points,
+                    "original_io_points": io_points,
                     "expanded_page_points": page_points,
                     "model_started": False,
                 }
@@ -404,6 +408,7 @@ def main() -> int:
         "binding_sha256": digest(bindings.path),
         "raw_directory_points": raw_points,
         "file_identity_points": file_points,
+        "original_io_points": io_points,
         "expanded_page_points": page_points,
         "model": model,
         "installed_seed": seed,
@@ -479,10 +484,21 @@ def main() -> int:
             and observer.terminal["owns_handle"] == 0,
             "Inventory or close did not complete",
         )
-        require(
-            observer.content is not None and observer.content.summary()["content_two_pass_proven"],
-            "Both complete, stable original file-content passes are required",
-        )
+        if bindings.open_mode == "r":
+            require(
+                observer.content is not None
+                and observer.content.summary()["content_two_pass_proven"],
+                "Both complete, stable original file-content passes are required",
+            )
+        else:
+            require(
+                observer.update_io is not None
+                and len(observer.pass_summaries) == 2
+                and observer.update_io.summary(
+                    sum(row["files"]["successfully_closed"] for row in observer.pass_summaries)
+                )["observed_update_open_close_pass"],
+                "Both complete update-open/close identity passes are required",
+            )
         ready = panel.screenshot(force=True)
         (args.out / "inventory-ready.png").write_bytes(ready)
         report["actual_panel_frame"] = {
@@ -516,6 +532,7 @@ def main() -> int:
             try:
                 panel.close()
                 report["panel_closed"] = panel.closed
+                report["panel_shutdown_errors"] = panel.report.get("shutdown_errors", [])
             except Exception as error:  # noqa: BLE001 -- continue closing other owned resources
                 report["finalization_errors"].append("panel: " + repr(error))
         # A constructor failure may have created a transport that Panel never

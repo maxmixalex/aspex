@@ -270,4 +270,5 @@ const char* const ax_shell_strings_en[AXS_COUNT] = {
     [AXS_USB_FINISHING] = "Finishing USB transfer",
     [AXS_USB_RESUME] = "Resume",
     [AXS_USB_STOP] = "Stop",
+    [AXS_USB_PREPARING] = "Preparing USB transfer",
 };

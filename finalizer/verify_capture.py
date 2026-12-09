@@ -14,13 +14,15 @@ import hashlib
 import json
 import re
 import struct
+import xml.etree.ElementTree as ET
 from collections import deque
 from itertools import pairwise
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol
 
+from finalizer.event_codec import Decoder
 from finalizer.name_evidence import classify_name
-from finalizer.profile import ENTRY, EXTERNAL_CALLS, ORIGINAL_SHA, STAGE
+from finalizer.profile import ENTRY, EXTERNAL_CALLS, ORIGINAL_SHA, STAGE_OPEN_MODES
 from firmware.compatibility import profile_bytes
 from firmware.sb_gate import GateReport, inspect
 from tools.model_checkpoint import digest
@@ -50,6 +52,8 @@ class Wire:
         self.hash = hashlib.sha256()
         self.fence_started = False
         self.physical = False
+        self.system_xml = ""
+        self.system_fields: dict[str, int] = {}
 
     def next(self) -> bool:
         line = self.stream.readline()
@@ -70,6 +74,18 @@ class Wire:
             )
         if row["direction"] == "rx" and self.tail:
             previous = self.tail[-1]
+            if (
+                previous["direction"] == "tx"
+                and previous["body"].startswith("qXfer:features:read:system-registers.xml:")
+                and body
+                and body[0] in "ml"
+            ):
+                self.system_xml += body[1:]
+                if body[0] == "l":
+                    self.system_fields = {
+                        str(element.get("name")): int(str(element.get("regnum")))
+                        for element in ET.fromstring(self.system_xml).iter("reg")
+                    }
             if previous["direction"] == "tx" and previous["body"].startswith("Qqemu.PhyMemMode:"):
                 check(body == "OK", "Physical memory mode switch failed")
                 self.physical = previous["body"].endswith(":1")
@@ -140,8 +156,11 @@ class Wire:
 
 
 class Audit:
-    def __init__(self, run: Path, image: Path) -> None:
+    def __init__(self, run: Path, image: Path, *, open_mode: str = "r") -> None:
         self.run = run
+        check(open_mode in ("r", "r+"), "Unsupported independent audit mode")
+        self.open_mode = open_mode
+        self.mode_bytes = open_mode.encode("ascii") + b"\0"
         self.report = json.loads((run / "report.json").read_text())
         self.receipt = json.loads((image / "candidate.json").read_text())
         self.bindings = json.loads((image / "observation-bindings.json").read_text())
@@ -156,7 +175,11 @@ class Audit:
             "Capture input changed",
         )
         check(
-            self.receipt["stage"] == self.bindings["stage"] == STAGE
+            self.receipt["stage"] == self.bindings["stage"]
+            and STAGE_OPEN_MODES.get(self.receipt["stage"]) == self.open_mode
+            and self.receipt.get("file_open_mode", "r")
+            == self.bindings.get("file_open_mode", "r")
+            == self.open_mode
             and self.receipt["original_sha256"] == ORIGINAL_SHA,
             "Candidate stage or original firmware differs",
         )
@@ -177,15 +200,18 @@ class Audit:
         self.sections = inspect(
             (image / "aspex-finalizer-diagnostic-rev19148.sb").read_bytes(), self.gate
         )
-        self.capture = json.loads((run / "content-capture/capture.json").read_text())
-        check(
-            self.capture["schema"] == "aspex.finalizer.readonly-content.v1"
-            and self.capture["content_two_pass_proven"]
-            and not self.capture["failure"],
-            "Incomplete capture manifest",
-        )
-        self.files = self.capture["files"]
-        check(0 < len(self.files) <= 65536, "File count outside audit bound")
+        self.capture: dict[str, Any] = {}
+        self.files: list[dict[str, Any]] = []
+        if self.open_mode == "r":
+            self.capture = json.loads((run / "content-capture/capture.json").read_text())
+            check(
+                self.capture["schema"] == "aspex.finalizer.readonly-content.v1"
+                and self.capture["content_two_pass_proven"]
+                and not self.capture["failure"],
+                "Incomplete capture manifest",
+            )
+            self.files = self.capture["files"]
+            check(0 < len(self.files) <= 65536, "File count outside audit bound")
         self.wire: Wire
         self.stop_event: dict[str, Any] | None = None
         self.pending: dict[int, dict[str, Any]] = {}
@@ -268,8 +294,9 @@ class Audit:
             expected = b"".join(struct.pack("<H", unit) for unit in alias) + b"\0\0"
             check(
                 self.wire.memory(r["r0"], 26, self.stop_event["wire_seq"]).startswith(expected)
-                and self.wire.memory(r["r1"], 2, self.stop_event["wire_seq"]) == b"r\0",
-                "Actual SFN or read mode differs",
+                and self.wire.memory(r["r1"], len(self.mode_bytes), self.stop_event["wire_seq"])
+                == self.mode_bytes,
+                "Actual SFN or pinned open mode differs",
             )
             self.constructor = None
         elif name == "file_constructor":
@@ -279,7 +306,7 @@ class Audit:
             check(
                 parent["name"] == "open_readonly"
                 and r["r15"] == 0x3B119C
-                and r["r14"] == 0x3B0B67
+                and r["r14"] == (0x3B0B67 if self.open_mode == "r" else 0x3B0A89)
                 and r["r13"] == parent["registers"]["r13"] - 84
                 and raw[0] == 1
                 and raw[1] < 128
@@ -290,6 +317,7 @@ class Audit:
             )
             self.constructor = {"entry": event, "raw": raw, "copied": False, "returned": False}
         elif name == "read_original":
+            check(self.open_mode == "r", "Open/close-only candidate executed a file read")
             check(
                 self.live is not None and self.last_read is None and self.arena is not None,
                 "Read without one verified file owner",
@@ -359,21 +387,27 @@ class Audit:
             raw = self.handle(event)
             self.constructed(raw)
             check(
-                raw[2] == 1 and r["r0"] == self.constructor["entry"]["registers"]["r0"],
-                "Opened handle differs or is writable",
+                raw[2] == (1 if self.open_mode == "r" else 3)
+                and r["r0"] == self.constructor["entry"]["registers"]["r0"],
+                "Opened handle differs from the pinned mode",
             )
             ordinal = self.selected["ordinal"]
+            if self.open_mode == "r+" and self.pass_number == 1:
+                check(ordinal == len(self.files) + 1 <= 65536, "Update audit file order differs")
+                self.files.append({"identity": dict(self.selected)})
             check(
                 1 <= ordinal <= len(self.files)
                 and self.selected == self.files[ordinal - 1]["identity"],
                 "Manifest identity differs from actual raw entry and constructor",
             )
-            row = self.files[ordinal - 1]
-            check(row["path"] == f"{ordinal:06d}.dat", "Capture path is not a bounded ordinal")
-            self.host = (self.run / "content-capture" / row["path"]).open("rb")
-            self.content_hash = hashlib.sha256()
+            if self.open_mode == "r":
+                row = self.files[ordinal - 1]
+                check(row["path"] == f"{ordinal:06d}.dat", "Capture path is not a bounded ordinal")
+                self.host = (self.run / "content-capture" / row["path"]).open("rb")
+                self.content_hash = hashlib.sha256()
             self.live = {
                 "ordinal": ordinal,
+                "open_entry_wire_seq": seq,
                 "handle": r["r0"],
                 "size": u32(bytes.fromhex(self.selected["entry_hex"]), 4),
                 "offset": 0,
@@ -388,21 +422,22 @@ class Audit:
                 "Original close failed or handle remains active",
             )
             if self.live is not None and before["r0"] == self.live["handle"]:
-                check(
-                    self.live["eof"] and self.last_read is None and self.host is not None,
-                    "File closed without separate actual EOF or outstanding read marker",
-                )
-                assert self.host is not None
-                row = self.files[self.live["ordinal"] - 1]
-                check(
-                    self.host.read(1) == b""
-                    and self.live["offset"] == self.live["size"] == row["bytes"]
-                    and self.content_hash.hexdigest() == row["sha256"],
-                    "Captured file size or digest differs",
-                )
-                self.host.close()
-                self.host = None
-                self.total_bytes += self.live["size"]
+                if self.open_mode == "r":
+                    check(
+                        self.live["eof"] and self.last_read is None and self.host is not None,
+                        "File closed without separate actual EOF or outstanding read marker",
+                    )
+                    assert self.host is not None
+                    row = self.files[self.live["ordinal"] - 1]
+                    check(
+                        self.host.read(1) == b""
+                        and self.live["offset"] == self.live["size"] == row["bytes"]
+                        and self.content_hash.hexdigest() == row["sha256"],
+                        "Captured file size or digest differs",
+                    )
+                    self.host.close()
+                    self.host = None
+                    self.total_bytes += self.live["size"]
                 self.file_closes += 1
                 self.live = None
             else:
@@ -733,6 +768,8 @@ class Audit:
         journal = self.report["assessment"]["journal"]
         event_hash = hashlib.sha256()
         event_bytes = 0
+        physical_events = 0
+        decoder = Decoder(allow_compact=self.open_mode == "r+")
         try:
             with (
                 gzip.open(self.run / "rsp-wire.jsonl.gz", "rb") as wire_stream,
@@ -742,7 +779,9 @@ class Audit:
                 for line in stream:
                     event_hash.update(line)
                     event_bytes += len(line)
-                    self.event(json.loads(line))
+                    physical_events += 1
+                    for event in decoder.push(json.loads(line)):
+                        self.event(event)
                 wire = self.wire.finish()
         finally:
             if self.host is not None:
@@ -750,7 +789,7 @@ class Audit:
         check(
             journal["closed"]
             and not journal["failed"]
-            and journal["records"] == self.events
+            and journal["records"] == physical_events
             and journal["uncompressed_bytes"] == event_bytes
             and journal["uncompressed_sha256"] == event_hash.hexdigest()
             and journal["gzip_sha256"] == digest(self.run / "fence-events.jsonl.gz"),
@@ -762,8 +801,8 @@ class Audit:
             and len(self.passes) == 2
             and self.reads
             == self.markers
-            == self.capture["actual_read_calls"]
-            == self.capture["content_markers"]
+            == self.capture.get("actual_read_calls", 0)
+            == self.capture.get("content_markers", 0)
             and not self.pending,
             "Independent capture lifecycle incomplete",
         )
@@ -772,12 +811,17 @@ class Audit:
             "Expanded candidate lacks independent physical page readback",
         )
         return {
-            "schema": "aspex.finalizer.independent-content-verification.v1",
+            "schema": "aspex.finalizer.independent-content-verification.v1"
+            if self.open_mode == "r"
+            else "aspex.finalizer.independent-update-open-close.v1",
             "verified": True,
             "candidate_sha256": self.report["candidate_sha256"],
             "binding_sha256": self.report["binding_sha256"],
-            "capture_manifest_sha256": digest(self.run / "content-capture/capture.json"),
-            "events": self.events,
+            "capture_manifest_sha256": digest(self.run / "content-capture/capture.json")
+            if self.open_mode == "r"
+            else None,
+            "events": physical_events,
+            "semantic_events_reconstructed": self.events,
             "stops_verified": self.stops,
             "wire": wire,
             "passes": self.passes,

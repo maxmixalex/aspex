@@ -28,6 +28,7 @@ from finalizer.profile import (
     MAX_PAGE_END,
     ORIGINAL_SHA,
     STAGE,
+    UPDATE_STAGE,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,10 +79,13 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def compile_command(output: Path, compiler: str = "arm-none-eabi-gcc") -> list[str]:
+def compile_command(
+    output: Path, compiler: str = "arm-none-eabi-gcc", *, open_existing_update: bool = False
+) -> list[str]:
     return [
         compiler,
         *FLAGS,
+        *(["-DASPEX_FENCE_OPEN_EXISTING_UPDATE=1"] if open_existing_update else []),
         "-Ifinalizer/include",
         *SOURCES,
         "-nostdlib",
@@ -93,7 +97,9 @@ def compile_command(output: Path, compiler: str = "arm-none-eabi-gcc") -> list[s
     ]
 
 
-def build(output: Path, compiler: str = "arm-none-eabi-gcc") -> dict[str, object]:
+def build(
+    output: Path, compiler: str = "arm-none-eabi-gcc", *, open_existing_update: bool = False
+) -> dict[str, object]:
     if not __debug__:
         raise RuntimeError("Run without Python -O: image consistency assertions are required")
     resolved = shutil.which(compiler)
@@ -105,7 +111,10 @@ def build(output: Path, compiler: str = "arm-none-eabi-gcc") -> dict[str, object
     output.mkdir(parents=True, exist_ok=False)
     report: dict[str, object] = {
         "schema": "aspex.finalizer.diagnostic-build.v1",
-        "stage": STAGE,
+        "stage": UPDATE_STAGE if open_existing_update else STAGE,
+        "file_open_mode": "r+" if open_existing_update else "r",
+        "explicit_file_write_linked": False,
+        "original_open_close_may_change_media": open_existing_update,
         "status": "started",
         "executed": False,
         "physical_device_acceptance_verified": False,
@@ -144,7 +153,7 @@ def build(output: Path, compiler: str = "arm-none-eabi-gcc") -> dict[str, object
 
             elf_path = output / "fence.elf"
             binary_path = output / "fence.bin"
-            run(compile_command(elf_path, compiler))
+            run(compile_command(elf_path, compiler, open_existing_update=open_existing_update))
             run([prefix + "objcopy", "-O", "binary", str(elf_path), str(binary_path)])
             symbols_text = run([prefix + "nm", "-n", str(elf_path)])
             (output / "symbols.txt").write_text(symbols_text)
@@ -209,10 +218,18 @@ def build(output: Path, compiler: str = "arm-none-eabi-gcc") -> dict[str, object
                 allocation_policy="status allocator, guard, raw release; no public counter increment",
                 release_requires="No uncertain directory or file owner and intact low-stack canary; switch to recorded entry stack first",
                 incoming_stack_range=[0x1000, 0x80000],
-                inventory_capture="Two raw root inventories with strict ASCII SFN open(r), bounded reads, independent EOF and close; no source writes",
-                content_buffer_bytes=3072,
+                inventory_capture=(
+                    "Two raw root inventories with strict ASCII SFN open("
+                    + ("r+" if open_existing_update else "r")
+                    + (
+                        ") and close only; no explicit read/write call"
+                        if open_existing_update
+                        else "), bounded reads, independent EOF and close; no explicit write call"
+                    )
+                ),
+                content_buffer_bytes=0 if open_existing_update else 3072,
                 content_file_limit_bytes=64 * 1024 * 1024,
-                content_passes=2,
+                content_passes=0 if open_existing_update else 2,
                 limits=[
                     "Offline build only; original OS startup and physical hardware are not verified.",
                     "Incoming primary stack is used only for allocation and final raw release; owned stack is 16 KiB.",
@@ -236,8 +253,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--cc", default=os.environ.get("CROSS_COMPILE", "arm-none-eabi-") + "gcc")
+    parser.add_argument("--open-existing-update", action="store_true")
     args = parser.parse_args()
-    report = build(args.output, args.cc)
+    report = build(args.output, args.cc, open_existing_update=args.open_existing_update)
     print(json.dumps({key: report[key] for key in ("stage", "binary_bytes", "binary_sha256")}))
 
 

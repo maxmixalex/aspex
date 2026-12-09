@@ -1312,6 +1312,14 @@ static ax_status mock_storage_session(void* context, ax_u32 sectors,
   assert(!context && presenter && presenter->size == sizeof(*presenter) && presenter->draw);
   struct shell* s = presenter->context;
   assert(s && s->api == &api && !live_handles && !s->page_cache);
+  if (!sectors) {
+    /* The preparation frame is already published before the backend can load
+     * its image. It must not leave the previous menu's active softkeys behind. */
+    assert(!display_pending && surface_acquired && present_count);
+    for (ax_u32 y = 118; y < 127; ++y)
+      for (ax_u32 x = 0; x < 256; ++x)
+        assert(!screens[0][y][x]);
+  }
   struct ax_storage_view view = {sizeof(view),
                                  sectors ? AX_STORAGE_VIEW_CREATE : AX_STORAGE_VIEW_USB,
                                  AX_STORAGE_VIEW_FULL, sectors / 2u, 0};

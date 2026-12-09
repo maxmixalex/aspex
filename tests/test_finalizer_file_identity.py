@@ -23,6 +23,7 @@ def selected(cluster: int = 42) -> tuple[RawSlot, bytes]:
 def handle(cluster: int = 42, constructed: bool = True) -> bytes:
     raw = bytearray(44)
     raw[0] = raw[2] = 1
+    struct.pack_into("<I", raw, 40, 27)
     if constructed:
         struct.pack_into("<I", raw, 4, cluster)
         struct.pack_into("<I", raw, 12, cluster)
@@ -81,7 +82,7 @@ class FileIdentityContract(unittest.TestCase):
         self.construct(value)
         wrong = bytearray(handle())
         wrong[2] = 5
-        with self.assertRaisesRegex(ValueError, "read-only mode 1"):
+        with self.assertRaisesRegex(ValueError, "pinned original handle mode"):
             value.opened(3, bytes(wrong))
 
     def test_negative_open_has_no_file_owner_and_failed_close_keeps_one(self) -> None:
@@ -89,6 +90,7 @@ class FileIdentityContract(unittest.TestCase):
         value.opened(0xFFFFFFF7, None)
         self.assertIsNone(value.live)
         self.assertFalse(value.summary(1)["opened_file_handle_to_slot_proven"])
+
         value = self.start()
         self.construct(value)
         value.opened(3, handle())
@@ -96,6 +98,39 @@ class FileIdentityContract(unittest.TestCase):
         self.assertIsNotNone(value.live)
         self.assertEqual(value.closed, 0)
         self.assertFalse(value.summary(1)["opened_file_handle_to_slot_proven"])
+
+    def test_update_open_requires_exact_mode_and_retains_unknown_negative_owner(self) -> None:
+        value = FileIdentityEvidence("r+")
+        slot, entry = selected()
+        value.select(slot, entry, 1)
+        name = "FILE.BIN\0".encode("utf-16le").ljust(26, b"\0")
+        with self.assertRaisesRegex(ValueError, "pinned open mode"):
+            value.begin_open(name, b"r\0", 200)
+        value.begin_open(name, b"r+\0", 200)
+        value.opened(0xFFFFFFF7, None)
+        self.assertIsNotNone(value.live)
+        assert value.live is not None
+        self.assertTrue(value.live["unknown_original_owner"])
+        self.assertIsNone(value.live["handle"])
+        with self.assertRaisesRegex(ValueError, "exclusive selected"):
+            value.begin_open(name, b"r+\0", 250)
+
+    def test_update_handle_mode_is_three_not_truncate_or_append(self) -> None:
+        for mode in (1, 2, 3, 4, 6):
+            value = FileIdentityEvidence("r+")
+            slot, entry = selected()
+            value.select(slot, entry, 1)
+            value.begin_open("FILE.BIN\0".encode("utf-16le").ljust(26, b"\0"), b"r+\0", 200)
+            self.construct(value)
+            raw = bytearray(handle())
+            raw[2] = mode
+            if mode == 3:
+                value.opened(3, bytes(raw))
+                value.close(3, 0)
+                self.assertTrue(value.summary(1)["opened_file_handle_to_slot_proven"])
+            else:
+                with self.assertRaisesRegex(ValueError, "pinned original handle mode"):
+                    value.opened(3, bytes(raw))
 
 
 if __name__ == "__main__":

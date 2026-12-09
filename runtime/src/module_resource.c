@@ -53,7 +53,7 @@ int32_t ax_module_resource_open(const struct ax_boot_module_source* parent,
    * No Shell code is loaded merely to reach the cold archive/USB entry. */
   header.crc32 = 0;
   uint32_t crc = axl_crc(~0u, (const uint8_t*)&header, sizeof(header));
-  uint32_t block[128];
+  uint32_t block[AX_MODULE_READ_BYTES / sizeof(uint32_t)];
   for (uint32_t at = AXRT_HEADER_BYTES; at < parent->bytes;) {
     uint32_t count = parent->bytes - at;
     if (count > sizeof(block))

@@ -273,6 +273,7 @@ enum ax_shell_string_id {
   AXS_USB_FINISHING,
   AXS_USB_RESUME,
   AXS_USB_STOP,
+  AXS_USB_PREPARING,
   AXS_COUNT
 };
 

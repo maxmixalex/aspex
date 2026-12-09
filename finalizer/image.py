@@ -26,6 +26,8 @@ from finalizer.profile import (
     OLD_PAGE_END,
     ORIGINAL_SHA,
     STAGE,
+    STAGE_OPEN_MODES,
+    UPDATE_IO_POINTS,
 )
 from firmware.build_image import align, checked_patch, checksum_command, sha
 from firmware.compatibility import check as check_compatibility
@@ -61,7 +63,13 @@ def build(original: Path, fence: Path, output: Path) -> dict[str, object]:
         original_compatibility = check_compatibility(data)
         manifest = load_object(fence / "build.json")
         assert manifest["schema"] == "aspex.finalizer.diagnostic-build.v1"
-        assert manifest["status"] == "built-and-verified" and manifest["stage"] == STAGE
+        assert manifest["status"] == "built-and-verified" and manifest["stage"] in STAGE_OPEN_MODES
+        stage = str(manifest["stage"])
+        mode = STAGE_OPEN_MODES[stage]
+        assert manifest.get("file_open_mode", "r") == mode
+        report.update(
+            stage=stage, file_open_mode=mode, original_open_close_may_change_media=mode == "r+"
+        )
         assert manifest["original_firmware_sha256"] == ORIGINAL_SHA
         assert manifest["runtime_linked"] is False and manifest["journal_linked"] is False
         assert manifest["storage_apply_linked"] is False and manifest["applications_linked"] == []
@@ -277,6 +285,8 @@ def build(original: Path, fence: Path, output: Path) -> dict[str, object]:
             "ax_fence_released",
             "ax_fence_park",
         ):
+            if name == "ax_fence_content_record" and mode == "r+":
+                continue
             address = int_value(symbols[name]) & ~1
             points[name] = {
                 "address": address,
@@ -297,7 +307,8 @@ def build(original: Path, fence: Path, output: Path) -> dict[str, object]:
         }
         observation = {
             "schema": "aspex.finalizer.observation-bindings.v1",
-            "stage": STAGE,
+            "stage": stage,
+            "file_open_mode": mode,
             "candidate_sha256": sha(result),
             "binary_sha256": sha(addon),
             "elf_sha256": manifest["elf_sha256"],
@@ -308,6 +319,15 @@ def build(original: Path, fence: Path, output: Path) -> dict[str, object]:
             "physical_device_acceptance": False,
             "model_execution_observed": False,
         }
+        if mode == "r+":
+            io_points = {}
+            for name, (address, expected) in UPDATE_IO_POINTS.items():
+                actual = profile_bytes(
+                    new, candidate_gate, BASE, "host" if address < 0x100000 else "hvmi", address, 8
+                )
+                assert actual.hex() == expected, ("Original I/O source differs", name)
+                io_points[name] = {"address": address, "bytes_hex": expected}
+            observation["original_io_points"] = io_points
         (output / "observation-bindings.json").write_text(json.dumps(observation, indent=2) + "\n")
         report.update(
             status="built-and-verified",

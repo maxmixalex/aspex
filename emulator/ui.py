@@ -344,7 +344,11 @@ class Panel:
                     else:
                         self.process.terminate()
                 self.process.wait(timeout=5)
-            except (OSError, RuntimeError, subprocess.TimeoutExpired):
+            except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+                # A malformed/truncated QMP reply may follow an accepted quit.
+                # Preserve the transport error and still join the actual child;
+                # a closed flag alone is not evidence of process cleanup.
+                self.report["shutdown_errors"] = [repr(error)]
                 self.process.terminate()
                 try:
                     self.process.wait(timeout=5)

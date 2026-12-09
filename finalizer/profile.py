@@ -6,6 +6,8 @@ The complete original SB digest is mandatory before producing an image.
 
 ORIGINAL_SHA = "1eed3bed373d8721d7ba79aa9d217a18fe40e475dff5395ccf532e0d15b26cc5"
 STAGE = "readonly-content-capture-fence-v5"
+UPDATE_STAGE = "existing-update-open-probe-fence-v6"
+STAGE_OPEN_MODES = {STAGE: "r", UPDATE_STAGE: "r+"}
 BASE = 0xE8000
 ENTRY = 0x6B85B0
 OLD_PAGE_END = 0x6B9000
@@ -56,6 +58,28 @@ FILE_IDENTITY_POINTS = {
     "file_constructor": (0x3B119C, "30b5002803db0e4a"),
     "file_constructor_copy": (0x3B11B8, "536913621369d361"),
     "file_constructor_return": (0x3B0B66, "052d01d0062d01d1"),
+}
+UPDATE_CONSTRUCTOR_RETURN = (0x3B0A88, "201c032100f0d2fa")
+# Original instructions only. These are passive model observations, never
+# service entry points exported to a transaction module or physical reader.
+UPDATE_IO_POINTS = {
+    "update_open_slot": (0x3B0A4C, "1c2108a87df448fd"),
+    "update_close_slot": (0x3B320C, "011c30682b18186a"),
+    "update_close_equal": (0x3B322E, "1bd0381c002155f5"),
+    "io_file_write": (0x28F76, "f0b581b0061c0f1c"),
+    "io_directory_write": (0x108270, "f0b587b0051c0c1c"),
+    "io_sector_write": (0x2ECE0, "f0b582b000910192"),
+    "io_sector_dispatch": (0x2ED44, "b8473060636b5b6a"),
+    "io_drive_flush": (0x2ED7C, "f0b51d4f1d4cf6f7"),
+    "io_close_update": (0x3B319C, "f0b585b0071c0023"),
+    "io_cache_flush": (0x1083E0, "f0b587b0041c0d1c"),
+    "io_fs_take": (0x29038, "10b5064ce36a002b"),
+    "io_fs_give": (0x29078, "00b503490868fff7"),
+    "io_nand_take": (0x261F4, "00b50022d1431048"),
+    "io_nand_give": (0x26202, "00b50d4802f057f8"),
+    "io_truncate": (0x3B14FC, "f0b590b0041c0d1c"),
+    "io_data_abort": (0x24550, "0f002de90c339fe5"),
+    "io_prefetch_abort": (0x246DC, "0f002de980319fe5"),
 }
 PAGER_POINTS = {
     "pager_sector_read": (0x2AE54, "faf7f8fa00280ad0"),

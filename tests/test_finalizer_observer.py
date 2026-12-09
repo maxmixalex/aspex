@@ -34,6 +34,7 @@ RETURN = ENTRY + 0x800
 
 class FixtureBindings:
     def __init__(self) -> None:
+        self.open_mode = "r"
         self.points = {
             name: {"address": ENTRY + index * 16} for index, name in enumerate(OWN_POINTS)
         }
@@ -423,6 +424,7 @@ class ObserverContract(unittest.TestCase):
         self.stop("file_constructor_copy", r1=42, r2=handle_address, r13=stack - 96)
         after = bytearray(44)
         after[0] = after[2] = 1
+        struct.pack_into("<I", after, 40, 27)
         struct.pack_into("<I", after, 4, 42)
         struct.pack_into("<I", after, 12, 42)
         struct.pack_into("<II", after, 28, 51, 0)
@@ -635,6 +637,7 @@ class StartupFinalizationContract(unittest.TestCase):
                     self.process = None
                     self.rsp: Any = None
                     self.closed = False
+                    self.report: dict[str, Any] = {}
 
                 def boot(self) -> None:
                     self.rsp = ui.BootRSP(0, self.out)

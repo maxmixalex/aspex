@@ -2536,6 +2536,11 @@ static void storage_draw(void* context, const struct ax_storage_view* view) {
   present(s);
 }
 static ax_status storage_session(struct shell* s, ax_u32 sectors) {
+  /* The cold maintenance image is checked before it can publish USB callbacks.
+   * Retire the old menu immediately; only the active session may invite a cable
+   * connection. No exit key is offered during this synchronous preparation. */
+  if (!sectors)
+    busy(s, tr(s, AXS_USB_TRANSFER), tr(s, AXS_USB_PREPARING));
   if (s->ops &&
       s->ops->size >= __builtin_offsetof(struct ax_shell_ops, storage_session) +
                           sizeof(s->ops->storage_session) &&

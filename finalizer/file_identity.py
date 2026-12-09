@@ -22,7 +22,10 @@ def position(record: bytes, offset: int) -> tuple[int, int]:
 
 
 class FileIdentityEvidence:
-    def __init__(self) -> None:
+    def __init__(self, open_mode: str = "r") -> None:
+        require(open_mode in ("r", "r+"), "Unsupported diagnostic open mode")
+        self.open_mode = open_mode
+        self.mode_bytes = open_mode.encode("ascii") + b"\0"
         self.current: dict[str, Any] | None = None
         self.attempt: dict[str, Any] | None = None
         self.constructor: dict[str, Any] | None = None
@@ -60,8 +63,8 @@ class FileIdentityEvidence:
         )
         expected = b"".join(struct.pack("<H", byte) for byte in alias) + b"\0\0"
         require(
-            len(name) == 26 and name[: len(expected)] == expected and mode == b"r\0",
-            "Actual original open differs from selected SFN or read-only mode",
+            len(name) == 26 and name[: len(expected)] == expected and mode == self.mode_bytes,
+            "Actual original open differs from selected SFN or pinned open mode",
         )
         self.opens += 1
         self.attempt = dict(
@@ -137,6 +140,11 @@ class FileIdentityEvidence:
             struct.unpack_from("<I", record, 8)[0] == struct.unpack_from("<I", record, 20)[0] == 0,
             "Opened handle is not at initial position",
         )
+        require(
+            struct.unpack_from("<I", record, 40)[0]
+            == struct.unpack_from("<I", bytes.fromhex(self.attempt["entry_hex"]), 4)[0],
+            "Opened handle file length differs from the selected raw entry",
+        )
 
     def opened(self, result: int, record: bytes | None) -> dict[str, Any]:
         require(self.attempt is not None, "Open return has no observed entry")
@@ -144,6 +152,8 @@ class FileIdentityEvidence:
         if result & 0x80000000:
             self.failures += 1
             failed = dict(self.attempt, open_result=result, identity_proven=False)
+            if self.open_mode == "r+":
+                self.live = dict(failed, unknown_original_owner=True, handle=None)
             self.attempt = None
             return failed
         # A positive original open owns a descriptor even if later identity
@@ -163,7 +173,10 @@ class FileIdentityEvidence:
         )
         assert record is not None
         self.check_constructed(record)
-        require(record[2] == 1, "Opened file is not in original read-only mode 1")
+        require(
+            record[2] == (1 if self.open_mode == "r" else 3),
+            "Opened file differs from pinned original handle mode",
+        )
         self.live = dict(
             self.attempt,
             handle=result,
@@ -200,6 +213,7 @@ class FileIdentityEvidence:
         )
         return {
             "selected_entries": self.selected,
+            "file_open_mode": self.open_mode,
             "original_open_calls": self.opens,
             "constructor_bound_handles": self.bound,
             "successfully_closed": self.closed,

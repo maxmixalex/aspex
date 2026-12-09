@@ -4,9 +4,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define IMAGE_BYTES 1040u
+#define IMAGE_BYTES 4112u
 #define BSS_BYTES 16u
-#define RELOCATIONS 259u
+/* Two complete 2 KiB relocation reads and a final three-record tail. */
+#define RELOCATIONS 1027u
 static uint8_t source_bytes[64 + IMAGE_BYTES + 4 * RELOCATIONS];
 static uint8_t* owned;
 static uint8_t* raw;
@@ -119,11 +120,12 @@ int main(void) {
   setup();
   source_bytes[64] ^= 1;
   assert(ax_module_load(&io, &source, &image) == AXL_E_CRC && !owned && !publishes);
-  for (unsigned fault = 0; fault < 3; ++fault) {
+  for (unsigned fault = 0; fault < 4; ++fault) {
     setup();
-    if (!fault)
-      axl_w32(source_bytes + 64 + IMAGE_BYTES + 128 * 4, 128 * 4); /* duplicate at batch edge */
-    else if (fault == 1)
+    if (fault < 2) {
+      uint32_t index = fault ? 1024u : 512u;
+      axl_w32(source_bytes + 64 + IMAGE_BYTES + index * 4, index * 4); /* duplicate at batch edge */
+    } else if (fault == 2)
       axl_w32(source_bytes + 64 + IMAGE_BYTES + 4, IMAGE_BYTES);
     else
       axl_w32(source_bytes + 64 + 4, IMAGE_BYTES + BSS_BYTES);

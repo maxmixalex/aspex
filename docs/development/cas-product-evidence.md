@@ -98,3 +98,45 @@ comparison. Whole-run allocator peaks and time therefore cannot be attributed
 solely to the integer algorithms. This evidence establishes the specific
 allocation boundary and recovery behavior; it does not establish additional
 physical capacity, an integral speedup or a final-platform memory margin.
+
+## Same CAS on the smaller Core: accepted calculation intervals
+
+A later original-OS model run kept the r13 AXF, engine, UI and all resources
+above unchanged, and used Core `0x30124`, SHA-256
+`a05870573da5e9efce36681883bc5c48e8a7c548dc2d09e3e6362011980c36a6`.
+Its application-stage Core request is 60,047 bytes, or 15 requested 4 KiB pages.
+The pressure expression and the 32/48 KiB selections were unchanged. This run
+started from a separately saved healthy platform checkpoint; ordinary Home
+input was checked before launch, and no identity of unrecorded serialized
+session bytes is inferred across the two starting checkpoints.
+
+Both calculations produced exact `61` for `mod(2^100000,97)`. Each reported
+31,156 charged peak bytes and zero live evaluator bytes, returned to the UI,
+then calculated `a+1` as `8`. The independent interval audit verified complete
+command/call/event journal hashes, matched actual return boundaries, replayed
+the bounded memory snapshots and accounted for every observed API and original
+allocation in those calculation intervals.
+
+| Observation within each completed calculation interval | Core `0x30124` |
+| --- | ---: |
+| API requested bytes, entry / peak / return | 96,847 / 129,196 / 96,847 B |
+| Original requested bytes, entry / peak / return | 198,719 / 231,148 / 198,719 B |
+| Observed API or original allocation failures | 0 |
+| Previously refused API/original request pair | 12,567 / 12,583 B, now successful |
+
+API and original requests are nested accounting layers and must not be added.
+The bounded entry sample contained 59 locked and 16 not-locked physical pages;
+later recorded samples contained 60, 63 and 67 locked pages. These are sampled
+states, not proof of an unsampled physical peak or an application heap allowance.
+
+**The whole run remains failed.** It completed 59 commands, then rejected the
+final Home exit because its composed observer omitted the Home capture wrapper.
+The Core returned the Home-ready result with preserved ABI registers, but the
+required matching capture observation was absent. No final Home insertion,
+complete application/Core retirement, HID recovery or normal OFF acceptance
+is claimed for this run. Its original report hash remains
+`1ee8889600ae06852b6ae4b06ca8f4645c9eac5160e371ba7b62165a97918c01`;
+the independent partial-interval audit hash is
+`7ed52001c95fe313f07410deea64a38d3d9dd41ddd673a93d820d303f38b289e`.
+The subsequent numeric-page candidate has a different engine and requires its
+own original-OS acceptance; these r13 successes are not transferred to it.

@@ -63,7 +63,7 @@ static int32_t load(const struct axl_io* io, const struct ax_boot_module_source*
   axl_w32((uint8_t*)&header + 40, 0);
   uint32_t crc = axl_crc(~0u, (const uint8_t*)&header, sizeof(header));
   crc = axl_crc(crc, image->base, resident);
-  uint32_t block[128], previous = 0;
+  uint32_t block[AX_MODULE_READ_BYTES / sizeof(uint32_t)], previous = 0;
   /* Verify the omitted resource in bounded chunks without allocating it.
    * There is no USB/quiet ownership while reading the protected bank. */
   for (uint32_t offset = resident; offset < header.image_bytes;) {

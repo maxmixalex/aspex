@@ -5,6 +5,11 @@
 
 /* Private, synchronous Shell module. It borrows the resident Runtime stack;
  * no application stack, public dynamic-link namespace or callback registry. */
+#define AX_MODULE_READ_BYTES 2048u
+/* One bounded foreground-stack buffer is reused for CRC and relocation reads.
+ * Parent-resource validation returns before the image loader allocates its
+ * own buffer; these two buffers are never live together. This is not the SDK
+ * overlay loader, which retains its separate application-stack budget. */
 struct ax_module_image {
   void* allocation;
   uint8_t* base;

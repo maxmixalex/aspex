@@ -50,15 +50,18 @@ __attribute__((noinline)) void ax_fence_file_record(const struct ax_fence_file_p
   __asm__ volatile("" : : "r"(file), "r"(entry) : "memory");
 }
 
+#ifndef ASPEX_FENCE_OPEN_EXISTING_UPDATE
 __attribute__((noinline)) void ax_fence_content_record(const struct ax_fence_content* content,
                                                        const uint8_t* data) {
   __asm__ volatile("" : : "r"(content), "r"(data) : "memory");
 }
+#endif
 
 __attribute__((noinline)) void ax_fence_pass_record(uint32_t pass) {
   __asm__ volatile("" : : "r"(pass) : "memory");
 }
 
+#ifndef ASPEX_FENCE_OPEN_EXISTING_UPDATE
 static int32_t capture_file(int32_t handle, const struct ax_fence_directory_entry* entry) {
   struct arena_prefix* owned = (void*)((uint8_t*)entry - offsetof(struct arena_prefix, entry));
   owned->content.ordinal = owned->inventory.seen;
@@ -66,6 +69,7 @@ static int32_t capture_file(int32_t handle, const struct ax_fence_directory_entr
                                            ax_fence_content_record};
   return ax_fence_read_file(&owned->content, &ops, handle, entry->size, owned->buffer);
 }
+#endif
 
 static void inspect_entry(const struct ax_fence_inventory* inventory,
                           const struct ax_fence_directory_entry* entry) {
@@ -76,7 +80,11 @@ static void inspect_entry(const struct ax_fence_inventory* inventory,
       (void*)((uint8_t*)inventory - offsetof(struct arena_prefix, inventory));
   const struct ax_fence_file_ops ops = {(int32_t (*)(const uint16_t*, const char*))0x3B0945u,
                                         (int32_t (*)(int32_t))0x28F59u, ax_fence_file_record,
+#ifdef ASPEX_FENCE_OPEN_EXISTING_UPDATE
+                                        0};
+#else
                                         capture_file};
+#endif
   ax_fence_check_file(&owned->file, &ops, entry);
 }
 

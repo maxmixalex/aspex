@@ -43,7 +43,15 @@ void ax_fence_check_file(struct ax_fence_file_probe* state, const struct ax_fenc
   state->status = AX_FENCE_E_STATE;
   uint16_t name[13];
   if (!(entry->attributes & ~0x27u) && component(entry->alias, name)) {
+#ifdef ASPEX_FENCE_OPEN_EXISTING_UPDATE
+    state->handle = state->open_status = ops->open(name, "r+");
+    /* The original update-open can fail after allocating an internal handle.
+     * No returned descriptor exists to close. Preserve an uncertain owner. */
+    if (state->open_status < 0)
+      state->owns_handle = 1;
+#else
     state->handle = state->open_status = ops->open(name, "r");
+#endif
     state->status = state->open_status;
     if (state->open_status >= 0) {
       state->owns_handle = 1;
