@@ -138,13 +138,19 @@ int main(void) {
     require(eigen_export_session(saved, cap) == EIGEN_OUTPUT_FULL, "each bounded export offset");
     equal("f(2)", "5\n");
   }
-  equal("tiny=1.0e309", "");
+  equal("tiny=1.0e308*10.0", "");
   require(eigen_export_session(saved, sizeof(saved)) == EIGEN_INVALID,
           "reject nonfinite session value");
   equal("a", "9\n");
   require(eigen_eval("1/0", output, sizeof(output)) == EIGEN_ERROR, "division error");
   require(eigen_statistics().live_bytes == 0, "error releases all memory");
   equal("a", "a\n"); /* defined policy: errors clear session */
+#ifdef EIGEN_COMPACT_PROFILE
+  require(eigen_eval("1.0e309", output, sizeof(output)) == EIGEN_ERROR,
+          "reject overflowing decimal literal");
+  require(!strcmp(eigen_error(), "floating literal out of range"), "literal range diagnostic");
+  require(!eigen_statistics().live_bytes, "literal range error releases memory");
+#endif
   equal("2+2", "4\n");
   eigen_set_interrupt(cancel, NULL);
   require(eigen_eval("expand((x+1)^9)", output, sizeof(output)) == EIGEN_CANCELLED,
