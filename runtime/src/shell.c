@@ -1458,9 +1458,16 @@ static ax_status restore_snapshot(struct shell* s, const void* data, ax_u32 byte
   s->moving = header.moving;
   s->migration_status = header.migration_status;
   resolve_language(s);
-  refresh(s, 0, 0);
+  /* The saved anchor already identifies the page to enumerate. Reading the
+   * first page before immediately replacing it doubles directory I/O on every
+   * application return. Discard old page state before the anchor's fallback,
+   * since the application may have removed or renamed that entry. */
+  invalidate_pages(s);
+  s->rows = s->selected = 0;
   if (*anchor)
     focus_name(s, anchor);
+  else
+    refresh(s, 0, 0);
   int found = !*focus;
   for (ax_u32 i = 0; i < s->rows; ++i)
     if (!compare_text(s->entries[i].name, focus)) {

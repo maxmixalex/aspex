@@ -135,6 +135,24 @@ int main(void) {
   current.queues[1][4] = 1;
   assert(ax_stock_worker_check(&lease) == AX_REMOVAL_E_CONFLICT && !resumes);
   poison(&lease);
+  /* Original queue send can deliver straight into a waiting DPC's stack.
+   * Its queue still has zero pending words, but the delayed suspension is
+   * consumed into state 3 and the receiver leaves the queue wait list. */
+  for (uint32_t release = 0; release < 2; ++release) {
+    setup();
+    lease = (struct ax_stock_worker_lease){0};
+    assert(!ax_stock_worker_acquire(&lease));
+    struct ax_stock_boot_task* dpc = target(0x18a34u);
+    dpc->words[13] = 3;
+    dpc->words[14] = dpc->words[20] = dpc->words[27] = 0;
+    current.queues[1][10] = current.queues[1][11] = 0;
+    assert(!current.queues[1][4]);
+    int32_t result = release ? ax_stock_worker_release(&lease) : ax_stock_worker_check(&lease);
+    assert(result == AX_REMOVAL_E_CONFLICT && !resumes);
+    assert(lease.owned == 3 && lease.attempted == 3 && lease.sequence == 4);
+    assert(lease.snapshot.tasks[2].words[13] == 3 && enters == 2 && leaves == 2);
+    poison(&lease);
+  }
   setup();
   lease = (struct ax_stock_worker_lease){0};
   assert(!ax_stock_worker_acquire(&lease));

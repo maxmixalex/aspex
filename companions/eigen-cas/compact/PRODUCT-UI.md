@@ -20,6 +20,7 @@ still chooses punctuation. Complete wide results use seven text rows per page.
 | Common functions | SIN/COS/TAN/LN/LOG | Atomic operand wrappers; LOG exports `log(arg)/log(10)` |
 | Shift functions | Shift SIN/COS/TAN/LN | Inverse trig / exponential |
 | Square / square root | Square / Shift Square | One undoable structured action |
+| Power / indexed root | Power / Shift Power | Natural power or root with an editable exponent/index; Shift key 18 also opens an indexed root |
 | Undo / redo | Shift F3 / Shift F2 | Restores one complete last structured edit |
 | Select parent | Shift Up | Selects a whole expression for wrapping |
 | Ans | Shift (-) | Uses the protected CAS Ans, independently of Home |

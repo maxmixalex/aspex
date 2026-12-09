@@ -25,7 +25,8 @@ from tools.model_protocol import RunStop, port
 
 
 def digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def step_past_stop(reader: ObserverRSP, pc: int, stalls: list[dict[str, Any]]) -> None:

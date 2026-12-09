@@ -740,7 +740,7 @@ static void acceptance_keys(void) {
   } while (0)
   ACCEPT("fraction", "1/2", 46, 42, 30, 44, 10, 45, 42, 30, 39, 0);
   ACCEPT("fraction-exponent", "2^(1/2)", 46, 43, 27, 42, 30, 43, 0);
-  ACCEPT("cube-root", "2", 46, 33, 1, 15, 15, 15, 15, 15, 15, 15, 0, 44, 0);
+  ACCEPT("cube-root", "2", 46, 33, 41, 27, 44, 0);
   ACCEPT("bounded-integral", "1/2", 46, 36, 42, 1, 15, 15, 15, 15, 0, 47, 10, 42, 10, 36, 42, 0);
   ACCEPT("composite-second-derivative", "2 cos(x^2) - 4 x^2 sin(x^2)", 46, 36, 42, 26, 21, 41, 9,
          41, 9, 41, 9, 41, 9, 1, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 0, 36, 42, 10, 10,

@@ -1790,7 +1790,7 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
           if (status)
             editor_error(status);
         } else
-          natural_wrap(typed == '/' ? AXM_FRACTION : AXM_POWER);
+          natural_wrap(typed == '/' ? AXM_FRACTION : shifted ? AXM_NTH_ROOT : AXM_POWER);
       } else
         insert(square ? "^2" : value);
       continue;

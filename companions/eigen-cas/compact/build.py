@@ -482,6 +482,7 @@ source_paths = [
     *HERE.glob("*.cpp"),
     *HERE.glob("*.inc"),
     *HERE.glob("*.py"),
+    HERE / "product-acceptance.json",
     ROOT / "prepare_port.py",
     ROOT / "prepare_upstream.py",
     ROOT / "SOURCE.json",

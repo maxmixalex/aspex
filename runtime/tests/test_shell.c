@@ -1236,12 +1236,23 @@ static void deferred_launch_test(const char* directory) {
   allocation_budget = -1;
   for (ax_u32 bytes = 0; bytes < deferred_bytes; ++bytes)
     assert(restore_snapshot(s, deferred_snapshot, bytes) == AX_E_TYPE);
+  directory_opens = directory_reads = 0;
   assert(restore_snapshot(s, deferred_snapshot, deferred_bytes) == AX_OK);
+  assert(directory_opens == 1);
   assert(s->selected == 1 && !strcmp(s->entries[s->selected].name, "BETA.AXF"));
   assert(s->marked == 2 && is_marked(s, "ALPHA.AXF") && is_marked(s, "BETA.AXF"));
   assert(s->menu == 2 && s->moving && s->preferences.status == AX_SHELL_STATUS_DUAL_BARS);
   assert(!strcmp(s->clipboard->text, "/Apps/ALPHA.AXF"));
   assert(!strcmp(s->clipboard->next->text, "/Apps/BETA.AXF"));
+  /* An application may move the old page anchor. Resume must enumerate the
+   * current directory once and retain the surviving focus, without reusing a
+   * cached page from before the application ran. */
+  assert(mock_rename(0, "/Apps/ALPHA.AXF", "/ALPHA.SAVED") == AX_OK);
+  directory_opens = directory_reads = 0;
+  assert(restore_snapshot(s, deferred_snapshot, deferred_bytes) == AX_OK);
+  assert(directory_opens == 1 && !s->directory_status && !s->page_cache);
+  assert(!strcmp(s->entries[s->selected].name, "BETA.AXF"));
+  assert(mock_rename(0, "/ALPHA.SAVED", "/Apps/ALPHA.AXF") == AX_OK);
   shell_free(s);
   dispatch.resume = deferred_snapshot;
   dispatch.resume_bytes = deferred_bytes;
