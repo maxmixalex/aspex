@@ -99,3 +99,35 @@ PAGER_LAYOUT_BINDINGS = {
     "mutex_give_count": (0x282C0, "a968002900d192e0"),
     "nand_mutex_literal": (0x2623C, "5020020004a40100"),
 }
+
+# Passive first/nested exception points and one actually observed FS-held
+# prefetch instruction. None is an exported callable service or patch point.
+LOCK_FAULT_PC = 0x1022A4
+LOCK_FAULT_POINTS = {
+    "data_entry": (0x24550, "0f002de90c339fe5"),
+    "data_nested_spsr": (0x24574, "01542de9f0032de9"),
+    "data_first_spsr": (0x245A4, "04542de9f0032de9"),
+    "data_nested_return": (0x24600, "0ef0b0e160129fe5"),
+    "data_first_return": (0x24644, "0ef0b0e1f003bde8"),
+    "data_defer": (0x246C4, "d30d00ea00300fe1"),
+    "data_defer_without_thread": (0x246D8, "ce0d00ea0f002de9"),
+    "prefetch_entry": (0x246DC, "0f002de980319fe5"),
+    "prefetch_nested_spsr": (0x24700, "01542de9f0032de9"),
+    "prefetch_first_spsr": (0x24730, "04542de9f0032de9"),
+    "prefetch_nested_return": (0x2478C, "0ef0b0e1d4109fe5"),
+    "prefetch_first_return": (0x247D0, "0ef0b0e1f003bde8"),
+    "prefetch_defer": (0x24850, "700d00ea00300fe1"),
+    "prefetch_defer_without_thread": (0x24864, "6b0d00eab8550000"),
+    "fault_resume": (LOCK_FAULT_PC, "feb50c1c089d6946"),
+}
+STOCK_TASK_BINDINGS = {
+    "created_head_read": (0xE8688, "0768201c8c30002f"),
+    "created_insert_previous": (0xE8692, "3e1c943632683460"),
+    "created_insert_next": (0xE86A6, "0c60446084601749"),
+    "created_magic_head": (0xE8704, "4452485494bb0100"),
+    "created_head_count": (0xE8708, "94bb01007cbb0100"),
+    "created_delete_links": (0xE8746, "e86d864201d10020"),
+    "created_delete_head": (0xE875E, "1368b34202d1e86d"),
+    "created_delete_count": (0xE876A, "07480368013b0360"),
+    "created_delete_literals": (0xE8784, "94bb01007cbb0100"),
+}

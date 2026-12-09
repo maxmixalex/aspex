@@ -21,12 +21,14 @@ from finalizer.profile import (
     ENTRY,
     ENTRY_BEFORE,
     ENTRY_HOOK_VA,
+    LOCK_FAULT_POINTS,
     MAX_PAGE_END,
     MEDIA_PATCH_ROLES,
     OLD_PAGE_END,
     ORIGINAL_SHA,
     STAGE,
     STAGE_OPEN_MODES,
+    STOCK_TASK_BINDINGS,
     UPDATE_IO_POINTS,
 )
 from firmware.build_image import align, checked_patch, checksum_command, sha
@@ -328,6 +330,23 @@ def build(original: Path, fence: Path, output: Path) -> dict[str, object]:
                 assert actual.hex() == expected, ("Original I/O source differs", name)
                 io_points[name] = {"address": address, "bytes_hex": expected}
             observation["original_io_points"] = io_points
+            for binding_key, profile in (
+                ("lock_fault_points", LOCK_FAULT_POINTS),
+                ("stock_task_layout_bindings", STOCK_TASK_BINDINGS),
+            ):
+                bound = {}
+                for name, (address, expected) in profile.items():
+                    actual = profile_bytes(
+                        new,
+                        candidate_gate,
+                        BASE,
+                        "host" if address < 0x100000 else "hvmi",
+                        address,
+                        8,
+                    )
+                    assert actual.hex() == expected, ("Diagnostic source differs", name)
+                    bound[name] = {"address": address, "bytes_hex": expected}
+                observation[binding_key] = bound
         (output / "observation-bindings.json").write_text(json.dumps(observation, indent=2) + "\n")
         report.update(
             status="built-and-verified",

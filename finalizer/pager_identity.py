@@ -25,9 +25,14 @@ class Reader(Protocol):
 
 
 class ExpandedPageEvidence:
-    def __init__(self, expected: bytes) -> None:
+    def __init__(self, expected: bytes, *, target_page: int = OLD_PAGE_END) -> None:
         require(len(expected) == 4096, "Expanded page must be a complete exact HVMI page")
+        require(
+            0xE8000 <= target_page <= OLD_PAGE_END and target_page % 4096 == 0,
+            "Exact pager target must be a pinned HVMI page",
+        )
         self.expected = expected
+        self.target_page = target_page
         self.faults: list[dict[str, Any]] = []
         self.fills: list[dict[str, Any]] = []
         self.current: dict[str, Any] | None = None
@@ -117,7 +122,12 @@ class ExpandedPageEvidence:
                 not OLD_PAGE_END <= fault_pc < OLD_PAGE_END + 4096,
                 "Original prefetch abort attempted to execute the added data-only page",
             )
-        if name != "data_abort_entry" or not OLD_PAGE_END <= target < OLD_PAGE_END + 4096:
+        selected = (
+            name == "data_abort_entry" and target // 4096 == OLD_PAGE_END // 4096
+            if self.target_page == OLD_PAGE_END
+            else name == "prefetch_abort_entry" and fault_pc // 4096 == self.target_page // 4096
+        )
+        if not selected:
             self.other_aborts += 1
             return dict(item, selected=False)
         require(
@@ -146,8 +156,9 @@ class ExpandedPageEvidence:
             "Pager request outside fixed rings",
         )
         raw = reader.read(request, 28)
+        request_wire_seq = reader.seq
         va, relative, physical = struct.unpack_from("<III", raw)
-        if va != OLD_PAGE_END:
+        if va != self.target_page:
             require(self.current is None, "Target fill was interleaved with another request")
             self.other_reads += 1
             return {"selected": False, "va": va}
@@ -228,6 +239,7 @@ class ExpandedPageEvidence:
             "selected": True,
             "request": state,
             "request_hex": raw.hex(),
+            "request_wire_seq": request_wire_seq,
             "backing_hex": backing.hex(),
             "io_hex": io.hex(),
             "sector_index": index,
@@ -342,10 +354,22 @@ class ExpandedPageEvidence:
         return done
 
     def summary(self) -> dict[str, Any]:
+        complete = (
+            bool(self.fills)
+            and len(self.fills) == len(self.faults)
+            and self.current is None
+            and not self.mutex_pending
+            and self.takes == self.gives
+        )
         return {
-            "target_page": OLD_PAGE_END,
-            "page_role": "immutable glyph and callback-table data; no added-page instructions",
-            "natural_data_faults": len(self.faults),
+            "target_page": self.target_page,
+            "page_role": "immutable glyph and callback-table data; no added-page instructions"
+            if self.target_page == OLD_PAGE_END
+            else "pinned original code page; no guest code changed",
+            "natural_data_faults": sum(row["family"] == "data_abort_entry" for row in self.faults),
+            "natural_prefetch_faults": sum(
+                row["family"] == "prefetch_abort_entry" for row in self.faults
+            ),
             "exact_completed_fills": len(self.fills),
             "nand_takes": self.takes,
             "nand_gives": self.gives,
@@ -354,10 +378,7 @@ class ExpandedPageEvidence:
             "other_pager_reads": self.other_reads,
             "other_abort_entries": self.other_aborts,
             "exact_page_sha256": hashlib.sha256(self.expected).hexdigest(),
-            "observed_extra_page_pass": bool(self.fills)
-            and len(self.fills) == len(self.faults)
-            and self.current is None
-            and not self.mutex_pending
-            and self.takes == self.gives,
+            "observed_extra_page_pass": complete and self.target_page == OLD_PAGE_END,
+            "observed_exact_page_pass": complete,
             "arbitrary_lock_held_paging_proven": False,
         }

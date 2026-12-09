@@ -14,8 +14,10 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from finalizer.profile import UPDATE_IO_POINTS
+from finalizer.profile import LOCK_FAULT_POINTS, STOCK_TASK_BINDINGS, UPDATE_IO_POINTS
 from finalizer.verify_capture import Audit, check, u32
+from finalizer.verify_lock_evidence import LockAudit
+from firmware.compatibility import profile_bytes
 from tools.model_checkpoint import digest
 from tools.run_resources import atomic_json
 
@@ -39,6 +41,31 @@ class UpdateAudit(Audit):
         self.fs_faults = self.nand_faults = 0
         self.sectors: set[tuple[int, int]] = set()
         self.stack_evidence: dict[str, Any] | None = None
+        self.lock_audit = LockAudit(self) if "lock_fault_points" in self.bindings else None
+        if self.lock_audit is not None:
+            for key, profile in (
+                ("lock_fault_points", LOCK_FAULT_POINTS),
+                ("stock_task_layout_bindings", STOCK_TASK_BINDINGS),
+            ):
+                expected_points = {}
+                for name, (address, code) in profile.items():
+                    check(
+                        profile_bytes(
+                            self.sections,
+                            self.gate,
+                            0xE8000,
+                            "host" if address < 0x100000 else "hvmi",
+                            address,
+                            8,
+                        ).hex()
+                        == code,
+                        "Independent task/exception source fingerprint differs",
+                    )
+                    expected_points[name] = {"address": address, "bytes_hex": code}
+                check(
+                    self.bindings.get(key) == expected_points,
+                    "Independent diagnostic binding differs",
+                )
 
     def raw_pair(self, sequence: int, address: int, value: bytes) -> None:
         self.wire.exact_pair(sequence, f"m{address:x},{len(value):x}", value.hex())
@@ -389,6 +416,8 @@ class UpdateAudit(Audit):
                 "Stack evidence differs from actual complete RSP readback",
             )
             self.stack_evidence = expected
+        if self.lock_audit is not None:
+            self.lock_audit.event(event)
 
     def verify(self) -> dict[str, Any]:
         result = super().verify()
@@ -427,6 +456,13 @@ class UpdateAudit(Audit):
             stack_evidence=self.stack_evidence,
         )
         check(self.stack_evidence is not None, "Missing independent whole-stack readback")
+        if self.lock_audit is not None:
+            result["independent_lock_fault_and_tasks"] = self.lock_audit.result()
+            check(
+                self.report["assessment"]["original_created_task_lists"]
+                == self.lock_audit.snapshots,
+                "Task snapshot report differs from independent wire reconstruction",
+            )
         return result
 
 

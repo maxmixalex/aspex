@@ -18,6 +18,7 @@ from typing import Any, Protocol
 
 from finalizer.content import BUFFER_BYTES, BUFFER_OFFSET, CONTENT_FIELDS, ContentEvidence
 from finalizer.event_codec import Encoder
+from finalizer.fault_chain import LockFaultEvidence, return_class
 from finalizer.file_identity import FileIdentityEvidence
 from finalizer.name_evidence import NameEvidence
 from finalizer.pager_identity import ExpandedPageEvidence
@@ -27,6 +28,8 @@ from finalizer.profile import (
     ENTRY_HOOK_VA,
     EXTERNAL_CALLS,
     FILE_IDENTITY_POINTS,
+    LOCK_FAULT_PC,
+    LOCK_FAULT_POINTS,
     MAX_PAGE_END,
     OLD_PAGE_END,
     ORIGINAL_SHA,
@@ -34,10 +37,12 @@ from finalizer.profile import (
     PAGER_POINTS,
     RAW_DIRECTORY_POINTS,
     STAGE_OPEN_MODES,
+    STOCK_TASK_BINDINGS,
     UPDATE_CONSTRUCTOR_RETURN,
     UPDATE_IO_POINTS,
 )
 from finalizer.raw_directory import RawDirectoryEvidence, RawSlot
+from finalizer.stock_tasks import collect as collect_stock_tasks
 from finalizer.update_io import UpdateIOEvidence
 from firmware.compatibility import profile_bytes
 from firmware.sb_gate import GateReport, inspect
@@ -257,6 +262,19 @@ class Bindings:
             }
         return points
 
+    def lock_fault_points(self) -> dict[str, dict[str, Any]]:
+        require(self.open_mode == "r+", "Lock diagnostic requires the existing-update stage")
+        for key, profile in (
+            ("lock_fault_points", LOCK_FAULT_POINTS),
+            ("stock_task_layout_bindings", STOCK_TASK_BINDINGS),
+        ):
+            expected = {}
+            for name, (address, code) in profile.items():
+                require(self.code(address).hex() == code, "Lock/task source binding: " + name)
+                expected[name] = {"address": address, "bytes_hex": code}
+            require(self.data.get(key) == expected, "Lock/task diagnostic image binding differs")
+        return self.data["lock_fault_points"]  # type: ignore[no-any-return]
+
 
 class Journal:
     """Streaming evidence with explicit hard bounds and a complete gzip trailer."""
@@ -356,6 +374,17 @@ class FenceObserver:
             bindings.original_io_points() if file_identity and bindings.open_mode == "r+" else {}
         )
         self.update_io = UpdateIOEvidence() if self.io_points else None
+        self.lock_fault: LockFaultEvidence | None = None
+        self.lock_points: dict[str, dict[str, Any]] = {}
+        self.lock_names: dict[int, str] = {}
+        self.lock_page_names: dict[int, str] = {}
+        self.task_lists: dict[str, dict[str, Any]] = {}
+        if self.io_points and "lock_fault_points" in bindings.data:
+            self.lock_points = bindings.lock_fault_points()
+            page = LOCK_FAULT_PC & ~4095
+            self.lock_fault = LockFaultEvidence(
+                bindings.sections["hvmi"][page - BASE : page - BASE + 4096]
+            )
         self.pass_number = 0
         self.pass_summaries: list[dict[str, Any]] = []
         self.file_state: dict[str, int] | None = None
@@ -418,9 +447,18 @@ class FenceObserver:
             self.page_names = {
                 self.page_points[name]["address"]: name for name in self.expanded_page.wanted()
             }
+        if self.lock_fault is not None and self.entry is not None:
+            self.lock_names = {
+                self.lock_points[name]["address"]: name for name in self.lock_fault.wanted()
+            }
+            self.lock_page_names = {
+                self.page_points[name]["address"]: name for name in self.lock_fault.pager_wanted()
+            }
         wanted = (
             set(self.static)
             | set(self.page_names)
+            | set(self.lock_names)
+            | set(self.lock_page_names)
             | {call.registers["r14"] & ~1 for call in self.pending}
             | (self.update_io.wanted_returns() if self.update_io else set())
         )
@@ -430,6 +468,12 @@ class FenceObserver:
         for address in sorted(wanted - self.active):
             self.r.bp(address)
             self.active.add(address)
+
+    def task_snapshot(self, label: str) -> None:
+        require(label not in self.task_lists, "Repeated original task snapshot")
+        self.task_lists[label] = collect_stock_tasks(
+            self.r, lambda kind, row: self.record(kind, snapshot=label, **row)
+        )
 
     def matches_code(self, address: int) -> bool:
         try:
@@ -726,6 +770,11 @@ class FenceObserver:
             raw_handles=self.handles(registers["r0"]) if name == "close" else None,
             **detail,
         )
+        if name == "release_raw" and self.lock_fault is not None:
+            # Emit the source/stack-bound call before the bounded TCB walk so
+            # its raw instruction remains in the verifier's 128-record tail.
+            # The CPU is still stopped at the original release entry.
+            self.task_snapshot("before_release")
 
     def directory_parent(self, thread: int) -> Pending | None:
         return next(
@@ -837,6 +886,8 @@ class FenceObserver:
             )
             self.static.update({point["address"]: label for label, point in self.io_points.items()})
             self.record("entry", **self.entry)
+            if self.lock_fault is not None:
+                self.task_snapshot("entry")
         elif name == "file_constructor":
             parent = next(
                 (
@@ -1158,6 +1209,16 @@ class FenceObserver:
             self.raw_directory.zero_step(after_pc)
         if self.update_io is not None:
             self.update_io.stepped(pc, after_pc)
+        if pc in self.lock_names and self.lock_names[pc].endswith("_return"):
+            after = self.r.regs()
+            self.record(
+                "lock_fault_return_step",
+                name=self.lock_names[pc],
+                before_registers=registers,
+                post_step_registers=after,
+                post_step_wire_seq=self.r.seq,
+                classification=return_class(registers, after),
+            )
         self.sync_points()
 
     def process(self, pc: int) -> None:
@@ -1185,6 +1246,24 @@ class FenceObserver:
             self.at_point(self.static[pc], registers, thread, count)
         if pc in self.page_names and self.page_names[pc] != self.static.get(pc):
             self.at_point(self.page_names[pc], registers, thread, count)
+        if pc in self.lock_names:
+            assert self.lock_fault is not None and self.entry is not None
+            self.record(
+                "lock_fault_point",
+                **self.lock_fault.point(
+                    self.lock_names[pc], registers, thread, self.r, self.entry["thread"]
+                ),
+            )
+        if pc in self.lock_page_names:
+            assert self.lock_fault is not None
+            name = self.lock_page_names[pc]
+            self.record(
+                "lock_fault_pager",
+                name=name,
+                registers=registers,
+                thread=thread,
+                evidence=self.lock_fault.pager(name, registers, thread, self.r),
+            )
         if self.done and pc == self.bindings.points["ax_fence_park"]["address"]:
             self.sync_points()
         else:
@@ -1227,6 +1306,13 @@ class FenceObserver:
                 and self.file_state["owns_handle"] == 0
             )
         expanded_page = self.expanded_page.summary() if self.expanded_page else None
+        lock_fault = self.lock_fault.summary() if self.lock_fault else None
+        if lock_fault is not None:
+            checks["selected_fs_held_fault_fill_resume"] = lock_fault["complete_observed_chain"]
+            checks["original_created_task_ring_snapshots"] = set(self.task_lists) == {
+                "entry",
+                "before_release",
+            }
         if expanded_page is not None:
             checks["extra_page_natural_fill_and_nand_lock"] = expanded_page[
                 "observed_extra_page_pass"
@@ -1283,6 +1369,8 @@ class FenceObserver:
             "content_capture": content,
             "original_update_io": update_io,
             "expanded_page": expanded_page,
+            "lock_fault_chain": lock_fault,
+            "original_created_task_lists": self.task_lists,
             "normal_off_performed": False,
             "physical_device_test": False,
             "journal": self.journal.summary(),

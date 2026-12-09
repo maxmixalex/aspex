@@ -34,6 +34,8 @@ SOURCE_FILES = (
     "finalizer/file_identity.py",
     "finalizer/content.py",
     "finalizer/event_codec.py",
+    "finalizer/fault_chain.py",
+    "finalizer/stock_tasks.py",
     "finalizer/update_io.py",
     "finalizer/name_evidence.py",
     "migration/msc_v2_records.py",
@@ -362,6 +364,11 @@ def main() -> int:
     )
     file_points = bindings.file_identity_points() if args.observe_file_identity else {}
     io_points = bindings.original_io_points() if bindings.open_mode == "r+" else {}
+    lock_points = (
+        bindings.lock_fault_points()
+        if bindings.open_mode == "r+" and "lock_fault_points" in bindings.data
+        else {}
+    )
     page_points = (
         bindings.expanded_page_points()
         if args.observe_file_identity
@@ -383,6 +390,7 @@ def main() -> int:
                     "raw_directory_points": raw_points,
                     "file_identity_points": file_points,
                     "original_io_points": io_points,
+                    "lock_fault_points": lock_points,
                     "expanded_page_points": page_points,
                     "model_started": False,
                 }
@@ -409,6 +417,8 @@ def main() -> int:
         "raw_directory_points": raw_points,
         "file_identity_points": file_points,
         "original_io_points": io_points,
+        "lock_fault_points": lock_points,
+        "stock_task_layout_bindings": bindings.data.get("stock_task_layout_bindings", {}),
         "expanded_page_points": page_points,
         "model": model,
         "installed_seed": seed,

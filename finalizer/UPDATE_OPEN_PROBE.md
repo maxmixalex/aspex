@@ -66,3 +66,29 @@ steps, whole-stack readback and final release. It imports no live evidence
 accumulator. This closes only the existing-file open/close contract; a fully
 resident transaction module, global writer exclusion, durable v2 commit,
 reversible object removal and a pure-stock cold boot remain separate gates.
+
+The extended F6 observation binding adds both original exception families'
+entry, first/nested SPSR, first/nested return and scheduler-defer points.
+It retains exact `DFAR`, `DFSR` and `IFSR` replies and associates frames using
+the observed thread, abort SP and adjusted LR. A step to `0xffff000c` is a
+PrefetchAbort re-entry; `0xffff0010` is a separate DataAbort re-entry. Neither
+is treated as an automatic guest-failure verdict.
+
+One source-bound prefetch instruction, `0x1022a4`, was actually seen while
+its thread held FS and did not hold NAND in the incomplete first F6 run.
+The new binding requires its natural fault, fixed pager request, each actual
+sector return and balanced NAND-wrapper frame, complete exact physical-page
+readback, original pool unlock and natural return to that same instruction
+with its FS owner retained. This is a new observation; the old incomplete
+trace is never backfilled. The added guest bytes remain identical. Success
+for this exact page and lock state does not establish arbitrary paging under
+locks, or safe acquisition of an outer NAND lock around paged FS services.
+
+At entry and before the actual raw-release call, the observer snapshots the
+original created-task ring from its separately pinned head and count. It
+retains every complete 156-byte TCB and checks magic, bounded extent, exact
+count, forward/back links, return to the head and unchanged head/count. The
+current and execute pointers are separate fields. Source fingerprints cover
+the original constructor and delete paths. The independent verifier rebuilds
+both rings from raw replies. Created tasks do not enumerate interrupts or
+deferred callbacks and do not by themselves prove writer exclusion.
