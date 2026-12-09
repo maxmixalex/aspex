@@ -143,7 +143,7 @@ static void remember_file(struct archive_writer* writer, const struct ax_uninsta
   axl_copy(writer->name, frame->name, frame->name_bytes);
 }
 static int accept_frame(struct archive_writer* writer, const struct ax_uninstall_chunk* frame) {
-  if (writer->begin.format == 2) {
+  if (writer->begin.format >= 2) {
     if (!ax_archive_v2_accept(&writer->v2, &writer->begin, frame))
       return 0;
     writer->files = writer->v2.files;
@@ -297,7 +297,7 @@ static ax_status finish_archive(void* context, ax_status operation) {
                                              .original_file_count = writer->files,
                                              .flags = AX_MSC_ARCHIVE_ONLY,
                                              .sequence = writer->begin.context.sequence};
-  complete.magic[7] = writer->begin.format == 2 ? '2' : '1';
+  complete.magic[7] = (uint8_t)('0' + writer->begin.format);
   axl_copy(complete.nonce, writer->begin.context.nonce, sizeof(complete.nonce));
   ax_sha256_end(&writer->hash, complete.stream_sha256);
   ax_status status =
@@ -353,7 +353,7 @@ ax_status ax_platform_archive_context(struct ax_service_scope* scope,
   if (!ax_resource_scope(scope) || !cold || !output)
     return AX_E_ARGUMENT;
   *output = (struct ax_diagnostic_context){0};
-  if (cold->helper_version < 0x30000u || cold->helper_version > 0x30002u)
+  if (cold->helper_version < 0x30000u || cold->helper_version > 0x30003u)
     return AX_E_ABI;
   struct archive_writer* writer = ax_app_mem_alloc(scope, sizeof(*writer));
   if (!writer)
@@ -372,8 +372,8 @@ ax_status ax_platform_archive_context(struct ax_service_scope* scope,
    * after initialization rather than spilling another 96-byte value to stack. */
   writer->begin.context = *cold;
   if (cold->helper_version >= 0x30001u) {
-    writer->begin.format = 2;
-    writer->begin.magic[7] = '2';
+    writer->begin.format = cold->helper_version == 0x30003u ? 3u : 2u;
+    writer->begin.magic[7] = (uint8_t)('0' + writer->begin.format);
   }
   append(writer->directory, "/System/Maintenance/");
   static const char hex[] = "0123456789abcdef";
@@ -393,7 +393,7 @@ ax_status ax_platform_archive_context(struct ax_service_scope* scope,
   append(writer->complete_path, "/complete.axc");
   *output = (struct ax_diagnostic_context){
       AX_DIAGNOSTIC_CONTEXT_MAGIC,
-      cold->helper_version == 0x30002u ? sizeof(*output) : AX_DIAGNOSTIC_CONTEXT_V1_BYTES,
+      cold->helper_version >= 0x30002u ? sizeof(*output) : AX_DIAGNOSTIC_CONTEXT_V1_BYTES,
       writer->begin.format,
       0,
       cold,
@@ -402,7 +402,7 @@ ax_status ax_platform_archive_context(struct ax_service_scope* scope,
       emit_frame,
       finish_archive,
       transfer_archive,
-      cold->helper_version == 0x30002u ? transfer_archive_view : 0};
+      cold->helper_version >= 0x30002u ? transfer_archive_view : 0};
   return AX_OK;
 }
 ax_status ax_platform_archive_end(struct ax_diagnostic_context* context) {

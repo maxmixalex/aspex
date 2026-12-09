@@ -396,6 +396,7 @@ Rebuild on Linux x86-64 with Python 3.12 or later and the pinned GCC 14.2.1/newl
     aspex-sdk-snapshot/.venv/bin/python compact/check_product_phase.py build/rebuilt
     aspex-sdk-snapshot/.venv/bin/python compact/check_display.py build/rebuilt
     aspex-sdk-snapshot/.venv/bin/python compact/check_decimal.py build/rebuilt
+    aspex-sdk-snapshot/.venv/bin/python compact/check_values.py build/rebuilt
     aspex-sdk-snapshot/.venv/bin/python compact/check_eigensym.py --output build/eigensym-leaf
     aspex-sdk-snapshot/.venv/bin/python compact/check_eigensym_engine.py build/rebuilt
     aspex-sdk-snapshot/.venv/bin/python compact/check_eigensym_phase.py build/rebuilt
@@ -449,6 +450,7 @@ def source_members(build: Path, receipt: dict[str, object]) -> dict[str, bytes]:
         "compact/NOTEBOOK.md",
         "compact/PAGED-MATH.md",
         "compact/DECIMAL.md",
+        "compact/VALUES.md",
         "compact/EIGENSYM.md",
         "compact/EXCLUDED-OPERATIONS.md",
     ):
@@ -522,6 +524,7 @@ def rebuild_source(archive: bytes, receipt: dict[str, object], sysroot: Path) ->
             ("check_engine", [str(restored / "compact/check_engine.py"), str(build)]),
             ("check_product_phase", [str(restored / "compact/check_product_phase.py"), str(build)]),
             ("check_display", [str(restored / "compact/check_display.py"), str(build)]),
+            ("check_values", [str(restored / "compact/check_values.py"), str(build)]),
             ("check_decimal", [str(restored / "compact/check_decimal.py"), str(build)]),
             (
                 "check_eigensym",

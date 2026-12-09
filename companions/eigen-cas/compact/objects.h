@@ -31,9 +31,9 @@ ax_status cas_objects_inspect(const struct cas_object_provider*, ax_u32 ordinal,
 /* Preserve output on every failure, including closing a saved-list stream.
  * Only a currently lazy fixed list may use the optional bounded SDK reader;
  * live/unsaved values continue through the original copied-value callbacks.
- * Lists must contain numeric scalars;
- * matrix shape is retained. Empty/singleton dimensions are rejected because
- * this Eigenmath grammar cannot express them as literal tensors. */
+ * Lists must contain numeric scalars and use the companion's ordered-list
+ * constructor, including empty/singleton lists. Matrix shape is retained with
+ * explicit constructors for singleton axes; zero matrix dimensions are invalid. */
 ax_status cas_objects_literal(const struct cas_object_provider*, ax_u32 ordinal, char* output,
                               size_t capacity, enum cas_object_issue*);
 #endif

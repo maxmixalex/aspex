@@ -33,7 +33,8 @@ static int active_candidate(const struct ax_archive_v2_identity* identity,
 }
 static int accept(struct ax_archive_v2_writer* state, const struct ax_msc_archive_begin* begin,
                   const struct ax_uninstall_chunk* frame) {
-  if (frame->magic != 0x32434d41u || frame->sequence != state->frames || frame->status ||
+  uint32_t expected_magic = begin->format == 3 ? 0x33434d41u : 0x32434d41u;
+  if (frame->magic != expected_magic || frame->sequence != state->frames || frame->status ||
       frame->name_bytes || frame->bytes > AX_MSC_ARCHIVE_PAYLOAD_BYTES || state->ended ||
       state->frames == 0xffffffffu)
     return 0;
@@ -55,9 +56,13 @@ static int accept(struct ax_archive_v2_writer* state, const struct ax_msc_archiv
   }
   if (frame->index != state->files)
     return 0;
+  if (state->file_phase == 5 && frame->type != 13)
+    return 0;
   if (frame->type == 2) {
     if (state->file_phase || state->excluded != 1 || frame->size != AX_ARCHIVE_V2_END_BYTES ||
         frame->bytes != AX_ARCHIVE_V2_END_BYTES || frame->offset || frame->attributes ||
+        (begin->format == 3 &&
+         (state->binding.stage || state->bound_files != state->files - state->excluded)) ||
         ax_archive_v2_end_decode(frame->data, frame->bytes, &state->scope, state->files,
                                  state->last_sfn_slot))
       return 0;
@@ -69,7 +74,10 @@ static int accept(struct ax_archive_v2_writer* state, const struct ax_msc_archiv
     return 0;
   if (frame->type == 9) {
     if (state->file_phase || frame->offset ||
-        ax_archive_v2_identity_decode(frame->data, frame->bytes, &state->identity) ||
+        (begin->format == 3
+             ? ax_archive_binding_join_identity(frame->data, frame->bytes, &state->identity,
+                                                &state->binding)
+             : ax_archive_v2_identity_decode(frame->data, frame->bytes, &state->identity)) ||
         state->identity.ordinal != state->files || state->identity.size != frame->size ||
         state->identity.attributes != frame->attributes ||
         (state->files && state->identity.sfn_slot <= state->last_sfn_slot))
@@ -85,8 +93,22 @@ static int accept(struct ax_archive_v2_writer* state, const struct ax_msc_archiv
   if (frame->type == 10) {
     struct ax_archive_v2_open observation;
     if (state->file_phase != 1 || frame->offset || active_candidate(&state->identity, begin) ||
-        ax_archive_v2_open_decode(frame->data, frame->bytes, &state->identity, &observation))
+        (begin->format == 3 ? ax_archive_binding_join_open(frame->data, frame->bytes,
+                                                           &state->identity, &state->binding)
+                            : ax_archive_v2_open_decode(frame->data, frame->bytes, &state->identity,
+                                                        &observation)))
       return 0;
+    state->file_phase = begin->format == 3 ? 5 : 2;
+    return 1;
+  }
+  if (frame->type == 13) {
+    struct ax_archive_binding_snapshot snapshot;
+    if (begin->format != 3 || state->file_phase != 5 || frame->offset ||
+        ax_archive_binding_decode_joined(frame->data, frame->bytes, &state->identity,
+                                         &state->binding, state->scope.descriptor, &snapshot))
+      return 0;
+    state->binding = (struct ax_archive_binding_join){0};
+    state->bound_files++;
     state->file_phase = 2;
     return 1;
   }
@@ -100,6 +122,7 @@ static int accept(struct ax_archive_v2_writer* state, const struct ax_msc_archiv
            equal(state->identity.long_name, begin->backing_name, begin->name_bytes))))
       return 0;
     state->file_phase = 4;
+    state->binding = (struct ax_archive_binding_join){0};
     return 1;
   }
   if (frame->type == 1) {
@@ -126,9 +149,9 @@ static int accept(struct ax_archive_v2_writer* state, const struct ax_msc_archiv
 int ax_archive_v2_accept(struct ax_archive_v2_writer* state,
                          const struct ax_msc_archive_begin* begin,
                          const struct ax_uninstall_chunk* frame) {
-  if (!state || !begin || !frame || begin->format != 2 || !begin->name_bytes ||
-      begin->name_bytes > sizeof(begin->backing_name) || (begin->name_bytes & 1u) ||
-      !accept(state, begin, frame))
+  if (!state || !begin || !frame || (begin->format != 2 && begin->format != 3) ||
+      !begin->name_bytes || begin->name_bytes > sizeof(begin->backing_name) ||
+      (begin->name_bytes & 1u) || !accept(state, begin, frame))
     return 0;
   state->frames++;
   return 1;

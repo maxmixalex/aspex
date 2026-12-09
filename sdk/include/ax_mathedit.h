@@ -12,7 +12,7 @@ struct axme_allocator {
   void (*release)(void*, void*);
 };
 enum axme_status { AXME_FALLBACK = 1 };
-enum axme_dialect { AXME_EIGENMATH, AXME_NEUTRAL, AXME_SOURCE };
+enum axme_dialect { AXME_EIGENMATH, AXME_NEUTRAL, AXME_SOURCE, AXME_ASPEX_EIGENMATH };
 struct axme_editor {
   struct axm_tree tree;
   struct axm_box* boxes;
@@ -54,11 +54,17 @@ int axme_insert_symbol(struct axme_editor*, const char* name);
  * 1..64 arguments; additional arguments are empty fields, and the cursor
  * enters the first new argument. One undo restores the original selection. */
 int axme_function(struct axme_editor*, const char* name, unsigned argument_count);
+/* Wrap the complete equation/system in solve(..., unknowns). A scalar equation
+ * gets one empty variable field; a system gets an explicit variable vector,
+ * one empty field per equation, including a singleton system. Variable names
+ * are never guessed. One undo restores the prior expression and selection. */
+int axme_solve(struct axme_editor*);
 /* One transaction, then place the caret outside the completed power. */
 int axme_power(struct axme_editor*, const char* exponent);
 /* Matrix/list creation replaces the selected subtree/range. Dimensions are
  * explicit; 1xN and Nx1 retain their shape in NEUTRAL and reject unsupported
- * Eigenmath conversion. VECTOR/LIST/SYSTEM take rows=1, columns=cell count. */
+ * generic Eigenmath conversion. The explicit ASPEX_EIGENMATH extension retains
+ * these dimensions. VECTOR/LIST/SYSTEM take rows=1, columns=cell count. */
 int axme_container(struct axme_editor*, enum axm_kind, unsigned rows, unsigned columns);
 int axme_select_node(struct axme_editor*, uint16_t node);
 int axme_select_range(struct axme_editor*, uint16_t leaf, size_t begin, size_t end);

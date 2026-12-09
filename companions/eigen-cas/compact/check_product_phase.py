@@ -7,9 +7,11 @@ import argparse
 import json
 import math
 import os
+import re
 from pathlib import Path
 from typing import Any
 
+from check_engine import HERE, verify
 from check_math_adapter import check as check_adapter
 from check_paged_math import compile_fixture, execute
 
@@ -17,6 +19,13 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("build", type=Path)
 args = parser.parse_args()
 build = args.build.resolve()
+receipt = json.loads((build / "build.json").read_text())
+verify(HERE, {"phase.h": receipt["companion_sources"]["compact/phase.h"]})
+phase = re.search(
+    r"^#define CAS_PHASE_VERSION (0x[0-9a-fA-F]+)u$", (HERE / "phase.h").read_text(), re.MULTILINE
+)
+if phase is None:
+    raise ValueError("Matched phase version is missing")
 binary = compile_fixture(build / "source/eigenmath-port", build / "product-phase-host")
 rows: list[dict[str, Any]] = []
 for budget in (32768, 49152):
@@ -60,7 +69,7 @@ for budget in (32768, 49152):
 report = {
     "status": "PASS",
     "cases": rows,
-    "phase_version": "0x10006",
+    "phase_version": hex(int(phase[1], 16)),
     "original_os_execution": False,
     "physical_hardware_execution": False,
 }

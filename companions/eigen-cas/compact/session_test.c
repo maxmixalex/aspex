@@ -48,24 +48,6 @@ static const struct ax_api api = {.file_open_named = open_named,
 const struct ax_api* aspex_api(void) {
   return &api;
 }
-static void legacy_draft(void) {
-  unsigned char header[64];
-  FILE* file = fopen("editor.1.cas", "r+b");
-  assert(file && fread(header, 1, sizeof(header), file) == sizeof(header));
-  header[4] = 1;
-  header[32] &= 7u;
-  uint32_t crc = UINT32_MAX;
-  for (unsigned i = 0; i < 60; ++i) {
-    crc ^= header[i];
-    for (unsigned bit = 0; bit < 8; ++bit)
-      crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
-  }
-  crc = ~crc;
-  for (unsigned i = 0; i < 4; ++i)
-    header[60 + i] = (unsigned char)(crc >> (8u * i));
-  assert(!fseek(file, 0, SEEK_SET) && fwrite(header, 1, sizeof(header), file) == sizeof(header) &&
-         !fclose(file));
-}
 static void draft_transport(void) {
   static struct cas_view original, recovered;
   original = (struct cas_view){.natural = 1,
@@ -100,10 +82,6 @@ static void draft_transport(void) {
          recovered.answer_is_ans == 1 && recovered.error_active == 1 &&
          recovered.error_offset == UINT32_MAX && recovered.evaluation_mode == CAS_EVAL_EXACT &&
          recovered.math_checkpoint_bytes == CAS_MATH_CHECKPOINT_BYTES - 1);
-  legacy_draft();
-  assert(cas_draft_load(&recovered, 1) == 1 && recovered.input_flags == 3 &&
-         !recovered.answer_approximate && !recovered.answer_is_ans && !recovered.error_active &&
-         recovered.error_offset == UINT32_MAX && !strcmp(recovered.answer, original.answer));
   assert(!cas_draft_stage(&original, 1));
   original.expression[0] = '9';
   assert(!cas_draft_stage(&original, 2));
@@ -127,14 +105,14 @@ static void draft_transport(void) {
     assert((unsigned char)recovered.expression[0] == 0xcc); /* Validation precedes copy. */
     fail_read_at = 0;
   }
-  FILE* file = fopen("editor.1.cas", "r+b");
+  FILE* file = fopen("editor2.1.cas", "r+b");
   assert(file && !fseek(file, 6000, SEEK_SET));
   int byte = fgetc(file);
   assert(byte != EOF && !fseek(file, -1, SEEK_CUR) && fputc(byte ^ 1, file) != EOF &&
          !fclose(file));
   assert(cas_draft_load(&recovered, 3) == -1 && cas_draft_load(&recovered, 2) == 1);
   assert(!cas_draft_stage(&original, 3));
-  file = fopen("editor.1.cas", "ab");
+  file = fopen("editor2.1.cas", "ab");
   assert(file && fputc('!', file) != EOF && !fclose(file));
   assert(cas_draft_load(&recovered, 3) == -1);
   failed_close = 1;
@@ -150,6 +128,84 @@ static void draft_transport(void) {
   puts("editor draft: long payloads, generation binding, inactive-slot failures, CRC/EOF and short "
        "I/O PASS");
 }
+static uint32_t checksum(const unsigned char* data, size_t size) {
+  uint32_t crc = UINT32_MAX;
+  for (size_t i = 0; i < size; ++i) {
+    crc ^= data[i];
+    for (unsigned bit = 0; bit < 8; ++bit)
+      crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+  }
+  return ~crc;
+}
+static void word(unsigned char* data, uint32_t value) {
+  for (unsigned i = 0; i < 4; ++i)
+    data[i] = (unsigned char)(value >> (8u * i));
+}
+static void session_migration(void) {
+  assert(!remove("session2.0.cas") && !remove("session2.1.cas"));
+  const char old_text[] = "a=quote(7)\n";
+  unsigned char old_header[20] = {'E', 'C', 'S', '1'};
+  word(old_header + 4, 1);
+  word(old_header + 8, 1);
+  word(old_header + 12, sizeof(old_text) - 1u);
+  word(old_header + 16, checksum((const unsigned char*)old_text, sizeof(old_text) - 1u));
+  FILE* old = fopen("session.1.cas", "wb");
+  assert(old && fwrite(old_header, 1, sizeof(old_header), old) == sizeof(old_header) &&
+         fwrite(old_text, 1, sizeof(old_text) - 1u, old) == sizeof(old_text) - 1u && !fclose(old));
+  struct cas_view draft = {.natural = 0, .matrix_rows = 2, .matrix_columns = 2}, restored;
+  strcpy(draft.expression, "old draft");
+  assert(!cas_draft_stage(&draft, 1));
+  unsigned char old_draft[128];
+  FILE* current = fopen("editor2.1.cas", "rb");
+  assert(current);
+  size_t bytes = fread(old_draft, 1, sizeof(old_draft), current);
+  assert(bytes > 64 && bytes < sizeof(old_draft) && !fclose(current));
+  word(old_draft + 4, 1);
+  word(old_draft + 60, checksum(old_draft, 60));
+  old = fopen("editor.1.cas", "wb");
+  assert(old && fwrite(old_draft, 1, bytes, old) == bytes && !fclose(old));
+  char text[256];
+  uint32_t generation = 0;
+  assert(session_load(text, sizeof(text), &generation) == 1 && generation == 1 &&
+         !strcmp(text, old_text));
+  assert(cas_draft_load(&restored, generation) == 1 && !strcmp(restored.expression, "old draft") &&
+         !restored.answer_approximate);
+  strcpy(draft.expression, "matrix(vector(1))");
+  draft.matrix_rows = draft.matrix_columns = 1;
+  assert(!cas_draft_stage(&draft, 2));
+  failed_write = 1;
+  assert(session_save("new=quote(axvalue(\"1L0.\"))\n", &generation) == -1 && generation == 1);
+  failed_write = 0;
+  assert(session_load(text, sizeof(text), &generation) == 1 && generation == 1 &&
+         !strcmp(text, old_text));
+  assert(cas_draft_load(&restored, 1) == 1 && !strcmp(restored.expression, "old draft"));
+  assert(!session_save("new=quote(axvalue(\"1L0.\"))\n", &generation) && generation == 2);
+  assert(session_load(text, sizeof(text), &generation) == 1 && generation == 2 &&
+         strstr(text, "axvalue("));
+  assert(cas_draft_load(&restored, generation) == 1 && restored.matrix_rows == 1 &&
+         restored.matrix_columns == 1 && !strcmp(restored.expression, draft.expression));
+  /* An unchanged old reader discovers only ECS1 and its matching old draft.
+   * Their entire bytes survive both a failed migration and a successful save. */
+  unsigned char saved[128];
+  old = fopen("session.1.cas", "rb");
+  assert(old && fread(saved, 1, sizeof(saved), old) == sizeof(old_header) + sizeof(old_text) - 1u &&
+         !memcmp(saved, old_header, sizeof(old_header)) &&
+         !memcmp(saved + sizeof(old_header), old_text, sizeof(old_text) - 1u) && !fclose(old));
+  old = fopen("editor.1.cas", "rb");
+  assert(old && fread(saved, 1, sizeof(saved), old) == bytes && !memcmp(saved, old_draft, bytes) &&
+         !fclose(old));
+  /* Even a copied new record cannot pass the old reader's version predicate. */
+  current = fopen("session2.0.cas", "rb");
+  assert(current && fread(saved, 1, 20, current) == 20 &&
+         (memcmp(saved, "ECS1", 4) || saved[4] != 1) && !fclose(current));
+  /* Unknown future versions never replay through today's decoder. */
+  current = fopen("session2.0.cas", "r+b");
+  assert(current && !fseek(current, 4, SEEK_SET) && fputc(99, current) != EOF && !fclose(current));
+  assert(session_load(text, sizeof(text), &generation) == 1 && generation == 1 &&
+         !strcmp(text, old_text));
+  puts("typed sessions: old-reader isolation, read-only migration, matching drafts, failed save "
+       "and unknown-version fallback PASS");
+}
 int main(void) {
   draft_transport();
   char data[4096];
@@ -159,7 +215,7 @@ int main(void) {
   assert(session_save("a=9\n", &generation) == 0 && generation == 2);
   assert(session_load(data, sizeof(data), &generation) == 1 && generation == 2 &&
          !strcmp(data, "a=9\n"));
-  FILE* file = fopen("session.0.cas", "r+b");
+  FILE* file = fopen("session2.0.cas", "r+b");
   assert(file);
   assert(!fseek(file, 20, SEEK_SET));
   assert(fputc('!', file) != EOF);
@@ -178,7 +234,7 @@ int main(void) {
    * only a complete CRC-checked record; the live receipt never advanced. */
   assert(session_load(data, sizeof(data), &generation) == 1 && generation == 2 &&
          !strcmp(data, "a=13\n"));
-  file = fopen("session.0.cas", "ab");
+  file = fopen("session2.0.cas", "ab");
   assert(file);
   assert(fputc('!', file) != EOF);
   assert(!fclose(file));
@@ -228,5 +284,6 @@ int main(void) {
   puts("compact session: short I/O, CRC/trailing recovery, failure receipts, 100 generations PASS");
   puts("workspace: CRC persistence, legacy default, malformed/duplicate records, bounded append "
        "PASS");
+  session_migration();
   return 0;
 }

@@ -170,6 +170,22 @@ static uint16_t factor(struct parser* p) {
         }
       }
     }
+  } else if (c == '"' && (p->flags & AXD_PARSE_NATURAL)) {
+    ++p->at;
+    while (p->at < p->d->length && p->d->source[p->at] != '"') {
+      unsigned char byte = (unsigned char)p->d->source[p->at];
+      if (byte < 32 || byte > 126) {
+        p->status = AXD_UNSUPPORTED;
+        break;
+      }
+      ++p->at;
+    }
+    if (!p->status && p->at == p->d->length)
+      p->status = AXD_SYNTAX;
+    if (!p->status) {
+      ++p->at;
+      id = node(p, AXD_TEXT, begin, p->at);
+    }
   } else if (digit(c) || c == '.') {
     int has_digit = 0;
     while (p->at < p->d->length && digit(p->d->source[p->at])) {
@@ -354,7 +370,8 @@ int axd_parse_ex(struct axd_document* d, const char* source, size_t length, stru
       (flags & ~(AXD_PARSE_SPACED_PRODUCTS | AXD_PARSE_NATURAL | AXD_PARSE_EIGENMATH)))
     return AXD_INVALID;
   for (size_t i = 0; i < length; ++i)
-    if ((unsigned char)source[i] < 32 || (unsigned char)source[i] > 126 || source[i] == '"')
+    if ((unsigned char)source[i] < 32 || (unsigned char)source[i] > 126 ||
+        (source[i] == '"' && !(flags & AXD_PARSE_NATURAL)))
       return AXD_UNSUPPORTED;
   *d = (struct axd_document){source, nodes, (uint16_t)length, (uint16_t)capacity, 0, AXD_NONE};
   struct parser p = {d, 0, 0, AXD_OK, flags};

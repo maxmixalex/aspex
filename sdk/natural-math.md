@@ -147,6 +147,16 @@ selected structures atomically. Backspace at an empty field first selects its
 parent; a subsequent deletion removes the selected structure. `axme_undo` and
 `axme_redo` restore content and editing state. All history is application-owned.
 
+`axme_solve(editor)` prepares an explicit Solve function around the complete
+equation or system, with an empty unknown field for a scalar equation or an
+empty variable vector for a system. Even a system with one equation retains
+that vector shape. The cursor enters the first unknown; no variable name is
+guessed and no evaluation occurs. This is one transaction, including the
+variable-vector fields, so one Undo restores the original cursor and tree.
+An application can call it when Calculate is pressed on an equation, let the
+user fill the unknowns, and submit the completed export on the next Calculate.
+Non-equation roots return `AXM_UNSUPPORTED` without changing the editor.
+
 Incomplete fields are real empty leaves. Evaluation exports return
 `AXM_INVALID` until required fields are filled. Use
 `axme_checkpoint_export/import` to cross an overlay boundary or save unfinished
@@ -207,7 +217,7 @@ the actual pane dimensions, draw at `(-scroll_x, -scroll_y)`, and use
 
 ## Explicit dialects
 
-| Structure | Neutral form | Eigenmath export |
+| Structure | Neutral form | Generic Eigenmath export |
 | --- | --- | --- |
 | Fraction / power | Parenthesized quotient / power | Same |
 | Indexed root | `root(body,index)` | `(body)^(1/(index))` |
@@ -224,6 +234,22 @@ the actual pane dimensions, draw at `(-scroll_x, -scroll_y)`, and use
 | Constant / Greek symbol | `constant(i)` / `symbol(theta)` | `sqrt(-1)` / `theta` |
 | Infinity | `constant(infinity)` / `-constant(infinity)` | Reserved `infty` / `-infty`; printed `minfty` imports as negative infinity |
 | CAS answer | `constant(ans)` | `last` |
+
+`AXME_ASPEX_EIGENMATH` (or low-level `AXM_ASPEX_EIGENMATH`) is a separate,
+explicit profile for a compact companion engine with ordered-list and tensor
+constructors. It emits `list(...)`, `vector(...)` and
+`matrix(vector(...),...)`, preserving singleton axes. A system inside Solve
+becomes a vector of residuals, with an explicitly supplied variable vector.
+The scalar/aggregate argument orders, constants and other conversions match
+the generic Eigenmath profile. Standalone equation/system values remain
+unsupported until the caller prepares Solve and the user fills its unknowns.
+Selecting this profile does not link, load or provide an engine; a generic
+Eigenmath application should continue using `AXME_EIGENMATH`.
+
+Printable quoted strings are retained as text when parsing the natural
+dialect, allowing heterogeneous lists to render and round-trip. Unsupported
+string encodings retain the existing lossless source fallback. The SDK does
+not execute or decode an engine's private value/session representation.
 
 `AXME_SOURCE` returns exact input before edits, then the neutral serialization.
 `axme_extract(node)` copies a displayed imported node's exact original byte

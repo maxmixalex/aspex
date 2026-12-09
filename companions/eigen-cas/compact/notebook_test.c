@@ -19,12 +19,12 @@ struct allocation {
 };
 static struct allocation allocations[16];
 static FILE* temporary;
-static FILE* persistent[2];
+static FILE* persistent[4];
 static unsigned live, peak, handles, open_calls, free_sectors = 4096;
 static unsigned dirty, host_owned, fail_alloc, fail_free, fail_close, absent;
 static unsigned write_calls, read_calls, fail_write, fail_read;
 static unsigned fail_persistent_close;
-static const char* names[] = {"history.0.cas", "history.1.cas"};
+static const char* names[] = {"history2.0.cas", "history2.1.cas", "history.0.cas", "history.1.cas"};
 static ax_u32 ui_keys[2];
 static unsigned ui_key_count, ui_key_at, ui_epochs;
 static void* surface(void* context) {
@@ -86,7 +86,7 @@ static ax_i32 open_file(void* context) {
 }
 static ax_i32 open_named(void* context, const char* name, ax_u32 mode) {
   assert(context == (void*)1 && (mode == AX_FILE_READ || mode == AX_FILE_WRITE));
-  for (unsigned i = 0; i < 2; ++i)
+  for (unsigned i = 0; i < 4; ++i)
     if (!strcmp(name, names[i])) {
       assert(!persistent[i]);
       persistent[i] = fopen(name, mode == AX_FILE_READ ? "rb" : "wb+");
@@ -98,7 +98,7 @@ static ax_i32 open_named(void* context, const char* name, ax_u32 mode) {
   abort();
 }
 static FILE* stream(ax_i32 file) {
-  assert(file >= 17 && file <= 19);
+  assert(file >= 17 && file <= 21);
   FILE* result = file == 17 ? temporary : persistent[file - 18];
   assert(result);
   return result;
@@ -288,9 +288,85 @@ static void preview_record(void* context, unsigned part, const char* source) {
   assert(part == preview_parts++);
   assert(!strcmp(source, part ? expected->answer : expected->expression));
 }
+static uint32_t migration_crc(uint32_t crc, const unsigned char* bytes, size_t count) {
+  for (size_t i = 0; i < count; ++i) {
+    crc ^= bytes[i];
+    for (unsigned bit = 0; bit < 8; ++bit)
+      crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+  }
+  return crc;
+}
+static uint32_t file_crc(const char* name) {
+  FILE* file = fopen(name, "rb");
+  assert(file);
+  unsigned char bytes[512];
+  uint32_t crc = UINT32_MAX;
+  size_t count;
+  while ((count = fread(bytes, 1, sizeof(bytes), file)))
+    crc = migration_crc(crc, bytes, count);
+  assert(!fclose(file));
+  return ~crc;
+}
+static void typed_history_migration(void) {
+  struct cas_notebook book = {0};
+  strcpy(value.expression, "1+2");
+  strcpy(value.answer, "3\n");
+  strcpy(definitions, "last=quote(3)\n");
+  assert(!cas_notebook_open(&book, &api));
+  assert(!cas_notebook_append(&book, &value, definitions));
+  assert(!cas_notebook_save(&book) && book.generation == 1);
+  assert(!cas_notebook_close(&book));
+  FILE *source = fopen(names[1], "rb"), *legacy = fopen(names[3], "wb+");
+  assert(source && legacy);
+  unsigned char header[24], buffer[512];
+  assert(fread(header, 1, sizeof(header), source) == sizeof(header) && header[4] == 2);
+  header[4] = 1;
+  uint32_t crc = migration_crc(UINT32_MAX, header, 20);
+  assert(fwrite(header, 1, sizeof(header), legacy) == sizeof(header));
+  size_t count;
+  while ((count = fread(buffer, 1, sizeof(buffer), source))) {
+    crc = migration_crc(crc, buffer, count);
+    assert(fwrite(buffer, 1, count, legacy) == count);
+  }
+  for (unsigned i = 0; i < 4; ++i)
+    header[20 + i] = (unsigned char)(~crc >> (8u * i));
+  assert(!fseek(legacy, 0, SEEK_SET) &&
+         fwrite(header, 1, sizeof(header), legacy) == sizeof(header));
+  assert(!fclose(source) && !fclose(legacy) && !remove(names[1]));
+  uint32_t original = file_crc(names[3]);
+  assert(!cas_notebook_load(&book, &api) && book.generation == 1 && book.count == 1);
+  assert(!cas_notebook_recall_at(&book, 0, &recalled, restored, 1));
+  assert(!strcmp(recalled.answer, "3\n") && !strcmp(restored, "last=quote(3)\n"));
+  strcpy(value.expression, "list(1)");
+  strcpy(value.answer, "list(1)\n");
+  strcpy(definitions, "last=quote(axvalue(\"1L1.Q+1.00000001+1.00000001\"))\n");
+  assert(!cas_notebook_append(&book, &value, definitions));
+  fail_write = write_calls + 1;
+  assert(cas_notebook_save(&book) == AX_E_IO && book.generation == 1);
+  fail_write = 0;
+  assert(file_crc(names[3]) == original);
+  assert(!cas_notebook_save(&book) && book.generation == 2);
+  assert(!cas_notebook_close(&book) && !handles && !live);
+  assert(!cas_notebook_load(&book, &api) && book.generation == 2 && book.count == 2);
+  assert(!cas_notebook_recall_at(&book, 1, &recalled, restored, 1));
+  assert(!strcmp(recalled.answer, value.answer) && !strcmp(restored, definitions));
+  assert(!cas_notebook_close(&book) && file_crc(names[3]) == original);
+  /* Future format versions are rejected even with a complete old fallback. */
+  source = fopen(names[0], "rb+");
+  assert(source && !fseek(source, 4, SEEK_SET) && fputc(99, source) != EOF && !fclose(source));
+  assert(!cas_notebook_load(&book, &api) && book.generation == 1 && book.count == 1);
+  assert(!cas_notebook_recall_at(&book, 0, &recalled, restored, 1));
+  assert(!strcmp(recalled.answer, "3\n") && !strcmp(restored, "last=quote(3)\n"));
+  assert(!cas_notebook_close(&book) && !handles && !live);
+  assert(!remove(names[0]) && !remove(names[3]));
+}
 int main(void) {
   struct cas_notebook book = {0};
   assert(!cas_notebook_close(&book));
+  book.pending_release = &book;
+  assert(cas_notebook_load(&book, &api) == AX_E_ARGUMENT && book.pending_release == &book);
+  assert(cas_notebook_close(&book) == AX_E_ARGUMENT && book.pending_release == &book);
+  book.pending_release = NULL;
   for (unsigned variant = 0; variant < 5; ++variant) {
     absent = variant == 0;
     dirty = variant == 1;
@@ -452,11 +528,14 @@ int main(void) {
                     &corrupt, 1, &byte));
   assert(cas_notebook_history(&book, &recalled.command_history) == AX_E_TYPE);
   assert(!cas_notebook_close(&book) && !handles && !live);
+  assert(!remove(names[0]) && !remove(names[1]));
+  typed_history_migration();
 #ifndef CAS_NOTEBOOK_ARM
   printf("{\"status\":\"PASS\",\"host_sanitizers\":[\"address\",\"undefined\"],"
          "\"complete_records\":%u,\"write_fault_positions\":%u,\"save_fault_positions\":%u,"
          "\"repeated_lifecycles\":16,\"ui_epochs_without_retained_owners\":9,"
          "\"failed_ui_cleanup_blocks_evaluation\":true,\"persistent_generation_crc_fallback\":true,"
+         "\"typed_format_migration\":true,"
          "\"cache_bytes\":%u,\"library_ram_bytes\":%u,\"logical_bytes\":%u,"
          "\"page_reads\":%u,\"page_writes\":%u,\"read_bytes\":%u,\"write_bytes\":%u,"
          "\"provider_peak_bytes\":%u,\"final_allocations_bytes\":%u,\"final_files\":%u,"
@@ -471,7 +550,6 @@ int main(void) {
   cas_notebook_peak = peak;
   assert(appended == 14 && fault_cases == 48 && save_faults == 64);
 #endif
-  assert(!remove(names[0]) && !remove(names[1]));
   assert(ui_epochs == 9);
   return 0;
 }

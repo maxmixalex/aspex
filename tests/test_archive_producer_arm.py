@@ -103,6 +103,7 @@ class ProducerMachine(OriginalFiles):
         self.begin_sets_pointer = True
         self.finish_result: int | None = None
         self.directory_live = False
+        self.directory_descriptor = DIRECTORY
         self.next_handle = 1
         self.close_calls: list[int] = []
         self.retained = False
@@ -156,7 +157,7 @@ class ProducerMachine(OriginalFiles):
         a, b, c, _ = [self.uc.reg_read(register) for register in REGS]
         result = 0
         if address == RAW_SLOT:
-            assert a == DIRECTORY and self.directory_live
+            assert a == self.directory_descriptor and self.directory_live
             assert b in self.raw_slots
             failed = self.hit("raw")
             call = self.counts["raw"]
@@ -184,10 +185,10 @@ class ProducerMachine(OriginalFiles):
                 self.directory_live = True
                 self.directory_index = 0
                 self.directory_entry(a)
-                result = DIRECTORY
+                result = self.directory_descriptor
             self.events.append(("first", result))
         elif address == NEXT:
-            assert a == DIRECTORY and self.directory_live
+            assert a == self.directory_descriptor and self.directory_live
             if self.hit("next"):
                 result = IO_ERROR
             elif self.counts["next"] in self.next_result:
@@ -230,11 +231,11 @@ class ProducerMachine(OriginalFiles):
             self.events.append(("read", c))
         elif address == CLOSE:
             assert a not in self.close_calls, "An original descriptor was closed twice"
-            assert self.directory_live if a == DIRECTORY else a in self.handles
+            assert self.directory_live if a == self.directory_descriptor else a in self.handles
             self.close_calls.append(a)
             failed = self.hit("close")
             if not failed or self.close_consumes:
-                if a == DIRECTORY:
+                if a == self.directory_descriptor:
                     self.directory_live = False
                 else:
                     del self.handles[a]

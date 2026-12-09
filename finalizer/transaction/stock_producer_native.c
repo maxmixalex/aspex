@@ -1,0 +1,62 @@
+#include "stock_producer_native.h"
+#include "stock_continuity_native.h"
+
+static uint32_t word(uint32_t address) {
+  // NOLINTNEXTLINE(clang-analyzer-core.FixedAddressDereference,performance-no-int-to-ptr)
+  return *(volatile const uint32_t*)(uintptr_t)address;
+}
+static void words(uint32_t* out, uint32_t address, uint32_t count) {
+  for (uint32_t i = 0; i < count; ++i)
+    out[i] = word(address + i * 4u);
+}
+int32_t ax_spf_capture(struct ax_stock_producer_snapshot* s) {
+  if (!s || ax_swc_capture(&s->workers))
+    return -1;
+  s->control = word(0x80000020u);
+  /* STAT is observational. Reading VECTOR would acknowledge an interrupt. */
+  s->debug = word(0x80000170u);
+  s->vector = word(0x80000030u);
+  s->raw[0] = word(0x80000040u);
+  s->raw[1] = word(0x80000050u);
+  for (uint32_t i = 0; i < 16; ++i)
+    s->priority[i] = word(0x80000060u + i * 16u);
+  words(s->irq_flags, 0x1c3bcu, 16);
+  words(s->irq_handlers, 0x1c3fcu, 128);
+  words(s->lcd_callbacks, 0x2248cu, 2);
+  /* 172 bytes, including the formerly unobserved final wheel slot 1BDC8. */
+  words(s->timer_globals, 0x1bd20u, 43);
+  static const uint32_t timers[] = {0x20044u, 0x1f0e0u, 0x1a688u};
+  for (uint32_t i = 0; i < 3; ++i)
+    words(s->timers[i], timers[i], 11);
+  for (uint32_t controller = 0; controller < 2; ++controller) {
+    uint32_t base = controller ? 0x80024000u : 0x80004000u;
+    s->dma_config[controller] = word(base);
+    s->dma_control[controller] = word(base + 0x10u);
+    for (uint32_t channel = 0; channel < 8; ++channel) {
+      s->dma[controller][channel][0] = word(base + 0x50u + channel * 0x70u);
+      s->dma[controller][channel][1] = word(base + 0x80u + channel * 0x70u);
+      s->dma[controller][channel][2] = word(base + 0x90u + channel * 0x70u);
+      s->dma[controller][channel][3] = word(base + 0xa0u + channel * 0x70u);
+    }
+  }
+  static const uint32_t usb[] = {0x80080140u, 0x80080148u, 0x80080154u, 0x80080158u, 0x800801a8u,
+                                 0x800801acu, 0x800801b0u, 0x800801b8u, 0x800801bcu, 0x800801c0u,
+                                 0x800801c4u, 0x800801c8u, 0x800801ccu, 0x80080144u, 0x80080184u,
+                                 0x800801b4u, 0x800801d0u, 0x800801a4u};
+  for (uint32_t i = 0; i < 18; ++i)
+    s->usb[i] = word(usb[i]);
+  s->gpmi = word(0x8000c000u);
+  s->gpmi_debug = word(0x8000c0c0u);
+  s->ecc = word(0x80008000u);
+  s->lcd[0] = word(0x80030000u);
+  s->lcd[1] = word(0x800300c0u);
+  for (uint32_t i = 0; i < 4; ++i)
+    s->dcp_sema[i] = word(0x80028110u + i * 64u);
+  s->dcp_csc = word(0x80028300u);
+  return 0;
+}
+int32_t ax_spf_enable(uint32_t source, uint32_t enabled) {
+  if (source >= 64 || enabled > 1)
+    return -1;
+  return ((int32_t (*)(uint32_t, uint32_t))0x2e8f5u)(source, enabled);
+}

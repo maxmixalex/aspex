@@ -132,8 +132,8 @@ def decode_begin(data: bytes) -> Begin:
     name_bytes = fields[12]
     version = fields[0]
     if (
-        version not in (1, 2)
-        or data[:8] != (b"AXMSCAP1" if version == 1 else b"AXMSCAP2")
+        version not in (1, 2, 3)
+        or data[:8] != b"AXMSCAP" + bytes((48 + version,))
         or fields[:6] != (version, 256, 560, 4096, 1, 19148)
         or fields[10] > 1
         or fields[11] != 1
@@ -158,7 +158,14 @@ def decode_begin(data: bytes) -> Begin:
     if 0 in units or 0xFFFF in units or name != ACTIVE_NAMES[fields[10]].encode("utf-16le"):
         raise ValueError("Active container name does not match its selected bank")
     context = context_record(data[64:160])
-    if context["helper_version"] not in {1: (0x30000,), 2: (0x30001, 0x30002)}[version]:
+    if (
+        context["helper_version"]
+        not in {
+            1: (0x30000,),
+            2: (0x30001, 0x30002),
+            3: (0x30003,),
+        }[version]
+    ):
         raise ValueError("Archive disk and helper versions must be an exact supported pair")
     return Begin(
         data,
@@ -194,8 +201,8 @@ def decode_complete(data: bytes) -> Complete:
     version = fields[0]
     minimum_frames = 4 if version == 1 else 7
     if (
-        version not in (1, 2)
-        or data[:8] != (b"AXMSEND1" if version == 1 else b"AXMSEND2")
+        version not in (1, 2, 3)
+        or data[:8] != b"AXMSEND" + bytes((48 + version,))
         or fields[:2] != (version, 96)
         or not BEGIN_BYTES + minimum_frames * FRAME_BYTES <= fields[2] <= MAX_BYTES
         or not minimum_frames <= fields[3] <= (fields[2] - BEGIN_BYTES) // FRAME_BYTES
@@ -258,7 +265,7 @@ def scan_native(
     A completion record is only producer evidence. The complete stream and all
     created payloads are independently hashed; no mutable authorization results.
     """
-    if complete.format == 2:
+    if complete.format in (2, 3):
         from migration.msc_v2 import scan_native_v2
 
         return scan_native_v2(

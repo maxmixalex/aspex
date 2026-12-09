@@ -36,14 +36,14 @@ static struct axg_image canvas = {pixels, sizeof(pixels), 32, 256, 127, AXG_MONO
 static const char characters[] = "0123456789+-*/^(),.=<>![] "
                                  "xyzabcdefghijklmnopqrstuvwABCDEFGHIJKLMNOPQRSTUVWXYZ";
 static const char* functions[] = {
-    "factor(",    "expand(", "simplify(", "d(",       "integral(", "defint(", "roots(",
-    "nroots(",    "inv(",    "det(",      "inner(",   "float(",    "sin(",    "cos(",
-    "sqrt(",      "sum(",    "clear",     "tan(",     "log(",      "log10(",  "exp(",
-    "arcsin(",    "arccos(", "arctan(",   "product(", "limit(",    "solve(",  "nsolve(",
-    "transpose(", "abs(",    "conj(",     "real(",    "imag("};
-static const unsigned char function_arguments[] = {1, 1, 1, 2, 2, 4, 2, 2, 1, 1, 2,
-                                                   1, 1, 1, 1, 4, 0, 1, 1, 1, 1, 1,
-                                                   1, 1, 4, 4, 2, 4, 1, 1, 1, 1, 1};
+    "factor(",  "expand(", "simplify(", "d(",      "integral(",  "defint(", "roots(",  "nroots(",
+    "inv(",     "det(",    "inner(",    "float(",  "sin(",       "cos(",    "sqrt(",   "sum(",
+    "clear",    "tan(",    "log(",      "log10(",  "exp(",       "arcsin(", "arccos(", "arctan(",
+    "product(", "limit(",  "solve(",    "nsolve(", "transpose(", "abs(",    "conj(",   "real(",
+    "imag(",    "length(", "item(",     "append(", "concat("};
+static const unsigned char function_arguments[] = {1, 1, 1, 2, 2, 4, 2, 2, 1, 1, 2, 1, 1,
+                                                   1, 1, 4, 0, 1, 1, 1, 1, 1, 1, 1, 4, 4,
+                                                   2, 4, 1, 1, 1, 1, 1, 1, 2, 2, 2};
 static const struct ax_api* api;
 static void* surface;
 static struct cas_view* view;
@@ -138,7 +138,11 @@ static const char* function_names[] = {"Factor",
                                        "Absolute value",
                                        "Conjugate",
                                        "Real part",
-                                       "Imaginary part"};
+                                       "Imaginary part",
+                                       "List length",
+                                       "List item",
+                                       "Append to list",
+                                       "Join lists"};
 static const char* function_names_zh[] = {"因式分解",     "展开",     "化简",
                                           "求导",         "积分",     "定积分",
                                           "求根",         "数值求根", "逆矩阵",
@@ -149,16 +153,22 @@ static const char* function_names_zh[] = {"因式分解",     "展开",     "化
                                           "反正弦",       "反余弦",   "反正切",
                                           "连乘",         "极限",     "求解方程与方程组",
                                           "区间数值求根", "转置",     "绝对值",
-                                          "共轭",         "实部",     "虚部"};
+                                          "共轭",         "实部",     "虚部",
+                                          "列表长度",     "列表元素", "追加到列表",
+                                          "合并列表"};
 /* Category entries refer to stable function IDs, not text substitutions. */
 static const unsigned char function_groups[][8] = {
     {7, 0, 1, 2, 26, 27, 6, 7}, {6, 3, 4, 5, 15, 24, 25}, {6, 12, 13, 17, 21, 22, 23},
-    {5, 14, 18, 19, 20, 11},    {4, 8, 9, 10, 28},        {4, 29, 30, 31, 32}};
-static const char* category_names[] = {"Algebra",         "Calculus", "Trigonometry",
-                                       "Powers and logs", "Matrices", "Complex numbers"};
-static const char* category_names_zh[] = {"代数", "微积分", "三角函数", "幂与对数", "矩阵", "复数"};
+    {5, 14, 18, 19, 20, 11},    {4, 8, 9, 10, 28},        {4, 29, 30, 31, 32},
+    {4, 33, 34, 35, 36}};
+static const char* category_names[] = {
+    "Algebra",  "Calculus",        "Trigonometry", "Powers and logs",
+    "Matrices", "Complex numbers", "Lists"};
+static const char* category_names_zh[] = {"代数", "微积分", "三角函数", "幂与对数",
+                                          "矩阵", "复数",   "列表"};
+#define FUNCTION_GROUP_COUNT (sizeof(function_groups) / sizeof(function_groups[0]))
 static unsigned function_group(void) {
-  for (unsigned g = 0; g < 6; ++g)
+  for (unsigned g = 0; g < FUNCTION_GROUP_COUNT; ++g)
     for (unsigned i = 1; i <= function_groups[g][0]; ++i)
       if (function_groups[g][i] == view->selected)
         return g;
@@ -169,7 +179,7 @@ static void function_move(ax_u32 key) {
   while (i < count && function_groups[g][i] != view->selected)
     ++i;
   if (key == AX_KEY_LEFT || key == AX_KEY_RIGHT) {
-    g = (g + (key == AX_KEY_RIGHT ? 1u : 5u)) % 6u;
+    g = (g + (key == AX_KEY_RIGHT ? 1u : FUNCTION_GROUP_COUNT - 1u)) % FUNCTION_GROUP_COUNT;
     i = 1;
   } else
     i = (i - 1u + (key == AX_KEY_DOWN ? 1u : count - 1u)) % count + 1u;
@@ -398,7 +408,8 @@ static void toggle_input_style(void) {
   if (root->kind == AXM_TEXT && !root->text[0])
     view->expression[0] = 0;
   else
-    status = axme_export(&editor, AXME_EIGENMATH, view->expression, sizeof(view->expression), NULL);
+    status = axme_export(&editor, AXME_ASPEX_EIGENMATH, view->expression, sizeof(view->expression),
+                         NULL);
   if (status) {
     editor_error(status);
     return;
@@ -640,6 +651,8 @@ static void edit_variable(unsigned create) {
       return;
     }
     view->expression[0] = name;
+    /* The 4096-byte expression reserves these three bytes at offset one. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     memcpy(view->expression + 1, "=0", 3);
     view->cursor = 2;
     view->replace_end = 3;
@@ -652,7 +665,11 @@ static void edit_variable(unsigned create) {
       message("Value exceeds input capacity", "此值超过输入容量");
       return;
     }
+    /* variable_at bounds both source spans; prefix + bytes was checked above. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     memcpy(view->expression, active_session + variable.begin, prefix);
+    /* The same checked total leaves room for the terminating NUL. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     memcpy(view->expression + prefix, active_session + variable.value, bytes);
     view->expression[prefix + bytes] = 0;
     view->cursor = (uint32_t)prefix;
@@ -691,6 +708,8 @@ static void draw_variables(void) {
     size_t bytes = variable.equal - variable.begin;
     if (bytes > 40)
       bytes = 40;
+    /* variable_at bounds the source; bytes is clamped to the 40-byte payload. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     memcpy(name, active_session + variable.begin, bytes);
     name[bytes] = 0;
     unsigned chosen = first + row == variable_choice;
@@ -720,10 +739,21 @@ static void navigate_document(const char* source, uint16_t* selection, ax_u32 ke
 static void select_matrix(void) {
   char matrix[257];
   size_t at = 0;
+  int explicit_shape = view->matrix_rows == 1 || view->matrix_columns == 1;
+  if (explicit_shape) {
+    const char* name = "matrix";
+    while (*name)
+      matrix[at++] = *name++;
+  }
   matrix[at++] = '(';
   for (unsigned row = 0; row < view->matrix_rows; ++row) {
     if (row)
       matrix[at++] = ',';
+    if (explicit_shape) {
+      const char* name = "vector";
+      while (*name)
+        matrix[at++] = *name++;
+    }
     matrix[at++] = '(';
     for (unsigned col = 0; col < view->matrix_columns; ++col) {
       if (col)
@@ -883,7 +913,7 @@ static void object_error(enum cas_object_issue issue) {
   else if (issue == CAS_OBJECT_ABSENT)
     message("This original value is not set", "此原厂变量尚未设置");
   else if (issue == CAS_OBJECT_SHAPE)
-    message("2-16 numbers; matrix sides must be >=2", "限2至16个数；矩阵至少2行2列");
+    message("Lists: 0-16; matrices: 1-16 cells", "列表0至16项；矩阵1至16项");
   else if (issue == CAS_OBJECT_KIND)
     message("Numeric scalars, flat lists or matrices only", "仅支持数值、数值列表和矩阵");
   else if (issue == CAS_OBJECT_CAPACITY)
@@ -1339,6 +1369,8 @@ static void apply_function(unsigned selected) {
   if (view->natural && function_arguments[selected]) {
     char name[16];
     size_t bytes = strlen(functions[selected]) - 1u;
+    /* The checked function ID selects a constant name of at most 9 bytes; name holds 16. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     memcpy(name, functions[selected], bytes);
     name[bytes] = 0;
     status = axme_function(&editor, name, function_arguments[selected]);
@@ -1431,8 +1463,8 @@ static int valid_view(void) {
       view->answer_approximate > 1 || view->answer_is_ans > 1 || view->error_active > 1 ||
       view->evaluation_mode > CAS_DISPLAY_APPROXIMATE ||
       (view->heap_budget != CAS_ENGINE_HEAP_BUDGET && view->heap_budget != CAS_ENGINE_HEAP_LARGE) ||
-      view->command_history.count > HISTORY_COUNT || view->matrix_rows < 2 ||
-      view->matrix_rows > AXD_MAX_MATRIX || view->matrix_columns < 2 ||
+      view->command_history.count > HISTORY_COUNT || view->matrix_rows < 1 ||
+      view->matrix_rows > AXD_MAX_MATRIX || view->matrix_columns < 1 ||
       view->matrix_columns > AXD_MAX_MATRIX || view->answer_page > CAS_ANSWER_BYTES / 3u)
     return 0;
   if ((view->input_flags & ~(INPUT_ALPHA | INPUT_LOCK | INPUT_UPPER)) ||
@@ -1563,6 +1595,8 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
       if (variable_delete) {
         if ((key == AX_KEY_F1 || key == KEY_ENTER) && variable_at(variable_choice, &variable)) {
           size_t after = variable.end + (active_session[variable.end] == '\n');
+          /* Both spans are within one validated session; this only removes a complete line. */
+          // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
           memmove(active_session + variable.begin, active_session + after,
                   strlen(active_session + after) + 1u);
           if (variable_choice && variable_choice + 1u == count)
@@ -1598,6 +1632,8 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
             continue;
           }
           char name[32];
+          /* The branch rejects bytes > 31; variable_at bounds the source span. */
+          // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
           memcpy(name, active_session + variable.begin, bytes);
           name[bytes] = 0;
           int status = axme_function(&editor, name, arguments);
@@ -1611,6 +1647,8 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
                    sizeof(view->expression) - strlen(view->expression)) {
           char* name = editor_allocate((void*)api, bytes + 2u);
           if (name) {
+            /* The live allocation is bytes + 2 and variable_at bounds the source span. */
+            // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
             memcpy(name, active_session + variable.begin, bytes);
             if (function)
               name[bytes++] = '(';
@@ -1844,11 +1882,11 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
                view->function_mode == 6) {
       if (key == AX_KEY_UP && view->matrix_rows < AXD_MAX_MATRIX)
         ++view->matrix_rows;
-      if (key == AX_KEY_DOWN && view->matrix_rows > 2)
+      if (key == AX_KEY_DOWN && view->matrix_rows > 1)
         --view->matrix_rows;
       if (key == AX_KEY_RIGHT && view->matrix_columns < AXD_MAX_MATRIX)
         ++view->matrix_columns;
-      if (key == AX_KEY_LEFT && view->matrix_columns > 2)
+      if (key == AX_KEY_LEFT && view->matrix_columns > 1)
         --view->matrix_columns;
     } else if (key == AX_KEY_LEFT || key == AX_KEY_RIGHT) {
       view->replace_end = 0;
@@ -1946,6 +1984,8 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
           continue;
         }
         if (!parsed) {
+          /* The branch checked bytes against expression capacity before complete reuse. */
+          // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
           memcpy(view->expression, view->answer, bytes);
           view->expression[bytes] = 0;
         }
@@ -2011,8 +2051,18 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
     } else if (key == AX_KEY_F1) {
       view->evaluation_mode = shifted ? CAS_EVAL_APPROXIMATE : CAS_EVAL_EXACT;
       if (view->natural) {
-        int status =
-            axme_export(&editor, AXME_EIGENMATH, view->expression, sizeof(view->expression), NULL);
+        int prepared = axme_solve(&editor);
+        if (!prepared) {
+          view->function_mode = view->selected = 0;
+          message("Enter the unknowns, then Calculate", "填写未知量，然后计算");
+          continue;
+        }
+        if (prepared != AXM_UNSUPPORTED) {
+          editor_error(prepared);
+          continue;
+        }
+        int status = axme_export(&editor, AXME_ASPEX_EIGENMATH, view->expression,
+                                 sizeof(view->expression), NULL);
         if (status) {
           editor_error(status);
           continue;

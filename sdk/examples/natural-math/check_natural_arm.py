@@ -42,7 +42,7 @@ from tools.json_data import int_value, list_value, load_object, object_value, st
 STACK, DATA, TRAPS, HEAP = 0x3000000, 0x4000000, 0x5000000, 0x6000000
 RETURN, CONTEXT, SURFACE, RESULT = TRAPS + 0xFFC, DATA + 256, DATA + 512, DATA + 768
 F1, F2, F3, F4, F5, F6, UP, RIGHT, LEFT, DOWN = 0, 1, 2, 3, 4, 5, 9, 10, 14, 15
-KEYS = [F3, F4, F5, F4, F2, F4, RIGHT, LEFT, UP, DOWN] + [F1] * 10 + [F6]
+KEYS = [F3, F4, F5, F4, F2, F4, RIGHT, LEFT, UP, DOWN] + [F1] * 13 + [F6]
 
 
 def digest(path: Path) -> str:
@@ -333,9 +333,9 @@ def example(axf: Path, elf_path: Path, scenario: str, base: int) -> dict[str, ob
     if scenario in ("editing", "edit_oom", "abi17", "display_unavailable", "redraw_error"):
         assert key_index == len(keys)
     if scenario == "editing":
-        assert len(loaded) == 11 and len(set(loaded)) == 10 and loaded[0] == loaded[-1]
+        assert len(loaded) == 14 and len(set(loaded)) == 13 and loaded[0] == loaded[-1]
         original = frames[0]["model_sha256"]
-        assert all(frames[i]["model_sha256"] == original for i in (2, 4, 6, 20))
+        assert all(frames[i]["model_sha256"] == original for i in (2, 4, 6, 23))
         assert frames[1]["model_sha256"] == frames[3]["model_sha256"] != original
         assert frames[5]["model_sha256"] != original
     if scenario == "edit_oom":

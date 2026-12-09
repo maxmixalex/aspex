@@ -84,6 +84,17 @@ extern "C" int axm_cpp_contract_entry(void) {
   output[1] = 0;
   CHECK(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), nullptr) == AXM_UNSUPPORTED &&
         !strcmp(output, "X"));
+  CHECK(axme_export(&editor, AXME_ASPEX_EIGENMATH, output, sizeof(output), nullptr) == AXM_OK &&
+        !strcmp(output, "list(1)"));
+  source = "system(eq(x,2))";
+  CHECK(axme_load(&editor, source, strlen(source), 0) == AXM_OK);
+  CHECK(axme_solve(&editor) == AXM_OK && axme_undo(&editor) == AXM_OK);
+  CHECK(axme_export(&editor, AXME_SOURCE, output, sizeof(output), nullptr) == AXM_OK &&
+        !strcmp(output, source));
+  CHECK(axme_redo(&editor) == AXM_OK && axme_insert(&editor, "x", 1) == AXM_OK);
+  CHECK(axme_export(&editor, AXME_ASPEX_EIGENMATH, output, sizeof(output), nullptr) == AXM_OK &&
+        !strcmp(output, "solve(vector(((x)-(2))),vector(x))"));
+  CHECK(axme_load(&editor, "list(1)", 7, 0) == AXM_OK);
   ax_u32 scalar = 0, consumed = 0, written = 0;
   const char pi[] = "\xcf\x80";
   CHECK(aspex_utf8_decode(pi, 2, &scalar, &consumed) == AX_OK && scalar == 0x3c0 && consumed == 2);

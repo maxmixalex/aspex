@@ -1037,13 +1037,17 @@ static size_t operand_begin(const char* text, size_t end) {
   return 0;
 }
 static int wrap_named(struct axme_editor* e, enum axm_kind kind, const char* function,
-                      unsigned arguments, const char* default_exponent) {
+                      unsigned arguments, const char* default_exponent, int solve_variables) {
   unsigned count = axm_child_count(kind);
   if (!valid(e) || !count || count > 4)
     return AXM_INVALID;
   struct saved* old = save(e);
   if (!old)
     return AXM_FULL;
+  if (solve_variables >= 0) {
+    e->selected_node = e->tree.root;
+    e->boundary_node = e->range_leaf = AXM_NONE;
+  }
   uint16_t target = e->boundary_node != AXM_NONE   ? e->boundary_node
                     : e->selected_node != AXM_NONE ? e->selected_node
                                                    : e->tree.selected;
@@ -1121,8 +1125,15 @@ static int wrap_named(struct axme_editor* e, enum axm_kind kind, const char* fun
     const char* name = function ? function : "f";
     rc = node_text(&e->tree.nodes[target], name, strlen(name));
     if (!rc && arguments > 1) {
-      uint16_t tail = blank_sequence(e, arguments - 1, AXM_COMMA, &rc),
-               joined = combine(e, AXM_COMMA, first, tail, &rc);
+      uint16_t tail = blank_sequence(
+          e, solve_variables > 0 ? (unsigned)solve_variables : arguments - 1, AXM_COMMA, &rc);
+      if (solve_variables > 0) {
+        uint16_t vector = new_node(e, AXM_VECTOR, &rc);
+        if (!rc)
+          e->tree.nodes[vector].child[0] = tail;
+        tail = vector;
+      }
+      uint16_t joined = combine(e, AXM_COMMA, first, tail, &rc);
       if (!rc) {
         e->tree.nodes[target].child[0] = joined;
         next_argument = first_leaf(&e->tree, tail);
@@ -1165,7 +1176,7 @@ static int wrap_named(struct axme_editor* e, enum axm_kind kind, const char* fun
 }
 
 int axme_wrap(struct axme_editor* e, enum axm_kind kind) {
-  return wrap_named(e, kind, NULL, 1, NULL);
+  return wrap_named(e, kind, NULL, 1, NULL, -1);
 }
 int axme_function(struct axme_editor* e, const char* name, unsigned arguments) {
   if (!name || !arguments || arguments > 64)
@@ -1177,7 +1188,36 @@ int axme_function(struct axme_editor* e, const char* name, unsigned arguments) {
     if (!((name[i] >= 'a' && name[i] <= 'z') || (name[i] >= 'A' && name[i] <= 'Z') ||
           name[i] == '_' || (i && name[i] >= '0' && name[i] <= '9')))
       return AXM_INVALID;
-  return wrap_named(e, AXM_FUNCTION, name, arguments, NULL);
+  return wrap_named(e, AXM_FUNCTION, name, arguments, NULL, -1);
+}
+static unsigned equation_count(const struct axm_tree* tree, uint16_t id, unsigned depth) {
+  if (id >= tree->used || depth > 64)
+    return 0;
+  if (tree->nodes[id].kind != AXM_STACK)
+    return 1;
+  unsigned left = equation_count(tree, tree->nodes[id].child[0], depth + 1),
+           right = equation_count(tree, tree->nodes[id].child[1], depth + 1);
+  return left && right && left + right <= 64 ? left + right : 0;
+}
+int axme_solve(struct axme_editor* e) {
+  if (!valid(e))
+    return AXM_INVALID;
+  uint16_t id = e->tree.root;
+  for (unsigned depth = 0; id < e->tree.used && e->tree.nodes[id].kind == AXM_GROUP; ++depth) {
+    if (depth >= 64)
+      return AXM_INVALID;
+    id = e->tree.nodes[id].child[0];
+  }
+  if (id >= e->tree.used)
+    return AXM_INVALID;
+  int variables = 0;
+  if (e->tree.nodes[id].kind == AXM_SYSTEM) {
+    variables = (int)equation_count(&e->tree, e->tree.nodes[id].child[0], 0);
+    if (!variables)
+      return AXM_RANGE;
+  } else if (e->tree.nodes[id].kind != AXM_EQUATION)
+    return AXM_UNSUPPORTED;
+  return wrap_named(e, AXM_FUNCTION, "solve", 2, NULL, variables);
 }
 int axme_power(struct axme_editor* e, const char* exponent) {
   if (!exponent)
@@ -1188,7 +1228,7 @@ int axme_power(struct axme_editor* e, const char* exponent) {
   for (size_t i = 0; i < n; ++i)
     if ((unsigned char)exponent[i] < 32 || (unsigned char)exponent[i] > 126)
       return AXM_INVALID;
-  int rc = wrap_named(e, AXM_POWER, NULL, 1, exponent);
+  int rc = wrap_named(e, AXM_POWER, NULL, 1, exponent, -1);
   if (!rc) {
     uint16_t power = parent(&e->tree, e->tree.selected);
     if (power != AXM_NONE && e->tree.nodes[power].kind == AXM_POWER) {
@@ -1793,7 +1833,7 @@ int axme_export(const struct axme_editor* e, enum axme_dialect dialect, char* ou
                 size_t capacity, size_t* needed) {
   if (needed)
     *needed = 0;
-  if (!valid(e) || (unsigned)dialect > AXME_SOURCE)
+  if (!valid(e) || (unsigned)dialect > AXME_ASPEX_EIGENMATH)
     return AXM_INVALID;
   if (dialect == AXME_SOURCE && e->source) {
     if (needed)
@@ -1804,7 +1844,9 @@ int axme_export(const struct axme_editor* e, enum axme_dialect dialect, char* ou
       return AXM_FULL;
     return copy_bytes(output, capacity, e->source, e->source_length + 1);
   }
-  enum axm_dialect mode = dialect == AXME_EIGENMATH ? AXM_EIGENMATH : AXM_NEUTRAL;
+  enum axm_dialect mode = dialect == AXME_EIGENMATH         ? AXM_EIGENMATH
+                          : dialect == AXME_ASPEX_EIGENMATH ? AXM_ASPEX_EIGENMATH
+                                                            : AXM_NEUTRAL;
   size_t bytes;
   int rc = axm_serialize_ex(&e->tree, mode, NULL, 0, &bytes);
   if (rc)

@@ -128,6 +128,8 @@ ax_status cas_notebook_append(struct cas_notebook* book, const struct cas_view* 
    * No committed slot is overwritten, including after a failed append. */
   uint32_t next = book->count < CAS_NOTEBOOK_COUNT ? book->count + 1u : book->records[0].slot;
   if (book->count == CAS_NOTEBOOK_COUNT) {
+    /* Both spans are within the fixed eight-record array and may overlap. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     memmove(book->records, book->records + 1, (CAS_NOTEBOOK_COUNT - 1u) * sizeof(book->records[0]));
     --book->count;
   }
@@ -182,10 +184,15 @@ static ax_status recall_record(struct cas_notebook* book, uint32_t ordinal, cons
         status = AX_E_TYPE;
     int matches = !status && (!expression || !strcmp(expression, candidate));
     if (matches) {
+      /* record_header bounds each size by the corresponding destination;
+       * candidate owns their validated, checked-total allocation. */
+      // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
       memcpy(view->expression, candidate, sizes[0]);
+      // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
       memcpy(view->answer, candidate + sizes[0], sizes[1]);
       view->answer_approximate = get32(header) == NOTEBOOK_APPROX_MAGIC;
       if (restore_variables)
+        // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
         memcpy(session, candidate + sizes[0] + sizes[1], sizes[2]);
     }
     ax_status released = book->api->mem_free(book->api->context, candidate);
@@ -238,6 +245,8 @@ ax_status cas_notebook_history(struct cas_notebook* book, struct history* output
       checksum = crc_step(checksum, buffer, part);
       if (at < HISTORY_LENGTH) {
         uint32_t copied = HISTORY_LENGTH - at < part ? HISTORY_LENGTH - at : part;
+        /* copied is bounded by both the buffer chunk and entry's unused suffix. */
+        // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
         memcpy(candidate.entry[i] + at, buffer, copied);
       }
       at += part;
@@ -245,6 +254,8 @@ ax_status cas_notebook_history(struct cas_notebook* book, struct history* output
     if (~checksum != record->expression_crc)
       return AX_E_TYPE;
     if (record->expression_bytes > sizeof(candidate.entry[0])) {
+      /* Exactly the final three preview cells and its terminating NUL. */
+      // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
       memcpy(candidate.entry[i] + HISTORY_LENGTH - 3u, "...", 4);
       candidate.preview_mask |= 1u << i;
     }
@@ -254,7 +265,10 @@ ax_status cas_notebook_history(struct cas_notebook* book, struct history* output
   return AX_OK;
 }
 
-static const char* filenames[] = {"history.0.cas", "history.1.cas"};
+/* A record contains a complete engine session as well as display text. Keep
+ * typed-value histories out of the old reader's namespace, just like ECS2. */
+static const char* filenames[2][2] = {{"history2.0.cas", "history2.1.cas"},
+                                      {"history.0.cas", "history.1.cas"}};
 #define FILE_MAGIC 0x324e4345u
 static ax_status file_read(const struct ax_api* api, ax_i32 file, void* data, uint32_t bytes) {
   unsigned char* target = data;
@@ -341,9 +355,9 @@ ax_status cas_notebook_preview(struct cas_notebook* book, uint32_t ordinal, void
 }
 /* Verify the whole file, every nested checksum and each string boundary.
  * Optional import targets a new empty transient store, never the live view. */
-static ax_status load_slot(const struct ax_api* api, unsigned slot, struct cas_notebook* book,
-                           uint32_t* generation) {
-  ax_i32 file = api->file_open_named(api->context, filenames[slot], AX_FILE_READ);
+static ax_status load_slot(const struct ax_api* api, unsigned legacy, unsigned slot,
+                           struct cas_notebook* book, uint32_t* generation) {
+  ax_i32 file = api->file_open_named(api->context, filenames[legacy][slot], AX_FILE_READ);
   if (file < 0)
     return file;
   unsigned char header[HEADER_BYTES], record[HEADER_BYTES], buffer[512];
@@ -353,9 +367,9 @@ static ax_status load_slot(const struct ax_api* api, unsigned slot, struct cas_n
     count = get32(header + 12);
     body = get32(header + 16);
     checksum = crc_step(~0u, header, 20);
-    if (get32(header) != FILE_MAGIC || get32(header + 4) != 1 || !get32(header + 8) ||
-        (get32(header + 8) & 1u) != slot || !count || count > CAS_NOTEBOOK_COUNT ||
-        body > CAS_NOTEBOOK_COUNT * CAS_NOTEBOOK_SLOT_BYTES)
+    if (get32(header) != FILE_MAGIC || get32(header + 4) != (legacy ? 1u : 2u) ||
+        !get32(header + 8) || (get32(header + 8) & 1u) != slot || !count ||
+        count > CAS_NOTEBOOK_COUNT || body > CAS_NOTEBOOK_COUNT * CAS_NOTEBOOK_SLOT_BYTES)
       status = AX_E_TYPE;
   }
   uint32_t received = 0;
@@ -421,23 +435,29 @@ static ax_status load_slot(const struct ax_api* api, unsigned slot, struct cas_n
   return status;
 }
 ax_status cas_notebook_load(struct cas_notebook* book, const struct ax_api* api) {
-  if (!book || book->store || book->api || !api || !api->file_open_named || !api->file_read ||
-      !api->file_write || !api->file_close || !api->file_seek)
+  if (!book || book->store || book->api || book->pending_release || !api || !api->file_open_named ||
+      !api->file_read || !api->file_write || !api->file_close || !api->file_seek)
     return AX_E_ARGUMENT;
-  uint32_t generations[2] = {0, 0};
-  ax_status statuses[2];
-  for (unsigned slot = 0; slot < 2; ++slot)
-    statuses[slot] = load_slot(api, slot, NULL, &generations[slot]);
-  if (statuses[0] && statuses[1])
-    return statuses[0] == AX_E_NOT_FOUND && statuses[1] == AX_E_NOT_FOUND ? AX_E_NOT_FOUND
-                                                                          : AX_E_IO;
-  unsigned chosen = !statuses[1] && (statuses[0] || generations[1] > generations[0]);
-  ax_status status = cas_notebook_open(book, api);
-  if (!status)
-    status = load_slot(api, chosen, book, &generations[chosen]);
-  if (status)
-    cas_notebook_close(book);
-  return status;
+  ax_status missing = AX_E_NOT_FOUND;
+  for (unsigned legacy = 0; legacy < 2; ++legacy) {
+    uint32_t generations[2] = {0, 0};
+    ax_status statuses[2];
+    for (unsigned slot = 0; slot < 2; ++slot)
+      statuses[slot] = load_slot(api, legacy, slot, NULL, &generations[slot]);
+    if (statuses[0] && statuses[1]) {
+      if (statuses[0] != AX_E_NOT_FOUND || statuses[1] != AX_E_NOT_FOUND)
+        missing = AX_E_IO;
+      continue;
+    }
+    unsigned chosen = !statuses[1] && (statuses[0] || generations[1] > generations[0]);
+    ax_status status = cas_notebook_open(book, api);
+    if (!status)
+      status = load_slot(api, legacy, chosen, book, &generations[chosen]);
+    if (status)
+      cas_notebook_close(book);
+    return status;
+  }
+  return missing;
 }
 ax_status cas_notebook_save(struct cas_notebook* book) {
   if (!book || !book->store || !book->api || !book->count || book->count > CAS_NOTEBOOK_COUNT ||
@@ -457,14 +477,15 @@ ax_status cas_notebook_save(struct cas_notebook* book) {
   if (status)
     return status;
   uint32_t next = book->generation + 1u;
-  ax_i32 file = api->file_open_named(api->context, filenames[next & 1u], AX_FILE_WRITE);
+  ax_i32 file = api->file_open_named(api->context, filenames[0][next & 1u], AX_FILE_WRITE);
   if (file < 0)
     return file;
   /* The slot is deliberately invalid until all payload and CRC bytes exist. */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memset(header, 0, sizeof(header));
   status = file_write(api, file, header, sizeof(header));
   put32(header, FILE_MAGIC);
-  put32(header + 4, 1);
+  put32(header + 4, 2);
   put32(header + 8, next);
   put32(header + 12, book->count);
   put32(header + 16, total);
@@ -509,6 +530,8 @@ ax_status cas_notebook_close(struct cas_notebook* book) {
     return AX_E_ARGUMENT;
   ax_status status = AX_OK;
   if (book->pending_release) {
+    if (!book->api || !book->api->mem_free)
+      return AX_E_ARGUMENT;
     status = book->api->mem_free(book->api->context, book->pending_release);
     if (status)
       return status;

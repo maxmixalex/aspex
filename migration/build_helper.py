@@ -28,7 +28,13 @@ UI_SOURCES = [
     ROOT / "services/src/text19148_call.c",
     ROOT / "sdk/src/unicode.c",
 ]
-MODES = ("legacy", "uninstall", "archive", "archive-v2", "archive-v2-ui")
+BINDING_SOURCES = [
+    ROOT / "migration/src/archive_binding.c",
+    ROOT / "migration/src/archive_binding_native.c",
+    ROOT / "migration/src/archive_fs_owner.c",
+    ROOT / "migration/src/archive_fs_owner_native.c",
+]
+MODES = ("legacy", "uninstall", "archive", "archive-v2", "archive-v2-ui", "archive-v3")
 DEPENDENCIES = [
     ROOT / relative
     for relative in (
@@ -47,8 +53,8 @@ DEPENDENCIES = [
 def mode_sources(mode: str) -> list[Path]:
     if mode not in MODES:
         raise ValueError("Unknown migration mode")
-    if mode == "archive-v2-ui":
-        return V2_SOURCES + UI_SOURCES
+    if mode in ("archive-v2-ui", "archive-v3"):
+        return V2_SOURCES + UI_SOURCES + (BINDING_SOURCES if mode == "archive-v3" else [])
     return V2_SOURCES if mode == "archive-v2" else SOURCES[:1] if mode == "archive" else SOURCES
 
 
@@ -69,7 +75,7 @@ def mode_dependencies(mode: str) -> list[Path]:
                     "sdk/include/aspex_system_information_service.h",
                 )
             ]
-            if mode in ("archive-v2", "archive-v2-ui")
+            if mode in ("archive-v2", "archive-v2-ui", "archive-v3")
             else []
         )
         + (
@@ -86,7 +92,16 @@ def mode_dependencies(mode: str) -> list[Path]:
                     "sdk/include/aspex_unicode.h",
                 )
             ]
-            if mode == "archive-v2-ui"
+            if mode in ("archive-v2-ui", "archive-v3")
+            else []
+        )
+        + (
+            [
+                ROOT / "migration/include/ax_archive_binding.h",
+                ROOT / "migration/include/ax_archive_fs_owner.h",
+                ROOT / "migration/include/ax_archive_fs_owner_native.h",
+            ]
+            if mode == "archive-v3"
             else []
         )
     )
@@ -124,10 +139,11 @@ def compile_command(output: Path, mode: str, compiler: str) -> list[str]:
         "-Isdk/include",
         "-DAX_UNINSTALL_LEGACY_ONLY=" + str(int(mode == "legacy")),
         "-DAX_UNINSTALL_ARCHIVE_ONLY=" + str(int(mode == "archive")),
-        "-DAX_ARCHIVE_CACHED_USB=" + str(int(mode == "archive-v2-ui")),
+        "-DAX_ARCHIVE_CACHED_USB=" + str(int(mode in ("archive-v2-ui", "archive-v3"))),
+        "-DAX_ARCHIVE_HANDLE_BINDING=" + str(int(mode == "archive-v3")),
         *map(str, mode_sources(mode)),
         "-nostdlib",
-        *(["-Wl,--gc-sections"] if mode in ("archive-v2", "archive-v2-ui") else []),
+        *(["-Wl,--gc-sections"] if mode in ("archive-v2", "archive-v2-ui", "archive-v3") else []),
         "-Wl,--emit-relocs,--build-id=none,--no-undefined,--fatal-warnings,-z,max-page-size=4",
         "-Wl,-T," + str(ROOT / "apps/app.ld"),
         "-o",
@@ -148,6 +164,7 @@ def build_helper(output: Path, mode: str, compiler: str | None = None) -> dict[s
         "archive": "aspex-original-archive",
         "archive-v2": "aspex-original-archive-v2",
         "archive-v2-ui": "aspex-original-archive-v2-ui",
+        "archive-v3": "aspex-original-archive-v3",
     }[mode]
     elf, axf = output / (name + ".elf"), output / (name + ".axf")
     command = compile_command(elf, mode, cc)
@@ -160,9 +177,13 @@ def build_helper(output: Path, mode: str, compiler: str | None = None) -> dict[s
         axf,
         {
             "abi": 0x10004,
-            "min_core": 0x10007 if mode in ("archive-v2", "archive-v2-ui") else 0x10004,
+            "min_core": 0x10007
+            if mode in ("archive-v2", "archive-v2-ui", "archive-v3")
+            else 0x10004,
             "app_id": 0x41584447 if mode.startswith("archive") else 0x4158554E,
-            "app_version": 0x30002
+            "app_version": 0x30003
+            if mode == "archive-v3"
+            else 0x30002
             if mode == "archive-v2-ui"
             else 0x30001
             if mode == "archive-v2"
@@ -173,6 +194,7 @@ def build_helper(output: Path, mode: str, compiler: str | None = None) -> dict[s
                 "archive": "AXARCHIVE",
                 "archive-v2": "AXARCHIVE2",
                 "archive-v2-ui": "AXARCHIVE2",
+                "archive-v3": "AXARCHIVE3",
             }[mode],
             "display_name": {
                 "legacy": "Prepare Aspex 3 upgrade",
@@ -180,6 +202,7 @@ def build_helper(output: Path, mode: str, compiler: str | None = None) -> dict[s
                 "archive": "Archive original data",
                 "archive-v2": "Back up original data",
                 "archive-v2-ui": "Back up original data",
+                "archive-v3": "Back up original data",
             }[mode],
             "description": "Read-only original-filesystem export; no conversion or deletion."
             if mode.startswith("archive")
@@ -203,13 +226,18 @@ def build_helper(output: Path, mode: str, compiler: str | None = None) -> dict[s
         "schema": "aspex.native-migration-helper.v1",
         "mode": mode,
         "features": [
-            "archive-only-v2",
+            "archive-only-v3" if mode == "archive-v3" else "archive-only-v2",
             "startup-diagnostic-v1",
-            "fat-archive-sink-v2",
+            "fat-archive-sink-v3" if mode == "archive-v3" else "fat-archive-sink-v2",
             "raw-directory-observations-v2",
         ]
-        + (["copied-font-usb-ui-v1"] if mode == "archive-v2-ui" else [])
-        if mode in ("archive-v2", "archive-v2-ui")
+        + (["copied-font-usb-ui-v1"] if mode in ("archive-v2-ui", "archive-v3") else [])
+        + (
+            ["checked-fs-owner-v1", "original-open-handle-binding-v1"]
+            if mode == "archive-v3"
+            else []
+        )
+        if mode in ("archive-v2", "archive-v2-ui", "archive-v3")
         else ["archive-only-v1", "startup-diagnostic-v1", "fat-archive-sink-v1"]
         if mode == "archive"
         else ["aspex3-forces-archive-v1"]

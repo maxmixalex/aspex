@@ -227,7 +227,7 @@ int cas_objects_backing_test(void) {
   enum cas_object_issue problem;
   CHECK(!cas_objects_literal(&provider, AX_OBJECT_ROOT_LIST + 9, output.text, sizeof(output.text),
                              &problem));
-  CHECK(!strcmp(output.text, "(2,4,8)") && problem == CAS_OBJECT_NONE && !live && opens == 1 &&
+  CHECK(!strcmp(output.text, "list(2,4,8)") && problem == CAS_OBJECT_NONE && !live && opens == 1 &&
         closes == 1);
   CHECK(file_reads == 1 && sizes >= 8 && !faults);
   unsigned identity_checks = sizes;
@@ -250,7 +250,7 @@ int cas_objects_backing_test(void) {
   unavailable = 1;
   CHECK(!fails(&provider, output.text, AX_E_UNAVAILABLE, CAS_OBJECT_LAZY, sizeof(output.text)));
   CHECK(!opens && backing_queries == 1);
-  for (size_t capacity = 1; capacity < sizeof("(2,4,8)"); ++capacity) {
+  for (size_t capacity = 1; capacity < sizeof("list(2,4,8)"); ++capacity) {
     prepare();
     CHECK(!fails(&provider, output.text, AX_E_RANGE, CAS_OBJECT_CAPACITY, capacity));
     CHECK(opens == 1 && closes == 1);
@@ -298,7 +298,7 @@ int cas_objects_backing_test(void) {
   live_reads = 0;
   CHECK(!cas_objects_literal(&provider, AX_OBJECT_ROOT_LIST + 9, output.text, sizeof(output.text),
                              &problem));
-  CHECK(!strcmp(output.text, "(5,6,7)") && live_reads == 3 && !opens && !backing_queries);
+  CHECK(!strcmp(output.text, "list(5,6,7)") && live_reads == 3 && !opens && !backing_queries);
   prepare();
   preserve(output.text);
   CHECK(cas_objects_literal(&provider, 25, output.text, sizeof(output.text), &problem) ==
@@ -309,7 +309,7 @@ int cas_objects_backing_test(void) {
   preserve(output.text);
   CHECK(!cas_objects_literal(&provider, AX_OBJECT_ROOT_LIST + 9, output.text, sizeof(output.text),
                              &problem));
-  CHECK(!strcmp(output.text, "(2,4,8)") && opens == closes && !live && !faults &&
+  CHECK(!strcmp(output.text, "list(2,4,8)") && opens == closes && !live && !faults &&
         output.guard == 0xabc123ef);
   return 0;
 }

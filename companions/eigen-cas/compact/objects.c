@@ -160,8 +160,8 @@ static ax_status copy_literal(const struct cas_object_provider* provider, ax_u32
     *problem = CAS_OBJECT_KIND;
     return AX_E_TYPE;
   }
-  if ((list && (info->count < 2 || info->count > CAS_OBJECT_ELEMENTS)) ||
-      (matrix && (info->rows < 2 || info->columns < 2 || info->rows > CAS_OBJECT_ELEMENTS ||
+  if ((list && info->count > CAS_OBJECT_ELEMENTS) ||
+      (matrix && (info->rows < 1 || info->columns < 1 || info->rows > CAS_OBJECT_ELEMENTS ||
                   info->columns > CAS_OBJECT_ELEMENTS / info->rows ||
                   info->count != info->rows * info->columns))) {
     *problem = CAS_OBJECT_SHAPE;
@@ -173,13 +173,21 @@ static ax_status copy_literal(const struct cas_object_provider* provider, ax_u32
     path.depth = 1;
     path.indices = &index;
   }
+  int explicit_shape = matrix && (info->rows == 1 || info->columns == 1);
+  if (list)
+    word(literal, "list");
+  else if (explicit_shape)
+    word(literal, "matrix");
   if (list || matrix)
     emit(literal, '(');
   for (index = 0; index < count; ++index) {
     if (index)
       emit(literal, ',');
-    if (matrix && index % info->columns == 0)
+    if (matrix && index % info->columns == 0) {
+      if (explicit_shape)
+        word(literal, "vector");
       emit(literal, '(');
+    }
     struct ax_object_number value = {.size = sizeof(value)};
     ax_status status =
         reader   ? ax_object_reader_number(reader, &path, &value)

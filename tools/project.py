@@ -41,6 +41,8 @@ from tests.test_archive_binding import (
     shared_compile_command as archive_binding_shared_compile_command,
 )
 from tests.test_archive_binding_arm import compile_command as archive_binding_arm_compile_command
+from tests.test_archive_fs_owner import compile_command as archive_fs_owner_compile_command
+from tests.test_archive_fs_owner_arm import compile_command as archive_fs_owner_arm_compile_command
 from tests.test_archive_sink import archive_compile_command
 from tests.test_archive_ui_arm import compile_command as archive_ui_arm_compile_command
 from tests.test_archive_usb_ui import archive_ui_compile_command
@@ -59,6 +61,7 @@ from tests.test_lcd_services_arm import build_command as lcd_arm_compile_command
 from tests.test_maintenance_lease import compile_command as maintenance_lease_compile_command
 from tests.test_module_resource import compile_command as module_resource_compile_command
 from tests.test_msc_tree_native import compile_command as msc_tree_compile_command
+from tests.test_msc_v3 import compile_command as archive_v3_compile_command
 from tests.test_objects import compile_command as objects_compile_command
 from tests.test_objects_backing import compile_command as objects_backing_compile_command
 from tests.test_platform import platform_compile_command
@@ -78,6 +81,10 @@ from tests.test_shell_settings import compile_command as settings_compile_comman
 from tests.test_stock_boot_quiet import compile_command as stock_boot_quiet_compile_command
 from tests.test_stock_chain import compile_command as stock_chain_compile_command
 from tests.test_stock_journal import compile_command as stock_journal_compile_command
+from tests.test_stock_producer_fence import compile_command as stock_producer_compile_command
+from tests.test_stock_producer_native_arm import (
+    compile_command as stock_producer_arm_compile_command,
+)
 from tests.test_stock_worker_continuity import (
     compile_command as stock_worker_continuity_compile_command,
 )
@@ -761,12 +768,16 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(stock_boot_quiet_compile_command(output / "analysis-stock-boot-quiet"))
     result.append(stock_worker_lease_compile_command(output / "analysis-stock-worker-lease"))
     result.append(stock_worker_continuity_compile_command(output / "analysis-stock-continuity"))
+    result.append(stock_producer_compile_command(output / "analysis-stock-producer"))
     result.append(platform_compile_command(output / "analysis-platform"))
     result.append(archive_compile_command(output / "analysis-archive"))
     result.append(archive_ui_compile_command(output / "analysis-archive-usb-ui"))
     result.append(archive_binding_compile_command(output / "analysis-archive-binding"))
+    result.append(archive_fs_owner_compile_command(output / "analysis-archive-fs-owner"))
     result.append(archive_binding_shared_compile_command(output / "analysis-archive-binding.so"))
     result.append(archive_v2_compile_command(output / "analysis-archive-v2-codec"))
+    result.append(archive_v3_compile_command(output / "analysis-archive-v3-codec"))
+    result.append(archive_v3_compile_command(output / "analysis-archive-v3-codec.so", shared=True))
     result.append(msc_tree_compile_command(output / "analysis-msc-tree"))
     result.append(shell_compile_command(output / "analysis-shell"))
     result.append(usb_transfer_compile_command(output / "analysis-usb-transfer"))
@@ -846,7 +857,13 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(
         archive_ui_arm_compile_command(output / "analysis-archive-ui-provider.elf", compiler)
     )
-    for mode in ("legacy", "uninstall", "archive", "archive-v2", "archive-v2-ui"):
+    result.append(
+        archive_fs_owner_arm_compile_command(output / "analysis-archive-fs-owner.elf", compiler)
+    )
+    result.append(
+        stock_producer_arm_compile_command(output / "analysis-stock-producer.elf", compiler)
+    )
+    for mode in ("legacy", "uninstall", "archive", "archive-v2", "archive-v2-ui", "archive-v3"):
         result.append(helper_compile_command(output / ("analysis-helper-" + mode), mode, compiler))
     return result
 
@@ -1191,7 +1208,10 @@ def test_contracts(output: Path, env: dict[str, str]) -> None:
         )
     run([sys.executable, "-m", "unittest", "tests.test_archive_producer_arm", "-v"], env)
     run([sys.executable, "-m", "unittest", "tests.test_archive_binding_arm", "-v"], env)
+    run([sys.executable, "-m", "unittest", "tests.test_archive_fs_owner_arm", "-v"], env)
     run([sys.executable, "-m", "unittest", "tests.test_archive_ui_arm", "-v"], env)
+    run([sys.executable, "-m", "unittest", "tests.test_archive_bound_producer_arm", "-v"], env)
+    run([sys.executable, "-m", "unittest", "tests.test_stock_producer_native_arm", "-v"], env)
     run(
         [
             sys.executable,

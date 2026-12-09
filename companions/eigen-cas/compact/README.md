@@ -92,6 +92,30 @@ computed answer. This avoids a second 4 KiB temporary checkpoint. Session files
 use alternating generations with lengths and CRCs through direct public file
 I/O; a close error never advances the live save receipt.
 
+Ordered lists and complete tensor shapes are described in [VALUES.md](VALUES.md).
+Math → List creates an ordered value; Functions → Lists provides length,
+one-based item selection, append and concatenation. Lists may contain scalar
+expressions, strings, vectors, matrices or other lists. Matrix construction
+accepts one to six rows and columns and preserves each axis, including 1×1,
+1×N and N×1. The original-object importer preserves numeric lists as lists and
+single-axis matrices as matrices; it still copies at most sixteen numeric
+cells and never modifies an original object.
+
+For a natural Equation or System template, Calculate first wraps the complete
+expression in Solve and focuses an empty unknown field. Enter the variable
+name, or one name per system field using Right, then press Calculate again.
+The initial wrapping is one undoable edit. Existing bindings for the chosen
+unknowns do not substitute their current values into the problem. A system
+uses the exact linear solver; unsupported, inconsistent or underdetermined
+systems report an error. A scalar equation retains the polynomial solver;
+general bounded numeric solving still requires explicit interval endpoints.
+
+New typed sessions, drafts and complete histories use the `session2.*.cas`,
+`editor2.*.cas` and `history2.*.cas` namespaces. Their explicit file versions
+prevent older readers from replaying a typed value as an ordinary function.
+Old files remain read-only migration and downgrade checkpoints. A valid new
+lineage takes precedence; these checkpoints are not merged across versions.
+
 The UI keeps eight complete successful calculations with their answers and
 replayable variable snapshots. Checked dual-slot history files survive launch;
 Recall leaves current variables alone and Vars explicitly restores a snapshot.

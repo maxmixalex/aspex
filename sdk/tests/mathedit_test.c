@@ -495,6 +495,56 @@ int main(void) {
          !strcmp(output, "sum(product(k+j,j,c,d),k,a,b)"));
   assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == 0 &&
          !strcmp(output, eigen_sum));
+  /* The optional companion dialect retains shape instead of using grouped
+   * scalars. Generic Eigenmath remains conservative and unchanged. */
+  const char* retained[] = {"vector(1)", "matrix(vector(1))", "matrix(vector(1,2))",
+                            "matrix(vector(1),vector(2))", "list(1,vector(2),\"label\")"};
+  for (unsigned i = 0; i < sizeof(retained) / sizeof(*retained); ++i) {
+    assert(axme_load(&editor, retained[i], strlen(retained[i]), 0) == AXM_OK);
+    render();
+    assert(axme_export(&editor, AXME_ASPEX_EIGENMATH, output, sizeof(output), NULL) == AXM_OK &&
+           !strcmp(output, retained[i]));
+    assert(axme_export(&editor, AXME_EIGENMATH, output, sizeof(output), NULL) == AXM_UNSUPPORTED);
+  }
+  load("sum(constant(e)+constant(i),k,1,3)");
+  assert(axme_export(&editor, AXME_ASPEX_EIGENMATH, output, sizeof(output), NULL) == 0 &&
+         !strcmp(output, "sum(k,1,3,exp(1)+sqrt(-1))"));
+  load("eq(x,2)");
+  axme_history_limit(&editor, 1);
+  uint16_t equation_cursor = editor.tree.selected;
+  assert(axme_solve(&editor) == AXM_OK && editor.tree.nodes[editor.tree.selected].text[0] == 0);
+  assert(axme_export(&editor, AXME_ASPEX_EIGENMATH, output, sizeof(output), NULL) == AXM_INVALID);
+  assert(axme_undo(&editor) == AXM_OK && editor.tree.selected == equation_cursor);
+  source("eq(x,2)");
+  assert(axme_redo(&editor) == AXM_OK && axme_insert(&editor, "x", 1) == AXM_OK);
+  assert(axme_export(&editor, AXME_ASPEX_EIGENMATH, output, sizeof(output), NULL) == AXM_OK &&
+         !strcmp(output, "solve(((x)-(2)),x)"));
+  load("system(eq(x,2))");
+  assert(axme_solve(&editor) == AXM_OK && axme_insert(&editor, "x", 1) == AXM_OK);
+  assert(axme_export(&editor, AXME_ASPEX_EIGENMATH, output, sizeof(output), NULL) == AXM_OK &&
+         !strcmp(output, "solve(vector(((x)-(2))),vector(x))"));
+  load("system(eq(x+y,3),eq(x-y,1))");
+  assert(axme_solve(&editor) == AXM_OK);
+  assert(axme_checkpoint_export(&editor, checkpoint, sizeof(checkpoint), &checkpoint_bytes) == 0);
+  load("temporary");
+  assert(axme_checkpoint_import(&editor, checkpoint, checkpoint_bytes - 1) == 0);
+  assert(axme_insert(&editor, "x", 1) == AXM_OK && axme_move(&editor, AXM_RIGHT) == AXM_OK &&
+         axme_insert(&editor, "y", 1) == AXM_OK);
+  assert(axme_export(&editor, AXME_ASPEX_EIGENMATH, output, sizeof(output), NULL) == AXM_OK &&
+         !strcmp(output, "solve(vector(((x+y)-(3)),((x-y)-(1))),vector(x,y))"));
+  for (unsigned fail = 1; fail < 24; ++fail) {
+    load("system(eq(x+y,3),eq(x-y,1))");
+    mem.fail = mem.calls + fail;
+    int rc = axme_solve(&editor);
+    mem.fail = 0;
+    if (!rc)
+      assert(axme_undo(&editor) == AXM_OK);
+    source("system(eq(x+y,3),eq(x-y,1))");
+    render();
+  }
+  axme_history_limit(&editor, 4);
+  /* Continue the original source-span/dialect checks from their prior input. */
+  assert(axme_load(&editor, eigen_sum, strlen(eigen_sum), AXD_PARSE_EIGENMATH) == 0);
   uint16_t body = editor.tree.nodes[editor.tree.root].child[0];
   assert(axme_extract(&editor, body, output, sizeof(output)) == 0 &&
          !strcmp(output, "product(j,c,d,k+j)"));

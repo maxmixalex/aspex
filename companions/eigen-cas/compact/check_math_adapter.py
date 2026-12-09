@@ -59,6 +59,29 @@ UNSUPPORTED = (
     "eq(x,1)",
     "system(eq(x,1),eq(y,2))",
 )
+VALUE_CASES = (
+    ("list()", "list()"),
+    ("list(1)", "list(1)"),
+    ('list(1,vector(2),"label")', 'list(1,vector(2),"label")'),
+    ("list(1,2)[2]", "2"),
+    ("length(list(1,vector(2)))", "2"),
+    ("item(list(1,vector(2)),2)", "vector(2)"),
+    ("append(list(1),list(2,3))", "list(1,list(2,3))"),
+    ("concat(list(1),list(2,3))", "list(1,2,3)"),
+    ("vector(1)", "vector(1)"),
+    ("vector(1)+vector(2)", "vector(3)"),
+    ("matrix(vector(1))", "matrix(vector(1))"),
+    ("matrix(vector(1,2))", "matrix(vector(1,2))"),
+    ("matrix(vector(1),vector(2))", "matrix(vector(1),vector(2))"),
+    ("matrix(vector(1,2))[1,2]", "2"),
+    ("det(matrix(vector(3)))", "3"),
+    ("solve(system(eq(x,2)),vector(x))", "vector(2)"),
+)
+SOLVE_CASES = (
+    ("eq(x^2,1)", "x", "(-1,1)"),
+    ("system(eq(x,2))", "x", "vector(2)"),
+    ("system(eq(x+y,3),eq(x-y,1))", "x,y", "(2,1)"),
+)
 
 
 def compile_command(binary: Path) -> list[str]:
@@ -93,9 +116,14 @@ def check(build: Path, engine: Path) -> dict[str, Any]:
     (output / "commands.json").write_text(json.dumps([command], indent=2) + "\n")
     environment = dict(os.environ, ASAN_OPTIONS="detect_leaks=0", UBSAN_OPTIONS="halt_on_error=1")
 
-    def adapt(source: str) -> tuple[int, str]:
+    def adapt(source: str, explicit: bool = False, unknowns: str = "") -> tuple[int, str]:
+        arguments = [str(binary), source]
+        if explicit:
+            arguments.append("aspex")
+        if unknowns:
+            arguments.append(unknowns)
         result = subprocess.run(
-            [str(binary), source], text=True, capture_output=True, check=True, env=environment
+            arguments, text=True, capture_output=True, check=True, env=environment
         )
         status, eigen = result.stdout.split("\n", 1)
         return int(status), eigen
@@ -121,6 +149,36 @@ def check(build: Path, engine: Path) -> dict[str, Any]:
     for source in UNSUPPORTED:
         status, eigen = adapt(source)
         assert status == -4 and eigen == "unchanged", (source, status, eigen)
+    explicit_values = (build / "source/eigenmath-port/src/compact_values.cpp").is_file()
+    if explicit_values:
+        for source, unknowns, expected in (
+            *((source, "", expected) for source, expected in (*CASES, *VALUE_CASES)),
+            *SOLVE_CASES,
+        ):
+            status, eigen = adapt(source, True, unknowns)
+            assert status == 0, (source, status, eigen)
+            for budget in (32768, 49152):
+                session = "last=quote(6)\n" if source == "constant(ans)+1" else ""
+                if unknowns:
+                    session = "x=quote(9)\ny=quote(8)\n"
+                row = execute(engine, eigen, enabled=1, session=session, heap_budget=budget)
+                rows.append(
+                    dict(
+                        row,
+                        neutral=source,
+                        expected=expected,
+                        heap_budget=budget,
+                        dialect="aspex",
+                        unknowns=unknowns,
+                    )
+                )
+                assert row["evaluation_status"] == 0 and row["answer"].strip() == expected, rows[-1]
+                assert not row["retained"] and row["engine_peak"] <= budget, row
+                if unknowns:
+                    assert "x=quote(9)" in row["session"] and "y=quote(8)" in row["session"], row
+        for source in UNSUPPORTED[-2:]:
+            status, eigen = adapt(source, True)
+            assert status == -4 and eigen == "unchanged", (source, status, eigen)
     manifest = json.loads((HERE / "product-acceptance.json").read_text())
     for case in manifest["cases"]:
         row = execute(engine, case["cas_source"], enabled=1, session="", heap_budget=32768)
@@ -141,6 +199,7 @@ def check(build: Path, engine: Path) -> dict[str, Any]:
         "status": "PASS",
         "cases": rows,
         "unsupported_preserved": list(UNSUPPORTED),
+        "aspex_value_profile": explicit_values,
         "rules_sha256": hashlib.sha256(rules.read_bytes()).hexdigest(),
         "original_os_execution": False,
         "physical_hardware_execution": False,

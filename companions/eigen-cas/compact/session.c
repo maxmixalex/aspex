@@ -7,7 +7,13 @@
 #include "draft.h"
 #include <limits.h>
 #include <string.h>
-static const char* names[2] = {"session.0.cas", "session.1.cas"};
+/* Typed values must never reach an older reader as ordinary function calls.
+ * New records use both a distinct namespace and an explicit format version;
+ * the old dual slots are read-only migration inputs and remain a downgrade
+ * checkpoint. Prefer the new lineage whenever either new slot is valid. */
+static const char* names[2][2] = {{"session2.0.cas", "session2.1.cas"},
+                                  {"session.0.cas", "session.1.cas"}};
+static unsigned restored_legacy;
 int cas_workspace_append(char* data, size_t capacity, uint32_t budget) {
   if (!data || (budget != CAS_ENGINE_HEAP_BUDGET && budget != CAS_ENGINE_HEAP_LARGE))
     return -1;
@@ -19,6 +25,8 @@ int cas_workspace_append(char* data, size_t capacity, uint32_t budget) {
     return -1;
   if (newline)
     data[length++] = '\n';
+  /* Capacity above reserves all nine bytes and the terminating NUL. */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(data + length, budget == CAS_ENGINE_HEAP_LARGE ? "#W:49152\n" : "#W:32768\n", 10);
   return 0;
 }
@@ -36,6 +44,8 @@ uint32_t cas_workspace_restore(char* data) {
       budget = bytes == 9 && !memcmp(read, "#W:49152\n", 9) ? CAS_ENGINE_HEAP_LARGE
                                                             : CAS_ENGINE_HEAP_BUDGET;
     } else {
+      /* Both ranges belong to the same terminated buffer; write never exceeds read. */
+      // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
       memmove(write, read, bytes);
       write += bytes;
     }
@@ -84,13 +94,14 @@ static int write_exact(const struct ax_api* api, ax_i32 file, const void* data, 
   }
   return 1;
 }
-static int read_slot(unsigned slot, char* data, size_t cap, uint32_t* generation) {
+static int read_slot(unsigned legacy, unsigned slot, char* data, size_t cap, uint32_t* generation) {
   const struct ax_api* api = aspex_api();
   unsigned char h[20], trailing;
-  ax_i32 file = api->file_open_named(api->context, names[slot], AX_FILE_READ);
+  ax_i32 file = api->file_open_named(api->context, names[legacy][slot], AX_FILE_READ);
   if (file < 0)
     return 0;
-  int valid = read_exact(api, file, h, sizeof(h)) && !memcmp(h, "ECS1", 4) && u32(h + 4) == 1;
+  int valid = read_exact(api, file, h, sizeof(h)) && !memcmp(h, legacy ? "ECS1" : "ECS2", 4) &&
+              u32(h + 4) == (legacy ? 1u : 2u);
   uint32_t n = valid ? u32(h + 12) : 0;
   valid = valid && u32(h + 8) > 0 && (u32(h + 8) & 1u) == slot && n < cap;
   if (valid)
@@ -107,15 +118,21 @@ static int read_slot(unsigned slot, char* data, size_t cap, uint32_t* generation
 int session_load(char* data, size_t cap, uint32_t* generation) {
   if (!data || !cap || !generation || !aspex_api())
     return -1;
-  uint32_t a = 0, b = 0;
-  int av = read_slot(0, data, cap, &a), bv = read_slot(1, data, cap, &b);
-  unsigned chosen = bv && (!av || b > a) ? 1u : 0u;
-  if (!av && !bv) {
-    data[0] = 0;
-    *generation = 0;
-    return 0;
+  restored_legacy = 0;
+  for (unsigned legacy = 0; legacy < 2; ++legacy) {
+    uint32_t a = 0, b = 0;
+    int av = read_slot(legacy, 0, data, cap, &a), bv = read_slot(legacy, 1, data, cap, &b);
+    unsigned chosen = bv && (!av || b > a) ? 1u : 0u;
+    if (av || bv) {
+      if (!read_slot(legacy, chosen, data, cap, generation))
+        return -1;
+      restored_legacy = legacy;
+      return 1;
+    }
   }
-  return read_slot(chosen, data, cap, generation) ? 1 : -1;
+  data[0] = 0;
+  *generation = 0;
+  return 0;
 }
 int session_save(const char* data, uint32_t* generation) {
   const struct ax_api* api = aspex_api();
@@ -126,24 +143,29 @@ int session_save(const char* data, uint32_t* generation) {
     return -1;
   uint32_t next = *generation + 1u;
   unsigned char h[20];
-  memcpy(h, "ECS1", 4);
-  put32(h + 4, 1);
+  /* Four constant bytes within the twenty-byte local header. */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+  memcpy(h, "ECS2", 4);
+  put32(h + 4, 2);
   put32(h + 8, next);
   put32(h + 12, (uint32_t)n);
   put32(h + 16, crc((const unsigned char*)data, n));
-  ax_i32 file = api->file_open_named(api->context, names[next & 1u], AX_FILE_WRITE);
+  ax_i32 file = api->file_open_named(api->context, names[0][next & 1u], AX_FILE_WRITE);
   if (file < 0)
     return -1;
   int ok = write_exact(api, file, h, sizeof(h)) && write_exact(api, file, data, n);
   /* No buffered FILE exists: every byte has already crossed file_write. */
   if (api->file_close(api->context, file) != AX_OK)
     ok = 0;
-  if (ok)
+  if (ok) {
     *generation = next;
+    restored_legacy = 0;
+  }
   return ok ? 0 : -1;
 }
 
-static const char* draft_names[2] = {"editor.0.cas", "editor.1.cas"};
+static const char* draft_names[2][2] = {{"editor2.0.cas", "editor2.1.cas"},
+                                        {"editor.0.cas", "editor.1.cas"}};
 static uint32_t crc_step(uint32_t value, const unsigned char* data, size_t bytes) {
   for (size_t i = 0; i < bytes; ++i) {
     value ^= data[i];
@@ -158,17 +180,19 @@ static size_t bounded_length(const char* data, size_t capacity) {
     ++n;
   return n;
 }
-static int draft_read(uint32_t generation, struct cas_view* view, const unsigned char* expected) {
+static int draft_read(unsigned legacy, uint32_t generation, struct cas_view* view,
+                      const unsigned char* expected) {
   const struct ax_api* api = aspex_api();
   if (!api || !generation)
     return -1;
-  ax_i32 file = api->file_open_named(api->context, draft_names[generation & 1u], AX_FILE_READ);
+  ax_i32 file =
+      api->file_open_named(api->context, draft_names[legacy][generation & 1u], AX_FILE_READ);
   if (file < 0)
     return 0;
   unsigned char header[64], buffer[512];
   int valid = read_exact(api, file, header, sizeof(header)) && !memcmp(header, "ECED", 4) &&
-              (u32(header + 4) == 1 || u32(header + 4) == 2) && u32(header + 8) == generation &&
-              u32(header + 60) == crc(header, 60) &&
+              (legacy ? (u32(header + 4) == 1 || u32(header + 4) == 2) : u32(header + 4) == 3) &&
+              u32(header + 8) == generation && u32(header + 60) == crc(header, 60) &&
               (!expected || !memcmp(header, expected, sizeof(header)));
   uint32_t lengths[3] = {0, 0, 0};
   if (valid) {
@@ -177,8 +201,9 @@ static int draft_read(uint32_t generation, struct cas_view* view, const unsigned
     valid = lengths[0] < CAS_EXPRESSION_BYTES && lengths[1] < CAS_ANSWER_BYTES &&
             lengths[2] < CAS_MATH_CHECKPOINT_BYTES && u32(header + 24) <= lengths[0] &&
             u32(header + 28) <= 1 && u32(header + 32) <= (u32(header + 4) == 1 ? 7u : 63u) &&
-            u32(header + 36) <= 1 && u32(header + 40) >= 2 && u32(header + 40) <= 6 &&
-            u32(header + 44) >= 2 && u32(header + 44) <= 6 && u32(header + 48) <= 1 &&
+            u32(header + 36) <= 1 && u32(header + 40) >= (legacy ? 2u : 1u) &&
+            u32(header + 40) <= 6 && u32(header + 44) >= (legacy ? 2u : 1u) &&
+            u32(header + 44) <= 6 && u32(header + 48) <= 1 &&
             u32(header + 52) <= CAS_ANSWER_BYTES && (u32(header + 28) || !lengths[2]);
   }
   char* outputs[3] = {view ? view->expression : NULL, view ? view->answer : NULL,
@@ -194,6 +219,9 @@ static int draft_read(uint32_t generation, struct cas_view* view, const unsigned
       if (valid) {
         value = crc_step(value, buffer, bytes);
         if (outputs[part])
+          /* lengths[part] was checked against this exact output; bytes fits
+           * the local chunk and its remaining suffix. */
+          // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
           memcpy(outputs[part] + offset, buffer, bytes);
         offset += bytes;
       }
@@ -231,15 +259,15 @@ int cas_draft_load(struct cas_view* view, uint32_t generation) {
     return -1;
   /* A first streaming pass validates the complete record before touching any
    * editor bytes. The application resets the editor if the second pass fails. */
-  int status = draft_read(generation, NULL, NULL);
-  return status == 1 ? draft_read(generation, view, NULL) : status;
+  int status = draft_read(restored_legacy, generation, NULL, NULL);
+  return status == 1 ? draft_read(restored_legacy, generation, view, NULL) : status;
 }
 int cas_draft_stage(const struct cas_view* view, uint32_t generation) {
   const struct ax_api* api = aspex_api();
   if (!api || !view || !generation || view->natural > 1 || view->input_flags > 7 ||
       view->result_valid > 1 || view->result_text > 1 || view->answer_approximate > 1 ||
-      view->answer_is_ans > 1 || view->error_active > 1 || view->matrix_rows < 2 ||
-      view->matrix_rows > 6 || view->matrix_columns < 2 || view->matrix_columns > 6)
+      view->answer_is_ans > 1 || view->error_active > 1 || view->matrix_rows < 1 ||
+      view->matrix_rows > 6 || view->matrix_columns < 1 || view->matrix_columns > 6)
     return -1;
   const char* inputs[3] = {view->expression, view->answer, view->math_checkpoint};
   size_t lengths[3] = {bounded_length(inputs[0], CAS_EXPRESSION_BYTES),
@@ -251,7 +279,7 @@ int cas_draft_stage(const struct cas_view* view, uint32_t generation) {
       (lengths[2] && bounded_length(inputs[2], lengths[2] + 1u) != lengths[2]))
     return -1;
   unsigned char header[64] = {'E', 'C', 'E', 'D'};
-  put32(header + 4, 2);
+  put32(header + 4, 3);
   put32(header + 8, generation);
   uint32_t value = ~0u;
   for (unsigned i = 0; i < 3; ++i) {
@@ -269,7 +297,7 @@ int cas_draft_stage(const struct cas_view* view, uint32_t generation) {
   put32(header + 52, view->answer_page);
   put32(header + 56, ~value);
   put32(header + 60, crc(header, 60));
-  ax_i32 file = api->file_open_named(api->context, draft_names[generation & 1u], AX_FILE_WRITE);
+  ax_i32 file = api->file_open_named(api->context, draft_names[0][generation & 1u], AX_FILE_WRITE);
   if (file < 0)
     return -1;
   int valid = write_exact(api, file, header, sizeof(header));
@@ -277,5 +305,5 @@ int cas_draft_stage(const struct cas_view* view, uint32_t generation) {
     valid = write_exact(api, file, inputs[i], lengths[i]);
   if (api->file_close(api->context, file) != AX_OK)
     valid = 0;
-  return valid && draft_read(generation, NULL, header) == 1 ? 0 : -1;
+  return valid && draft_read(0, generation, NULL, header) == 1 ? 0 : -1;
 }

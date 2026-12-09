@@ -19,6 +19,30 @@ struct ax_archive_binding_snapshot {
   struct ax_archive_v2_slot slot;
 };
 
+/* Owned, process-local join state. It contains no caller pointers and is not
+ * a wire format. The identity fingerprint covers all semantic integer fields,
+ * its wire hash, and exactly the declared name bytes, never struct padding.
+ * Callers must not modify that identity between these steps. No raw identity/
+ * open buffer has to remain live after preparation returns successfully. */
+struct ax_archive_binding_join {
+  uint8_t raw_sfn[32], identity_fingerprint[32], open_sha256[32];
+  int32_t selected;
+  uint32_t stage;
+};
+int32_t ax_archive_binding_join_identity(const void*, uint32_t bytes,
+                                         struct ax_archive_v2_identity*,
+                                         struct ax_archive_binding_join*);
+int32_t ax_archive_binding_join_open(const void*, uint32_t bytes,
+                                     const struct ax_archive_v2_identity*,
+                                     struct ax_archive_binding_join*);
+/* All preparation/decoding outputs remain byte-identical on failure.
+ * join_identity starts a fresh context; join_open accepts only its first stage.
+ * A consumer retires this context after one successful joined decode. */
+int32_t ax_archive_binding_decode_joined(const void*, uint32_t bytes,
+                                         const struct ax_archive_v2_identity*,
+                                         const struct ax_archive_binding_join*, int32_t directory,
+                                         struct ax_archive_binding_snapshot*);
+
 /* Requires an already owned original FS mutex level, the caller's directory
  * and the positive descriptor just returned by read-only open, before any
  * read/seek. It does not acquire/release a mutex or close either descriptor.

@@ -115,9 +115,56 @@ static int check(const char* expression, ax_u32 budget, ax_u32 expected, const c
     }                                                                                              \
   } while (0)
 
+static int typed_value_phases(ax_u32 budget) {
+  fresh();
+  fixture_leaf_mode = 1;
+  static const char exact[] = "list(matrix(vector(1/3)),2^(1/2),list(pi,1/7))\n";
+  CHECK("list(matrix(vector(1/3)),sqrt(2),list(pi,1/7))", budget, EIGEN_OK, exact, 10);
+  strcpy(successful, session);
+  view.evaluation_mode = CAS_DISPLAY_APPROXIMATE;
+  CHECK("a=99", budget, EIGEN_OK,
+        "list(matrix(vector(0.3333333333)),1.414213562,list(3.141592654,0.1428571429))\n", 11);
+  if (strcmp(successful, session))
+    return 210;
+  view.evaluation_mode = CAS_DISPLAY_EXACT;
+  CHECK("a=99", budget, EIGEN_OK, exact, 11);
+  if (strcmp(successful, session))
+    return 211;
+  view.evaluation_mode = CAS_EVAL_EXACT;
+  CHECK("M=matrix(vector(2))", budget, EIGEN_OK, "", 10);
+  CHECK("eigen(M)", budget, EIGEN_OK, "", 10);
+  CHECK("D", budget, EIGEN_OK, "matrix(vector(2))\n", 10);
+  CHECK("Q", budget, EIGEN_OK, "matrix(vector(1))\n", 10);
+  CHECK("det(D)", budget, EIGEN_OK, "2\n", 10);
+  CHECK("V=vector(7)", budget, EIGEN_OK, "", 10);
+  CHECK("length(V)", budget, EIGEN_OK, "1\n", 10);
+  CHECK("V", budget, EIGEN_OK, "vector(7)\n", 10);
+  CHECK("list()[1]", budget, EIGEN_ERROR, NULL, 12);
+  CHECK("V", budget, EIGEN_OK, "vector(7)\n", 10);
+  /* The 807-byte source has a short display, but its exact typed save exceeds
+   * the 4096-byte session capacity. A failure must preserve the previous save. */
+  char large[816];
+  memcpy(large, "b=list(", 7);
+  unsigned used = 7;
+  for (unsigned i = 0; i < 200; ++i) {
+    if (i)
+      large[used++] = ',';
+    memcpy(large + used, "1/3", 3);
+    used += 3;
+  }
+  large[used++] = ')';
+  large[used] = 0;
+  CHECK(large, budget, EIGEN_OUTPUT_FULL, "output buffer full", 12);
+  CHECK("V", budget, EIGEN_OK, "vector(7)\n", 10);
+  return 0;
+}
+
 int cas_eigensym_phase_entry(void) {
   for (unsigned large = 0; large < 2; ++large) {
     ax_u32 budget = large ? 49152 : 32768;
+    int typed = typed_value_phases(budget);
+    if (typed)
+      return typed;
     fresh();
     fixture_leaf_mode = 1;
     CHECK("eigenval(((1,0),(0,2)))", budget, EIGEN_OK, "((1,0),(0,2))\n", 0);
@@ -169,6 +216,7 @@ int cas_eigensym_phase_entry(void) {
       for (unsigned fault = 1; fault <= 9; ++fault) {
         fresh();
         fixture_leaf_mode = mode;
+        CHECK("a=list(matrix(vector(1/3)),sqrt(2),list(pi,1/7))", budget, EIGEN_OK, "", 10);
         fixture_leaf_fault = fault;
         CHECK(mode == 1 ? "eigen(((2,1),(1,2)))" : "cos(1.0)", budget, EIGEN_ERROR,
               mode == 1 ? "eigen: numeric resource unavailable" : "numeric resource unavailable",

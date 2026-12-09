@@ -1,0 +1,286 @@
+#include "ax_stock_producer_fence.h"
+#include "stock_producer_native.h"
+#include "stock_worker_native.h"
+
+static uint32_t same(const uint32_t* a, const uint32_t* b, uint32_t count) {
+  for (uint32_t i = 0; i < count; ++i)
+    if (a[i] != b[i])
+      return 0;
+  return 1;
+}
+static uint32_t essential(uint32_t source) {
+  return source == 13 || source == 21 || source == 28;
+}
+static uint32_t byte(const uint32_t* words, uint32_t index) {
+  return (words[index / 4u] >> ((index & 3u) * 8u)) & 255u;
+}
+static uint32_t fresh_worker(const struct ax_stock_worker_continuity* w) {
+  return w && !w->initialized && !w->busy && !w->ready && !w->poisoned && !w->owned &&
+         !w->attempted && !w->sequence && !w->anchored && !w->delivered_seen &&
+         !w->release_attempted && !w->released && !w->drain_waits && !w->first_status;
+}
+static int32_t workers(const struct ax_stock_producer_fence* owner,
+                       const struct ax_stock_producer_snapshot* s, uint32_t closed) {
+  const struct ax_stock_worker_continuity* w = owner->worker;
+  if (!w || w->poisoned || w->busy)
+    return AX_REMOVAL_E_RECOVERY;
+  if (closed) {
+    if (!w->initialized || !w->anchored || w->ready || w->owned || w->attempted != 3 ||
+        w->release_attempted != 3 || w->released != 3 || w->first_status ||
+        s->workers.cache[62] != 1 || s->workers.cache[76] != UINT32_MAX ||
+        s->workers.cache[77] != UINT32_MAX || s->workers.cache[73])
+      return AX_REMOVAL_E_RECOVERY;
+  } else if (!fresh_worker(w) &&
+             (!w->initialized || !w->anchored || !w->ready || w->owned != 3 || w->attempted != 3 ||
+              w->release_attempted || w->released || w->first_status))
+    return AX_REMOVAL_E_RECOVERY;
+  if (ax_stock_continuity_assess(w, &s->workers, w->owned, closed))
+    return AX_REMOVAL_E_CONFLICT;
+  const struct ax_stock_continuity_snapshot* native = &s->workers;
+  if (native->fs_pointer != 0x1f84cu || native->fs_mutex[0] != 0x4d555445u ||
+      native->fs_mutex[2] > (!closed && w->owned == 3 ? 1u : 0u) ||
+      (native->fs_mutex[2] && native->fs_mutex[3] != 0xa3c4u) ||
+      native->nand_mutex[0] != 0x4d555445u || native->nand_mutex[2] ||
+      native->heap_mutex[0] != 0x4d555445u || native->heap_mutex[2])
+    return AX_REMOVAL_E_CONFLICT;
+  return 0;
+}
+static int32_t timers(const struct ax_stock_producer_fence* owner,
+                      const struct ax_stock_producer_snapshot* s, uint32_t closed) {
+  const uint32_t* g = s->timer_globals;
+  if (g[0] != 0x1bdccu || g[1] != 1024 || g[2] != 0x1be68u || g[3] || g[5] || g[6] || g[7] != 3 ||
+      g[8] != 0x20044u || g[9] != 0x1bd4cu || g[10] < 0x1bd4cu || g[10] > 0x1bdc8u || (g[10] & 3u))
+    return AX_REMOVAL_E_CONFLICT;
+  static const uint32_t shape[3][5] = {
+      {0x24f29u, 0, 0, 0x1f0e0u, 0x1a688u},
+      {0x2bab5u, 0, 3, 0x1a688u, 0x20044u},
+      {0x3ab47du, 1, 200, 0x20044u, 0x1f0e0u},
+  };
+  for (uint32_t i = 0; i < 3; ++i) {
+    const uint32_t* t = s->timers[i];
+    if (t[0] != 0x4154494du || !t[1] || t[4] != shape[i][0] || t[5] != shape[i][1] ||
+        t[3] != shape[i][2] || t[9] != shape[i][3] || t[10] != shape[i][4])
+      return AX_REMOVAL_E_CONFLICT;
+    if (i && (t[8] || t[2] != shape[i][2]))
+      return AX_REMOVAL_E_CONFLICT;
+    if (owner->anchored) {
+      const uint32_t* old = owner->anchor.timers[i];
+      if (i ? !same(t, old, 11) : t[1] != old[1])
+        return AX_REMOVAL_E_CONFLICT;
+    }
+  }
+  const uint32_t* cache = s->timers[0];
+  /* This is the same ATIM embedded in the complete cache lifecycle capture. */
+  if (!same(cache, s->workers.cache + 65, 11) || (closed && cache[8]))
+    return AX_REMOVAL_E_CONFLICT;
+  uint32_t active = cache[8] != 0;
+  if (active && (cache[8] < 0x1bd4cu || cache[8] > 0x1bdc8u || (cache[8] & 3u) || !cache[2] ||
+                 cache[6] != 0x2004cu || cache[7] != 0x2004cu))
+    return AX_REMOVAL_E_CONFLICT;
+  for (uint32_t i = 0; i < 32; ++i) {
+    uint32_t slot = 0x1bd4cu + i * 4u;
+    if (g[11u + i] != (active && cache[8] == slot ? 0x2004cu : 0u))
+      return AX_REMOVAL_E_CONFLICT;
+  }
+  return 0;
+}
+static int32_t interrupts(const struct ax_stock_producer_fence* owner,
+                          const struct ax_stock_producer_snapshot* s) {
+  /* No FIQ route, bypass, reset or gate; normal IRQ delivery stays enabled. */
+  if ((s->control & 0xc01000ffu) || !(s->control & 0x10000u) ||
+      (owner->anchored && s->control != owner->anchor.control) || (s->debug & 0xf06e0000u) ||
+      (s->raw[0] & ~0x10202000u) || s->raw[1])
+    return AX_REMOVAL_E_CONFLICT;
+  uint32_t fsm = s->debug & 65535u;
+  if (fsm != 0 && fsm != 4)
+    return AX_REMOVAL_E_CONFLICT;
+  if (fsm == 4) {
+    if (!(s->debug & 0x10000u) || !essential(s->vector) ||
+        ((s->debug >> 24) & 15u) != (s->vector == 28 ? 8u : 1u))
+      return AX_REMOVAL_E_CONFLICT;
+  } else if ((s->debug & 0x10000u) || s->vector || (s->debug & 0x0f000000u))
+    return AX_REMOVAL_E_CONFLICT;
+  for (uint32_t i = 0; i < 64; ++i) {
+    uint32_t p = byte(s->priority, i);
+    if (p & ~7u) /* software-pending and all reserved bits remain clear */
+      return AX_REMOVAL_E_CONFLICT;
+    if (essential(i)) {
+      uint32_t function = i == 13 ? 0x2552du : i == 21 ? 0x2557fu : 0x2e6c1u;
+      uint32_t argument = i == 28 ? 0x1c610u : 0x22024u;
+      if (p != (i == 28 ? 7u : 4u) || byte(s->irq_flags, i) ||
+          s->irq_handlers[i * 2u] != function || s->irq_handlers[i * 2u + 1u] != argument)
+        return AX_REMOVAL_E_CONFLICT;
+    }
+    if (owner->anchored) {
+      uint32_t before = byte(owner->anchor.priority, i), bit = 1u << (i & 31u);
+      uint32_t expected = before & ~((owner->owned[i / 32u] & bit) ? 4u : 0u);
+      if (p != expected)
+        return AX_REMOVAL_E_CONFLICT;
+    }
+  }
+  if (owner->anchored && (!same(s->irq_flags, owner->anchor.irq_flags, 16) ||
+                          !same(s->irq_handlers, owner->anchor.irq_handlers, 128) ||
+                          !same(s->lcd_callbacks, owner->anchor.lcd_callbacks, 2)))
+    return AX_REMOVAL_E_CONFLICT;
+  return 0;
+}
+static int32_t controllers(const struct ax_stock_producer_fence* owner,
+                           const struct ax_stock_producer_snapshot* s) {
+  for (uint32_t c = 0; c < 2; ++c) {
+    /* A frozen channel can retain a deferred completion after GPMI clears
+     * BUSY. Admit only unfrozen normal state or the untouched reset state;
+     * this candidate never changes either controller's configuration. */
+    if ((s->dma_config[c] && s->dma_config[c] != 0xc0000000u) ||
+        (s->dma_control[c] & 0xffff00ffu) ||
+        (owner->anchored && (s->dma_config[c] != owner->anchor.dma_config[c] ||
+                             s->dma_control[c] != owner->anchor.dma_control[c])))
+      return AX_REMOVAL_E_CONFLICT;
+    for (uint32_t i = 0; i < 8; ++i) {
+      const uint32_t* d = s->dma[c][i];
+      /* No queued descriptor, semaphore, transfer bytes or nonempty FIFO.
+       * No acknowledgement/flush/reset operation is used to obtain this. */
+      if (d[0] || d[1] || d[2] != 0x00a00000u || d[3])
+        return AX_REMOVAL_E_CONFLICT;
+    }
+  }
+  /* GPMI DEBUG_BUSY also covers a pending wait-for-ready completion even
+   * when another command has changed CTRL0. LCD never requests DMA here. */
+  if ((s->gpmi & 0xe0000000u) || (s->gpmi_debug & 128u) || s->ecc != 0x100u ||
+      (s->lcd[0] & 0x10000u) || (s->lcd[1] & 0x4a000000u))
+    return AX_REMOVAL_E_CONFLICT;
+  for (uint32_t i = 0; i < 4; ++i)
+    if (s->dcp_sema[i])
+      return AX_REMOVAL_E_CONFLICT;
+  if (s->dcp_csc & 1u)
+    return AX_REMOVAL_E_CONFLICT;
+  /* Exact stopped, never-bound original device-controller configuration. */
+  for (uint32_t i = 0; i < 17; ++i)
+    if (s->usb[i] != (i == 0 ? 0x80000u : i == 9 ? 0x800080u : 0u))
+      return AX_REMOVAL_E_CONFLICT;
+  /* The original model's free-running 1 ms OTG input bit can toggle, while
+   * every OTG interrupt enable stays off. No status bit is acknowledged. */
+  if ((s->usb[17] & ~0x2000u) != 0x200020u)
+    return AX_REMOVAL_E_CONFLICT;
+  if (owner->anchored &&
+      (!same(s->usb, owner->anchor.usb, 17) || s->dcp_csc != owner->anchor.dcp_csc))
+    return AX_REMOVAL_E_CONFLICT;
+  return 0;
+}
+int32_t ax_stock_producer_assess(const struct ax_stock_producer_fence* owner,
+                                 const struct ax_stock_producer_snapshot* s, uint32_t closed) {
+  if (!owner || !s || closed > 1)
+    return AX_REMOVAL_E_ARGUMENT;
+  int32_t status = workers(owner, s, closed);
+  if (!status)
+    status = timers(owner, s, closed);
+  if (!status)
+    status = interrupts(owner, s);
+  if (!status)
+    status = controllers(owner, s);
+  return status;
+}
+static int32_t fail(struct ax_stock_producer_fence* s, int32_t status) {
+  if (!s->poisoned)
+    s->first_status = status;
+  s->poisoned = 1;
+  s->busy = s->ready = 0;
+  return status;
+}
+static int32_t sample(struct ax_stock_producer_fence* s, uint32_t closed) {
+  if (ax_spf_capture(&s->snapshot))
+    return AX_REMOVAL_E_IO;
+  ++s->sequence;
+  return ax_stock_producer_assess(s, &s->snapshot, closed);
+}
+int32_t ax_stock_producer_acquire(struct ax_stock_producer_fence* s,
+                                  const struct ax_stock_worker_continuity* worker) {
+  if (!s || !worker)
+    return AX_REMOVAL_E_ARGUMENT;
+  if (s->initialized || s->busy || s->ready || s->poisoned || s->sequence || s->anchored ||
+      s->released || s->first_status || s->worker || s->attempted[0] || s->attempted[1] ||
+      s->owned[0] || s->owned[1] || s->restore_attempted[0] || s->restore_attempted[1] ||
+      s->restored[0] || s->restored[1] || !fresh_worker(worker))
+    return AX_REMOVAL_E_RECOVERY;
+  s->initialized = s->busy = 1;
+  s->worker = worker;
+  uint32_t saved;
+  if (ax_swl_enter(&saved))
+    return fail(s, AX_REMOVAL_E_IO);
+  int32_t status = sample(s, 0);
+  if (!status) {
+    s->anchor = s->snapshot;
+    s->anchored = 1;
+  }
+  for (uint32_t i = 0; i < 64 && !status; ++i) {
+    if (essential(i) || !(byte(s->anchor.priority, i) & 4u))
+      continue;
+    uint32_t bit = 1u << (i & 31u), group = i / 32u;
+    s->attempted[group] |= bit;
+    if (ax_spf_enable(i, 0) != 1)
+      status = AX_REMOVAL_E_IO;
+    else {
+      s->owned[group] |= bit;
+      status = sample(s, 0);
+    }
+  }
+  ax_swl_leave(saved);
+  if (status)
+    return fail(s, status);
+  s->busy = 0;
+  s->ready = 1;
+  return 0;
+}
+static int32_t start(struct ax_stock_producer_fence* s, uint32_t* saved) {
+  if (!s)
+    return AX_REMOVAL_E_ARGUMENT;
+  if (!s->initialized || s->busy || !s->ready || s->poisoned || !s->anchored || s->released ||
+      s->restore_attempted[0] || s->restore_attempted[1] || s->restored[0] || s->restored[1] ||
+      s->attempted[0] != s->owned[0] || s->attempted[1] != s->owned[1])
+    return AX_REMOVAL_E_RECOVERY;
+  s->busy = 1;
+  return ax_swl_enter(saved) ? fail(s, AX_REMOVAL_E_IO) : 0;
+}
+int32_t ax_stock_producer_check(struct ax_stock_producer_fence* s) {
+  uint32_t saved;
+  int32_t status = start(s, &saved);
+  if (status)
+    return status;
+  status = fresh_worker(s->worker) ? AX_REMOVAL_E_RECOVERY : sample(s, 0);
+  ax_swl_leave(saved);
+  if (status)
+    return fail(s, status);
+  s->busy = 0;
+  return 0;
+}
+int32_t ax_stock_producer_release_readonly(struct ax_stock_producer_fence* s,
+                                           const struct ax_stock_journal* journal) {
+  uint32_t saved;
+  int32_t status = start(s, &saved);
+  if (status)
+    return status;
+  if (!journal || !ax_stock_journal_quiescent(journal) || journal->lease_owned ||
+      journal->thread != 0xa3c4u)
+    status = AX_REMOVAL_E_RECOVERY;
+  if (!status)
+    status = sample(s, 1);
+  s->ready = 0;
+  for (uint32_t n = 64; n && !status; --n) {
+    uint32_t i = n - 1u, group = i / 32u, bit = 1u << (i & 31u);
+    if (!(s->owned[group] & bit))
+      continue;
+    s->restore_attempted[group] |= bit;
+    if (ax_spf_enable(i, 1) != 0)
+      status = AX_REMOVAL_E_IO;
+    else {
+      s->restored[group] |= bit;
+      s->owned[group] &= ~bit;
+      status = sample(s, 1);
+    }
+  }
+  ax_swl_leave(saved);
+  if (status)
+    return fail(s, status);
+  s->busy = 0;
+  s->released = 1;
+  return 0;
+}

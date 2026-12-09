@@ -657,6 +657,23 @@ static void natural_keyboard(void) {
   test_session = NULL;
 }
 static void product_keys(void) {
+  struct cas_view equation = fresh();
+  equation.natural = 1;
+  strcpy(equation.expression, "eq(x,2)");
+  const ax_u32 solve_scalar[] = {AX_KEY_F1, 36, 42, AX_KEY_F1};
+  assert(run(&equation, solve_scalar, 4) == CAS_UI_EVALUATE &&
+         !strcmp(equation.expression, "solve(((x)-(2)),x)"));
+  equation = fresh();
+  equation.natural = 1;
+  strcpy(equation.expression, "system(eq(x+y,3),eq(x-y,1))");
+  const ax_u32 solve_system[] = {AX_KEY_F1, 36, 42, AX_KEY_RIGHT, 36, 43, AX_KEY_F1};
+  assert(run(&equation, solve_system, 7) == CAS_UI_EVALUATE &&
+         !strcmp(equation.expression, "solve(vector(((x+y)-(3)),((x-y)-(1))),vector(x,y))"));
+  equation = fresh();
+  equation.function_mode = 6;
+  const ax_u32 singleton_matrix[] = {AX_KEY_DOWN, AX_KEY_LEFT, AX_KEY_F2, AX_KEY_F1};
+  assert(run(&equation, singleton_matrix, 4) == CAS_UI_EVALUATE && equation.matrix_rows == 1 &&
+         equation.matrix_columns == 1 && !strcmp(equation.expression, "matrix(vector(0))"));
   struct cas_view error = fresh();
   strcpy(error.expression, "1+)");
   strcpy(error.answer, "syntax error");
@@ -679,6 +696,22 @@ static void product_keys(void) {
   assert(run(&value, category, 4) == CAS_UI_SAVE && value.function_mode == 1 &&
          value.selected == 12);
   capture("function-trigonometry-category");
+  struct cas_view lists = fresh();
+  lists.expression[0] = 0;
+  lists.cursor = 0;
+  lists.function_mode = 1;
+  const ax_u32 list_category[] = {AX_KEY_LEFT, AX_KEY_F2, AX_KEY_F5};
+  assert(run(&lists, list_category, 3) == CAS_UI_SAVE && !strcmp(lists.expression, "length("));
+  const char* list_calls[] = {"item(", "append(", "concat("};
+  for (unsigned i = 0; i < 3; ++i) {
+    lists = fresh();
+    lists.expression[0] = 0;
+    lists.cursor = 0;
+    lists.function_mode = 1;
+    lists.selected = 34 + i;
+    const ax_u32 choose[] = {AX_KEY_F2, AX_KEY_F5};
+    assert(run(&lists, choose, 2) == CAS_UI_SAVE && !strcmp(lists.expression, list_calls[i]));
+  }
   char session[CAS_SESSION_BYTES] = "a=quote(1/3)\nf(t)=t+1\nlast=quote(7)\n";
   test_session = session;
   const ax_u32 edit[] = {16, AX_KEY_F2, 43, AX_KEY_F1};
@@ -1093,7 +1126,7 @@ int main(void) {
   view = fresh();
   const ax_u32 import_list[] = {AX_KEY_F4,    AX_KEY_UP,    AX_KEY_UP,   AX_KEY_F1, AX_KEY_RIGHT,
                                 AX_KEY_RIGHT, AX_KEY_RIGHT, AX_KEY_DOWN, AX_KEY_F1, AX_KEY_F5};
-  assert(run(&view, import_list, 10) == CAS_UI_SAVE && !strcmp(view.expression, "(2,4,8)"));
+  assert(run(&view, import_list, 10) == CAS_UI_SAVE && !strcmp(view.expression, "list(2,4,8)"));
   assert(original_reads == 4);
   original_lazy = 1;
   view = fresh();

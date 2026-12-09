@@ -676,6 +676,13 @@ static int residual(const struct axm_tree* t, uint16_t id, struct writer* w, uns
   }
   if (n->kind == AXM_SYSTEM) {
     --*left;
+    int rc = append(w, w->dialect == AXM_ASPEX_EIGENMATH ? "vector(" : "(");
+    if (!rc)
+      rc = residual(t, n->child[0], w, depth + 1, left);
+    return rc ? rc : append(w, ")");
+  }
+  if (n->kind == AXM_GROUP) {
+    --*left;
     int rc = append(w, "(");
     if (!rc)
       rc = residual(t, n->child[0], w, depth + 1, left);
@@ -754,9 +761,9 @@ static int serial(const struct axm_tree* t, uint16_t id, struct writer* w, unsig
     if (!strcmp(n->text, "pi"))
       return append(w, "pi");
     if (!strcmp(n->text, "e"))
-      return append(w, w->dialect == AXM_EIGENMATH ? "exp(1)" : "e");
+      return append(w, "exp(1)");
     if (!strcmp(n->text, "i"))
-      return append(w, w->dialect == AXM_EIGENMATH ? "sqrt(-1)" : "i");
+      return append(w, "sqrt(-1)");
     if (!strcmp(n->text, "infinity"))
       return append(w, "infty");
     return AXM_INVALID;
@@ -774,7 +781,7 @@ static int serial(const struct axm_tree* t, uint16_t id, struct writer* w, unsig
     if (rc)                                                                                        \
       return rc;                                                                                   \
   } while (0)
-  if (n->kind == AXM_FUNCTION && w->dialect == AXM_EIGENMATH && identifier(n->text) &&
+  if (n->kind == AXM_FUNCTION && w->dialect != AXM_NEUTRAL && identifier(n->text) &&
       (!strcmp(n->text, "solve") || !strcmp(n->text, "nsolve"))) {
     PUT(n->text);
     PUT("(");
@@ -783,7 +790,7 @@ static int serial(const struct axm_tree* t, uint16_t id, struct writer* w, unsig
     if (rc)
       return rc;
     PUT(")");
-  } else if (n->kind == AXM_FUNCTION && w->dialect == AXM_EIGENMATH && !strcmp(n->text, "log10")) {
+  } else if (n->kind == AXM_FUNCTION && w->dialect != AXM_NEUTRAL && !strcmp(n->text, "log10")) {
     if (t->nodes[n->child[0]].kind == AXM_COMMA)
       return AXM_UNSUPPORTED;
     PUT("(log(");
@@ -840,6 +847,8 @@ static int serial(const struct axm_tree* t, uint16_t id, struct writer* w, unsig
     PUT("))");
   } else if (n->kind == AXM_VECTOR || n->kind == AXM_MATRIX_ROW || n->kind == AXM_LIST ||
              n->kind == AXM_MATRIX || n->kind == AXM_SYSTEM) {
+    if (n->kind == AXM_SYSTEM && w->dialect != AXM_NEUTRAL)
+      return AXM_UNSUPPORTED;
     if (w->dialect == AXM_EIGENMATH) {
       if (n->kind == AXM_LIST || n->kind == AXM_SYSTEM)
         return AXM_UNSUPPORTED;
@@ -858,7 +867,7 @@ static int serial(const struct axm_tree* t, uint16_t id, struct writer* w, unsig
     CHILD(0);
     PUT(")");
   } else if (n->kind == AXM_EQUATION) {
-    if (w->dialect == AXM_EIGENMATH)
+    if (w->dialect != AXM_NEUTRAL)
       return AXM_UNSUPPORTED;
     PUT("eq(");
     CHILD(0);
@@ -905,7 +914,7 @@ static int serial(const struct axm_tree* t, uint16_t id, struct writer* w, unsig
     PUT(")");
   } else if (n->kind == AXM_INTEGRAL || n->kind == AXM_SUM || n->kind == AXM_PRODUCT) {
     PUT(n->kind == AXM_INTEGRAL ? "defint(" : n->kind == AXM_SUM ? "sum(" : "product(");
-    if (w->dialect == AXM_EIGENMATH && n->kind != AXM_INTEGRAL) {
+    if (w->dialect != AXM_NEUTRAL && n->kind != AXM_INTEGRAL) {
       CHILD(3);
       PUT(",");
       CHILD(1);
@@ -935,7 +944,7 @@ int axm_serialize_ex(const struct axm_tree* t, enum axm_dialect dialect, char* o
     *needed = 0;
   if (output && capacity)
     output[0] = 0;
-  if (!tree_ok(t) || (unsigned)dialect > AXM_NEUTRAL || (output && !capacity))
+  if (!tree_ok(t) || (unsigned)dialect > AXM_ASPEX_EIGENMATH || (output && !capacity))
     return AXM_INVALID;
   struct writer w = {NULL, 0, 0, dialect};
   unsigned remaining = t->used;

@@ -24,11 +24,11 @@ whole selected expression.
 
 ## Saving unfinished work
 
-`editor.0.cas` and `editor.1.cas` are private generation-bound draft records.
+`editor2.0.cas` and `editor2.1.cas` are private generation-bound draft records.
 They contain full input, full result, logical editor checkpoint and plain
 display state. A save stages the inactive draft, closes it, independently
 reopens it, checks the complete header/payload CRCs and EOF, and only then
-publishes the matching session generation. Startup accepts only the draft
+publishes the matching `session2.*.cas` generation. Startup accepts only the draft
 whose generation exactly matches the restored definitions. An uncommitted
 draft cannot replace the editor paired with the earlier session.
 
@@ -36,7 +36,11 @@ Draft I/O streams through a 512-byte buffer and introduces no extra full-sized
 heap copy. A failed second read resets editor/result fields while retaining
 the independently restored variable definitions. The natural tree is decoded
 by the UI on entry; no host pointers, native layout boxes or undo allocation is
-persisted. Earlier session files without a draft remain readable.
+persisted. Earlier session files without a draft remain readable. The typed-value
+candidate uses draft version 3, session version 2 and history version 2. It may
+read the old namespace only when no valid new slot exists; it never overwrites
+an old session, draft or history. Equal generation numbers across namespaces
+do not pair unrelated data. See [typed values and downgrade safety](../../companions/eigen-cas/compact/VALUES.md).
 
 ## Verified scope
 
@@ -81,3 +85,26 @@ exponents, atomic square/undo, `1+Ans`, full-result pages, exact subexpression
 reuse and visible complete upper/lower script glyphs. The real production key
 loop passes ASan/UBSan with zero outstanding model allocations after each return.
 This remains a synthetic drawing contract, not original-LCD acceptance.
+
+## Lists, shapes and equation preparation
+
+The optional SDK now has an explicit Aspex Eigenmath dialect. It preserves
+ordered lists, single-element vectors and one-row/one-column matrices. The
+generic Eigenmath dialect remains separate and rejects unsupported shapes.
+The list functions and matrix settings in the CAS UI use this explicit
+profile; original lists are imported as lists rather than converted to tensors.
+
+Calculate on a completed equation or system prepares one undoable Solve
+structure and moves the caret into its unknown field. The user supplies the
+unknown or variable vector and then calculates. No variable is guessed, no
+equation becomes an assignment, and a named unknown's existing binding is not
+substituted into that syntax. The independent SDK-to-engine adapter checks
+both product work ceilings and verifies pre-existing variable values afterward.
+
+These changes also isolate persistence formats because ordered values cannot
+be replayed safely by an older engine. Incomplete formulas, one-axis matrix
+preferences and complete history sessions follow the versioned namespace.
+Allocation, save or close failure preserves the earlier committed checkpoint.
+The corresponding UI, session, notebook and actual ARM engine checks are
+component evidence; the combined candidate still requires original-system
+keyboard, LCD, storage and exit acceptance.

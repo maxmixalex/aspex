@@ -1,4 +1,4 @@
-"""Stream validator for archive v2, retaining each raw identity independently."""
+"""Archive v2/v3 validator; only v3 requires exact native handle evidence."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from migration.msc_format import (
     hash_file,
     sync_directory,
 )
+from migration.msc_handle_binding import BINDING_BYTES, HandleBinding, decode_handle_binding
 from migration.msc_v2_records import (
     SFN_ONLY,
     UNRESOLVED_LFN,
@@ -61,7 +62,7 @@ def scan_native_v2(
 ) -> dict[str, object]:
     reader = Reader(stream, complete.stream_bytes)
     begin = decode_begin(reader.take(BEGIN_BYTES))
-    if complete.format != 2 or begin.format != 2:
+    if complete.format not in (2, 3) or begin.format != complete.format:
         raise ValueError("Mixed native archive disk formats")
     if (
         complete.sequence != begin.context["sequence"]
@@ -81,9 +82,11 @@ def scan_native_v2(
     scope: Scope | None = None
     current: Identity | None = None
     opened: OpenObservation | None = None
+    binding: HandleBinding | None = None
     output: BinaryIO | None = None
     content_hash = hashlib.sha256()
     offset = content_crc = ordinal = excluded_count = unresolved_count = alias_count = 0
+    bound_count = 0
     last_slot = -1
     is_excluded = data_seen = finished = False
     excluded_row: dict[str, object] | None = None
@@ -102,15 +105,19 @@ def scan_native_v2(
                 FRAME.unpack_from(header)
             )
             if (
-                magic != 0x32434D41
+                magic != (0x32434D41 if begin.format == 2 else 0x33434D41)
                 or status
                 or serial != sequence
                 or count > MAX_PAYLOAD
                 or name_bytes
                 or any(header[40:])
             ):
-                raise ValueError("Invalid v2 frame identity, status, sequence or legacy name area")
+                raise ValueError(
+                    "Invalid native frame identity, status, sequence or legacy name area"
+                )
             data = reader.take(count)
+            if begin.format == 3 and opened is not None and binding is None and kind != 13:
+                raise ValueError("Native handle binding must immediately follow its OPEN")
             if sequence == 0:
                 if (kind, index, total, at, count, attr) != (6, 0, 400, 0, 400, 2):
                     raise ValueError("Archive must begin with its read-only Function template")
@@ -149,7 +156,7 @@ def scan_native_v2(
                 finished = True
                 break
             if (
-                kind not in (1, 8, 9, 10, 11)
+                kind not in ((1, 8, 9, 10, 11, 13) if begin.format == 3 else (1, 8, 9, 10, 11))
                 or index != ordinal
                 or ordinal >= MAX_FILES
                 or attr > 255
@@ -176,6 +183,18 @@ def scan_native_v2(
                 continue
             if current is None or total != current.size or attr != current.attributes:
                 raise ValueError("Content record lacks its exact current raw identity")
+            if kind == 13:
+                if (
+                    opened is None
+                    or binding is not None
+                    or is_excluded
+                    or at
+                    or count != BINDING_BYTES
+                ):
+                    raise ValueError("Repeated or misplaced native handle binding")
+                assert scope is not None
+                binding = decode_handle_binding(data, current, opened, scope.descriptor)
+                continue
             if kind == 10:
                 if opened is not None or is_excluded or at:
                     raise ValueError("Repeated or misplaced original open observation")
@@ -261,17 +280,28 @@ def scan_native_v2(
                     content_io_attempted=True,
                     **opened.manifest(),
                 )
+                if begin.format == 3:
+                    assert binding is not None
+                    row.update(
+                        handle_binding_hex=binding.raw.hex(),
+                        opened_handle_to_raw_slot_proven=True,
+                        content_binding="open-handle-and-raw-slot",
+                        deletion_authorized=False,
+                    )
+                    bound_count += 1
                 unresolved_count += current.chain_status == UNRESOLVED_LFN
                 alias_count += opened.selected_kind == 2
             emit(row)
             last_slot = current.sfn_slot
             current = opened = None
+            binding = None
             ordinal += 1
         if (
             not finished
             or scope is None
             or excluded_count != 1
             or ordinal != complete.original_file_count
+            or (begin.format == 3 and bound_count != ordinal - excluded_count)
             or reader.position != complete.stream_bytes
             or stream.read(1)
         ):
@@ -294,7 +324,7 @@ def scan_native_v2(
                 if directory == destination:
                     sync_directory(directory)
         return {
-            "schema": "aspex.msc-native-summary.v2",
+            "schema": f"aspex.msc-native-summary.v{begin.format}",
             "context": begin.context,
             "capture_directory": begin.directory,
             "begin_sha256": hashlib.sha256(begin.raw).hexdigest(),
@@ -314,12 +344,19 @@ def scan_native_v2(
             "scope_kind": "original-current-directory-pattern",
             "enumeration_completion": "original-findnext-sentinel",
             "raw_directory_end_proven": False,
-            "opened_handle_to_raw_slot_proven": False,
-            "native_name_proof": "raw-observed-open-binding-unproven",
+            "opened_handle_to_raw_slot_proven": begin.format == 3,
+            "native_name_proof": "raw-observed-open-handle-bound"
+            if begin.format == 3
+            else "raw-observed-open-binding-unproven",
             "unresolved_lfn_observations": unresolved_count,
             "alias_observations": alias_count,
             "conversion_authorized": False,
             "guarantee_level": "logical-tree",
+            **(
+                {"handle_bindings": bound_count, "deletion_authorized": False}
+                if begin.format == 3
+                else {}
+            ),
         }
     finally:
         if output is not None:

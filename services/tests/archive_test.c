@@ -32,6 +32,9 @@ static struct ax_uninstall_chunk frame;
 #define CAPTURE_PATH "/System/Maintenance/00000009-01000000000000000000000000000000"
 static const char stream_path[] = CAPTURE_PATH "/native.axs";
 static const char complete_path[] = CAPTURE_PATH "/complete.axc";
+#define V3_CAPTURE_PATH "/System/Maintenance/00000009-02000000000000000000000000000000"
+static const char v3_stream_path[] = V3_CAPTURE_PATH "/native.axs";
+static const char v3_complete_path[] = V3_CAPTURE_PATH "/complete.axc";
 
 static void* allocate(ax_u32 bytes) {
   if (fail_allocate)
@@ -212,8 +215,8 @@ static void setup_version(ax_u32 version) {
   assert(ax_platform_archive_context(&scope, &cold, &diagnostic) == AX_OK);
   assert(diagnostic.startup == &cold && !opened && !mounted);
   assert(diagnostic.bytes ==
-         (version == 0x30002u ? sizeof(diagnostic) : AX_DIAGNOSTIC_CONTEXT_V1_BYTES));
-  assert((diagnostic.transfer_view != 0) == (version == 0x30002u));
+         (version >= 0x30002u ? sizeof(diagnostic) : AX_DIAGNOSTIC_CONTEXT_V1_BYTES));
+  assert((diagnostic.transfer_view != 0) == (version >= 0x30002u));
   if (diagnostic.transfer_view) {
     const struct ax_storage_presenter presenter = {sizeof(presenter), &view_draws, presented};
     assert(diagnostic.transfer_view(diagnostic.context, &presenter) == AX_E_BUSY);
@@ -244,11 +247,11 @@ static void start(void) {
   begin = borrowed;
   frame = (struct ax_uninstall_chunk){
       .magic = 0x31434d41, .type = 6, .size = 400, .bytes = 400, .attributes = 2};
-  frame.magic += diagnostic.format == 2 ? 0x01000000u : 0;
+  frame.magic += (diagnostic.format - 1u) * 0x01000000u;
   assert(diagnostic.emit(diagnostic.context, &frame) == AX_OK);
   frame = (struct ax_uninstall_chunk){
       .magic = 0x31434d41, .type = 7, .size = 96, .bytes = 96, .attributes = 1, .sequence = 1};
-  frame.magic += diagnostic.format == 2 ? 0x01000000u : 0;
+  frame.magic += (diagnostic.format - 1u) * 0x01000000u;
   axl_copy(frame.data, &cold, sizeof(cold));
   assert(diagnostic.emit(diagnostic.context, &frame) == AX_OK);
   frame.sequence = 2;
@@ -314,12 +317,7 @@ static void export_file(const char* path, const char* destination) {
   } while (count);
   assert(!fclose(host) && ax_exchange_file_close(file) == AX_OK);
 }
-static int replay_v2(const char* input, const char* stream_output, const char* complete_output,
-                     int reject, int ui) {
-  setup_version(ui ? 0x30002u : 0x30001u);
-  assert(diagnostic.format == 2);
-  start();
-  assert(begin->format == 2 && begin->magic[7] == '2');
+static ax_status replay_frames(const char* input) {
   FILE* source = fopen(input, "rb");
   assert(source);
   ax_status status = AX_OK;
@@ -331,9 +329,21 @@ static int replay_v2(const char* input, const char* stream_output, const char* c
     assert(bytes == AX_MSC_ARCHIVE_FRAME_BYTES);
     if (frame.bytes && frame.bytes <= sizeof(frame.data))
       assert(fread(frame.data, 1, frame.bytes, source) == frame.bytes);
+    unsigned before = write_calls;
     status = diagnostic.emit(diagnostic.context, &frame);
+    if (status == AX_E_TYPE)
+      assert(write_calls == before); /* Validation rejects before any FAT write. */
   }
   assert(!ferror(source) && !fclose(source));
+  return status;
+}
+static int replay_v2(const char* input, const char* stream_output, const char* complete_output,
+                     int reject, int ui) {
+  setup_version(ui ? 0x30002u : 0x30001u);
+  assert(diagnostic.format == 2);
+  start();
+  assert(begin->format == 2 && begin->magic[7] == '2');
+  ax_status status = replay_frames(input);
   struct ax_exchange_info info;
   if (reject) {
     assert(status == AX_E_TYPE);
@@ -358,7 +368,112 @@ static int replay_v2(const char* input, const char* stream_output, const char* c
   cleanup(AX_OK);
   return 0;
 }
+struct file_identity {
+  ax_u8 digest[32];
+  ax_u32 bytes;
+};
+static struct file_identity file_identity(const char* path) {
+  struct ax_exchange_file* file = 0;
+  assert(ax_exchange_file_open(mounted, path, AX_PATH_READ, &file) == AX_OK);
+  struct ax_sha256 hash;
+  ax_sha256_begin(&hash);
+  struct file_identity result = {0};
+  ax_u8 chunk[512];
+  ax_u32 count;
+  do {
+    assert(ax_exchange_file_read(file, chunk, sizeof(chunk), &count) == AX_OK);
+    ax_sha256_update(&hash, chunk, count);
+    result.bytes += count;
+  } while (count);
+  ax_sha256_end(&hash, result.digest);
+  assert(ax_exchange_file_close(file) == AX_OK);
+  return result;
+}
+static void same_file_identity(const char* path, const struct file_identity* expected) {
+  struct file_identity actual = file_identity(path);
+  assert(actual.bytes == expected->bytes &&
+         !memcmp(actual.digest, expected->digest, sizeof(actual.digest)));
+}
+static int replay_v3(char** arguments) {
+  const char* mode = arguments[1];
+  int reject = !strcmp(mode, "--v3-reject"), incomplete = !strcmp(mode, "--v3-incomplete"),
+      cancel = !strcmp(mode, "--v3-cancel"), abandon = !strcmp(mode, "--v3-abandon");
+  assert(!strcmp(mode, "--v3") || reject || incomplete || cancel || abandon);
+  /* Keep a previously sealed archive on the same real FAT volume throughout
+   * the next capture. Reformatting between attempts would miss data loss. */
+  setup();
+  start();
+  exclusion();
+  ordinary();
+  ending();
+  assert(diagnostic.finish(diagnostic.context, AX_OK) == AX_OK);
+  struct file_identity old_stream = file_identity(stream_path);
+  struct file_identity old_complete = file_identity(complete_path);
+  assert(ax_platform_archive_end(&diagnostic) == AX_OK);
+  assert(ax_services_end(&scope) == AX_OK && !mounted && !live && !quiet_owned);
+  opened = transfers = view_draws = quiet_begins = quiet_ends = 0;
+  ax_resource_scope_begin(&scope, AX_BOOT_MAINTENANCE_APP_ID, &resources);
+  scope.paths = &ax_exchange_resources;
+  cold.helper_version = 0x30003u;
+  cold.nonce[0] = 2;
+  assert(ax_platform_archive_context(&scope, &cold, &diagnostic) == AX_OK);
+  assert(diagnostic.bytes == sizeof(diagnostic) && diagnostic.format == 3 &&
+         diagnostic.transfer_view);
+  start();
+  assert(begin->format == 3 && !memcmp(begin->magic, "AXMSCAP3", 8));
+  ax_status status = replay_frames(arguments[2]);
+  ax_status expected = reject ? AX_E_TYPE : cancel ? AX_E_CANCELLED : AX_E_IO;
+  const struct ax_storage_presenter presenter = {sizeof(presenter), &view_draws, presented};
+  struct ax_exchange_info info;
+  if (reject || incomplete || cancel || abandon) {
+    assert(status == (reject ? AX_E_TYPE : AX_OK));
+    if (reject) {
+      unsigned before = write_calls;
+      assert(diagnostic.emit(diagnostic.context, &frame) == expected && write_calls == before);
+    }
+    if (!abandon)
+      assert(diagnostic.finish(diagnostic.context, cancel ? AX_E_CANCELLED : AX_OK) == expected);
+    ax_status denied = abandon ? AX_E_BUSY : expected;
+    assert(diagnostic.transfer(diagnostic.context) == denied && !transfers);
+    assert(diagnostic.transfer_view(diagnostic.context, &presenter) == denied && !view_draws);
+    assert(ax_exchange_stat(mounted, v3_complete_path, &info) == AX_E_NOT_FOUND);
+  } else {
+    expected = AX_OK;
+    assert(status == AX_OK && diagnostic.finish(diagnostic.context, AX_OK) == AX_OK);
+    assert(ax_exchange_stat(mounted, v3_complete_path, &info) == AX_OK && info.size == 96);
+    assert(diagnostic.transfer_view(diagnostic.context, &presenter) == AX_OK);
+    assert(transfers == 1 && view_draws == 1);
+  }
+  same_file_identity(stream_path, &old_stream);
+  same_file_identity(complete_path, &old_complete);
+  /* Discard every owned handle/cache, then mount the same backing bytes again.
+   * All exported bytes below are independent FAT readback after teardown. */
+  assert(ax_platform_archive_end(&diagnostic) == expected);
+  assert(ax_services_end(&scope) == AX_OK && !mounted && !live && !quiet_owned);
+  assert(ax_usb_msc_quiet_begin() == AX_OK);
+  assert(ax_exchange_stock_open(0, &mounted) == AX_OK);
+  same_file_identity(stream_path, &old_stream);
+  same_file_identity(complete_path, &old_complete);
+  export_file(stream_path, arguments[5]);
+  export_file(complete_path, arguments[6]);
+  export_file(v3_stream_path, arguments[3]);
+  if (expected == AX_OK) {
+    export_file(v3_complete_path, arguments[4]);
+  } else {
+    assert(ax_exchange_stat(mounted, v3_complete_path, &info) == AX_E_NOT_FOUND);
+    assert(ax_exchange_stat(mounted, V3_CAPTURE_PATH "/complete.tmp", &info) == AX_E_NOT_FOUND);
+  }
+  assert(ax_exchange_stock_close(mounted) == AX_OK && !mounted && !live);
+  assert(ax_usb_msc_quiet_end() == AX_OK && !quiet_owned);
+  free(media);
+  media = 0;
+  puts("archive v3 sink: real FatFs write/remount/readback, old archive retained, owned cleanup "
+       "PASS");
+  return 0;
+}
 int main(int argc, char** argv) {
+  if (argc == 7)
+    return replay_v3(argv);
   if (argc == 5) {
     assert(!strcmp(argv[1], "--v2") || !strcmp(argv[1], "--v2-reject") ||
            !strcmp(argv[1], "--v2-ui"));
@@ -392,7 +507,7 @@ int main(int argc, char** argv) {
   assert(!unavailable.context && !opened && !mounted);
   fail_allocate = 0;
   unsigned owned = live;
-  cold.helper_version = 0x30003u;
+  cold.helper_version = 0x30004u;
   assert(ax_platform_archive_context(&scope, &cold, &unavailable) == AX_E_ABI);
   assert(!unavailable.context && !opened && !mounted && live == owned && !quiet_begins);
   cold.helper_version = 0x30000u;

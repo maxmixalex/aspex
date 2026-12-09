@@ -7,11 +7,19 @@
 #include <string.h>
 static uint8_t pixels[32u * 127u];
 static struct axg_image pane = {pixels + 24u * 32u + 1u, 32u * 72u - 1u, 32, 240, 72, AXG_MONO1};
-static const char* samples[] = {"(x^2+1)/(sqrt(3)+2)",   "d(x^3,x,2)",
-                                "defint(sin(x),x,0,pi)", "sum(k^2,k,1,10)",
-                                "product(k,k,1,9)",      "limit(sin(x)/x,x,0)",
-                                "((1,222),(10000,2))",   "system(eq(x+y,3),eq(x-y,1))",
-                                "root(theta,3)",         "complex(1,2)"};
+static const char* samples[] = {"(x^2+1)/(sqrt(3)+2)",
+                                "d(x^3,x,2)",
+                                "defint(sin(x),x,0,pi)",
+                                "sum(k^2,k,1,10)",
+                                "product(k,k,1,9)",
+                                "limit(sin(x)/x,x,0)",
+                                "((1,222),(10000,2))",
+                                "system(eq(x+y,3),eq(x-y,1))",
+                                "root(theta,3)",
+                                "complex(1,2)",
+                                "vector(7)",
+                                "matrix(vector(1,2,3))",
+                                "list(1,vector(2),\"label\")"};
 static void* take(void* context, size_t bytes) {
   const struct ax_api* api = context;
   return bytes > UINT32_MAX ? NULL : api->mem_alloc(api->context, (ax_u32)bytes);

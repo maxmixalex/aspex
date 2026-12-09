@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 import struct
 import subprocess
@@ -12,9 +13,30 @@ import unittest
 from pathlib import Path
 
 from migration.msc_format import decode_begin, decode_complete, scan_native
+from migration.msc_v2_records import u32
 from storage.fetch_fatfs import fetch
 from tests.test_catalog_control import ROOT, compile_command
 from tests.test_msc_v2 import fixture as v2_fixture
+from tests.test_msc_v3 import fixture as v3_fixture
+
+LEGACY_STREAM_SHA256 = "2992df350916b46aef8618d8ed2a71f91792c7df5424379d93b4988858e88981"
+LEGACY_COMPLETE_SHA256 = "eece2b59ddc829486c8cb08e36ed163826297b751ae15b323fab7a7a0fcdbd03"
+
+
+def sink_v3_fixture() -> list[bytes]:
+    """Reuse the binding fixture, with the real sink's active-container extent."""
+    backing_bytes = 4096 + 8192 * 512
+    excluded = {
+        u32(item, 4): item
+        for item in v2_fixture(backing_bytes=backing_bytes, empty=True)
+        if u32(item, 8) == 2
+    }
+    result = []
+    for item in v3_fixture():
+        if u32(item, 8) == 2:
+            item = struct.pack("<I", 0x33434D41) + excluded[u32(item, 4)][4:]
+        result.append(item)
+    return result
 
 
 def archive_compile_command(binary: Path) -> list[str]:
@@ -23,6 +45,7 @@ def archive_compile_command(binary: Path) -> list[str]:
             "services/src/archive.c",
             "services/src/archive_v2.c",
             "migration/src/archive_v2.c",
+            "migration/src/archive_binding.c",
             "services/src/resources.c",
             "services/src/exchange.c",
             "bootstrap/src/sha256.c",
@@ -71,11 +94,11 @@ class NativeArchiveSink(unittest.TestCase):
             # and final completion record must stay byte-for-byte compatible.
             self.assertEqual(
                 hashlib.sha256(stream.read_bytes()).hexdigest(),
-                "2992df350916b46aef8618d8ed2a71f91792c7df5424379d93b4988858e88981",
+                LEGACY_STREAM_SHA256,
             )
             self.assertEqual(
                 hashlib.sha256(complete.read_bytes()).hexdigest(),
-                "eece2b59ddc829486c8cb08e36ed163826297b751ae15b323fab7a7a0fcdbd03",
+                LEGACY_COMPLETE_SHA256,
             )
             self.assertEqual(begin.sectors, 8192)
             end = decode_complete(complete.read_bytes())
@@ -161,6 +184,140 @@ class NativeArchiveSink(unittest.TestCase):
             for index, frames in enumerate(variants):
                 with self.subTest(variant=index):
                     run(frames, reject=True)
+
+    def test_v3_fatfs_seals_bound_records_and_preserves_old_archive_on_rejection(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aspex-archive-v3-sink-") as temporary:
+            root = Path(temporary)
+            executable = root / "sink"
+            compiled = subprocess.run(
+                archive_compile_command(executable), check=False, capture_output=True, text=True
+            )
+            self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
+
+            def run(name: str, frames: list[bytes], mode: str = "--v3") -> None:
+                case = root / name
+                case.mkdir()
+                source = case / "frames"
+                stream, complete = case / "native.axs", case / "complete.axc"
+                old_stream, old_complete = case / "old.axs", case / "old.axc"
+                source.write_bytes(
+                    b"".join(
+                        item[:36] + struct.pack("<I", sequence) + item[40:]
+                        for sequence, item in enumerate(frames[2:], 2)
+                    )
+                )
+                checked = subprocess.run(
+                    [
+                        str(executable),
+                        mode,
+                        str(source),
+                        str(stream),
+                        str(complete),
+                        str(old_stream),
+                        str(old_complete),
+                    ],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    env=dict(
+                        os.environ, ASAN_OPTIONS="detect_leaks=0", UBSAN_OPTIONS="halt_on_error=1"
+                    ),
+                )
+                self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+                # These files were read from FatFs only after full service/volume
+                # teardown and remount. The legacy archive must retain every byte.
+                self.assertEqual(
+                    hashlib.sha256(old_stream.read_bytes()).hexdigest(), LEGACY_STREAM_SHA256
+                )
+                self.assertEqual(
+                    hashlib.sha256(old_complete.read_bytes()).hexdigest(), LEGACY_COMPLETE_SHA256
+                )
+                legacy = scan_native(
+                    io.BytesIO(old_stream.read_bytes()), decode_complete(old_complete.read_bytes())
+                )
+                self.assertEqual(legacy["schema"], "aspex.msc-native-summary.v1")
+                self.assertEqual(legacy["original_file_count"], 3)
+                self.assertFalse(legacy["conversion_authorized"])
+                begin = decode_begin(stream.read_bytes()[:256])
+                self.assertEqual(begin.format, 3)
+                self.assertEqual(begin.context["helper_version"], 0x30003)
+                if mode != "--v3":
+                    self.assertFalse(complete.exists())
+                    return
+                self.assertEqual(
+                    stream.read_bytes()[256 + 560 + 400 + 560 + 96 :], source.read_bytes()
+                )
+                end = decode_complete(complete.read_bytes())
+                self.assertEqual(end.format, 3)
+                destination = case / "readback"
+                report = scan_native(io.BytesIO(stream.read_bytes()), end, destination=destination)
+                self.assertEqual(report["schema"], "aspex.msc-native-summary.v3")
+                self.assertEqual(report["original_file_count"], 4)
+                self.assertEqual(report["handle_bindings"], 3)
+                self.assertTrue(report["opened_handle_to_raw_slot_proven"])
+                self.assertEqual(report["guarantee_level"], "logical-tree")
+                for field in (
+                    "raw_directory_end_proven",
+                    "conversion_authorized",
+                    "deletion_authorized",
+                ):
+                    self.assertFalse(report[field])
+                self.assertEqual((destination / "00000003.dat").read_bytes(), b"")
+                self.assertEqual(
+                    (destination / "00000000.dat").read_bytes(),
+                    (destination / "00000001.dat").read_bytes(),
+                )
+                rows = [
+                    json.loads(line)
+                    for line in (destination / "manifest.jsonl").read_text().splitlines()
+                ]
+                files = [row for row in rows if row["kind"] == "file"]
+                self.assertEqual(len(files), 3)
+                for row in files:
+                    self.assertTrue(row["opened_handle_to_raw_slot_proven"])
+                    self.assertEqual(len(bytes.fromhex(row["handle_binding_hex"])), 224)
+                self.assertEqual(
+                    scan_native(io.BytesIO(stream.read_bytes()), end, verify_payloads=destination),
+                    report,
+                )
+
+            frames = sink_v3_fixture()
+            run("valid", frames)
+            bindings = [index for index, item in enumerate(frames) if u32(item, 4) == 13]
+            first, second, empty = bindings
+            variants = {
+                "missing-first-binding": frames[:first] + frames[first + 1 :],
+                "missing-empty-file-binding": frames[:empty] + frames[empty + 1 :],
+                "duplicate-binding": [*frames[:first], frames[first], *frames[first:]],
+                "binding-after-data": [
+                    *frames[:first],
+                    frames[first + 1],
+                    frames[first],
+                    *frames[first + 2 :],
+                ],
+                "wrong-file-binding": [
+                    *frames[:first],
+                    frames[first][:560] + frames[second][560:],
+                    *frames[first + 1 :],
+                ],
+            }
+            for name, offset in (("wrong-identity-digest", 160), ("wrong-open-digest", 192)):
+                changed = bytearray(frames[first])
+                changed[560 + offset] ^= 1
+                variants[name] = [*frames[:first], bytes(changed), *frames[first + 1 :]]
+            for name, changed_frames in variants.items():
+                with self.subTest(case=name):
+                    run(name, changed_frames, "--v3-reject")
+            for name, prefix in (
+                ("finish-after-open", frames[:first]),
+                ("finish-after-binding", frames[: first + 1]),
+                ("finish-without-end", frames[:-1]),
+            ):
+                with self.subTest(case=name):
+                    run(name, prefix, "--v3-incomplete")
+            run("abandon-after-open", frames[:first], "--v3-abandon")
+            run("abandon-after-binding", frames[: first + 1], "--v3-abandon")
+            run("cancel-after-binding", frames[: first + 1], "--v3-cancel")
 
 
 if __name__ == "__main__":

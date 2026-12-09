@@ -15,6 +15,7 @@ from prepare_decimal import transform_decimal
 from prepare_display import transform_display
 from prepare_eigensym import transform_eigensym
 from prepare_errors import transform_errors
+from prepare_values import transform_values
 
 # Internal build policy, deliberately not a runtime or command-line option.
 # Compare changes with the matched ARM phase contracts and original-OS run.
@@ -466,6 +467,7 @@ void* eigen_malloc(size_t n) {""",
     )
     (root / "prime-reference.bin").write_bytes(struct.pack("<10000I", *values))
     transform_display(port, change)
+    transform_values(port, change)
     transform_errors(port, change)
     return {
         "excluded_operations": list(EXCLUDED),
@@ -489,6 +491,7 @@ void* eigen_malloc(size_t n) {""",
         "symbolic_limits": "proved local analytic quotients; rational infinity; exact orders 0..32; explicit undetermined cases",
         "infinity_atoms": "reserved infty/minfty; guarded elementary atomic arithmetic",
         "answer_display": "read-only exact/approximate; isolated temporary pools share the charged quota",
+        "typed_values": "ordered heterogeneous lists and rank-preserving tensors; versioned lossless replay",
         "special_functions": ["erf", "erfc", "besselj", "bessely", "Gamma"],
         "numeric_bessel_order_limit": 4096,
         "paged_numeric_determinant": "finite all-DOUBLE matrices with side >= 12; quota-bound RAM first, row-cached transient fallback",

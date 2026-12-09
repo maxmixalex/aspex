@@ -111,11 +111,15 @@ int axm_row_product(const struct axm_tree*, uint16_t row);
 /* Original 5x7 mathematical glyphs. Symbols retain ASCII semantic names and
  * occupy one six-pixel cell, independently of their identifier byte length. */
 int axm_symbol_bitmap(const char* name, uint8_t rows[7]);
-enum axm_dialect { AXM_EIGENMATH, AXM_NEUTRAL };
+enum axm_dialect { AXM_EIGENMATH, AXM_NEUTRAL, AXM_ASPEX_EIGENMATH };
 /* NEUTRAL uses explicit list/vector/matrix/system/eq/limit calls. EIGENMATH
  * rejects semantic constructs the engine cannot express (equation values,
  * lists, singleton tensor axes), instead of reinterpreting
- * them as assignments/scalars. Empty fields are rejected. Output is cleared
+ * them as assignments/scalars. ASPEX_EIGENMATH explicitly targets the optional
+ * compact engine's list/vector/matrix constructors, retaining singleton axes.
+ * Bare equations/systems still require an explicit solve function and unknowns.
+ * No engine code or capability is linked by selecting a dialect.
+ * Empty fields are rejected. Output is cleared
  * on failure; a NULL output measures the required bytes INCLUDING NUL. */
 int axm_serialize_ex(const struct axm_tree*, enum axm_dialect, char* output, size_t capacity,
                      size_t* needed);

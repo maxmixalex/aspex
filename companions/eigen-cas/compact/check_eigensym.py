@@ -19,6 +19,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+from check_engine import HERE, PROJECT
 from check_phase import create_arm_machine
 from elftools.elf.elffile import ELFFile
 from elftools.elf.sections import SymbolTableSection
@@ -40,9 +41,7 @@ from unicorn.arm_const import (
     UC_CPU_ARM_926,
 )
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(PROJECT))
 from tools.axrt import pack, parse
 
 POLL = ct.CFUNCTYPE(ct.c_int32, ct.c_void_p)
@@ -479,7 +478,7 @@ def main() -> None:
     parser.add_argument(
         "--sysroot",
         type=Path,
-        default=Path(os.environ.get("ARM_SYSROOT", ROOT / "toolchain/sysroot/usr")),
+        default=Path(os.environ.get("ARM_SYSROOT", PROJECT / "toolchain/sysroot/usr")),
     )
     args = parser.parse_args()
     out = args.output.resolve()
@@ -556,7 +555,7 @@ def main() -> None:
         *flags[:5],
         "-nostdlib",
         "-Wl,--emit-relocs,--build-id=none,--no-undefined,--gc-sections,--target1-abs,-z,max-page-size=4",
-        "-Wl,-T," + str(ROOT / "sdk/overlay.ld"),
+        "-Wl,-T," + str(PROJECT / "sdk/overlay.ld"),
         out / "entry.o",
         out / "eigensym.o",
         "-L" + str(args.sysroot / "lib/arm-none-eabi/newlib/thumb/nofp"),

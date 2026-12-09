@@ -8,6 +8,9 @@
 #ifdef ASPEX_STOCK_WORKER_CONTINUITY
 #include "ax_stock_worker_continuity.h"
 #endif
+#ifdef ASPEX_STOCK_PRODUCER_FENCE
+#include "ax_stock_producer_fence.h"
+#endif
 #include "stock_journal_native.h"
 
 /* Natural early-F read-only allocation census. No journal record is created
@@ -35,6 +38,9 @@ struct ax_stock_worker_lease ax_stock_chain_worker_lease;
 #ifdef ASPEX_STOCK_WORKER_CONTINUITY
 struct ax_stock_worker_continuity ax_stock_chain_worker_continuity;
 #endif
+#ifdef ASPEX_STOCK_PRODUCER_FENCE
+struct ax_stock_producer_fence ax_stock_chain_producer_fence;
+#endif
 #define TRIAL_LINKS 8192u
 struct ax_stock_chain_link ax_stock_chain_trial_links[TRIAL_LINKS];
 __attribute__((noinline)) void
@@ -50,6 +56,12 @@ static int32_t recorded(uint32_t stage, int32_t status) {
   ax_stock_chain_trial_record(&ax_stock_chain_trial_state);
   return status;
 }
+#ifdef ASPEX_STOCK_PRODUCER_FENCE
+static int32_t producer_check(void) {
+  int32_t status = ax_stock_producer_check(&ax_stock_chain_producer_fence);
+  return status ? recorded(16, status) : 0;
+}
+#endif
 int32_t ax_stock_chain_trial(void) {
   static const uint8_t transaction[16] = {'M', 'O', 'D', 'E', 'L', '-', 'C', 'H',
                                           'A', 'I', 'N', '-', '0', '0', '0', '1'};
@@ -67,9 +79,20 @@ int32_t ax_stock_chain_trial(void) {
   if (recorded(9, status))
     return status;
 #endif
+#ifdef ASPEX_STOCK_PRODUCER_FENCE
+  status =
+      ax_stock_producer_acquire(&ax_stock_chain_producer_fence, &ax_stock_chain_worker_continuity);
+  if (recorded(15, status))
+    return status;
+#endif
 #ifdef ASPEX_STOCK_WORKER_CONTINUITY
   status = ax_stock_continuity_acquire(&ax_stock_chain_worker_continuity);
   if (recorded(12, status))
+    return status;
+#endif
+#ifdef ASPEX_STOCK_PRODUCER_FENCE
+  status = ax_stock_producer_check(&ax_stock_chain_producer_fence);
+  if (recorded(16, status))
     return status;
 #endif
   status = ax_stock_journal_acquire(&s->owner, transaction);
@@ -79,6 +102,10 @@ int32_t ax_stock_chain_trial(void) {
   s->geometry = s->chain.geometry;
   if (recorded(2, status))
     return status;
+#ifdef ASPEX_STOCK_PRODUCER_FENCE
+  if ((status = producer_check()))
+    return status;
+#endif
   uint8_t entry[40] = {0};
   s->directory = ax_sj_first(entry);
   if (s->directory < 0) {
@@ -88,9 +115,17 @@ int32_t ax_stock_chain_trial(void) {
   s->directory_live = 1;
   status = AX_REMOVAL_E_RANGE;
   for (s->index = 0; s->index < 65536u; ++s->index) {
+#ifdef ASPEX_STOCK_PRODUCER_FENCE
+    if ((status = producer_check()))
+      return status;
+#endif
     uint64_t token = ax_sj_raw_slot(s->directory, s->index, s->raw);
     s->token[0] = (uint32_t)token;
     s->token[1] = (uint32_t)(token >> 32);
+#ifdef ASPEX_STOCK_PRODUCER_FENCE
+    if ((status = producer_check()))
+      return status;
+#endif
     if (!token || s->token[1] & 0x80000000u) {
       status = AX_REMOVAL_E_IO;
       break;
@@ -113,23 +148,45 @@ int32_t ax_stock_chain_trial(void) {
                        (uint32_t)s->raw[20] << 16 | (uint32_t)s->raw[21] << 24;
     status = ax_stock_chain_collect(&s->chain, cluster, word(s->raw + 28),
                                     ax_stock_chain_trial_links, TRIAL_LINKS);
+#ifdef ASPEX_STOCK_PRODUCER_FENCE
+    int32_t guarded = producer_check();
+    if (guarded)
+      return guarded;
+#endif
     s->count = s->chain.count;
     if (recorded(4, status))
       break;
     ++s->files;
   }
+  if (s->index == 65536u && !status)
+    status = AX_REMOVAL_E_RANGE;
   /* One final directory close remains valid after a read failure. The first
    * failure still poisons the whole lifecycle, so it cannot release the FS
    * owner merely because this one close succeeded. */
+#ifdef ASPEX_STOCK_PRODUCER_FENCE
+  int32_t guarded = producer_check();
+  if (guarded)
+    return guarded;
+#endif
   s->directory_close_attempted = 1;
   int32_t closed = ax_sj_close(s->directory);
   if (!closed)
     s->directory_live = 0;
+#ifdef ASPEX_STOCK_PRODUCER_FENCE
+  guarded = producer_check();
+  if (guarded)
+    return guarded;
+#endif
   if (status || closed)
     return recorded(5, status ? status : AX_REMOVAL_E_IO);
   status = ax_stock_journal_release(&s->owner);
   if (recorded(6, status))
     return status;
+#ifdef ASPEX_STOCK_PRODUCER_FENCE
+  status = ax_stock_producer_check(&ax_stock_chain_producer_fence);
+  if (recorded(17, status))
+    return status;
+#endif
 #ifdef ASPEX_STOCK_WORKER_LEASE
   status = ax_stock_worker_check(&ax_stock_chain_worker_lease);
   if (recorded(10, status))
@@ -146,6 +203,11 @@ int32_t ax_stock_chain_trial(void) {
     return recorded(14, AX_REMOVAL_E_RECOVERY);
   status = ax_stock_continuity_release(&ax_stock_chain_worker_continuity, &s->owner);
   if (recorded(14, status))
+    return status;
+#endif
+#ifdef ASPEX_STOCK_PRODUCER_FENCE
+  status = ax_stock_producer_release_readonly(&ax_stock_chain_producer_fence, &s->owner);
+  if (recorded(18, status))
     return status;
 #endif
 #ifdef ASPEX_STOCK_BOOT_QUIET

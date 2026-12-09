@@ -1,6 +1,7 @@
 /* Archive-only Rev19148 producer. Raw slots use one owned original directory
  * handle. No LongName, file-write, delete or apply ABI is linked. These records
- * are observations, not a handle-to-slot or raw directory-EOF proof. */
+ * are observations; the opt-in v3 producer also captures the actual read-only
+ * handle under a checked original FS owner. Neither proves raw directory EOF. */
 #include "aspex.h"
 #include "aspex_display.h"
 #include "ax_ui.h"
@@ -14,11 +15,39 @@
 #include "ax_archive_usb_ui.h"
 #include "text19148.h"
 static struct ax_archive_usb_ui usb_ui;
+#if AX_ARCHIVE_HANDLE_BINDING
+#define ARCHIVE_HELPER_VERSION 0x30003u
+#else
 #define ARCHIVE_HELPER_VERSION 0x30002u
+#endif
 #define ARCHIVE_CONTEXT_BYTES sizeof(struct ax_diagnostic_context)
 #else
 #define ARCHIVE_HELPER_VERSION 0x30001u
 #define ARCHIVE_CONTEXT_BYTES AX_DIAGNOSTIC_CONTEXT_V1_BYTES
+#endif
+#if AX_ARCHIVE_HANDLE_BINDING
+#include "ax_archive_fs_owner.h"
+#define ARCHIVE_DISK_FORMAT 3u
+#define ARCHIVE_BEGIN_MAGIC "AXMSCAP3"
+#define ARCHIVE_FRAME_MAGIC 0x33434d41u
+static uint8_t identity_wire[AX_ARCHIVE_V2_MAX_IDENTITY];
+static uint8_t binding_wire[AX_ARCHIVE_BINDING_BYTES];
+static uint32_t identity_wire_bytes;
+static struct ax_archive_fs_owner file_owner;
+static volatile int32_t owner_fault;
+
+/* Unknown original ownership is not a normal error return. Keep this owned
+ * image and the real descriptors alive without calling an original service,
+ * the transport or Core teardown. A separate recovery path must handle it. */
+__attribute__((noinline, noreturn)) void ax_archive_owner_uncertain(int32_t status) {
+  owner_fault = status;
+  for (;;)
+    __asm__ volatile("" ::: "memory");
+}
+#else
+#define ARCHIVE_DISK_FORMAT 2u
+#define ARCHIVE_BEGIN_MAGIC "AXMSCAP2"
+#define ARCHIVE_FRAME_MAGIC 0x32434d41u
 #endif
 
 struct original_entry {
@@ -74,7 +103,7 @@ __attribute__((naked, noinline)) int ax_uninstall_findfirst(void* entry __attrib
 }
 static int emit(uint32_t kind, uint32_t ordinal, uint32_t size, uint32_t offset, uint32_t bytes,
                 uint32_t attributes) {
-  frame.magic = 0x32434d41u;
+  frame.magic = ARCHIVE_FRAME_MAGIC;
   frame.type = kind;
   frame.index = ordinal;
   frame.size = size;
@@ -151,6 +180,13 @@ static int capture_identity(int directory, const struct original_entry* entry, u
     status = ax_archive_v2_identity_decode(frame.data, bytes, &identity);
   if (status)
     return status;
+#if AX_ARCHIVE_HANDLE_BINDING
+  if (bytes > sizeof(identity_wire))
+    return AX_E_RANGE;
+  for (uint32_t i = 0; i < bytes; ++i)
+    identity_wire[i] = frame.data[i];
+  identity_wire_bytes = bytes;
+#endif
   return emit(9, ordinal, identity.size, 0, bytes, identity.attributes);
 }
 static int post_check(int directory) {
@@ -207,6 +243,42 @@ static int open_observed(struct ax_archive_v2_open* observation) {
     observation->selected_kind = 2;
   return observation->alias_result;
 }
+#if AX_ARCHIVE_HANDLE_BINDING
+static int open_bound(int directory, int* file, uint32_t* open_bytes) {
+  clear(&file_owner, sizeof(file_owner));
+  *file = -1;
+  *open_bytes = 0;
+  int status = ax_archive_fs_acquire(&file_owner);
+  if (ax_archive_fs_uncertain(&file_owner))
+    ax_archive_owner_uncertain(status);
+  if (status)
+    return status;
+  struct ax_archive_v2_open observation;
+  *file = open_observed(&observation);
+  if (*file < 0)
+    status = *file;
+  if (!status)
+    status = ax_archive_v2_open_encode(&identity, &observation, frame.data, sizeof(frame.data),
+                                       open_bytes);
+  struct ax_archive_binding_snapshot captured;
+  if (!status)
+    status = ax_archive_fs_capture(&file_owner, directory, identity.sfn_slot, *file, &captured);
+  if (ax_archive_fs_uncertain(&file_owner))
+    ax_archive_owner_uncertain(status);
+  uint32_t written = 0;
+  if (!status)
+    status = ax_archive_binding_encode(identity_wire, identity_wire_bytes, frame.data, *open_bytes,
+                                       &captured, binding_wire, sizeof(binding_wire), &written);
+  if (!status && written != sizeof(binding_wire))
+    status = AX_E_TYPE;
+  int released = ax_archive_fs_release(&file_owner);
+  if (ax_archive_fs_uncertain(&file_owner))
+    ax_archive_owner_uncertain(released);
+  /* Preserve an earlier capture failure; a healthy release never changes
+   * whether the successful file open still needs its one real close. */
+  return status ? status : released;
+}
+#endif
 static int capture_content(int directory, uint32_t* exclusions) {
   uint32_t bytes = 0, offset = 0, crc = 0xffffffffu;
   uint32_t excluded = folded(identity.alias_name, identity.alias_bytes) ||
@@ -222,14 +294,29 @@ static int capture_content(int directory, uint32_t* exclusions) {
       return AX_E_TYPE;
     status = emit(8, identity.ordinal, identity.size, 0, 0, identity.attributes);
   } else {
+#if AX_ARCHIVE_HANDLE_BINDING
+    int file;
+    status = open_bound(directory, &file, &bytes);
+    if (file < 0)
+      return status;
+#else
     struct ax_archive_v2_open observation;
     int file = open_observed(&observation);
     if (file < 0)
       return file;
     status =
         ax_archive_v2_open_encode(&identity, &observation, frame.data, sizeof(frame.data), &bytes);
+#endif
     if (!status)
       status = emit(10, identity.ordinal, identity.size, 0, bytes, identity.attributes);
+#if AX_ARCHIVE_HANDLE_BINDING
+    if (!status) {
+      for (uint32_t i = 0; i < sizeof(binding_wire); ++i)
+        frame.data[i] = binding_wire[i];
+      status =
+          emit(13, identity.ordinal, identity.size, 0, sizeof(binding_wire), identity.attributes);
+    }
+#endif
     do {
       uint32_t count = identity.size - offset;
       if (count > sizeof(frame.data))
@@ -329,8 +416,9 @@ static int startup_context(const struct ax_call* call) {
     return AX_E_ABI;
   const struct ax_diagnostic_context* selected = call->context;
   if (selected->magic != AX_DIAGNOSTIC_CONTEXT_MAGIC || selected->bytes != ARCHIVE_CONTEXT_BYTES ||
-      selected->format != 2 || selected->reserved || !selected->startup || !selected->context ||
-      !selected->begin || !selected->emit || !selected->finish || !selected->transfer)
+      selected->format != ARCHIVE_DISK_FORMAT || selected->reserved || !selected->startup ||
+      !selected->context || !selected->begin || !selected->emit || !selected->finish ||
+      !selected->transfer)
     return AX_E_ABI;
 #if AX_ARCHIVE_CACHED_USB
   if (!selected->transfer_view)
@@ -488,15 +576,16 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
   screen(&ui, ARCHIVE_WORKING, AX_OK);
   backing = 0;
   status = transport->begin(transport->context, &backing);
-  if (!status && (!backing || !equal(backing->magic, "AXMSCAP2", 8) || backing->format != 2 ||
-                  backing->bytes != AX_MSC_ARCHIVE_BEGIN_BYTES ||
-                  backing->frame_header_bytes != AX_MSC_ARCHIVE_FRAME_BYTES ||
-                  backing->max_payload != AX_MSC_ARCHIVE_PAYLOAD_BYTES ||
-                  backing->flags != AX_MSC_ARCHIVE_ONLY || backing->revision != 19148 ||
-                  backing->exclude_reason != AX_MSC_ARCHIVE_EXCLUDE_ACTIVE ||
-                  !backing->name_bytes || backing->name_bytes > 64 || (backing->name_bytes & 1u) ||
-                  !equal(&backing->context, transport->startup, 96) ||
-                  backing->crc32 != ~crc_update(~0u, (const uint8_t*)backing, 252)))
+  if (!status &&
+      (!backing || !equal(backing->magic, ARCHIVE_BEGIN_MAGIC, 8) ||
+       backing->format != ARCHIVE_DISK_FORMAT || backing->bytes != AX_MSC_ARCHIVE_BEGIN_BYTES ||
+       backing->frame_header_bytes != AX_MSC_ARCHIVE_FRAME_BYTES ||
+       backing->max_payload != AX_MSC_ARCHIVE_PAYLOAD_BYTES ||
+       backing->flags != AX_MSC_ARCHIVE_ONLY || backing->revision != 19148 ||
+       backing->exclude_reason != AX_MSC_ARCHIVE_EXCLUDE_ACTIVE || !backing->name_bytes ||
+       backing->name_bytes > 64 || (backing->name_bytes & 1u) ||
+       !equal(&backing->context, transport->startup, 96) ||
+       backing->crc32 != ~crc_update(~0u, (const uint8_t*)backing, 252)))
     status = AX_E_ARGUMENT;
   if (!status)
     status = export_files();

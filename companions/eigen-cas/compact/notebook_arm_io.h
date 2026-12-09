@@ -26,7 +26,8 @@ typedef struct {
   unsigned char data[CAS_NOTEBOOK_LOGICAL_BYTES];
   unsigned bytes, position, exists, open;
 } FILE;
-static FILE fixture_files[3];
+/* One transient file and two independent dual-slot format namespaces. */
+static FILE fixture_files[5];
 /* Keep the original provider's total 27,000-byte backing, but model malloc
  * using aligned live extents. Three 9,000-byte slots falsely rejected the
  * fourth small allocation after the UI adopted dynamic math documents. */
@@ -82,7 +83,11 @@ static FILE* tmpfile(void) {
   return file;
 }
 static FILE* fopen(const char* name, const char* mode) {
-  unsigned slot = !strcmp(name, "history.0.cas") ? 1 : !strcmp(name, "history.1.cas") ? 2 : 0;
+  unsigned slot = !strcmp(name, "history2.0.cas")   ? 1
+                  : !strcmp(name, "history2.1.cas") ? 2
+                  : !strcmp(name, "history.0.cas")  ? 3
+                  : !strcmp(name, "history.1.cas")  ? 4
+                                                    : 0;
   assert(slot);
   FILE* file = fixture_files + slot;
   assert(!file->open);
@@ -130,7 +135,11 @@ static int fputc(int value, FILE* file) {
   return byte;
 }
 static int remove(const char* name) {
-  unsigned slot = !strcmp(name, "history.0.cas") ? 1 : !strcmp(name, "history.1.cas") ? 2 : 0;
+  unsigned slot = !strcmp(name, "history2.0.cas")   ? 1
+                  : !strcmp(name, "history2.1.cas") ? 2
+                  : !strcmp(name, "history.0.cas")  ? 3
+                  : !strcmp(name, "history.1.cas")  ? 4
+                                                    : 0;
   assert(slot && fixture_files[slot].exists && !fixture_files[slot].open);
   fixture_files[slot].exists = 0;
   return 0;

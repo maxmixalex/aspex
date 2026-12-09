@@ -71,7 +71,8 @@ int axd_parse(struct axd_document*, const char*, size_t length, struct axd_node*
 enum axd_parse_flags {
   AXD_PARSE_SPACED_PRODUCTS = 1u,
   /* Opt-in neutral document dialect: equations and explicit list/vector/
-   * matrix/system calls; storage may grow to LIMIT_SOURCE/LIMIT_NODES.
+   * matrix/system calls and printable quoted string items; storage may grow
+   * to LIMIT_SOURCE/LIMIT_NODES. Strings are retained as text, never evaluated.
    * No implicit multiplication is inferred by this flag. */
   AXD_PARSE_NATURAL = 4u,
   /* Eigenmath sum/product take (index,lower,upper,body); the neutral

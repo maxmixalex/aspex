@@ -193,8 +193,23 @@ int cas_objects_test(void) {
   reads = 0;
   CHECK(!cas_objects_literal(&provider, AX_OBJECT_ROOT_LIST + 9, output.out, sizeof(output.out),
                              &problem));
-  CHECK(reads == 3 && !strcmp(output.out, "(2,4,8)"));
+  CHECK(reads == 3 && !strcmp(output.out, "list(2,4,8)"));
+  information.count = 1;
+  reads = 0;
+  CHECK(!cas_objects_literal(&provider, AX_OBJECT_ROOT_LIST, output.out, sizeof(output.out),
+                             &problem));
+  CHECK(reads == 1 && !strcmp(output.out, "list(2)"));
+  information.count = 0;
+  reads = 0;
+  CHECK(!cas_objects_literal(&provider, AX_OBJECT_ROOT_LIST, output.out, sizeof(output.out),
+                             &problem));
+  CHECK(!reads && !strcmp(output.out, "list()"));
   information.kind = AX_OBJECT_MATRIX;
+  information.rows = information.columns = information.count = 1;
+  reads = 0;
+  CHECK(!cas_objects_literal(&provider, AX_OBJECT_ROOT_MATRIX, output.out, sizeof(output.out),
+                             &problem));
+  CHECK(reads == 1 && !strcmp(output.out, "matrix(vector(2))"));
   information.rows = 2;
   information.columns = 3;
   information.count = 6;
@@ -222,11 +237,11 @@ int cas_objects_test(void) {
           AX_E_RANGE);
     CHECK(problem == CAS_OBJECT_CAPACITY && !memcmp(output.out, before, sizeof(before)));
   }
-  for (unsigned bad = 0; bad < 7; ++bad) {
-    information.kind = bad < 3 ? AX_OBJECT_LIST : AX_OBJECT_MATRIX;
-    information.count = bad == 0 ? 0 : bad == 1 ? 1 : bad == 2 ? 17 : 2;
-    information.rows = bad == 3 ? 1 : bad == 4 ? UINT32_MAX : 2;
-    information.columns = bad == 5 ? 1 : bad == 6 ? UINT32_MAX : 2;
+  for (unsigned bad = 0; bad < 6; ++bad) {
+    information.kind = bad == 0 ? AX_OBJECT_LIST : AX_OBJECT_MATRIX;
+    information.count = bad == 0 ? 17 : 2;
+    information.rows = bad == 1 ? 0 : bad == 2 ? UINT32_MAX : 2;
+    information.columns = bad == 3 ? 0 : bad == 4 ? UINT32_MAX : 2;
     reads = 0;
     CHECK(cas_objects_literal(&provider, 0, output.out, sizeof(output.out), &problem) ==
           AX_E_RANGE);
