@@ -2,10 +2,47 @@
  * Unbuffered dual-slot session I/O through the public invocation API.
  */
 #include "session.h"
+#include "workspace.h"
 #include "aspex_sdk.h"
 #include <limits.h>
 #include <string.h>
 static const char* names[2] = {"session.0.cas", "session.1.cas"};
+int cas_workspace_append(char* data, size_t capacity, uint32_t budget) {
+  if (!data || (budget != CAS_ENGINE_HEAP_BUDGET && budget != CAS_ENGINE_HEAP_LARGE))
+    return -1;
+  size_t length = 0;
+  while (length < capacity && data[length])
+    ++length;
+  unsigned newline = length && data[length - 1] != '\n';
+  if (length == capacity || capacity - length < 10u + newline)
+    return -1;
+  if (newline)
+    data[length++] = '\n';
+  memcpy(data + length, budget == CAS_ENGINE_HEAP_LARGE ? "#W:49152\n" : "#W:32768\n", 10);
+  return 0;
+}
+uint32_t cas_workspace_restore(char* data) {
+  uint32_t budget = CAS_ENGINE_HEAP_BUDGET;
+  unsigned records = 0;
+  char* read = data;
+  char* write = data;
+  while (*read) {
+    char* end = strchr(read, '\n');
+    end = end ? end + 1 : read + strlen(read);
+    size_t bytes = (size_t)(end - read);
+    if (bytes >= 3 && !memcmp(read, "#W:", 3)) {
+      ++records;
+      budget = bytes == 9 && !memcmp(read, "#W:49152\n", 9) ? CAS_ENGINE_HEAP_LARGE
+                                                            : CAS_ENGINE_HEAP_BUDGET;
+    } else {
+      memmove(write, read, bytes);
+      write += bytes;
+    }
+    read = end;
+  }
+  *write = 0;
+  return records == 1 ? budget : CAS_ENGINE_HEAP_BUDGET;
+}
 static uint32_t crc(const unsigned char* s, size_t n) {
   uint32_t c = ~0u;
   for (size_t i = 0; i < n; ++i) {

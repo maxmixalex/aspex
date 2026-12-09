@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "session.h"
+#include "workspace.h"
 #include "aspex_sdk.h"
 #include <assert.h>
 #include <stdio.h>
@@ -88,6 +89,38 @@ int main(void) {
            !strcmp(data, "matrix=((1/3,2),(3,4))\n"));
   }
   assert(!opened);
+  /* The choice uses the same complete CRC record as variable definitions;
+   * legacy files remain 32 KiB and malformed preferences cannot raise it. */
+  strcpy(data, "a=quote(7)\n#H:a+1\n");
+  assert(cas_workspace_restore(data) == CAS_ENGINE_HEAP_BUDGET &&
+         !strcmp(data, "a=quote(7)\n#H:a+1\n"));
+  for (unsigned i = 0; i < 2; ++i) {
+    uint32_t budget = i ? CAS_ENGINE_HEAP_BUDGET : CAS_ENGINE_HEAP_LARGE;
+    assert(cas_workspace_append(data, sizeof(data), budget) == 0);
+    assert(session_save(data, &generation) == 0);
+    memset(data, 0xcc, sizeof(data));
+    assert(session_load(data, sizeof(data), &generation) == 1);
+    assert(cas_workspace_restore(data) == budget && !strcmp(data, "a=quote(7)\n#H:a+1\n"));
+  }
+  strcpy(data, "#W:65536\na=7\n");
+  assert(cas_workspace_restore(data) == CAS_ENGINE_HEAP_BUDGET && !strcmp(data, "a=7\n"));
+  strcpy(data, "#W:49152\na=7\n#W:49152\n");
+  assert(cas_workspace_restore(data) == CAS_ENGINE_HEAP_BUDGET && !strcmp(data, "a=7\n"));
+  strcpy(data, "#W:49152");
+  assert(cas_workspace_restore(data) == CAS_ENGINE_HEAP_BUDGET && !data[0]);
+  strcpy(data, "a=7\n");
+  assert(cas_workspace_append(data, 13, CAS_ENGINE_HEAP_LARGE) == -1 && !strcmp(data, "a=7\n"));
+  assert(cas_workspace_append(data, 14, CAS_ENGINE_HEAP_LARGE) == 0);
+  assert(cas_workspace_restore(data) == CAS_ENGINE_HEAP_LARGE && !strcmp(data, "a=7\n"));
+  assert(cas_workspace_append(data, sizeof(data), 65536) == -1 && !strcmp(data, "a=7\n"));
+  strcpy(data, "a=7");
+  assert(cas_workspace_append(data, sizeof(data), CAS_ENGINE_HEAP_LARGE) == 0);
+  assert(cas_workspace_restore(data) == CAS_ENGINE_HEAP_LARGE && !strcmp(data, "a=7\n"));
+  char unterminated[2] = {'a', 'b'};
+  assert(cas_workspace_append(unterminated, sizeof(unterminated), CAS_ENGINE_HEAP_LARGE) == -1 &&
+         unterminated[0] == 'a' && unterminated[1] == 'b');
   puts("compact session: short I/O, CRC/trailing recovery, failure receipts, 100 generations PASS");
+  puts("workspace: CRC persistence, legacy default, malformed/duplicate records, bounded append "
+       "PASS");
   return 0;
 }

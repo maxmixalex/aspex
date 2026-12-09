@@ -1,0 +1,576 @@
+"""Bounded, read-only observations of the separately built early F diagnostic.
+
+This module never starts a model or supplies a guest call, return or register.
+Only real stops can complete observations; source bindings are checked first.
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import json
+import os
+import struct
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+from finalizer.profile import BASE, ENTRY, ENTRY_HOOK_VA, EXTERNAL_CALLS, ORIGINAL_SHA, STAGE
+from firmware.compatibility import profile_bytes
+from firmware.sb_gate import GateReport, inspect
+from tools.model_checkpoint import digest
+from tools.run_resources import atomic_json, check_reserve
+
+ARENA_BYTES = 20480
+PREFIX_BYTES = 4096
+CANARY = 0x464E4341
+DIRECTORY_END = 0xF030501F
+STATE_FIELDS = (
+    "magic",
+    "phase",
+    "flags",
+    "fs_status",
+    "cwd_status",
+    "surface_status",
+    "display_status",
+    "keyboard_status",
+    "keyboard_flags",
+    "reason_status",
+    "reason",
+    "last_key",
+    "key_count",
+    "incoming_sp",
+    "incoming_lr",
+)
+INVENTORY_FIELDS = (
+    "first_status",
+    "next_status",
+    "close_status",
+    "status",
+    "handle",
+    "seen",
+    "owns_handle",
+    "directory_end_observed",
+)
+OWN_POINTS = (
+    "ax_fence_entry",
+    "ax_fence_allocate",
+    "ax_fence_run",
+    "ax_fence_probe_record",
+    "ax_fence_released",
+    "ax_fence_park",
+)
+
+
+def require(condition: bool, message: str) -> None:
+    if not condition:
+        raise ValueError(message)
+
+
+def signed(value: int) -> int:
+    return value if value < 0x80000000 else value - 0x100000000
+
+
+class ReadOnlyRSP(Protocol):
+    seq: int
+
+    def regs(self) -> dict[str, int]: ...
+    def reg(self, index: int) -> int: ...
+    def word(self, address: int) -> int: ...
+    def read(self, address: int, size: int) -> bytes: ...
+    def bp(self, address: int, enabled: bool = True) -> None: ...
+    def command(self, body: str) -> str: ...
+
+
+class Bindings:
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory.resolve(strict=True)
+        self.candidate = self.directory / "aspex-finalizer-diagnostic-rev19148.sb"
+        self.receipt = json.loads((self.directory / "candidate.json").read_text())
+        self.path = self.directory / "observation-bindings.json"
+        self.data = json.loads(self.path.read_text())
+        require(self.receipt["status"] == "built-and-verified", "Incomplete candidate")
+        require(self.receipt["stage"] == self.data["stage"] == STAGE, "Different F stage")
+        require(self.receipt["original_sha256"] == ORIGINAL_SHA, "Original firmware pin")
+        require(self.receipt["observation_bindings_sha256"] == digest(self.path), "Binding receipt")
+        require(self.data["schema"] == "aspex.finalizer.observation-bindings.v1", "Binding schema")
+        require(
+            self.receipt["candidate_sha256"]
+            == self.data["candidate_sha256"]
+            == digest(self.candidate),
+            "Candidate digest",
+        )
+        require(self.data["binary_sha256"] == self.receipt["addon_sha256"], "Addon digest")
+        require(
+            (self.data["arena_bytes"], self.data["prefix_bytes"], self.data["stack_bytes"])
+            == (20480, 4096, 16384),
+            "Arena layout",
+        )
+        require(
+            self.receipt["image_layout"] == "preserved-original-gap"
+            and self.receipt["pager_bounds_unchanged"],
+            "Unexpected image layout",
+        )
+        require(
+            not any(
+                self.receipt[key]
+                for key in (
+                    "runtime_linked",
+                    "journal_linked",
+                    "uninstall_apply_available",
+                    "normal_aspex_hooks_installed",
+                )
+            ),
+            "Unexpected linked mutation path",
+        )
+        self.gate: GateReport = {}
+        self.sections = inspect(self.candidate.read_bytes(), self.gate)
+        self.addon_end = ENTRY + self.receipt["addon_bytes"]
+        addon = self.sections["hvmi"][ENTRY - BASE : self.addon_end - BASE]
+        require(
+            hashlib.sha256(addon).hexdigest() == self.data["binary_sha256"], "Actual embedded addon"
+        )
+        self.points: dict[str, dict[str, Any]] = self.data["points"]
+        require(
+            set(self.points)
+            == set(OWN_POINTS) | set(EXTERNAL_CALLS) | {"forbidden_original_resume"},
+            "Point allowlist",
+        )
+        require(self.points["ax_fence_entry"]["address"] == ENTRY, "F entry")
+        require(
+            self.points["forbidden_original_resume"]["address"] == ENTRY_HOOK_VA + 8,
+            "Original continuation",
+        )
+        for name, point in self.points.items():
+            address = point["address"]
+            require(isinstance(address, int) and address % 2 == 0, "Point alignment")
+            if name in OWN_POINTS:
+                require(ENTRY <= address < self.addon_end, "Point outside immutable addon")
+            if name in EXTERNAL_CALLS:
+                require(address == EXTERNAL_CALLS[name] & ~1, "Original function address")
+            require(len(bytes.fromhex(point["bytes_hex"])) == 8, "Fingerprint length")
+            require(self.code(address).hex() == point["bytes_hex"], "Source fingerprint: " + name)
+        require(
+            self.code(self.points["ax_fence_park"]["address"])[:4] == bytes.fromhex("feffffea"),
+            "Terminal park must be the exact ARM self-branch",
+        )
+
+    def code(self, address: int) -> bytes:
+        return profile_bytes(
+            self.sections, self.gate, BASE, "host" if address < 0x100000 else "hvmi", address, 8
+        )
+
+
+class Journal:
+    """Streaming evidence with explicit hard bounds and a complete gzip trailer."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.raw = path.open("xb")
+        self.stream = gzip.GzipFile(fileobj=self.raw, mode="wb", mtime=0, compresslevel=1)
+        self.count = self.bytes = 0
+        self.hash = hashlib.sha256()
+        self.closed = self.failed = False
+        self.kinds: Counter[str] = Counter()
+
+    def append(self, value: dict[str, Any]) -> None:
+        require(not self.closed and not self.failed, "Closed or failed journal")
+        try:
+            data = (json.dumps(value, separators=(",", ":")) + "\n").encode()
+            require(
+                len(data) <= 16384
+                and self.count < 500000
+                and self.bytes + len(data) <= 128 * 1024 * 1024,
+                "Observation budget exhausted; run incomplete",
+            )
+            if self.count % 256 == 0:
+                check_reserve(self.path.parent)
+            require(self.stream.write(data) == len(data), "Short observation write")
+            self.hash.update(data)
+            self.count += 1
+            self.bytes += len(data)
+            self.kinds[value["kind"]] += 1
+            self.stream.flush()
+        except BaseException:
+            self.failed = True
+            raise
+
+    def close(self) -> None:
+        if not self.closed:
+            try:
+                self.stream.close()
+                self.raw.flush()
+                os.fsync(self.raw.fileno())
+            except BaseException:
+                self.failed = True
+                raise
+            finally:
+                self.raw.close()
+                self.closed = True
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "path": str(self.path),
+            "records": self.count,
+            "uncompressed_bytes": self.bytes,
+            "uncompressed_sha256": self.hash.hexdigest(),
+            "counts": dict(self.kinds),
+            "closed": self.closed,
+            "failed": self.failed,
+            "gzip_sha256": digest(self.path) if self.closed else None,
+        }
+
+
+@dataclass
+class Pending:
+    name: str
+    registers: dict[str, int]
+    thread: int
+    sequence: int
+    allocation_count: int
+
+
+class FenceObserver:
+    def __init__(self, rsp: ReadOnlyRSP, bindings: Bindings, out: Path) -> None:
+        self.r = rsp
+        self.bindings = bindings
+        self.out = out
+        self.journal = Journal(out / "fence-events.jsonl.gz")
+        self.static = {
+            bindings.points[name]["address"]: name
+            for name in ("ax_fence_entry", "forbidden_original_resume", "ax_fence_park")
+        }
+        self.active: set[int] = set()
+        self.pending: list[Pending] = []
+        self.entry: dict[str, Any] | None = None
+        self.arena: int | None = None
+        self.allocation: dict[str, Any] | None = None
+        self.guard: dict[str, Any] | None = None
+        self.terminal: dict[str, int] | None = None
+        self.pre_release: dict[str, Any] | None = None
+        self.released = self.done = self.closed = False
+        self.failed: str | None = None
+        self.seen = 0
+        self.last_next = 0
+        self.directory_hash = hashlib.sha256()
+        self.calls: Counter[str] = Counter()
+        self.returns: Counter[str] = Counter()
+        self.deferred: Counter[int] = Counter()
+        self.f6_returned = False
+        try:
+            self.sync_points()
+        except BaseException:
+            self.journal.close()
+            raise
+
+    def record(self, kind: str, **fields: Any) -> None:
+        self.journal.append({"kind": kind, "wire_seq": self.r.seq, **fields})
+
+    def sync_points(self) -> None:
+        wanted = set(self.static) | {call.registers["r14"] & ~1 for call in self.pending}
+        for address in sorted(self.active - wanted):
+            self.r.bp(address, False)
+            self.active.remove(address)
+        for address in sorted(wanted - self.active):
+            self.r.bp(address)
+            self.active.add(address)
+
+    def matches_code(self, address: int) -> bool:
+        try:
+            actual = self.r.read(address, 8)
+        except RuntimeError as error:
+            # This exact target response can precede a legitimate page fault.
+            # Preserve the first stop, take one ordinary step, and retry only
+            # on a later natural arrival. Transport/other errors remain fatal.
+            if error.args != (("memory read", hex(address), 8, "E14"),):
+                raise
+            self.deferred[address] += 1
+            self.record("instruction_unavailable", address=address, response="E14")
+            require(self.deferred[address] <= 16, "Repeated unavailable instruction")
+            return False
+        require(
+            actual == self.bindings.code(address),
+            f"Live instruction binding differs at {address:#x}",
+        )
+        return True
+
+    def handles(self, handle: int | None = None) -> dict[str, Any]:
+        """Flat raw records only; no interpretation or pointer chasing inside them."""
+        result: dict[str, Any] = {}
+        try:
+            table, count = self.r.word(0x1F87C), self.r.word(0x24068)
+            result.update(
+                table=table, count=count, typed_directory_flag_hex=self.r.read(0x480C, 1).hex()
+            )
+            if not (0x1000 <= table < 0x4000000 and table % 4 == 0 and 0 < count <= 4096):
+                result["unavailable"] = "handle table outside diagnostic read bound"
+                return result
+            result["cwd_record_hex"] = self.r.read(table, 44).hex()
+            if handle is not None and 0 <= handle < count and table + handle * 44 + 44 <= 0x4000000:
+                result.update(
+                    handle=handle,
+                    record_address=table + handle * 44,
+                    record_hex=self.r.read(table + handle * 44, 44).hex(),
+                )
+        except RuntimeError as error:
+            result["unavailable"] = str(error)
+        return result
+
+    def arena_state(self) -> dict[str, Any]:
+        require(self.arena is not None and not self.released, "No live arena")
+        assert self.arena is not None
+        raw = self.r.read(self.arena + 48, 92)
+        return {
+            "state": dict(zip(STATE_FIELDS, struct.unpack("<15I", raw[:60]), strict=True)),
+            "inventory": dict(zip(INVENTORY_FIELDS, struct.unpack("<8I", raw[60:]), strict=True)),
+            "raw_hex": raw.hex(),
+            "canary": self.r.word(self.arena + PREFIX_BYTES),
+        }
+
+    def complete_call(self, call: Pending, registers: dict[str, int], count: int) -> None:
+        result: dict[str, Any] = {
+            "name": call.name,
+            "entry_wire_seq": call.sequence,
+            "registers": registers,
+            "return_signed": signed(registers["r0"]),
+            "allocation_count_before": call.allocation_count,
+            "allocation_count_after": count,
+        }
+        self.returns[call.name] += 1
+        if call.name == "allocate_status":
+            result["owner"] = self.r.word(call.registers["r0"])
+            result["arguments"] = [call.registers[f"r{i}"] for i in range(1, 4)]
+            self.allocation = result
+        elif call.name == "allocation_guard":
+            result["arguments"] = [call.registers["r0"], call.registers["r1"]]
+            self.guard = result
+        elif call.name == "key_wait" and registers["r0"] == 5:
+            self.f6_returned = True
+        elif call.name in ("find_first", "find_next", "close"):
+            handle = signed(registers["r0"]) if call.name == "find_first" else call.registers["r0"]
+            result["raw_handles"] = self.handles(handle)
+        elif call.name == "release_raw" and self.arena is not None:
+            require(call.registers["r0"] == self.arena, "Released a different owner")
+            require(count == call.allocation_count, "Private raw release changed public count")
+            self.released = True
+        self.record("call_return", **result)
+        if call.name == "pixel":
+            self.static.pop(EXTERNAL_CALLS["pixel"] & ~1, None)
+
+    def begin_call(self, name: str, registers: dict[str, int], thread: int, count: int) -> None:
+        assert self.entry is not None
+        if (
+            thread != self.entry["thread"]
+            or not ENTRY <= registers["r14"] & ~1 < self.bindings.addon_end
+        ):
+            self.record("unowned_original_call", name=name, registers=registers, thread=thread)
+            return
+        require(registers["r13"] % 8 == 0, "Unaligned original callback stack")
+        require(len(self.pending) < 16, "Pending call bound")
+        if self.arena is not None and name != "release_raw":
+            require(
+                self.arena + PREFIX_BYTES < registers["r13"] <= self.arena + ARENA_BYTES,
+                "Original callback outside owned stack",
+            )
+        if name == "allocate_status":
+            old_sp = self.entry["registers"]["r13"]
+            require(
+                [registers[f"r{i}"] for i in (1, 2, 3)] == [ARENA_BYTES, 1, 2],
+                "Allocator arguments",
+            )
+            require(
+                old_sp - 1024 <= registers["r0"] <= old_sp - 4,
+                "Allocator output outside entry stack",
+            )
+        if name == "release_raw" and self.arena is not None:
+            require(
+                registers["r13"] == self.entry["registers"]["r13"] & ~7,
+                "Release did not switch to retained entry stack",
+            )
+            require(not self.pending, "Callback still owns arena at release")
+            self.pre_release = self.arena_state()
+            require(
+                self.pre_release["inventory"]["owns_handle"] == 0
+                and self.pre_release["canary"] == CANARY,
+                "Release with uncertain owner or stack",
+            )
+            self.record("pre_release", **self.pre_release)
+        self.calls[name] += 1
+        self.pending.append(Pending(name, registers, thread, self.r.seq, count))
+        self.record(
+            "call_entry",
+            name=name,
+            registers=registers,
+            thread=thread,
+            allocation_count=count,
+            raw_handles=self.handles(registers["r0"]) if name == "close" else None,
+        )
+
+    def at_point(self, name: str, registers: dict[str, int], thread: int, count: int) -> None:
+        if name == "forbidden_original_resume":
+            raise ValueError("Original manager continuation was reached")
+        if name == "ax_fence_entry":
+            require(self.entry is None, "Repeated F entry")
+            self.entry = {"registers": registers, "thread": thread, "allocation_count": count}
+            self.static = {point["address"]: label for label, point in self.bindings.points.items()}
+            self.static.pop(ENTRY)
+            self.record("entry", **self.entry)
+        elif name == "ax_fence_run":
+            owner = registers["r3"]
+            require(
+                self.allocation is not None and self.guard is not None,
+                "Missing allocator/guard returns",
+            )
+            assert self.allocation is not None and self.guard is not None
+            require(
+                self.allocation["return_signed"] == self.guard["return_signed"] == 0,
+                "Arena allocation/guard failed",
+            )
+            require(
+                self.allocation["owner"] == owner
+                and self.guard["arguments"] == [owner, ARENA_BYTES],
+                "Arena owner mismatch",
+            )
+            require(owner % 8 == 0 and 0 < owner <= 0xFFFFFFFF - ARENA_BYTES, "Arena bounds")
+            require(
+                owner + PREFIX_BYTES < registers["r13"] <= owner + ARENA_BYTES,
+                "No independent stack handoff",
+            )
+            require(
+                self.allocation["allocation_count_before"]
+                == self.allocation["allocation_count_after"],
+                "Private allocation changed public count",
+            )
+            self.arena = owner
+            self.record("owned_stack_entered", owner=owner, registers=registers)
+        elif name == "ax_fence_probe_record":
+            require(
+                self.arena is not None and registers["r0"] == self.arena + 108,
+                "Inventory outside arena prefix",
+            )
+            assert self.arena is not None
+            words = struct.unpack("<8I", self.r.read(registers["r0"], 32))
+            state = dict(zip(INVENTORY_FIELDS, words, strict=True))
+            raw: bytes | None = None
+            if registers["r1"]:
+                require(registers["r1"] == self.arena + 140, "Raw entry outside arena prefix")
+                raw = self.r.read(registers["r1"], 40)
+                next_index = struct.unpack_from("<I", raw, 12)[0]
+                require(
+                    state["seen"] == self.seen + 1 <= 65536 and next_index > self.last_next,
+                    "Directory observation order",
+                )
+                self.seen += 1
+                self.last_next = next_index
+                self.directory_hash.update(raw)
+            else:
+                require(state["seen"] == self.seen, "Terminal inventory count")
+                self.terminal = state
+            self.record(
+                "raw_directory_record" if raw is not None else "inventory_terminal",
+                inventory=state,
+                raw_entry_hex=raw.hex() if raw is not None else None,
+                raw_handles=self.handles(signed(state["handle"])),
+            )
+        elif name == "ax_fence_released":
+            require(self.released, "No observed raw-release return")
+            self.record("released_on_entry_stack", registers=registers)
+        elif name == "ax_fence_park":
+            self.done = True
+            # Retire only this observed, immutable self-branch so the original
+            # timer can deliver an already-scheduled ordinary key release.
+            # All restore and original function breakpoints remain active.
+            self.static.pop(registers["r15"])
+            self.record(
+                "park",
+                registers=registers,
+                released=self.released,
+                retained_arena=self.arena if not self.released else None,
+            )
+        elif name in EXTERNAL_CALLS:
+            self.begin_call(name, registers, thread, count)
+        else:
+            self.record("point", name=name, registers=registers)
+
+    def step(self, pc: int) -> None:
+        self.r.bp(pc, False)
+        self.active.remove(pc)
+        response = self.r.command("s")
+        require(response.startswith(("T", "S")), "Single-step did not stop")
+        self.record("single_step", address=pc, response=response, after_pc=self.r.reg(15))
+        self.sync_points()
+
+    def process(self, pc: int) -> None:
+        registers = self.r.regs()
+        thread, count = self.r.word(0x1BB90), self.r.word(0x1939C)
+        self.record("stop", registers=registers, thread=thread, allocation_count=count)
+        require(registers["r15"] == pc and pc in self.active, "Unexpected stop")
+        if not self.matches_code(pc):
+            self.step(pc)
+            return
+        for call in reversed(self.pending):
+            if (
+                pc == call.registers["r14"] & ~1
+                and thread == call.thread
+                and registers["r13"] == call.registers["r13"]
+            ):
+                self.pending.remove(call)
+                self.complete_call(call, registers, count)
+                break
+        if pc in self.static:
+            self.at_point(self.static[pc], registers, thread, count)
+        if self.done and pc == self.bindings.points["ax_fence_park"]["address"]:
+            self.sync_points()
+        else:
+            self.step(pc)
+
+    def assessment(self) -> dict[str, Any]:
+        inventory = self.terminal or {}
+        state = self.pre_release["state"] if self.pre_release else {}
+        checks = {
+            "actual_fence_entry": self.entry is not None,
+            "independent_stack": self.arena is not None,
+            "filesystem_ready": state.get("fs_status") == state.get("cwd_status") == 0,
+            "display_requested_and_pixels_called": state.get("flags", 0) & 15 == 15
+            and self.returns["display_setup"] == self.returns["pixel"] == 1,
+            "keyboard_ready_and_real_f6_returned": state.get("keyboard_flags") == 7
+            and self.f6_returned
+            and state.get("last_key") == 5,
+            "inventory_complete": inventory.get("status") == 0
+            and inventory.get("next_status") == DIRECTORY_END
+            and inventory.get("directory_end_observed") == 1,
+            "directory_closed": inventory.get("close_status") == inventory.get("owns_handle") == 0
+            and self.returns["close"] == 1,
+            "arena_released_on_entry_stack": self.released and self.pre_release is not None,
+            "park_without_restore": self.done,
+            "no_pending_callbacks": not self.pending,
+            "observer_did_not_fail": self.failed is None and not self.journal.failed,
+        }
+        return {
+            "checks": checks,
+            "diagnostic_pass": all(checks.values()),
+            "raw_entries": self.seen,
+            "raw_entry_stream_sha256": self.directory_hash.hexdigest(),
+            "calls": dict(self.calls),
+            "returns": dict(self.returns),
+            "pending": [call.name for call in self.pending],
+            "deferred_code_reads": dict(self.deferred),
+            "failure": self.failed,
+            "inventory_terminal": self.terminal,
+            "full_uninstall_acceptance": False,
+            "source_mutation_authorized": False,
+            "raw_slot_open_binding_proven": False,
+            "raw_directory_eof_proven": False,
+            "normal_off_performed": False,
+            "physical_device_test": False,
+            "journal": self.journal.summary(),
+        }
+
+    def close(self) -> None:
+        if not self.closed:
+            try:
+                self.journal.close()
+            finally:
+                self.closed = True
+                atomic_json(self.out / "fence-observation.json", self.assessment())

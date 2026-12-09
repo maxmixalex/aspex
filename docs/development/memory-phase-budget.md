@@ -1,0 +1,178 @@
+# Stopped phase budgets and owner lifetimes
+
+The reproducible offline entry points are
+[`tools/summarize_memory_phases.py`](../../tools/summarize_memory_phases.py) and
+[`tools/plan_memory_phases.py`](../../tools/plan_memory_phases.py). They do not
+start a model or alter guest state. Private raw observations and generated
+reports remain outside this repository.
+
+```sh
+python tools/summarize_memory_phases.py \
+  --run /private/activation-run \
+  --run /private/upgrade-run \
+  --run /private/natural-pager-run \
+  --out /private/phase-budget.json
+python tools/plan_memory_phases.py \
+  --build-dir /private/core30121-build \
+  --out /private/phase-plan.json
+```
+
+The summary verifies completed gzip journal counts, exact uncompressed lengths
+and SHA256 digests. It streams each journal once, with limits of 64 MiB per
+journal, 2 MiB per record and 200,000 records. It replays every full checkpoint
+through `emulator.memory_snapshot.capture`, checks each captured extent hash,
+then independently checks both page bitmaps against their descriptor counts.
+Older pool-only checkpoints remain pool-only; they acquire no invented pager
+state. This is a journal/snapshot audit, not another execution or an independent
+replay of every RSP packet. Normal OFF remains a separately checked save-profile
+contract; the summary labels its completion claim as coming from the run report.
+
+The counters describe different things:
+
+| Quantity | Meaning and limit |
+| --- | --- |
+| Physical primary free pages | Clear bits in class 0's allocation bitmap at the stopped checkpoint |
+| Physical not-locked pages | Pages outside class 0's lock bitmap; includes allocated cached pages |
+| Allocated unlocked pages | Intersection of allocated and not locked; no promise that reclaim succeeds |
+| Fixed-image cache candidates | Allocated unlocked pages with the observed completed state, a fixed-HVMI VA and consistent sector arithmetic; still not guaranteed reclaim |
+| Class 2 / class 4 free runs | Contiguous virtual-address availability from each class's primary bitmap; not additional physical RAM |
+| Stock requested bytes | Successful returned ownership through the observed Bootstrap/Core allocator wrappers; original OS allocations outside these wrappers are absent |
+| API payload bytes | Scope-owned SDK requests, nested inside stock backing requests; do not add the two layers |
+| Evaluator reported peak | The CAS implementation's own accounting; not the SDK or original allocator's request peak |
+| Paged logical bytes | Logical object-store capacity; cache, metadata, backend files and original services have separate costs |
+
+Small allocations can share original heap pages. The tool never rounds every
+small block separately and calls their sum physical residency. Failed requests
+acquire no ownership; failed API frees retain ownership. Original raw release is
+void, so a returned register value is not interpreted as a status. Reuse of an
+address starts a new generation only after the previous observed release.
+Unmatched releases and owners still live at the end are reported explicitly.
+
+## Existing original-model observations
+
+The complete `cas-activation-run-r3` used Core 30119 AXRT
+`ae7cc418a360b19410371696d343d0225613997967df392b58412fa4f8e8b5e7`
+with SB
+`c0746041067d809a6c9c3745c448adf0c63b59662501092da3f041988e3a958f`.
+The original model executed one CAS evaluation, `1/3+1/6`, returning `1/2`,
+followed by application cleanup, Shell restoration, Core release and normal
+OFF. These samples are not a complete workload-capacity test.
+
+| Stopped checkpoint | Physical free | Not locked | Locked | Class 2 free / largest run | Class 4 free / largest run |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Shell before the USB/application work | 0 | 32 | 43 | 32 / 30 | 63 / 63 |
+| First CAS UI entry | 0 | 21 | 54 | 21 / 18 | 63 / 63 |
+| First CAS UI return, before unloading UI | 0 | 21 | 54 | 21 / 18 | 63 / 63 |
+| CAS engine entry | 0 | 11 | 64 | 11 / 8 | 63 / 63 |
+| CAS engine return, before unloading engine | 2 | 11 | 64 | 11 / 8 | 63 / 63 |
+| Second CAS UI entry | 7 | 21 | 54 | 21 / 18 | 63 / 63 |
+| Result UI with notebook record available | 0 | 19 | 56 | 19 / 18 | 63 / 63 |
+| Application returned, supervisor allocation still owned | 0 | 33 | 42 | 33 / 32 | 63 / 63 |
+| Shell restored after CAS release | 0 | 33 | 42 | 33 / 30 | 63 / 63 |
+
+The engine-entry snapshot contains eleven allocated unlocked fixed-image cache
+candidates and no immediately free physical pages. The virtual ranges do not
+turn those candidates into a writable heap quota. The engine return has nine
+such candidates plus two free pages: total not-locked remains eleven.
+
+The historical event `cas_supervisor_retired` retires observation watches at
+`finish_image` entry. Its memory capture is **before image release**. The
+summary corrects that phase label. The completed `finish_image` call separately
+proves the 39,951-byte supervisor request was released; no physical checkpoint
+was taken at its return in this run. Likewise, a command label containing
+`home` is not evidence of the actual Home UI object or view.
+
+Actual owner requests are also available, without converting them into a
+second set of physical-page measurements:
+
+| Owner or interval | Observed requested bytes |
+| --- | ---: |
+| Core 30119 Bootstrap allocation | 89,943 |
+| Temporary Shell allocation | 38,623 |
+| CAS AXF supervisor, including its 16 KiB stack and loader allowance | 39,951 |
+| CAS UI module API payload / stock backing | 53,959 / 53,975 |
+| CAS engine module API payload / stock backing | 96,831 / 96,847 |
+| Extra engine API payload peak during `1/3+1/6` | 7,215 |
+| Extra engine stock backing peak during that calculation | 7,263 |
+| CAS evaluator's reported peak | 6,015 |
+| Peak observed stock requests across the activation run | 235,221 |
+| Peak observed API payloads, including engine module | 104,046 |
+| Peak observed stock requests during USB start/stop | 162,387 |
+
+The calculation's three temporary API allocations are 3,247, 1,984 and 1,984
+bytes; their stock requests add sixteen bytes each. All three are released
+before engine return. Across the complete run, all 24 observed API allocations
+are released. The stock ledger ends with one 420-byte initial Bootstrap
+allocation whose owner was not retired by these Core/application calls. It is
+reported as remaining observed ownership, not silently removed or classified
+as a whole-system leak.
+
+The result notebook reports 78,336 logical bytes, 512 bytes of cache and 792
+bytes of library metadata, for 1,304 allocated library bytes. One 512-byte page
+write and no I/O errors were observed. The second UI phase's API increment is
+exactly 1,304 bytes, while its stock-request increment peaks at 3,880 bytes
+including observed file/backend work. The UI phase returns with only its module
+payload owned; the notebook/cache/file owners do not survive into the engine.
+
+The preceding `cas-upgrade-run-r3` executed the older Core selected from the
+source bank, then installed the newer package. Its observed stock peak was
+165,107 bytes and its API peak 8,129 bytes. It has no full physical checkpoints
+for USB or CAS. The summary preserves that run's own identity and leaves those
+physical phases unobserved; it does not assign 30119 or 30121 state to the older
+upgrade session.
+
+The separate `natural-pager-run-r1` establishes the original fixed-HVMI fill
+described in [memory-paging-research.md](memory-paging-research.md). Its later
+original-UI capture has two physical free pages, 67 not-locked pages and eight
+locked pages. No active Core allocation was established by that run, and its
+historical Home labels were corrected after reviewing the identical images.
+These boot counts must not be substituted for an application's baseline.
+
+## Core30121 capture plan and capacity acceptance
+
+The plan generator accepts only the reviewed 30121 AXRT and both exact paired
+ELF hashes. It emits symbol offsets, instruction-state bits, first-eight-byte
+fingerprints and independently checked parameter contracts. A newly built LTO
+clone requires another ABI review; its name is not enough. The module descriptor
+is twenty bytes, with validated `image_bytes` at offset sixteen. Its observed
+allocation includes BSS/alignment; its permitted migration callback range does
+not. `axl_invoke` and `finish_image` retain their reviewed real signatures.
+
+Required checkpoints cover original UI identity, Core load, Shell load/render
+and unload, app admission, CAS UI/evaluator/paged backing, completed image
+release, Shell restoration, USB ownership transitions and Core release. The
+original UI needs a verified object/vtable plus coherent frame, not a key name.
+USB captures distinguish live callbacks, BUSY/quiet lease, confirmed original
+detach and stack release. Cold-archive USB and Shell USB are different runs or
+intervals. The cap is 64 bounded captures, with at most four new-request-peak
+captures and one first-failure capture per phase. Unobserved physical extrema
+remain unknown.
+
+Existing `phase_memory_entry`/`phase_memory_return` call fields are supported.
+An additional checkpoint uses an event with `kind: "memory_phase"`, the usual
+`wire_seq`, and `memory` containing the existing phase object: `phase`,
+`wire_seq_before`, `wire_seq_after`, `snapshot`, optional `scope`, and optional
+`expected_module_owned_bytes`. This reuses the stopped read-only adapter;
+no new guest API, allocator probe or fault injection is needed.
+
+CAS's 32/48 KiB selection is an evaluator ceiling, not a reservation or an
+already verified increase in available memory. In the measured 30119 engine
+entry, eleven pages were not locked. Core30121's three-page static reduction
+does not prove that an identical run gains exactly three usable pages: original
+objects, cache pressure, virtual fragmentation, block headers and auxiliary
+math modules also matter. The original allocator rolls back when its required
+five-page reserve is crossed. The separately observed storage-service need
+also exceeds that reserve alone; it is not a general guarantee for all service
+calls. A 48 KiB fixture with a roughly 42.7 KiB evaluator peak can therefore
+still fail in the actual original environment.
+
+Accept the larger selection only with a same-expression comparison in the
+exact 30121 run: record 32 KiB exhaustion, the 48 KiB result or actual original
+allocation refusal, actual API/stock request peaks, and a bounded checkpoint at
+the first failure. Include math-module loading and ordinary file reads while
+the evaluator is live. For both success and failure, require zero transient
+owners at engine return, module erasure/release, UI reload, a subsequent simple
+calculation, session save, Shell restoration and normal OFF. A clean memory
+error is a supported result; a capacity claim requires the intended workload
+to complete. Do not lower stack reservations, change page locks or derive an
+admission quota from the not-locked counter to make that claim pass.

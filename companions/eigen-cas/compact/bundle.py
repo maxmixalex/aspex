@@ -197,6 +197,38 @@ def phase_evidence(build: Path, receipt: dict[str, object]) -> list[dict[str, ob
     return results
 
 
+def capacity_evidence(build: Path, receipt: dict[str, object]) -> dict[str, object]:
+    evidence = load_object(build / "capacity-contract/contract.json")
+    rows = [object_value(row) for row in list_value(evidence.get("cases"))]
+    expected_status = (0, 2, 0, 2, 0, 0, 0, 6, 0, 2, 0)
+    expected_budget = (32768,) * 5 + (49152,) * 3 + (32768, 49152, 32768)
+    engine = object_value(object_value(receipt["modules"])["engine"])
+    if (
+        evidence.get("status") != "PASS"
+        or evidence.get("source_build_sha256") != digest((build / "build.json").read_bytes())
+        or evidence.get("elf_sha256")
+        != digest((build / "capacity-contract/capacity.elf").read_bytes())
+        or evidence.get("engine_sha256") != engine["sha256"]
+        or evidence.get("resource_hashes") != receipt["resources"]
+        or evidence.get("completed_cases") != 11
+        or evidence.get("return_value") != 0
+        or evidence.get("error") is not None
+        or evidence.get("stack_reserved_bytes") != 16384
+        or evidence.get("callee_saved_preserved") is not True
+        or evidence.get("original_os_execution") is not False
+        or evidence.get("physical_hardware_execution") is not False
+        or evidence.get("actual_production_engine_modules") is not True
+        or tuple(row.get("status") for row in rows) != expected_status
+        or tuple(row.get("heap_budget") for row in rows) != expected_budget
+        or rows[5].get("answer") != "61\n"
+        or int_value(rows[5]["engine_peak"]) <= 32768
+        or any(row.get("live_bytes") != 0 or row.get("live_files") != 0 for row in rows)
+        or any(int_value(row["engine_peak"]) > int_value(row["heap_budget"]) for row in rows)
+    ):
+        raise ValueError("Missing or mismatched successful 32/48 KiB ARM capacity evidence")
+    return {key: value for key, value in evidence.items() if key != "host_seconds"}
+
+
 def validate_binaries(build: Path, receipt: dict[str, object]) -> dict[str, bytes]:
     application = object_value(receipt["application"])
     axf = (build / "eigen-cas.axf").read_bytes()
@@ -244,6 +276,7 @@ Rebuild on Linux x86-64 with Python 3.12 or later and the pinned GCC 14.2.1/newl
     aspex-sdk-snapshot/.venv/bin/python compact/build.py --output build/rebuilt
     aspex-sdk-snapshot/.venv/bin/python compact/check_phase.py build/rebuilt
     aspex-sdk-snapshot/.venv/bin/python compact/check_phase.py build/rebuilt --offset 4096
+    aspex-sdk-snapshot/.venv/bin/python compact/check_capacity.py build/rebuilt --out build/rebuilt/capacity-contract
     aspex-sdk-snapshot/.venv/bin/python compact/check_format.py
     aspex-sdk-snapshot/.venv/bin/python compact/check_runtime.py
     aspex-sdk-snapshot/.venv/bin/python compact/check_session.py
@@ -446,6 +479,7 @@ def bundle(build: Path, output: Path, sysroot: Path) -> dict[str, object]:
         "profile": receipt["profile"],
         "isolated_checks": rebuilt,
         "arm_phase_contracts": phase_evidence(build, receipt),
+        "arm_capacity_contract": capacity_evidence(build, receipt),
         "original_os_execution": False,
         "physical_hardware_execution": False,
         "files": {

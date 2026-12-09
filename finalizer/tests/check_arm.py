@@ -14,7 +14,7 @@ import struct
 import sys
 import unittest
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, Protocol, cast
 
 from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_ARM
 from unicorn.arm_const import (
@@ -31,11 +31,17 @@ from catalog.tests.check_alias_sync import REGS, ArmMachine, create_arm_machine
 from finalizer.profile import ENTRY, EXTERNAL_CALLS
 from tools.json_data import int_value, load_object, object_value
 
-STACK = 0x300FFF0
+STACK = 0x70FF0
+ARENA = 0x3000000
+ARENA_BYTES = 20480
 RETURN = 0x4000000
 PIXELS = 0x1168C
 PIXEL_BYTES = 86 * 127
 QUEUE = 0xA38C
+
+
+class MemoryUnmapper(Protocol):
+    def mem_unmap(self, address: int, size: int) -> None: ...
 
 
 def words(*values: int) -> bytes:
@@ -49,13 +55,16 @@ class Fence:
             (0xA000, 0x1000),
             (0x11000, 0x4000),
             (0x26000, 0x1000),
+            (0x28000, 0x1000),
             (0x2D000, 0x1000),
             (0xE8000, 0x1000),
+            (0xEF000, 0x1000),
             (0x13A000, 0x1000),
             (0x1A3000, 0x1000),
             (0x3B0000, 0x1000),
             (0x6B8000, 0x2000),
-            (0x3000000, 0x10000),
+            (0x60000, 0x20000),
+            (ARENA, ARENA_BYTES),
             (RETURN, 0x1000),
         ):
             self.uc.mem_map(start, length)
@@ -75,6 +84,13 @@ class Fence:
         self.timer = 0
         self.corrupt_queue: int | None = None
         self.keys = [0xFFFFFFFF]
+        self.allocation_status = self.guard_status = self.close_status = 0
+        self.allocation_pointer = ARENA
+        self.directory_status = 9
+        self.next_status = 0xF030501F
+        self.records: list[tuple[tuple[int, ...], bytes | None]] = []
+        self.release_stacks: list[int] = []
+        self.corrupt_stack_canary = False
         self.paints_execute = False
         self.stopped = ""
         self.uc.hook_add(UC_HOOK_CODE, self.hook)
@@ -95,11 +111,15 @@ class Fence:
         a, b, c, d = [uc.reg_read(register) for register in REGS]
         if address == (self.symbols["paint"] & ~1):
             self.frames.append(struct.unpack("<15I", uc.mem_read(b, 60)))
-            assert 0x3000000 <= a <= STACK - 48
+            assert a == ARENA
             assert bytes(uc.mem_read(a, 48)) == words(0, 0, 256, 127, PIXELS, 0, 0, 0, 0, 86, 0, 0)
             if not self.paints_execute:
                 self.return_value()
                 return
+        if address == (self.symbols["ax_fence_probe_record"] & ~1):
+            self.records.append(
+                (struct.unpack("<8I", uc.mem_read(a, 32)), bytes(uc.mem_read(b, 40)) if b else None)
+            )
         if ENTRY <= address < ENTRY + len(self.image):
             return
         name = self.boundaries.get(address)
@@ -107,7 +127,36 @@ class Fence:
         assert uc.reg_read(UC_ARM_REG_SP) % 8 == 0, "Original service stack must stay aligned"
         if name != "pixel":
             self.calls.append(name)
-        if name == "cwd":
+        if name == "allocate_status":
+            assert STACK - 256 <= a <= STACK + 4
+            assert (b, c, d) == (ARENA_BYTES, 1, 2)
+            uc.mem_write(a, words(self.allocation_pointer))
+            result = self.allocation_status
+        elif name == "allocation_guard":
+            assert (a, b) == (self.allocation_pointer, ARENA_BYTES)
+            result = self.guard_status
+        elif name == "release_raw":
+            assert a == self.allocation_pointer
+            self.release_stacks.append(uc.reg_read(UC_ARM_REG_SP))
+            assert STACK - 256 <= self.release_stacks[-1] <= STACK + 4
+            # Removing the mapping proves that no later instruction needs the
+            # arena after the adapter returns from raw free.
+            if a == ARENA:
+                cast(MemoryUnmapper, uc).mem_unmap(ARENA, ARENA_BYTES)
+            result = 0xAABBCCDD  # Release is void; never treat r0 as success.
+        elif name == "find_first":
+            assert bytes(uc.mem_read(b, 4)) == b"*.*\0"
+            assert bytes(uc.mem_read(a, 40)) == bytes(40)
+            uc.mem_write(a, words(0, 7, 0, 1) + b"A.BIN\0" + bytes(10) + words(3, 4))
+            result = self.directory_status
+        elif name == "find_next":
+            assert a == self.directory_status
+            assert bytes(uc.mem_read(b, 40)) == bytes(40)
+            result = self.next_status
+        elif name == "close":
+            assert a == self.directory_status
+            result = self.close_status
+        elif name == "cwd":
             assert bytes(uc.mem_read(a, 4)) == b"A:/\0"
             result = self.cwd_status
         elif name == "display_setup":
@@ -135,6 +184,8 @@ class Fence:
             result = self.reason_status
         elif name == "key_wait":
             assert a == 20
+            if self.corrupt_stack_canary:
+                uc.mem_write(ARENA + 4096, words(0))
             if not self.keys:
                 self.stopped = "bounded-wait"
                 uc.emu_stop()
@@ -193,6 +244,80 @@ class ArmFenceContract(unittest.TestCase):
                 self.assertEqual(fixture.stopped, "park")
                 self.assertEqual(fixture.calls, [])
                 self.assertEqual(fixture.frames, [])
+
+    def test_entry_stack_outside_original_low_ram_is_rejected(self) -> None:
+        for stack in (0, 0xFFC, 0x80000, 0x3001000):
+            fixture = self.fixture()
+            fixture.run(self.image, stack=stack)
+            self.assertEqual(fixture.stopped, "park")
+            self.assertEqual(fixture.calls, [])
+
+    def test_f6_closes_directory_switches_stack_and_releases_before_park(self) -> None:
+        fixture = self.fixture()
+        fixture.keys = [5]
+        fixture.run(self.image)
+        self.assertEqual(fixture.stopped, "park")
+        self.assertEqual(len(fixture.records), 2)
+        self.assertEqual(fixture.records[-1], ((9, 0xF030501F, 0, 0, 9, 1, 0, 1), None))
+        self.assertEqual(fixture.calls.count("close"), 1)
+        self.assertEqual(fixture.calls.count("release_raw"), 1)
+        self.assertLess(fixture.calls.index("close"), fixture.calls.index("release_raw"))
+        self.assertEqual(fixture.release_stacks, [STACK])
+
+    def test_failed_allocator_output_is_never_released_or_used(self) -> None:
+        fixture = self.fixture()
+        fixture.allocation_status = -123
+        fixture.run(self.image)
+        self.assertEqual(fixture.calls, ["allocate_status"])
+        self.assertEqual(fixture.stopped, "park")
+
+    def test_guard_and_pointer_failures_release_only_on_incoming_stack(self) -> None:
+        for owner, guard in ((ARENA, -1), (ARENA + 4, 0), (0xFFFFF000, 0), (STACK - 256, 0)):
+            with self.subTest(owner=hex(owner), guard=guard):
+                fixture = self.fixture()
+                fixture.allocation_pointer, fixture.guard_status = owner, guard
+                fixture.run(self.image)
+                self.assertEqual(fixture.stopped, "park")
+                self.assertEqual(fixture.calls.count("release_raw"), 1)
+                self.assertNotIn("cwd", fixture.calls)
+
+    def test_failed_close_retains_arena_even_after_f6(self) -> None:
+        fixture = self.fixture()
+        fixture.close_status = -31
+        fixture.keys = [5]
+        fixture.run(self.image)
+        self.assertEqual(fixture.stopped, "bounded-wait")
+        self.assertEqual(fixture.calls.count("close"), 1)
+        self.assertNotIn("release_raw", fixture.calls)
+        self.assertEqual(fixture.records[-1][0][2:4], (0xFFFFFFE1, 0xFFFFFFE1))
+        self.assertEqual(fixture.records[-1][0][6], 1)
+
+    def test_corrupted_owned_stack_canary_retains_arena(self) -> None:
+        fixture = self.fixture()
+        fixture.corrupt_stack_canary = True
+        fixture.keys = [5]
+        fixture.run(self.image)
+        self.assertEqual(fixture.stopped, "park")
+        self.assertNotIn("release_raw", fixture.calls)
+        self.assertTrue(ARENA + 4096 < fixture.uc.reg_read(UC_ARM_REG_SP) <= ARENA + ARENA_BYTES)
+
+    def test_failed_directory_open_never_closes_unowned_handle(self) -> None:
+        fixture = self.fixture()
+        fixture.directory_status = -1
+        fixture.keys = [5]
+        fixture.run(self.image)
+        self.assertNotIn("close", fixture.calls)
+        self.assertEqual(fixture.records[-1][0][6:8], (0, 0))
+        self.assertEqual(fixture.calls.count("release_raw"), 1)
+
+    def test_bad_next_status_still_closes_once_and_records_failure(self) -> None:
+        fixture = self.fixture()
+        fixture.next_status = -8
+        fixture.keys = [5]
+        fixture.run(self.image)
+        self.assertEqual(fixture.calls.count("close"), 1)
+        self.assertEqual(fixture.records[-1][0][3], 0xFFFFFFF8)
+        self.assertEqual(fixture.records[-1][0][6:8], (0, 0))
 
     def test_word_aligned_stack_is_aligned_for_original_services(self) -> None:
         fixture = self.fixture()

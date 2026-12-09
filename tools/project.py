@@ -39,6 +39,7 @@ from tests.test_catalog_control import compile_command
 from tests.test_diagnostic_apps import compile_command as diagnostic_compile_command
 from tests.test_display_services_arm import build_command as display_arm_compile_command
 from tests.test_finalizer_fence import compile_command as fence_compile_command
+from tests.test_finalizer_probe import compile_command as fence_probe_compile_command
 from tests.test_graphics_services import compile_command as graphics_compile_command
 from tests.test_graphpad_objects import compile_command as graphpad_objects_compile_command
 from tests.test_home_input import compile_command as home_input_compile_command
@@ -653,6 +654,7 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(reader_compile_command(output / "analysis-reader.so"))
     result.append(reader_target_compile_command(output / "analysis-reader-driver"))
     result.append(fence_compile_command(output / "analysis-finalizer-fence"))
+    result.append(fence_probe_compile_command(output / "analysis-finalizer-probe"))
     result.append(unicode_compile_command(output / "analysis-unicode"))
     result.append(paged_compile_command(output / "analysis-paged"))
     result.append(paged_runtime_compile_command(output / "analysis-paged-runtime"))

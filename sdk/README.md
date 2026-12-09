@@ -40,6 +40,7 @@ each SDK extraction. Ordinary C builds do not require the optional C++ inputs.
 | Experiment with exit-only text exchange to an empty original Home input | [Optional paired-build contract](../docs/development/original-home-input.md), [independent example](examples/home-input/README.md) |
 | Experiment with owned computation tasks | [Original task lifecycle](../docs/development/original-threads.md), [probe source](examples/threads/main.c) |
 | Coordinate computation workers with queues, signals and periodic events | [Optional synchronization](synchronization.md), [background tasks example](examples/sync-progress/README.md) |
+| Use typed C++ views with original computation workers | [C++ background tasks](examples/cpp-sync/README.md), with explicit join and retained ownership |
 | Observe configured clocks and raw counters | [Read-only hardware contract](../services/HARDWARE.md), [hardware example](examples/hardware/README.md) |
 | Interpret timing and drawing measurements | [Benchmark counter and ARM instruction evidence](../docs/development/performance-evidence-3.1.md) |
 

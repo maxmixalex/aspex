@@ -4,14 +4,14 @@
 #include "aspex.h"
 #include "ax_mathui.h"
 #include "history.h"
+#include "workspace.h"
 #include <stdint.h>
 #define CAS_PHASE_MAGIC 0x31504345u
-#define CAS_PHASE_VERSION 0x00010001u
+#define CAS_PHASE_VERSION 0x00010002u
 #define CAS_EXPRESSION_BYTES 257u
 #define CAS_ANSWER_BYTES 4096u
 #define CAS_SESSION_BYTES 4096u
 #define CAS_MATH_NODES 64u
-#define CAS_ENGINE_HEAP_BUDGET 32768u
 /* Only plain values survive a module return. No AST, module pointer,
  * surface lease, callback, or math-tree node pointer is stored here. */
 struct cas_view {
@@ -29,6 +29,8 @@ struct cas_view {
   /* UI-owned paged history is closed before return. Only availability and a
    * successful engine result waiting to be recorded cross phase boundaries. */
   uint32_t notebook_available, notebook_pending;
+  /* Explicit user choice; a charged allocation ceiling, not available RAM. */
+  uint32_t heap_budget;
 };
 enum cas_ui_request {
   CAS_UI_EVALUATE = 1,

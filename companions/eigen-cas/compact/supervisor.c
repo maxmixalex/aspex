@@ -119,8 +119,10 @@ static char session[CAS_SESSION_BYTES];
 static uint32_t generation;
 static int save(void) {
   size_t definition_bytes = strlen(session);
-  int omitted = history_append(&view.command_history, session, sizeof(session));
-  int failed = session_save(session, &generation);
+  int failed = cas_workspace_append(session, sizeof(session), view.heap_budget);
+  int omitted = failed ? 0 : history_append(&view.command_history, session, sizeof(session));
+  if (!failed)
+    failed = session_save(session, &generation);
   session[definition_bytes] = 0;
   eigen_snprintf(view.message, sizeof(view.message),
                  failed                  ? "Save failed; F6 again exits unsaved"
@@ -138,12 +140,14 @@ int main(void) {
   view.version = CAS_PHASE_VERSION;
   view.bytes = sizeof(view);
   view.initialized = 1;
+  view.heap_budget = CAS_ENGINE_HEAP_BUDGET;
   strcpy(view.expression, "1/3+1/6");
   view.cursor = 7;
   view.matrix_rows = view.matrix_columns = 2;
   view.result_selection = view.input_selection = view.math_root = view.math_selected = 0xffffu;
   int restored = session_load(session, sizeof(session), &generation);
   if (restored > 0) {
+    view.heap_budget = cas_workspace_restore(session);
     history_restore(&view.command_history, session);
     /* Strip only our appended history comment lines; engine replay needs the
      * definitions, and repeated Save must not grow duplicate history. */
@@ -190,7 +194,7 @@ int main(void) {
                                           &view,
                                           session,
                                           sizeof(session),
-                                          CAS_ENGINE_HEAP_BUDGET,
+                                          view.heap_budget,
                                           1000000u,
                                           0,
                                           0,

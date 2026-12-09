@@ -27,8 +27,9 @@ There are three explicit close boundaries:
   returning to the UI. Read-only close consumes its token even when it reports
   an error, so the supervisor never closes that token twice.
 
-The mathematical profile, GC interval, 32 KiB engine heap budget, 16 KiB
-application stack, rule identities and phase ABI remain unchanged. The engine
+The stream-lifetime optimization kept the mathematical profile, GC interval,
+default 32 KiB engine heap budget, 16 KiB application stack and rule identities.
+The later optional 48 KiB workspace uses this same stream policy. The engine
 and supervisor are rebuilt together; their pinned resource identities change.
 
 The linked ARM fixture records total and rule-only opens, seeks, reads, bytes,

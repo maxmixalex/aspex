@@ -89,6 +89,8 @@ int32_t ax_module_load(const struct axl_io* io, const struct ax_boot_module_sour
   image->allocation = malloc(8);
   assert(image->allocation);
   image->entry = (uintptr_t)ax_shell_run;
+  /* The fixture models an initialized code extent around a tagged entry. */
+  // NOLINTNEXTLINE(performance-no-int-to-ptr)
   image->base = (uint8_t*)((uintptr_t)migration_entry & ~(uintptr_t)1u);
   image->bytes = 8u + 7u;
   image->image_bytes = 8u;
@@ -638,6 +640,8 @@ ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops)
 #if defined(ASPEX_SPLIT_SHELL)
   assert(ops->migrate_phase(NULL, migration_entry) == AX_E_ARGUMENT);
   assert(ops->migrate_phase(ops->context, NULL) == AX_E_ARGUMENT);
+  /* Deliberately invalid entry must be rejected before any indirect call. */
+  // NOLINTNEXTLINE(performance-no-int-to-ptr)
   assert(ops->migrate_phase(ops->context, (ax_shell_migration_entry)(uintptr_t)1u) == AX_E_HANDLE);
 #endif
   struct ax_package_info preview = {.size = sizeof(preview)};

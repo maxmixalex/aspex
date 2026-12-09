@@ -3,10 +3,15 @@
 The isolated diagnostic fence is now implemented under [`finalizer/`](../../finalizer):
 it has its own source allowlist, ARM entry, linker, boundary tests and checked
 offline image builder. It blocks ordinary object restoration and offers status
-and key diagnostics. It has no backup transport, linked journal, original-file
+and key diagnostics, a guarded 20 KiB arena with a 16 KiB stack, raw directory
+metadata inspection, and a non-returning F6 cleanup/park path. Its natural model
+observer binds an exact three-replica installation and independent cold start.
+It has no backup transport, linked journal, original-file
 replacement/deletion or complete-removal operation. A built image is not evidence
 of installation or original-OS execution; those require an exact-build model run.
-The remaining working-payload and transaction layers below are design work.
+The remaining embedded working-payload, raw file identity and transaction layers
+below are design work. The current inventory neither opens original files nor
+proves that the original directory-end status came from a raw zero terminator.
 The approved transaction and firmware states remain in
 [uninstall-transaction-v2.md](uninstall-transaction-v2.md). Existing original-OS
 model evidence for the ordinary environment does not establish early-finalizer

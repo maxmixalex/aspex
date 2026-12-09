@@ -29,13 +29,16 @@ PYTHON_SOURCES = [
     "tools/project.py",
     "sdk/examples/optional-libraries/tests/check_optional_arm.py",
     "tests/test_cpp_profile.py",
+    "tests/test_cpp_sync.py",
     "tests/test_optional_example_gate.py",
     "tests/test_platform_bundle.py",
 ]
 CPP_SOURCES = [
     "sdk/include/aspex_cpp.hpp",
+    "sdk/include/aspex_sync.hpp",
     "sdk/src/cpp_port.cpp",
     "sdk/examples/cpp-hello/main.cpp",
+    "sdk/examples/cpp-sync/main.cpp",
     "sdk/tests/cpp_contract.cpp",
 ]
 
@@ -111,6 +114,7 @@ def check(output: Path, cpp: Path, prefix: str) -> None:
                     "-m",
                     "unittest",
                     "tests.test_cpp_profile",
+                    "tests.test_cpp_sync",
                     "tests.test_platform_bundle",
                     "tests.test_sdk_libraries",
                     "tests.test_project_identity",
@@ -119,9 +123,10 @@ def check(output: Path, cpp: Path, prefix: str) -> None:
                 ]
             )
             build("sample", "sdk/examples/cpp-hello/manifest.json")
+            build("sync", "sdk/examples/cpp-sync/manifest.json")
             build("contract", "sdk/tests/cpp-contract.json")
             checked: set[str] = set()
-            for name in ("sample", "contract"):
+            for name in ("sample", "sync", "contract"):
                 built = load_object(output / name / "build-report.json")
                 for raw in list_value(built["commands"]):
                     command = [str_value(value) for value in list_value(raw)]
@@ -136,7 +141,9 @@ def check(output: Path, cpp: Path, prefix: str) -> None:
                     flags = [value for value in command[1:at] if value != "-fno-gnu-unique"]
                     run(["clang-tidy", source, "--", "--target=arm-none-eabi", *flags])
                     checked.add(source)
-            expected_cpp = {str((ROOT / source).resolve()) for source in CPP_SOURCES[1:]}
+            expected_cpp = {
+                str((ROOT / source).resolve()) for source in CPP_SOURCES if source.endswith(".cpp")
+            }
             if checked != expected_cpp:
                 raise ValueError("C++ analysis coverage differs from the maintained sources")
 
@@ -186,6 +193,29 @@ def check(output: Path, cpp: Path, prefix: str) -> None:
             standalone = output / "standalone-dist/cpp-hello-0.1.0.axf"
             if sample.read_bytes() != standalone.read_bytes():
                 raise ValueError("Extracted SDK sample differs from repository build")
+            run(
+                [
+                    sys.executable,
+                    "-I",
+                    str(kit / "apps/build.py"),
+                    "--toolchain-prefix",
+                    prefix,
+                    "--cpp-dir",
+                    str(cpp),
+                    "--manifest",
+                    str(kit / "sdk/examples/cpp-sync/manifest.json"),
+                    "--out",
+                    str(output / "standalone-sync"),
+                    "--dist",
+                    str(output / "standalone-sync-dist"),
+                ],
+                cwd=kit,
+                isolated=True,
+            )
+            sync_sample = output / "sync-dist/cpp-sync-3.1.0.axf"
+            standalone_sync = output / "standalone-sync-dist/cpp-sync-3.1.0.axf"
+            if sync_sample.read_bytes() != standalone_sync.read_bytes():
+                raise ValueError("Extracted SDK C++ synchronization example differs")
             run(
                 [
                     sys.executable,
@@ -258,7 +288,9 @@ def check(output: Path, cpp: Path, prefix: str) -> None:
                     },
                     "sdk_zip_sha256": sha256(kit_archive),
                     "sample_axf_sha256": sha256(sample),
+                    "sync_axf_sha256": sha256(sync_sample),
                     "standalone_byte_identical": True,
+                    "standalone_sync_byte_identical": True,
                     "ordinary_c_without_cpp_inputs": True,
                     "optional_library_build": load_object(output / "optional-libraries/build.json"),
                     "optional_example_arm_contract": load_object(

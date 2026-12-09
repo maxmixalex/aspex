@@ -636,6 +636,26 @@ int main(void) {
   assert(run(&view, menu_cancel, 3) == CAS_UI_SAVE && !view.function_mode &&
          !strcmp(view.expression, "1/3+1/6"));
   assert(!memcmp(saved_raster, raster, sizeof(raster))); /* no stale selection gray */
+  assert(view.heap_budget == CAS_ENGINE_HEAP_BUDGET);
+  const ax_u32 workspace_large[] = {AX_KEY_F4, AX_KEY_F5, AX_KEY_DOWN, AX_KEY_F1, AX_KEY_F5};
+  waiting_capture = "workspace-48";
+  capture_key = 3;
+  assert(run(&view, workspace_large, 5) == CAS_UI_SAVE &&
+         view.heap_budget == CAS_ENGINE_HEAP_LARGE && !strcmp(view.expression, "1/3+1/6") &&
+         !strcmp(view.answer, "1/2"));
+  /* Applying changes the status message; every pane and footer must repaint. */
+  assert(!memcmp(saved_raster, raster, 103u * 256u) &&
+         !memcmp(saved_raster + 115u * 256u, raster[115], 12u * 256u));
+  /* A new UI phase rebuilds the selector from the durable POD choice. Cancel
+   * must keep the old limit; applying 32 KiB is an explicit reversible action. */
+  const ax_u32 workspace_cancel[] = {AX_KEY_F4, AX_KEY_F5, AX_KEY_UP, AX_KEY_F6, AX_KEY_F5};
+  assert(run(&view, workspace_cancel, 5) == CAS_UI_SAVE &&
+         view.heap_budget == CAS_ENGINE_HEAP_LARGE);
+  const ax_u32 workspace_default[] = {AX_KEY_F4, AX_KEY_F5, AX_KEY_UP, AX_KEY_F1, AX_KEY_F5};
+  assert(run(&view, workspace_default, 5) == CAS_UI_SAVE &&
+         view.heap_budget == CAS_ENGINE_HEAP_BUDGET);
+  assert(!memcmp(saved_raster, raster, 103u * 256u) &&
+         !memcmp(saved_raster + 115u * 256u, raster[115], 12u * 256u));
   const ax_u32 function_menu[] = {AX_KEY_ON_C, AX_KEY_F4, AX_KEY_DOWN, 50, AX_KEY_F2, AX_KEY_F5};
   assert(run(&view, function_menu, 6) == CAS_UI_SAVE && view.function_mode == 1 &&
          !strcmp(view.expression, "factor("));
@@ -698,6 +718,11 @@ int main(void) {
       assert(run(&view, save, 1) == CAS_UI_SAVE);
     }
     assert(run(&view, menu_cancel, 3) == CAS_UI_SAVE);
+    view = fresh();
+    assert(run(&view, workspace_large, 5) == CAS_UI_SAVE &&
+           view.heap_budget == CAS_ENGINE_HEAP_LARGE);
+    assert(run(&view, workspace_cancel, 5) == CAS_UI_SAVE &&
+           view.heap_budget == CAS_ENGINE_HEAP_LARGE);
     assert(native_calls > calls_before);
     assert(native_fonts == 2 ? chinese_calls > chinese_before : chinese_calls == chinese_before);
   }
@@ -758,6 +783,9 @@ int main(void) {
   unsigned before_calls = surface_calls;
   struct cas_view bad = view;
   bad.cursor = 999;
+  assert(cas_ui_entry(&api, &bad) == AX_E_TYPE && surface_calls == before_calls);
+  bad = view;
+  bad.heap_budget = 65536;
   assert(cas_ui_entry(&api, &bad) == AX_E_TYPE && surface_calls == before_calls);
   bad = view;
   bad.command_history.count = HISTORY_COUNT + 1;

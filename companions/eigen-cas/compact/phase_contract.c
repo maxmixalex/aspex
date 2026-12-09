@@ -26,6 +26,8 @@ ax_u32 fixture_file_open, fixture_file_peak, fixture_reads, fixture_phase_peak;
 ax_u32 fixture_arena_offset;
 ax_u32 fixture_heap_budget;
 ax_u32 fixture_io_checks;
+/* Optional capacity fixture injection. Zero leaves every existing case intact. */
+ax_u32 fixture_fail_after_allocation;
 struct record {
   ax_u32 api_peak, engine_peak, polls, publish, reads, status, allocations;
 } fixture_records[32];
@@ -36,6 +38,8 @@ struct io_record {
 } fixture_io, fixture_io_records[32];
 static void* allocate(void* context, ax_u32 bytes) {
   (void)context;
+  if (fixture_fail_after_allocation && fixture_calls >= fixture_fail_after_allocation)
+    return NULL;
   if (bytes > UINT32_MAX - 15)
     return 0;
   bytes = (bytes + 15) & ~15u;

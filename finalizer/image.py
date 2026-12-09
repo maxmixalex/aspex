@@ -27,10 +27,10 @@ from finalizer.profile import (
 )
 from firmware.build_image import align, checked_patch, checksum_command, sha
 from firmware.compatibility import check as check_compatibility
-from firmware.compatibility import load_profile
+from firmware.compatibility import load_profile, profile_bytes
 from firmware.host_load import find_host_load
 from firmware.sb_gate import GateReport, aes, crc_mpeg, inspect
-from tools.json_data import load_object, object_value
+from tools.json_data import int_value, load_object, object_value
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -206,6 +206,51 @@ def build(original: Path, fence: Path, output: Path) -> dict[str, object]:
                 assert a["args"][:2] == b["args"][:2]
         target = output / "aspex-finalizer-diagnostic-rev19148.sb"
         target.write_bytes(result)
+        # An observer consumes only these exact source/image-bound addresses.
+        # Capturing a marker is evidence of natural execution, never permission
+        # to jump into one, call an original service or replace its result.
+        symbols = object_value(manifest["symbols"])
+        points = {}
+        for name in (
+            "ax_fence_entry",
+            "ax_fence_allocate",
+            "ax_fence_run",
+            "ax_fence_probe_record",
+            "ax_fence_released",
+            "ax_fence_park",
+        ):
+            address = int_value(symbols[name]) & ~1
+            points[name] = {
+                "address": address,
+                "bytes_hex": bytes(hvmi[address - BASE : address - BASE + 8]).hex(),
+            }
+        for name, raw_address in object_value(manifest["external_calls"]).items():
+            address = int_value(raw_address) & ~1
+            section_name = "host" if address < 0x100000 else "hvmi"
+            points[name] = {
+                "address": address,
+                "bytes_hex": profile_bytes(
+                    new, candidate_gate, BASE, section_name, address, 8
+                ).hex(),
+            }
+        points["forbidden_original_resume"] = {
+            "address": ENTRY_HOOK_VA + 8,
+            "bytes_hex": bytes(hvmi[ENTRY_HOOK_VA + 8 - BASE : ENTRY_HOOK_VA + 16 - BASE]).hex(),
+        }
+        observation = {
+            "schema": "aspex.finalizer.observation-bindings.v1",
+            "stage": STAGE,
+            "candidate_sha256": sha(result),
+            "binary_sha256": sha(addon),
+            "elf_sha256": manifest["elf_sha256"],
+            "points": points,
+            "arena_bytes": 20480,
+            "stack_bytes": 16384,
+            "prefix_bytes": 4096,
+            "physical_device_acceptance": False,
+            "model_execution_observed": False,
+        }
+        (output / "observation-bindings.json").write_text(json.dumps(observation, indent=2) + "\n")
         report.update(
             status="built-and-verified",
             original_sha256=sha(data),
@@ -230,6 +275,7 @@ def build(original: Path, fence: Path, output: Path) -> dict[str, object]:
             applications_linked=[],
             journal_linked=False,
             uninstall_apply_available=False,
+            observation_bindings_sha256=sha((output / "observation-bindings.json").read_bytes()),
             limits=[
                 "Offline image only; no installation, original-OS execution or physical acceptance.",
                 "This immutable diagnostic fence has no backup transport, journal or deletion path.",

@@ -42,6 +42,19 @@ and structural editing retain a 38-pixel pane so integral and sum bounds remain
 visible; result-text paging follows the remaining three or four rows. Literal expressions
 and function names keep their exact case, including with the ASCII fallback.
 
+While Tools is open, F5 Memory opens the workspace selector. Up/Down chooses
+32 KiB or 48 KiB, F1/Enter applies, and F6/ON cancels without changing the
+previous choice. Applying preserves the expression, result and current variables.
+F5 Save on the calculation screen persists the choice with the session; older
+sessions default to 32 KiB. This is the engine's allocation ceiling. The original
+allocator can refuse memory before it is reached; failure returns to the UI with
+the previous bindings intact. There is no automatic repeat or silent budget change.
+
+工具页按 F5“空间”选择 32 KiB 或 48 KiB，上下选择，F1 应用，F6 或 ON 取消。
+应用后保留当前算式、结果和变量；回计算页保存会话后，下次启动保留所选值。
+旧会话默认使用 32 KiB。这是计算引擎的分配上限，并非可用物理内存读数；
+原厂分配器仍可能提前拒绝，失败后回到界面并保留原有变量，不会自动重复计算。
+
 | Control | Action outside the Tools menu |
 | --- | --- |
 | F1 / Enter | Evaluate; return to Calculate so the new result is visible |
@@ -130,8 +143,9 @@ checked history I/O. The two-argument `cas_ui_entry` remains a fixture-compatibl
 entry with complete history disabled. It returns
 `CAS_UI_EVALUATE`, `CAS_UI_SAVE`, `CAS_UI_SAVE_EXIT`, or `CAS_UI_EXIT_UNSAVED`
 after its drawing and input stacks have unwound and temporary history owners
-have been released. Internal phase ABI `0x10001` adds two plain history flags;
-the 9,372-byte host `cas_view` contains no pointers. Matched supervisor and UI
+have been released. Internal phase ABI `0x10002` includes the two plain history
+flags and selected heap ceiling; the 9,376-byte host `cas_view` (9,248 bytes on
+ARM) contains no pointers. Matched supervisor and UI
 resources must be rebuilt together. Each entry validates it and reconstructs
 its local math tree; incomplete natural input remains editable and a failed
 serialization preserves the previous expression. Layout/source-span scratch,

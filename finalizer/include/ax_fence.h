@@ -19,6 +19,12 @@
 #define AX_FENCE_QUEUE_READY UINT32_C(1)
 #define AX_FENCE_TIMER_READY UINT32_C(2)
 #define AX_FENCE_SCANNER_REQUESTED UINT32_C(4)
+#define AX_FENCE_STACK_BYTES UINT32_C(16384)
+#define AX_FENCE_ARENA_PREFIX UINT32_C(4096)
+#define AX_FENCE_ARENA_BYTES (AX_FENCE_ARENA_PREFIX + AX_FENCE_STACK_BYTES)
+#define AX_FENCE_STACK_CANARY UINT32_C(0x464e4341)
+#define AX_FENCE_DIRECTORY_END UINT32_C(0xf030501f)
+#define AX_FENCE_MAX_ENTRIES UINT32_C(65536)
 
 struct ax_fence_state {
   uint32_t magic;
@@ -55,7 +61,38 @@ struct ax_fence_ops {
 int32_t ax_fence_prepare(struct ax_fence_state* state, const struct ax_fence_ops* ops,
                          int32_t fs_status, uint32_t incoming_sp, uint32_t incoming_lr);
 int32_t ax_fence_poll(struct ax_fence_state* state, const struct ax_fence_ops* ops);
-void ax_fence_run(int32_t fs_status, uint32_t incoming_sp, uint32_t incoming_lr);
+/* The primary entry stack is used only for allocation and final raw release.
+ * The guarded arena owns its prefix and a separate 16 KiB descending stack.
+ * A zero run result retains the entire arena and parks on its owned stack. */
+void* ax_fence_allocate(uint32_t incoming_sp);
+uint32_t ax_fence_run(int32_t fs_status, uint32_t incoming_sp, uint32_t incoming_lr, void* arena);
+
+struct ax_fence_directory_entry {
+  uint8_t attributes, padding[3];
+  uint32_t size, opaque, next;
+  uint8_t alias[16];
+  uint32_t location[2];
+};
+struct ax_fence_inventory {
+  int32_t first_status, next_status, close_status, status, handle;
+  uint32_t seen, owns_handle, directory_end_observed;
+};
+struct ax_fence_inventory_ops {
+  int32_t (*first)(struct ax_fence_directory_entry*, const char*);
+  int32_t (*next)(int32_t, struct ax_fence_directory_entry*);
+  int32_t (*close)(int32_t);
+  void (*record)(const struct ax_fence_inventory*, const struct ax_fence_directory_entry*);
+};
+/* Raw original root-directory observations only, without LongName, file open,
+ * content capture, repair, writes or permission to mutate. Every successful
+ * first() transfers exactly one handle; even a failed traversal closes once.
+ * A close failure retains ownership uncertainty and never permits release. */
+void ax_fence_inventory(struct ax_fence_inventory*, const struct ax_fence_inventory_ops*,
+                        struct ax_fence_directory_entry*);
+void ax_fence_probe_record(const struct ax_fence_inventory*,
+                           const struct ax_fence_directory_entry*);
 
 _Static_assert(sizeof(struct ax_fence_state) == 60, "fence diagnostic layout");
+_Static_assert(sizeof(struct ax_fence_directory_entry) == 40, "original directory entry");
+_Static_assert(sizeof(struct ax_fence_inventory) == 32, "read-only inventory diagnostics");
 #endif

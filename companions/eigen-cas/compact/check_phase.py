@@ -40,7 +40,12 @@ class ArmMachine(Protocol):
     def reg_read(self, register: int) -> int: ...
     def reg_write(self, register: int, value: int) -> None: ...
     def hook_add(
-        self, kind: int, callback: Callable[[ArmMachine, int, int, object], None]
+        self,
+        kind: int,
+        callback: Callable[[ArmMachine, int, int, object], None],
+        *,
+        begin: int = 1,
+        end: int = 0,
     ) -> int: ...
     def emu_start(self, begin: int, until: int, *, count: int = 0) -> None: ...
 

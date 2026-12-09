@@ -43,6 +43,7 @@ static struct cas_notebook notebook;
 static int display_failed;
 static struct axui chrome;
 static unsigned tools_open, tool_choice, calculating;
+static unsigned workspace_open, workspace_choice;
 static unsigned objects_open, object_choice;
 static struct cas_object_provider original_objects;
 /* Rebuilt for each result frame; no preference or borrowed pointer survives. */
@@ -675,12 +676,32 @@ static void draw_status(void) {
 static void draw_chrome(void) {
   axui_header(&chrome, "Eigen CAS");
   chrome_text(168, 0, 84,
-              objects_open ? label("Original objects", "原厂变量")
+              workspace_open ? label("Workspace", "工作空间")
+              : objects_open ? label("Original objects", "原厂变量")
               : tools_open
                   ? label("Tools", "工具")
                   : label(mode_names[view->function_mode], mode_names_zh[view->function_mode]),
               AX_LCD_WHITE);
   axui_fill(&chrome, 0, 115, 256, 12, AX_LCD_WHITE);
+  if (workspace_open) {
+    axui_fill(&chrome, 0, 12, 256, 103, AX_LCD_WHITE);
+    section(12, label("Calculation workspace", "计算工作空间"), NULL);
+    for (unsigned i = 0; i < 2; ++i) {
+      int y = 30 + (int)i * 18;
+      axui_fill(&chrome, 4, y, 248, 16, i == workspace_choice ? AX_LCD_DARK : AX_LCD_WHITE);
+      chrome_text(8, y + 2, 240,
+                  i ? label("48 KiB / Larger calculations", "48 KiB／较大的计算")
+                    : label("32 KiB / Default", "32 KiB／默认"),
+                  i == workspace_choice ? AX_LCD_WHITE : AX_LCD_BLACK);
+    }
+    chrome_text(8, 75, 240, label("Save keeps this choice", "保存会话时保留此选择"), AX_LCD_DARK);
+    chrome_text(8, 91, 240,
+                label("Memory errors keep previous variables", "内存不足时保留原有变量"),
+                AX_LCD_DARK);
+    const char* keys[6] = {label("Apply", "应用"), "", "", "", "", label("Cancel", "取消")};
+    axui_softkeys(&chrome, keys);
+    return;
+  }
   if (objects_open) {
     draw_objects();
     return;
@@ -696,8 +717,9 @@ static void draw_chrome(void) {
       chrome_text(8, y, 240, label(mode_names[i], mode_names_zh[i]),
                   i == tool_choice ? AX_LCD_WHITE : AX_LCD_BLACK);
     }
-    const char* keys[6] = {label("Select", "选择"), "", "",
-                           label("Back", "返回"),   "", label("Cancel", "取消")};
+    const char* keys[6] = {
+        label("Select", "选择"), "", "", label("Back", "返回"), label("Memory", "空间"),
+        label("Cancel", "取消")};
     axui_softkeys(&chrome, keys);
     return;
   }
@@ -766,7 +788,7 @@ static void draw(void) {
     previous_valid = 0;
   previous_input_height = height;
   axg_fill(&canvas, (struct axg_rect){0, 0, 256, 127}, 0);
-  if (!tools_open && !objects_open) {
+  if (!tools_open && !objects_open && !workspace_open) {
     draw_input();
     draw_result();
   }
@@ -776,7 +798,8 @@ static void draw(void) {
   draw_chrome();
   /* Native-font lists and placeholders overlap the mono canvas. Repaint the
    * next frame completely so leaving them cannot retain gray or text pixels. */
-  if (tools_open || objects_open || picker() || view->function_mode == 6 || result_empty())
+  if (tools_open || objects_open || workspace_open || picker() || view->function_mode == 6 ||
+      result_empty())
     previous_valid = 0;
   if (chrome.status) {
     display_failed = 1;
@@ -892,6 +915,7 @@ static int valid_view(void) {
       !bounded(view->message, sizeof(view->message)) || view->function_mode > 6 ||
       view->natural > 1 || view->result_text > 1 || view->save_failed > 1 ||
       view->notebook_available > 1 || view->notebook_pending > 1 ||
+      (view->heap_budget != CAS_ENGINE_HEAP_BUDGET && view->heap_budget != CAS_ENGINE_HEAP_LARGE) ||
       view->command_history.count > HISTORY_COUNT || view->matrix_rows < 2 ||
       view->matrix_rows > AXD_MAX_MATRIX || view->matrix_columns < 2 ||
       view->matrix_columns > AXD_MAX_MATRIX || view->answer_page > CAS_ANSWER_BYTES / 3u)
@@ -943,6 +967,7 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
                               .version = CAS_PHASE_VERSION,
                               .bytes = sizeof(*view),
                               .initialized = 1,
+                              .heap_budget = CAS_ENGINE_HEAP_BUDGET,
                               .expression = "1/3+1/6",
                               .cursor = 7,
                               .matrix_rows = 2,
@@ -969,6 +994,7 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
   load_notebook();
   previous_valid = display_failed = 0;
   tools_open = tool_choice = calculating = 0;
+  workspace_open = workspace_choice = 0;
   objects_open = object_choice = 0;
   original_objects = (struct cas_object_provider){0};
   int redraw = 1;
@@ -983,6 +1009,19 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
     if (key == AX_KEY_NONE || key == AX_KEY_INTERNAL)
       continue;
     redraw = 1;
+    if (workspace_open) {
+      if (key == AX_KEY_UP || key == AX_KEY_DOWN)
+        workspace_choice ^= 1u;
+      else if (key == AX_KEY_F1 || key == KEY_ENTER) {
+        view->heap_budget = workspace_choice ? CAS_ENGINE_HEAP_LARGE : CAS_ENGINE_HEAP_BUDGET;
+        workspace_open = 0;
+        message("Workspace changed; Save keeps choice", "工作空间已改变；保存后保留");
+      } else if (key == AX_KEY_F6 || key == AX_KEY_ON_C || key == AX_KEY_F4) {
+        workspace_open = 0;
+        tools_open = key == AX_KEY_F4;
+      }
+      continue;
+    }
     if (objects_open) {
       if (key == AX_KEY_F1 || key == AX_KEY_F2 || key == KEY_ENTER)
         import_object();
@@ -1000,7 +1039,11 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
       continue;
     }
     if (tools_open) {
-      if (key == AX_KEY_UP || key == AX_KEY_DOWN)
+      if (key == AX_KEY_F5) {
+        workspace_choice = view->heap_budget == CAS_ENGINE_HEAP_LARGE;
+        tools_open = 0;
+        workspace_open = 1;
+      } else if (key == AX_KEY_UP || key == AX_KEY_DOWN)
         tool_choice = (tool_choice + (key == AX_KEY_DOWN ? 1u : TOOL_COUNT - 1u)) % TOOL_COUNT;
       else if (key == AX_KEY_F1 || key == KEY_ENTER) {
         if (tool_choice == 7) {

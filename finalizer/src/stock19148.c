@@ -6,6 +6,40 @@
 struct stock_context {
   uint32_t surface[12];
 };
+struct arena_prefix {
+  struct stock_context stock;
+  struct ax_fence_state state;
+  struct ax_fence_inventory inventory;
+  struct ax_fence_directory_entry entry;
+};
+
+void* ax_fence_allocate(uint32_t incoming_sp) {
+  void* owner = 0;
+  int32_t status = ((int32_t (*)(void**, uint32_t, uint32_t, uint32_t))0xEF4C1u)(
+      &owner, AX_FENCE_ARENA_BYTES, 1, 2);
+  /* Failed allocation can leave a rollback value in owner; it is not ours. */
+  if (status || !owner)
+    return 0;
+  uint32_t address = (uint32_t)owner;
+  if ((address & 7u) || address > UINT32_MAX - AX_FENCE_ARENA_BYTES ||
+      (address <= incoming_sp && incoming_sp - address < AX_FENCE_ARENA_BYTES) ||
+      ((int32_t (*)(void*, uint32_t))0xEF3D1u)(owner, AX_FENCE_ARENA_BYTES)) {
+    ((void (*)(void*))0xEF50Fu)(owner);
+    return 0;
+  }
+  /* Only owned bytes are written. Keep a separate low-stack canary and leave
+   * the first 4 KiB for persistent diagnostic state outside the call stack. */
+  volatile uint32_t* words = owner;
+  for (uint32_t i = 0; i < AX_FENCE_ARENA_BYTES / 4; ++i)
+    words[i] = 0xa5a5a5a5u;
+  words[AX_FENCE_ARENA_PREFIX / 4] = AX_FENCE_STACK_CANARY;
+  return owner;
+}
+
+__attribute__((noinline)) void ax_fence_probe_record(const struct ax_fence_inventory* inventory,
+                                                     const struct ax_fence_directory_entry* entry) {
+  __asm__ volatile("" : : "r"(inventory), "r"(entry) : "memory");
+}
 
 static int32_t cwd(void* context) {
   (void)context;
@@ -14,7 +48,7 @@ static int32_t cwd(void* context) {
 
 static int32_t surface(void* context) {
   struct stock_context* stock = context;
-  /* Own a flat, parentless surface on the fenced primary-thread stack. The
+  /* Own a flat, parentless surface in the guarded private arena. The
    * original pixel path reads only this prefix and the fixed original buffer.
    * Never dereference the heap-owned G0 pointer at 0x91A8, invoke its complete
    * constructor, or copy a possibly damaged original object. */
@@ -118,24 +152,39 @@ static void paint(void* context, const struct ax_fence_state* state) {
   text(stock, 4, 118, "NO UNINSTALL ACTION AVAILABLE");
 }
 
-void ax_fence_run(int32_t fs_status, uint32_t incoming_sp, uint32_t incoming_lr) {
-  struct stock_context stock;
-  struct ax_fence_state state;
-  const struct ax_fence_ops ops = {sizeof(struct ax_fence_ops),
-                                   &stock,
-                                   cwd,
-                                   surface,
-                                   display,
-                                   keyboard,
-                                   reason,
-                                   key_wait,
-                                   paint};
-  if (ax_fence_prepare(&state, &ops, fs_status, incoming_sp, incoming_lr) != AX_FENCE_OK)
-    return;
-  while (ax_fence_poll(&state, &ops) == AX_FENCE_OK) {
+uint32_t ax_fence_run(int32_t fs_status, uint32_t incoming_sp, uint32_t incoming_lr, void* arena) {
+  struct arena_prefix* owned = arena;
+  struct stock_context* stock = &owned->stock;
+  struct ax_fence_state* state = &owned->state;
+  const struct ax_fence_ops ops = {
+      sizeof(struct ax_fence_ops), stock, cwd, surface, display, keyboard, reason, key_wait, paint};
+  volatile uint8_t* inventory_bytes = (volatile uint8_t*)&owned->inventory;
+  for (uint32_t i = 0; i < sizeof(owned->inventory); ++i)
+    inventory_bytes[i] = 0;
+  owned->inventory.first_status = AX_FENCE_E_UNAVAILABLE;
+  owned->inventory.close_status = AX_FENCE_E_UNAVAILABLE;
+  owned->inventory.status = AX_FENCE_E_UNAVAILABLE;
+  owned->inventory.handle = -1;
+  if (ax_fence_prepare(state, &ops, fs_status, incoming_sp, incoming_lr) != AX_FENCE_OK)
+    return 1;
+  if ((state->flags & (AX_FENCE_FS_READY | AX_FENCE_CWD_READY)) ==
+      (AX_FENCE_FS_READY | AX_FENCE_CWD_READY)) {
+    const struct ax_fence_inventory_ops io = {
+        (int32_t (*)(struct ax_fence_directory_entry*, const char*))0x3B0D59u,
+        (int32_t (*)(int32_t, struct ax_fence_directory_entry*))0x3B0BA9u,
+        (int32_t (*)(int32_t))0x28F59u, ax_fence_probe_record};
+    ax_fence_inventory(&owned->inventory, &io, &owned->entry);
   }
-  /* The assembly caller parks permanently; never return to original restore. */
+  while (ax_fence_poll(state, &ops) == AX_FENCE_OK)
+    if (state->last_key == 5u && !owned->inventory.owns_handle)
+      break; /* Ordinary F6 terminates only this diagnostic invocation. */
+  /* Never free with an uncertain original handle or a damaged stack bound.
+   * Both outcomes park permanently; neither resumes manager restoration. */
+  return !owned->inventory.owns_handle &&
+         ((volatile uint32_t*)arena)[AX_FENCE_ARENA_PREFIX / 4] == AX_FENCE_STACK_CANARY;
 }
 
 _Static_assert(sizeof(struct stock_context) == 48, "owned flat surface prefix");
 _Static_assert(sizeof(struct ax_fence_ops) == 36, "ARM internal operation table");
+_Static_assert(sizeof(struct arena_prefix) < AX_FENCE_ARENA_PREFIX,
+               "arena state leaves owned stack");

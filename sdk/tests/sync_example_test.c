@@ -2,9 +2,16 @@
 #define main sync_library_contract_main
 #include "sync_test.c"
 #undef main
+#ifdef ASPEX_TEST_CPP_SYNC
+#include "aspex_display.h"
+#include "aspex_sdk.h"
+extern int aspex_cpp_sync_example(void);
+#define sync_example_main aspex_cpp_sync_example
+#else
 #define main sync_example_main
 #include "../examples/sync-progress/main.c"
 #undef main
+#endif
 
 static unsigned acquisition, fail_acquisition, cancel_after, key_calls;
 static unsigned live_bytes, peak_bytes, peak_mutexes, peak_tasks, presents, drawings;

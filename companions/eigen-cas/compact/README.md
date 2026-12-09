@@ -58,8 +58,14 @@ its temporary file and releases every cache/allocation before returning. No
 history code, handle or cache is resident in the calculation phase.
 [NOTEBOOK.md](NOTEBOOK.md) documents bounds, storage checks and failure handling.
 
-The declared stack remains 16 KiB. Production engine allocation budget is
-32 KiB, parser nesting is 64, the evaluator stack is 500 pointers and the work
+The declared stack remains 16 KiB. Production engine allocation budget defaults to
+32 KiB; Tools → Memory offers an explicit 48 KiB setting for larger calculations.
+Save keeps this choice in the existing CRC session record. Older sessions and
+invalid preference records use 32 KiB. The choice is an allocation ceiling,
+not a claim about free physical RAM. Allocation remains lazy and an original
+allocator refusal still preserves variables and returns to the UI. No automatic
+retry changes the selected budget or repeats an expensive calculation.
+Parser nesting is 64, the evaluator stack is 500 pointers and the work
 limit is one million cooperative polls. ON/C cancels and F6 requests cancellation
 followed by save/exit. Polls occur every 64 work checks; they are not a hard
 instruction/time deadline. The allocator and original OS may refuse a request
@@ -86,6 +92,7 @@ python companions/eigen-cas/compact/check_engine.py build/cas-compact
 python sdk/tests/check_overlay.py
 python companions/eigen-cas/compact/check_phase.py build/cas-compact
 python companions/eigen-cas/compact/check_phase.py build/cas-compact --offset 4096
+python companions/eigen-cas/compact/check_capacity.py build/cas-compact --out build/cas-compact/capacity-contract
 ```
 
 Set `ARM_SYSROOT` to the pinned GCC 14.2.1/newlib `usr` directory when it is not
@@ -117,18 +124,28 @@ remain inside the compiled C contract.
 The engine's private allocator groups small objects into 1,984-byte public API
 requests, with exact larger requests when necessary. It coalesces adjacent free
 blocks, grows `realloc` in place when possible, and releases an arena as soon as
-its last object is freed. The 32 KiB Eigenmath budget still charges every live
+its last object is freed. The selected Eigenmath budget still charges every live
 object and its tracking header; arena alignment and spare capacity remain
 additional real memory demand. The tracking header uses explicit alignment
 instead of storing an unused `max_align_t` object. The supervisor retains its
 existing direct allocator, and the engine registers no deferred callbacks.
 Allocation failure preserves the previous session. These changes reduce public
-allocation count and metadata; they do not enlarge the budget or infer malloc
+allocation count and metadata; they do not infer malloc
 availability from a free-page counter. The host allocator contract checks
 misaligned provider addresses, failed expansion, coalescing, repeated lifecycle
 cleanup, provider release errors and 50,000 bounded randomized operations.
 Ordinary contract evaluations use the same 32 KiB engine allocation budget as
-the supervisor; the deliberate 256-byte allocation-failure case remains separate.
+the default supervisor setting; the deliberate 256-byte allocation-failure case remains separate.
+
+The separate `check_capacity.py` gate runs the same production engine and leaf
+math modules at both selectable limits. `mod(2^100000,97)` must report quota OOM
+at 32 KiB and exactly `61` at 48 KiB, using more than 32 KiB of charged engine
+allocations. It also checks an assignment followed by OOM, cancellation,
+an injected public allocator refusal, restored `a+1` results, explicit return to
+32 KiB, a guarded 16 KiB stack, and zero remaining owners after every case.
+The provider is synthetic; these results do not establish original-OS capacity
+or physical-device margins. Completed cases are written separately so a host
+instruction limit cannot erase earlier observations.
 
 The generated-engine host contract separately applies AddressSanitizer and
 UndefinedBehaviorSanitizer to exact mathematics, matrices, nested calculus,

@@ -123,6 +123,7 @@ jobs:
         run: |
           poetry run python companions/eigen-cas/compact/check_phase.py build/ci-cas
           poetry run python companions/eigen-cas/compact/check_phase.py build/ci-cas --offset 4096
+          poetry run python companions/eigen-cas/compact/check_capacity.py build/ci-cas --out build/ci-cas/capacity-contract
       - name: Verify isolated corresponding-source rebuild and package the matched companion
         run: poetry run python companions/eigen-cas/compact/bundle.py --build build/ci-cas --out dist/ci-cas
       - name: Retain companion binaries with their complete corresponding source briefly

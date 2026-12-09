@@ -41,8 +41,8 @@ libgcc, libc, exact GCC 14.2.1 version and default multilib before using C++.
 | Ordinary `new` failure | Terminal application exit value **125**; it does not throw `std::bad_alloc` or unwind C++ frames. |
 | Library contract failure routed through `abort` | Terminal exit value **134**; not a process signal or operating-system shutdown. |
 | Exceptions and RTTI | Disabled by compiler flags; forbidden runtime dependencies reject the linked image. |
-| TLS and threads | Unavailable. TLS sections reject each input object before section GC; thread/atomic runtime helpers reject the surviving linked image. |
-| Static initialization guards | Thread-safe guards are disabled. This is one synchronous foreground invocation, not a concurrent C++ runtime. |
+| Compiler TLS and standard-library threads | Unavailable. TLS sections reject each input object before section GC; thread/atomic runtime helpers reject the surviving linked image. Explicit original ID6 computation callbacks use the separate SDK contract below. |
+| Static initialization guards | Thread-safe guards are disabled. Complete lazy initialization on the foreground before starting an original computation worker. |
 | Background work, POSIX processes and arbitrary standard-library facilities | Not supplied or implied by the C++17 language mode. Validate a library's actual target dependencies. |
 
 Terminal paths use the target C adapter's `setjmp`/`longjmp` escape. That is a
@@ -52,6 +52,25 @@ callbacks must not be relied on after that escape. The C adapter still flushes
 streams and closes descriptors; the Runtime then reclaims invocation-owned
 memory. Prefer `nothrow` and explicit returns where recovery or RAII cleanup is
 required. Do not move borrowed pointers or objects beyond the invocation.
+
+## Explicit original-OS computation workers
+
+[`aspex_sync.hpp`](include/aspex_sync.hpp) provides borrowed C++ views for the
+existing semaphore, typed queue, event and timer objects. The independent
+[C++ background tasks example](examples/cpp-sync/README.md) uses two original
+ID6 workers and one explicitly owned periodic notifier. Its workers use only
+integer operations, existing buffers and permitted synchronization calls;
+the C/C++ library remains a synchronous foreground service. This adds no
+standard-library threading runtime or resident Core code.
+
+The views do not allocate or destroy native resources. The application retains
+their backing state until every worker has joined and explicit destruction
+succeeds. BUSY or failed cleanup retains its argument block and AXF. A typed
+queue accepts trivially copyable elements, derives capacity from its real array
+and rejects a view with the wrong element size. Worker `malloc/new`, newlib,
+stdio, files, compiler TLS and lazy local-static construction are not enabled
+by including the header. The C++ build receipt keeps `threads: false` for the
+standard runtime and separately records the explicit ID6 callback contract.
 
 The profile uses the pinned nano libstdc++/libsupc++ archives with
 `-fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-use-cxa-atexit`.
@@ -132,8 +151,13 @@ ARM/soft-float 多库的哈希；不会使用其他目标架构的库。
 不是可移植的 C++ 异常展开，不能依赖此时执行自动对象、全局析构或用户清理。
 C 适配器仍刷新流并关闭描述符，随后由 Runtime 回收调用作用域内的内存。
 
-异常、RTTI、TLS、线程和线程安全静态初始化均不提供；对象和链接映像审计会拒绝
-相关不支持的依赖。C++17 模式不代表完整宿主 C++ 标准库。独立 ARM 夹具验证了
+异常、RTTI、编译器 TLS、标准库线程和线程安全静态初始化均不提供；对象和链接映像
+审计会拒绝相关不支持的依赖。可选 [`aspex_sync.hpp`](include/aspex_sync.hpp) 为原厂
+ID6 计算回调提供信号量、类型化队列、事件和 timer 的借用视图；独立
+[C++ 后台任务示例](examples/cpp-sync/README.md) 展示完整取消、join 与资源保留。
+后台仍限整数、已有缓冲和 ID6 同步，不能因此使用 newlib、malloc/new、stdio 或
+懒初始化静态对象。视图不自动释放原厂资源，BUSY 时必须保留底层状态和代码。
+C++17 模式不代表完整宿主 C++ 标准库。独立 ARM 夹具验证了
 正常 RAII、可恢复失败、终止失败、文件关闭、内存归属、逻辑绘图及退出时恢复原厂界面；`managed_redraw` 不是显示提交，
 但不替代原厂系统会话、真实 LCD 或实体机验收。独立 SDK 带齐构建源码、`.hpp`
 及依赖锁，工具链和库归档仍单独获取。

@@ -7,6 +7,12 @@ registry or background task at initialization. The public `ax_sync_init`
 validates the service descriptor, table extent and every required callback.
 Missing or malformed providers fail without changing its output.
 
+C++17 clients can include `aspex_sync.hpp` for borrowed semaphore, typed queue,
+event and timer views. Their backing objects and lifecycle are exactly the C
+contract below; a temporary view's destructor does not release any native
+resource. See the [C++ example](examples/cpp-sync/README.md) for cancellation,
+join and retained ownership with the synchronous C++ library profile.
+
 All library objects and queue storage belong to the caller. On 32-bit ARM,
 `ax_sync` is 8 bytes, a semaphore 20, a queue 32, event bits 16, and a timer 36.
 Each semaphore, queue or event object owns one native mutex; a timer owns its
@@ -115,6 +121,10 @@ FIFO、事件位和周期通知任务。初始化不启动后台任务；每个�
 互斥锁，timer 使用独立控制锁。ARM 对象大小依次为上下文 8 字节、信号量 20、
 队列 32、事件 16、timer 36；队列缓冲由调用者提供。启动 timer 才申请原厂任务
 及其独立栈。库本身不分配堆，也不增加 Runtime 常驻成本。
+
+C++17 可包含 `aspex_sync.hpp` 使用借用视图和类型化队列，参见
+[C++ 后台任务示例](examples/cpp-sync/README.md)。临时视图析构不销毁原厂对象；
+底层状态仍遵循同一 C 生命周期，全部任务退休并显式销毁成功后才能释放。
 
 前台先初始化全部对象，再创建 worker。关闭会取消等待，队列不自动排空；
 全部 worker 成功 join 后才能销毁锁和释放缓冲。BUSY、创建失败或清理失败不代表
