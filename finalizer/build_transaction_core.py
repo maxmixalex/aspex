@@ -49,6 +49,11 @@ STOCK_WORKER_LEASE_SOURCES = (
     "finalizer/transaction/stock_worker_lease.c",
     "finalizer/transaction/stock_worker_native.c",
 )
+STOCK_WORKER_CONTINUITY_SOURCES = (
+    "finalizer/transaction/stock_worker_continuity.c",
+    "finalizer/transaction/stock_continuity_native.c",
+    "finalizer/transaction/stock_worker_native.c",
+)
 FLAGS = (
     "-mcpu=arm926ej-s",
     "-marm",
@@ -98,6 +103,7 @@ def build(
     stock_chain: bool = False,
     stock_boot_quiet: bool = False,
     stock_worker_lease: bool = False,
+    stock_worker_continuity: bool = False,
 ) -> dict[str, Any]:
     if stock_journal and stock_chain:
         raise ValueError("Select exactly one immutable trial entry")
@@ -105,6 +111,8 @@ def build(
         raise ValueError("Boot-quiet prerequisite is confined to the read-only chain trial")
     if stock_worker_lease and not stock_boot_quiet:
         raise ValueError("Original worker lease requires the boot-quiet chain prerequisite")
+    if stock_worker_continuity and (not stock_boot_quiet or stock_worker_lease):
+        raise ValueError("Select the separate continuity candidate with the boot-quiet chain")
     resolved = shutil.which(compiler)
     if resolved is None:
         raise ValueError("Select the pinned ARM compiler")
@@ -120,6 +128,7 @@ def build(
         "stock_chain_adapter_linked": stock_chain,
         "stock_boot_quiet_prerequisite_linked": stock_boot_quiet,
         "stock_worker_lease_linked": stock_worker_lease,
+        "stock_worker_continuity_linked": stock_worker_continuity,
         "stock_purge_adapter_linked": False,
         "deployable_sb": False,
         "guest_executed": False,
@@ -160,6 +169,7 @@ def build(
                 )
                 + (STOCK_BOOT_QUIET_SOURCES if stock_boot_quiet else ())
                 + (STOCK_WORKER_LEASE_SOURCES if stock_worker_lease else ())
+                + (STOCK_WORKER_CONTINUITY_SOURCES if stock_worker_continuity else ())
             )
             dependencies = set(selected_sources) | {
                 "integration/module.ld",
@@ -178,6 +188,8 @@ def build(
                 variant.append("-DASPEX_STOCK_BOOT_QUIET=1")
             if stock_worker_lease:
                 variant.append("-DASPEX_STOCK_WORKER_LEASE=1")
+            if stock_worker_continuity:
+                variant.append("-DASPEX_STOCK_WORKER_CONTINUITY=1")
             for index, source in enumerate(selected_sources):
                 obj = output / f"part-{index}.o"
                 dep = obj.with_suffix(".d")
@@ -331,6 +343,11 @@ def main() -> int:
         action="store_true",
         help="Link original DPC/PMI delayed-suspension ownership for model review",
     )
+    parser.add_argument(
+        "--stock-worker-continuity",
+        action="store_true",
+        help="Link the separate anchored worker/collector lifecycle for model review",
+    )
     args = parser.parse_args()
     result = build(
         args.output,
@@ -339,6 +356,7 @@ def main() -> int:
         stock_chain=args.stock_chain,
         stock_boot_quiet=args.stock_boot_quiet,
         stock_worker_lease=args.stock_worker_lease,
+        stock_worker_continuity=args.stock_worker_continuity,
     )
     print(json.dumps({key: result[key] for key in ("status", "axrt", "private_stack_bytes")}))
     return 0

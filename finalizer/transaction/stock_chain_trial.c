@@ -5,6 +5,9 @@
 #ifdef ASPEX_STOCK_WORKER_LEASE
 #include "ax_stock_worker_lease.h"
 #endif
+#ifdef ASPEX_STOCK_WORKER_CONTINUITY
+#include "ax_stock_worker_continuity.h"
+#endif
 #include "stock_journal_native.h"
 
 /* Natural early-F read-only allocation census. No journal record is created
@@ -28,6 +31,9 @@ struct ax_stock_boot_quiet ax_stock_chain_boot_quiet;
 #endif
 #ifdef ASPEX_STOCK_WORKER_LEASE
 struct ax_stock_worker_lease ax_stock_chain_worker_lease;
+#endif
+#ifdef ASPEX_STOCK_WORKER_CONTINUITY
+struct ax_stock_worker_continuity ax_stock_chain_worker_continuity;
 #endif
 #define TRIAL_LINKS 8192u
 struct ax_stock_chain_link ax_stock_chain_trial_links[TRIAL_LINKS];
@@ -59,6 +65,11 @@ int32_t ax_stock_chain_trial(void) {
 #ifdef ASPEX_STOCK_WORKER_LEASE
   status = ax_stock_worker_acquire(&ax_stock_chain_worker_lease);
   if (recorded(9, status))
+    return status;
+#endif
+#ifdef ASPEX_STOCK_WORKER_CONTINUITY
+  status = ax_stock_continuity_acquire(&ax_stock_chain_worker_continuity);
+  if (recorded(12, status))
     return status;
 #endif
   status = ax_stock_journal_acquire(&s->owner, transaction);
@@ -125,6 +136,16 @@ int32_t ax_stock_chain_trial(void) {
     return status;
   status = ax_stock_worker_release(&ax_stock_chain_worker_lease);
   if (recorded(11, status))
+    return status;
+#endif
+#ifdef ASPEX_STOCK_WORKER_CONTINUITY
+  status = ax_stock_continuity_check(&ax_stock_chain_worker_continuity);
+  if (recorded(13, status))
+    return status;
+  if (s->directory_live || s->unknown_open_owner || !s->directory_close_attempted)
+    return recorded(14, AX_REMOVAL_E_RECOVERY);
+  status = ax_stock_continuity_release(&ax_stock_chain_worker_continuity, &s->owner);
+  if (recorded(14, status))
     return status;
 #endif
 #ifdef ASPEX_STOCK_BOOT_QUIET

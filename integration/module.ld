@@ -13,6 +13,7 @@ SECTIONS
     } :code
     .data : ALIGN(8) { *(.data .data.*) . = ALIGN(8); } :writable
     .bss (NOLOAD) : ALIGN(8) { *(.bss .bss.*) *(COMMON) . = ALIGN(8); } :writable
+    PROVIDE(ax_stock_component_last = . - 1);
     ASSERT(!DEFINED(ax_maintenance_package) || SIZEOF(.data) == 0,
            "Shell resource must be the complete initialized-image tail")
     /DISCARD/ : { *(.comment) *(.note*) *(.ARM.exidx*) *(.ARM.extab*) }
