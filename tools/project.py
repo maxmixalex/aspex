@@ -36,7 +36,13 @@ from runtime.tools.axf import parse as parse_application
 from sdk.tests.check_overlay import compile_command as overlay_compile_command
 from services.tests.check_hardware import compile_command as hardware_compile_command
 from storage.check import compile_command as storage_compile_command
+from tests.test_archive_binding import compile_command as archive_binding_compile_command
+from tests.test_archive_binding import (
+    shared_compile_command as archive_binding_shared_compile_command,
+)
+from tests.test_archive_binding_arm import compile_command as archive_binding_arm_compile_command
 from tests.test_archive_sink import archive_compile_command
+from tests.test_archive_ui_arm import compile_command as archive_ui_arm_compile_command
 from tests.test_archive_usb_ui import archive_ui_compile_command
 from tests.test_capsule_channel import compile_command as capsule_channel_compile_command
 from tests.test_catalog_control import compile_command
@@ -758,6 +764,8 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(platform_compile_command(output / "analysis-platform"))
     result.append(archive_compile_command(output / "analysis-archive"))
     result.append(archive_ui_compile_command(output / "analysis-archive-usb-ui"))
+    result.append(archive_binding_compile_command(output / "analysis-archive-binding"))
+    result.append(archive_binding_shared_compile_command(output / "analysis-archive-binding.so"))
     result.append(archive_v2_compile_command(output / "analysis-archive-v2-codec"))
     result.append(msc_tree_compile_command(output / "analysis-msc-tree"))
     result.append(shell_compile_command(output / "analysis-shell"))
@@ -832,6 +840,12 @@ def recorded_commands(output: Path) -> list[list[str]]:
         system_services_compile_command(output / "analysis-services-foreground", True, threads=True)
     )
     compiler = next(command[0] for command in result if "-mcpu=arm926ej-s" in command)
+    result.append(
+        archive_binding_arm_compile_command(output / "analysis-archive-binding.elf", compiler)
+    )
+    result.append(
+        archive_ui_arm_compile_command(output / "analysis-archive-ui-provider.elf", compiler)
+    )
     for mode in ("legacy", "uninstall", "archive", "archive-v2", "archive-v2-ui"):
         result.append(helper_compile_command(output / ("analysis-helper-" + mode), mode, compiler))
     return result
@@ -1176,6 +1190,8 @@ def test_contracts(output: Path, env: dict[str, str]) -> None:
             env,
         )
     run([sys.executable, "-m", "unittest", "tests.test_archive_producer_arm", "-v"], env)
+    run([sys.executable, "-m", "unittest", "tests.test_archive_binding_arm", "-v"], env)
+    run([sys.executable, "-m", "unittest", "tests.test_archive_ui_arm", "-v"], env)
     run(
         [
             sys.executable,

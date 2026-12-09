@@ -1,0 +1,145 @@
+#include "ax_archive_binding.h"
+#include "ax_sha256.h"
+
+static uint32_t get32(const uint8_t* p) {
+  return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+static void put32(uint8_t* p, uint32_t value) {
+  for (uint32_t i = 0; i < 4; ++i)
+    p[i] = (uint8_t)(value >> (i * 8u));
+}
+static void copy(void* output, const void* input, uint32_t bytes) {
+  uint8_t* out = output;
+  const uint8_t* in = input;
+  for (uint32_t i = 0; i < bytes; ++i)
+    out[i] = in[i];
+}
+static uint32_t same(const void* left, const void* right, uint32_t bytes) {
+  const uint8_t *a = left, *b = right;
+  for (uint32_t i = 0; i < bytes; ++i)
+    if (a[i] != b[i])
+      return 0;
+  return 1;
+}
+static void digest(const void* data, uint32_t bytes, uint8_t output[32]) {
+  struct ax_sha256 hash;
+  ax_sha256_begin(&hash);
+  ax_sha256_update(&hash, data, bytes);
+  ax_sha256_end(&hash, output);
+}
+static int32_t assess(const void* identity, uint32_t identity_bytes, const void* open,
+                      uint32_t open_bytes, const struct ax_archive_binding_snapshot* s,
+                      struct ax_archive_v2_identity* id) {
+  if (!identity || !open || !s || !id)
+    return AX_ARCHIVE_V2_E_ARGUMENT;
+  int32_t status = ax_archive_v2_identity_decode(identity, identity_bytes, id);
+  struct ax_archive_v2_open observed;
+  if (!status)
+    status = ax_archive_v2_open_decode(open, open_bytes, id, &observed);
+  if (status)
+    return status;
+  int32_t selected = observed.selected_kind == 1 ? observed.long_result : observed.alias_result;
+  /* Pin the original resident pool before computing a descriptor address. */
+  if (s->descriptor < 0 || s->directory < 0 || s->descriptor == s->directory ||
+      s->descriptor != selected || s->count != AX_ARCHIVE_BINDING_HANDLES ||
+      (uint32_t)s->descriptor >= s->count || (uint32_t)s->directory >= s->count ||
+      s->table != AX_ARCHIVE_BINDING_TABLE ||
+      s->address != s->table + (uint32_t)s->descriptor * 44u || s->thread < 0x1000u ||
+      s->thread > 0x80000u - 156u || (s->thread & 3u) || s->fs_pointer != 0x1f84cu ||
+      s->fs_magic != 0x4d555445u || s->fs_count != 1 || s->fs_owner != s->thread ||
+      s->slot.role != AX_ARCHIVE_V2_SFN || s->slot.index != id->sfn_slot ||
+      s->slot.token_low != id->token_low || s->slot.token_high != id->token_high ||
+      !same(s->slot.raw, (const uint8_t*)identity + 112u, 32))
+    return AX_ARCHIVE_V2_E_BINDING;
+  const uint8_t* h = s->handle;
+  uint32_t cluster = (uint32_t)s->slot.raw[26] | (uint32_t)s->slot.raw[27] << 8 |
+                     (uint32_t)s->slot.raw[20] << 16 | (uint32_t)s->slot.raw[21] << 24;
+  if (h[0] != 1 || (h[1] & 128u) || h[2] != 1 || get32(h + 4) != cluster ||
+      get32(h + 12) != cluster || get32(h + 8) || get32(h + 20) ||
+      get32(h + 28) != s->slot.token_low || get32(h + 32) >= 4096u ||
+      (((uint32_t)h[1] << 12) | get32(h + 32)) != s->slot.token_high || get32(h + 40) != id->size)
+    return AX_ARCHIVE_V2_E_BINDING;
+  return 0;
+}
+int32_t ax_archive_binding_encode(const void* identity, uint32_t identity_bytes, const void* open,
+                                  uint32_t open_bytes, const struct ax_archive_binding_snapshot* s,
+                                  void* output, uint32_t capacity, uint32_t* written) {
+  if (!written)
+    return AX_ARCHIVE_V2_E_ARGUMENT;
+  *written = 0;
+  if (!output)
+    return AX_ARCHIVE_V2_E_ARGUMENT;
+  if (capacity < AX_ARCHIVE_BINDING_BYTES)
+    return AX_ARCHIVE_V2_E_RANGE;
+  struct ax_archive_v2_identity id;
+  int32_t status = assess(identity, identity_bytes, open, open_bytes, s, &id);
+  if (status)
+    return status;
+  uint8_t data[AX_ARCHIVE_BINDING_BYTES] = {0};
+  copy(data, "AXHNDL01", 8);
+  const uint32_t fields[] = {sizeof data,
+                             1,
+                             19148,
+                             id.ordinal,
+                             (uint32_t)s->directory,
+                             (uint32_t)s->descriptor,
+                             s->table,
+                             s->count,
+                             s->address,
+                             s->thread,
+                             s->fs_pointer,
+                             s->fs_magic,
+                             s->fs_count,
+                             s->fs_owner,
+                             s->slot.index,
+                             s->slot.token_low,
+                             s->slot.token_high};
+  for (uint32_t i = 0; i < sizeof fields / sizeof fields[0]; ++i)
+    put32(data + 8u + i * 4u, fields[i]);
+  copy(data + 80, s->slot.raw, 32);
+  copy(data + 112, s->handle, 44);
+  copy(data + 160, id.sha256, 32);
+  digest(open, open_bytes, data + 192);
+  copy(output, data, sizeof data);
+  *written = sizeof data;
+  return 0;
+}
+int32_t ax_archive_binding_decode(const void* data, uint32_t bytes, const void* identity,
+                                  uint32_t identity_bytes, const void* open, uint32_t open_bytes,
+                                  int32_t directory, struct ax_archive_binding_snapshot* output) {
+  if (!data || !output || !identity || !open)
+    return AX_ARCHIVE_V2_E_ARGUMENT;
+  if (bytes != AX_ARCHIVE_BINDING_BYTES)
+    return AX_ARCHIVE_V2_E_RANGE;
+  const uint8_t* p = data;
+  if (!same(p, "AXHNDL01", 8) || get32(p + 8) != bytes || get32(p + 12) != 1 ||
+      get32(p + 16) != 19148 || directory < 0 || get32(p + 24) != (uint32_t)directory ||
+      get32(p + 28) > 0x7fffffffu || get32(p + 76) || get32(p + 156))
+    return AX_ARCHIVE_V2_E_FORMAT;
+  struct ax_archive_binding_snapshot s = {.directory = directory,
+                                          .descriptor = (int32_t)get32(p + 28),
+                                          .table = get32(p + 32),
+                                          .count = get32(p + 36),
+                                          .address = get32(p + 40),
+                                          .thread = get32(p + 44),
+                                          .fs_pointer = get32(p + 48),
+                                          .fs_magic = get32(p + 52),
+                                          .fs_count = get32(p + 56),
+                                          .fs_owner = get32(p + 60),
+                                          .slot = {.index = get32(p + 64),
+                                                   .role = AX_ARCHIVE_V2_SFN,
+                                                   .token_low = get32(p + 68),
+                                                   .token_high = get32(p + 72)}};
+  copy(s.slot.raw, p + 80, 32);
+  copy(s.handle, p + 112, 44);
+  struct ax_archive_v2_identity id;
+  int32_t status = assess(identity, identity_bytes, open, open_bytes, &s, &id);
+  uint8_t open_hash[32];
+  digest(open, open_bytes, open_hash);
+  if (!status && (get32(p + 20) != id.ordinal || !same(p + 160, id.sha256, 32) ||
+                  !same(p + 192, open_hash, 32)))
+    status = AX_ARCHIVE_V2_E_BINDING;
+  if (!status)
+    copy(output, &s, sizeof s);
+  return status;
+}
