@@ -12,6 +12,8 @@ import struct
 from collections.abc import Callable
 from typing import Any, Protocol
 
+from finalizer import usb_environment
+
 EXPECTED_TABLE = (
     0x2A,
     0x105571,
@@ -56,9 +58,11 @@ REGIONS = {
     "usb_flags": (0x1ABC0, 20),
     "connection_mode": (0x11488, 4),
     "monitor": (0x1150C, 44),
+    "msc_task_readiness": (0x193A8, 4),
     "workers": (0x1C3AC, 8),
     "scsi_table": (0x5CF8, 152),
     "msc_state_prefix": (0x34250, 64),
+    **usb_environment.REGIONS,
 }
 
 
@@ -80,7 +84,9 @@ def assess(regions: dict[str, bytes]) -> dict[str, Any]:
     flags = regions["usb_flags"]
     mode = int.from_bytes(regions["connection_mode"], "little")
     monitor = struct.unpack("<11I", regions["monitor"])
+    readiness = int.from_bytes(regions["msc_task_readiness"], "little")
     workers, queue0 = struct.unpack("<2I", regions["workers"])
+    environment = usb_environment.assess(regions, queue0)
     platform = int.from_bytes(flags[12:16], "little")
     initialized, stop, disconnected = flags[16], flags[1], flags[0]
     checks = {
@@ -93,7 +99,9 @@ def assess(regions: dict[str, bytes]) -> dict[str, Any]:
         and monitor[4] == 0x13AD49
         and monitor[2] != 0,
         "monitor_active_list_head_pointer_present": monitor[8] != 0,
+        "msc_task_readiness_published": readiness == 1,
         "original_worker_count_and_queue0_present": 1 <= workers <= 3 and queue0 != 0,
+        "original_worker0_queue_and_task_structure": environment["worker_structure_matches"],
         "supported_connection_mode": mode in (0, 2),
         "initialized_has_device_mode": initialized == 0 or (initialized == 1 and mode == 2),
         "lifecycle_bytes_are_boolean": initialized <= 1 and stop <= 1 and disconnected <= 1,
@@ -101,6 +109,7 @@ def assess(regions: dict[str, bytes]) -> dict[str, Any]:
     return {
         "checks": checks,
         "binding_prerequisites_match": all(checks.values()),
+        "environment": environment,
         "observed": {
             "platform": platform,
             "initialized": initialized,
@@ -129,9 +138,11 @@ def assess(regions: dict[str, bytes]) -> dict[str, Any]:
             ),
             "worker_count": workers,
             "worker0_queue_pointer": queue0,
+            "msc_task_readiness_word": readiness,
             "msc_phase_byte": regions["msc_state_prefix"][30],
         },
         "early_usb_initialization_executed": False,
+        "media_initialization_success_proven": False,
         "timer_created_list_membership_verified": False,
         "timer_wheel_membership_verified": False,
         "timer_callback_retirement_verified": False,

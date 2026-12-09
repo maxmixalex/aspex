@@ -56,11 +56,15 @@ The existing USB layer's early prerequisites are observed separately with
 `python -m finalizer.observe --usb-admission-only ...`. This mode uses the exact
 already installed read-only F candidate, verifies its normal source binding,
 and reads the original platform/lifecycle bytes, all 38 SCSI callback words,
-the complete 44-byte monitor timer, worker count/queue pointer and MSC state prefix twice while stopped at
-the first F instruction. An explicit host stop escapes before `Panel.boot` can
+the complete 44-byte monitor timer, MSC task readiness word, worker count/queue
+pointer and MSC state prefix twice while stopped at the first F instruction.
+It also records the bounded queue, task and registration state described in
+[Early USB environment](early-usb-environment.md). Every region is a fixed RAM
+range; captured pointers are not followed or executed.
+An explicit host stop escapes before `Panel.boot` can
 continue. No F allocation, USB initialization or foreground key is performed.
 A match is only a prerequisite: it does not prove the worker queue object's
-layout, controller initialization, DMA length, callback publication/detach or
+created-list membership, controller initialization, DMA length, callback publication/detach or
 global writer exclusion. Diagnostic capture is neither park nor normal OFF.
 
 The original timer has a name pointer at +4, remaining ticks at +8, period at
@@ -83,6 +87,16 @@ unchanged: it did not read the last two created-list words, execute a USB
 service or establish the complete timer lifecycle. Its old `owner` check label
 was inaccurate and must not be used as an ownership claim. New observations
 require 44 bytes and use the corrected field names.
+
+The MSC task waits for the word at `0x193a8` before invoking its platform
+callbacks. New observations capture that word directly and require the value
+one written by the original boot sequence. Reaching the foreground/F entry
+does not replace this read: the original media-sequence error path can still
+proceed to foreground creation before that setter runs. Conversely, a value
+one alone cannot establish successful current media initialization; a previous
+value could survive an earlier failure. The report therefore keeps
+`media_initialization_success_proven` false. The first frozen run did not
+capture this word and must not be assigned a readiness value retrospectively.
 
 The original timer constructor can leave a timer inactive, but activating the
 original OTG callback early is a separate problem: connection transitions can
