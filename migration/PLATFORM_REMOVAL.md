@@ -54,6 +54,34 @@ separate. The helper and receipt must require matching explicit canonical
 selection, archived original bytes, the settings transformation, and verified
 absence after unlink before claiming complete removal.
 
-A full live uninstall additionally needs a proved original save before the
-complete backup, followed by no normal save after any rewrite. Its original
+A typed-file rewrite path additionally needs a proved original save before the
+complete backup, followed by no normal save after that rewrite. Otherwise a
+still-live original manager could overwrite the converted settings. Original
 firmware restoration and physical transport acceptance are separate gates.
+
+The model-only alternative in `finalizer/catalog_removal.py` and
+`finalizer/catalog_observation.py` observes ordinary original Catalog deletion
+and then allows the original manager to serialize its own state through normal
+SAVE/OFF. It does not apply the converter bytes to hot settings. Its narrow
+selection accepts only the canonical platform removal, no additional command
+unbinding or archived companion deletion. Before the selected-App callback can
+continue, the observer requires a new original read-only open, constructor-bound
+raw identity, complete exact 60-byte read and successful close, plus matching
+live App metadata/body and the original saved Catalog order.
+
+Original deletion attempts types 2, 7 and 8. The observer checks the actual
+UTF-16 unlink paths and the selected raw slot returned by original lookup before
+the unlink mutation. Types 7 and 8 must report absent; resolving any real
+companion slot stops the model before that operation can mutate it. Return
+association uses the original current task and exact stack depths. Original
+Catalog compaction must retain the same other object pointers and names in
+order. Re-entering the platform factory after deletion is rejected because it
+could regenerate the platform entry. The guard attaches before cold boot so an
+already-cached App body does not substitute for a fresh filesystem read.
+
+These are executable observation gates and negative fixtures, not a completed
+native-deletion run or a general storage exclusion guarantee. The selected
+operation must still be independently replayed from raw RSP, followed by normal
+SAVE/OFF and a fresh capture verifying the unselected original data. Verified
+owned-container cleanup, original updater restoration and pure-stock cold
+validation remain separate steps. No physical write path is enabled.

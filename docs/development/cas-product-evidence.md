@@ -140,3 +140,165 @@ the independent partial-interval audit hash is
 `7ed52001c95fe313f07410deea64a38d3d9dd41ddd673a93d820d303f38b289e`.
 The subsequent numeric-page candidate has a different engine and requires its
 own original-OS acceptance; these r13 successes are not transferred to it.
+
+## Numeric matrix pages: completed intervals in an interrupted run
+
+The subsequent r21 candidate ran on the same Core `0x30124` identity above.
+Its AXF is
+`1223120168e91fa2b2ecd2ea0d871d6821c7cc1910ec7c43770f69fc968e7055`;
+its engine is
+`027bca533a15d51d6e9b9e2a36ead234e6e6de48732d6e3b510b4d0a5e859c82`.
+The engine requests 100,231 bytes, or 25 requested pages. The UI request is
+55,591 bytes. The supervisor requests 40,528 bytes before loader alignment,
+including the unchanged 16 KiB stack. The numerical paging code adds one
+requested engine page relative to r13; its backing-data benefit cannot be
+reported without this code cost.
+
+Ordinary USB installed the matched AXF and resources. The following calculations
+then completed through the original OS. Guest counter time includes original
+storage service work; it is not physical-calculator timing or host wall time.
+
+| Expression | Work ceiling | Answer | Full numeric backing | Cache plus metadata | Read / write returns | Guest time |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| `det(2*unit(12))` | 32 KiB | `4096` | none; exact-number path | none | 0 / 0 | 0.514 s |
+| `det(float(2*unit(12)))` | 32 KiB | `4096` | 1,152 B, 3 pages | 1,232 B | 18 / 17 | 14.081 s |
+| `det(float(2*unit(24)))` | 32 KiB | `16777216` | 4,608 B, 9 pages | 1,256 B | 270 / 154 | 180.775 s |
+| `det(float(2*unit(24)))` | 48 KiB | `16777216` | 4,608 B, 9 pages | 1,256 B | 270 / 154 | 181.483 s |
+
+The independent audit checked the complete first-written matrix against binary64
+`2 I`, including each padded page, and every subsequent successful read against
+the last successful write to that backing slot. It bound all 883 numeric I/O
+calls to actual entry/return registers, the stack fifth argument, the live API
+allocation, the exact engine ELF callback and the same foreground thread.
+It also checked the returned result-view bytes directly against RSP responses.
+This is real mathematical working data, not a standalone storage benchmark.
+
+Each calculation returned with zero live evaluator bytes, numeric store pointers
+and transient file owners. Its scope retained only the 100,231-byte engine
+module. Charged evaluator peaks were 16,376 bytes for the exact 12 by 12 case,
+8,136 bytes for the numerical 12 by 12 case and 21,264 bytes for either numerical
+24 by 24 case. These charged amounts are distinct from original allocator
+requests or physical page residency. The two workspace ceilings did not change
+this numerical workload's peak. No speed improvement is inferred from these
+different mathematical paths.
+
+**The whole run remains interrupted and failed.** Only 54 commands were
+persisted as complete. The next cancellation helper specified a 30 ms F1, but
+neither its physical delivery record nor a matching original key consumption
+was persisted. No new engine invocation proved that cancellation started.
+The run was stopped once without inserting additional unrecorded keys. Numeric
+cancellation, subsequent recovery, Home handoff, final application/Core release,
+HID recovery and normal OFF are not accepted by this run.
+
+The original footerless gzip streams remain unchanged. A separate recovery
+verified 15,416,494 contiguous complete wire records and their 878,432,517 bytes;
+the independent audit decoded 604,184 relevant transport records and checked
+1,040 selected calls. The corrected audit hash is
+`1a9a35480aef7d783cef8e6253bb296b9e2fab300f11dbeddcc5f2d0d402e2f2`.
+Its earlier report had an output-only `complete_bytes` variable reuse error;
+the new report records that correction and reruns all checks on the unchanged
+original bytes. The original report, failed run and archived predecessor remain
+available separately.
+
+## Integral candidate capability correction
+
+The extended production-ARM oracle found that `integral(x^2*exp(x),x)` aborted
+with the compact-profile capability error. The rule search evaluated an earlier
+`erf` pattern before reaching a later ordinary exponential-polynomial rule.
+The fix checks pattern and condition syntax for explicitly excluded operations
+before attempting that candidate. It allocates nothing and leaves all 161 rule
+records and their order unchanged. A matched answer requiring an excluded
+operation still reports unavailable; ordinary condition errors still propagate.
+
+Nine synthetic rule sets cover excluded operations in direct and nested
+patterns/conditions, matched and unmatched answers, true/false conditions and a
+real condition-evaluation error. Explicit calls to all 13 excluded operations
+remain rejected. The generated-engine host contract passed 3,128 checks and
+355 allocation-failure positions under ASan/UBSan. Production ARM phase gates
+passed 30 cases at two arena offsets, with 7,848 bytes observed of the unchanged
+16 KiB stack, zero live owners and a 17,736-byte maximum charged engine peak.
+An independent SymPy derivative oracle checked eight actual ARM answers for four
+integrals under both workspace ceilings, including the exponential-polynomial
+case. These are ARM-provider and host results, not original-OS acceptance of
+the corrected integral.
+
+The r24 AXF is
+`0ccc290de768a19c5053d1b549568e408ac57b849d8f605bcf63a70243b68de8`;
+its engine is
+`b3c9eac5172a8c3a1bc607faf5dea82326cf468706001a2e4be993b8090520f3`.
+The engine request increases by 200 bytes to 100,431 bytes and remains 25
+requested pages. UI, mathematical helper modules and integral-resource bytes
+are unchanged. The 19-case paged-math and 13-case capacity production-ARM gates
+also pass. The GPL source archive rebuilds the AXF, modules and contract ELF
+byte for byte in an isolated directory, including the complete host contracts.
+Its source archive hash is
+`0574c1255c547b5161414f3b220d6a9b6031ac2ce494642f38e8cccf773a9428`.
+
+## Completed numeric cancellation and Home handoff
+
+A separate 52-command original-OS model run installed the r24 AXF and all its
+matched resources through ordinary USB, then ran on Core `0x30125`, SHA-256
+`4d6dd8a42b8e09466cfadc9dcafea75b39234b8e2025312703f380e324433e39`.
+All 52 commands completed, all observer journals closed, the pending-call list
+was empty, original HID returned and the original save/normal-OFF sequence
+completed. The starting checkpoint remained unchanged. This is a new complete
+run; it does not change the interrupted r21 run's outcome.
+
+The sequence explicitly defined `a=7`, then started
+`det(float(2*unit(12)))` using F1. The actual foreground GUI `key_wait(100)`
+returned F1 exactly once. After the evaluator completed a genuine 512-byte
+numeric backing write, the actual same-engine `key_wait(0)` returned ON/C
+exactly once. Separate pinned-model input trace records confirm one press and
+one release for each request, with no retries. QMP acceptance alone is not
+used as proof of either delivery or consumption.
+
+The cancelled evaluator returned status 6, zero charged live bytes and the
+message that previous bindings were preserved. Its numeric store and retained
+owner pointers were zero; its scope retained only the 100,431-byte engine.
+The two completed writes contained the first 1,024 bytes of the requested
+1,152-byte binary64 `2 I` matrix, and the one completed read matched the last
+successful write to its backing slot. The remaining matrix page was not
+required to reach backing storage before cancellation. The quota-owned page
+cache and metadata used 1,232 bytes and were released. No determinant result is
+claimed for this cancelled evaluation.
+
+| Allocation layer within the cancelled evaluation | Entry / observed peak / return |
+| --- | ---: |
+| API requested bytes | 100,431 / 112,846 / 100,431 B |
+| Original requested bytes | 202,257 / 215,432 / 202,257 B |
+| Temporary successful allocation / release pairs | API 6 / 6; original 15 / 15 |
+| Observed allocation failures | 0 |
+
+The API and original layers are nested and must not be added. The evaluator's
+own charged peak was 8,136 bytes. Bounded physical samples at engine entry and
+return both showed 60 locked and 15 not-locked pages; these samples establish
+neither an unsampled physical peak nor a heap allowance.
+
+The next calculation returned `8` for `a+1`, proving recovery with the explicit
+prior binding. A subsequent `1/3+1/6` returned `1/2`. Opening and cancelling the
+Home preview preserved that expression and result. A second preview followed
+by explicit Send copied the static result, completed application and Core
+retirement, and only then performed the unique original Home insertion.
+The visible original edit contained `1/2` without executing it. Its capacity
+was zero at the initial cold Home observation and 32 after normal entry into
+the application; these are different lifecycle points, not an invariant
+capacity assumption or a private buffer modification.
+
+The unchanged 16 KiB application stack passed the actual loader's guard,
+returned-SP and saved-register contract. Across 1,900 observed call boundaries,
+the lowest sampled SP implied at least 2,464 bytes used and 13,920 bytes
+remaining at that point. This is not a stack watermark and does not bound an
+unsampled deeper frame. The separate production-ARM stack observation above
+remains a different kind of evidence.
+
+The independent key/data/Home audit streamed the complete wire journal and
+rechecked selected raw CPU snapshots, callback arguments, native UTF-16 reads,
+result bytes and release ordering. Its SHA-256 is
+`6fd93ad601151558f22e61a98f684b5c1641c0b49522919b693952a4fb73e04e`.
+A separate memory audit verified 2,321,720 contiguous wire records, 352 sampled
+memory reads and the complete 40,559-byte AXF plus 60,055-byte Core erasure and
+release; its SHA-256 is
+`fc39ccdc4bb285d5a4aa278b8916b9ed91f78d97360dee923b02907a6fad18d1`.
+The compressed healthy checkpoint was read to EOF and matched the original
+138,412,032-byte medium before any duplicate was removed. No physical-device
+test or original-OS validation of the corrected complex integral is implied.
