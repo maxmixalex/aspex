@@ -37,6 +37,7 @@ from sdk.tests.check_overlay import compile_command as overlay_compile_command
 from services.tests.check_hardware import compile_command as hardware_compile_command
 from storage.check import compile_command as storage_compile_command
 from tests.test_archive_sink import archive_compile_command
+from tests.test_capsule_channel import compile_command as capsule_channel_compile_command
 from tests.test_catalog_control import compile_command
 from tests.test_diagnostic_apps import compile_command as diagnostic_compile_command
 from tests.test_display_services_arm import build_command as display_arm_compile_command
@@ -664,6 +665,7 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(removal_compile_command(output / "analysis-removal-protocol"))
     result.append(removal_owner_compile_command(output / "analysis-removal-owner"))
     result.append(removal_purge_compile_command(output / "analysis-removal-purge"))
+    result.append(capsule_channel_compile_command(output / "analysis-capsule-channel"))
     result.append(platform_compile_command(output / "analysis-platform"))
     result.append(archive_compile_command(output / "analysis-archive"))
     result.append(archive_v2_compile_command(output / "analysis-archive-v2-codec"))
@@ -1029,6 +1031,7 @@ def test_contracts(output: Path, env: dict[str, str]) -> None:
             "-m",
             "unittest",
             "tests.test_text_services_arm",
+            "tests.test_system_services_arm",
             "tests.test_display_services_arm",
             "tests.test_lcd_services_arm",
             "tests.test_shell_paging_arm",

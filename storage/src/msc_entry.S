@@ -25,4 +25,23 @@ ax_usb_scsi_entry:
     pop {r4, lr}
     bx lr
 .size ax_usb_scsi_entry, .-ax_usb_scsi_entry
+
+.align 2
+.global ax_usb_completion_entry
+.type ax_usb_completion_entry, %function
+/* Stock completion callers may supply SP == 4 (mod 8). Keep their stack and
+ * fifth argument, and establish the C ABI without borrowing the live SCSI
+ * command stack. This callback performs no file or allocation operations. */
+ax_usb_completion_entry:
+    push {r4, lr}
+    mov r4, sp
+    bic sp, sp, #7
+    sub sp, sp, #8
+    ldr r12, [r4, #8]
+    str r12, [sp]
+    bl ax_usb_dma_complete
+    mov sp, r4
+    pop {r4, lr}
+    bx lr
+.size ax_usb_completion_entry, .-ax_usb_completion_entry
 .section .note.GNU-stack,"",%progbits

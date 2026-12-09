@@ -27,6 +27,7 @@ SOURCES = (
     "migration/src/removal_purge.c",
     "bootstrap/src/sha256.c",
     "finalizer/transaction/memory.c",
+    "finalizer/transaction/capsule_channel.c",
 )
 FLAGS = (
     "-mcpu=arm926ej-s",
@@ -56,6 +57,7 @@ FLAGS = (
 )
 INCLUDES = (
     "-Imigration/include",
+    "-Ifinalizer/include",
     "-Ibootstrap/include",
     "-Iruntime/include",
     "-Iruntime/src",
@@ -147,6 +149,19 @@ def build(output: Path, compiler: str = "arm-none-eabi-gcc") -> dict[str, Any]:
                     "-Wl,--undefined=ax_removal_owner_init,--undefined=ax_removal_owner_backend",
                     "-Wl,--undefined=ax_removal_owner_quiescent,--undefined=ax_removal_start",
                     "-Wl,--undefined=ax_removal_mirror_terminal",
+                    *[
+                        "-Wl,--undefined=ax_capsule_channel_" + name
+                        for name in (
+                            "init",
+                            "begin",
+                            "read",
+                            "write",
+                            "sync",
+                            "eject",
+                            "detached",
+                            "accept",
+                        )
+                    ],
                     "-Wl,-T,integration/module.ld",
                     "-Wl,-Map," + str(output / "purge-core.map"),
                     "-o",
@@ -192,6 +207,8 @@ def build(output: Path, compiler: str = "arm-none-eabi-gcc") -> dict[str, Any]:
                 original_fs_stack_bound_verified=False,
                 all_callback_residency_verified=False,
                 capsule_and_adapter_memory_included=False,
+                ram_channel_code_linked=True,
+                ram_channel_owner_storage_included=False,
                 elf_sha256=digest(elf),
                 symbols_sha256=digest(output / "symbols.txt"),
                 disassembly_sha256=digest(output / "disassembly.txt"),

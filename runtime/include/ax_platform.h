@@ -5,7 +5,7 @@ struct ax_boot_api;
 struct ax_boot_cold_context;
 #define AX_PLATFORM_MAINTENANCE_CAPS                                                               \
   (AX_CAP_INTEGER | AX_CAP_TIME_KEY | AX_CAP_DIRECT_GRAPHICS | AX_CAP_MEMORY |                     \
-   AX_CAP_MANAGED_GRAPHICS | AX_CAP_REALLOC)
+   AX_CAP_MANAGED_GRAPHICS | AX_CAP_REALLOC | AX_CAP_SYSTEM_SERVICES)
 /* Load one ordinary FAT AXF. The returned image is owned by the caller and
  * released with axl_unload(&ax_stock_io,...). No application code runs here. */
 int32_t ax_platform_load(void*, const char*, const struct ax_api*, struct axl_image*);

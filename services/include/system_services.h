@@ -9,6 +9,9 @@
 #include "aspex_executable_memory_service.h"
 
 ax_status ax_system_query(void*, ax_u32, ax_u32, struct ax_service*);
+/* Cold archive helpers borrow only scoped text, display and language reads.
+ * This is not the ordinary application service catalogue. */
+ax_status ax_system_query_maintenance(void*, ax_u32, ax_u32, struct ax_service*);
 extern const struct ax_text_service ax_scoped_text;
 extern const struct ax_graphics_api ax_scoped_graphics;
 /* Trusted original foreground G0, fixed backing only. No arbitrary pointer

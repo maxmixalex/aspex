@@ -18,6 +18,10 @@
 #define USB_VBUS_STATUS 0x800440b0u
 #define USB_CONNECTION_MODE 0x00011488u
 #define USB_MONITOR 0x0001150cu
+#define USB_COMPLETION_TABLE 0x0001fcd4u
+#define USB_DMA_DESCRIPTORS 0x00030280u
+#define USB_DMA_QUEUE_HEADS 0x000346a4u
+#define USB_REQUEST_POOL 0x000346ccu
 #define STACK_GUARD 0x41585553u
 
 struct usb_session {
@@ -56,6 +60,11 @@ struct usb_session {
   volatile ax_status worker_result;
   ax_u32 restart;
   void* scsi_stack_owner;
+  ax_u32 dma_completion[4];
+  ax_u32 dma_endpoint, dma_direction, dma_expected, dma_generation;
+  ax_u32 dma_original_callback;
+  volatile ax_u32 dma_done, dma_depth, dma_seen, dma_actual, dma_token, dma_request;
+  volatile ax_u32 dma_armed, dma_hooked, dma_poisoned;
 };
 static struct usb_session usb;
 /* Separate from usb: each MSC start resets its session while this lease must
@@ -71,6 +80,7 @@ static const char inquiry[48] = "Aspex   Exchange volume 2.2 ";
  * installed. The foreground owns its allocation for one complete session. */
 ax_u32* ax_usb_scsi_stack;
 extern int ax_usb_scsi_entry(ax_u32, const ax_u8*);
+extern void ax_usb_completion_entry(ax_u32, ax_u32, ax_u32, ax_u32, const ax_u32*);
 
 static const ax_u32 expected_table[38] = {
     0x2a, 0x105571, 0x28, 0x3b6883, 0x12, 0x3b722d, 0x25,       0x3b6f35, 0x23, 0x3b6e61,
@@ -255,22 +265,167 @@ static int failure(ax_u8 key, ax_u8 asc, ax_u8 qualifier) {
   lun_word(2, 1); /* Original CSW status. */
   return 0;
 }
+static ax_u32 dma_queue_address(void) {
+  return USB_DMA_QUEUE_HEADS + (usb.dma_endpoint * 2u + usb.dma_direction) * 4u;
+}
+static ax_u32 dma_callback_address(void) {
+  return USB_COMPLETION_TABLE + usb.dma_endpoint * 4u;
+}
+static void poison_dma(void) {
+  usb.dma_poisoned = 1;
+  usb.error = (ax_u32)AX_E_IO;
+}
+static int dma_request_pointer(ax_u32 request) {
+  if (request < USB_REQUEST_POOL || request >= USB_REQUEST_POOL + 48u * 20u)
+    return 0;
+  /* These original request records are 20 bytes apart. The bounded search
+   * avoids adding a compiler division helper to the resident callback. */
+  for (ax_u32 slot = USB_REQUEST_POOL; slot < USB_REQUEST_POOL + 48u * 20u; slot += 20u)
+    if (request == slot)
+      return 1;
+  return 0;
+}
+/* The original async callback sets its flag even for a short or failed DMA.
+ * Capture the descriptor before that callback clears the error bits and
+ * retires the request. This resident path performs no I/O or allocation. */
+void ax_usb_dma_complete(ax_u32 event, ax_u32 direction, ax_u32 physical, ax_u32 actual,
+                         const ax_u32* completion) {
+  ax_u32 saved = enter_critical();
+  ++usb.dma_depth;
+  ax_u32 original = usb.dma_original_callback;
+  leave_critical(saved);
+  ax_u32 request = read_word(dma_queue_address());
+  ax_u32 dtd = USB_DMA_DESCRIPTORS + (usb.dma_endpoint * 2u + usb.dma_direction) * 32u;
+  ax_u32 token = read_word(dtd + 4u);
+  ax_u32 residual = (token >> 16) & 0x3fffu;
+  int owned = completion == usb.dma_completion && completion[0] == (1u << 23) &&
+              completion[1] == MSC_STATE && completion[2] == usb.dma_generation &&
+              completion[3] == (ax_u32)&usb.dma_done &&
+              (original == 0x003b375du || original == 0x003b3729u);
+  int valid = usb.dma_hooked && usb.dma_armed && !usb.dma_seen && !usb.dma_done && !event &&
+              direction == usb.dma_direction && physical == usb.dma_physical && owned &&
+              residual <= usb.dma_expected && actual == usb.dma_expected - residual &&
+              dma_request_pointer(request) && read_word(request + 4u) == usb.dma_expected &&
+              read_word(request + 8u) == (ax_u32)completion &&
+              read_word(request + 12u) == physical && !read_word(request + 16u) &&
+              read_byte(request + 1u) == ((token & 0x68u) ? 4u : 1u);
+  usb.dma_actual = actual;
+  usb.dma_token = token;
+  usb.dma_request = request;
+  ++usb.dma_seen;
+  if (!valid || actual != usb.dma_expected || (token & 0xe8u))
+    poison_dma();
+  /* The entry shim preserves the fifth argument and aligns SP before C.
+   * Forward only our validated record: a foreign completion must not make
+   * the original callback dereference an unrelated flag or semaphore. */
+  if (owned)
+    // NOLINTNEXTLINE(performance-no-int-to-ptr) -- exact original callback identity checked above.
+    ((void (*)(ax_u32, ax_u32, ax_u32, ax_u32, const ax_u32*))original)(event, direction, physical,
+                                                                        actual, completion);
+  else
+    usb.dma_done = 1;
+  saved = enter_critical();
+  --usb.dma_depth;
+  leave_critical(saved);
+}
+static int prepare_dma(ax_u32 bytes, ax_u32 direction) {
+  ax_u32 endpoint = direction ? 3u : 4u;
+  ax_u32 original = direction ? 0x003b375du : 0x003b3729u;
+  ax_u32 slot = USB_COMPLETION_TABLE + endpoint * 4u;
+  ax_u32 head = USB_DMA_QUEUE_HEADS + (endpoint * 2u + direction) * 4u;
+  ax_u32 saved = enter_critical();
+  int valid = bytes && bytes <= usb.dma_bytes && !usb.dma_poisoned && !usb.dma_hooked &&
+              !usb.dma_armed && !usb.dma_depth && usb.dma_generation != 0xffffffffu &&
+              state_word(2) == 3u && state_word(3) == 4u && !read_word(head) &&
+              read_word(slot) == original;
+  if (valid) {
+    usb.dma_endpoint = endpoint;
+    usb.dma_direction = direction;
+    usb.dma_expected = bytes;
+    ++usb.dma_generation;
+    usb.dma_original_callback = original;
+    usb.dma_done = usb.dma_seen = usb.dma_actual = usb.dma_token = usb.dma_request = 0;
+    usb.dma_completion[0] = 1u << 23;
+    usb.dma_completion[1] = MSC_STATE;
+    usb.dma_completion[2] = usb.dma_generation;
+    usb.dma_completion[3] = (ax_u32)&usb.dma_done;
+    usb.dma_armed = usb.dma_hooked = 1;
+    write_word(slot, (ax_u32)ax_usb_completion_entry);
+  } else {
+    poison_dma();
+  }
+  leave_critical(saved);
+  return valid ? 0 : -1;
+}
+/* Called only by worker 0 after the original shutdown has flushed endpoints
+ * and deleted the MSC task. A foreign slot is never overwritten. */
+static ax_status detach_dma_callback(void) {
+  if (usb.dma_depth)
+    return AX_EXCHANGE_E_BUSY;
+  if (usb.dma_hooked) {
+    ax_u32 active_bit = 1u << (usb.dma_endpoint + (usb.dma_direction ? 16u : 0u));
+    if (read_word(dma_queue_address()) || (read_word(USB_ENDPTSTAT) & active_bit))
+      return AX_EXCHANGE_E_BUSY;
+    ax_u32 slot = dma_callback_address();
+    ax_u32 current = read_word(slot);
+    if (current == (ax_u32)ax_usb_completion_entry)
+      write_word(slot, usb.dma_original_callback);
+    else if (current && current != usb.dma_original_callback)
+      return AX_E_FIRMWARE;
+    usb.dma_hooked = usb.dma_armed = 0;
+  }
+  return AX_OK;
+}
 static int wait_dma(void) {
   /* The stock returning cancellation check avoids its synchronous sender's
    * thread-termination path. Sleep one original tick while DMA is pending:
    * mere relinquish at MSC priority 11 would starve foreground priority 20,
    * preventing the user from requesting cancellation of a stalled host. */
-  while (!read_word(MSC_STATE + 0x230)) {
+  for (;;) {
+    if (usb.dma_poisoned)
+      return -1;
+    if (usb.dma_done) {
+      if (usb.dma_poisoned || usb.dma_seen != 1u) {
+        poison_dma();
+        return -1;
+      }
+      /* A callback can wake this task before the original completion tail
+       * removes its request. Sleeping below lets that owner finish. */
+      if (!usb.dma_depth && !read_word(dma_queue_address()))
+        break;
+      if (!usb.dma_depth && read_word(dma_queue_address()) != usb.dma_request) {
+        poison_dma();
+        return -1;
+      }
+    }
     int result = ((int (*)(void*))0x003b6a01u)(state());
-    if (result)
+    if (result) {
+      poison_dma();
       return result;
-    if (!vbus_present())
+    }
+    if (!vbus_present()) {
+      poison_dma();
       return 11;
+    }
     result = ((int (*)(ax_u32))0x00027891u)(1);
-    if (result)
+    if (result) {
+      poison_dma();
       return result;
+    }
   }
-  return 0;
+  ax_u32 saved = enter_critical();
+  int valid = !usb.dma_depth && usb.dma_seen == 1u && !usb.dma_poisoned &&
+              usb.dma_actual == usb.dma_expected && !(usb.dma_token & 0xe8u) &&
+              !read_word(dma_queue_address()) && usb.dma_completion[2] == usb.dma_generation &&
+              read_word(dma_callback_address()) == (ax_u32)ax_usb_completion_entry;
+  if (valid) {
+    write_word(dma_callback_address(), usb.dma_original_callback);
+    usb.dma_armed = usb.dma_hooked = 0;
+  } else {
+    poison_dma();
+  }
+  leave_critical(saved);
+  return valid ? 0 : -1;
 }
 static int send_bytes(ax_u32 available, ax_u32 allocation) {
   if (!(state_word(11) & 0x80u) && state_word(10)) {
@@ -284,16 +439,17 @@ static int send_bytes(ax_u32 available, ax_u32 allocation) {
   if (available > state_word(10))
     available = state_word(10);
   if (available) {
-    void* context = state();
-    write_word(MSC_STATE + 0x230, 0);
-    void* completion = ((void* (*)(ax_u32, ax_u32, void*))0x001007f9u)(0, 1u << 23, context);
+    if (prepare_dma(available, 1))
+      return -1;
     dma_clean(available);
     /* The original controller queue takes a physical bus address, not a
      * CPU pointer. The CPU-visible allocation remains usb.dma_buffer. */
     int result = ((int (*)(ax_u32, ax_u32, ax_u32, void*, ax_u32))0x0002c6a9u)(
-        state_word(2), usb.dma_physical, available, completion, 0);
-    if (result)
+        state_word(2), usb.dma_physical, available, usb.dma_completion, 0);
+    if (result) {
+      poison_dma();
       return result;
+    }
     /* Stock asynchronous READ uses this same direction-independent flag.
      * Keep cancellation returning through our filesystem callback. */
     result = wait_dma();
@@ -308,14 +464,15 @@ static int send_bytes(ax_u32 available, ax_u32 allocation) {
 static int receive_bytes(ax_u32 length) {
   if (length > usb.dma_bytes)
     return -1;
-  void* context = state();
-  write_word(MSC_STATE + 0x230, 0);
-  void* completion = ((void* (*)(ax_u32, ax_u32, void*))0x001007f9u)(0, 1u << 23, context);
+  if (prepare_dma(length, 0))
+    return -1;
   dma_clean_invalidate(length);
   int result = ((int (*)(ax_u32, ax_u32, ax_u32, void*, ax_u32))0x0002c6b1u)(
-      state_word(3), usb.dma_physical, length, completion, 0);
-  if (result)
+      state_word(3), usb.dma_physical, length, usb.dma_completion, 0);
+  if (result) {
+    poison_dma();
     return result;
+  }
   result = wait_dma();
   /* No CPU access occurs while DMA is pending, so these cache lines cannot
    * become dirty. Invalidate again before FatFs reads the received bytes. */
@@ -414,6 +571,10 @@ static int transfer_command(const ax_u8* cdb) {
   return 0;
 }
 static int dispatch_command(const ax_u8* cdb) {
+  /* A failed queue/cancellation can still own the physical DMA page. Do not
+   * even fill a reply or issue a host-read into it before worker shutdown. */
+  if (usb.dma_poisoned)
+    return failure(4, 0x44, 0);
   switch (cdb[0]) {
   case 0:
     return test_ready();
@@ -603,7 +764,9 @@ static void worker_handoff(ax_u32 argument) {
    * of the handoff. A low physical VBUS is not proof that OTG_DET consumed
    * the falling edge, so waiting for another rise can strand the new binding.
    * The lease keeps original mode/cache untouched until the backend is ready. */
-  usb.restart = (ax_u32)device_initialized();
+  /* A failed stop can already have shut down the controller. Retain its
+   * restart obligation across retries until all callback leases retire. */
+  usb.restart = (ax_u32)device_initialized() || (!starting && usb.restart);
   if (starting && quiet.owned && quiet.restore_hid && read_word(USB_CONNECTION_MODE) == 2)
     usb.restart = 1; /* Quiet already shut down a completely initialized HID. */
   int initialized = read_byte(USB_INITIALIZED);
@@ -620,7 +783,9 @@ static void worker_handoff(ax_u32 argument) {
       result = AX_EXCHANGE_E_BUSY;
     else if (read_word(USB_PLATFORM) != expected)
       result = AX_E_FIRMWARE;
-    else if (starting) {
+    else if (!starting && (result = detach_dma_callback()) != AX_OK) {
+      /* Keep the published module until every borrowed callback is gone. */
+    } else if (starting) {
       for (ax_u32 i = 0; i < sizeof handled_commands; ++i) {
         write_word(SCSI_TABLE + i * 8, handled_commands[i]);
         write_word(SCSI_TABLE + i * 8 + 4, (ax_u32)ax_usb_scsi_entry);
@@ -850,7 +1015,7 @@ ax_status ax_usb_msc_stop(ax_u32 force) {
   ax_u32 saved = enter_critical();
   /* The original BOT worker owns phase byte 30 through synchronous CSW.
    * Force uses its existing wait cancellation, but cannot kill our callback. */
-  if (usb.busy || (!force && read_byte(MSC_STATE + 30))) {
+  if (usb.busy || usb.dma_depth || (!force && read_byte(MSC_STATE + 30))) {
     if (force)
       write_byte(MSC_STATE + 28, 1);
     leave_critical(saved);
@@ -910,8 +1075,8 @@ int ax_usb_msc_unload_ready(void) {
    * successfully queued worker handoff waits for its original worker to
    * finish; a failed enqueue published no callback. Never infer retirement
    * from a timeout or from the original not-locked physical-page count. */
-  if (usb.active || usb.busy || usb.scsi_stack_owner || ax_usb_scsi_stack || usb.dma_owner ||
-      quiet.owned)
+  if (usb.active || usb.busy || usb.dma_depth || usb.dma_hooked || usb.dma_armed ||
+      usb.scsi_stack_owner || ax_usb_scsi_stack || usb.dma_owner || quiet.owned)
     return 0;
   /* A failed start/stop may have detached callbacks but still own a paused
    * original monitor. Retry its existing idempotent restoration, retaining

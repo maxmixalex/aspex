@@ -16,7 +16,7 @@
 uintptr_t ax_runtime_dispatch(const struct ax_boot_api*, const struct ax_boot_request*);
 #define TOOL_CAPS                                                                                  \
   (AX_CAP_INTEGER | AX_CAP_TIME_KEY | AX_CAP_DIRECT_GRAPHICS | AX_CAP_MEMORY |                     \
-   AX_CAP_MANAGED_GRAPHICS | AX_CAP_REALLOC)
+   AX_CAP_MANAGED_GRAPHICS | AX_CAP_REALLOC | AX_CAP_SYSTEM_SERVICES)
 enum scenario {
   ORDINARY,
   DEFERRED,
@@ -52,6 +52,7 @@ static struct session_fixture {
   unsigned archive_begins, archive_ends, archive_waits;
   int archive_owned;
   unsigned queries;
+  unsigned maintenance_queries;
   unsigned cleanup_busy_left, parent_busy_left, cleanup_waits;
   unsigned unload_busy_left, unload_waits, deferred_ends, restored;
   struct ax_service_scope* waiting_scope;
@@ -142,6 +143,13 @@ ax_status ax_system_query(void* context, ax_u32 id, ax_u32 version, struct ax_se
                                 &ax_scoped_text,
                                 context};
   return AX_OK;
+}
+ax_status ax_system_query_maintenance(void* context, ax_u32 id, ax_u32 version,
+                                      struct ax_service* result) {
+  assert(context == fixture.child && fixture.live && fixture.archive_owned);
+  assert(!fixture.parent && id == AX_SERVICE_TEXT && version == AX_TEXT_VERSION && result);
+  ++fixture.maintenance_queries;
+  return AX_E_UNAVAILABLE;
 }
 ax_status ax_services_stock_language(void* context, ax_u32* raw_id) {
   assert(context == fixture.parent && !fixture.child && !fixture.live && raw_id);
@@ -482,6 +490,10 @@ int32_t axl_invoke(struct axl_image* image, const struct ax_api* api, const stru
     assert(!api->file_open && !api->file_open_named && !api->file_open_workspace &&
            !api->file_read && !api->file_write && !api->file_close && !api->file_seek &&
            !api->file_size);
+    assert(api->query_service == ax_system_query_maintenance);
+    struct ax_service service = {.size = sizeof(service)};
+    assert(api->query_service(api->context, AX_SERVICE_TEXT, AX_TEXT_VERSION, &service) ==
+           AX_E_UNAVAILABLE);
     unsigned calls = fixture.negotiations;
     assert(api->negotiate(AX_ABI_MAJOR, AX_ABI_MINOR, AX_REV19148, AX_CAP_PATH_FILES) ==
            AX_E_CAPABILITY);
@@ -935,7 +947,8 @@ int main(void) {
     assert(fixture.unload_waits == (cold_cases[index].scenario == TOOL_SCOPE_BUSY ? 3u : 0u));
     assert(fixture.restored == scoped && fixture.deferred_ends == scoped &&
            !fixture.pending_restore);
-    assert(fixture.invoked == invoked && !fixture.live && fixture.loaded == fixture.unloaded);
+    assert(fixture.invoked == invoked && fixture.maintenance_queries == invoked && !fixture.live &&
+           fixture.loaded == fixture.unloaded);
   }
   return 0;
 }

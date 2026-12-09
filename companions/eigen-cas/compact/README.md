@@ -230,6 +230,13 @@ The selected 64 interval retains the same overall peak public allocation as
 32, with fewer scans. These are deterministic instruction-emulator counts,
 not hardware timing, original-OS allocation guarantees or physical-page counts.
 
+The separate [rule-file I/O comparison](rule-io-evidence.md) covers two complete
+original-OS model trials on the same Core `0x30125` and healthy seed. The
+production sequential stream consumes the same 96 rules/6,721 bytes for
+`integral(sin(x),x)` with 99 direct file-service calls instead of 480. It includes
+all three observed guest intervals, requested-byte ledgers, normal OFF and the
+preserved failed observer attempt, with explicit virtual-clock limitations.
+
 After both ARM checks pass, create a matched binary and corresponding-source
 distribution with a fresh output directory:
 

@@ -69,6 +69,10 @@ struct ax_removal_purge {
   int32_t first_status;
 };
 int32_t ax_removal_purge_digest(const struct ax_removal_purge_action*, uint8_t[32]);
+/* Pure whole-capsule validation against an expected READY/PURGING record.
+ * This checks no current source, backup durability or confirmation and grants
+ * no journal publication. Transport may check a prospective READY record. */
+int32_t ax_removal_purge_capsule_check(const uint8_t*, uint32_t, const struct ax_removal_record*);
 /* Exactly one action; accepts FINAL_PURGE_READY or FINAL_PURGING only. A
  * pending action may be retried only with a fresh PRESENT proof, or completed
  * with a fresh, full REMOVED proof. An absent name without the chain proof is

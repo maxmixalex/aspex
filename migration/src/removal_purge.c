@@ -61,9 +61,8 @@ int32_t ax_removal_purge_digest(const struct ax_removal_purge_action* action, ui
   sha(a, AX_REMOVAL_PURGE_BYTES, out);
   return AX_REMOVAL_OK;
 }
-static int32_t capsule_valid(const struct ax_removal_purge* engine,
-                             const struct ax_removal_record* record,
-                             const struct ax_removal_purge_action* action) {
+int32_t ax_removal_purge_capsule_check(const uint8_t* bytes, uint32_t size,
+                                       const struct ax_removal_record* record) {
   static const uint8_t indexes[] = {AX_REMOVAL_PLAN,
                                     AX_REMOVAL_NATIVE_CAPTURE,
                                     AX_REMOVAL_BACKUP_RECEIPT,
@@ -71,8 +70,9 @@ static int32_t capsule_valid(const struct ax_removal_purge* engine,
                                     AX_REMOVAL_FINALIZER_IMAGE,
                                     AX_REMOVAL_ORIGINAL_IMAGE,
                                     AX_REMOVAL_TERMINAL_INVENTORY};
-  const uint8_t* bytes = engine->capsule;
-  uint32_t size = engine->capsule_bytes;
+  if (!record || ax_removal_validate(record) || record->typed ||
+      (record->phase != AX_REMOVAL_FINAL_PURGE_READY && record->phase != AX_REMOVAL_FINAL_PURGING))
+    return AX_REMOVAL_E_TRANSITION;
   if (!bytes || size < AX_REMOVAL_PURGE_CAPSULE_HEADER ||
       size > AX_REMOVAL_PURGE_CAPSULE_HEADER + AX_REMOVAL_MAX_PURGES * AX_REMOVAL_PURGE_BYTES ||
       !equal(bytes, "AXUPURG1", 8) || word(bytes + 8) != size ||
@@ -96,8 +96,6 @@ static int32_t capsule_valid(const struct ax_removal_purge* engine,
         (previous && !equal(current + 128, previous, 32)))
       return AX_REMOVAL_E_FORMAT;
     previous = current + 160;
-    if (i == record->cursor && !equal(current, action->wire, AX_REMOVAL_PURGE_BYTES))
-      return AX_REMOVAL_E_CONFLICT;
     for (uint32_t j = 0; j < i; ++j) {
       const uint8_t* other = bytes + AX_REMOVAL_PURGE_CAPSULE_HEADER + j * AX_REMOVAL_PURGE_BYTES;
       if (equal(current + 192, other + 192, 68) || word(current + 16) == word(other + 16) ||
@@ -164,9 +162,13 @@ int32_t ax_removal_purge_step(struct ax_removal_purge* engine,
       (record.phase != AX_REMOVAL_FINAL_PURGE_READY && record.phase != AX_REMOVAL_FINAL_PURGING) ||
       record.typed || record.cursor != word(action.wire + 8) || record.cursor >= record.total)
     return AX_REMOVAL_E_TRANSITION;
-  status = capsule_valid(engine, &record, &action);
+  status = ax_removal_purge_capsule_check(engine->capsule, engine->capsule_bytes, &record);
   if (status)
     return status;
+  if (!equal(engine->capsule + AX_REMOVAL_PURGE_CAPSULE_HEADER +
+                 record.cursor * AX_REMOVAL_PURGE_BYTES,
+             action.wire, AX_REMOVAL_PURGE_BYTES))
+    return AX_REMOVAL_E_CONFLICT;
   uint32_t pending = (uint32_t)present(record.hash[AX_REMOVAL_PENDING_ACTION], 32), removed = 0;
   if (pending && !equal(record.hash[AX_REMOVAL_PENDING_ACTION], digest, 32))
     return AX_REMOVAL_E_CONFLICT;

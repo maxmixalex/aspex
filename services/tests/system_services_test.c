@@ -190,6 +190,129 @@ ax_status ax_text19148_target(struct ax_text19148_context* context, ax_u32* init
   return AX_OK;
 }
 
+static void maintenance_contract(void) {
+  struct ax_service_scope scope;
+  ax_resource_scope_begin(&scope, 0x41584447u, &resources);
+  scope.paths = &query_paths;
+  const struct ax_service sentinel = {.size = sizeof(sentinel), .id = 99, .flags = 0xa5};
+  struct ax_service result;
+  const ax_u32 denied[] = {0,
+                           AX_SERVICE_GRAPHICS,
+                           AX_SERVICE_TRANSIENT_FILES,
+                           AX_SERVICE_EXECUTABLE_MEMORY,
+                           AX_SERVICE_THREADS,
+                           AX_SERVICE_ORIGINAL_OBJECTS,
+                           AX_SERVICE_HARDWARE,
+                           999};
+  for (unsigned i = 0; i < sizeof(denied) / sizeof(*denied); ++i) {
+    result = sentinel;
+    assert(ax_system_query_maintenance(&scope, denied[i], 1, &result) == AX_E_UNAVAILABLE);
+    assert(!memcmp(&result, &sentinel, sizeof(result)));
+  }
+  /* The deliberately unreachable path fixture has no scope-end callback. */
+  scope.paths = NULL;
+  result = sentinel;
+  assert(ax_system_query_maintenance(&scope, AX_SERVICE_TEXT, 2, &result) == AX_E_ABI);
+  assert(!memcmp(&result, &sentinel, sizeof(result)));
+  assert(ax_system_query_maintenance(NULL, AX_SERVICE_TEXT, 1, &result) == AX_E_HANDLE);
+  assert(ax_system_query_maintenance(&scope, AX_SERVICE_TEXT, 1, NULL) == AX_E_ARGUMENT);
+  result.size--;
+  assert(ax_system_query_maintenance(&scope, AX_SERVICE_TEXT, 1, &result) == AX_E_ARGUMENT);
+  result = sentinel;
+  struct ax_service ordinary = sentinel;
+  assert(ax_system_query(&scope, AX_SERVICE_SYSTEM_INFORMATION, 1, &ordinary) == AX_OK);
+  assert(ax_system_query_maintenance(&scope, AX_SERVICE_SYSTEM_INFORMATION, 1, &result) == AX_OK);
+  assert(result.context == &scope &&
+         result.table_bytes == sizeof(struct ax_system_information_api));
+  const struct ax_system_information_api* restricted = result.table;
+  assert(restricted && restricted != ordinary.table && restricted->size == sizeof(*restricted));
+  struct ax_storage_status storage = {1, 2, 3, 4}, saved_storage = storage;
+  struct ax_storage_space space = {5, 6, 7}, saved_space = space;
+  unsigned prior_status = status_calls, prior_space = space_calls;
+  unsigned prior_allocations = allocations, prior_borrowed = borrowed;
+  ax_u32 language = 99;
+  assert(restricted->ui_language(&scope, &language) == AX_E_UNAVAILABLE && language == 99);
+  assert(restricted->status(&scope, &storage) == AX_E_UNAVAILABLE);
+  assert(restricted->original_space(&scope, &space) == AX_E_UNAVAILABLE);
+  assert(!memcmp(&storage, &saved_storage, sizeof(storage)) &&
+         !memcmp(&space, &saved_space, sizeof(space)));
+  scope.ui_language = AX_UI_LANGUAGE_CHINESE;
+  assert(restricted->ui_language(&scope, &language) == AX_OK && language == AX_UI_LANGUAGE_CHINESE);
+  scope.child_scopes = 1;
+  assert(restricted->ui_language(&scope, &language) == AX_E_BUSY);
+  assert(restricted->status(&scope, &storage) == AX_E_BUSY);
+  assert(restricted->original_space(&scope, &space) == AX_E_BUSY);
+  assert(ax_services_end(&scope) == AX_E_BUSY && ax_resource_scope(&scope));
+  scope.child_scopes = 0;
+#ifdef ASPEX_EXPERIMENTAL_THREADS
+  scope.thread_backend = &query_threads;
+  scope.foreground_thread = &foreground_token;
+  running_thread = &background_token;
+  result = sentinel;
+  assert(ax_system_query_maintenance(&scope, AX_SERVICE_SYSTEM_INFORMATION, 1, &result) ==
+         AX_E_HANDLE);
+  assert(!memcmp(&result, &sentinel, sizeof(result)));
+  assert(restricted->ui_language(&scope, &language) == AX_E_HANDLE);
+  assert(restricted->status(&scope, &storage) == AX_E_HANDLE);
+  assert(restricted->original_space(&scope, &space) == AX_E_HANDLE);
+  running_thread = &foreground_token;
+  scope.thread_backend = NULL;
+#endif
+  assert(status_calls == prior_status && space_calls == prior_space &&
+         allocations == prior_allocations && borrowed == prior_borrowed);
+  struct ax_api api = {.magic = AX_API_MAGIC,
+                       .major = 1,
+                       .minor = 8,
+                       .size = AX_API_V1_8_BYTES,
+                       .capabilities = AX_CAP_SYSTEM_SERVICES,
+                       .context = &scope,
+                       .query_service = ax_system_query_maintenance};
+#ifdef ASPEX_EXPERIMENTAL_SERVICES
+  result = sentinel;
+  assert(aspex_query_service(&api, AX_SERVICE_TEXT, 1, &result) == AX_OK);
+  assert(result.table == &ax_scoped_text && result.context == &scope);
+  const struct ax_text_service* text = result.table;
+  struct ax_text_language_info native_language = {.size = sizeof(native_language)};
+  language_id = 1;
+  assert(text->current_language(&scope, &native_language) == AX_OK &&
+         !strcmp(native_language.tag, "en"));
+  language_id = 2;
+  assert(text->current_language(&scope, &native_language) == AX_OK &&
+         !strcmp(native_language.tag, "zh-Hans"));
+  struct ax_text_style style = {sizeof(style), 1, 7, AX_TEXT_MISSING_ERROR, 0};
+  struct ax_text_metrics metrics = {.size = sizeof(metrics)};
+  struct ax_text_rect rect = {sizeof(rect), 3, 5, 80, 10};
+  unsigned prior_restored = restored, prior_display = display_requests;
+  assert(text->draw(&scope, "A", 1, &style, &rect, &metrics) == AX_OK);
+  assert(borrowed == prior_borrowed + 1 && scope.surface == surface && !surface[0]);
+  assert(aspex_display_present(&api) == AX_OK && display_requests == prior_display + 1);
+  scope.child_scopes = 1;
+  assert(aspex_display_present(&api) == AX_E_BUSY && display_requests == prior_display + 1);
+  assert(ax_services_end(&scope) == AX_E_BUSY && scope.surface == surface &&
+         restored == prior_restored);
+  scope.child_scopes = 0;
+  struct ax_display_restore ticket = {0};
+  assert(ax_services_end_deferred(&scope, &ticket) == AX_OK && restored == prior_restored);
+  assert(ticket.surface == surface && ticket.redraw == surface_restore);
+  assert(text->draw(&scope, "A", 1, &style, &rect, &metrics) == AX_E_HANDLE);
+  assert(aspex_display_present(&api) == AX_E_HANDLE);
+  ax_services_restore_display(&ticket);
+  assert(restored == prior_restored + 1 && !ticket.surface && !ticket.redraw);
+#else
+  result = sentinel;
+  assert(aspex_query_service(&api, AX_SERVICE_TEXT, 1, &result) == AX_E_UNAVAILABLE);
+  assert(!memcmp(&result, &sentinel, sizeof(result)));
+  assert(aspex_display_present(&api) == AX_E_UNAVAILABLE);
+  assert(ax_services_end(&scope) == AX_OK && borrowed == prior_borrowed);
+#endif
+  language = 99;
+  assert(restricted->ui_language(&scope, &language) == AX_E_HANDLE && language == 99);
+  assert(restricted->status(&scope, &storage) == AX_E_HANDLE);
+  assert(restricted->original_space(&scope, &space) == AX_E_HANDLE);
+  assert(status_calls == prior_status && space_calls == prior_space &&
+         allocations == prior_allocations);
+}
+
 int main(void) {
   struct ax_service_scope scope;
   ax_resource_scope_begin(&scope, 123, &resources);
@@ -415,5 +538,6 @@ int main(void) {
   assert(!scope.ui_language && information->ui_language(&scope, &preferred) == AX_E_UNAVAILABLE &&
          preferred == 99);
   assert(ax_services_end(&scope) == AX_OK);
+  maintenance_contract();
   return 0;
 }

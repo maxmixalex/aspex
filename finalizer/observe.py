@@ -4,6 +4,8 @@ The seed must be the stopped result of an exact three-replica model install.
 Default operation verifies inputs only; --execute starts one new model copy.
 The only post-boot input is an ordinary QMP F6 down/up. Completion is a
 diagnostic park, never original SAVE/OFF, full removal or physical acceptance.
+The separate --usb-admission-only mode reads original USB RAM at first F entry
+and stops before F executes; it sends no keys and invokes no USB service.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from typing import Any
 
 from emulator import ui
 from finalizer.observation import Bindings, FenceObserver, require
+from finalizer.usb_admission import AdmissionCaptured
 from tools.model_checkpoint import NAND_BYTES, digest, source_stream
 from tools.model_identity import check_model
 from tools.model_protocol import RunStop, port
@@ -36,6 +39,7 @@ SOURCE_FILES = (
     "finalizer/event_codec.py",
     "finalizer/fault_chain.py",
     "finalizer/stock_tasks.py",
+    "finalizer/usb_admission.py",
     "finalizer/update_io.py",
     "finalizer/name_evidence.py",
     "migration/msc_v2_records.py",
@@ -119,6 +123,7 @@ def install_observer(
     *,
     raw_directory: bool = False,
     file_identity: bool = False,
+    usb_admission_only: bool = False,
 ) -> type[ui.BootRSP]:
     original = ui.BootRSP
 
@@ -130,7 +135,12 @@ def install_observer(
             # still close the transport and any partially opened journal.
             holders.append(self)
             self.fence_observer = FenceObserver(
-                self, bindings, out, raw_directory=raw_directory, file_identity=file_identity
+                self,
+                bindings,
+                out,
+                raw_directory=raw_directory,
+                file_identity=file_identity,
+                usb_admission_only=usb_admission_only,
             )
 
         def run(self, seconds: float) -> RunStop:
@@ -147,9 +157,15 @@ def install_observer(
                     continue
                 result = super().run(max(0.001, min(0.05, deadline - time.monotonic())))
                 if not result["timeout"] and self.reg(15) not in observer.active:
+                    require(
+                        not usb_admission_only or not getattr(self, "sealed", False),
+                        "Early USB admission stopped outside its F entry",
+                    )
                     # Preserve the original SB CALL return sentinel. No call
                     # target/argument or returned register is supplied here.
                     return result
+            if usb_admission_only:
+                raise TimeoutError("Early USB admission did not reach F entry before deadline")
             # A breakpoint stop may already have been consumed by process(),
             # including its ordinary step, when that work exhausts this slice.
             # Only the immediate unowned-stop branch above returns a stop;
@@ -346,6 +362,11 @@ def main() -> int:
     parser.add_argument("--out", type=Path)
     parser.add_argument("--execute", action="store_true")
     parser.add_argument(
+        "--usb-admission-only",
+        action="store_true",
+        help="Read only original USB RAM at first F entry, then stop before F executes",
+    )
+    parser.add_argument(
         "--observe-raw-directory",
         action="store_true",
         help="Observe original raw slots and the actual zero terminator",
@@ -357,6 +378,14 @@ def main() -> int:
     )
     args = parser.parse_args()
     bindings = Bindings(args.candidate_dir)
+    require(
+        not args.usb_admission_only
+        or (
+            not (args.observe_raw_directory or args.observe_file_identity)
+            and bindings.open_mode == "r"
+        ),
+        "Early USB admission requires the read-only candidate and no file-probe observation",
+    )
     raw_points = bindings.raw_directory_points() if args.observe_raw_directory else {}
     require(
         not args.observe_file_identity or args.observe_raw_directory,
@@ -376,7 +405,7 @@ def main() -> int:
         else {}
     )
     require(
-        not args.execute or args.observe_file_identity,
+        not args.execute or args.observe_file_identity or args.usb_admission_only,
         "F5 execution requires --observe-file-identity for both content passes",
     )
     if args.inspect_only:
@@ -412,6 +441,7 @@ def main() -> int:
     report: dict[str, Any] = {
         "schema": "aspex.finalizer.natural-observation.v1",
         "model_only": True,
+        "usb_admission_only": args.usb_admission_only,
         "candidate_sha256": bindings.data["candidate_sha256"],
         "binding_sha256": digest(bindings.path),
         "raw_directory_points": raw_points,
@@ -445,6 +475,7 @@ def main() -> int:
         holders,
         raw_directory=args.observe_raw_directory,
         file_identity=args.observe_file_identity,
+        usb_admission_only=args.usb_admission_only,
     )
     panel: ui.Panel | None = None
     observer: FenceObserver | None = None
@@ -465,6 +496,10 @@ def main() -> int:
         )
         atomic_json(args.out / "preflight.json", report)
         panel.boot()
+        require(
+            not args.usb_admission_only,
+            "Early USB admission returned from boot without its expected entry stop",
+        )
         report["model_started"] = True
         require(panel.rsp is not None and len(holders) == 1, "Missing original startup transport")
         observer = holders[0].fence_observer
@@ -522,6 +557,15 @@ def main() -> int:
             report["assessment"]["diagnostic_pass"], "Natural diagnostic acceptance checks failed"
         )
         report["completed"] = True
+    except AdmissionCaptured:
+        observer = holders[0].fence_observer if holders else None
+        if not args.usb_admission_only or observer is None or observer.usb_admission is None:
+            report["error"] = "Unexpected admission stop without complete USB RAM evidence"
+        else:
+            report["usb_admission"] = observer.usb_admission
+            report["observation_complete"] = True
+            report["stopped_before_first_f_instruction"] = True
+            report["completed"] = observer.usb_admission["binding_prerequisites_match"]
     except Exception as error:  # noqa: BLE001 -- preserve evidence for any startup failure
         report["error"] = repr(error)
         report["traceback"] = traceback.format_exc()

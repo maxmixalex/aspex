@@ -59,6 +59,32 @@ static ax_status information_ui_language(void* context, ax_u32* out) {
 static const struct ax_system_information_api information = {
     sizeof(information), information_status, information_original_space, information_ui_language};
 
+static ax_status maintenance_information_unavailable(void* context) {
+  const struct ax_service_scope* scope = ax_resource_scope(context);
+  return !scope ? AX_E_HANDLE : scope->child_scopes ? AX_E_BUSY : AX_E_UNAVAILABLE;
+}
+static ax_status maintenance_status(void* context, struct ax_storage_status* output) {
+  (void)output;
+  return maintenance_information_unavailable(context);
+}
+static ax_status maintenance_space(void* context, struct ax_storage_space* output) {
+  (void)output;
+  return maintenance_information_unavailable(context);
+}
+static const struct ax_system_information_api maintenance_information = {
+    sizeof(maintenance_information), maintenance_status, maintenance_space,
+    information_ui_language};
+
+ax_status ax_system_query_maintenance(void* context, ax_u32 id, ax_u32 version,
+                                      struct ax_service* result) {
+  if (id != AX_SERVICE_TEXT && id != AX_SERVICE_SYSTEM_INFORMATION && id != AX_SERVICE_DISPLAY)
+    return AX_E_UNAVAILABLE;
+  ax_status status = ax_system_query(context, id, version, result);
+  if (!status && id == AX_SERVICE_SYSTEM_INFORMATION)
+    result->table = &maintenance_information;
+  return status;
+}
+
 ax_status ax_system_query(void* context, ax_u32 id, ax_u32 version, struct ax_service* result) {
   if (!result || result->size < sizeof(*result) || !id || !version)
     return AX_E_ARGUMENT;

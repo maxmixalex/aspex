@@ -32,6 +32,8 @@ CODE, HEAP, STACK, RETURN = 0x1000000, 0x2000000, 0x300FFF0, 0x4000000
 STATE, COMMAND, CDB, VOLUME = 0x34250, 0x34500, 0x35000, 0x36000
 PA = 0x500000
 COUNT = 0x1939C
+COMPLETION_TABLE, DTD, QUEUES, REQUEST = 0x1FCD4, 0x30280, 0x346A4, 0x346CC
+CALLBACK_RETURN, CALLBACK_STACK = 0x400124, 0x300B000
 BOUNDARIES = {
     "ax_exchange_get_status": 0x400100,
     "ax_exchange_host_begin": 0x400104,
@@ -104,6 +106,29 @@ class Stock:
         self.received = bytes((i * 29 + 7) & 255 for i in range(4096))
         self.pending_length = 0
         self.pending_in = False
+        self.pending_completion = 0
+        self.pending_endpoint = 0
+        self.pending_callback_count = 0
+        self.callback_context: dict[int, int] | None = None
+        self.callback_stack_mod8 = 0
+        self.callback_thumb_return = True
+        self.callback_saved: list[int] = []
+        self.callback_records: list[dict[str, int]] = []
+        self.dma_events: list[str] = []
+        self.generations: list[int] = []
+        self.actual_length: int | None = None
+        self.token_errors = 0
+        self.completion_fault = ""
+        self.duplicate_callback = False
+        self.retirement_delay = 0
+        self.retirement_waits = 0
+        self.foreign_retired_head = False
+        self.preempt_callback = False
+        self.preemption_checked = False
+        self.preemption_wait_status = 7
+        self.shutdown_keeps_queue = False
+        self.shutdown_keeps_endpoint = False
+        self.shutdown_slot: int | None = None
         self.sleep_status = 0
         self.queue_failure = False
         self.queue_deferred = False
@@ -122,6 +147,132 @@ class Stock:
     def word(self, address: int) -> int:
         return int.from_bytes(self.uc.mem_read(address, 4), "little")
 
+    def queue_address(self) -> int:
+        return QUEUES + (2 * self.pending_endpoint + int(self.pending_in)) * 4
+
+    def endpoint_bit(self) -> int:
+        return 1 << (self.pending_endpoint + (16 if self.pending_in else 0))
+
+    def queued(self, endpoint: int, length: int, completion: int, incoming: bool) -> None:
+        self.pending_length, self.pending_completion = length, completion
+        self.pending_endpoint, self.pending_in = endpoint, incoming
+        self.pending_callback_count = self.retirement_waits = 0
+        self.callback_context = None
+        assert self.word(COMPLETION_TABLE + endpoint * 4) == self.symbols["ax_usb_completion_entry"]
+        assert self.word(completion) == 1 << 23 and self.word(completion + 4) == STATE
+        assert self.word(completion + 12) != STATE + 0x230
+        generation = self.word(completion + 8)
+        assert generation and (not self.generations or generation > self.generations[-1])
+        self.generations.append(generation)
+        assert not self.word(self.word(completion + 12))
+        if self.queue_status:
+            return
+        actual = length if self.actual_length is None else self.actual_length
+        residual = max(0, length - actual)
+        token = (residual << 16) | 0x8000 | self.token_errors
+        self.uc.mem_write(self.queue_address(), words(REQUEST))
+        self.uc.mem_write(
+            REQUEST,
+            words(
+                (4 if self.token_errors & 0x68 else 1) << 8, length, completion, self.physical, 0
+            ),
+        )
+        # A controller may update its page fields; only the original software
+        # request's physical pointer and callback argument bind this buffer.
+        self.uc.mem_write(
+            DTD + (2 * endpoint + int(incoming)) * 32,
+            words(1, token, self.physical + 127, 0, 0, 0, 0, 0),
+        )
+        self.uc.mem_write(0x800801B8, words(self.endpoint_bit()))
+
+    def inject_completion(self) -> None:
+        uc = self.uc
+        if self.callback_context is None:
+            registers = [UC_ARM_REG_R0 + i for i in range(13)] + [
+                UC_ARM_REG_SP,
+                UC_ARM_REG_LR,
+                UC_ARM_REG_PC,
+                UC_ARM_REG_CPSR,
+            ]
+            self.callback_context = {reg: uc.reg_read(reg) for reg in registers}
+            self.callback_context[UC_ARM_REG_PC] = uc.reg_read(UC_ARM_REG_LR)
+            self.callback_context[UC_ARM_REG_R0] = self.sleep_status
+        self.pending_callback_count += 1
+        completion, physical = self.pending_completion, self.physical
+        actual = self.pending_length if self.actual_length is None else self.actual_length
+        event, direction = 0, int(self.pending_in)
+        if self.completion_fault == "event":
+            event = 1
+        elif self.completion_fault == "direction":
+            direction ^= 1
+        elif self.completion_fault == "physical":
+            physical += 4096
+        elif self.completion_fault == "completion":
+            completion = 0x37000
+            uc.mem_write(completion, words(1 << 23, STATE, 33, 0x37020))
+        elif self.completion_fault == "null-completion":
+            completion = 0
+        elif self.completion_fault == "unmapped-completion":
+            completion = 0xDEADBEEF
+        elif self.completion_fault in {"flags", "state", "generation", "done-pointer"}:
+            offset = {"flags": 0, "state": 4, "generation": 8, "done-pointer": 12}[
+                self.completion_fault
+            ]
+            value = (
+                0x37020
+                if self.completion_fault == "done-pointer"
+                else self.word(completion + offset) ^ 4
+            )
+            uc.mem_write(completion + offset, words(value))
+        elif self.completion_fault == "actual":
+            actual += 1
+        elif self.completion_fault == "residual":
+            address = DTD + (2 * self.pending_endpoint + int(self.pending_in)) * 32 + 4
+            uc.mem_write(address, words(((self.pending_length + 1) << 16) | 0x8000))
+        elif self.completion_fault.startswith("request-"):
+            field = self.completion_fault.removeprefix("request-")
+            if field == "range":
+                uc.mem_write(self.queue_address(), words(REQUEST - 20))
+            elif field == "upper-bound":
+                uc.mem_write(self.queue_address(), words(REQUEST + 48 * 20))
+            elif field == "alignment":
+                uc.mem_write(self.queue_address(), words(REQUEST + 4))
+            else:
+                offset = {"length": 4, "completion": 8, "physical": 12, "next": 16, "state": 0}[
+                    field
+                ]
+                uc.mem_write(
+                    REQUEST + offset,
+                    words(self.word(REQUEST + offset) ^ (0x100 if field == "state" else 4)),
+                )
+        elif self.completion_fault == "foreign-slot":
+            # The dispatcher already fetched our wrapper before the slot was
+            # changed. Its eventual completion must not restore a foreign slot.
+            uc.mem_write(COMPLETION_TABLE + self.pending_endpoint * 4, words(0x3B4001))
+        self.callback_saved = [0xBADC0000 + i for i in range(len(SAVED))]
+        for reg, value in zip(SAVED, self.callback_saved, strict=True):
+            uc.reg_write(reg, value)
+        for reg, value in zip(REGS, (event, direction, physical, actual), strict=True):
+            uc.reg_write(reg, value)
+        sp = CALLBACK_STACK + self.callback_stack_mod8
+        uc.mem_write(sp, words(completion))
+        uc.reg_write(UC_ARM_REG_SP, sp)
+        uc.reg_write(UC_ARM_REG_LR, CALLBACK_RETURN | int(self.callback_thumb_return))
+        uc.reg_write(UC_ARM_REG_CPSR, 0x13)
+        uc.reg_write(UC_ARM_REG_PC, self.symbols["ax_usb_completion_entry"])
+        self.dma_events.append("callback-entry")
+
+    def retire_request(self) -> None:
+        self.uc.mem_write(self.queue_address(), words(0))
+        self.uc.mem_write(0x800801B8, words(0))
+        self.dma_events.append("request-retired")
+
+    def clone_memory(self) -> Stock:
+        other = Stock(self.image, self.symbols)
+        for base, count in ((0, 0x401000), (CODE, 0x100000), (HEAP, 0x10000)):
+            other.uc.mem_write(base, bytes(self.uc.mem_read(base, count)))
+        return other
+
     def write_hook(
         self, uc: ArmMachine, access: int, address: int, size: int, value: int, user: object
     ) -> None:
@@ -132,6 +283,14 @@ class Stock:
             stack = self.word(self.symbols["ax_usb_scsi_stack"])
             assert self.stack_owner in self.owned and stack == (self.stack_owner + 7) & ~7
             assert self.word(stack) == self.word(stack + 4099 * 4) == 0x41585553
+        if address in (COMPLETION_TABLE + 12, COMPLETION_TABLE + 16):
+            assert self.critical and uc.reg_read(UC_ARM_REG_CPSR) & 0xC0 == 0xC0
+            if value == self.symbols["ax_usb_completion_entry"]:
+                self.events.append("completion")
+                self.dma_events.append("publish-wrapper")
+            else:
+                self.dma_events.append("restore-original")
+        assert address != STATE + 0x230, "the shared original done flag was borrowed"
 
     def hook(self, uc: ArmMachine, address: int, size: int, user: object) -> None:
         del size, user
@@ -139,7 +298,41 @@ class Stock:
             self.stopped = True
             uc.emu_stop()
             return
+        if address == CALLBACK_RETURN:
+            assert self.callback_context is not None
+            assert uc.reg_read(UC_ARM_REG_SP) == CALLBACK_STACK + self.callback_stack_mod8
+            assert [uc.reg_read(reg) for reg in SAVED] == self.callback_saved
+            assert bool(uc.reg_read(UC_ARM_REG_CPSR) & 0x20) == self.callback_thumb_return
+            self.dma_events.append("callback-returned")
+            if self.duplicate_callback and self.pending_callback_count == 1:
+                self.inject_completion()
+                return
+            context = self.callback_context
+            for reg, value in context.items():
+                if reg not in (UC_ARM_REG_PC, UC_ARM_REG_CPSR):
+                    uc.reg_write(reg, value)
+            uc.reg_write(
+                UC_ARM_REG_CPSR,
+                (context[UC_ARM_REG_CPSR] & ~0x20) | ((context[UC_ARM_REG_PC] & 1) << 5),
+            )
+            uc.reg_write(UC_ARM_REG_PC, context[UC_ARM_REG_PC])
+            self.callback_context = None
+            if self.foreign_retired_head:
+                uc.mem_write(self.queue_address(), words(REQUEST + 20))
+            elif not self.retirement_delay:
+                self.retire_request()
+            return
         if CODE <= address < CODE + 0x100000:
+            if address == self.symbols["ax_usb_dma_complete"]:
+                assert uc.reg_read(UC_ARM_REG_SP) % 8 == 0
+                self.callback_records.append(
+                    {
+                        "sp": uc.reg_read(UC_ARM_REG_SP),
+                        "completion": self.word(uc.reg_read(UC_ARM_REG_SP)),
+                        "actual": uc.reg_read(UC_ARM_REG_R0 + 3),
+                        "direction": uc.reg_read(UC_ARM_REG_R0 + 1),
+                    }
+                )
             if address == self.symbols["ax_usb_scsi_dispatch"]:
                 pointer = self.word(self.symbols["ax_usb_scsi_stack"])
                 assert pointer and uc.reg_read(UC_ARM_REG_SP) == pointer + 16384
@@ -260,9 +453,20 @@ class Stock:
             self.events.append("initialize")
             if not self.initialize_incomplete:
                 uc.mem_write(0x1ABD0, b"\x01")
+                if self.word(0x1ABCC) != 0x44AC:
+                    uc.mem_write(COMPLETION_TABLE + 12, words(0x3B375D, 0x3B3729))
         elif address == 0x100386:
             self.events.append("shutdown")
             uc.mem_write(0x1ABD0, b"\x00")
+            if self.pending_endpoint:
+                if not self.shutdown_keeps_queue:
+                    uc.mem_write(self.queue_address(), words(0))
+                if not self.shutdown_keeps_endpoint:
+                    uc.mem_write(0x800801B8, words(0))
+                if self.shutdown_slot is not None:
+                    uc.mem_write(
+                        COMPLETION_TABLE + self.pending_endpoint * 4, words(self.shutdown_slot)
+                    )
             if self.shutdown_pending:
                 uc.mem_write(0x1ABC1, b"\x01")
             if self.shutdown_resumes_monitor:
@@ -281,12 +485,11 @@ class Stock:
             assert a == self.cpu and b <= 4096
             self.events.append("clean-invalidate")
         elif address == 0x2C6A8:
-            assert (a, b, d) == (3, self.physical, 0x37000)
+            assert (a, b) == (3, self.physical)
             assert c <= 4096 and self.events[-1] == "clean"
             self.events.append("send")
             self.sent.append(bytes(uc.mem_read(self.cpu, c)))
-            self.pending_length = c
-            self.pending_in = True
+            self.queued(a, c, d, True)
             result = self.queue_status
             if self.check_busy_stop:
                 other = Stock(self.image, self.symbols)
@@ -297,15 +500,12 @@ class Stock:
                 assert bytes(other.uc.mem_read(STATE + 28, 1)) == b"\x01"
                 self.busy_stop_checked = True
         elif address == 0x1007F8:
-            assert (a, b, c) == (0, 1 << 23, STATE)
-            self.events.append("completion")
-            result = 0x37000
+            raise AssertionError("the original shared completion factory was borrowed")
         elif address == 0x2C6B0:
-            assert (a, b, d) == (4, self.physical, 0x37000)
+            assert (a, b) == (4, self.physical)
             assert c <= 4096 and self.events[-1] == "clean-invalidate"
             self.events.append("receive")
-            self.pending_length = c
-            self.pending_in = False
+            self.queued(a, c, d, False)
             result = self.queue_status
         elif address == 0x3B6A00:
             assert a == STATE
@@ -313,10 +513,43 @@ class Stock:
             result = self.wait_status
         elif address == 0x27890:
             assert a == 1
-            if not self.pending_in:
-                uc.mem_write(self.cpu, self.received[: self.pending_length])
-            uc.mem_write(STATE + 0x230, words(1))
+            self.dma_events.append("sleep")
+            if not self.sleep_status and self.pending_completion:
+                if not self.pending_callback_count:
+                    if not self.pending_in:
+                        actual = (
+                            self.pending_length
+                            if self.actual_length is None
+                            else self.actual_length
+                        )
+                        uc.mem_write(self.cpu, self.received[:actual])
+                    self.inject_completion()
+                    return
+                self.retirement_waits += 1
+                assert self.word(self.queue_address()) == REQUEST
+                if self.retirement_waits >= self.retirement_delay:
+                    self.retire_request()
             result = self.sleep_status
+        elif address in (0x3B3728, 0x3B375C):
+            completion = self.word(uc.reg_read(UC_ARM_REG_SP))
+            assert (address == 0x3B375C) == self.pending_in
+            self.dma_events.append("original-callback")
+            if self.word(completion) == 1 << 23:
+                uc.mem_write(self.word(completion + 12), words(1))
+            else:
+                # The other original branch publishes actual through MSC
+                # state and a semaphore; it does not set this owner's flag.
+                uc.mem_write(STATE + 0x40, words(d))
+            if self.preempt_callback and not self.preemption_checked:
+                other = self.clone_memory()
+                other.sleep_status = 7
+                expected_slot = self.word(COMPLETION_TABLE + self.pending_endpoint * 4)
+                assert other.invoke("wait_dma") == self.preemption_wait_status
+                assert other.dma_events == (["sleep"] if self.preemption_wait_status == 7 else [])
+                assert other.word(COMPLETION_TABLE + self.pending_endpoint * 4) == expected_slot
+                assert other.invoke("ax_usb_msc_stop", 1) == -11
+                assert "release" not in other.events and other.word(COUNT) == 19
+                self.preemption_checked = True
         elif address == 0x2E0FC:
             assert a == STATE + 80
             uc.mem_write(a, bytes(40))
@@ -335,21 +568,25 @@ class Stock:
         uc.reg_write(UC_ARM_REG_R0, result & 0xFFFFFFFF)
         uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
 
-    def invoke(self, name: str, *arguments: int, thumb_return: bool = False) -> int:
+    def invoke(
+        self, name: str, *arguments: int, thumb_return: bool = False, stack_mod8: int = 0
+    ) -> int:
         self.uc.reg_write(UC_ARM_REG_CPSR, 0x13)
         saved = [0x12340000 + i for i in range(len(SAVED))]
         for register, value in zip(SAVED, saved, strict=True):
             self.uc.reg_write(register, value)
         for register, value in zip(REGS, (*arguments, 0, 0, 0, 0), strict=False):
             self.uc.reg_write(register, value)
-        self.uc.reg_write(UC_ARM_REG_SP, STACK)
+        if len(arguments) == 5:
+            self.uc.mem_write(STACK + stack_mod8, words(arguments[4]))
+        self.uc.reg_write(UC_ARM_REG_SP, STACK + stack_mod8)
         self.uc.reg_write(UC_ARM_REG_LR, RETURN | int(thumb_return))
         self.stopped = False
         self.uc.emu_start(self.symbols[name], 0, count=200000)
         assert self.stopped, "bounded adapter invocation did not return"
         assert not self.critical and not self.uc.reg_read(UC_ARM_REG_CPSR) & 0xC0
         assert bool(self.uc.reg_read(UC_ARM_REG_CPSR) & 0x20) == thumb_return
-        assert self.uc.reg_read(UC_ARM_REG_SP) == STACK
+        assert self.uc.reg_read(UC_ARM_REG_SP) == STACK + stack_mod8
         assert [self.uc.reg_read(reg) for reg in SAVED] == saved
         value = self.uc.reg_read(UC_ARM_REG_R0)
         return value - 0x100000000 if value & 0x80000000 else value
@@ -381,6 +618,280 @@ class DmaContract(unittest.TestCase):
 
     def fixture(self) -> Stock:
         return Stock(self.image, self.symbols)
+
+    def assert_poisoned_buffer_is_not_reused(self, stock: Stock) -> None:
+        before = bytes(stock.uc.mem_read(stock.cpu, 4096))
+        stock.events.clear()
+        for opcode in (0x12, 0x28, 0x2A, 0):
+            self.assertEqual(stock.command(opcode), 0)
+            self.assertEqual(stock.word(STATE + 88), 1)
+        self.assertEqual(stock.events, [])
+        self.assertEqual(bytes(stock.uc.mem_read(stock.cpu, 4096)), before)
+        self.assertEqual(stock.word(COUNT), 19)
+        output = HEAP + 0x8000
+        stock.invoke("ax_usb_msc_status", output)
+        self.assertEqual(stock.word(output), 1)
+        self.assertNotEqual(stock.word(stock.symbols["ax_usb_scsi_stack"]), 0)
+
+    def test_completion_entry_preserves_fifth_argument_and_both_stack_alignments(self) -> None:
+        for offset in (0, 4):
+            for thumb in (False, True):
+                for opcode in (0x28, 0x2A):
+                    with self.subTest(offset=offset, thumb=thumb, opcode=opcode):
+                        stock = self.fixture()
+                        stock.callback_stack_mod8 = offset
+                        stock.callback_thumb_return = thumb
+                        self.assertEqual(stock.start(), 0)
+                        self.assertEqual(stock.command(opcode), 0)
+                        self.assertEqual(stock.word(STATE + 88), 0)
+                        self.assertEqual(len(stock.callback_records), 1)
+                        self.assertEqual(
+                            stock.callback_records[0]["completion"], stock.pending_completion
+                        )
+                        self.assertEqual(stock.callback_records[0]["sp"] % 8, 0)
+                        self.assertEqual(stock.callback_records[0]["actual"], 512)
+                        self.assertEqual(
+                            stock.callback_records[0]["direction"], int(opcode == 0x28)
+                        )
+                        self.assertEqual(
+                            stock.dma_events,
+                            [
+                                "publish-wrapper",
+                                "sleep",
+                                "callback-entry",
+                                "original-callback",
+                                "callback-returned",
+                                "request-retired",
+                                "restore-original",
+                            ],
+                        )
+                        self.assertEqual(stock.word(STATE + 0x230), 0)
+                        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+                        self.assertFalse(stock.owned)
+
+    def test_short_zero_and_error_completions_never_publish_data_or_reuse_dma(self) -> None:
+        for opcode in (0x28, 0x2A):
+            for count in (1, 8):
+                expected = count * 512
+                for actual, token_errors in (
+                    (expected - 1, 0),
+                    (expected // 2, 0),
+                    (0, 0),
+                    (expected, 8),
+                    (expected, 0x20),
+                    (expected, 0x40),
+                    (expected, 0x68),
+                    (expected, 0x80),
+                ):
+                    with self.subTest(
+                        opcode=opcode, expected=expected, actual=actual, errors=token_errors
+                    ):
+                        stock = self.fixture()
+                        stock.actual_length, stock.token_errors = actual, token_errors
+                        self.assertEqual(stock.start(), 0)
+                        stock.events.clear()
+                        self.assertEqual(stock.command(opcode, count), 0)
+                        self.assertEqual(stock.word(STATE + 88), 1)
+                        self.assertNotIn("write", stock.events)
+                        self.assertNotIn("restore-original", stock.dma_events)
+                        self.assertEqual(
+                            stock.word(COMPLETION_TABLE + stock.pending_endpoint * 4),
+                            stock.symbols["ax_usb_completion_entry"],
+                        )
+                        self.assert_poisoned_buffer_is_not_reused(stock)
+                        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+                        self.assertFalse(stock.owned)
+                        self.assertEqual(stock.stack_events.count("release"), 1)
+
+    def test_foreign_completion_identity_and_request_metadata_fail_closed(self) -> None:
+        for fault in (
+            "event",
+            "direction",
+            "physical",
+            "completion",
+            "null-completion",
+            "unmapped-completion",
+            "flags",
+            "state",
+            "generation",
+            "done-pointer",
+            "actual",
+            "residual",
+            "request-range",
+            "request-upper-bound",
+            "request-alignment",
+            "request-length",
+            "request-completion",
+            "request-physical",
+            "request-next",
+            "request-state",
+            "foreign-slot",
+        ):
+            with self.subTest(fault=fault):
+                stock = self.fixture()
+                stock.completion_fault = fault
+                self.assertEqual(stock.start(), 0)
+                stock.events.clear()
+                self.assertEqual(stock.command(0x2A), 0)
+                self.assertNotIn("write", stock.events)
+                self.assertEqual(stock.word(STATE + 88), 1)
+                if fault in {
+                    "completion",
+                    "null-completion",
+                    "unmapped-completion",
+                    "flags",
+                    "state",
+                    "generation",
+                    "done-pointer",
+                }:
+                    self.assertNotIn("original-callback", stock.dma_events)
+                    self.assertEqual(stock.word(0x37020), 0)
+                self.assert_poisoned_buffer_is_not_reused(stock)
+                if fault == "foreign-slot":
+                    self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), -11)
+                    self.assertEqual(stock.word(COMPLETION_TABLE + 16), 0x3B4001)
+                    self.assertNotIn("release", stock.events)
+                    self.assertEqual(stock.word(COUNT), 19)
+                else:
+                    self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+                    self.assertFalse(stock.owned)
+
+    def test_done_before_callback_return_and_request_tail_cannot_restore_early(self) -> None:
+        stock = self.fixture()
+        stock.preempt_callback = True
+        stock.retirement_delay = 2
+        self.assertEqual(stock.start(), 0)
+        self.assertEqual(stock.command(0x2A), 0)
+        self.assertTrue(stock.preemption_checked)
+        self.assertEqual(stock.retirement_waits, 2)
+        self.assertEqual(
+            stock.dma_events,
+            [
+                "publish-wrapper",
+                "sleep",
+                "callback-entry",
+                "original-callback",
+                "callback-returned",
+                "sleep",
+                "sleep",
+                "request-retired",
+                "restore-original",
+            ],
+        )
+        self.assertEqual(stock.word(STATE + 88), 0)
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+
+    def test_duplicate_and_late_callbacks_cannot_authorize_another_transfer(self) -> None:
+        stock = self.fixture()
+        stock.duplicate_callback = True
+        self.assertEqual(stock.start(), 0)
+        self.assertEqual(stock.command(0x2A), 0)
+        self.assertEqual(len(stock.callback_records), 2)
+        self.assertEqual(stock.word(STATE + 88), 1)
+        self.assertNotIn("write", stock.events)
+        self.assert_poisoned_buffer_is_not_reused(stock)
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+        stock = self.fixture()
+        self.assertEqual(stock.start(), 0)
+        self.assertEqual(stock.command(0x2A), 0)
+        self.assertEqual(stock.word(STATE + 88), 0)
+        stock.preempt_callback = True
+        stock.preemption_wait_status = -1
+        # The owner is still resident, but this generation already retired.
+        # This directly executes the entry with a delayed dispatcher argument;
+        # the synthetic callback is not a new controller completion.
+        stock.invoke(
+            "ax_usb_completion_entry",
+            0,
+            0,
+            stock.physical,
+            512,
+            stock.pending_completion,
+            stack_mod8=4,
+            thumb_return=True,
+        )
+        self.assertTrue(stock.preemption_checked)
+        self.assert_poisoned_buffer_is_not_reused(stock)
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+
+    def test_foreign_queue_head_and_slot_replacement_are_never_overwritten(self) -> None:
+        stock = self.fixture()
+        self.assertEqual(stock.start(), 0)
+        stock.uc.mem_write(COMPLETION_TABLE + 16, words(0x3B4001))
+        self.assertEqual(stock.command(0x2A), 0)
+        self.assertNotIn("receive", stock.events)
+        self.assertEqual(stock.word(COMPLETION_TABLE + 16), 0x3B4001)
+        self.assert_poisoned_buffer_is_not_reused(stock)
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+        stock = self.fixture()
+        stock.foreign_retired_head = True
+        self.assertEqual(stock.start(), 0)
+        self.assertEqual(stock.command(0x2A), 0)
+        self.assertEqual(stock.word(stock.queue_address()), REQUEST + 20)
+        self.assertNotIn("write", stock.events)
+        self.assertNotIn("restore-original", stock.dma_events)
+        self.assert_poisoned_buffer_is_not_reused(stock)
+        self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+
+    def test_shutdown_must_retire_queue_and_endpoint_even_when_initialized_is_zero(self) -> None:
+        for condition in ("initialized-zero", "queue-remains", "endpoint-remains"):
+            with self.subTest(condition=condition):
+                stock = self.fixture()
+                self.assertEqual(stock.start(), 0)
+                stock.wait_status = 7
+                self.assertEqual(stock.command(0x2A), 0)
+                if condition == "initialized-zero":
+                    stock.uc.mem_write(0x1ABD0, b"\0")
+                stock.shutdown_keeps_queue = condition == "queue-remains"
+                stock.shutdown_keeps_endpoint = condition == "endpoint-remains"
+                stock.events.clear()
+                self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), -11)
+                self.assertNotIn("host-end", stock.events)
+                self.assertNotIn("release", stock.events)
+                self.assertEqual(stock.word(COUNT), 19)
+                self.assertEqual(
+                    stock.word(COMPLETION_TABLE + 16), stock.symbols["ax_usb_completion_entry"]
+                )
+                output = HEAP + 0x8000
+                stock.invoke("ax_usb_msc_status", output)
+                self.assertEqual(stock.word(output), 1)
+                self.assertNotEqual(stock.word(stock.symbols["ax_usb_scsi_stack"]), 0)
+                # A subsequent independently observed original retirement,
+                # not the initialized byte or the passage of time, permits retry.
+                stock.retire_request()
+                stock.events.clear()
+                self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+                # This session began from initialized HID. Clearing the live
+                # flag cannot cancel the retained hot-controller obligation.
+                self.assertEqual(stock.events, ["initialize", "host-end", "release"])
+                self.assertFalse(stock.owned)
+
+    def test_failed_detach_retry_keeps_hid_restart_and_accepts_only_owned_original_or_zero_slot(
+        self,
+    ) -> None:
+        for restored in ("ours", "original", "zero"):
+            with self.subTest(restored=restored):
+                stock = self.fixture()
+                self.assertEqual(stock.start(), 0)
+                stock.wait_status = 7
+                self.assertEqual(stock.command(0x2A), 0)
+                stock.shutdown_slot = 0x3B4001
+                stock.events.clear()
+                self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), -11)
+                self.assertEqual(stock.events, ["shutdown"])
+                self.assertEqual(stock.word(COUNT), 19)
+                self.assertEqual(stock.word(COMPLETION_TABLE + 16), 0x3B4001)
+                value = {
+                    "ours": stock.symbols["ax_usb_completion_entry"],
+                    "original": 0x3B3729,
+                    "zero": 0,
+                }[restored]
+                stock.uc.mem_write(COMPLETION_TABLE + 16, words(value))
+                stock.events.clear()
+                self.assertEqual(stock.invoke("ax_usb_msc_stop", 1), 0)
+                self.assertEqual(stock.events, ["initialize", "host-end", "release"])
+                self.assertEqual(stock.word(COUNT), 17)
+                self.assertFalse(stock.owned)
 
     def test_null_stack_entry_returns_on_original_stack_before_start_and_after_stop(self) -> None:
         stock = self.fixture()
@@ -1056,6 +1567,7 @@ def check(output: Path, compiler: str) -> None:
     prefix = compiler.removesuffix("gcc")
     subprocess.run([prefix + "objcopy", "-O", "binary", str(elf), str(binary)], check=True)
     listing = subprocess.check_output([prefix + "nm", "-n", str(elf)], text=True)
+    (output / "symbols.txt").write_text(listing)
     DmaContract.symbols = {
         fields[2]: int(fields[0], 16)
         for line in listing.splitlines()
@@ -1070,7 +1582,13 @@ def check(output: Path, compiler: str) -> None:
         "scope": __doc__,
         "original_os_acceptance": False,
         "device_acceptance": False,
+        "original_completion_callbacks_synthetic": True,
+        "original_controller_retirement_synthetic": True,
+        "assembly_completion_entry_executed": True,
+        "maintenance_unload_entry_executed": False,
+        "elf_sha256": hashlib.sha256(elf.read_bytes()).hexdigest(),
         "binary_sha256": hashlib.sha256(DmaContract.image).hexdigest(),
+        "symbols_sha256": hashlib.sha256(listing.encode()).hexdigest(),
         "source_sha256": {
             str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
             for p in [*sources, ROOT / "storage/src/msc_stack.h", Path(__file__)]

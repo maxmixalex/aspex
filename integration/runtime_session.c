@@ -326,7 +326,9 @@ static ax_status maintenance_execute(struct axl_image* image,
   api.file_close = 0;
   api.file_seek = 0;
   api.file_size = 0;
-  api.query_service = 0;
+  /* Text and present keep this scope's borrowed surface; no file, thread,
+   * original-object or executable-memory discovery escapes this filter. */
+  api.query_service = ax_system_query_maintenance;
   struct ax_diagnostic_context diagnostic = {0};
   ax_status status = ax_platform_archive_context(&scope, cold, &diagnostic);
   const struct ax_call call = {0, 0, &diagnostic};

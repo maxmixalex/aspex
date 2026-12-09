@@ -44,6 +44,8 @@ from finalizer.profile import (
 from finalizer.raw_directory import RawDirectoryEvidence, RawSlot
 from finalizer.stock_tasks import collect as collect_stock_tasks
 from finalizer.update_io import UpdateIOEvidence
+from finalizer.usb_admission import AdmissionCaptured
+from finalizer.usb_admission import collect as collect_usb_admission
 from firmware.compatibility import profile_bytes
 from firmware.sb_gate import GateReport, inspect
 from tools.model_checkpoint import digest
@@ -355,10 +357,13 @@ class FenceObserver:
         *,
         raw_directory: bool = False,
         file_identity: bool = False,
+        usb_admission_only: bool = False,
     ) -> None:
         self.r = rsp
         self.bindings = bindings
         self.out = out
+        self.usb_admission_only = usb_admission_only
+        self.usb_admission: dict[str, Any] | None = None
         # Verify optional original points before opening an evidence stream.
         self.raw_points = bindings.raw_directory_points() if raw_directory else {}
         self.raw_directory = RawDirectoryEvidence() if raw_directory else None
@@ -886,6 +891,13 @@ class FenceObserver:
             )
             self.static.update({point["address"]: label for label, point in self.io_points.items()})
             self.record("entry", **self.entry)
+            if self.usb_admission_only:
+                self.usb_admission = collect_usb_admission(
+                    self.r, lambda kind, fields: self.record(kind, **fields)
+                )
+                # Stop Panel.boot before its unconditional QMP cont. Neither
+                # the first F instruction nor an original USB function runs.
+                raise AdmissionCaptured
             if self.lock_fault is not None:
                 self.task_snapshot("entry")
         elif name == "file_constructor":
@@ -1371,6 +1383,7 @@ class FenceObserver:
             "expanded_page": expanded_page,
             "lock_fault_chain": lock_fault,
             "original_created_task_lists": self.task_lists,
+            "early_usb_admission": self.usb_admission,
             "normal_off_performed": False,
             "physical_device_test": False,
             "journal": self.journal.summary(),

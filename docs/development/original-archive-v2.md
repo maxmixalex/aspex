@@ -31,6 +31,33 @@ proof that an external backup was copied or verified.
 助手及 quiet 所有权。成功结束 USB 会话不会显示成外部备份已经复制或校验。
 这项界面源码改进另需最终组合构建的实际 LCD 验收，不借用此前归档截图作为证明。
 
+The Core30128 development path gives the cold helper a restricted service
+query. Only TEXT, DISPLAY and SYSTEM_INFORMATION are discoverable; the latter
+keeps its v1 layout but exposes only the scoped language read. Its storage
+status and original-space slots return unavailable without calling storage.
+Objects, threads, executable-memory, transient-file, graphics and hardware
+queries remain unavailable, and all ordinary file/path/update API slots remain
+cleared. Older Core30127 keeps `query_service` null and therefore shows the
+helper's English ASCII fallback, even if the Shell preference was Chinese.
+
+Text uses the existing foreground scope and a temporary font backend for each
+call. It retains no font handle. Drawing and present use that scope's borrowed
+original surface; present does not ask the original UI to redraw. A live child
+or archive/quiet owner keeps cleanup busy, with the existing API, image, stack
+and display lease retained. Final display restoration still follows successful
+archive retirement and deferred scope cleanup. The helper's 16 KiB stack is
+unchanged. Cold startup has no inherited Shell UI preference; the text service
+reports the actual original-OS language, so bilingual model gates must change
+that language through the normal original interface.
+
+The production query and resource contracts cover forbidden-service output
+preservation, language reads, foreground/child-scope rejection, unavailable
+storage slots, borrowed display retention, deferred restore, and rejected
+callbacks after scope retirement. The same synthetic C contract also executes
+as ARM and mixed ARM/Thumb instructions at two independently linked addresses,
+checking saved registers, exact SP restoration and the 16 KiB guard. Host/ARM
+fixtures do not replace the final combined Core/maintenance/helper model gate.
+
 ## Version and enclosing records
 
 The 256-byte begin and 96-byte completion keep their v1 layouts and CRC rules,
