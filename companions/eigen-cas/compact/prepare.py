@@ -137,16 +137,19 @@ def transform(root: Path) -> dict[str, object]:
         "port.cpp",
         "void* eigen_malloc(size_t n) {",
         """void eigen_external_oom(void) { status = EIGEN_OOM; }
-int eigen_external_acquire(size_t n) {
-  if (!fail_after || stats.live_bytes > memory_budget || n > memory_budget - stats.live_bytes) {
-    status = EIGEN_OOM;
+int eigen_external_try_acquire(size_t n) {
+  if (!fail_after || stats.live_bytes > memory_budget || n > memory_budget - stats.live_bytes)
     return 0;
-  }
   if (fail_after != SIZE_MAX) --fail_after;
   stats.live_bytes += n;
   if (stats.live_bytes > stats.peak_bytes) stats.peak_bytes = stats.live_bytes;
   ++stats.allocations;
   return 1;
+}
+int eigen_external_acquire(size_t n) {
+  if (eigen_external_try_acquire(n)) return 1;
+  status = EIGEN_OOM;
+  return 0;
 }
 void eigen_external_release(size_t n) { stats.live_bytes -= n; }
 void* eigen_malloc(size_t n) {""",
@@ -300,5 +303,5 @@ void* eigen_malloc(size_t n) {""",
         "integral_pattern_capabilities": "skip excluded operations in pattern/condition syntax only",
         "stack_bytes": 16384,
         "polynomial_solve": True,
-        "paged_numeric_determinant": "finite all-DOUBLE matrices with side >= 12; optional transient service",
+        "paged_numeric_determinant": "finite all-DOUBLE matrices with side >= 12; quota-bound RAM first, row-cached transient fallback",
     }

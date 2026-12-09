@@ -16,6 +16,7 @@ extern "C" int32_t cas_engine_entry(const struct ax_api*, const struct cas_host*
 static const char* fault;
 static unsigned after, allocations, releases, opens, closes, seeks, reads, writes, io_calls;
 static unsigned file_owned, stream_live, position, length, enabled, runtime_active;
+static unsigned polls;
 static bool callbacks_forbidden;
 static void* memory;
 static unsigned char contents[16384];
@@ -25,7 +26,10 @@ static bool failing(const char* operation, unsigned count) {
 static void* allocate(void*, ax_u32 bytes) {
   assert(!callbacks_forbidden);
   assert(!memory);
-  if (failing("allocate", allocations++))
+  /* Provider mode 2 refuses only the first full-matrix request; mode 3
+   * additionally refuses the row-cache request, exercising both fallbacks. */
+  unsigned call = allocations++;
+  if ((enabled >= 2 && call < enabled - 1) || !strcmp(fault, "allocate"))
     return NULL;
   memory = std::malloc(bytes);
   return memory;
@@ -111,7 +115,7 @@ static const struct ax_transient_api transient = {sizeof(transient), open_file};
 static struct ax_system_information_api information;
 static ax_status query(void* context, ax_u32 id, ax_u32 version, struct ax_service* result) {
   assert(!callbacks_forbidden);
-  if (!enabled)
+  if (!enabled || !strcmp(fault, "no-service"))
     return AX_E_UNAVAILABLE;
   assert(version == 1);
   *result = {};
@@ -132,6 +136,9 @@ static ax_status query(void* context, ax_u32 id, ax_u32 version, struct ax_servi
 static ax_u32 key_wait(ax_u32 timeout) {
   assert(!callbacks_forbidden);
   assert(!timeout);
+  ++polls;
+  if (!strcmp(fault, "cancel-ram") && memory && !file_owned && polls > after)
+    return AX_KEY_ON_C;
   return !strcmp(fault, "cancel") && io_calls > after ? AX_KEY_ON_C : AX_KEY_NONE;
 }
 extern "C" void cas_set_host(const struct cas_host*) {
@@ -172,6 +179,8 @@ int main(int argc, char** argv) {
   api.size = sizeof(api);
   api.context = &api;
   api.capabilities = AX_CAP_SYSTEM_SERVICES | AX_CAP_MEMORY | AX_CAP_FILE_SEEK;
+  if (!enabled)
+    api.capabilities &= ~AX_CAP_MEMORY;
   api.mem_alloc = allocate;
   api.mem_free = release;
   api.file_read = read_file;
@@ -254,10 +263,12 @@ int main(int argc, char** argv) {
   }
   /* The runner receives JSON via independently escaped strings, not printf
    * interpolation of an expression or error message. */
-  std::printf("%d %d %u %u %u %u %u %u %u %u %u %u %u %u\n", result, saved_status, saved_peak,
+  std::printf("%d %d %u %u %u %u %u %u %u %u %u %u %u %u %u %u\n", result, saved_status, saved_peak,
               stats.matrices, stats.logical_bytes, stats.ram_bytes, stats.page_reads,
               stats.page_writes, stats.cleanup_failures, stats.retained, saved_reads, saved_writes,
-              saved_seeks, saved_io);
+              saved_seeks, saved_io, stats.ram_matrices, stats.row_cached_matrices);
   std::fputs(answer, stdout);
+  std::putchar('\036');
+  std::fputs(session, stdout);
   return 0;
 }

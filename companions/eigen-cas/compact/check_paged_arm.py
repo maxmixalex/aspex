@@ -61,6 +61,13 @@ CASES = (
     (0, "4096\n", 32768, True),
     (1, "paged matrix cleanup failed", 32768, True),
     (1, "paged matrix cleanup failed", 32768, True),
+    (0, "16777216\n", 32768, False),
+    (0, "16777216\n", 49152, False),
+    (6, "cancelled", 32768, False),
+    (0, "8\n", 32768, False),
+    (1, "paged matrix cleanup failed", 32768, False),
+    (0, "16777216\n", 21500, True),
+    (0, "16777216\n", 32768, True),
 )
 
 
@@ -169,11 +176,13 @@ def execute(build: Path, output: Path) -> dict[str, Any]:
             raise RuntimeError("Mathematical matrix did not use backing I/O")
         if scalar("fixture_live") or scalar("fixture_file_open"):
             raise RuntimeError("Completed invocation retained a Core fixture owner")
-        if count >= 18:
+        if count in (18, 19, 24):
             if not row["entry_result"] or not row["retained_ram"]:
                 raise RuntimeError("Terminal owner was erased before scope cleanup")
         elif row["entry_result"] or row["retained_ram"] or row["retained_file"]:
             raise RuntimeError("Ordinary evaluation failed to release its owner")
+        if count in (20, 21, 22, 24) and (row["reads"] or row["writes"] or row["closes"]):
+            raise RuntimeError("Resident matrix unexpectedly used a transient file")
         records.append(row)
         save(
             output / "progress.json",

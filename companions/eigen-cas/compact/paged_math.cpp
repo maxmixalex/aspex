@@ -16,27 +16,52 @@ __attribute__((analyzer_noreturn)) void stop(char*);
 static const struct ax_api* current;
 static const struct ax_transient_api* temporary;
 static struct axp_store* store;
+static double* ram;
+static double* pivot_row;
+static ax_u32 row_bytes;
 static ax_u32 allocation_bytes;
 static struct cas_paged_report report;
 
 ax_status cas_paged_begin(const struct ax_api* api) {
   /* Reentry after failed destruction is forbidden, including host fixtures. */
-  if (store)
+  if (store || ram)
     return AX_E_RESOURCE;
   current = api;
   temporary = NULL;
   allocation_bytes = 0;
+  pivot_row = NULL;
+  row_bytes = 0;
   report = {};
   return AX_OK;
 }
 const struct cas_paged_report* cas_paged_statistics(void) {
   return &report;
 }
-static void* allocate(void* context, ax_u32 bytes) {
-  const struct ax_api* api = static_cast<const struct ax_api*>(context);
-  if (!eigen_external_acquire(bytes))
+static void* try_allocate(const struct ax_api* api, ax_u32 bytes) {
+  if (!eigen_external_try_acquire(bytes))
     return NULL;
   void* memory = api->mem_alloc(api->context, bytes);
+  if (!memory) {
+    eigen_external_release(bytes);
+    return NULL;
+  }
+  allocation_bytes = bytes;
+  if (bytes > report.ram_bytes)
+    report.ram_bytes = bytes;
+  return memory;
+}
+static void* allocate(void* context, ax_u32 bytes) {
+  const struct ax_api* api = static_cast<const struct ax_api*>(context);
+  /* The pivot row shares the pager's single independently owned block.
+   * Refusing this optional cache still permits the original two-frame route. */
+  void* memory = try_allocate(api, bytes + row_bytes);
+  if (memory) {
+    pivot_row = reinterpret_cast<double*>(static_cast<ax_u8*>(memory) + bytes);
+    return memory;
+  }
+  if (!eigen_external_acquire(bytes))
+    return NULL;
+  memory = api->mem_alloc(api->context, bytes);
   if (!memory) {
     eigen_external_release(bytes);
     eigen_external_oom();
@@ -54,6 +79,7 @@ static ax_status release(void* context, void* memory) {
   if (!status) {
     eigen_external_release(bytes);
     allocation_bytes = 0;
+    pivot_row = NULL;
   }
   return status;
 }
@@ -82,13 +108,13 @@ static ax_i32 write_at(void* context, ax_i32 token, ax_u32 offset, const void* d
                                            : AX_E_IO;
 }
 ax_status cas_paged_cleanup(void) {
-  if (!store)
+  if (!store && !ram)
     return AX_OK;
   if (report.retained)
     return AX_E_RESOURCE;
   struct axp_stats statistics = {};
   statistics.size = sizeof(statistics);
-  if (axp_get_stats(store, &statistics) == AX_OK) {
+  if (store && axp_get_stats(store, &statistics) == AX_OK) {
     report.page_reads += statistics.page_reads;
     report.page_writes += statistics.page_writes;
     report.io_errors += statistics.io_errors;
@@ -96,9 +122,12 @@ ax_status cas_paged_cleanup(void) {
   /* No pin or I/O frame survives a math operation. A transient close may
    * consume the stream but keep a cleanup-only token; retry it once. */
   for (unsigned attempt = 0; attempt != 2; ++attempt) {
-    ax_status status = axp_destroy(&store);
-    if (!status)
+    ax_status status =
+        store ? axp_destroy(&store) : release(const_cast<struct ax_api*>(current), ram);
+    if (!status) {
+      ram = NULL;
       return AX_OK;
+    }
     ++report.cleanup_failures;
   }
   /* Do not erase this owner or free its cache through the Eigen allocator.
@@ -147,6 +176,10 @@ static int available(ax_u32 bytes) {
   return 1;
 }
 static double read_cell(ax_u32 index) {
+  if (ram) {
+    eigen_poll();
+    return ram[index];
+  }
   double value;
   ax_u32 completed = 0;
   ax_status status = axp_read(store, index * 8u, &value, sizeof(value), &completed);
@@ -157,16 +190,33 @@ static double read_cell(ax_u32 index) {
   return value;
 }
 static void write_cell(ax_u32 index, double value) {
+  if (ram) {
+    ram[index] = value;
+    eigen_poll();
+    return;
+  }
   ax_u32 completed = 0;
   ax_status status = axp_write(store, index * 8u, &value, sizeof(value), &completed);
   if (status || completed != sizeof(value))
     stop((char*)"paged matrix write failed");
   eigen_poll();
 }
+static void read_pivot(ax_u32 index, ax_u32 count) {
+  ax_u32 completed = 0;
+  ax_status status = axp_read(store, index * 8u, pivot_row, count * 8u, &completed);
+  if (status || completed != count * 8u)
+    stop((char*)"paged matrix read failed");
+  /* A whole row transfer has released all its page views before polling. */
+  eigen_poll();
+}
+static bool different(double a, double b) {
+  /* Equality would hide a change between positive and negative zero. */
+  return memcmp(&a, &b, sizeof(a)) != 0;
+}
 int cas_paged_determinant(void) {
   ax_u32 n = static_cast<ax_u32>(p1->u.tensor->dim[0]);
-  /* Small matrices keep the upstream path. At 12x12 the working data exceeds
-   * both 512-byte cache frames, so this route performs genuine backing I/O. */
+  /* Small matrices keep the upstream path. All optional allocations are
+   * charged while the ordinary input tensor is still a collector root. */
   if (n < 12 || n > 16383u)
     return 0;
   ax_u32 count = n * n;
@@ -174,21 +224,32 @@ int cas_paged_determinant(void) {
     if (!isdouble(p1->u.tensor->elem[i]) || !isfinite(p1->u.tensor->elem[i]->u.d))
       return 0;
   ax_u32 bytes = count * 8u;
-  if (!available(bytes))
+  if (!current || !current->mem_alloc || !current->mem_free ||
+      !(current->capabilities & AX_CAP_MEMORY))
     return 0;
-  if (store || report.retained)
+  if (store || ram || report.retained)
     stop((char*)"paged matrix owner still active");
-  const struct axp_config config = {sizeof(config), bytes, 512, 2, 32768};
-  const struct axp_backend backend = {const_cast<struct ax_api*>(current),
-                                      allocate,
-                                      release,
-                                      open_file,
-                                      close_file,
-                                      read_at,
-                                      write_at};
-  ax_status status = axp_create_with_backend(&config, &backend, &store);
-  if (status)
-    stop((char*)"paged matrix allocation failed");
+  ram = static_cast<double*>(try_allocate(current, bytes));
+  if (ram) {
+    ++report.ram_matrices;
+  } else {
+    if (!available(bytes))
+      return 0;
+    row_bytes = n * 8u;
+    const struct axp_config config = {sizeof(config), bytes, 512, 2, 32768};
+    const struct axp_backend backend = {const_cast<struct ax_api*>(current),
+                                        allocate,
+                                        release,
+                                        open_file,
+                                        close_file,
+                                        read_at,
+                                        write_at};
+    ax_status status = axp_create_with_backend(&config, &backend, &store);
+    if (status)
+      stop((char*)"paged matrix allocation failed");
+    if (pivot_row)
+      ++report.row_cached_matrices;
+  }
   ++report.matrices;
   if (bytes > report.logical_bytes)
     report.logical_bytes = bytes;
@@ -219,16 +280,25 @@ int cas_paged_determinant(void) {
       pivot = read_cell(d * n + d);
     }
     determinant *= pivot;
+    if (pivot_row)
+      read_pivot(d * n + d, n - d);
     for (ax_u32 row = d + 1u; row != n; ++row) {
-      double multiplier = -(read_cell(row * n + d) / pivot);
-      write_cell(row * n + d, 0.0);
+      double leading = read_cell(row * n + d);
+      double multiplier = -(leading / pivot);
+      if (ram || different(leading, 0.0))
+        write_cell(row * n + d, 0.0);
       for (ax_u32 j = d + 1u; j != n; ++j) {
         /* Keep multiply then add separately rounded, as in lu_decomp(). */
-        volatile double product = read_cell(d * n + j) * multiplier;
-        double value = product + read_cell(row * n + j);
+        double factor = pivot_row ? pivot_row[j - d] : read_cell(d * n + j);
+        volatile double product = factor * multiplier;
+        double old = read_cell(row * n + j);
+        double value = product + old;
         if (!isfinite(value))
           stop((char*)"numeric determinant overflow");
-        write_cell(row * n + j, value);
+        /* Still evaluate every multiply/add. Identical binary64 output needs
+         * no store and must not turn an unchanged backing page dirty. */
+        if (ram || different(old, value))
+          write_cell(row * n + j, value);
       }
     }
   }

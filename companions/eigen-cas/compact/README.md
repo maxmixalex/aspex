@@ -49,11 +49,13 @@ operations, without expression-specific modular-power shortcuts. Existing
 signed values, cancellation polling, allocation accounting and whole-engine
 failure cleanup remain in use.
 
-Large finite floating-point determinants can use an optional explicit page
-store for their mutable matrix. Exact rational/symbolic paths retain the
-existing representation and algorithm. The page cache and metadata count
-toward the selected work budget, and the original allocator can still refuse
-them. See [PAGED-MATH.md](PAGED-MATH.md) for operation order, the extra engine
+Large finite floating-point determinants try a quota-charged binary64 RAM
+buffer first, then an optional explicit page store with a cached pivot row.
+An allocator or quota refusal selects the smaller fallback without repeating
+the expression or increasing its ceiling. Exact rational/symbolic paths retain
+the existing representation and algorithm. The entire numeric buffer or page
+cache, metadata and row cache count toward the selected work budget, and the
+original allocator can still refuse them. See [PAGED-MATH.md](PAGED-MATH.md) for operation order, the extra engine
 page, full-application cleanup on permanent failures, and evidence boundaries.
 
 This profile explicitly rejects Bessel functions, eigensystems, erf/erfc,

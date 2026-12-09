@@ -3,8 +3,18 @@
 #include "phase_contract.c"
 #include "aspex_system_information_service.h"
 #include "aspex_transient_service.h"
-enum { PG_NONE, PG_WRITE, PG_READ, PG_CLOSE_ONCE, PG_CLOSE_ALWAYS, PG_FREE_ALWAYS, PG_CANCEL };
+enum {
+  PG_NONE,
+  PG_WRITE,
+  PG_READ,
+  PG_CLOSE_ONCE,
+  PG_CLOSE_ALWAYS,
+  PG_FREE_ALWAYS,
+  PG_CANCEL,
+  PG_RAM_CANCEL
+};
 static unsigned pg_enabled, pg_fault, pg_owned, pg_stream, pg_position, pg_length;
+static unsigned pg_matrix_bytes;
 static void *pg_memory, *last_allocation;
 static unsigned pg_reads, pg_writes, pg_closes, pg_frees;
 static unsigned char pg_file[8192];
@@ -13,14 +23,22 @@ struct paged_record {
   ax_i32 entry_result, status;
   ax_u32 budget, engine_peak, api_peak, reads, writes, closes, frees, retained_ram, retained_file;
 };
-struct paged_record paged_records[20];
-char paged_answers[20][64];
+struct paged_record paged_records[32];
+char paged_answers[32][64];
 ax_u32 paged_cases;
 __attribute__((noinline)) void paged_checkpoint(void) {
   __asm__ volatile("nop");
 }
 static void* pg_allocate(void* context, ax_u32 bytes) {
+  /* Refuse the exact numeric matrix request only. Ordinary engine/arena
+   * allocations still use the real fixture allocator and loader unchanged. */
+  if (bytes == pg_matrix_bytes && pg_enabled != 1)
+    return NULL;
+  if (pg_enabled == 3 && bytes == (pg_matrix_bytes == 4608 ? 1448u : 1328u))
+    return NULL;
   last_allocation = allocate(context, bytes);
+  if (bytes == pg_matrix_bytes)
+    pg_memory = last_allocation;
   return last_allocation;
 }
 static ax_status pg_release(void* context, void* pointer) {
@@ -124,17 +142,20 @@ static ax_status pg_query(void* context, ax_u32 id, ax_u32 version, struct ax_se
   return AX_OK;
 }
 static ax_u32 pg_key(ax_u32 wait) {
+  if (pg_fault == PG_RAM_CANCEL && pg_memory && !pg_owned)
+    return AX_KEY_ON_C;
   return pg_fault == PG_CANCEL && pg_writes ? AX_KEY_ON_C : key_wait(wait);
 }
 static int pg_case(const char* expression, ax_u32 budget, ax_i32 expected, const char* answer,
                    unsigned fault, unsigned enabled) {
   size_t bytes = strlen(expression);
-  if (paged_cases >= 20 || bytes >= sizeof(view.expression) || fixture_live || fixture_file_open)
+  if (paged_cases >= 32 || bytes >= sizeof(view.expression) || fixture_live || fixture_file_open)
     return 1;
   memcpy(view.expression, expression, bytes + 1);
   strcpy(session, "a=7\n");
   pg_fault = fault;
   pg_enabled = enabled;
+  pg_matrix_bytes = strstr(expression, "unit(24)") ? 4608 : 1152;
   pg_reads = pg_writes = pg_closes = pg_frees = 0;
   fixture_phase_peak = 0;
   struct cas_evaluation request = {CAS_PHASE_VERSION,
@@ -205,31 +226,39 @@ int cas_paged_entry(void) {
       return 100 + (int)paged_cases * 10 + failure;                                                \
   } while (0)
   CASE("det(float(2*unit(12)))", 32768, EIGEN_OK, "4096\n", PG_NONE, 0);
-  CASE("det(float(2*unit(12)))", 32768, EIGEN_OK, "4096\n", PG_NONE, 1);
+  CASE("det(float(2*unit(12)))", 32768, EIGEN_OK, "4096\n", PG_NONE, 2);
   CASE("m=float(2*unit(12))\nm[1,1]=0.0\nm[1,2]=3.0\nm[2,1]=2.0\ndet(m)", 32768, EIGEN_OK,
-       "-6144\n", PG_NONE, 1);
+       "-6144\n", PG_NONE, 2);
   CASE("det(2*unit(12))", 32768, EIGEN_OK, "4096\n", PG_NONE, 1);
-  CASE("m=float(unit(12))\nm[1,1]=0.0\ndet(m)", 32768, EIGEN_OK, "0\n", PG_NONE, 1);
+  CASE("m=float(unit(12))\nm[1,1]=0.0\ndet(m)", 32768, EIGEN_OK, "0\n", PG_NONE, 2);
   CASE("det(float(2*unit(24)))", 32768, EIGEN_ERROR, "stack overflow", PG_NONE, 0);
-  CASE("det(float(2*unit(24)))", 32768, EIGEN_OK, "16777216\n", PG_NONE, 1);
-  CASE("det(float(2*unit(24)))", 49152, EIGEN_OK, "16777216\n", PG_NONE, 1);
+  CASE("det(float(2*unit(24)))", 32768, EIGEN_OK, "16777216\n", PG_NONE, 2);
+  CASE("det(float(2*unit(24)))", 49152, EIGEN_OK, "16777216\n", PG_NONE, 2);
   /* Isolate the cache/metadata quota boundary after a constructible input.
    * This fixture ceiling is not another product workspace selection. */
   CASE("a=99\ndet(float(2*unit(24)))", 21000, EIGEN_OOM, "paged matrix allocation failed", PG_NONE,
-       1);
+       2);
   CASE("a+1", 32768, EIGEN_OK, "8\n", PG_NONE, 1);
   CASE("a=99\ndet(float(2*unit(12)))", 32768, EIGEN_ERROR, "paged matrix write failed", PG_WRITE,
-       1);
+       2);
   CASE("a+1", 32768, EIGEN_OK, "8\n", PG_NONE, 1);
-  CASE("a=99\ndet(float(2*unit(12)))", 32768, EIGEN_ERROR, "paged matrix read failed", PG_READ, 1);
+  CASE("a=99\ndet(float(2*unit(12)))", 32768, EIGEN_ERROR, "paged matrix read failed", PG_READ, 2);
   CASE("a+1", 32768, EIGEN_OK, "8\n", PG_NONE, 1);
-  CASE("a=99\ndet(float(2*unit(12)))", 32768, EIGEN_CANCELLED, "cancelled", PG_CANCEL, 1);
+  CASE("a=99\ndet(float(2*unit(12)))", 32768, EIGEN_CANCELLED, "cancelled", PG_CANCEL, 2);
   CASE("a+1", 32768, EIGEN_OK, "8\n", PG_NONE, 1);
-  CASE("det(float(2*unit(12)))", 32768, EIGEN_OK, "4096\n", PG_CLOSE_ONCE, 1);
+  CASE("det(float(2*unit(12)))", 32768, EIGEN_OK, "4096\n", PG_CLOSE_ONCE, 2);
   CASE("a=99\ndet(float(2*unit(12)))", 32768, EIGEN_ERROR, "paged matrix cleanup failed",
-       PG_CLOSE_ALWAYS, 1);
+       PG_CLOSE_ALWAYS, 2);
+  CASE("a=99\ndet(float(2*unit(12)))", 32768, EIGEN_ERROR, "paged matrix cleanup failed",
+       PG_FREE_ALWAYS, 2);
+  CASE("det(float(2*unit(24)))", 32768, EIGEN_OK, "16777216\n", PG_NONE, 1);
+  CASE("det(float(2*unit(24)))", 49152, EIGEN_OK, "16777216\n", PG_NONE, 1);
+  CASE("a=99\ndet(float(2*unit(12)))", 32768, EIGEN_CANCELLED, "cancelled", PG_RAM_CANCEL, 1);
+  CASE("a+1", 32768, EIGEN_OK, "8\n", PG_NONE, 1);
   CASE("a=99\ndet(float(2*unit(12)))", 32768, EIGEN_ERROR, "paged matrix cleanup failed",
        PG_FREE_ALWAYS, 1);
+  CASE("det(float(2*unit(24)))", 21500, EIGEN_OK, "16777216\n", PG_NONE, 1);
+  CASE("det(float(2*unit(24)))", 32768, EIGEN_OK, "16777216\n", PG_NONE, 3);
 #undef CASE
   return 0;
 }

@@ -31,6 +31,8 @@ FIELDS = (
     "writes",
     "seeks",
     "io_calls",
+    "ram_matrices",
+    "row_cached_matrices",
 )
 PRESSURE = "a=99\ndet(float(2*unit(12)))"
 CASES = (
@@ -41,6 +43,8 @@ CASES = (
     ("m=float(unit(12))\nm[12,12]=0.0\ndet(m)", 0.0, True),
     ("m=float(unit(12))\nm[1,1]=0.0\ndet(m)", 0.0, True),
     ("det(float(hilbert(12)))", None, True),
+    ("z=det(float(hilbert(12)))\nz", None, True),
+    ("m=float(unit(12))\nm[1,1]=-0.0\nm[1,2]=1.0\nm[2,1]=-1.0\nz=det(m)\nz", 1.0, True),
     ("det(2*unit(12))", 4096.0, False),
     ("m=float(unit(12))\nm[1,1]=1\ndet(m)", 1.0, False),
     ("det(float(2*unit(24)))", 16777216.0, True),
@@ -126,7 +130,7 @@ def compile_fixture(port: Path, output: Path) -> Path:
 
 
 def execute(
-    binary: Path, expression: str, fault: str = "none", after: int = 0, enabled: bool = True
+    binary: Path, expression: str, fault: str = "none", after: int = 0, enabled: int = 2
 ) -> dict[str, Any]:
     result = subprocess.run(
         [str(binary), fault, str(after), str(int(enabled)), expression],
@@ -139,13 +143,15 @@ def execute(
         raise RuntimeError(
             f"{fault=} {after=} {enabled=} {expression=}\n" + result.stdout + result.stderr
         )
-    first, answer = result.stdout.split("\n", 1)
+    first, rest = result.stdout.split("\n", 1)
+    answer, session = rest.split("\036", 1)
     values = [int(value) for value in first.split()]
     if len(values) != len(FIELDS):
         raise ValueError("Pager fixture report layout changed")
     return dict(
         zip(FIELDS, values, strict=True),
         answer=answer,
+        session=session,
         expression=expression,
         fault=fault,
         after=after,
@@ -172,12 +178,36 @@ def check_cases(binary: Path, output: Path) -> dict[str, Any]:
         if "unit(24)" in expression:
             if baseline["evaluation_status"] != 1 or "stack" not in baseline["answer"]:
                 raise ValueError("Original large-matrix stack boundary changed")
-        elif baseline["evaluation_status"] != 0 or baseline["answer"] != candidate["answer"]:
+        elif (
+            baseline["evaluation_status"] != 0
+            or baseline["answer"] != candidate["answer"]
+            or baseline["session"] != candidate["session"]
+        ):
             raise ValueError("Numeric result differs from the upstream operation order")
         if expected is not None and float(candidate["answer"]) != expected:
             raise ValueError("Determinant differs from its independent mathematical oracle")
         if paged and not (candidate["page_reads"] and candidate["page_writes"]):
             raise ValueError("Matrix never used its actual backing store")
+        resident = execute(binary, expression, enabled=1)
+        record(resident)
+        if (
+            resident["evaluation_status"] != 0
+            or resident["answer"] != candidate["answer"]
+            or resident["session"] != candidate["session"]
+        ):
+            raise ValueError("Resident and paged determinants differ")
+        if paged and (resident["ram_matrices"] != 1 or resident["io_calls"]):
+            raise ValueError("Available RAM was not used before backing I/O")
+        if paged:
+            scalar = execute(binary, expression, enabled=3)
+            record(scalar)
+            if (
+                scalar["evaluation_status"]
+                or scalar["answer"] != candidate["answer"]
+                or scalar["session"] != candidate["session"]
+                or scalar["row_cached_matrices"]
+            ):
+                raise ValueError("Row-cache refusal did not preserve the bounded scalar fallback")
         if not math.isfinite(float(candidate["answer"])):
             raise ValueError("Nonfinite determinant")
     baseline = execute(binary, PRESSURE)
@@ -213,6 +243,26 @@ def check_cases(binary: Path, output: Path) -> dict[str, Any]:
         record(row)
         if row["evaluation_status"] != 6 or row["retained"]:
             raise ValueError("In-flight matrix cancellation did not roll back")
+    for operation in ("cancel-ram", "release", "release-always"):
+        row = execute(binary, PRESSURE, operation, enabled=1)
+        record(row)
+        expected = 6 if operation == "cancel-ram" else 1 if operation == "release-always" else 0
+        if row["evaluation_status"] != expected or row["retained"] != int(
+            operation == "release-always"
+        ):
+            raise ValueError("RAM cancellation or cleanup ownership failed")
+    for operation in ("no-service", "host-owned", "dirty", "unknown-space"):
+        row = execute(binary, PRESSURE, operation, enabled=1)
+        record(row)
+        if row["evaluation_status"] or row["ram_matrices"] != 1 or row["io_calls"]:
+            raise ValueError("Available RAM incorrectly depended on writable backing storage")
+    diagonal = next(
+        row
+        for row in records
+        if row["expression"] == "det(float(2*unit(24)))" and row["enabled"] == 2
+    )
+    if diagonal["page_reads"] >= 270 or diagonal["page_writes"] >= 154:
+        raise ValueError("Paged diagonal I/O did not improve over the recorded algorithm")
     report = {
         "status": "PASS",
         "complete": True,
