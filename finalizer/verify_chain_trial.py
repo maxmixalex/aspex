@@ -270,7 +270,11 @@ def verify(run: Path, candidate: Path) -> dict[str, Any]:
         cluster_bytes = sector_bytes * cluster_sectors
         check(
             (first == 0 and size == 0 and count == 0)
-            or (count and first == links[0][0] and count >= (size + cluster_bytes - 1) // cluster_bytes),
+            or (
+                count
+                and first == links[0][0]
+                and count >= (size + cluster_bytes - 1) // cluster_bytes
+            ),
             "Complete chain does not cover the file's original extent",
         )
         for i, ((cluster, following), call) in enumerate(zip(links, chain_calls, strict=True)):

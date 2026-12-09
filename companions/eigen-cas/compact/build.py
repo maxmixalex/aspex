@@ -472,6 +472,7 @@ source_paths = [
     *HERE.glob("*.c"),
     *HERE.glob("*.h"),
     *HERE.glob("*.cpp"),
+    *HERE.glob("*.inc"),
     *HERE.glob("*.py"),
     ROOT / "prepare_port.py",
     ROOT / "prepare_upstream.py",

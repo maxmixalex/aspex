@@ -11,6 +11,7 @@ import struct
 from pathlib import Path
 
 from bigint import optimize_bigints
+from prepare_display import transform_display
 
 # Internal build policy, deliberately not a runtime or command-line option.
 # Compare changes with the matched ARM phase contracts and original-OS run.
@@ -356,6 +357,7 @@ void* eigen_malloc(size_t n) {""",
         "if (compact_pattern_supported(A) && compact_pattern_supported(C) && f_equals_a(h))",
     )
     (root / "prime-reference.bin").write_bytes(struct.pack("<10000I", *values))
+    transform_display(port, change)
     return {
         "excluded_operations": list(EXCLUDED),
         "symbol_slots": 256,
@@ -374,5 +376,6 @@ void* eigen_malloc(size_t n) {""",
         "linear_system_solve": "explicit variables; exact real constant coefficients; unique solution",
         "numeric_equation_solve": "explicit variable and finite sign-changing bracket; one real root",
         "orthogonal_polynomials": ["hermite", "laguerre", "legendre"],
+        "answer_display": "read-only exact/approximate; isolated temporary pools share the charged quota",
         "paged_numeric_determinant": "finite all-DOUBLE matrices with side >= 12; quota-bound RAM first, row-cached transient fallback",
     }

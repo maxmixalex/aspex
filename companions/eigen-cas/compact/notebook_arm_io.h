@@ -27,26 +27,49 @@ typedef struct {
   unsigned bytes, position, exists, open;
 } FILE;
 static FILE fixture_files[3];
+/* Keep the original provider's total 27,000-byte backing, but model malloc
+ * using aligned live extents. Three 9,000-byte slots falsely rejected the
+ * fourth small allocation after the UI adopted dynamic math documents. */
 static union {
   uint64_t alignment;
-  unsigned char bytes[9000];
-} fixture_memory[3];
-static unsigned fixture_memory_used[3];
+  unsigned char bytes[27000];
+} fixture_memory;
+static struct {
+  size_t offset, bytes;
+} fixture_allocations[16];
 static void* malloc(size_t bytes) {
-  assert(bytes <= sizeof(fixture_memory[0].bytes));
-  for (unsigned i = 0; i < 3; ++i)
-    if (!fixture_memory_used[i]) {
-      fixture_memory_used[i] = 1;
-      return fixture_memory[i].bytes;
-    }
-  abort();
-  return NULL;
+  if (!bytes || bytes > sizeof(fixture_memory.bytes) - 7u)
+    return NULL;
+  bytes = (bytes + 7u) & ~(size_t)7u;
+  unsigned slot = 0;
+  while (slot < 16 && fixture_allocations[slot].bytes)
+    ++slot;
+  if (slot == 16)
+    return NULL;
+  size_t offset = 0;
+  for (;;) {
+    size_t next = offset;
+    for (unsigned i = 0; i < 16; ++i)
+      if (fixture_allocations[i].bytes &&
+          offset < fixture_allocations[i].offset + fixture_allocations[i].bytes &&
+          offset + bytes > fixture_allocations[i].offset &&
+          next < fixture_allocations[i].offset + fixture_allocations[i].bytes)
+        next = fixture_allocations[i].offset + fixture_allocations[i].bytes;
+    if (next == offset)
+      break;
+    offset = next;
+  }
+  if (offset > sizeof(fixture_memory.bytes) || bytes > sizeof(fixture_memory.bytes) - offset)
+    return NULL;
+  fixture_allocations[slot].offset = offset;
+  fixture_allocations[slot].bytes = bytes;
+  return fixture_memory.bytes + offset;
 }
 static void free(void* value) {
-  for (unsigned i = 0; i < 3; ++i)
-    if (fixture_memory[i].bytes == value) {
-      assert(fixture_memory_used[i]);
-      fixture_memory_used[i] = 0;
+  for (unsigned i = 0; i < 16; ++i)
+    if (fixture_allocations[i].bytes &&
+        fixture_memory.bytes + fixture_allocations[i].offset == value) {
+      fixture_allocations[i].bytes = 0;
       return;
     }
   abort();

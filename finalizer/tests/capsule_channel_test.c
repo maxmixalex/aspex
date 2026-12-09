@@ -24,23 +24,24 @@ static void sha(const void* bytes, uint32_t count, uint8_t output[32]) {
 static void ack_crc(uint8_t ack[512]) {
   axl_w32(ack + 508, ~axl_crc(~0u, ack, 508));
 }
-static void setup(struct fixture* f) {
+static void setup_count(struct fixture* f, uint32_t count) {
   fill_bytes(f, 0, sizeof *f);
   struct ax_removal_record record = {.generation = 12,
                                      .phase = AX_REMOVAL_DATA_VERIFIED,
                                      .operation = 1,
                                      .capture_sequence = 2,
                                      .boot_sequence = 3,
-                                     .total = 12};
+                                     .total = count};
   fill_bytes(record.transaction, 0x31, 16);
   for (uint32_t i = 0; i <= AX_REMOVAL_PREVIOUS_RECORD; ++i)
     if (i != AX_REMOVAL_EXPECTED_CAPSULE)
       fill_bytes(record.hash[i], (int)i + 1, 32);
-  fill_bytes(record.hash[AX_REMOVAL_TERMINAL_INVENTORY], 77, 32);
+  fill_bytes(record.hash[AX_REMOVAL_TERMINAL_INVENTORY], 65 + (int)count, 32);
   assert(!ax_removal_encode(&record, f->journal));
   axl_copy(f->capsule, "AXUPURG1", 8);
-  axl_w32(f->capsule + 8, 4096);
-  axl_w32(f->capsule + 12, 12);
+  uint32_t bytes = AX_REMOVAL_PURGE_CAPSULE_HEADER + count * AX_REMOVAL_PURGE_BYTES;
+  axl_w32(f->capsule + 8, bytes);
+  axl_w32(f->capsule + 12, count);
   axl_copy(f->capsule + 16, record.transaction, 16);
   const uint8_t indexes[] = {0, 1, 3, 4, 5, 6, 10};
   for (uint32_t i = 0; i < sizeof indexes; ++i)
@@ -48,7 +49,7 @@ static void setup(struct fixture* f) {
   const char* names[] = {"AXRTSTG.bin", "AXRT0.bin",   "AXRT1.bin",   "AXRJ0.dat",
                          "AXRJ1.dat",   "AX3MIG0.DAT", "AX3MIG1.DAT", "AXMI0.dat",
                          "AXMI1.dat",   "AXMH0.axf",   "AXMH1.axf",   "ASPEXUSB.DAT"};
-  for (uint32_t i = 0; i < 12; ++i) {
+  for (uint32_t i = 0; i < count; ++i) {
     uint8_t* a = f->capsule + 256 + i * 320;
     axl_copy(a, "AXPURGE1", 8);
     axl_w32(a + 8, i);
@@ -76,16 +77,20 @@ static void setup(struct fixture* f) {
   assert(ax_capsule_channel_init(&f->channel, f->journal, f->nonce) == AX_REMOVAL_E_RECOVERY);
   axl_copy(f->ack, f->channel.hello, 512);
   axl_copy(f->ack, "AXFACK01", 8);
-  sha(f->capsule, 4096, f->ack + 80);
+  sha(f->capsule, bytes, f->ack + 80);
   ack_crc(f->ack);
   assert(!ax_capsule_channel_begin(&f->channel));
+}
+static void setup(struct fixture* f) {
+  setup_count(f, 12);
 }
 static int32_t confirm(void* user, const struct ax_capsule_view* view) {
   struct fixture* f = user;
   ++f->confirm_calls;
   assert(!memcmp(view->journal, f->journal, 512));
   assert(!memcmp(view->ack, f->ack, 512));
-  assert(!memcmp(view->capsule, f->capsule, 4096));
+  assert(view->capsule_bytes == axl_u32(f->capsule + 8));
+  assert(!memcmp(view->capsule, f->capsule, view->capsule_bytes));
   struct ax_capsule_view output;
   assert(ax_capsule_channel_accept(&f->channel, confirm, f, &output) == AX_REMOVAL_E_BUSY);
   assert(ax_capsule_channel_write(&f->channel, 2, f->ack, 512, 512) == AX_REMOVAL_E_BUSY);
@@ -240,12 +245,83 @@ static void incomplete_and_tampered(void) {
   assert(ax_capsule_channel_sync(&f.channel) == AX_REMOVAL_E_STALE);
   no_accepted_output(&f);
 }
+static void bounded_action_counts(void) {
+  const uint32_t counts[] = {1, 2, 3, 7, 10, 11, 12};
+  for (uint32_t n = 0; n < sizeof counts / sizeof counts[0]; ++n) {
+    struct fixture f;
+    setup_count(&f, counts[n]);
+    uint32_t bytes = AX_REMOVAL_PURGE_CAPSULE_HEADER + counts[n] * AX_REMOVAL_PURGE_BYTES;
+    uint32_t sectors = (bytes + 511u) / 512u;
+    assert(f.channel.capsule_bytes == bytes && f.channel.payload_sector_count == sectors);
+    assert(axl_u32(f.channel.hello + 16) == bytes && axl_u32(f.channel.hello + 20) == sectors);
+    assert(!ax_capsule_channel_write(&f.channel, 2, f.ack, 512, 512));
+    for (uint32_t sector = 0; sector < sectors; ++sector) {
+      assert(!ax_capsule_channel_write(&f.channel, 3 + sector, f.capsule + sector * 512, 512, 512));
+      assert(!ax_capsule_channel_sync(&f.channel));
+      assert(f.channel.synchronized == (sector + 1 == sectors));
+    }
+    assert(!ax_capsule_channel_eject(&f.channel));
+    assert(!ax_capsule_channel_detached(&f.channel));
+    f.confirmed = 1;
+    struct ax_capsule_view view = {0};
+    assert(!ax_capsule_channel_accept(&f.channel, confirm, &f, &view));
+    assert(view.capsule_bytes == bytes && f.confirm_calls == 1);
+  }
+  for (uint32_t count = 0; count <= 13; count += 13) {
+    struct fixture f;
+    setup(&f);
+    axl_w32(f.journal + 60, count);
+    ack_crc(f.journal);
+    struct ax_capsule_channel empty = {0};
+    assert(ax_capsule_channel_init(&empty, f.journal, f.nonce) == AX_REMOVAL_E_TRANSITION);
+    assert(!empty.initialized && !empty.host_owned);
+  }
+  const uint32_t shorter[] = {1, 11};
+  for (uint32_t n = 0; n < sizeof shorter / sizeof shorter[0]; ++n) {
+    struct fixture f;
+    setup_count(&f, shorter[n]);
+    uint32_t bytes = f.channel.capsule_bytes, padded = f.channel.payload_sector_count * 512;
+    assert(bytes < padded);
+    assert(!ax_capsule_channel_write(&f.channel, 2, f.ack, 512, 512));
+    f.capsule[bytes] = 1; /* Padding is excluded from SHA but must independently be zero. */
+    assert(ax_capsule_channel_write(&f.channel, 3, f.capsule, padded, padded) ==
+           AX_REMOVAL_E_FORMAT);
+    no_accepted_output(&f);
+    setup_count(&f, shorter[n]);
+    sha(f.capsule, padded, f.ack + 80); /* A digest over padding is not the capsule digest. */
+    ack_crc(f.ack);
+    assert(!ax_capsule_channel_write(&f.channel, 2, f.ack, 512, 512));
+    assert(ax_capsule_channel_write(&f.channel, 3, f.capsule, padded, padded) ==
+           AX_REMOVAL_E_CONFLICT);
+    no_accepted_output(&f);
+    setup_count(&f, shorter[n]);
+    assert(!ax_capsule_channel_write(&f.channel, 2, f.ack, 512, 512));
+    assert(ax_capsule_channel_write(&f.channel, 3, f.capsule, padded, padded - 1) ==
+           AX_REMOVAL_E_IO);
+    no_accepted_output(&f);
+    setup_count(&f, shorter[n]);
+    axl_w32(f.capsule + 12, 12); /* Host cannot invent the absent twelfth resource. */
+    sha(f.capsule, bytes, f.ack + 80);
+    ack_crc(f.ack);
+    assert(!ax_capsule_channel_write(&f.channel, 2, f.ack, 512, 512));
+    assert(ax_capsule_channel_write(&f.channel, 3, f.capsule, padded, padded) ==
+           AX_REMOVAL_E_FORMAT);
+    no_accepted_output(&f);
+  }
+  struct fixture f;
+  setup_count(&f, 1);
+  assert(!ax_capsule_channel_write(&f.channel, 2, f.ack, 512, 512));
+  assert(ax_capsule_channel_write(&f.channel, 3, f.capsule, 4096, 4096) == AX_REMOVAL_E_RANGE);
+  no_accepted_output(&f);
+}
 int main(void) {
+  bounded_action_counts();
   successful_and_confirmation();
   invalid_ack();
   ranges_lengths_order();
   incomplete_and_tampered();
-  puts("fixed ACK512/capsule4096 RAM protocol and owner rejection passed; no filesystem or USB "
+  puts("bounded ACK512/capsule4096-capacity RAM protocol and owner rejection passed; no filesystem "
+       "or USB "
        "hardware callbacks");
   return 0;
 }

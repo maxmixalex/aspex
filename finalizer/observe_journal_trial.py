@@ -231,9 +231,14 @@ def observe(
                     "sha256": hashlib.sha256(actual).hexdigest(),
                     "wire_seq": resident_seq,
                 }
-                self.mark = self.module + symbols[
-                    "ax_stock_chain_trial_record" if stock_chain else "ax_stock_journal_trial_record"
-                ]
+                self.mark = (
+                    self.module
+                    + symbols[
+                        "ax_stock_chain_trial_record"
+                        if stock_chain
+                        else "ax_stock_journal_trial_record"
+                    ]
+                )
                 self.active.update({self.mark, *self.apis, *self.forbidden})
                 for address in {self.mark, *self.apis, *self.forbidden}:
                     self.bp(address)

@@ -68,6 +68,8 @@ from tests.test_shell_localization import compile_command as localization_compil
 from tests.test_shell_module import compile_command as shell_module_compile_command
 from tests.test_shell_paging_arm import build_command as shell_paging_arm_compile_command
 from tests.test_shell_settings import compile_command as settings_compile_command
+from tests.test_stock_chain import compile_command as stock_chain_compile_command
+from tests.test_stock_journal import compile_command as stock_journal_compile_command
 from tests.test_system_services import compile_command as system_services_compile_command
 from tests.test_text_services import compile_command as text_services_compile_command
 from tests.test_text_services_arm import build_command as text_arm_compile_command
@@ -137,8 +139,13 @@ RECEIPTS = (
     "reader-v2-checks/checks.json",
     "finalizer-build/build.json",
     "finalizer-transaction-core/build.json",
+    "finalizer-stock-journal/build.json",
+    "finalizer-stock-chain/build.json",
+    "finalizer-journal-loader/candidate.json",
     "optional-sdk/build.json",
     "optional-example/build-report.json",
+    "natural-math-example/build-report.json",
+    "mathedit-arm/contract.json",
     "memory-benchmark/build-report.json",
     "graphics-arm/build.json",
     "runtime-experimental/build.json",
@@ -421,6 +428,38 @@ def build(output: Path, env: dict[str, str]) -> None:
         ],
         env,
     )
+    # Build the original I/O variants, then the same immutable loader used by
+    # the private model image. Public CI needs no original firmware or NAND.
+    for variant in ("stock-journal", "stock-chain"):
+        run(
+            [
+                sys.executable,
+                "-m",
+                "finalizer.build_transaction_core",
+                "--" + variant,
+                "--output",
+                str(output / ("finalizer-" + variant)),
+                "--cc",
+                env.get("CROSS_COMPILE", "arm-none-eabi-") + "gcc",
+            ],
+            env,
+        )
+    run(
+        [
+            sys.executable,
+            "-m",
+            "finalizer.build_journal_trial",
+            "--component-only",
+            "--stock-chain",
+            "--component",
+            str(output / "finalizer-stock-chain"),
+            "--output",
+            str(output / "finalizer-journal-loader"),
+            "--cc",
+            env.get("CROSS_COMPILE", "arm-none-eabi-") + "gcc",
+        ],
+        env,
+    )
     run([sys.executable, "-m", "sdk.build_libraries", "--out", str(output / "optional-sdk")], env)
     run(
         [
@@ -459,6 +498,30 @@ def build(output: Path, env: dict[str, str]) -> None:
             str(output / "optional-example"),
             "--dist",
             str(output / "optional-example/dist"),
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "apps/build.py",
+            "--manifest",
+            "sdk/examples/natural-math/manifest.json",
+            "--out",
+            str(output / "natural-math-example"),
+            "--dist",
+            str(output / "natural-math-example/dist"),
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "sdk/tests/check_mathedit_arm.py",
+            "--out",
+            str(output / "mathedit-arm"),
+            "--toolchain-prefix",
+            env.get("CROSS_COMPILE", "arm-none-eabi-"),
         ],
         env,
     )
@@ -666,6 +729,8 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(removal_owner_compile_command(output / "analysis-removal-owner"))
     result.append(removal_purge_compile_command(output / "analysis-removal-purge"))
     result.append(capsule_channel_compile_command(output / "analysis-capsule-channel"))
+    result.append(stock_chain_compile_command(output / "analysis-stock-chain"))
+    result.append(stock_journal_compile_command(output / "analysis-stock-journal"))
     result.append(platform_compile_command(output / "analysis-platform"))
     result.append(archive_compile_command(output / "analysis-archive"))
     result.append(archive_v2_compile_command(output / "analysis-archive-v2-codec"))
@@ -726,7 +791,7 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(overlay_compile_command(output / "analysis-overlay"))
     result.append(hardware_compile_command(output / "analysis-hardware"))
     result.append(diagnostic_compile_command(output / "analysis-diagnostics"))
-    for name in ("softgfx", "mathui", "mathdoc", "uikit"):
+    for name in ("softgfx", "mathui", "mathdoc", "mathedit", "uikit"):
         result.append(extension_compile_command(output / ("analysis-" + name), name))
     result.append(text_services_compile_command(output / "analysis-text"))
     result.append(text_arm_compile_command(output / "analysis-text-arm.elf"))

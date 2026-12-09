@@ -42,7 +42,12 @@ def sha(path: Path) -> str:
 
 
 def build(
-    original: Path, component: Path, output: Path, compiler: str, *, stock_chain: bool = False
+    original: Path | None,
+    component: Path,
+    output: Path,
+    compiler: str,
+    *,
+    stock_chain: bool = False,
 ) -> dict[str, Any]:
     compiler = str(Path(shutil.which(compiler) or compiler).resolve(strict=True))
     prefix = compiler.removesuffix("gcc")
@@ -135,20 +140,13 @@ def build(
                     or addon[start - ENTRY : start - ENTRY + size] != section.data()
                 ):
                     raise ValueError("Mutable or noncontiguous immutable loader")
-    candidate, packed = assemble(original.read_bytes(), addon)
-    target = output / (
-        "aspex-chain-model-only-rev19148.sb"
-        if stock_chain
-        else "aspex-journal-model-only-rev19148.sb"
-    )
-    target.write_bytes(candidate)
     if frozen != {name: sha(ROOT / name) for name in frozen}:
         raise ValueError("Image source changed during build")
     report = {
         "schema": "aspex.finalizer.chain-model-image.v1"
         if stock_chain
         else "aspex.finalizer.journal-model-image.v1",
-        "status": "built-and-verified",
+        "status": "built-loader-component" if original is None else "built-and-verified",
         "stage": "readonly-original-allocation-chain-v1"
         if stock_chain
         else "synthetic-preparing-journal-original-io-v1",
@@ -156,7 +154,7 @@ def build(
         "physical_device_test": False,
         "uninstall_available": False,
         "normal_restore_reachable": False,
-        "candidate_path": str(target),
+        "deployable_sb": original is not None,
         "component_directory": str(component),
         "component_receipt_sha256": sha(component / "build.json"),
         "component": meta,
@@ -164,15 +162,29 @@ def build(
         "symbols": symbols,
         "elf_sha256": sha(elf),
         "commands": commands,
-        **packed,
     }
+    if original is not None:
+        candidate, packed = assemble(original.read_bytes(), addon)
+        target = output / (
+            "aspex-chain-model-only-rev19148.sb"
+            if stock_chain
+            else "aspex-journal-model-only-rev19148.sb"
+        )
+        target.write_bytes(candidate)
+        report.update(candidate_path=str(target), **packed)
     (output / "candidate.json").write_text(json.dumps(report, indent=2) + "\n")
     return report
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--original", type=Path, required=True)
+    input_kind = parser.add_mutually_exclusive_group(required=True)
+    input_kind.add_argument("--original", type=Path)
+    input_kind.add_argument(
+        "--component-only",
+        action="store_true",
+        help="Build the same immutable loader ELF without firmware assembly or a deployable SB",
+    )
     parser.add_argument("--component", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--cc", default="arm-none-eabi-gcc")
@@ -181,7 +193,9 @@ def main() -> None:
     report = build(
         args.original, args.component, args.output, args.cc, stock_chain=args.stock_chain
     )
-    print(json.dumps({key: report[key] for key in ("status", "candidate_sha256", "model_only")}))
+    print(
+        json.dumps({key: report.get(key) for key in ("status", "candidate_sha256", "model_only")})
+    )
 
 
 if __name__ == "__main__":

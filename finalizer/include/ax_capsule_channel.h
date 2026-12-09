@@ -5,25 +5,29 @@
 /* A single fixed, non-executable input. No filesystem, media or journal backend
  * is present in this layer. Physical BOT ownership is a separate prerequisite.
  * LBA 0 hello and LBA 1 actual DATA_VERIFIED J0 are read-only. Host sends exactly
- * ACK512 at LBA 2, then capsule4096 at LBAs 3..10 in ascending order. Repeated,
+ * ACK512 at LBA 2, then 1..12 actions within the fixed 4096-byte payload
+ * capacity at LBAs 3..10. The final sector is zero-padded. Repeated,
  * overlapping, out-of-order, short or out-of-range writes poison this owner.
  * READ_CAPACITY therefore reports 11 sectors, never an original NAND drive.
  */
 #define AX_CAPSULE_SECTOR_BYTES 512u
 #define AX_CAPSULE_BYTES 4096u
 #define AX_CAPSULE_SECTORS 11u
+#define AX_CAPSULE_MAX_ACTIONS 12u
 struct ax_capsule_channel {
   uint32_t initialized, host_owned, busy, poisoned, closed, accepted;
   uint32_t ack_received, payload_sectors, synchronized, ejected;
+  uint32_t capsule_bytes, payload_sector_count;
   int32_t first_status;
   uint8_t hello[512], journal[512], ack[512], capsule[4096];
 };
 struct ax_capsule_view {
   const uint8_t *journal, *ack, *capsule;
+  uint32_t capsule_bytes;
 };
 /* A freshly allocated zeroed owner is required. nonce belongs to the exact
  * independent F boot, never to a host request or an old RAM channel. J0 must
- * be the independently inspected DATA_VERIFIED record for these 12 purges.
+ * be the independently inspected DATA_VERIFIED record for its explicit 1..12 purges.
  */
 int32_t ax_capsule_channel_init(struct ax_capsule_channel*, const uint8_t journal[512],
                                 const uint8_t nonce[16]);

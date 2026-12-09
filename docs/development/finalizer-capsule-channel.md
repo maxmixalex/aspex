@@ -1,7 +1,11 @@
 # Fixed finalizer capsule input
 
 `finalizer/transaction/capsule_channel.c` is an isolated RAM protocol for one
-4096-byte resource capsule (`256 + 12 * 320`) and one 512-byte ACK. It contains
+resource capsule within a fixed 4096-byte capacity and one 512-byte ACK. The
+actual capsule contains the explicitly selected 1–12 actions (`256 + count *
+320`). J0, hello, ACK and the capsule header must agree on the actual size and
+action count. An absent resource does not require a fabricated twelfth action.
+It contains
 no filesystem or USB-hardware callback and cannot publish a journal, install
 code, create a file, expose NAND, mount FAT or perform repair. The eventual
 physical adapter reuses the original BOT ownership lifecycle, not a loader.
@@ -11,10 +15,16 @@ physical adapter reuses the original BOT ownership lifecycle, not a loader.
 | 0 | 512 | Read-only `AXFHEL01`: exact boot nonce, actual J0 SHA and bindings |
 | 1 | 512 | Read-only actual independently inspected DATA_VERIFIED J0 |
 | 2 | 512 | Exactly one `AXFACK01` write |
-| 3–10 | 4096 | Capsule writes in strictly ascending, non-overlapping sector order |
+| 3–10 | At most 4096 | Capsule writes in strictly ascending, non-overlapping sector order |
 
 Capacity is exactly eleven sectors. The ACK is a standalone one-sector write;
-the capsule may arrive in consecutive whole-sector chunks. No duplicate, retry
+the capsule arrives in its exact number of consecutive whole sectors, rounded
+up from the actual byte size. All bytes after the capsule through the end of the
+capacity must be zero. Its SHA-256 covers only actual capsule bytes, excluding
+sector padding; a hash of padded bytes is rejected. Unused trailing sectors
+remain readable as zero and cannot be written. Eleven actions use 3776 bytes
+and eight sectors; one action uses 576 bytes and two sectors. The accepted RAM
+view includes the actual capsule byte count. No duplicate, retry
 overwrite or out-of-order write is accepted on the same channel. A failed
 attempt retains its owner and requires a new independently boot-bound channel,
 after the prior physical owner has been detached. Short input poisons the
@@ -48,7 +58,8 @@ reopened. Source mutation requires the subsequent physical transaction adapter.
 The host tests compile this protocol and the real C capsule/record validators
 under ASan/UBSan. They reject old/mismatched nonce and bindings, recomputed-CRC
 changes, wrong sizes/LBAs/order, repeated sectors, short data with a zero tail,
-incomplete sync/eject/detach, bad payload hashes, invalid action chains,
+nonzero padding, absent/extra action counts, padded-length hashes, incomplete
+sync/eject/detach, bad payload hashes, invalid action chains,
 unconfirmed ACK and confirmation-time mutation. They do not establish USB,
 original filesystem, original DMA or a physical device result.
 

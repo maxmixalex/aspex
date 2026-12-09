@@ -28,3 +28,50 @@ arbitrary-precision integers, float roundtrips, an earlier saved session,
 reserved-name errors, and every failure boundary above under 32/48 KiB quotas.
 `check_capacity.py BUILD --out OUTPUT` additionally exercises saved Ans through
 fresh actual production ARM engine modules and the synthetic OS provider.
+
+## Read-only exact and approximate display
+
+The generated `eigen_cas.h` additionally exposes
+`eigen_display_answer(int approximate, char* output, size_t capacity)`.
+Pass `0` to print the complete saved value or `1` to convert its numeric
+literals and normalize pure elementary arithmetic/functions. A normal exact
+evaluation can therefore be followed by approximate display while the session
+continues to export its exact `last=quote(...)` record. Switching display modes
+requires only session import and this display call, with no reevaluation of the
+original input.
+
+The display path does not look up current user variable or function bindings.
+For example, after `x+1/3` followed by `x=9`, approximate Ans still contains
+`x`, rather than substituting `9`. Unknown functions remain symbolic; quoted
+assignment/control syntax is data and cannot execute. Numeric normalization is
+restricted to arithmetic, powers, roots, logarithms, exponential, and ordinary
+or inverse trigonometric/hyperbolic functions. This is partial approximation of
+the saved mathematical value, not a second general evaluator invocation.
+
+Every display uses temporary atom, integer-cache and printer pools. Existing
+values are borrowed immutably. The pool metadata lives on the call stack, and
+new objects use the **same charged 32/48 KiB heap limit**, including the still
+live exact value. The entire temporary allocation list is retired on success,
+cancellation, work-limit failure, allocation failure, or output overflow. This
+also safely retires partially constructed objects abandoned by the evaluator's
+`longjmp`, without traversing them as valid atoms. No second engine heap or
+full input/session buffer is reserved.
+
+`EIGEN_OK` returns the rendered text and trailing newline. On a display error,
+the output is empty and `eigen_error()` provides the reason; the exact LAST and
+all bindings remain available. Call exact display again for fallback. Invalid
+arguments return `EIGEN_INVALID`. A nonfinite binary64 intermediate or result
+reports `approximation unavailable`, including when a finite exact large
+integer overflows conversion. It is never published as a mathematical infinity
+or new Ans. A later exact-display attempt can also report a bounded resource
+failure; callers must preserve the saved session in that case.
+
+`check_display.py BUILD` checks both heap quotas with ASan/UBSan: repeated
+switching, exact and approximate allocation-failure positions, output limits,
+in-flight cancellation, an actual quota refusal, later variable/function
+rebinding, quoted side effects, complex/tensor values, a large exact integer,
+and a fresh import. Every call must retain exactly its entry live-byte count;
+each engine reset must release all owners. Its report distinguishes this host
+contract from actual ARM/original-OS execution. Before UI integration, link-time
+collection can remove this unused API, so an unchanged engine image size must
+not be presented as the cost of the enabled feature.

@@ -1,0 +1,43 @@
+{
+  "status": "PASS",
+  "api": "eigen_display_answer(int approximate, char* output, size_t capacity)",
+  "host": {
+    "status": "PASS",
+    "host_sanitizers": [
+      "address",
+      "undefined"
+    ],
+    "allocator_owner_check": "live bytes unchanged after every display; zero after reset",
+    "heap_budgets": [
+      32768,
+      49152
+    ],
+    "original_os_execution": false,
+    "production_display_linked": false,
+    "build_receipt_sha256": "33450390867f2cd95a5830f0e59080bd6be8a513f517bed1d75dd0a53005f209",
+    "contract_sha256": "9e01e5c39d8aabe7a2e8f0281494382db3bb1b780abb6c5a31343b5f109a6593",
+    "result": {
+      "checks": 1229,
+      "allocation_failures": 26,
+      "maximum_peak": 42525
+    }
+  },
+  "full_engine_regression": {
+    "checks": 3152,
+    "allocation_failure_positions": 329,
+    "status": "passed"
+  },
+  "full_engine_sources": "byte-identical generated engine and port in r2 and r3",
+  "arm_linked_api": {
+    "image_bytes": 97248,
+    "bss_bytes": 11440,
+    "allocation_bytes": 108695,
+    "sha256": "b389138d13228763b5021ad8c74b46107077c9c34dd8a53a0f54fb948b1c3ec4",
+    "elf_sha256": "e66ec723bb298d943626c3120ca84d27d36596e9a3322b24bf2af4ea0c656808"
+  },
+  "arm_linked_pages_4096": 27,
+  "arm_linked_increment_bytes": 1384,
+  "arm_linkage_note": "--undefined=eigen_display_answer retains the complete API before phase10006 UI integration; no ARM execution claimed",
+  "original_os_execution": false,
+  "physical_hardware_execution": false
+}

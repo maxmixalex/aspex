@@ -50,14 +50,16 @@ int32_t ax_capsule_channel_init(struct ax_capsule_channel* c, const uint8_t jour
   struct ax_removal_record record;
   int32_t status = ax_removal_decode(journal, 512, &record);
   if (status || record.phase != AX_REMOVAL_DATA_VERIFIED || record.typed || record.cursor ||
-      record.total != 12 || record.status)
+      !record.total || record.total > AX_CAPSULE_MAX_ACTIONS || record.status)
     return AX_REMOVAL_E_TRANSITION;
+  c->capsule_bytes = AX_REMOVAL_PURGE_CAPSULE_HEADER + record.total * AX_REMOVAL_PURGE_BYTES;
+  c->payload_sector_count = (c->capsule_bytes + 511u) / 512u;
   axl_copy(c->journal, journal, 512);
   axl_copy(c->hello, "AXFHEL01", 8);
   axl_w32(c->hello + 8, 1);
   axl_w32(c->hello + 12, 512);
-  axl_w32(c->hello + 16, AX_CAPSULE_BYTES);
-  axl_w32(c->hello + 20, 8);
+  axl_w32(c->hello + 16, c->capsule_bytes);
+  axl_w32(c->hello + 20, c->payload_sector_count);
   axl_w32(c->hello + 24, record.generation);
   axl_w32(c->hello + 28, record.boot_sequence);
   axl_copy(c->hello + 32, nonce, 16);
@@ -122,18 +124,25 @@ static int32_t check_capsule(struct ax_capsule_channel* c) {
   sha(c->journal, 512, digest);
   if (!same(digest, c->hello + 48, 32))
     return AX_REMOVAL_E_STALE;
-  sha(c->capsule, AX_CAPSULE_BYTES, digest);
+  struct ax_removal_record ready;
+  if (ax_removal_decode(c->journal, 512, &ready) || ready.generation == UINT32_MAX ||
+      !ready.total || ready.total > AX_CAPSULE_MAX_ACTIONS ||
+      c->capsule_bytes != AX_REMOVAL_PURGE_CAPSULE_HEADER + ready.total * AX_REMOVAL_PURGE_BYTES ||
+      c->payload_sector_count != (c->capsule_bytes + 511u) / 512u ||
+      axl_u32(c->hello + 16) != c->capsule_bytes ||
+      axl_u32(c->hello + 20) != c->payload_sector_count)
+    return AX_REMOVAL_E_FORMAT;
+  if (any(c->capsule + c->capsule_bytes, AX_CAPSULE_BYTES - c->capsule_bytes))
+    return AX_REMOVAL_E_FORMAT;
+  sha(c->capsule, c->capsule_bytes, digest);
   if (!same(digest, c->ack + 80, 32))
     return AX_REMOVAL_E_CONFLICT;
-  struct ax_removal_record ready;
-  if (ax_removal_decode(c->journal, 512, &ready) || ready.generation == UINT32_MAX)
-    return AX_REMOVAL_E_FORMAT;
   ++ready.generation;
   ready.phase = AX_REMOVAL_FINAL_PURGE_READY;
   sha(c->journal, 512, ready.hash[AX_REMOVAL_PREVIOUS_RECORD]);
   axl_copy(ready.hash[AX_REMOVAL_EXPECTED_CAPSULE], digest, 32);
   /* Prospective pure validation only: no J1 encoding, publish or file write. */
-  return ax_removal_purge_capsule_check(c->capsule, AX_CAPSULE_BYTES, &ready);
+  return ax_removal_purge_capsule_check(c->capsule, c->capsule_bytes, &ready);
 }
 int32_t ax_capsule_channel_write(struct ax_capsule_channel* c, uint32_t lba, const void* input,
                                  uint32_t expected, uint32_t actual) {
@@ -142,8 +151,11 @@ int32_t ax_capsule_channel_write(struct ax_capsule_channel* c, uint32_t lba, con
     return status;
   if (!input || !expected || expected % 512 || expected > AX_CAPSULE_BYTES || actual != expected)
     return failed(c, AX_REMOVAL_E_IO);
-  if (c->ejected || lba != (c->ack_received ? 3 + c->payload_sectors : 2) ||
-      (c->ack_received && expected / 512 > 8 - c->payload_sectors))
+  if (!c->payload_sector_count || c->payload_sector_count > AX_CAPSULE_BYTES / 512u ||
+      c->payload_sectors > c->payload_sector_count || c->ejected ||
+      lba != (c->ack_received ? 3 + c->payload_sectors : 2) ||
+      (c->ack_received && (c->payload_sectors > c->payload_sector_count ||
+                           expected / 512 > c->payload_sector_count - c->payload_sectors)))
     return failed(c, AX_REMOVAL_E_RANGE);
   const uint8_t* in = input;
   if (!c->ack_received) {
@@ -154,7 +166,7 @@ int32_t ax_capsule_channel_write(struct ax_capsule_channel* c, uint32_t lba, con
   } else {
     axl_copy(c->capsule + c->payload_sectors * 512, in, expected);
     c->payload_sectors += expected / 512;
-    if (c->payload_sectors == 8 && (status = check_capsule(c)) != 0)
+    if (c->payload_sectors == c->payload_sector_count && (status = check_capsule(c)) != 0)
       return failed(c, status);
   }
   c->synchronized = 0;
@@ -165,7 +177,7 @@ int32_t ax_capsule_channel_sync(struct ax_capsule_channel* c) {
   int32_t status = enter(c);
   if (status)
     return status;
-  if (c->payload_sectors == 8) {
+  if (c->payload_sectors == c->payload_sector_count) {
     status = check_capsule(c);
     if (status)
       return failed(c, status);
@@ -178,7 +190,7 @@ int32_t ax_capsule_channel_eject(struct ax_capsule_channel* c) {
   int32_t status = enter(c);
   if (status)
     return status;
-  if (!c->synchronized || c->payload_sectors != 8 || c->ejected)
+  if (!c->synchronized || c->payload_sectors != c->payload_sector_count || c->ejected)
     return failed(c, AX_REMOVAL_E_RECOVERY);
   c->ejected = 1;
   c->busy = 0;
@@ -199,11 +211,15 @@ int32_t ax_capsule_channel_accept(struct ax_capsule_channel* c, ax_capsule_confi
     return AX_REMOVAL_E_ARGUMENT;
   if (c->busy || c->host_owned || !c->closed || c->accepted)
     return AX_REMOVAL_E_BUSY;
-  if (c->poisoned || !c->ejected || !c->synchronized || c->payload_sectors != 8)
+  if (c->poisoned || !c->ejected || !c->synchronized ||
+      c->payload_sectors != c->payload_sector_count)
     return AX_REMOVAL_E_RECOVERY;
   c->busy = 1;
   int32_t status = check_capsule(c);
-  struct ax_capsule_view view = {.journal = c->journal, .ack = c->ack, .capsule = c->capsule};
+  struct ax_capsule_view view = {.journal = c->journal,
+                                 .ack = c->ack,
+                                 .capsule = c->capsule,
+                                 .capsule_bytes = c->capsule_bytes};
   if (!status)
     status = confirm(user, &view);
   if (!status)
