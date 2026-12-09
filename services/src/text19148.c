@@ -1,6 +1,5 @@
 #include "text19148.h"
 #include "stock19148_profile.h"
-#include "lcd19148.h"
 
 static const ax_u8* span(const struct ax_text19148_image* image, ax_u32 address, ax_u32 bytes) {
   if (address < image->base)
@@ -105,11 +104,6 @@ static ax_status begin(void* opaque) {
   return AX_OK;
 }
 
-static void pixel(void* opaque, ax_i32 x, ax_i32 y, ax_u32 shade) {
-  struct ax_text19148_context* context = opaque;
-  context->stock_pixel(context->surface, x, y, ax_lcd19148_shade(shade));
-}
-
 static void end(void* opaque) {
   struct ax_text19148_context* context = opaque;
   if (context->active) {
@@ -130,7 +124,8 @@ ax_status ax_text19148_init(struct ax_text19148_context* context,
   context->active = 0;
   context->saved_child = 0;
   context->backend = (struct ax_text_backend){
-      context, AX19148_G0_WIDTH, AX19148_G0_HEIGHT, font_info, glyph, begin, pixel, end};
+      context, AX19148_G0_WIDTH, AX19148_G0_HEIGHT, font_info, glyph, begin, ax_text19148_pixel,
+      end};
   return AX_OK;
 }
 

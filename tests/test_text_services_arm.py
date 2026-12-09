@@ -29,6 +29,8 @@ from unicorn.arm_const import (
 )
 from unicorn.unicorn import Uc
 
+from integration.build_runtime import source_compiler_flags
+
 ROOT = Path(__file__).resolve().parents[1]
 CODE, DATA, STACK, RETURN = 0x1000000, 0x2000000, 0x3000000, 0x4000000
 CONTEXT, IMAGE, SURFACE = DATA, DATA + 0x200, DATA + 0x400
@@ -90,6 +92,7 @@ def build_command(elf: Path) -> list[str]:
         str(ROOT / "sdk/include"),
         str(ROOT / "services/src/text.c"),
         str(ROOT / "services/src/text19148.c"),
+        str(ROOT / "services/src/text19148_call.c"),
         str(ROOT / "sdk/src/unicode.c"),
         str(newlib),
         "-o",
@@ -115,6 +118,34 @@ def synthetic_font() -> bytes:
     return bytes(result)
 
 
+def build_mixed(elf: Path) -> None:
+    """Use the production per-source instruction and original-call policy."""
+    command = build_command(elf)
+    sources = [argument for argument in command if argument.endswith(".c")]
+    first, last = command.index(sources[0]), command.index(sources[-1])
+    flags = command[1:first]
+    objects = []
+    for source in sources:
+        obj = elf.parent / (Path(source).stem + ".o")
+        relative = str(Path(source).relative_to(ROOT))
+        subprocess.run(
+            [
+                command[0],
+                *source_compiler_flags(relative, "arm-thumb-v5tej", flags),
+                "-c",
+                source,
+                "-o",
+                str(obj),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        objects.append(str(obj))
+    subprocess.run(
+        [command[0], *flags, *objects, *command[last + 1 :]], check=True, capture_output=True
+    )
+
+
 class TextMachine:
     def __init__(self, elf: Path) -> None:
         make_engine = cast(Callable[[int, int], ArmEngine], Uc)
@@ -124,6 +155,7 @@ class TextMachine:
         self.uc.mem_map(STACK, 0x10000)
         self.uc.mem_map(RETURN, 0x1000)
         self.uc.mem_write(RETURN, words(0xE12FFF1E, 0xE12FFF1E))
+        self.uc.mem_write(PIXEL, b"\x70\x47")  # Thumb BX LR, like the stock boundary.
         self.symbols: dict[str, int] = {}
         with elf.open("rb") as stream:
             image = ELFFile(stream)
@@ -142,7 +174,7 @@ class TextMachine:
         self.uc.mem_write(SURFACE, self.surface)
         self.uc.mem_write(FONT, synthetic_font())
         self.uc.mem_write(IMAGE, words(FONT, FONT, 8192, FONT, FONT + 1040))
-        assert self.call("ax_text19148_init", CONTEXT, IMAGE, SURFACE, PIXEL) == 0
+        assert self.call("ax_text19148_init", CONTEXT, IMAGE, SURFACE, PIXEL | 1) == 0
         self.uc.mem_write(STYLE, words(20, 1, 7, 0, 0))
         self.uc.mem_write(RECT, words(20, 0, 0, 256, 127))
 
@@ -150,6 +182,7 @@ class TextMachine:
         del size, user
         self.lowest_sp = min(self.lowest_sp, int(uc.reg_read(UC_ARM_REG_SP)))
         if address == PIXEL:
+            assert not uc.reg_read(UC_ARM_REG_LR) & 1, "stock pixel needs its own ARM return"
             surface, x, y, shade = (int(uc.reg_read(register)) for register in REGS)
             assert surface == SURFACE and struct.unpack("<I", uc.mem_read(SURFACE + 24, 4))[0] == 0
             assert 0 <= x < 256 and 0 <= y < 127 and 0 <= shade < 8
@@ -180,6 +213,8 @@ class TextMachine:
 
 
 class TextArmContracts(unittest.TestCase):
+    mixed = False
+
     def test_actual_arm_layout_and_state(self) -> None:
         if (
             not os.environ.get("CROSS_COMPILE")
@@ -189,8 +224,13 @@ class TextArmContracts(unittest.TestCase):
             self.skipTest("ARM GCC is required; this contract is mandatory in the ARM gate")
         with tempfile.TemporaryDirectory(prefix="aspex-text-arm-") as temporary:
             elf = Path(temporary) / "text.elf"
-            built = subprocess.run(build_command(elf), capture_output=True, text=True, check=False)
-            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            if self.mixed:
+                build_mixed(elf)
+            else:
+                built = subprocess.run(
+                    build_command(elf), capture_output=True, text=True, check=False
+                )
+                self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             machine = TextMachine(elf)
             status, metrics = machine.draw("A中".encode())
             self.assertEqual(status, 0)
@@ -223,6 +263,10 @@ class TextArmContracts(unittest.TestCase):
                     self.assertEqual({p[2] for p in machine.pixels}, {code})
                     self.assertEqual({p[0] % 3 for p in machine.pixels}, {0, 1, 2})
             self.assertGreaterEqual(machine.lowest_sp, STACK + 0xFFF0 - 2048)
+
+
+class TextMixedContracts(TextArmContracts):
+    mixed = True
 
 
 if __name__ == "__main__":

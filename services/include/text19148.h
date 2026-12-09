@@ -29,4 +29,6 @@ ax_status ax_text19148_init(struct ax_text19148_context*, const struct ax_text19
 /* Only after the existing complete Rev 19148 image identity/profile gate.
  * Static/fixture validation alone does not authorize capability advertisement. */
 ax_status ax_text19148_target(struct ax_text19148_context*, ax_u32* trusted_g0);
+/* Internal opaque ARM callback boundary; not an application service. */
+void ax_text19148_pixel(void* context, ax_i32 x, ax_i32 y, ax_u32 shade);
 #endif

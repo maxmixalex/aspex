@@ -18,8 +18,47 @@ released before entering an application.
 | 30115, portable migration in Thumb/LTO | 94,160 B | 480 B | 94,711 B | 24 |
 | 30116, Thumb newlib only | 93,752 B | 480 B | 94,303 B | 24 |
 | 30116, Thumb newlib and immutable USB restore table | 93,656 B | 328 B | 94,055 B | 23 |
+| 30118, Home input and USB candidate, reproduced at `86b127a` | 93,800 B | 328 B | 94,199 B | 23 |
+| 30119, portable session/storage/font code with opaque ARM calls | 89,544 B | 328 B | 89,943 B | 22 |
 
-The last row's AXRT SHA-256 is
+The 30118 reproduction is byte-identical to AXRT SHA-256
+`cdf14c4e165252a49a69b1f0dcf3f531f2337edc251039dbbde8d00200fe6354`.
+The 30119 development AXRT is
+`ae7cc418a360b19410371696d343d0225613997967df392b58412fa4f8e8b5e7`.
+It retains the pinned GCC 14.2.1, `-Oz`, portable LTO, Thumb newlib, ARM libgcc,
+all five development service switches, and split Shell. Its 132,908-byte file
+also contains the separately loaded Shell and relocation input. The Core request
+is 4,256 bytes smaller and has 169 bytes before the 22-page boundary. This is
+one fewer computed ordinary-allocation page; exact original-OS page ownership,
+storage recovery and physical-device acceptance remain separate gates.
+
+The session lifecycle moved to `integration/runtime_session.c`. `module.c`
+retains the ARM entry and the original object destructor. Loader I/O and storage
+transactions call the same opaque original adapters; the cached filesystem
+space/lock observation now has its own ARM unit. Font decoding and shape/range
+checks use Thumb/LTO while the original pixel callback stays in
+`text19148_call.c`. The immutable internal filename array omits unused padding.
+No identity check, synchronization, ownership barrier, retry or error branch is
+removed. The source-owned Core/Shell load/unload boundaries remain callable
+under LTO so the exact linked-image contract can exercise them independently.
+
+Cold startup archive and ordinary session frames are kept separate. In this
+exact image, the ARM entry, portable dispatcher and ordinary session frames
+total 440 bytes versus the previous dispatcher's 552 bytes. The application
+launch frame changes from 488 to 496 bytes. These are disassembly-derived entry
+frame sizes, **not** whole-call-graph stack bounds or a new stack quota. The
+cold startup entry has a different frame budget; no declared application stack
+is reduced. Original foreground-stack observations must still cover normal
+execution, failure cleanup and cold maintenance.
+
+Validation includes the existing ASan/UBSan session/Home-input/deferred-unload
+contracts, 19 original-storage boundary cases in each ARM and mixed profile,
+synthetic-font host and actual ARM/mixed executions, and four exact Core/Shell
+loader/relocation executions. The original filesystem-lock and pixel fixtures
+assert an independently linked ARM return address even when their caller is
+Thumb. Those instruction fixtures do not execute the original OS.
+
+The 30116 row's AXRT SHA-256 is
 `2aae7cd9c93a250414086b18829173ccb59c327bbb1c77eeb9fd4f5979351d27`.
 Its Shell image is 37,224 B plus alignment allowance, or ten computed pages.
 The AXRT file is 135,640 B because it also contains the Shell payload,

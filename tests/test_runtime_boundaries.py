@@ -20,13 +20,27 @@ FLAGS = ("-mcpu=arm926ej-s", "-marm", "-mfloat-abi=soft", "-Os", "-ffreestanding
 class RuntimeBoundaryCalls(unittest.TestCase):
     def test_native_migration_keeps_its_stock_adapters_opaque(self) -> None:
         flags = (*FLAGS, "-flto")
-        portable = source_compiler_flags(
-            "migration/src/native.c", "arm-thumb-v5tej", flags, lto=True
-        )
-        self.assertIn("-mthumb", portable)
-        self.assertNotIn("-marm", portable)
-        self.assertNotIn("-fno-lto", portable)
-        for source in ("integration/legacy.c", "services/src/stock19148.c"):
+        for source in (
+            "migration/src/native.c",
+            "integration/runtime_session.c",
+            "integration/io.c",
+            "integration/stock_value.c",
+            "integration/support.c",
+            "storage/src/stock19148.c",
+            "services/src/text19148.c",
+        ):
+            with self.subTest(portable=source):
+                portable = source_compiler_flags(source, "arm-thumb-v5tej", flags, lto=True)
+                self.assertIn("-mthumb", portable)
+                self.assertNotIn("-marm", portable)
+                self.assertNotIn("-fno-lto", portable)
+        for source in (
+            "integration/module.c",
+            "integration/legacy.c",
+            "services/src/stock19148.c",
+            "storage/src/stock_space19148.c",
+            "services/src/text19148_call.c",
+        ):
             with self.subTest(source=source):
                 adapter = source_compiler_flags(source, "arm-thumb-v5tej", flags, lto=True)
                 self.assertIn("-marm", adapter)
@@ -80,7 +94,7 @@ class RuntimeBoundaryCalls(unittest.TestCase):
             for preserve, lto in ((False, False), (True, False), (True, True)):
                 compile_flags = (*FLAGS, *(["-flto"] if lto else []))
                 flags = source_compiler_flags(
-                    "integration/io.c", "arm-thumb-v5tej", compile_flags, lto=lto
+                    "integration/module.c", "arm-thumb-v5tej", compile_flags, lto=lto
                 )
                 if not preserve:
                     flags.remove("-fno-optimize-sibling-calls")

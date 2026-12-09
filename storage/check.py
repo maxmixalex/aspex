@@ -56,6 +56,7 @@ def check(output: Path) -> None:
     )
     check_usb_dma(output / "usb-dma", compiler)
     check_stock_backing(output / "stock-backing", compiler)
+    check_stock_backing(output / "stock-backing-mixed", compiler, "arm-thumb-v5tej")
 
 
 def main() -> None:

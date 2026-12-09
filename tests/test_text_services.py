@@ -31,6 +31,7 @@ def compile_command(binary: Path, *, compiler: str | None = None) -> list[str]:
         str(ROOT / "sdk/include"),
         str(ROOT / "services/src/text.c"),
         str(ROOT / "services/src/text19148.c"),
+        str(ROOT / "services/src/text19148_call.c"),
         str(ROOT / "sdk/src/unicode.c"),
         str(ROOT / "services/tests/text_test.c"),
         "-o",

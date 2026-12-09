@@ -1,15 +1,24 @@
 #include "ax_module.h"
 #include "private.h"
 
-void ax_module_unload(const struct axl_io* io, struct ax_module_image* image) {
+/* These are the Core/Shell lifetime boundary and the exact linked-image
+ * contract's entry points. Keep them callable when the session joins LTO;
+ * their allocator/source interfaces must not specialize to one boot caller. */
+#if defined(__GNUC__) && !defined(__clang__)
+#define MODULE_BOUNDARY __attribute__((noipa))
+#else
+#define MODULE_BOUNDARY
+#endif
+MODULE_BOUNDARY void ax_module_unload(const struct axl_io* io, struct ax_module_image* image) {
   if (image->allocation) {
     axl_zero(image->allocation, image->bytes);
     io->release(io->user, image->allocation);
   }
   axl_zero(image, sizeof(*image));
 }
-int32_t ax_module_load(const struct axl_io* io, const struct ax_boot_module_source* source,
-                       struct ax_module_image* image) {
+MODULE_BOUNDARY int32_t ax_module_load(const struct axl_io* io,
+                                       const struct ax_boot_module_source* source,
+                                       struct ax_module_image* image) {
   if (!io || !io->allocate || !io->release || !io->publish || !source || !image ||
       source->size < sizeof(*source) || source->abi_version != AXRT_SHELL_MODULE_ABI ||
       !source->read || source->bytes < AXRT_HEADER_BYTES || source->bytes > INT32_MAX)

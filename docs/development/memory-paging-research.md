@@ -104,6 +104,97 @@ storage, stops at the first failed request and tests 1 KiB recovery. The largest
 successful tested request and first failure are reported with the current app
 already resident. They are not total RAM, free heap or an exact maximum.
 
+## Fixed-image pager ownership and reusable boundaries
+
+The preserved bounded pager investigation was checked again against its pinned
+kernel/HVMI identities and the maintained image builder. Its positive result is
+an existing **fixed-image read-only pager**, already used by the appended
+Bootstrap and by direct reads of original font tables. It is not appropriate to
+exclude that existing mapping merely because a general application mapper has
+not been established. The following ownership chain is the evidence boundary:
+
+| Boundary | Established behavior | Consequence for an external AXRT/AXF |
+| --- | --- | --- |
+| Startup table construction `0xEBE40` / `0xEC462` | Creates fixed region records and advances a startup coarse-table cursor by 1 KiB per 1 MiB virtual span. | These are shared MMU initialization operations, not a per-file mapping constructor. |
+| Pager setup `0xEE622` | Binds the firmware VA range, allocates 75 sixteen-byte cache records and initializes fixed rings of four and ten 28-byte requests. | The metadata and resident workers belong to the original OS lifetime and share the existing physical pool. |
+| Backing bind `0xF4AAE → 0xEE83E → 0xEE864` | Selects device/tag `0x50` and SB section `hvmi`; `0xF6B60` discovers that section's sector offset. | The observed backing is a global system-image section, with no application pathname or file owner. |
+| Fault construction `0x2B25A..0x2B264 → 0x2A418` | Derives relative sector from `((VA - begin) >> 12) * (4096 / sector_bytes)`. | The backing identity follows the global firmware region, not a separately owned file map. |
+| Fill worker `0x2AB90`, device read at `0x2AE54` | Acquires an existing physical page, maps the shared read window and reads the selected device/section sectors. | Page-in runs through original scheduling and storage locks; it cannot call arbitrary FAT code safely from an unverified fault context. |
+| Completion `0x2AEBE`, discard `0x2A212` | Installs/invalidates cached mappings, updates records/locks and wakes or advances existing requests. | These operations do not establish per-app cancellation, fault draining, file closure or mapping destruction. |
+
+This is bounded control-flow evidence, not an exhaustive scan of all original
+entry points. The 32-bit region/classification machinery and paths outside the
+firmware range must not be promoted to file-backed user VM merely from their
+names or argument shapes. Conversely, lack of a demonstrated ownership token
+does not prove that no other original facility exists.
+
+There is one concrete compatible reuse direction: statically link additional
+immutable code or resources into the existing HVMI extension, with fixed
+addresses and the same system-image lifetime as Bootstrap. The maintained
+builder already checks both original upper-bound copies and requires the result
+to remain below `0x700000`, preserving six coarse tables. This can reduce locked
+Runtime code residency; it does not add physical RAM. A distributable extension
+would still need a versioned Bootstrap/Runtime interface, separate writable
+state, preserved update/fallback behavior, and a proof that every call site can
+page fault without holding the original NAND lock. USB callbacks, interrupt
+paths and lock-held code cannot be moved there just because they are rarely used.
+Changing the global device, upper bound or secondary lock bits during an app is
+not an implementation of that design.
+
+An independent external-code mapping has additional unresolved requirements:
+VA reservation, an owned backing descriptor, a fault-to-file-offset rule,
+relocation reproduction, executable-cache publication, writable-data handling,
+in-flight fault cancellation and teardown after every stack/callback/thread has
+retired. Writable transparent `malloc/new` additionally needs a verified dirty
+page-out and recovery contract. Ordinary large allocations do not acquire these
+properties: they still lock pages through the existing allocator path described
+above. The supported application alternatives remain the
+[explicit overlay loader](../../sdk/overlays.md) and
+[offset-based paged storage](../../sdk/paged-memory.md). Both retain explicit
+ownership and ordinary-thread storage calls.
+
+## Stopped-checkpoint observer adapter
+
+[`emulator.memory_snapshot.capture`](../../emulator/memory_snapshot.py) supplies
+the bounded adapter for the existing read-only observer. It accepts only a read
+callback, a stopped-state assertion and caller-verified identity from the exact
+run receipt. It rejects another revision, source kernel/HVMI hashes, RAM layout
+or malformed current image/Runtime identity before making a read. Those supplied
+identities select and label the adapter; passing a matching string is not itself
+proof of the running model identity.
+
+The maximum requested bytes are 1,984 per checkpoint. Reads cover the known
+low-RAM allocator/pager cells, fixed bitmaps, three validated class descriptors,
+the validated 1,200-byte cache-record extent and fixed request rings. Every
+followed descriptor/cache pointer is nonzero, four-byte aligned and bounded by
+primary `[0,0x80000)` RAM. Bitmap ownership and page counts must match the pinned
+layout; unknown pointers, short reads and inconsistent counts are unavailable
+evidence. The helper never follows a request's VA/physical buffer or the shared
+read-window address, so observation cannot make a paged code address resident.
+
+Class 0 reports primary free count and not-locked count separately, plus the
+physical pages represented by the second bitmap. It does not turn not-locked
+pages into an allocation budget. Each request slot is explicitly active or
+inactive according to the validated head and occupancy; a retained nonzero VA
+in an empty ring is historical data. The decoded relative-sector consistency
+check remains useful for historical slots, without claiming a live fault.
+
+Capture around Bootstrap/Core load, Shell load/unload, app allocation/entry,
+app cleanup, Shell restore and USB ownership transitions to separate owners.
+Save the complete raw result in private run evidence. For a natural page fill,
+the parent observer can separately observe the existing `0x2AE54` read and its
+return, verify device/sector arithmetic, then compare the completed 4 KiB
+physical buffer with the exact current image's HVMI. Such a run must be bounded,
+must remove its observations afterward and must preserve normal OFF. No natural
+fault within the budget means "not observed"; forcing invalidation or changing
+page locks is not an observation.
+
+The six synthetic adapter tests cover empty-ring history, active-ring wrap,
+identity rejection before reads, invalid pointers, incompatible backing/rings,
+short reads and contradictory lock counts. They test observer bounds and
+decoding, not the original pager or physical RAM. Original-OS captures and
+natural fill/refill evidence must retain their own exact run identities.
+
 ## ExistOS comparison
 
 The upstream implementation was read at commit

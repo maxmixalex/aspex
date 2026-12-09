@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Integrate an independently built Aspex Runtime into the Rev19148 image.
+"""Integrate the fixed-address Aspex Bootstrap into the Rev19148 image.
 
 The original image is supplied by its owner. The existing pager provides the
-Runtime's read-only pages, while applications remain separate AXF files.
+Bootstrap's read-only pages. Replaceable Runtime and AXF images use ordinary
+allocations; appending Bootstrap does not give those files transparent paging.
 """
 
 from __future__ import annotations

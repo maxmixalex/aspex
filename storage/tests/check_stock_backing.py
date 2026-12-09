@@ -10,6 +10,8 @@ import zlib
 from pathlib import Path
 from typing import ClassVar
 
+from elftools.elf.elffile import ELFFile
+from elftools.elf.sections import SymbolTableSection
 from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_ARM
 from unicorn.arm_const import (
     UC_ARM_REG_CPSR,
@@ -20,6 +22,7 @@ from unicorn.arm_const import (
 )
 
 from catalog.tests.check_alias_sync import REGS, create_arm_machine
+from integration.build_runtime import source_compiler_flags
 
 ROOT = Path(__file__).resolve().parents[2]
 CODE, HEAP, STACK, RETURN = 0x1000000, 0x2000000, 0x300FFF0, 0x4000000
@@ -130,6 +133,7 @@ class Stock:
         a, b, c, _ = [self.uc.reg_read(register) for register in REGS]
         result = 0
         if address in (0x29038, 0x29078):
+            assert not self.uc.reg_read(UC_ARM_REG_LR) & 1, "original FS lock needs ARM return"
             self.events.append(("lock" if address == 0x29038 else "unlock", 0))
         else:
             name = next((n for n, at in BOUNDARIES.items() if at == address), None)
@@ -548,11 +552,10 @@ class BackingContract(unittest.TestCase):
                 self.assertEqual(len(stock.events), before)
 
 
-def check(output: Path, compiler: str) -> None:
+def check(output: Path, compiler: str, instruction_set: str = "arm") -> None:
     output.mkdir(parents=True, exist_ok=True)
     elf, binary = output / "stock-backing.elf", output / "stock-backing.bin"
-    command = [
-        compiler,
+    flags = [
         "-std=c11",
         "-Os",
         "-marm",
@@ -561,16 +564,40 @@ def check(output: Path, compiler: str) -> None:
         "-fno-builtin",
         "-fno-unwind-tables",
         "-fno-asynchronous-unwind-tables",
-        "-nostdlib",
         "-Wall",
         "-Wextra",
         "-Werror",
         "-Istorage/include",
         "-Iservices/include",
         "-Iintegration",
+    ]
+    sources = (
         "storage/src/stock19148.c",
+        "storage/src/stock_space19148.c",
         "storage/src/inspect.c",
         "integration/support.c",
+    )
+    objects = []
+    for source in sources:
+        obj = output / (Path(source).stem + ".o")
+        subprocess.run(
+            [
+                compiler,
+                *source_compiler_flags(source, instruction_set, flags),
+                "-c",
+                source,
+                "-o",
+                str(obj),
+            ],
+            cwd=ROOT,
+            check=True,
+        )
+        objects.append(str(obj))
+    command = [
+        compiler,
+        *flags,
+        "-nostdlib",
+        *objects,
         "-Wl,-Ttext=0x1000000,-e,ax_exchange_stock_open,-z,noexecstack",
     ]
     command.extend(f"-Wl,--defsym,{name}={address:#x}" for name, address in BOUNDARIES.items())
@@ -578,12 +605,14 @@ def check(output: Path, compiler: str) -> None:
     subprocess.run(command, cwd=ROOT, check=True)
     prefix = compiler.removesuffix("gcc")
     subprocess.run([prefix + "objcopy", "-O", "binary", str(elf), str(binary)], check=True)
-    listing = subprocess.check_output([prefix + "nm", "-n", str(elf)], text=True)
-    BackingContract.symbols = {
-        fields[2]: int(fields[0], 16)
-        for line in listing.splitlines()
-        if len(fields := line.split()) == 3
-    }
+    # ELF function symbols retain the Thumb state bit; nm prints aligned
+    # addresses and cannot supply an interworking entry for this fixture.
+    with elf.open("rb") as stream:
+        symbols = ELFFile(stream).get_section_by_name(".symtab")
+        assert isinstance(symbols, SymbolTableSection), "ELF symbol table is missing"
+        BackingContract.symbols = {
+            symbol.name: int(symbol["st_value"]) for symbol in symbols.iter_symbols()
+        }
     BackingContract.image = binary.read_bytes()
     result = unittest.TextTestRunner(verbosity=2).run(
         unittest.defaultTestLoader.loadTestsFromTestCase(BackingContract)
@@ -594,6 +623,7 @@ def check(output: Path, compiler: str) -> None:
                 "scope": __doc__,
                 "original_os_acceptance": False,
                 "device_acceptance": False,
+                "instruction_set": instruction_set,
                 "tests": result.testsRun,
                 "success": result.wasSuccessful(),
             },

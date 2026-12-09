@@ -57,11 +57,21 @@ class CatalogManagement(unittest.TestCase):
             self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
 
     def test_resident_session_recovers_each_child_scope(self) -> None:
-        self.check_sources(["integration/module.c", "integration/tests/catalog_control.c"])
+        self.check_sources(
+            [
+                "integration/module.c",
+                "integration/runtime_session.c",
+                "integration/tests/catalog_control.c",
+            ]
+        )
 
     def test_shell_module_is_unloaded_before_deferred_application_entry(self) -> None:
         self.check_sources(
-            ["integration/module.c", "integration/tests/catalog_control.c"],
+            [
+                "integration/module.c",
+                "integration/runtime_session.c",
+                "integration/tests/catalog_control.c",
+            ],
             defines=["ASPEX_SPLIT_SHELL"],
         )
 
@@ -75,6 +85,7 @@ class CatalogManagement(unittest.TestCase):
         self.check_sources(
             [
                 "integration/module.c",
+                "integration/runtime_session.c",
                 "integration/tests/catalog_control.c",
                 "runtime/src/home_input.c",
             ],

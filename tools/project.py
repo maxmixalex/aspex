@@ -549,7 +549,11 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.extend(
         [
             compile_command(
-                ["integration/module.c", "integration/tests/catalog_control.c"],
+                [
+                    "integration/module.c",
+                    "integration/runtime_session.c",
+                    "integration/tests/catalog_control.c",
+                ],
                 [],
                 output / "analysis-catalog-control",
             ),
@@ -611,6 +615,7 @@ def recorded_commands(output: Path) -> list[list[str]]:
         compile_command(
             [
                 "integration/module.c",
+                "integration/runtime_session.c",
                 "integration/tests/catalog_control.c",
                 "runtime/src/home_input.c",
             ],

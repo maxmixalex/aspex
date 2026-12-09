@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 SOURCES = [
     "integration/module.c",
+    "integration/runtime_session.c",
     "integration/legacy.c",
     "integration/stock_value.c",
     "integration/io.c",
@@ -50,6 +51,7 @@ SOURCES = [
     "services/src/text_scope.c",
     "services/src/text.c",
     "services/src/text19148.c",
+    "services/src/text19148_call.c",
     "services/src/graphics.c",
     "services/src/graphics19148.c",
     "services/src/graphics_scope.c",
@@ -67,6 +69,7 @@ SOURCES = [
     "storage/src/inspect.c",
     "storage/src/msc_tree.c",
     "storage/src/stock19148.c",
+    "storage/src/stock_space19148.c",
     "storage/src/usb_msc19148.c",
     "storage/src/msc_entry.S",
     "external/fatfs/ff.c",
@@ -85,24 +88,26 @@ SHELL_SOURCES = {
 # final firmware call is not a BX that inherits an upstream Thumb LR. This
 # compile policy is checked against emitted call sites; it is not OS acceptance.
 ARM_BOUNDARIES = {
-    *(
-        source
-        for source in SOURCES
-        if source.startswith("integration/") and source != "integration/stock_hardware.c"
-    ),
+    "integration/module.c",
+    "integration/legacy.c",
+    "integration/stock_memory.c",
+    "integration/stock_storage.c",
     "services/src/stock19148.c",
     "services/src/threads19148.c",
     "services/src/objects19148.c",
-    "services/src/text19148.c",
+    "services/src/text19148_call.c",
     # graphics19148 is a bounds-checked packed-memory transfer, with no
     # original-OS function call. It can share the portable Thumb/LTO policy.
-    "storage/src/stock19148.c",
+    "storage/src/stock_space19148.c",
     "storage/src/usb_msc19148.c",
     "integration/shell_entry.c",
 }
 # migration/src/native.c only calls the public backend and ax_native_stock_ops
 # adapters. Their original-OS calls stay in opaque ARM units (legacy.c and
 # stock19148.c), so the portable inventory/retirement logic can use Thumb/LTO.
+# Session orchestration, loader I/O, value decoding and storage transactions
+# likewise call those opaque adapters. Only module.c owns the ARM AXRT entry
+# and original value destructor; stock_space19148.c owns the original FS lock.
 
 
 def source_compiler_flags(

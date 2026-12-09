@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 
@@ -35,7 +36,7 @@ def atomic_json(path: Path, value: object) -> None:
             output.flush()
             os.fsync(output.fileno())
         temporary_path.replace(path)
-        if os.name == "posix":
+        if sys.platform != "win32":
             directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
             try:
                 os.fsync(directory)
