@@ -190,9 +190,22 @@ of the run. It does not label a fixture heap or requested logical size as
 physical RAM. Target ARM API-boundary tests are distinct from original-OS
 execution; every original-OS result must identify the exact AXF and Runtime.
 
+The standalone SDK includes the production core's real-file host contract:
+
+```sh
+python -I sdk/tests/check_paged.py
+```
+
+This uses a normal host C compiler with ASan/UBSan on the supported Linux host;
+set `CC` to select a compatible compiler. It runs the same maintained C fixture
+as the repository paged unittest, with a private temporary backing file and no
+repository imports. It does not execute the Runtime adapter, ARM instructions
+or original OS. The standalone SDK also supplies the library builder and Memory
+Benchmark sources. See [large applications](large-applications.md) for an
+extraction-safe workflow and a design that combines bounded data with code phases.
+
 The two unittest commands below require the **full repository** and development
-dependencies. The standalone SDK supplies the library builder and Memory
-Benchmark sources, not these runtime/storage test harnesses.
+dependencies, including the separate runtime/storage integration harnesses.
 
 ```sh
 python -m unittest tests.test_sdk_paged tests.test_sdk_libraries -v

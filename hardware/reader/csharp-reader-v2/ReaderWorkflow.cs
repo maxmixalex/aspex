@@ -125,7 +125,7 @@ internal sealed class ReaderWorkflow
         using (IRomReports transport = platform.OpenRom(rom)) new RomTransfer().Run(
             transport, release.Image, tag, cancelled, log);
         // A disconnect after the accepted terminal BLTS is expected. A missing,
-        // malformed or padded BLTS remains failure even if a reader later appears.
+        // malformed BLTS or nonzero received padding fails even if a reader later appears.
         long started = clock.Milliseconds;
         ReaderEndpoint reader = null;
         while (reader == null)

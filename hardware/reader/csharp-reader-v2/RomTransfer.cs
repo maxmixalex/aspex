@@ -112,7 +112,9 @@ internal sealed class RomTransfer
                      Wire.Hex(status.Buffer)));
         RomWire.RequireStatus(status.Buffer, status.CompletedBytes, tag);
         Acquisition.CheckCancelled(cancelled);
-        log(Data.Map("event", "rom-status-accepted", "completed_bytes", 14));
+        log(Data.Map("event", "rom-status-accepted", "completed_bytes", status.CompletedBytes,
+                     "semantic_bytes", RomWire.StatusBytes, "api_padding_bytes",
+                     status.CompletedBytes - RomWire.StatusBytes, "wire_bytes", null));
     }
 }
 }

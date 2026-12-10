@@ -30,9 +30,12 @@ The tag must be nonzero; the wrapper length is little endian and CDB length is
 big endian. `SramImage.Chunk` returns independent 49-byte arrays: ID2 followed by
 48 data bytes, with a zero tail in the final chunk. `RequireStatus` checks ID4,
 BLTS signature, the exact tag, zero residue and success. The API buffer capacity
-and completed-byte count are separate arguments: capacity 65 with completion 14
-can be parsed; completion 65 is rejected even if its extra bytes are zero.
-Neither case asserts a physical USB wire length.
+and completed-byte count are separate arguments. Completion 14 parses only those
+14 received bytes. Completion 65 is accepted only at the reviewed 65-byte API
+capacity and only when all 51 bytes after the semantic status are zero. Every
+other count, any nonzero received padding, or any invalid status field fails.
+Neither accepted count asserts a physical USB wire length. The precise evidence
+and revised negative contracts are recorded in `ROM_STATUS_REVIEW.md`.
 
 The protocol facts are recorded in the existing `hardware/reader/references.json`
 manifest (also copied beside this document in the offline kit), including Rockbox
@@ -48,7 +51,8 @@ was expressed independently; no GPL source is incorporated in it.
 | ROM BLTS ID4 status | 14 | Strict signature/tag/residue/status structure |
 | Observed Windows ROM output collection maximum | 49 | HIDP_CAPS allocation bound |
 | Observed Windows ROM input collection maximum | 65 | HIDP_CAPS allocation bound |
-| Windows ROM per-ID control-transfer length | unknown | Not inferred from those maxima |
+| Observed Windows ROM ID4 ReadFile completion | 65 | One Rev17818 trial, 14 valid BLTS bytes and 51 zero bytes |
+| Windows ROM per-ID USB bus length | unknown | Not inferred from an API completion or collection maximum |
 
 The 2026-12-08 physical metadata observation is `066f:3770`, USB release `0001`,
 usage `ff00:0001`, no feature reports, input IDs 3/4/7/8 and output IDs 1/2/5/6.
@@ -81,9 +85,12 @@ The adapter opens only the inspected ROM path with read/write access and
 shape on that same handle. The ROM's usages are ranges `1..1` for every ID;
 they are not the reader's non-range `usage=id` fields. A 65-byte status buffer is
 allocated for `ReadFile`, and the actual completed count and raw buffer are
-logged separately. Only a completed 14-byte BLTS can advance the workflow.
-Completion 65, a wrong tag, residue, failure status or disconnect fails the
-attempt. There is no `WriteFile`, control-read fallback or resend.
+logged separately. A valid 14-byte BLTS or the observed 65-byte API completion
+with strictly zero padding can advance the workflow. An intermediate count,
+nonzero padding, wrong tag, residue, failure status or disconnect fails the
+attempt. The accepted log retains the actual count and separately identifies
+the 14 semantic bytes and zero padding. There is no `WriteFile`, control-read
+fallback or resend.
 
 The pinned Rockbox loader sends the command and **all SB chunks**, then receives
 BLTS on interrupt IN. The JUMP is already inside the canonical SB, so the host
@@ -109,9 +116,13 @@ incomplete attempt. No STOP is silently sent on cancellation or failure.
 After transport is established, SRAM availability, actual ROM OTP policy,
 ARM/MMU/cache handoff, reader re-enumeration and INFO identity, physical NAND ID,
 read timing/full spare bytes, power stability, and return after this payload
-remain distinct physical gates. Returning normally after metadata-only ROM
-entry has been reported by the user; it does not test return after payload
-execution. The existing target still refuses an MMU/data-cache handoff.
+remain distinct physical gates. In the 2026-12-10 trial, Windows successfully
+submitted the pinned 7296-byte SB, received a matching successful BLTS in a
+65-byte API completion, and then stopped at the old host length check. INFO and
+STOP were not attempted. The user reported normal original-OS return after
+removing USB and battery power. That proves recovery from this one attempt; it
+does not establish reader INFO, its execution state, page reads, or STOP. The
+existing target still refuses an MMU/data-cache handoff.
 
 Primary API references:
 

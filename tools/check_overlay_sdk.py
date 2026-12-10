@@ -156,6 +156,27 @@ def check(output: Path, prefix: str) -> dict[str, object]:
             pipeline,
         ]
     )
+    combined = output / "paged-analysis"
+    run(
+        [
+            sys.executable,
+            "-I",
+            kit / "sdk/examples/paged-analysis/build_analysis.py",
+            "--out",
+            combined,
+            "--toolchain-prefix",
+            resolved_prefix,
+        ]
+    )
+    run(
+        [
+            sys.executable,
+            "-I",
+            kit / "sdk/examples/paged-analysis/check_analysis_arm.py",
+            "--build",
+            combined,
+        ]
+    )
     axf = output / "dist/overlay-sdk-check.axf"
     data = axf.read_bytes()
     application = parse_application(data).metadata
@@ -173,6 +194,7 @@ def check(output: Path, prefix: str) -> dict[str, object]:
         "axf_file_bytes": len(data),
         "overlay_undefined_symbols": [],
         "two_phase_arm_contract": "pipeline/arm-contract.json",
+        "combined_paged_phase_arm_contract": "paged-analysis/arm-contract.json",
         "commands": commands,
     }
     (output / "verification.json").write_text(json.dumps(result, indent=2) + "\n")

@@ -1,0 +1,117 @@
+# Paged CSV analysis: one data store, two executable phases
+
+This MIT example imports a signed-integer CSV file, retires its importer code,
+then analyzes the retained records in a second code phase. The second phase
+computes count, minimum, maximum and sum, and rereads every record to count
+values strictly above the exact mean. It compares `value * count > sum`, so the
+answer does not depend on floating-point rounding.
+
+The supervisor owns a **128 KiB logical store**, two 512-byte cache frames and
+the plain result record. Both phases receive a versioned supervisor call table;
+only byte offsets and signed 16-bit little-endian records enter the store.
+No phase code, constant or BSS pointer survives unloading. The complete active
+phase still occupies ordinary RAM; this example uses explicit paging and
+synchronous overlays, not transparent `malloc/new` or a new VM.
+
+## Build and use
+
+From the repository or an extracted SDK, install the [pinned inputs](../../README.md#start-here),
+then run:
+
+```sh
+python -I sdk/examples/paged-analysis/build_analysis.py \
+  --out build/paged-analysis --toolchain-prefix arm-none-eabi-
+python -I sdk/examples/paged-analysis/check_analysis_arm.py \
+  --build build/paged-analysis
+```
+
+An installed toolchain can use `--toolchain-prefix /path/to/arm-none-eabi-`.
+The ARM checker additionally needs the locked Unicorn/pyelftools development
+dependencies. Neither command needs a full repository checkout or firmware.
+The builder emits one ordinary AXF, two AXRT-v1 phase resources, a CSV input,
+generated trusted identity headers, ELF/map/stack-usage files and build receipts.
+
+Copy these files through the Shell's ordinary USB transfer:
+
+| Build output beneath `build/paged-analysis/dist` | Aspex volume destination |
+| --- | --- |
+| `paged-analysis-0.1.0.axf` | `/Apps/paged-analysis-0.1.0.axf` |
+| `Resources/PagedAnalysis/import.axrt` | `/Resources/PagedAnalysis/import.axrt` |
+| `Resources/PagedAnalysis/analyze.axrt` | `/Resources/PagedAnalysis/analyze.axrt` |
+| `Documents/paged-input.csv` | `/Documents/paged-input.csv` |
+
+Safely eject, then run **Paged CSV analysis**. ABI 1.8, transient-file service v1
+(ID3), executable-memory publication v1 (ID8), and writable Aspex storage are
+required. Missing services or phase resources return an error; the sample does
+not substitute another mapping or code-publication mechanism. F6 or ON/C cancels
+between bounded chunks while processing; **Back** returns after the result.
+
+The generated input contains 4,096 values. Expected results are:
+
+| Result | Value |
+| --- | ---: |
+| Count | 4,096 |
+| Minimum | -1,000 |
+| Maximum | 1,000 |
+| Sum | -10,312 |
+| Above mean | 2,046 |
+
+Replace `paged-input.csv` with your own comma/ASCII-whitespace-separated values
+between -32,768 and 32,767, up to 65,535 values. Optional signs and CR/LF are
+accepted; decimal numbers, quoted fields, headers, unsupported characters,
+empty input and out-of-range values are rejected. Separators may repeat.
+The input is never rewritten. Results remain on-screen only: no persistent
+result file is produced. Temporary data is closed/deleted on normal completion,
+cancellation and ordinary errors. A damaged-media cleanup failure remains an
+error and can leave a Runtime-owned orphan as documented in
+[paged storage](../../paged-memory.md).
+
+## Ownership and verification
+
+`pipeline.c` links the public `paged` and `overlay` archives into the standard-C
+supervisor. It creates one store with a 4 KiB library allocation ceiling, streams
+the CSV through the importer, closes the input, and loads the analyzer only after
+the importer has returned and unloaded. `paged_analysis_end` unloads any retained
+phase before destroying the store. It is safe to call on an empty owner. A failed
+release or close retains ownership for retry and blocks another run. The UI calls
+end on success and failure; invocation scope cleanup is the final owner when a
+cleanup failure cannot be retired before returning.
+
+The data phase uses a 128-byte input buffer and a 512-byte record buffer; analysis
+uses one 512-byte record buffer and two passes. All cache callbacks check both
+status and completed count. No page view escapes a call and no worker is started.
+The page-store allocation includes a four-byte slot for each of 256 logical
+pages. On the pinned ARM build the library requests 2,240 bytes, including the
+1,024-byte cache; the sample's successful synthetic run peaks at 3,847 dynamic
+API allocation bytes with the active phase. The built supervisor additionally
+declares 26,688 image/BSS/stack bytes. These are build/API quantities, not physical
+peak RAM: the loader guards, Runtime, filesystem and original OS add live owners.
+Read the current receipts after rebuilding instead of treating these numbers as
+a permanent budget or an allocator guarantee.
+
+The checker executes the actual supervisor functions from the linked AXF and
+both exact AXRT phase files. Independent Python code parses the staged CSV and
+computes every expected result. Twenty-six cases at two relocation bases cover
+the sample, signed limits, a singleton negative input, invalid input, cancellation
+in each phase, corrupt analysis code, absent ID3/ID8, page read/write errors,
+phase release retry and store-close retry. A separate maximum-length case
+processes 65,535 values (131,070 record bytes) with the same 1 KiB cache. The
+checker asserts phase entry follows validation/publication, the input closes
+before analysis, only one phase allocation is live, its complete allocation is
+erased before release, the stack guard survives, results match the independent
+reference, and every handle/allocation is retired after explicit cleanup.
+
+`arm-contract.json` binds the exact artifacts and records per-case allocations,
+I/O and ownership. Backing bytes use synthetic public service calls in this ARM
+fixture; original OS, FatFs and physical NAND do not execute here. The maintained
+SDK host/FatFs contracts separately cover those library/backend boundaries.
+Original-OS model and physical-device acceptance of this combined application
+remain separate work; older Memory Benchmark or overlay records do not cover it.
+
+中文版：本例把 CSV 导入与分析拆成两个依次卸载的代码阶段，主程序在阶段间保留
+128 KiB 逻辑 store，实际页框只有 1 KiB。第二阶段两次读取数据，计算数量、最小值、
+最大值、总和及严格高于精确均值的数量。构建后按上表复制 AXF、两份模块与输入文件；
+F6／ON 可取消，结果页返回后临时 store 清理。支持最多 65,535 个有符号 16 位整数，
+不改写输入、不保存结果文件。失败保留清理 owner，不能继续下一阶段或丢弃非空 owner。
+ARM checker 从独立 SDK 运行实际代码并核对独立宿主结果；这不等同于原厂模型或
+实体机通过，也不把显式缓存或 overlay 称为透明虚拟内存。

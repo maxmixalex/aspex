@@ -37,6 +37,7 @@ each SDK extraction. Ordinary C builds do not require the optional C++ inputs.
 | Edit natural mathematics, preserve unfinished drafts and reuse exact source | [Natural mathematics](natural-math.md), [independent example](examples/natural-math/README.md) |
 | Process larger data with a bounded cache | [Explicit paged storage](paged-memory.md), [Memory Benchmark](examples/memory-benchmark/README.md) |
 | Explicitly load and retire executable phases | [Synchronous overlays](overlays.md) |
+| Plan a large application's data cache, code phases and peak memory | [Bounded large applications](large-applications.md), with extraction-safe checks and examples |
 | Read current original variables and lists | [Copied original objects](../docs/development/original-objects.md), [probe source](examples/original-objects/main.c) |
 | Experiment with exit-only text exchange to an empty original Home input | [Optional paired-build contract](../docs/development/original-home-input.md), [independent example](examples/home-input/README.md) |
 | Experiment with owned computation tasks | [Original task lifecycle](../docs/development/original-threads.md), [probe source](examples/threads/main.c) |

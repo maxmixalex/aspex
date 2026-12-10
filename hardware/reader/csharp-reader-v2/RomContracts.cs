@@ -115,24 +115,45 @@ internal static partial class Contracts
                  Wire.Put(status, 1, 0x53544c42);
                  Wire.Put(status, 5, 0x12345678);
                  RomWire.RequireStatus(status, 14, 0x12345678);
-                 Reject(() => RomWire.RequireStatus(status, 65, 0x12345678));
+                 RomWire.RequireStatus(status, 65, 0x12345678);
+                 // Each received padding byte is required to be zero, independently.
+                 for (int i = 14; i < status.Length; ++i)
+                 {
+                     status[i] = 1;
+                     Reject(() => RomWire.RequireStatus(status, 65, 0x12345678));
+                     RomWire.RequireStatus(status, 14, 0x12345678);
+                     status[i] = 0;
+                 }
+                 foreach (int count in new int[] { 14, 65 })
+                 {
+                     Reject(() => RomWire.RequireStatus(status, count, 0));
+                     Reject(() => RomWire.RequireStatus(status, count, 0x12345679));
+                     for (int i = 0; i < 14; ++i)
+                     {
+                         byte[] changed = (byte[])status.Clone();
+                         changed[i] ^= 1;
+                         Reject(() => RomWire.RequireStatus(changed, count, 0x12345678));
+                     }
+                 }
+                 for (int capacity = 14; capacity <= 65; ++capacity)
+                 {
+                     byte[] bounded = new byte[capacity];
+                     Buffer.BlockCopy(status, 0, bounded, 0, 14);
+                     RomWire.RequireStatus(bounded, 14, 0x12345678);
+                     if (capacity < 65)
+                         Reject(() => RomWire.RequireStatus(bounded, 65, 0x12345678));
+                 }
+                 for (int count = 15; count < 65; ++count)
+                     Reject(() => RomWire.RequireStatus(status, count, 0x12345678));
                  // Bytes outside the API completion are not received protocol bytes.
                  for (int i = 14; i < status.Length; ++i)
                      status[i] = 0xa5;
                  RomWire.RequireStatus(status, 14, 0x12345678);
-                 Reject(() => RomWire.RequireStatus(status, 14, 0));
-                 Reject(() => RomWire.RequireStatus(status, 14, 0x12345679));
-                 foreach (int n in new int[] { -1, 0, 13, 15, 64, 65, 66 })
+                 foreach (int n in new int[] { -1, 0, 13, 65, 66, Int32.MaxValue })
                      Reject(() => RomWire.RequireStatus(status, n, 0x12345678));
                  foreach (int n in new int[] { 0, 13, 66 })
                      Reject(() => RomWire.RequireStatus(new byte[n], 14, 0x12345678));
                  Reject(() => RomWire.RequireStatus(null, 14, 0x12345678));
-                 for (int i = 0; i < 14; ++i)
-                 {
-                     byte[] changed = (byte[])status.Clone();
-                     changed[i] ^= 1;
-                     Reject(() => RomWire.RequireStatus(changed, 14, 0x12345678));
-                 }
              });
         if (armPath == null)
             return 0;

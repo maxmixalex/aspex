@@ -190,15 +190,23 @@ internal static class RomWire
     }
     internal static void RequireStatus(byte[] apiBuffer, int completedBytes, uint expectedTag)
     {
-        // Capacity and returned count are distinct. An unverified 65-byte completion
-        // is rejected even when its first 14 bytes look like a status and tail is zero.
-        if (apiBuffer == null || apiBuffer.Length < StatusBytes || apiBuffer.Length > 65 ||
-            completedBytes != StatusBytes || completedBytes > apiBuffer.Length || expectedTag == 0)
+        // BLTS has 14 semantic bytes. Windows HID may complete the entire reviewed
+        // 65-byte input collection buffer, as observed on Rev17818. Admit only the
+        // exact semantic count or that exact API capacity with a wholly zero tail.
+        // Neither count establishes the USB bus packet length.
+        if (apiBuffer == null || apiBuffer.Length < StatusBytes ||
+            apiBuffer.Length > RomProfile.InputCapacity ||
+            (completedBytes != StatusBytes && completedBytes != RomProfile.InputCapacity) ||
+            completedBytes > apiBuffer.Length || expectedTag == 0)
             throw new IOException("ROM status completion length is not established");
         if (apiBuffer[0] != 4 || Wire.Get(apiBuffer, 1) != 0x53544c42 ||
             Wire.Get(apiBuffer, 5) != expectedTag || Wire.Get(apiBuffer, 9) != 0 ||
             apiBuffer[13] != 0)
             throw new IOException("ROM status ID/signature/tag/residue/status rejected");
+        // Bytes outside the actual API completion are never protocol input.
+        for (int i = StatusBytes; i < completedBytes; ++i)
+            if (apiBuffer[i] != 0)
+                throw new IOException("ROM status API padding is not zero");
     }
 }
 }

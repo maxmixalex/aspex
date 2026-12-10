@@ -34,6 +34,7 @@ from migration.check_removal_owner import compile_command as removal_owner_compi
 from migration.check_removal_purge import compile_command as removal_purge_compile_command
 from runtime.tools.axf import parse as parse_application
 from sdk.tests.check_overlay import compile_command as overlay_compile_command
+from sdk.tests.check_paged import compile_command as paged_compile_command
 from services.tests.check_hardware import compile_command as hardware_compile_command
 from storage.check import compile_command as storage_compile_command
 from tests.test_archive_binding import compile_command as archive_binding_compile_command
@@ -68,7 +69,6 @@ from tests.test_platform import platform_compile_command
 from tests.test_sdk_extensions import compile_command as extension_compile_command
 from tests.test_sdk_object_reader import compile_command as object_reader_compile_command
 from tests.test_sdk_object_reader_arm import build_command as object_reader_arm_compile_command
-from tests.test_sdk_paged import compile_command as paged_compile_command
 from tests.test_sdk_paged_runtime import compile_command as paged_runtime_compile_command
 from tests.test_sdk_sync import compile_command as sync_compile_command
 from tests.test_sdk_sync_arm import build_command as sync_arm_compile_command
@@ -80,6 +80,7 @@ from tests.test_shell_paging_arm import build_command as shell_paging_arm_compil
 from tests.test_shell_settings import compile_command as settings_compile_command
 from tests.test_stock_boot_quiet import compile_command as stock_boot_quiet_compile_command
 from tests.test_stock_chain import compile_command as stock_chain_compile_command
+from tests.test_stock_fs_borrow import compile_command as stock_fs_borrow_compile_command
 from tests.test_stock_journal import compile_command as stock_journal_compile_command
 from tests.test_stock_producer_fence import compile_command as stock_producer_compile_command
 from tests.test_stock_producer_native_arm import (
@@ -184,6 +185,9 @@ RECEIPTS = (
     "overlay-pipeline/build.json",
     "overlay-pipeline/phases/analyze/analyze-build.json",
     "overlay-pipeline/phases/report/report-build.json",
+    "paged-analysis/build.json",
+    "paged-analysis/phases/import/import-build.json",
+    "paged-analysis/phases/analyze/analyze-build.json",
 )
 
 
@@ -705,6 +709,24 @@ def build(output: Path, env: dict[str, str]) -> None:
         ],
         env,
     )
+    run(
+        [
+            sys.executable,
+            "sdk/examples/paged-analysis/build_analysis.py",
+            "--out",
+            str(output / "paged-analysis"),
+        ],
+        env,
+    )
+    run(
+        [
+            sys.executable,
+            "sdk/examples/paged-analysis/check_analysis_arm.py",
+            "--build",
+            str(output / "paged-analysis"),
+        ],
+        env,
+    )
 
 
 def recorded_commands(output: Path) -> list[list[str]]:
@@ -765,6 +787,7 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(capsule_channel_compile_command(output / "analysis-capsule-channel"))
     result.append(stock_chain_compile_command(output / "analysis-stock-chain"))
     result.append(stock_journal_compile_command(output / "analysis-stock-journal"))
+    result.append(stock_fs_borrow_compile_command(output / "analysis-stock-fs-borrow"))
     result.append(stock_boot_quiet_compile_command(output / "analysis-stock-boot-quiet"))
     result.append(stock_worker_lease_compile_command(output / "analysis-stock-worker-lease"))
     result.append(stock_worker_continuity_compile_command(output / "analysis-stock-continuity"))

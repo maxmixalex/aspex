@@ -14,7 +14,7 @@ namespace Aspex.ReaderV2
 internal sealed class FixtureRom : IRomReports
 {
     internal readonly List<byte[]> Sent = new List<byte[]>();
-    internal int FailAt = -1, Reads, Count = 14;
+    internal int FailAt = -1, Reads, Count = 14, PaddingByte;
     internal bool Disposed;
     internal Action SentOne;
     public void Output(byte[] report)
@@ -32,6 +32,7 @@ internal sealed class FixtureRom : IRomReports
         status[0] = 4;
         Wire.Put(status, 1, 0x53544c42);
         Wire.Put(status, 5, Wire.Get(Sent[0], 5));
+        status[64] = (byte)PaddingByte;
         return new RomStatus { Buffer = status, CompletedBytes = Count };
     }
     public void Dispose()
@@ -190,9 +191,18 @@ internal static partial class Contracts
                      Reject(() => transfer.Run(rom, image, 19, () => false, logs.Add));
                  }
                  var padded = new FixtureRom { Count = 65 };
-                 Reject(() => new RomTransfer().Run(padded, image, 19, () => false, logs.Add));
+                 new RomTransfer().Run(padded, image, 19, () => false, logs.Add);
                  Check(Object.Equals(logs[logs.Count - 1]["completed_bytes"], 65),
-                       "padded rejection retains actual65 and raw bytes");
+                       "accepted padded completion retains actual65");
+                 Check(Object.Equals(logs[logs.Count - 1]["semantic_bytes"], 14) &&
+                           Object.Equals(logs[logs.Count - 1]["api_padding_bytes"], 51) &&
+                           logs[logs.Count - 1]["wire_bytes"] == null,
+                       "semantic status, API padding and unknown bus length remain distinct");
+                 padded = new FixtureRom { Count = 65, PaddingByte = 1 };
+                 Reject(() => new RomTransfer().Run(padded, image, 19, () => false, logs.Add));
+                 Check(Object.Equals(logs[logs.Count - 1]["event"], "rom-status") &&
+                           Object.Equals(logs[logs.Count - 1]["completed_bytes"], 65),
+                       "nonzero padding rejection retains actual65 and raw bytes");
                  for (int boundary = 0; boundary <= 9; ++boundary)
                  {
                      int left = boundary;
@@ -223,6 +233,18 @@ internal static partial class Contracts
             });
         Case(() =>
              {
+                 var p = new FixturePlatform();
+                 p.Rom.Count = 65;
+                 var result = new ReaderWorkflow().Run(
+                     p, release, ReaderWorkflow.PathHash(p.Before.Path), p.Before.Port, false,
+                     null, 29, () => false, logs.Add, p.Clock);
+                 Check(Object.Equals(result["status"], "reader-info-and-stop-accepted") &&
+                           p.Rom.Disposed && p.Reports.Disposed && p.Reports.Stopped &&
+                           p.Reports.Reads == 0 && p.Rom.Reads == 1 && p.Opens == 1,
+                       "padded BLTS follows the same no-page INFO/STOP and resource lifecycle");
+             });
+        Case(() =>
+             {
                  for (int failure = 0; failure < 7; ++failure)
                  {
                      var p = new FixturePlatform();
@@ -230,7 +252,10 @@ internal static partial class Contracts
                      if (failure == 0)
                          path = new string('0', 64);
                      if (failure == 1)
+                     {
                          p.Rom.Count = 65;
+                         p.Rom.PaddingByte = 1;
+                     }
                      if (failure == 2)
                          p.Missing = true;
                      if (failure == 3)

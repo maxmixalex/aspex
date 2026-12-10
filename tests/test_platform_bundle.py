@@ -525,6 +525,9 @@ class PlatformDistribution(unittest.TestCase):
             "sdk/optional-libraries.md",
             "sdk/README.zh-CN.md",
             "sdk/paged-memory.md",
+            "sdk/large-applications.md",
+            "sdk/tests/check_paged.py",
+            "sdk/tests/paged_test.c",
             "sdk/overlays.md",
             "sdk/overlay.ld",
             "sdk/build_overlay.py",
@@ -539,6 +542,15 @@ class PlatformDistribution(unittest.TestCase):
             "sdk/examples/overlay-pipeline/report.c",
             "sdk/examples/overlay-pipeline/overlay-input.csv",
             "sdk/examples/overlay-pipeline/README.md",
+            "sdk/examples/paged-analysis/build_analysis.py",
+            "sdk/examples/paged-analysis/check_analysis_arm.py",
+            "sdk/examples/paged-analysis/manifest.json",
+            "sdk/examples/paged-analysis/main.c",
+            "sdk/examples/paged-analysis/pipeline.c",
+            "sdk/examples/paged-analysis/phase.h",
+            "sdk/examples/paged-analysis/import.c",
+            "sdk/examples/paged-analysis/analyze.c",
+            "sdk/examples/paged-analysis/README.md",
             "sdk/include/ax_overlay.h",
             "sdk/include/aspex_executable_memory_service.h",
             "sdk/src/ax_overlay.c",
@@ -676,7 +688,10 @@ class PlatformDistribution(unittest.TestCase):
                 "sdk/build_libraries.py",
                 "sdk/build_overlay.py",
                 "sdk/examples/overlay-pipeline/build_pipeline.py",
+                "sdk/examples/paged-analysis/build_analysis.py",
+                "sdk/examples/paged-analysis/check_analysis_arm.py",
                 "sdk/tests/check_overlay.py",
+                "sdk/tests/check_paged.py",
                 "sdk/examples/optional-libraries/tests/check_optional_arm.py",
                 "sdk/examples/natural-math/check_natural_arm.py",
                 "sdk/tests/check_mathedit_arm.py",
@@ -704,6 +719,17 @@ class PlatformDistribution(unittest.TestCase):
             )
             self.assertEqual(overlay.returncode, 0, overlay.stdout + overlay.stderr)
             self.assertIn("overlay checks=37 PASS", overlay.stdout)
+            paged = subprocess.run(
+                [sys.executable, "-I", str(kit / "sdk/tests/check_paged.py")],
+                cwd=temporary,
+                capture_output=True,
+                text=True,
+                check=False,
+                env=dict(os.environ, PYTHONPATH="", PYTHONDONTWRITEBYTECODE="1"),
+            )
+            self.assertEqual(paged.returncode, 0, paged.stdout + paged.stderr)
+            self.assertIn("1500 random file-backed operations", paged.stdout)
+            self.assertIn("cleanup PASS", paged.stdout)
             output = Path(temporary) / "Resources/sdk-large.dat"
             command = [
                 sys.executable,

@@ -50,7 +50,7 @@ internal static class ReaderImagePin {
 }
 "@
 [IO.File]::WriteAllText((Join-Path $kit 'ReaderImagePin.cs'), $pin, [Text.UTF8Encoding]::new($false))
-foreach ($name in @('app.manifest','LIVE_README.md','INFO_TRIAL.zh-CN.md','ROM_PROTOCOL.md','USB_PATH_DIAGNOSTICS.md','ReaderLive.csproj')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $kit }
+foreach ($name in @('app.manifest','LIVE_README.md','INFO_TRIAL.zh-CN.md','ROM_PROTOCOL.md','ROM_STATUS_REVIEW.md','USB_PATH_DIAGNOSTICS.md','ReaderLive.csproj')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $kit }
 Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination $kit
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../references.json') -Destination $kit
 Copy-Item -LiteralPath (Join-Path $ArmContracts 'payload/build.json') -Destination (Join-Path $kit 'reader-build.json')

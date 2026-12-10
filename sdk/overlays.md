@@ -126,6 +126,11 @@ allocation is live, and shared results remain in supervisor-owned plain data.
 `tools/check_overlay_sdk.py` also builds and executes this example from an
 extracted SDK with repository imports disabled.
 
+For a supervisor that keeps larger data between code phases, see the
+[large-application workflow](large-applications.md). It separates the paged-store
+owner and offset-based records from each phase's executable lifetime and explains
+the simultaneous RAM budget. The combined design needs its own application test.
+
 ## 中文
 
 在 manifest 中选择 `"sdk_libraries": ["overlay"]`，只为该应用链接 MIT 许可的
