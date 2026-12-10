@@ -4,7 +4,11 @@
 `yyinvg` dispatch. It applies only to square real numerical matrices containing
 at least one binary64 entry. Pure exact integers/rationals continue through the
 upstream exact Gaussian arithmetic. Symbolic `inv` continues through its
-adjugate/determinant path. The separate `invg` keyword remains excluded.
+adjugate/determinant path. The separate `invg` keyword is restored for this real
+numerical matrix domain, including pure exact rationals. It requires one argument
+and a square matrix; symbolic and complex entries fail explicitly because their
+Gaussian pivot conditions have not been proved. It does not silently call the
+symbolic adjugate algorithm. Ordinary symbolic `inv` is unchanged.
 
 The upstream numerical implementation exchanged rows only for a zero pivot.
 For example, the finite matrix `((1.0e-309,1.0),(1.0,0.0))` previously returned
@@ -76,7 +80,8 @@ remain unchanged on failure. These are distinct contracts.
 Install the transform from `compact/prepare.py` after the base port has been
 prepared, before the profile is compiled. Keep `inverse.cpp`,
 `prepare_inverse.py`, `check_inverse.py` and this document in the corresponding
-source closure. No change to `EXCLUDED` or to the phase interface is required.
+source closure. The `invg` restoration removes that keyword from `EXCLUDED`.
+The phase interface is unchanged.
 
 ```
 ASPEX_COMPACT_JOBS=1 python companions/eigen-cas/compact/check_inverse.py BUILD
@@ -113,8 +118,9 @@ independent exact-rational matrix oracles, original input preservation, and
 failure recovery. OOM, cancellation and work exhaustion must reach the new
 numerical workspace allocation. The existing `inverse()` function is a scalar
 reciprocal and is deliberately **not** the observation point. The repaired
-matrix routine is inlined into compiled `inv()`. The observer therefore requires
-the direct allocator caller to lie inside that exact ELF function extent,
+matrix routine may be shared or inlined by LTO. The observer therefore binds
+the actual `inv`, `invg`, `yyinvg` and numeric-helper function extents present
+in the exact ELF and requires the direct allocator caller to lie in one of them,
 `p1 == p9` to root the complete rank-two tensor, the dimensions and every
 binary64 input bit to match the current case, and the requested allocation to
 equal `24*n*n`. A small independently compiled layout object binds every atom
@@ -145,3 +151,28 @@ admission or latency result. A combined product build must record its actual
 engine image delta and pass the matched ARM phase gate before original-model
 acceptance. No frozen build, model observer or firmware input is changed by this
 standalone transform.
+
+## Explicit Gaussian entry point
+
+The numerical `invg` restoration adds 328 bytes to the matched engine request,
+from 130,551 to 130,879 bytes, retaining the same 32 requested pages. Its engine
+resource is `db219da9c3c860bfb5db5310d8cbe7586fbe7296f0f36affbd56fa23fe352cd4`.
+The supervisor, UI, optional leaves and phase interface are unchanged. The
+underlying exact and numerical algorithms are shared with ordinary `inv`;
+there are no matrix-specific answers or expression-dependent shortcuts.
+
+The expanded ASan/UBSan phase suite passes 610 cases under the two existing
+32/48 KiB ceilings. Both entry points run the independently computed cofactor
+and Sherman-Morrison families, including extreme pivots, scaling and subnormal
+results. Exact rational and row-exchange cases, unsupported symbolic/complex
+inputs, singular matrices, arity/shape errors, cancellation, work exhaustion
+and every injected tracked-allocation failure preserve the prior session.
+The maximum observed host charged peak is 18,099 bytes; host allocation sizes
+are not target RAM measurements.
+
+The matched production ARM suite passes 166 complete phases, with independent
+two-sided exact-rational residual checks for both entry points. The same
+16 KiB stack, saved-register and zero-owner guards pass; observed touched stack
+is 2,324 bytes. The maximum evaluator peak is 29,339 bytes. Its bounded allocator
+and file providers remain synthetic. This is no claim of original-OS admission,
+LCD interaction, physical-device timing or a final combined product release.

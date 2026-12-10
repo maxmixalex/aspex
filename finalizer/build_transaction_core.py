@@ -30,11 +30,13 @@ SOURCES = (
     "finalizer/transaction/capsule_channel.c",
 )
 STOCK_JOURNAL_SOURCES = (
+    "migration/src/archive_v2.c",
     "finalizer/transaction/stock_journal.c",
     "finalizer/transaction/stock_journal_native.c",
     "finalizer/transaction/stock_journal_trial.c",
 )
 STOCK_CHAIN_SOURCES = (
+    "migration/src/archive_v2.c",
     "finalizer/transaction/stock_journal.c",
     "finalizer/transaction/stock_journal_native.c",
     "finalizer/transaction/stock_chain.c",

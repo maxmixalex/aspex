@@ -64,16 +64,21 @@ LAYOUT_FIELDS = (
 def inputs() -> list[dict[str, Any]]:
     result = [
         {
-            "expression": "m=" + literal(matrix) + "\nr=inv(m)\nr",
+            "expression": "m=" + literal(matrix) + "\nr=" + operation + "(m)\nr",
             "status": 0,
             "answer": None,
             "kind": 1,
             "name": name,
+            "operation": operation,
         }
+        for operation in ("inv", "invg")
         for name, matrix, _ in cases()
     ]
     for expression, answer in (
         ("inv(((1,2),(3,4)))", "((-2,1),(3/2,-1/2))\n"),
+        ("invg(((1,2),(3,4)))", "((-2,1),(3/2,-1/2))\n"),
+        ("invg(((1/3,1/2),(1/5,1/7)))", "((-30/11,105/11),(42/11,-70/11))\n"),
+        ("invg(((0,2),(3,4)))", "((-2/3,1/3),(1/2,0))\n"),
         ("inv(((x,1),(1,0)))", "((0,1),(1,-x))\n"),
         ("inv(z)", "inv(z)\n"),
     ):
@@ -88,7 +93,15 @@ def inputs() -> list[dict[str, Any]]:
         "inv(((1.0e308,0.0),(0.0,1.0e-308)))",
         "inv(((1.0e308*1.0e308,0.0),(0.0,1.0)))",
         "inv(((exp(1000.0)-exp(1000.0),1.0),(0.0,1.0)))",
-        "invg(((1,2),(3,4)))",
+        "invg()",
+        "invg(((1,2),(3,4)),9)",
+        "invg(((x,1),(1,0)))",
+        "invg(((sqrt(-1),1),(1,0)))",
+        "invg(z)",
+        "invg((1,2))",
+        "invg(((1,2,3),(4,5,6)))",
+        "invg(((1,2),(2,4)))",
+        "invg(((1.0,2.0),(2.0,4.0)))",
     ):
         result.append({"expression": "a=99\n" + expression, "status": 1, "answer": None, "kind": 0})
     return result
@@ -234,15 +247,21 @@ def execute(build: Path, elf_path: Path, evidence: dict[str, Any]) -> dict[str, 
     # The fixture resets its first block at arena+0; its ARM32 block header is
     # 16 bytes. The loader's first allocation is the engine image (8-aligned).
     image_base = sy["arena"] + 16
-    inverse_begin = (image_base + engine["_Z3invv"]) & ~1
+    inverse_extents = []
     with (build / "engine/engine.elf").open("rb") as stream:
         table = ELFFile(stream).get_section_by_name(".symtab")
         if not isinstance(table, SymbolTableSection):
             raise TypeError("Inverse engine symbol table missing")
-        matched = table.get_symbol_by_name("_Z3invv")
-        if not matched or len(matched) != 1:
-            raise ValueError("Matrix inverse function extent missing")
-        inverse_end = inverse_begin + int(matched[0]["st_size"])
+        # LTO may share the implementation or inline it into either public
+        # dispatch. Bind only actual inverse functions in this exact ELF;
+        # full rooted input bits and allocation extent remain mandatory below.
+        for name in ("_Z3invv", "_Z4invgv", "_Z6yyinvgv", "_Z23compact_numeric_inversev"):
+            matched = table.get_symbol_by_name(name)
+            if matched:
+                if len(matched) != 1 or matched[0]["st_info"]["type"] != "STT_FUNC":
+                    raise ValueError("Matrix inverse function extent is ambiguous")
+                begin = (image_base + int(matched[0]["st_value"])) & ~1
+                inverse_extents.append((begin, begin + int(matched[0]["st_size"])))
     allocation_address = (image_base + engine["_Z12eigen_mallocj"]) & ~1
     layout = evidence["layout"]
     stack, stop = 0x3000000, 0x4000000
@@ -255,7 +274,7 @@ def execute(build: Path, elf_path: Path, evidence: dict[str, Any]) -> dict[str, 
     for index, register in enumerate(SAVED):
         machine.reg_write(register, 0x12340000 + index)
     rows: list[dict[str, Any]] = []
-    matrices = cases()
+    matrices = cases() * 2
     entry_proof: dict[str, Any] | None = None
 
     def scalar(name: str) -> int:
@@ -268,7 +287,7 @@ def execute(build: Path, elf_path: Path, evidence: dict[str, Any]) -> dict[str, 
         nonlocal entry_proof
         del cpu, address, size, opaque
         caller = int(machine.reg_read(UC_ARM_REG_LR)) & ~1
-        if not inverse_begin <= caller < inverse_end:
+        if not any(begin <= caller < end for begin, end in inverse_extents):
             return
         record = struct.unpack("<6Ii7I", machine.mem_read(sy["inverse_record"], 56))
         kind, index = record[9], record[10]
@@ -394,7 +413,7 @@ def execute(build: Path, elf_path: Path, evidence: dict[str, Any]) -> dict[str, 
             passed=passed,
             cases=rows,
             stack_touched_bytes=STACK_BYTES - first,
-            inverse_range=[inverse_begin, inverse_end],
+            inverse_ranges=inverse_extents,
             allocation_entry=allocation_address,
             host_wall_seconds=time.monotonic() - started,
             process_peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,

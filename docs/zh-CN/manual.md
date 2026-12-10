@@ -16,7 +16,7 @@ Runtime 在应用运行期间保持常驻；应用返回后恢复当前目录和
 | 右 / ENTER | 打开目录、运行 AXF、更新 AXRT 或预览文件 |
 | `+` / `−` | 下一页 / 上一页 |
 | ALPHA | 切换当前项的多选标记 |
-| SHIFT / F6 MORE | 切换软键页 |
+| SHIFT / F6（`1/3 >`、`2/3 >`、`3/3 >`） | 切换软键页 |
 | DELETE | 确认删除当前项或已标记项目 |
 | ON/C | 主界面退出；对话框内取消或返回 |
 
@@ -28,9 +28,9 @@ Runtime 在应用运行期间保持常驻；应用返回后恢复当前目录和
 
 | 页 | F1 | F2 | F3 | F4 | F5 | F6 |
 |---|---|---|---|---|---|---|
-| 1 | OPEN / RUN / UPDATE | MARK | COPY | MOVE | MENU | MORE |
-| 2 | PASTE | RENAME | DELETE | MKDIR | TREE | MORE |
-| 3 | SORT | DETAIL | VIEW | DISK | SETUP | MORE |
+| 1 | OPEN / RUN / UPDATE | MARK | COPY | MOVE | MENU | `1/3 >` |
+| 2 | PASTE | RENAME | DELETE | MKDIR | TREE | `2/3 >` |
+| 3 | SORT | DETAIL | VIEW | DISK | SETUP | `3/3 >` |
 
 MENU 还提供 SETTINGS、REFRESH、EXIT、MARK ALL 和 CLEAR MARKS。
 SETUP 打开[语言、状态栏及默认排序](settings.md)。中文界面显示对应译名。
@@ -63,8 +63,9 @@ PREV/NEXT 翻页，TOP 返回开头，BACK 关闭预览。
 ## 磁盘与更新
 
 DISK 提供 USB 传输、磁盘信息、新建、扩容；配置原生迁移时还提供
-RETRY DATA MIGRATION。磁盘信息分为 Aspex FAT 与原系统存储两页，各自以 KiB
-显示总量、已用、可用量；PREV/NEXT 或左右键切页，BACK 返回。未知读数显示 `?`。
+RETRY DATA MIGRATION。磁盘信息分为 Aspex FAT 与原系统存储两页，显示已用／总量、
+已用百分比及占用条，容量使用 `B`、`K`（KiB）、`M`（MiB）紧凑单位；原系统存储页
+另列可用的分类读数。PREV/NEXT 或左右键切页，BACK 返回。未知读数显示 `--`。
 两页的关系见[容量说明](files.md)。真正首次缺盘时先选择默认 32 MiB、16、64 MiB 或自定义整数
 MiB，确认后才创建；取消后 RUN 保持禁用，仍可使用文件／磁盘工具并重试。已有卷
 不会弹出容量选择。尚存或损坏的迁移／清理记录会阻止 CREATE，应恢复原卷后重试。

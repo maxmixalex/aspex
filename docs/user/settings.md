@@ -1,14 +1,17 @@
 # Settings and language
 
-Open **More → More → Setup**, or **Menu → Settings**. Use Up/Down to select a
+Press F6 twice to reach softkey page **3/3**, then **Setup**, or use
+**Menu → Settings**. Use Up/Down to select a
 row, then **Change**, Right or ENTER to choose its value. **Save** commits all
-three choices. **Back** or ON/C cancels the draft. **Refresh** rereads saved
-settings and discards the current preview.
+three choices. **Back** or ON/C cancels the draft. **Revert** rereads saved
+settings and discards the current preview. Language and the header appear under
+**Appearance**; the default sort order appears under **Files**. Each choice
+list opens at its current value.
 
 | Setting | Choices |
 |---|---|
-| Language | Follow original OS, English, Simplified Chinese |
-| Status bar | Free capacity, free percentage, available/total, two volume bars, hidden |
+| Language | Use system language, English, Simplified Chinese |
+| Header | Free space, free space (%), available/total, both volumes, hidden, battery, CPU, clock |
 | Default sorting | Name, file type, size from small to large, newest first; directories remain first |
 
 The separate **Sort** file action changes the current session. Set **Sort order**
@@ -16,7 +19,7 @@ on this page and save when you want a default for later sessions.
 
 ## Language and names
 
-Follow original OS selects Chinese only when the original language setting is
+Use system language selects Chinese only when the original language setting is
 known to be Chinese; other or unavailable settings use English. An independent
 choice applies to the Aspex Shell and to applications using the shared controls
 when they next open. The original OS setting is unchanged. Other applications
@@ -44,10 +47,15 @@ available/total describe that same volume. The two bars show separate free
 ratios for Aspex and original storage. The original allocator already contains
 the Aspex disk file; adding the two ratios or capacities would double-count.
 
-A missing or invalid reading is shown as unavailable or `?`, never as an invented
-zero. CPU load, battery and clock rows are unavailable until suitable measured
-providers exist; they are not selectable fabricated indicators. For total, used
-and free values and the meaning of backups/reserve, see [files and storage](files.md).
+A missing or invalid capacity reading is shown as unavailable or `?`. Battery,
+CPU and clock are selectable status modes; missing or invalid telemetry shows
+`--`. Battery displays a verified percentage when available, otherwise voltage
+in volts. CPU displays the configured frequency as `cfg …MHz`, not CPU load.
+Clock displays the provider's time as `HH:MM`. Availability depends on the
+current Runtime and its providers. The selected telemetry mode is previewed in
+Settings and refreshes at most once per second while the file browser is idle.
+For total, used and free values and the meaning of backups/reserve, see
+[files and storage](files.md).
 
 ## Saved preferences
 

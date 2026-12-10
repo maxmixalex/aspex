@@ -24,11 +24,14 @@ raw `eigen_eval` success; complete session export can separately reject nonfinit
 values. This is a mathematical evaluator defect even when later publication
 guards refuse the result. The dedicated repair and evidence are in `INVERSE.md`.
 
-Do not enable `invg` as part of that fix. A subsequent narrow restoration can
-accept the same numerical domain as repaired `inv`, require one argument and
-reuse the existing dispatch. If symbolic Gaussian inversion is desired, choose
-and document its conditional-domain behavior separately; silently substituting
-the adjugate algorithm would change the upstream operation's meaning.
+The subsequent `invg` restoration accepts the same real numerical matrix
+domain as repaired `inv`, requires one argument and uses the existing Gaussian
+dispatch. It supports arbitrary exact rational square matrices within the
+ordinary evaluator budget, and mixed binary64 matrices that pass the two-sided
+certificate. Symbolic and complex Gaussian inversion remains an explicit domain
+error. Ordinary symbolic `inv` is unchanged. A future symbolic extension must
+state its conditional-domain behavior; silently substituting the adjugate
+algorithm would change the Gaussian operation's meaning.
 
 ## Differential equations
 

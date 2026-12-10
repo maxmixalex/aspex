@@ -37,7 +37,7 @@ uint64_t ax_sj_raw_slot(int32_t handle, uint32_t index, uint8_t bytes[32]) {
    * token in r0/r1. This is not the status-only find-next API. */
   return ((uint64_t (*)(int32_t, uint32_t, void*))0x108d35u)(handle, index, bytes);
 }
-int32_t ax_sj_name(int32_t handle, uint32_t index, uint16_t name[260]) {
+int32_t ax_sj_name(int32_t handle, uint32_t index, uint16_t name[AX_SJ_NAME_UNITS]) {
   return ((int32_t (*)(int32_t, uint32_t, uint16_t*))AX19148_FILE_LONG_NAME)(handle, index, name);
 }
 int32_t ax_sj_open(const uint16_t* name, const char* mode) {

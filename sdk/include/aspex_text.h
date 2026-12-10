@@ -25,7 +25,8 @@ static inline void aspex_draw_text(const struct ax_api* api, void* surface, ax_i
       {31, 1, 2, 4, 8, 8, 8},       {14, 17, 17, 14, 17, 17, 14}, {14, 17, 17, 15, 1, 1, 14},
       {0, 0, 0, 0, 0, 12, 12},      {0, 0, 0, 31, 0, 0, 0},       {0, 0, 0, 0, 0, 0, 31},
       {1, 2, 2, 4, 8, 8, 16},       {0, 12, 12, 0, 12, 12, 0},    {14, 17, 1, 2, 4, 0, 4},
-      {2, 4, 8, 8, 8, 4, 2},        {8, 4, 2, 2, 2, 4, 8},        {16, 8, 4, 2, 4, 8, 16}};
+      {2, 4, 8, 8, 8, 4, 2},        {8, 4, 2, 2, 2, 4, 8},        {16, 8, 4, 2, 4, 8, 16},
+      {24, 25, 2, 4, 8, 19, 3}};
   if (!api || !api->pixel || !surface || !text || x < 0 || y < 0 || y > 120)
     return;
   while (*text && x <= 250) {
@@ -38,7 +39,7 @@ static inline void aspex_draw_text(const struct ax_api* api, void* surface, ax_i
     else if (value >= '0' && value <= '9')
       index = 26u + (ax_u32)(value - '0');
     else {
-      static const char punctuation[] = ".-_/:?()>";
+      static const char punctuation[] = ".-_/:?()>%";
       for (ax_u32 i = 0; punctuation[i]; ++i)
         if (value == (unsigned char)punctuation[i])
           index = 36u + i;

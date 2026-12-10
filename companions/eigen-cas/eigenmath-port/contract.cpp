@@ -42,7 +42,7 @@ static void rule_capabilities(void) {
       equal("integral(x,x)", "1/2 x^2\n");
   }
   eigen_contract_rules(0);
-  static const char* const disabled[] = {"dsolve(x)", "invg(x)"};
+  static const char* const disabled[] = {"dsolve(x)"};
   for (unsigned i = 0; i < sizeof(disabled) / sizeof(disabled[0]); ++i) {
     require(eigen_eval(disabled[i], output, sizeof(output)) == EIGEN_ERROR,
             "explicit excluded operation stays unavailable");
@@ -50,6 +50,9 @@ static void rule_capabilities(void) {
             "explicit excluded operation reports its capability limit");
     require(eigen_statistics().live_bytes == 0, "excluded operation releases evaluator memory");
   }
+  equal("invg(((1,2),(3,4)))", "((-2,1),(3/2,-1/2))\n");
+  require(eigen_eval("invg(((x,1),(1,0)))", output, sizeof(output)) == EIGEN_ERROR,
+          "symbolic Gaussian pivots need an explicit domain contract");
   equal("eigenval(((1,0),(0,2)))", "((1,0),(0,2))\n");
   equal("eigenvec(((1,0),(0,2)))", "((1,0),(0,1))\n");
   equal("simplify(integral(x^2*exp(x),x)-exp(x)*(x^2-2*x+2))", "0\n");

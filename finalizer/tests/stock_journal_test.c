@@ -1,4 +1,5 @@
 #include "ax_stock_journal.h"
+#include "ax_archive_v2.h"
 #include "stock_journal_native.h"
 #include <assert.h>
 #include <stdio.h>
@@ -29,7 +30,8 @@ static struct {
   uint32_t present[2], size[2], durable_present[2], durable_size[2];
   uint32_t fs, directory, file, slot, position, mode, poison_owner;
   uint32_t calls[16], fail_at, manager, nand, mismatch, alias, lfn, lowercase, readonly, duplicate;
-  uint32_t canonical, lfn_bad;
+  uint32_t canonical, lfn_bad, name_bad, extra_count;
+  uint8_t extra[24][32];
   uint32_t write_calls, truncate_calls, read_eof, raw_zero, syncs, reenter;
   enum fault fault;
   struct ax_stock_journal* adapter;
@@ -98,6 +100,9 @@ int32_t ax_sj_first(void* entry) {
 static int at_index(uint32_t index) {
   if (index == 0)
     return -1; /* An unrelated original file keeps find-first unambiguous. */
+  if (index <= disk.extra_count)
+    return -4;
+  index -= disk.extra_count;
   if (disk.lfn) {
     if (index == 1)
       return -3;
@@ -126,12 +131,18 @@ uint64_t ax_sj_raw_slot(int32_t handle, uint32_t index, uint8_t raw[32]) {
     return UINT64_C(0x8000000000000000);
   bytes_fill(raw, 32, 0, 32);
   int slot = at_index(index);
-  if (slot == -3) {
+  if (slot == -4) {
+    bytes_copy(raw, 32, disk.extra[index - 1u], 32, 32);
+  } else if (slot == -3) {
     raw[0] = 0x41;
     raw[11] = 0x0f;
   } else if (slot >= 10) {
     uint8_t short_name[11] = {'A', 'X', 'U', 'R', '0', ' ', ' ', ' ', 'D', 'A', 'T'};
     short_name[4] += (uint8_t)(slot - 10);
+    if (disk.alias)
+      short_name[0] = 'B';
+    if (disk.lowercase)
+      short_name[0] = 'a';
     uint8_t checksum = 0;
     for (uint32_t i = 0; i < 11; ++i)
       checksum = (uint8_t)(((checksum & 1u) ? 0x80u : 0u) + (checksum >> 1) + short_name[i]);
@@ -176,18 +187,38 @@ uint64_t ax_sj_raw_slot(int32_t handle, uint32_t index, uint8_t raw[32]) {
   }
   return (uint64_t)(index * 32u) << 32 | (500u + index);
 }
-int32_t ax_sj_name(int32_t handle, uint32_t index, uint16_t name[260]) {
+int32_t ax_sj_name(int32_t handle, uint32_t index, uint16_t name[AX_SJ_NAME_UNITS]) {
   assert(handle == 7 && disk.directory && disk.fs == 1);
   if (hit(NAME))
     return -1;
-  int slot = at_index(index);
-  const char* text = slot < 0 ? "USER.TXT" : slot ? "AXUR1.DAT" : "AXUR0.DAT";
-  for (uint32_t i = 0; text[i]; ++i)
-    name[i] = (uint8_t)text[i];
-  return 0;
+  /* Exact observed original semantics: preceding LFN slots only, byte
+   * count rounded to 13 UTF-16 units per slot, then one extra NUL. This
+   * seam deliberately provides no SFN fallback or LFN validation. */
+  static const uint8_t offsets[] = {1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30};
+  uint32_t used = 0;
+  while (index) {
+    uint8_t raw[32];
+    uint64_t token = ax_sj_raw_slot(handle, --index, raw);
+    if (token & UINT64_C(0x8000000000000000))
+      return -1;
+    if ((!used && raw[0] != 1 && raw[0] != 0x41) || raw[11] != 0x0f)
+      break;
+    for (uint32_t i = 0; i < 13; ++i) {
+      assert(used + 1u < AX_SJ_NAME_UNITS);
+      uint16_t unit = (uint16_t)raw[offsets[i]] | (uint16_t)raw[offsets[i] + 1u] << 8;
+      name[used++] = unit == 0xffffu ? 0 : unit;
+    }
+  }
+  name[used] = 0;
+  if (disk.name_bad == 1)
+    name[0] ^= 1;
+  if (disk.name_bad == 2)
+    name[used] = 1;
+  return disk.name_bad == 3 ? (int32_t)used : (int32_t)(2u * used);
 }
 static uint32_t index_of(uint32_t slot) {
-  return 1u + disk.lfn + disk.canonical + (slot && disk.present[0]) * (1u + disk.canonical);
+  return 1u + disk.extra_count + disk.lfn + disk.canonical +
+         (slot && disk.present[0]) * (1u + disk.canonical);
 }
 int32_t ax_sj_open(const uint16_t* name, const char* mode) {
   assert(disk.fs == 1 && !disk.file && !disk.directory);
@@ -307,6 +338,7 @@ static struct ax_removal_record initial(void) {
 static void reset(void) {
   bytes_fill(&disk, sizeof disk, 0, sizeof disk);
   disk.fail_at = 1;
+  disk.canonical = 1;
 }
 static void acquire(struct ax_stock_journal* adapter) {
   assert(ax_stock_journal_acquire(adapter, transaction) == 0);
@@ -428,6 +460,93 @@ static void namespace_conflicts(void) {
     assert(disk.write_calls == writes);
   }
 }
+static void extra_long_name(uint32_t units) {
+  assert(units && units <= 273);
+  uint32_t count = (units + 12u) / 13u;
+  assert(count + 1u <= 24);
+  uint8_t raw[32] = {0};
+  bytes_copy(raw, 32, "OTHER   TXT", sizeof "OTHER   TXT", 11);
+  raw[11] = 0x20;
+  uint8_t checksum = ax_archive_v2_lfn_checksum(raw);
+  static const uint8_t offsets[] = {1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30};
+  for (uint32_t i = 0; i < count; ++i) {
+    uint8_t* entry = disk.extra[i];
+    bytes_fill(entry, 32, 0xff, 32);
+    uint32_t ordinal = count - i;
+    entry[0] = (uint8_t)(ordinal | (i ? 0 : 0x40u));
+    entry[11] = 0x0f;
+    entry[12] = entry[26] = entry[27] = 0;
+    entry[13] = checksum;
+    for (uint32_t j = 0; j < 13; ++j) {
+      uint32_t at = (ordinal - 1u) * 13u + j;
+      uint16_t unit = at < units ? 'x' : at == units ? 0 : 0xffffu;
+      entry[offsets[j]] = (uint8_t)unit;
+      entry[offsets[j] + 1u] = (uint8_t)(unit >> 8);
+    }
+  }
+  bytes_copy(disk.extra[count], 32, raw, 32, 32);
+  disk.extra_count = count + 1u;
+}
+static void original_long_name_semantics(void) {
+  /* An SFN-only namespace, including exact controls, requires no LongName. */
+  reset();
+  disk.canonical = 0;
+  struct ax_stock_journal adapter = {0};
+  struct ax_removal_snapshot pair;
+  created(&adapter, &pair);
+  assert(disk.calls[NAME] == 0);
+  assert(ax_removal_inspect(&adapter.journal, &pair) == 0);
+  assert(ax_stock_journal_release(&adapter) == 0);
+  /* Every valid length boundary includes 20 slots / 522 output bytes. */
+  const uint32_t lengths[] = {1, 13, 14, 247, 248, 255};
+  for (uint32_t i = 0; i < sizeof lengths / sizeof lengths[0]; ++i) {
+    reset();
+    extra_long_name(lengths[i]);
+    adapter = (struct ax_stock_journal){0};
+    created(&adapter, &pair);
+    assert(disk.calls[NAME] > 0);
+    assert(ax_stock_journal_release(&adapter) == 0);
+  }
+  /* Malformed, excess and deleted outer LFN boundaries stop before native
+   * LongName or any file open/write, rather than testing after an overflow. */
+  for (uint32_t bad = 0; bad < 7; ++bad) {
+    reset();
+    extra_long_name(bad == 0 ? 273 : 14);
+    if (bad == 1)
+      disk.extra[0][0] = 0x43;
+    if (bad == 2)
+      disk.extra[0][13] ^= 1;
+    if (bad == 3)
+      disk.extra[0][12] = 1;
+    if (bad == 4)
+      disk.extra[0][26] = 1;
+    if (bad == 5)
+      disk.extra[0][5] = 0; /* Non-FFFF data after the name terminator. */
+    if (bad == 6) {
+      for (uint32_t j = disk.extra_count; j; --j)
+        bytes_copy(disk.extra[j], 32, disk.extra[j - 1u], 32, 32);
+      bytes_fill(disk.extra[0], 32, 0, 32);
+      disk.extra[0][0] = 0xe5;
+      disk.extra[0][11] = 0x0f;
+      ++disk.extra_count;
+    }
+    adapter = (struct ax_stock_journal){0};
+    acquire(&adapter);
+    assert(ax_removal_inspect(&adapter.journal, &pair) != 0);
+    assert(disk.calls[NAME] == 0 && disk.calls[OPEN] == 0 && disk.write_calls == 0);
+    reject_more(&adapter);
+  }
+  for (uint32_t bad = 1; bad <= 3; ++bad) {
+    reset();
+    extra_long_name(255);
+    disk.name_bad = bad;
+    adapter = (struct ax_stock_journal){0};
+    acquire(&adapter);
+    assert(ax_removal_inspect(&adapter.journal, &pair) != 0);
+    assert(disk.calls[NAME] == 1 && disk.calls[OPEN] == 0 && disk.write_calls == 0);
+    reject_more(&adapter);
+  }
+}
 static void update_faults_and_transaction_conflict(void) {
   const enum fault faults[] = {OPEN, HANDLE, READ, WRITE_SHORT, FILE_CLOSE, SEEK, CACHE, MEDIA};
   for (uint32_t i = 0; i < sizeof faults / sizeof faults[0] + 1u; ++i) {
@@ -509,6 +628,7 @@ int main(void) {
   normal_lifecycle();
   acquisition_and_start_failures();
   namespace_conflicts();
+  original_long_name_semantics();
   update_faults_and_transaction_conflict();
   torn_restart_never_restarts_job();
   every_native_boundary_failure();

@@ -34,9 +34,11 @@ also block CREATE; recover the original volume and retry. The backend checks
 actual representation and available space for creation and growth.
 
 **Disk → Disk information** has separate pages for the Aspex FAT volume and
-original storage. Each shows total, used and free in KiB; PREV/NEXT or Left/Right
-changes page. Used is the valid total minus its own free count. Unknown readings
-show `?`; they are not zero. Values are rounded down to whole KiB. These are
+original storage. Both show used/total, the used percentage and an occupancy
+bar; PREV/NEXT or Left/Right changes page. The Aspex page also shows free space
+and filesystem state. Used is the valid total minus its own free count. Unknown
+readings show `--`; they are not zero. Compact sizes use `B` for bytes, `K` for
+whole KiB and `M` for MiB rounded down to one decimal place. These are
 filesystem/allocator counts, not the physical NAND capacity.
 
 | Storage category | Meaning |
@@ -45,13 +47,16 @@ filesystem/allocator counts, not the physical NAND capacity.
 | Current container in original storage | The container itself occupies original storage, including FAT space that is free inside it. The two views overlap and must not be added. |
 | Historical/inactive containers | Migration or replacement growth may retain old or pending container files outside the active FAT volume. They consume original storage separately. |
 | Migration originals/backups | Preserved original files and backups may coexist with migrated copies. Their retention is part of the migration/recovery procedure. |
-| Original-system reserve/metadata | The original allocator determines what is allocatable. The current service does not itemize reserve/metadata or expose raw NAND space as extra usable capacity. |
+| Original-system reserve/metadata | Protected reserve, when reported, is included in original free space. It is not additional space or separately classified NAND metadata. |
 
-The Shell does not invent separate sizes for old containers, backups or reserve.
-Original used/free totals reflect the original allocator; a category breakdown
-needs a maintenance inventory. Keep recovery artifacts until the corresponding
-migration/cleanup operation has been validated. Deleting files inside Aspex does
-not automatically shrink the outer container or reclaim old containers.
+The original-storage page lists the active Aspex container, old containers and
+backups, other data, free space including reserve, and protected reserve. These
+rows require provider readings; an unavailable category shows `--`. A segmented
+bar appears only when all occupied categories reconcile with the allocator's
+used total. Protected reserve is a subset of free space and must not be added
+again. Keep recovery artifacts until the corresponding migration/cleanup
+operation has been validated. Deleting files inside Aspex does not automatically
+shrink the outer container or reclaim old containers.
 
 Compatible new geometry can grow in place. A legacy volume may need an inactive
 replacement copy, requiring space for that copy while retaining the old volume.

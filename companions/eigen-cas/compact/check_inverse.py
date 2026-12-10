@@ -155,14 +155,20 @@ def check(binary: Path) -> list[dict[str, Any]]:
         return row
 
     for budget in (32768, 49152):
-        for name, matrix, expected in cases():
-            row = run("m=" + literal(matrix) + "\nr=inv(m)\nr", budget)
-            if row["evaluation_status"] or binding(row["session"], "m") != matrix:
-                raise ValueError(("Valid inverse/input immutability", name, row))
-            row["case"] = name
-            row.update(oracle(matrix, binding(row["session"], "r"), expected))
+        for operation in ("inv", "invg"):
+            for name, matrix, expected in cases():
+                row = run("m=" + literal(matrix) + "\nr=" + operation + "(m)\nr", budget)
+                if row["evaluation_status"] or binding(row["session"], "m") != matrix:
+                    raise ValueError(("Valid inverse/input immutability", name, row))
+                row["case"] = name
+                row["operation"] = operation
+                row.update(oracle(matrix, binding(row["session"], "r"), expected))
         for expression, answer in (
             ("inv(((1,2),(3,4)))", "((-2,1),(3/2,-1/2))\n"),
+            ("invg(((1,2),(3,4)))", "((-2,1),(3/2,-1/2))\n"),
+            ("invg(((1/3,1/2),(1/5,1/7)))", "((-30/11,105/11),(42/11,-70/11))\n"),
+            ("invg(((0,2),(3,4)))", "((-2/3,1/3),(1/2,0))\n"),
+            ("invg(float(unit(12)))[1,1]", "1\n"),
             ("inv(((x,1),(1,0)))", "((0,1),(1,-x))\n"),
             ("inv(z)", "inv(z)\n"),
             ("inv(float(unit(12)))[1,1]", "1\n"),
@@ -180,7 +186,16 @@ def check(binary: Path) -> list[dict[str, Any]]:
             "inv(((1.0e308,0.0),(0.0,1.0e-308)))",
             "inv(((1.0e308*1.0e308,0.0),(0.0,1.0)))",
             "inv(((exp(1000.0)-exp(1000.0),1.0),(0.0,1.0)))",
-            "invg(((1,2),(3,4)))",
+            "invg()",
+            "invg(((1,2),(3,4)),9)",
+            "invg(((x,1),(1,0)))",
+            "invg(((sqrt(-1),1),(1,0)))",
+            "invg(z)",
+            "invg((1,2))",
+            "invg(((1,2,3),(4,5,6)))",
+            "invg(((1,2),(2,4)))",
+            "invg(((1.0,2.0),(2.0,4.0)))",
+            "invg(((1.0e308,0.0),(0.0,1.0e-308)))",
         )
         for expression in rejected:
             row = run("a=99\n" + expression, budget)
@@ -190,30 +205,39 @@ def check(binary: Path) -> list[dict[str, Any]]:
             row = run("a=99\ninv(float(unit(12)))[1,1]", budget, fault="cancel-poll", after=after)
             if row["evaluation_status"] != 6:
                 raise ValueError(("Inverse cancellation not observed", row))
+            row = run("a=99\ninvg(float(unit(12)))[1,1]", budget, fault="cancel-poll", after=after)
+            if row["evaluation_status"] != 6:
+                raise ValueError(("Gaussian inverse cancellation not observed", row))
         previous_work = os.environ.get("ASPEX_TEST_WORK")
         try:
             os.environ["ASPEX_TEST_WORK"] = "2000"
             row = run("a=99\ninv(float(unit(12)))[1,1]", budget)
             if row["evaluation_status"] != 3:
                 raise ValueError(("Inverse work limit not observed", row))
+            row = run("a=99\ninvg(float(unit(12)))[1,1]", budget)
+            if row["evaluation_status"] != 3:
+                raise ValueError(("Gaussian inverse work limit not observed", row))
         finally:
             if previous_work is None:
                 os.environ.pop("ASPEX_TEST_WORK", None)
             else:
                 os.environ["ASPEX_TEST_WORK"] = previous_work
-        expression = "a=99\ninv(((0.0,2.0,-1.0),(3.0,1.0,2.0),(1.0,0.0,4.0)))"
         previous = os.environ.get("ASPEX_TEST_FAIL_AFTER")
         try:
-            for fail_after in range(256):
-                os.environ["ASPEX_TEST_FAIL_AFTER"] = str(fail_after)
-                row = run(expression, budget)
-                row["allocation_failure_after"] = fail_after
-                if row["evaluation_status"] == 0:
-                    break
-                if row["evaluation_status"] != 2:
-                    raise ValueError(("Inverse allocation failure contract", row))
-            else:
-                raise ValueError("Inverse never succeeded after all bounded allocation failures")
+            for operation in ("inv", "invg"):
+                expression = "a=99\n" + operation + "(((0.0,2.0,-1.0),(3.0,1.0,2.0),(1.0,0.0,4.0)))"
+                for fail_after in range(256):
+                    os.environ["ASPEX_TEST_FAIL_AFTER"] = str(fail_after)
+                    row = run(expression, budget)
+                    row["allocation_failure_after"] = fail_after
+                    if row["evaluation_status"] == 0:
+                        break
+                    if row["evaluation_status"] != 2:
+                        raise ValueError(("Inverse allocation failure contract", row))
+                else:
+                    raise ValueError(
+                        "Inverse never succeeded after all bounded allocation failures"
+                    )
         finally:
             if previous is None:
                 os.environ.pop("ASPEX_TEST_FAIL_AFTER", None)

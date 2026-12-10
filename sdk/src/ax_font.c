@@ -47,7 +47,7 @@ static const struct glyph glyphs[] = {
     {'?', {14, 17, 1, 2, 4, 0, 4}},      {'<', {1, 2, 4, 8, 4, 2, 1}},
     {'>', {16, 8, 4, 2, 4, 8, 16}},      {'_', {0, 0, 0, 0, 0, 0, 31}},
     {'"', {10, 10, 10, 0, 0, 0, 0}},     {'|', {4, 4, 4, 4, 4, 4, 4}},
-    {' ', {0, 0, 0, 0, 0, 0, 0}}};
+    {'%', {24, 25, 2, 4, 8, 19, 3}},     {' ', {0, 0, 0, 0, 0, 0, 0}}};
 int axg_text(struct axg_image* image, int32_t x, int32_t y, const char* text, size_t length,
              uint8_t shade) {
   if (!axg_valid(image) || !text)

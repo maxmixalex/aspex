@@ -14,7 +14,12 @@ int32_t ax_sj_fs_give(void);
 int32_t ax_sj_cwd(void);
 int32_t ax_sj_first(void* entry);
 uint64_t ax_sj_raw_slot(int32_t, uint32_t, uint8_t[32]);
-int32_t ax_sj_name(int32_t, uint32_t, uint16_t[260]);
+/* The caller must first validate <=20 preceding LFN slots and their outer
+ * non-LFN/directory-start boundary under its filesystem lease. The original
+ * API has no capacity parameter, returns 26*slot_count bytes (not characters)
+ * and writes one extra UTF-16 NUL. An SFN-only call returns zero/empty. */
+#define AX_SJ_NAME_UNITS 261u
+int32_t ax_sj_name(int32_t, uint32_t, uint16_t[AX_SJ_NAME_UNITS]);
 int32_t ax_sj_open(const uint16_t*, const char*);
 int32_t ax_sj_read(int32_t, void*, uint32_t);
 int32_t ax_sj_write(int32_t, const void*, uint32_t);

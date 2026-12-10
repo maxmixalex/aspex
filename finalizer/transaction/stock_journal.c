@@ -1,4 +1,5 @@
 #include "ax_stock_journal.h"
+#include "ax_archive_v2.h"
 #include "ax_stock_fs_borrow.h"
 #include "stock_journal_native.h"
 #include <stddef.h>
@@ -81,20 +82,37 @@ static int reported_name(const uint16_t* name, uint32_t slot) {
   }
   return matched ? (exact ? 2 : 1) : 0;
 }
-static int canonical_lfn(const uint8_t raw[32], const uint8_t short_raw[32], uint32_t slot) {
-  /* The original Unicode create path emits this exact single-LFN form even
-   * for an uppercase 8.3 name. Accept its complete bytes, never an alias or a
-   * general LFN chain. The raw SFN and original LongName must also agree. */
-  uint8_t checksum = 0;
-  for (uint32_t i = 0; i < 11; ++i)
-    checksum = (uint8_t)(((checksum & 1u) ? 0x80u : 0u) + (checksum >> 1) + short_raw[i]);
-  if (raw[0] != 0x41 || raw[11] != 0x0f || raw[12] || raw[13] != checksum || raw[26] || raw[27])
+/* LongName returns 26 bytes per preceding LFN slot and appends a UTF-16
+ * NUL, even for a 20-slot chain (522 bytes). It returns an empty name for an
+ * SFN-only entry. Validate the complete raw chain before entering that
+ * unbounded original API; it does not validate later ordinals/checksums. */
+static int resolved_name(int32_t handle, uint32_t index, const uint8_t raw[32],
+                         uint8_t lfn[AX_ARCHIVE_V2_MAX_LFN_SLOTS][32], uint32_t count,
+                         uint32_t boundary_safe, uint16_t name[AX_SJ_NAME_UNITS]) {
+  const uint8_t* nearest[AX_ARCHIVE_V2_MAX_LFN_SLOTS];
+  for (uint32_t i = 0; i < count; ++i)
+    nearest[i] = lfn[count - 1u - i];
+  struct ax_archive_v2_names derived;
+  if (ax_archive_v2_classify(raw, nearest, count, &derived) ||
+      derived.chain_status == AX_ARCHIVE_V2_UNRESOLVED_LFN)
     return 0;
-  static const uint8_t offsets[13] = {1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30};
-  for (uint32_t i = 0; i < 13; ++i) {
-    uint16_t actual = (uint16_t)raw[offsets[i]] | (uint16_t)raw[offsets[i] + 1u] << 8;
-    uint16_t expected = i < 10 ? names[slot][i] : 0xffffu;
-    if (actual != expected)
+  if (!count) {
+    for (uint32_t i = 0; i < derived.alias_bytes / 2u; ++i)
+      name[i] = (uint16_t)derived.alias_name[i * 2u] | (uint16_t)derived.alias_name[i * 2u + 1u]
+                                                           << 8;
+    return 1;
+  }
+  /* A deleted LFN still has attribute 0x0f. The original backwards walk
+   * would consume it beyond the validated chain, so it is not a safe bound. */
+  if (!boundary_safe || derived.chain_status != AX_ARCHIVE_V2_VALID_LFN ||
+      ax_sj_name(handle, index, name) != (int32_t)(26u * count))
+    return 0;
+  for (uint32_t i = 0; i < AX_SJ_NAME_UNITS; ++i) {
+    uint16_t expected =
+        i < derived.long_bytes / 2u
+            ? (uint16_t)derived.long_name[i * 2u] | (uint16_t)derived.long_name[i * 2u + 1u] << 8
+            : 0;
+    if (name[i] != expected)
       return 0;
   }
   return 1;
@@ -114,8 +132,8 @@ static int32_t scan(struct ax_stock_journal* s, uint32_t slot, struct selected_s
   s->directory_close_attempted = 0;
   s->directory_handle = handle;
   int32_t status = AX_REMOVAL_E_RANGE;
-  uint32_t lfn = 0;
-  uint8_t preceding[32] = {0};
+  uint32_t lfn = 0, boundary_safe = 1;
+  uint8_t preceding[AX_ARCHIVE_V2_MAX_LFN_SLOTS][32];
   for (uint32_t i = 0; i < 65536u; ++i) {
     uint8_t raw[32] = {0};
     uint64_t token = ax_sj_raw_slot(handle, i, raw);
@@ -125,33 +143,36 @@ static int32_t scan(struct ax_stock_journal* s, uint32_t slot, struct selected_s
       break;
     }
     if (!raw[0]) {
-      status = 0;
+      status = lfn ? AX_REMOVAL_E_CONFLICT : 0;
       break;
     }
     if (raw[0] == 0xe5u) {
       lfn = 0;
+      boundary_safe = raw[11] != 0x0fu;
       continue;
     }
     if (raw[11] == 0x0fu) {
-      ++lfn;
+      if (lfn == AX_ARCHIVE_V2_MAX_LFN_SLOTS) {
+        status = AX_REMOVAL_E_CONFLICT;
+        break;
+      }
       for (uint32_t j = 0; j < 32; ++j)
-        preceding[j] = raw[j];
+        preceding[lfn][j] = raw[j];
+      ++lfn;
       continue;
     }
-    /* Resolve every real entry through the same original LongName path used
-     * by the original directory API. A different SFN with an LFN that aliases
-     * our control must not be mistaken for an absent pathname then truncated.
-     * User-file LFN collisions remain preserved; they cannot become controls. */
-    uint16_t name[260] = {0};
-    if (ax_sj_name(handle, i, name) < 0 || !name[0] || name[259]) {
+    /* A verified raw SFN is its own name. For a validated LFN, compare
+     * every original output unit, including its rounded padding/terminator.
+     * A different SFN with a control-name LFN remains a hard conflict. */
+    uint16_t name[AX_SJ_NAME_UNITS] = {0};
+    if (!resolved_name(handle, i, raw, preceding, lfn, boundary_safe, name)) {
       status = AX_REMOVAL_E_CONFLICT;
       break;
     }
     int short_match = raw_name(raw, slot), long_match = reported_name(name, slot);
     if (short_match || long_match) {
-      if (short_match != 2 || long_match != 2 || selected.present ||
-          (lfn && (lfn != 1 || !canonical_lfn(preceding, raw, slot))) || raw[11] != 0x20u ||
-          (raw[12] & 0x18u)) {
+      if (short_match != 2 || long_match != 2 || selected.present || (lfn && lfn != 1) ||
+          raw[11] != 0x20u || (raw[12] & 0x18u)) {
         status = AX_REMOVAL_E_CONFLICT;
         break;
       }
@@ -163,6 +184,7 @@ static int32_t scan(struct ax_stock_journal* s, uint32_t slot, struct selected_s
         selected.raw[j] = raw[j];
     }
     lfn = 0;
+    boundary_safe = 1;
   }
   s->directory_close_attempted = 1;
   int32_t closed = ax_sj_close(handle);

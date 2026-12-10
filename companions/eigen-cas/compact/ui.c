@@ -1321,10 +1321,14 @@ static void draw_chrome(void) {
   const char* keys[6] = {
       view->function_mode == 2
           ? (view->answer_approximate ? label("Exact", "精确") : label("Decimal", "小数"))
-          : label("Calc", "计算"),
-      view->function_mode == 2   ? label("Reuse", "使用")
-      : view->function_mode == 4 ? label("Recall", "调出")
-      : view->function_mode == 5 ? label("Edit", "编辑")
+      : view->function_mode == 1 || view->function_mode == 3 ? label("Insert", "插入")
+      : view->function_mode == 4                             ? label("Recall", "调出")
+      : view->function_mode == 6                             ? label("Build", "创建")
+                                                             : label("Calc", "计算"),
+      view->function_mode == 2                               ? label("Reuse", "使用")
+      : view->function_mode == 1 || view->function_mode == 3 ? label("Insert", "插入")
+      : view->function_mode == 4                             ? label("Recall", "调出")
+      : view->function_mode == 5                             ? label("Edit", "编辑")
       : view->function_mode == 6
           ? label("Build", "创建")
           : (view->natural ? label("Math", "数学") : label("Insert", "插入")),

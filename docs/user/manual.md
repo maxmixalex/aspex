@@ -18,7 +18,7 @@ Application metadata can provide the selected row's icon and a larger Details ic
 | Right / ENTER | Open directory, RUN AXF, UPDATE AXRT or preview another file |
 | `+` / `−` | Next / previous page |
 | ALPHA | Toggle the selected item's mark |
-| SHIFT / F6 MORE | Next softkey page |
+| SHIFT / F6 (`1/3 >`, `2/3 >`, `3/3 >`) | Next softkey page |
 | DELETE | Confirm deletion of selection or marked items |
 | ON/C | Exit Shell; cancel/back inside a modal operation |
 
@@ -31,9 +31,9 @@ and newest modification time.
 
 | Page | F1 | F2 | F3 | F4 | F5 | F6 |
 |---|---|---|---|---|---|---|
-| 1 | OPEN / RUN / UPDATE | MARK | COPY | MOVE | MENU | MORE |
-| 2 | PASTE | RENAME | DELETE | MKDIR | TREE | MORE |
-| 3 | SORT | DETAIL | VIEW | DISK | SETUP | MORE |
+| 1 | OPEN / RUN / UPDATE | MARK | COPY | MOVE | MENU | `1/3 >` |
+| 2 | PASTE | RENAME | DELETE | MKDIR | TREE | `2/3 >` |
+| 3 | SORT | DETAIL | VIEW | DISK | SETUP | `3/3 >` |
 
 MENU also exposes SETTINGS, REFRESH and EXIT, plus MARK ALL and CLEAR MARKS.
 SETUP opens [language, status and sorting preferences](settings.md). Marks belong
@@ -74,9 +74,11 @@ PREV/NEXT move through the preview, TOP returns to byte zero and BACK closes it.
 
 DISK offers USB transfer, disk information, create, grow and, when native
 migration is configured, RETRY DATA MIGRATION. Disk information has two pages:
-Aspex FAT and original storage, each with total, used and free values in KiB.
-PREV/NEXT or Left/Right select the page; BACK closes it. Unknown readings show
-`?`. See [storage accounting](files.md) before comparing the two views.
+Aspex FAT and original storage, each with used/total, used percentage and an
+occupancy bar. Sizes use compact `B`, `K` (KiB) and `M` (MiB) units; the original
+storage page also lists available category readings. PREV/NEXT or Left/Right
+select the page; BACK closes it. Unknown readings show `--`.
+See [storage accounting](files.md) before comparing the two views.
 
 Genuine first use asks for a size and confirmation: 32 MiB by default, 16 MiB,
 64 MiB or a custom whole-MiB value. Cancelling keeps RUN blocked until preparation

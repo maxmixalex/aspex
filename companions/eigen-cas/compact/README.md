@@ -79,8 +79,12 @@ The supported exact and approximate special functions include `Gamma`,
 `erf`/`erfc` and the Bessel functions within the domains documented in
 [SPECIAL-FUNCTIONS.md](SPECIAL-FUNCTIONS.md). Real symmetric numerical
 eigensystems use the optional module described in [EIGENSYM.md](EIGENSYM.md).
-The remaining excluded keywords are differential-equation solving (`dsolve`)
-and `invg`; see the [capability audit](EXCLUDED-OPERATIONS.md). Plot-range and
+Gaussian `invg` accepts square real numerical matrices: pure rational input
+keeps exact elimination and binary64 input uses the same certified path as
+`inv`. Symbolic Gaussian pivot conditions are rejected explicitly; ordinary
+symbolic `inv` remains available through its adjugate/determinant path.
+The remaining excluded keyword is differential-equation solving (`dsolve`);
+see the [capability audit](EXCLUDED-OPERATIONS.md). Plot-range and
 vector helper startup definitions are still omitted. Rules whose answers
 require an excluded operation can therefore fail. General
 rational-expression cancellation and arbitrary integral solvability are not

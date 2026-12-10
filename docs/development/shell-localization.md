@@ -39,7 +39,7 @@ light column band. Its descriptive footer never implies that an AXF is valid.
 | 3 | Separate Aspex and original-volume bars |
 | 4 | Hidden |
 | 5 | Battery percentage if verified, otherwise measured voltage |
-| 6 | CPU load if verified, otherwise measured frequency |
+| 6 | Configured CPU frequency (`cfg …MHz`) |
 | 7 | Clock |
 
 In the browser's two-volume mode, the Aspex volume label also identifies the
@@ -51,9 +51,11 @@ region; the other header modes retain their existing title and layout.
 
 The optional internal telemetry callback reports explicit known bits. Unknown,
 failed or out-of-range readings display `--`; voltage is never converted into
-an invented percentage, and frequency is never labelled as CPU load. A selected
+an invented percentage. CPU mode uses configured frequency and ignores the
+legacy CPU percentage field. A selected
 telemetry header refreshes at most once per second while the file browser is
-idle. Other pages and capacity modes do not request telemetry.
+idle. Settings reads a preview when its selected row is a telemetry status
+mode; other pages and capacity modes do not continuously request telemetry.
 
 Opening the page is read-only. Changes are previews until Save; Back cancels
 them. `/System/Settings/shell.a` and `shell.b` hold a 32-byte little-endian record:
@@ -176,9 +178,10 @@ Shell 核对小字体度量后使用五行文件、七行选项及六个完整�
 可用比例，容量不能相加；未知值在对应条内显示 `?`。目录树仍保留独立标题和
 较窄的双卷区域，其他顶部模式维持原有标题与布局。
 
-电池百分比、CPU 负载、电压、频率和时间均通过独立的已知位标记。缺失、失败或
-越界数据显示 `--`。电压不换算成未经标定的电量百分比，频率不冒充负载。
-仅当文件浏览器选中相应顶部信息时，每秒最多刷新一次；其他页面不持续采样。
+电池百分比、电压、配置频率和时间均通过独立的已知位标记。缺失、失败或
+越界数据显示 `--`。电压不换算成未经标定的电量百分比；CPU 模式忽略旧版负载
+百分比字段，显示 `cfg …MHz`。文件浏览器选中相应顶部信息时，每秒最多刷新一次；
+设置页选中相应状态行时读取预览，其他页面不持续采样。
 
 打开设置不写盘，Save 才提交，Back 放弃预览。两个 32 字节小端记录位于
 `/System/Settings/shell.a` 和 `shell.b`；具体字段宽度以编解码器为准。提交先

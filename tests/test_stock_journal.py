@@ -14,6 +14,7 @@ def compile_command(output: Path) -> list[str]:
     command = catalog_compile_command(
         [
             "finalizer/transaction/stock_journal.c",
+            "migration/src/archive_v2.c",
             "migration/src/removal_codec.c",
             "migration/src/removal_journal.c",
             "migration/src/removal_owner.c",

@@ -22,10 +22,7 @@ from prepare_values import transform_values
 # Compare changes with the matched ARM phase contracts and original-OS run.
 ATOM_COLLECTION_INTERVAL = 64
 
-EXCLUDED = (
-    "DSOLVE",
-    "INVG",
-)
+EXCLUDED = ("DSOLVE",)
 
 
 def transform(root: Path) -> dict[str, object]:
@@ -447,7 +444,7 @@ void* eigen_malloc(size_t n) {""",
     # behavior. All resource bytes and candidate order remain unchanged.
     # Matrix spectral functions are enabled for actual matrix arguments, but
     # scalar integral-pattern probes must not execute them speculatively.
-    pattern_excluded = (*EXCLUDED, "EIGEN", "EIGENVAL", "EIGENVEC")
+    pattern_excluded = (*EXCLUDED, "INVG", "EIGEN", "EIGENVAL", "EIGENVEC")
     unsupported = " ||\n        ".join(
         "car(p) == symbol(" + name + ")" for name in pattern_excluded
     )
