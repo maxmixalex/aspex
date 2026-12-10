@@ -86,7 +86,7 @@ def alphabet() -> dict[tuple[int, ...], str]:
     glyphs = [
         tuple(map(int, re.findall(r"\d+", group))) for group in re.findall(r"\{([\d, ]+)\}", source)
     ]
-    values = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_/:?()>"
+    values = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_/:?()>%"
     assert len(values) == len(glyphs)
     return dict(zip(glyphs, values, strict=True))
 

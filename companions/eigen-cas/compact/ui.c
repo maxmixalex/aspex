@@ -36,14 +36,15 @@ static struct axg_image canvas = {pixels, sizeof(pixels), 32, 256, 127, AXG_MONO
 static const char characters[] = "0123456789+-*/^(),.=<>![] "
                                  "xyzabcdefghijklmnopqrstuvwABCDEFGHIJKLMNOPQRSTUVWXYZ";
 static const char* functions[] = {
-    "factor(",  "expand(", "simplify(", "d(",      "integral(",  "defint(", "roots(",  "nroots(",
-    "inv(",     "det(",    "inner(",    "float(",  "sin(",       "cos(",    "sqrt(",   "sum(",
-    "clear",    "tan(",    "log(",      "log10(",  "exp(",       "arcsin(", "arccos(", "arctan(",
-    "product(", "limit(",  "solve(",    "nsolve(", "transpose(", "abs(",    "conj(",   "real(",
-    "imag(",    "length(", "item(",     "append(", "concat("};
-static const unsigned char function_arguments[] = {1, 1, 1, 2, 2, 4, 2, 2, 1, 1, 2, 1, 1,
-                                                   1, 1, 4, 0, 1, 1, 1, 1, 1, 1, 1, 4, 4,
-                                                   2, 4, 1, 1, 1, 1, 1, 1, 2, 2, 2};
+    "factor(",    "expand(", "simplify(", "d(",       "integral(", "defint(",  "roots(",
+    "nroots(",    "inv(",    "det(",      "inner(",   "float(",    "sin(",     "cos(",
+    "sqrt(",      "sum(",    "clear",     "tan(",     "log(",      "log10(",   "exp(",
+    "arcsin(",    "arccos(", "arctan(",   "product(", "limit(",    "solve(",   "nsolve(",
+    "transpose(", "abs(",    "conj(",     "real(",    "imag(",     "length(",  "item(",
+    "append(",    "concat(", "dsolve(",   "invg(",    "eigenval(", "eigenvec("};
+static const unsigned char function_arguments[] = {1, 1, 1, 2, 2, 4, 2, 2, 1, 1, 2, 1, 1, 1,
+                                                   1, 4, 0, 1, 1, 1, 1, 1, 1, 1, 4, 4, 2, 4,
+                                                   1, 1, 1, 1, 1, 1, 2, 2, 2, 4, 1, 1, 1};
 static const struct ax_api* api;
 static void* surface;
 static struct cas_view* view;
@@ -146,24 +147,56 @@ static const char* function_names[] = {"Factor",
                                        "List length",
                                        "List item",
                                        "Append to list",
-                                       "Join lists"};
-static const char* function_names_zh[] = {"因式分解",     "展开",     "化简",
-                                          "求导",         "积分",     "定积分",
-                                          "求根",         "数值求根", "逆矩阵",
-                                          "行列式",       "内积",     "小数",
-                                          "正弦",         "余弦",     "平方根",
-                                          "求和",         "清除变量", "正切",
-                                          "自然对数",     "常用对数", "指数",
-                                          "反正弦",       "反余弦",   "反正切",
-                                          "连乘",         "极限",     "求解方程与方程组",
-                                          "区间数值求根", "转置",     "绝对值",
-                                          "共轭",         "实部",     "虚部",
-                                          "列表长度",     "列表元素", "追加到列表",
-                                          "合并列表"};
+                                       "Join lists",
+                                       "Linear ODE",
+                                       "Gaussian inverse",
+                                       "Symmetric eigenvalues",
+                                       "Symmetric eigenvectors"};
+static const char* function_names_zh[] = {"因式分解",
+                                          "展开",
+                                          "化简",
+                                          "求导",
+                                          "积分",
+                                          "定积分",
+                                          "求根",
+                                          "数值求根",
+                                          "逆矩阵",
+                                          "行列式",
+                                          "内积",
+                                          "小数",
+                                          "正弦",
+                                          "余弦",
+                                          "平方根",
+                                          "求和",
+                                          "清除变量",
+                                          "正切",
+                                          "自然对数",
+                                          "常用对数",
+                                          "指数",
+                                          "反正弦",
+                                          "反余弦",
+                                          "反正切",
+                                          "连乘",
+                                          "极限",
+                                          "求解方程与方程组",
+                                          "区间数值求根",
+                                          "转置",
+                                          "绝对值",
+                                          "共轭",
+                                          "实部",
+                                          "虚部",
+                                          "列表长度",
+                                          "列表元素",
+                                          "追加到列表",
+                                          "合并列表",
+                                          "一阶线性微分方程",
+                                          "高斯求逆",
+                                          "对称矩阵特征值",
+                                          "对称矩阵特征向量"};
 /* Category entries refer to stable function IDs, not text substitutions. */
 static const unsigned char function_groups[][8] = {
-    {7, 0, 1, 2, 26, 27, 6, 7}, {6, 3, 4, 5, 15, 24, 25}, {6, 12, 13, 17, 21, 22, 23},
-    {5, 14, 18, 19, 20, 11},    {4, 8, 9, 10, 28},        {4, 29, 30, 31, 32},
+    {7, 0, 1, 2, 26, 27, 6, 7}, {7, 3, 4, 5, 15, 24, 25, 37},  {6, 12, 13, 17, 21, 22, 23},
+    {5, 14, 18, 19, 20, 11},    {7, 8, 9, 10, 28, 38, 39, 40}, {4, 29, 30, 31, 32},
     {4, 33, 34, 35, 36}};
 static const char* category_names[] = {
     "Algebra",  "Calculus",        "Trigonometry", "Powers and logs",

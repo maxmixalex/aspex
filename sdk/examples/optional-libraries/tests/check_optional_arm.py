@@ -123,7 +123,7 @@ def glyphs() -> dict[str, tuple[int, ...]]:
     rows = [
         tuple(map(int, re.findall(r"\d+", group))) for group in re.findall(r"\{([\d, ]+)\}", source)
     ]
-    return dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_/:?()>", rows, strict=True))
+    return dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_/:?()>%", rows, strict=True))
 
 
 def check(axf: Path, elf: Path, output: Path, scenario: str, base: int) -> dict[str, object]:

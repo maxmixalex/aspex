@@ -203,7 +203,11 @@ checks, ownership cleanup or existing mathematical capability were removed to
 force that size target. Further resident-code modularization and the actual OS
 phase budget remain a separate measured optimization task.
 
-## Remaining DSOLVE and INVG audit
+## Historical DSOLVE and INVG audit
+
+The following records the audit before their bounded restorations. Current
+contracts are `ODE.md` and `INVERSE.md`; the original algorithms described here
+are not enabled without those restrictions.
 
 The pinned `src/dsolve.cpp` only implements a first-order linear integrating
 factor for `q(x)y' + p(x)y = g(x)`. Its `distilly()` loop keeps differentiating

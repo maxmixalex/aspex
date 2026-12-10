@@ -1,4 +1,5 @@
 #include "ax_stock_fs_borrow.h"
+#include "stock_fs_borrow_internal.h"
 #include "stock_journal_native.h"
 #include <assert.h>
 #include <stdio.h>
@@ -12,7 +13,7 @@ static struct native_fixture {
   struct ax_stock_journal* replacement;
   uint32_t states, takes, gives, closes, cache, media;
   uint32_t audit, reenter, fail_state, fail_close, break_after_close, change_handle;
-  uint32_t replace_at_state, replace_during_close;
+  uint32_t replace_at_state, replace_during_close, epoch_at_state, epoch_during_close;
 } native;
 
 static void reservations(void) {
@@ -62,6 +63,10 @@ int32_t ax_sj_state(struct ax_stock_journal_state* out) {
   }
   if (native.replace_at_state == native.states)
     native.child->parent = native.replacement;
+  if (native.epoch_at_state == native.states) {
+    ++native.child->epoch;
+    ++native.parent->borrow_epoch;
+  }
   *out = native.state;
   return native.fail_state ? -1 : 0;
 }
@@ -91,6 +96,10 @@ int32_t ax_sj_close(int32_t handle) {
   ++native.closes;
   if (native.replace_during_close)
     native.child->parent = native.replacement;
+  if (native.epoch_during_close) {
+    ++native.child->epoch;
+    ++native.parent->borrow_epoch;
+  }
   if (native.break_after_close)
     native.state.fs_count = 2;
   return native.fail_close ? -1 : 0;
@@ -428,6 +437,66 @@ static void substituted_parent(void) {
   }
 }
 
+static void substituted_epoch(void) {
+  for (uint32_t stage = 0; stage < 6; ++stage) {
+    struct ax_stock_journal parent = {0};
+    struct ax_stock_fs_borrow child = {0};
+    acquire(&parent, &child);
+    if (stage)
+      assert(ax_stock_fs_borrow_begin(&child, &parent) == 0);
+    if (stage >= 3)
+      live_handles(&child);
+    if (stage == 4)
+      native.epoch_during_close = 1;
+    else
+      native.epoch_at_state = native.states + (stage == 5 ? 2u : 1u);
+    int32_t status = stage == 0   ? ax_stock_fs_borrow_begin(&child, &parent)
+                     : stage == 1 ? ax_stock_fs_borrow_check(&child)
+                     : stage == 2 ? ax_stock_fs_borrow_end(&child)
+                                  : ax_stock_fs_borrow_close_file(&child);
+    assert(status == AX_REMOVAL_E_RECOVERY && child.epoch == 2 && parent.borrow_epoch == 2);
+    assert(child.poisoned && parent.poisoned && child.first_status == AX_REMOVAL_E_RECOVERY);
+    retained(&parent, &child);
+    if (stage >= 3) {
+      assert(child.file_live == 1 && child.directory_live == 1);
+      assert(native.closes == (stage >= 4 ? 1u : 0u));
+      assert(child.file_close_attempted == (stage >= 4 ? 1u : 0u));
+      assert(child.close_uncertain == (stage >= 4 ? 1u : 0u));
+    }
+  }
+}
+
+static void native_io_scopes(void) {
+  for (uint32_t fault = 0; fault < 5; ++fault) {
+    struct ax_stock_journal parent = {0}, replacement = {0};
+    struct ax_stock_fs_borrow child = {0};
+    struct ax_stock_fs_io io = {0};
+    acquire(&parent, &child);
+    assert(ax_stock_fs_borrow_begin(&child, &parent) == 0);
+    assert(ax_stock_fs_io_begin(&child, &io) == 0);
+    assert(child.busy == 1 && io.active == 1 && io.parent == &parent && io.epoch == 1);
+    if (fault == 1)
+      child.parent = &replacement;
+    if (fault == 2) {
+      ++child.epoch;
+      ++parent.borrow_epoch;
+    }
+    if (fault == 3)
+      assert(ax_stock_fs_borrow_check(&child) == AX_REMOVAL_E_BUSY);
+    int32_t status = ax_stock_fs_io_end(&io, fault == 4 ? AX_REMOVAL_E_IO : 0);
+    assert(status == (fault == 0 ? 0 : fault == 4 ? AX_REMOVAL_E_IO : AX_REMOVAL_E_RECOVERY));
+    assert(!child.busy && !io.active && !replacement.poisoned);
+    uint32_t states = native.states;
+    assert(ax_stock_fs_io_end(&io, 0) == AX_REMOVAL_E_ARGUMENT && states == native.states);
+    if (fault) {
+      assert(child.poisoned && parent.poisoned && parent.borrower == &child && parent.lease_owned);
+      assert(parent.busy == 1 && parent.journal.busy == 1 && parent.owner.busy == 1);
+    } else {
+      assert(ax_stock_fs_borrow_end(&child) == 0);
+    }
+  }
+}
+
 static void uncertain_close(void) {
   for (uint32_t directory = 0; directory < 2; ++directory) {
     for (uint32_t after = 0; after < 2; ++after) {
@@ -493,6 +562,8 @@ int main(void) {
   identity_and_close_preconditions();
   close_after_poison();
   substituted_parent();
+  substituted_epoch();
+  native_io_scopes();
   uncertain_close();
   unknown_and_live_owners();
   puts("Borrowed FS ownership fixture passed");

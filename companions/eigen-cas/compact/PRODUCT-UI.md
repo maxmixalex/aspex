@@ -72,3 +72,15 @@ Run `check_product_phase.py BUILD` for fresh-engine exact/decimal transactions a
 overflow of 200!, and verified syntax/domain error offsets. Run `check_ui.py`,
 `check_session.py`, `check_notebook.py` and `check_notebook_arm.py` for keyboard,
 full-source rendering, draft migration, record validation, and ARM/Thumb ownership.
+
+## Additional certified commands
+
+The Calculus category includes **Linear ODE**, inserting `dsolve(`. Its natural
+function template has four fields, so the arbitrary constant is explicit. Use
+`dsolve(F,y(x),x,K)` within the domain described in `ODE.md`.
+
+Matrices includes **Gaussian inverse**, **Symmetric eigenvalues** and
+**Symmetric eigenvectors**, inserting `invg(`, `eigenval(` and `eigenvec(`.
+Gaussian inversion requires a square real numerical matrix. Eigenvalues and
+eigenvectors use the optional real symmetric numerical solver with certified
+residuals. Existing function IDs and category order remain unchanged.

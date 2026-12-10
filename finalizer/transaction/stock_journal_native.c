@@ -57,8 +57,9 @@ int32_t ax_sj_close(int32_t handle) {
 }
 int32_t ax_sj_handle(int32_t descriptor, uint8_t output[44]) {
   uint32_t table = word(0x1f87cu), count = word(0x24068u);
-  if (descriptor < 0 || (uint32_t)descriptor >= count || !count || count > 4096u ||
-      table < 0x1000u || (table & 3u) || table >= 0x4000000u || count > (0x4000000u - table) / 44u)
+  /* The original one-drive initializer assigns its fixed resident pool plus
+   * 80 bytes to exactly eight records. Do not dereference a substituted table. */
+  if (descriptor < 0 || (uint32_t)descriptor >= count || count != 8u || table != 0x1a704u)
     return -1;
   uint32_t address = table + (uint32_t)descriptor * 44u;
   // NOLINTNEXTLINE(performance-no-int-to-ptr)

@@ -80,8 +80,12 @@ from tests.test_shell_paging_arm import build_command as shell_paging_arm_compil
 from tests.test_shell_settings import compile_command as settings_compile_command
 from tests.test_stock_boot_quiet import compile_command as stock_boot_quiet_compile_command
 from tests.test_stock_chain import compile_command as stock_chain_compile_command
+from tests.test_stock_file_proof import compile_command as stock_file_proof_compile_command
 from tests.test_stock_fs_borrow import compile_command as stock_fs_borrow_compile_command
 from tests.test_stock_journal import compile_command as stock_journal_compile_command
+from tests.test_stock_journal_native_arm import (
+    compile_command as stock_journal_native_arm_compile_command,
+)
 from tests.test_stock_producer_fence import compile_command as stock_producer_compile_command
 from tests.test_stock_producer_native_arm import (
     compile_command as stock_producer_arm_compile_command,
@@ -788,6 +792,7 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(stock_chain_compile_command(output / "analysis-stock-chain"))
     result.append(stock_journal_compile_command(output / "analysis-stock-journal"))
     result.append(stock_fs_borrow_compile_command(output / "analysis-stock-fs-borrow"))
+    result.append(stock_file_proof_compile_command(output / "analysis-stock-file-proof"))
     result.append(stock_boot_quiet_compile_command(output / "analysis-stock-boot-quiet"))
     result.append(stock_worker_lease_compile_command(output / "analysis-stock-worker-lease"))
     result.append(stock_worker_continuity_compile_command(output / "analysis-stock-continuity"))
@@ -882,6 +887,11 @@ def recorded_commands(output: Path) -> list[list[str]]:
     )
     result.append(
         archive_fs_owner_arm_compile_command(output / "analysis-archive-fs-owner.elf", compiler)
+    )
+    result.append(
+        stock_journal_native_arm_compile_command(
+            output / "analysis-stock-journal-native.elf", compiler
+        )
     )
     result.append(
         stock_producer_arm_compile_command(output / "analysis-stock-producer.elf", compiler)

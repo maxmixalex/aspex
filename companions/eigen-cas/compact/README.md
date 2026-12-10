@@ -16,13 +16,24 @@ the application surface without restoring the stock UI.
 
 The engine keeps exact rational and arbitrary-precision integer arithmetic,
 expansion, supported factorization/simplification, differentiation, supported
-integration, polynomial roots, matrices and binary64 numerics. `solve(expr,x)`
+integration, polynomial roots, matrices and binary64 numerics. `dsolve(F,y(x),x[,C])`
+adds certified first-order linear scalar equations with an explicit real domain;
+see `ODE.md` for the leading-coefficient, constant and proof requirements. `solve(expr,x)`
 is an explicit alias of polynomial `roots`; it is not a general equation solver.
 All 10,000 original prime values are reconstructed from exact sparse anchors.
 All 161 integral rules are retained in a checked resource. Rule buffers belong
 to individual call frames, including nested integration. A failed pattern is
 collected after dropping only its finished temporary roots. Atom blocks grow
 only when collection cannot recover a free atom.
+
+The intrinsic constants `pi` and `exp(1)` are protected, like `infty` and
+`minfty`. Assigning to them, defining a function with their symbol, or using
+them as loop variables reports `pi and exp(1) are reserved constants`. This is
+an intentional compatibility change: rebinding an intrinsic constant could
+make integration rules produce a mathematically incorrect result. Imported
+sessions that attempt such a binding fail explicitly and retain their saved
+bytes; the engine does not silently discard the record. The ordinary user
+variable `e` is distinct from intrinsic `exp(1)` and remains mutable.
 
 Rule matching checks whether a candidate's pattern or conditions contain an
 explicitly excluded operation before evaluating that candidate. Such a rule
@@ -83,10 +94,11 @@ Gaussian `invg` accepts square real numerical matrices: pure rational input
 keeps exact elimination and binary64 input uses the same certified path as
 `inv`. Symbolic Gaussian pivot conditions are rejected explicitly; ordinary
 symbolic `inv` remains available through its adjugate/determinant path.
-The remaining excluded keyword is differential-equation solving (`dsolve`);
+Differential-equation solving (`dsolve`) now uses the certified first-order
+linear adapter in `ODE.md`;
 see the [capability audit](EXCLUDED-OPERATIONS.md). Plot-range and
 vector helper startup definitions are still omitted. Rules whose answers
-require an excluded operation can therefore fail. General
+require an unsupported mathematical domain can therefore fail. General
 rational-expression cancellation and arbitrary integral solvability are not
 promised. The symbol table has 256 slots; the small-integer free cache retains
 32 blocks. These are bounded capacity/cache choices and do not reduce numeric

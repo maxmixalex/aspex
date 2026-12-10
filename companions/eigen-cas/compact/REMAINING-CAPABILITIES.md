@@ -35,63 +35,26 @@ algorithm would change the Gaussian operation's meaning.
 
 ## Differential equations
 
-The upstream `dsolve` intends to solve `q(x)*y' + p(x)*y = g(x)` by an
-integrating factor. `distilly` repeatedly substitutes a dependent expression
-and its successive derivatives with zero; `n == 3` is its only final structural
-test. It does not prove that the extracted coefficients are independent of y
-and y', nor that q is nonzero. Each iteration calls `eval`, which reaches
-`eigen_poll` in the port, so this is not an uninterruptible loop. Nevertheless,
-an explicit bounded coefficient test is preferable to spending the entire
-general work allowance on an unsupported nonlinear expression.
+The pinned upstream `dsolve` was audited with exact inputs. Its `distilly()`
+loop does not prove affine dependence, nonzero leading coefficient or complete
+solution families; for example, nonlinear derivative trigonometric expressions
+can return only a constant. That body remains unused.
 
-An isolated host build which changes only the disabled dispatch demonstrates:
+Compact now provides the independently implemented, bounded first-order linear
+adapter documented in `ODE.md`. Structural induction extracts all three affine
+coefficients before evaluation can erase a dependent denominator or invoke an
+existing dependent-function definition. A nonzero exact rational leading
+coefficient and global real smoothness proofs define its domain. Both returned
+primitives and the final solution are differentiated and checked exactly.
+An existing independent-variable binding is restored; the dependent function is
+not rebound or called; the explicit or default arbitrary constant must be
+unused and unbound. Unknown proofs produce an explicit failure.
 
-- `dsolve(d(y(x),x)-1,y(x),x)` returns `x+C` with no existing C binding.
-- `dsolve(2*d(y(x),x)+3*y(x)-exp(x),y(x),x)` returns the integrating-factor
-  expression `C*exp(-3*x/2)+exp(x)/5`.
-- `dsolve(d(y(x),x)+y(x)^2,y(x),x)` reaches a 30,000-poll work limit.
-- `dsolve(sin(d(y(x),x)),y(x),x)` returns only C, omitting the nonconstant
-  families `k*pi*x+C` for integer k. It is not a general nonlinear ODE solver.
-- A prior binding `C=5` makes the first simple affine example fail with division
-  by zero. Prior x or y-function bindings also change evaluation/failure.
-
-These are diagnostic observations, not activated product features. Both
-32/48 KiB quotas and the existing ASan/UBSan evaluator were used. They justify
-keeping the dispatch disabled; no claim about ARM or original-OS behavior is
-inferred from them.
-
-A bounded initial implementation can support the whole first-order linear
-family with a provably nonzero numerical constant q and arbitrary supported
-functions p(x), g(x), without hard-coding particular equations:
-
-1. Accept the raw dependent form `y(x)` and a raw independent symbol x. Replace
-   the exact dependent form and its first derivative with private placeholders
-   before evaluating coefficients. Reject other derivatives of y and invalid
-   variable shapes. Existing x/y bindings must be restored on success and remain
-   unchanged in the previous serialized session on every failure.
-2. Extract constant, dependent and derivative coefficients, then require exact
-   reconstruction of F as `q*V+p*U-g`. Require p, q and g to be free of U/V/y and
-   reject unknown or nonlinear residuals. Limit structural work explicitly.
-3. Require q to be a proven nonzero numerical constant in the first version.
-   Variable q(x) needs a separately stated interval/nonzero-domain contract;
-   an arbitrary symbol is not a nonzero proof.
-4. Construct the integrating factor using the existing bounded integral engine.
-   Verify each returned primitive by differentiation, reject unresolved integral
-   forms, and verify the final expression by substitution into the original F.
-   Unknown equality is an explicit failure, not a successful solution.
-5. Prefer an explicit fourth parameter naming an unbound integration-constant
-   symbol. Do not reuse a previously assigned C or scan a fixed constant name
-   into an existing session. A three-argument convenience form would need a
-   separate, observable fresh-constant convention.
-
-All ASTs, integration-rule resources, work and allocations remain in the existing
-engine ownership/transaction mechanisms. There is no numerical-library task
-which a small independently loaded leaf would solve here. Before enabling the
-operation, independent generated linear families must check substitution with
-exact polynomial/exponential coefficient arithmetic, including nonconstant p/g,
-binding restoration, unsupported nonlinear/high-order cases, cancellation, OOM,
-rule failure and constant collisions. General systems, nonlinear equations and
-initial-value problems are outside this first design.
+General systems, nonlinear or higher-order equations, singular intervals,
+initial conditions and arbitrary free coefficient parameters remain outside
+this initial contract. Elementary integration is also incomplete: supported
+input syntax does not guarantee a resolvable primitive. No existing rule or
+function is removed to improve ODE performance.
 
 ## Vector startup definitions
 

@@ -31,6 +31,36 @@ static int replay(const char* expression) {
 #ifdef EIGEN_COMPACT_PROFILE
 /* Defined only by the host contract's synthetic rule provider. */
 extern void eigen_contract_rules(unsigned);
+static void intrinsic_constants(void) {
+  const char* rejected[] = {"pi=2",
+                            "pi(t)=t",
+                            "for(pi,1,2,a=pi)",
+                            "for(pi,2,1,a=pi)",
+                            "sum(pi,1,2,pi)",
+                            "product(pi,1,2,pi)",
+                            "subst(exp(1),pi,quote(pi=2))",
+                            "subst(exp(1),pi,quote(pi(t)=t))",
+                            "subst(exp(1),pi,quote(for(pi,1,2,a=pi)))",
+                            "subst(exp(1),pi,quote(sum(pi,1,2,pi)))",
+                            "subst(exp(1),pi,quote(product(pi,1,2,pi)))",
+                            "pi=pi"};
+  for (unsigned i = 0; i < sizeof(rejected) / sizeof(*rejected); ++i) {
+    require(eigen_eval(rejected[i], output, sizeof(output)) == EIGEN_ERROR, rejected[i]);
+    require(strstr(eigen_error(), "pi and exp(1) are reserved constants") != NULL,
+            "intrinsic rejection identifies the reserved constants");
+    require(!eigen_statistics().live_bytes, "intrinsic rejection releases evaluator memory");
+  }
+  const char* records[] = {"pi=quote(2)\n", "subst(exp(1),pi,quote(pi=2))\n"};
+  for (const char* record : records) {
+    require(replay(record) == EIGEN_ERROR, "reserved intrinsic import must not be dropped");
+    require(strstr(eigen_error(), "reserved constants") != NULL,
+            "intrinsic import preserves the actual failure");
+  }
+  equal("(pi,exp(1))", "(pi,exp(1))\n");
+  equal("integral(exp(-x^2),x)", "1/2 pi^(1/2) erf(x)\n");
+  equal("e=2\n(e,exp(1))", "(2,exp(1))\n");
+  equal("clear", "");
+}
 static void rule_capabilities(void) {
   for (unsigned mode = 1; mode <= 9; ++mode) {
     eigen_contract_rules(mode);
@@ -42,14 +72,13 @@ static void rule_capabilities(void) {
       equal("integral(x,x)", "1/2 x^2\n");
   }
   eigen_contract_rules(0);
-  static const char* const disabled[] = {"dsolve(x)"};
-  for (unsigned i = 0; i < sizeof(disabled) / sizeof(disabled[0]); ++i) {
-    require(eigen_eval(disabled[i], output, sizeof(output)) == EIGEN_ERROR,
-            "explicit excluded operation stays unavailable");
-    require(strstr(eigen_error(), "Unavailable in compact CAS") != NULL,
-            "explicit excluded operation reports its capability limit");
-    require(eigen_statistics().live_bytes == 0, "excluded operation releases evaluator memory");
-  }
+  require(eigen_eval("dsolve(x)", output, sizeof(output)) == EIGEN_ERROR,
+          "ODE arity is explicit before argument evaluation");
+  require(strstr(eigen_error(), "expected dsolve") != NULL, "ODE reports its supported interface");
+  require(eigen_statistics().live_bytes == 0, "ODE rejection releases evaluator memory");
+  equal("dsolve(d(y(x),x)-1,y(x),x)", "x + C\n");
+  require(eigen_eval("dsolve(d(y(x),x)+y(x)^2,y(x),x)", output, sizeof(output)) == EIGEN_ERROR,
+          "nonlinear ODE does not publish an incomplete solution family");
   equal("invg(((1,2),(3,4)))", "((-2,1),(3/2,-1/2))\n");
   require(eigen_eval("invg(((x,1),(1,0)))", output, sizeof(output)) == EIGEN_ERROR,
           "symbolic Gaussian pivots need an explicit domain contract");
@@ -72,6 +101,7 @@ static void rule_capabilities(void) {
 int main(void) {
   eigen_configure(512u * 1024u, 1000000u);
 #ifdef EIGEN_COMPACT_PROFILE
+  intrinsic_constants();
   rule_capabilities();
 #endif
   equal("1/3+1/6", "1/2\n");

@@ -26,7 +26,7 @@ from unicorn.arm_const import (
 )
 from unicorn.unicorn import Uc, UcError
 
-CASE_COUNT = 30
+CASE_COUNT = 47
 STACK_BYTES = 16384
 
 
@@ -75,6 +75,16 @@ def execute(output: Path, offset: int) -> dict[str, object]:
         if not isinstance(table, SymbolTableSection):
             raise TypeError("ARM contract symbol table is missing")
         symbols = {symbol.name: int(symbol["st_value"]) for symbol in table.iter_symbols()}
+        symbol_sizes = {symbol.name: int(symbol["st_size"]) for symbol in table.iter_symbols()}
+    record_bytes, io_record_bytes = (
+        symbol_sizes["fixture_records"],
+        symbol_sizes["fixture_io_records"],
+    )
+    if record_bytes % 28 or io_record_bytes % 48:
+        raise ValueError("ARM contract record layout differs")
+    record_capacity = min(record_bytes // 28, io_record_bytes // 48)
+    if record_capacity < CASE_COUNT:
+        raise ValueError("ARM contract record storage cannot hold all required cases")
     stack, stop = 0x3000000, 0x4000000
     u.mem_map(stack, STACK_BYTES)
     u.mem_write(stack, b"\xa5" * STACK_BYTES)
@@ -124,7 +134,7 @@ def execute(output: Path, offset: int) -> dict[str, object]:
         return int.from_bytes(u.mem_read(symbols[name], 4), "little")
 
     cases = scalar("fixture_cases")
-    if cases > 32:
+    if cases > record_capacity:
         raise ValueError("ARM contract case table overflow")
     rows = [
         dict(

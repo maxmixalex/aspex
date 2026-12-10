@@ -723,6 +723,46 @@ static void product_keys(void) {
     const ax_u32 choose[] = {AX_KEY_F2, AX_KEY_F5};
     assert(run(&lists, choose, 2) == CAS_UI_SAVE && !strcmp(lists.expression, list_calls[i]));
   }
+  /* Public function IDs stay stable. New operations are reachable through
+   * the actual category/navigation loop, including the last scroll row. */
+  const ax_u32 ode_menu[] = {AX_KEY_RIGHT, AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_DOWN,
+                             AX_KEY_DOWN,  AX_KEY_DOWN, AX_KEY_DOWN, AX_KEY_F5};
+  value = fresh();
+  value.expression[0] = 0;
+  value.cursor = 0;
+  value.function_mode = 1;
+  assert(run(&value, ode_menu, 8) == CAS_UI_SAVE && value.selected == 37);
+  capture("function-linear-ode");
+  const ax_u32 insert_new[] = {AX_KEY_F2, AX_KEY_F5};
+  assert(run(&value, insert_new, 2) == CAS_UI_SAVE && !strcmp(value.expression, "dsolve("));
+  value = fresh();
+  value.natural = 1;
+  strcpy(value.expression, "1");
+  value.cursor = 1;
+  value.function_mode = 1;
+  value.selected = 37;
+  /* Fill all four natural fields with UI-only placeholders. The engine's
+   * dependent-function/domain contracts are covered by the ODE phase tests. */
+  const ax_u32 ode_fields[] = {AX_KEY_F2, 43, AX_KEY_RIGHT, 44, AX_KEY_RIGHT, 37, AX_KEY_F1};
+  assert(run(&value, ode_fields, 7) == CAS_UI_EVALUATE && value.natural &&
+         !strcmp(value.expression, "dsolve(1,2,3,4)"));
+  const char* matrix_new[] = {"invg(", "eigenval(", "eigenvec("};
+  const char* matrix_capture[] = {"function-gaussian-inverse", "function-symmetric-values",
+                                  "function-symmetric-vectors"};
+  for (unsigned i = 0; i < 3; ++i) {
+    value = fresh();
+    value.expression[0] = 0;
+    value.cursor = 0;
+    value.function_mode = 1;
+    ax_u32 keys[13] = {AX_KEY_RIGHT, AX_KEY_RIGHT, AX_KEY_RIGHT, AX_KEY_RIGHT};
+    unsigned used = 4;
+    for (unsigned down = 0; down < 4 + i; ++down)
+      keys[used++] = AX_KEY_DOWN;
+    keys[used++] = AX_KEY_F5;
+    assert(run(&value, keys, used) == CAS_UI_SAVE && value.selected == 38 + i);
+    capture(matrix_capture[i]);
+    assert(run(&value, insert_new, 2) == CAS_UI_SAVE && !strcmp(value.expression, matrix_new[i]));
+  }
   char session[CAS_SESSION_BYTES] = "a=quote(1/3)\nf(t)=t+1\nlast=quote(7)\n";
   test_session = session;
   const ax_u32 edit[] = {16, AX_KEY_F2, 43, AX_KEY_F1};

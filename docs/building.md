@@ -53,6 +53,30 @@ The exact package hashes are checked before extraction. A different compatible c
 
 `reproduce.py` creates a new output directory and records every command and artifact checksum. Choose a different `OUT` for another complete build. A failed directory is retained for diagnosis.
 
+For the 3.1 native qualification candidate, select its complete build recipe
+explicitly and assign a new development module identity:
+
+```sh
+poetry run python reproduce.py --profile native-qualification --runtime-version 0x30131 \
+  --out build/native-30131 --stock inputs/firmware.sb
+```
+
+This recipe builds the mixed ARM/Thumb Core with `-Oz` and portable-unit LTO,
+separate Shell and maintenance modules, and the text/graphics, threading,
+read-only object, hardware and Home-input service candidates. Bootstrap receives
+the matching Home-input adapter and embeds the exact completed Runtime. The
+receipt binds the parsed AXRT identity and checks the Core's actual Bootstrap
+allocation against 15 pages. Shell and maintenance remain separate optional
+allocations; their size is not included in that Core-only limit. A successful
+build does not establish original-system or physical-device acceptance. The
+default `default-arm` recipe remains a separate build profile and must not be
+reported as the 15-page native candidate.
+
+`0x30131` identifies the current development example, not a released version.
+Use a new accurate module version when changing installed package bytes. Final
+distribution metadata and release evidence must be reconciled before packaging
+this development profile for publication.
+
 | Directory under `OUT` | Contents |
 |---|---|
 | `bootstrap/` | Bootstrap ELF, binary, symbols, hook receipt and embedded recovery AXRT identity |

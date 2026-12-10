@@ -1,4 +1,5 @@
 #include "ax_stock_fs_borrow.h"
+#include "stock_fs_borrow_internal.h"
 #include "stock_journal_native.h"
 
 /* Only the synchronous operation guard is cleared on failure. Publication,
@@ -22,6 +23,11 @@ static int32_t poison(struct ax_stock_fs_borrow* child, struct ax_stock_journal*
 
 int32_t ax_stock_fs_borrow_poison(struct ax_stock_fs_borrow* child, int32_t status) {
   return poison(child, child ? child->parent : 0, status);
+}
+
+int32_t ax_stock_fs_retain_error(struct ax_stock_fs_borrow* child, struct ax_stock_journal* parent,
+                                 int32_t status) {
+  return poison(child, parent, status);
 }
 
 static uint32_t fresh(const struct ax_stock_fs_borrow* child) {
@@ -49,8 +55,9 @@ static uint32_t bound(const struct ax_stock_fs_borrow* child,
 static int32_t lease(struct ax_stock_fs_borrow* child, struct ax_stock_journal* parent) {
   if (!bound(child, parent) || child->busy != 1)
     return poison(child, parent, AX_REMOVAL_E_RECOVERY);
+  uint32_t epoch = child->epoch;
   int32_t status = ax_stock_journal_check_lease(parent, child);
-  if (status || !bound(child, parent) || child->busy != 1)
+  if (status || child->epoch != epoch || !bound(child, parent) || child->busy != 1)
     return poison(child, parent, status ? status : AX_REMOVAL_E_RECOVERY);
   return 0;
 }
@@ -69,6 +76,41 @@ static int32_t enter(struct ax_stock_fs_borrow* child, uint32_t closing) {
     return ax_stock_fs_borrow_poison(child, AX_REMOVAL_E_RECOVERY);
   child->busy = 1;
   return 0;
+}
+
+int32_t ax_stock_fs_io_begin(struct ax_stock_fs_borrow* child, struct ax_stock_fs_io* io) {
+  if (!io || io->child || io->parent || io->epoch || io->active)
+    return AX_REMOVAL_E_ARGUMENT;
+  int32_t status = enter(child, 0);
+  if (status)
+    return status;
+  io->child = child;
+  io->parent = child->parent;
+  io->epoch = child->epoch;
+  io->active = 1;
+  status = lease(child, io->parent);
+  if (!status && (child->epoch != io->epoch || !healthy(child)))
+    status = poison(child, io->parent, AX_REMOVAL_E_RECOVERY);
+  if (status) {
+    child->busy = 0;
+    io->active = 0;
+  }
+  return status;
+}
+
+int32_t ax_stock_fs_io_end(struct ax_stock_fs_io* io, int32_t status) {
+  if (!io || io->active != 1 || !io->child || !io->parent)
+    return AX_REMOVAL_E_ARGUMENT;
+  struct ax_stock_fs_borrow* child = io->child;
+  if (status)
+    poison(child, io->parent, status);
+  int32_t checked = child->epoch == io->epoch ? lease(child, io->parent)
+                                              : poison(child, io->parent, AX_REMOVAL_E_RECOVERY);
+  if (!checked && !status && !healthy(child))
+    checked = poison(child, io->parent, AX_REMOVAL_E_RECOVERY);
+  child->busy = 0;
+  io->active = 0;
+  return status ? status : checked;
 }
 
 int32_t ax_stock_fs_borrow_begin(struct ax_stock_fs_borrow* child,
@@ -142,6 +184,7 @@ static int32_t close_handle(struct ax_stock_fs_borrow* child, uint32_t directory
   uint32_t opened = directory ? child->directory_open_attempted : child->file_open_attempted;
   int32_t* handle = directory ? &child->directory_handle : &child->file_handle;
   int32_t owned_handle = *handle;
+  uint32_t epoch = child->epoch;
   if (child->unknown_open_owner || child->close_uncertain || *live != 1 || opened != 1 ||
       *attempted || *handle < 0)
     status = poison(child, parent, AX_REMOVAL_E_RECOVERY);
@@ -160,7 +203,8 @@ static int32_t close_handle(struct ax_stock_fs_borrow* child, uint32_t directory
     if (ax_sj_close(owned_handle))
       status = poison(child, parent, AX_REMOVAL_E_IO);
     else
-      status = lease(child, parent);
+      status = child->epoch == epoch ? lease(child, parent)
+                                     : poison(child, parent, AX_REMOVAL_E_RECOVERY);
     if (!status && (child->unknown_open_owner || child->close_uncertain || *live != 1 ||
                     *attempted != 1 || *handle != owned_handle))
       status = poison(child, parent, AX_REMOVAL_E_RECOVERY);

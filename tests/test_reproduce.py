@@ -12,10 +12,65 @@ from pathlib import Path
 from unittest.mock import patch
 
 import reproduce
+from tests.test_axrt import package
+from tools.axrt import parse
 from tools.json_data import list_value, load_object, object_value
 
 
 class Reproduction(unittest.TestCase):
+    def test_native_budget_uses_actual_package_and_rejects_unmatched_recipe(self) -> None:
+        version = 0x30131
+        child = package(module_version=version)
+        data = bytes(package(image=bytes(60832), bss=144, module_version=version, shell=child))
+        core: dict[str, object] = dict(parse(data))
+        core.update(
+            instruction_set="arm-thumb-v5tej",
+            optimization="-Oz",
+            lto=True,
+            split_shell=True,
+            split_maintenance=True,
+            experimental_system_services=True,
+            experimental_threads=True,
+            experimental_objects=True,
+            experimental_hardware=True,
+            experimental_home_input=True,
+            experimental_memory_reserve_pages=0,
+        )
+        budget = reproduce.native_profile_budget(core, data, version)
+        self.assertEqual(budget["core_bootstrap_request_bytes"], 61047)
+        self.assertEqual(budget["core_pages"], 15)
+        for key, wrong in (
+            ("split_shell", False),
+            ("experimental_home_input", False),
+            ("experimental_memory_reserve_pages", 2),
+            ("sha256", "0" * 64),
+        ):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                reproduce.native_profile_budget(dict(core, **{key: wrong}), data, version)
+        with self.assertRaisesRegex(ValueError, "layout or version"):
+            reproduce.native_profile_budget(core, data, version + 1)
+        oversized = bytes(package(image=bytes(61440), bss=144, module_version=version, shell=child))
+        large = dict(core)
+        large.update(parse(oversized))
+        with self.assertRaisesRegex(ValueError, "15-page"):
+            reproduce.native_profile_budget(large, oversized, version)
+
+    def test_native_candidate_requires_explicit_version_before_creating_output(self) -> None:
+        for extra in (
+            ("--profile", "native-qualification"),
+            ("--profile", "native-qualification", "--runtime-version", "0x30000"),
+            ("--runtime-version", "0x30131"),
+        ):
+            with tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "must-not-exist"
+                with (
+                    patch("sys.argv", ["reproduce.py", "--out", str(output), *extra]),
+                    contextlib.redirect_stderr(io.StringIO()),
+                    self.assertRaises(SystemExit),
+                ):
+                    reproduce.main()
+                self.assertFalse(output.exists())
+
     def run_fixture(self, output: Path, failure: str | None = None) -> tuple[int, list[list[str]]]:
         commands: list[list[str]] = []
 
@@ -191,6 +246,49 @@ class Reproduction(unittest.TestCase):
             self.assertNotIn("archive_helper", receipt)
             self.assertNotIn("deliverable_sha256", receipt)
             self.assertTrue((output / "logs/archive-helper.log").is_file())
+
+    def test_split_links_keep_all_module_inputs_accounted_for(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            modules = ("runtime", "shell", "maintenance")
+            commands = [
+                ["gcc", "-c", "runtime/src/" + name + ".c", "-o", str(output / (name + ".o"))]
+                for name in modules
+            ] + [
+                [
+                    "gcc",
+                    "-nostdlib",
+                    str(output / (name + ".o")),
+                    "-o",
+                    str(output / ("aspex-" + name + ".elf")),
+                ]
+                for name in modules
+            ]
+            core: dict[str, object] = {
+                "applications_linked": [],
+                "commands": commands,
+                "split_shell": True,
+                "split_maintenance": True,
+            }
+            apps: dict[str, object] = {"core_link_inputs": [], "applications": []}
+            receipt = reproduce.check_independent_links(core, apps, output)
+            self.assertEqual(len(list_value(receipt["runtime_modules"])), 3)
+            for broken in (
+                commands[:-1],
+                [*commands, commands[-1]],
+                [
+                    *commands[:-1],
+                    [
+                        "gcc",
+                        "-nostdlib",
+                        str(output / "foreign.o"),
+                        "-o",
+                        str(output / "aspex-maintenance.elf"),
+                    ],
+                ],
+            ):
+                with self.subTest(commands=broken), self.assertRaises(ValueError):
+                    reproduce.check_independent_links(dict(core, commands=broken), apps, output)
 
 
 if __name__ == "__main__":

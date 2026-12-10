@@ -16,13 +16,14 @@ from prepare_display import transform_display
 from prepare_eigensym import transform_eigensym
 from prepare_errors import transform_errors
 from prepare_inverse import transform_inverse
+from prepare_ode import transform_ode
 from prepare_values import transform_values
 
 # Internal build policy, deliberately not a runtime or command-line option.
 # Compare changes with the matched ARM phase contracts and original-OS run.
 ATOM_COLLECTION_INTERVAL = 64
 
-EXCLUDED = ("DSOLVE",)
+EXCLUDED: tuple[str, ...] = ()
 
 
 def transform(root: Path) -> dict[str, object]:
@@ -38,6 +39,7 @@ def transform(root: Path) -> dict[str, object]:
 
     transform_decimal(port, change)
     transform_inverse(port, change)
+    transform_ode(port, change)
     transform_eigensym(port, change)
     change("src/defs.h", "#define NSYM 500", "#define NSYM 256")
     change("src/defs.h", "#define NSYM 256", "#define NSYM 256\n#define HAS_LIMIT_SOLVER 1")
@@ -202,6 +204,13 @@ eval_setq(void)
             signature + "\n{\n"
             "\tif (p == symbol(INFTY) || p == symbol(MINFTY)) "
             'stop((char*)"infty and minfty are reserved constants");',
+        )
+        change(
+            "src/symbol.cpp",
+            signature + "\n{",
+            signature + "\n{\n"
+            "\tif (p == symbol(PI) || p == symbol(E)) "
+            'stop((char*)"pi and exp(1) are reserved constants");',
         )
     change(
         "include/eigen_cas.h",
@@ -444,7 +453,7 @@ void* eigen_malloc(size_t n) {""",
     # behavior. All resource bytes and candidate order remain unchanged.
     # Matrix spectral functions are enabled for actual matrix arguments, but
     # scalar integral-pattern probes must not execute them speculatively.
-    pattern_excluded = (*EXCLUDED, "INVG", "EIGEN", "EIGENVAL", "EIGENVEC")
+    pattern_excluded = (*EXCLUDED, "DSOLVE", "INVG", "EIGEN", "EIGENVAL", "EIGENVEC")
     unsupported = " ||\n        ".join(
         "car(p) == symbol(" + name + ")" for name in pattern_excluded
     )
@@ -470,6 +479,7 @@ void* eigen_malloc(size_t n) {""",
     transform_errors(port, change)
     return {
         "excluded_operations": list(EXCLUDED),
+        "first_order_ode": "exact real linear scalar; nonzero rational derivative coefficient; proved smooth coefficients/primitives and zero residual",
         "eigensym": "owned optional binary64 symmetric leaf; certified residual and orthogonality",
         "symbol_slots": 256,
         "small_integer_cache_entries": 32,

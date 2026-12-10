@@ -19,10 +19,65 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
+from tools.axrt import parse as parse_runtime
 from tools.json_data import list_value, load_object, object_value, str_value
 
 ROOT = Path(__file__).resolve().parent
 STOCK_SHA256 = "1eed3bed373d8721d7ba79aa9d217a18fe40e475dff5395ccf532e0d15b26cc5"
+NATIVE_RUNTIME_ARGUMENTS = (
+    "--instruction-set",
+    "arm-thumb-v5tej",
+    "--optimize-size",
+    "z",
+    "--lto",
+    "--split-shell",
+    "--split-maintenance",
+    "--experimental-services",
+    "--experimental-threads",
+    "--experimental-objects",
+    "--experimental-hardware",
+    "--experimental-home-input",
+)
+
+
+def native_profile_budget(
+    core: Mapping[str, object], package: bytes, version: int
+) -> dict[str, object]:
+    """Bind the qualification recipe to the parsed package and actual Core budget."""
+    metadata = parse_runtime(package)
+    expected: dict[str, object] = {
+        "instruction_set": "arm-thumb-v5tej",
+        "optimization": "-Oz",
+        "lto": True,
+        "split_shell": True,
+        "split_maintenance": True,
+        "experimental_system_services": True,
+        "experimental_threads": True,
+        "experimental_objects": True,
+        "experimental_hardware": True,
+        "experimental_home_input": True,
+        "experimental_memory_reserve_pages": 0,
+    }
+    if any(core.get(key) != value for key, value in expected.items()):
+        raise ValueError("Native qualification Runtime does not match the explicit build recipe")
+    if metadata["format"] != 2 or metadata["module_version"] != version:
+        raise ValueError("Native qualification package has a different layout or version")
+    for key in ("sha256", "image_bytes", "bss_bytes", "module_version"):
+        if core.get(key) != metadata[key]:
+            raise ValueError("Native qualification receipt differs from packaged Runtime")
+    request = 64 + metadata["image_bytes"] + metadata["bss_bytes"] + 7
+    pages = (request + 4095) // 4096
+    if pages > 15:
+        raise ValueError("Native qualification Core exceeds its 15-page allocation budget")
+    return {
+        "module_version": version,
+        "core_bootstrap_request_bytes": request,
+        "core_pages": pages,
+        "core_page_limit": 15,
+        "allocation_source": "bootstrap/src/runtime.c:header_check; header+image+BSS+alignment",
+        "original_os_execution": False,
+        "physical_device_acceptance": False,
+    }
 
 
 def digest(path: Path) -> str:
@@ -60,9 +115,29 @@ def check_independent_links(
                 raise ValueError("Runtime compile command contains an application source")
             objects.add(Path(command[command.index("-o") + 1]).resolve())
     links = [command for command in commands if "-nostdlib" in command]
-    if len(links) != 1:
-        raise ValueError("Expected exactly one Runtime link command")
-    linked = {Path(argument).resolve() for argument in links[0] if argument.endswith(".o")}
+    expected_modules = {"aspex-runtime.elf"}
+    if core.get("split_shell"):
+        expected_modules.add("aspex-shell.elf")
+    if core.get("split_maintenance"):
+        if not core.get("split_shell"):
+            raise ValueError("Split maintenance requires an independently linked Shell")
+        expected_modules.add("aspex-maintenance.elf")
+    if len(links) != len(expected_modules):
+        raise ValueError("Runtime link count differs from its module recipe")
+    if len(expected_modules) > 1:
+        destinations = [Path(command[command.index("-o") + 1]).resolve() for command in links]
+        if {path.name for path in destinations} != expected_modules or any(
+            path.parent != core_directory.resolve() for path in destinations
+        ):
+            raise ValueError("Runtime link destinations differ from its module recipe")
+    linked = set()
+    for command in links:
+        module_objects = {
+            Path(argument).resolve() for argument in command if argument.endswith(".o")
+        }
+        if not module_objects or not module_objects <= objects:
+            raise ValueError("Runtime module inputs differ from its independently compiled sources")
+        linked.update(module_objects)
     if (
         not linked
         or linked != objects
@@ -78,6 +153,7 @@ def check_independent_links(
     return {
         "runtime_has_no_app_objects": True,
         "runtime_linked_objects": sorted(path.name for path in linked),
+        "runtime_modules": sorted(expected_modules),
         "applications_have_no_runtime_objects": True,
         "independent_application_count": len(application_records),
     }
@@ -89,7 +165,25 @@ def main() -> int:
     parser.add_argument(
         "--out", type=Path, required=True, help="New directory for all build artifacts and logs"
     )
+    parser.add_argument(
+        "--profile",
+        choices=("default-arm", "native-qualification"),
+        default="default-arm",
+        help="explicit split 15-page mixed-code candidate, or the existing default ARM recipe",
+    )
+    parser.add_argument(
+        "--runtime-version",
+        type=lambda value: int(value, 0),
+        help="explicit AXRT module version for a native qualification candidate, e.g. 0x30131",
+    )
     args = parser.parse_args()
+    native = args.profile == "native-qualification"
+    if native and (
+        args.runtime_version is None or not 0x30100 <= args.runtime_version <= 0xFFFFFFFF
+    ):
+        parser.error("Native qualification requires an explicit 3.1-or-later --runtime-version")
+    if not native and args.runtime_version is not None:
+        parser.error("--runtime-version is only valid with --profile native-qualification")
     if sys.flags.optimize:
         parser.error("Use Python without -O so all underlying build checks remain enabled")
     stock = args.stock.resolve(strict=True) if args.stock else None
@@ -117,6 +211,7 @@ def main() -> int:
         "steps": steps,
         "original_os_execution_performed": False,
         "physical_device_write": False,
+        "build_profile": args.profile,
     }
     environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", LC_ALL="C")
 
@@ -160,7 +255,19 @@ def main() -> int:
             out / "runtime-build",
             "--dist",
             out / "runtime",
+            *(
+                (*NATIVE_RUNTIME_ARGUMENTS, "--version", hex(args.runtime_version))
+                if native
+                else ()
+            ),
         )
+        if native:
+            receipt["native_profile"] = native_profile_budget(
+                load_object(out / "runtime-build/build.json"),
+                (out / "runtime/aspex-runtime.axrt").read_bytes(),
+                args.runtime_version,
+            )
+            save()
         run(
             "bootstrap",
             "bootstrap/build.py",
@@ -168,6 +275,7 @@ def main() -> int:
             out / "bootstrap",
             "--recovery-runtime",
             out / "runtime/aspex-runtime.axrt",
+            *(("--experimental-home-input",) if native else ()),
         )
         run(
             "applications",
@@ -313,6 +421,12 @@ def main() -> int:
         if stock:
             artifact_paths.append(out / "firmware/aspex-runtime-rev19148.sb")
         artifact_paths += sorted((out / "apps").glob("*.axf"))
+        if native:
+            artifact_paths += [
+                out / "runtime-build" / (name + extension)
+                for name in ("aspex-shell", "aspex-maintenance")
+                for extension in (".axrt", ".elf")
+            ]
         receipt["deliverable_sha256"] = {
             str(path.relative_to(out)): digest(path) for path in artifact_paths
         }

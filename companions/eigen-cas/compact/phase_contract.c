@@ -442,5 +442,55 @@ int cas_contract_entry(void) {
       !strstr(session, "a=quote(9)"))
     return 220;
   ++fixture_io_checks;
+  /* Both binding setters guard intrinsic constants. Substitution reaches the
+   * actual internal exp(1) symbol through ordinary supported input syntax. */
+  const char* reserved[] = {"a=99\npi=2",
+                            "a=99\npi(t)=t",
+                            "a=99\nfor(pi,1,2,a=pi)",
+                            "a=99\nfor(pi,2,1,a=pi)",
+                            "a=99\nsum(pi,1,2,pi)",
+                            "a=99\nproduct(pi,1,2,pi)",
+                            "a=99\nsubst(exp(1),pi,quote(pi=2))",
+                            "a=99\nsubst(exp(1),pi,quote(pi(t)=t))",
+                            "a=99\nsubst(exp(1),pi,quote(for(pi,1,2,a=pi)))",
+                            "a=99\nsubst(exp(1),pi,quote(sum(pi,1,2,pi)))",
+                            "a=99\nsubst(exp(1),pi,quote(product(pi,1,2,pi)))",
+                            "a=99\npi=pi"};
+  static char prior[CAS_SESSION_BYTES];
+  // Equal owned array extents preserve the complete session, including tail bytes.
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+  memcpy(prior, session, sizeof(prior));
+  for (unsigned i = 0; i < sizeof(reserved) / sizeof(*reserved); ++i) {
+    if (evaluate(reserved[i], CAS_ENGINE_HEAP_BUDGET, EIGEN_ERROR) ||
+        !strstr(view.answer, "pi and exp(1) are reserved constants") ||
+        memcmp(session, prior, sizeof(prior)))
+      return 300 + i;
+    ++fixture_cases;
+  }
+  const char* invalid_saved[] = {"a=quote(9)\npi=quote(2)\n",
+                                 "a=quote(9)\nsubst(exp(1),pi,quote(pi=2))\n"};
+  for (unsigned i = 0; i < sizeof(invalid_saved) / sizeof(*invalid_saved); ++i) {
+    strcpy(session, invalid_saved[i]);
+    if (evaluate("a+1", CAS_ENGINE_HEAP_BUDGET, EIGEN_ERROR) ||
+        !strstr(view.answer, "pi and exp(1) are reserved constants") ||
+        strcmp(session, invalid_saved[i]))
+      return 320 + i;
+    ++fixture_cases;
+  }
+  // Restore exactly the saved owned bytes after the deliberate invalid-import cases.
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+  memcpy(session, prior, sizeof(prior));
+  const struct {
+    const char* expression;
+    const char* answer;
+  } intrinsic_ok[] = {{"(pi,exp(1))", "(pi,exp(1))\n"},
+                      {"integral(exp(-x^2),x)", "1/2 pi^(1/2) erf(x)\n"},
+                      {"e=2\n(e,exp(1))", "(2,exp(1))\n"}};
+  for (unsigned i = 0; i < sizeof(intrinsic_ok) / sizeof(*intrinsic_ok); ++i) {
+    if (evaluate(intrinsic_ok[i].expression, CAS_ENGINE_HEAP_BUDGET, EIGEN_OK) ||
+        strcmp(view.answer, intrinsic_ok[i].answer))
+      return 330 + i;
+    ++fixture_cases;
+  }
   return 0;
 }
