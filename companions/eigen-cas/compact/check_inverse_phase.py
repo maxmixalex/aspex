@@ -13,7 +13,7 @@ import struct
 import subprocess
 import time
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Any
 
 from check_capacity import SAVED, STACK_BYTES, sha
 from check_engine import HERE, verify
@@ -59,10 +59,6 @@ LAYOUT_FIELDS = (
     "count",
     "elements",
 )
-
-
-class ScopedMachine(ArmMachine, Protocol):
-    def hook_del(self, handle: int) -> None: ...
 
 
 def inputs() -> list[dict[str, Any]]:
@@ -223,7 +219,7 @@ def prepare(build: Path, output: Path) -> tuple[Path, dict[str, Any]]:
 
 
 def execute(build: Path, elf_path: Path, evidence: dict[str, Any]) -> dict[str, Any]:
-    machine = cast(ScopedMachine, create_arm_machine(UC_ARCH_ARM, UC_MODE_ARM))
+    machine = create_arm_machine(UC_ARCH_ARM, UC_MODE_ARM)
     machine.ctl_set_cpu_model(UC_CPU_ARM_926)
     with elf_path.open("rb") as stream:
         elf = ELFFile(stream)
