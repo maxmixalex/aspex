@@ -6,6 +6,8 @@ actual differing sectors are written, secondary replicas first; each complete
 target is then read back. Use a stopped NAND copy. This never opens a physical
 USB device. Removing the Bootstrap requires a complete validated model migration
 receipt bound to the exact file archives, stopped NAND and image pair.
+Opt-in journal V1 supports bounded model-only continuation for non-stock targets;
+it refuses exact-stock/Bootstrap-removal jobs.
 """
 
 from __future__ import annotations
@@ -22,8 +24,16 @@ from typing import NotRequired, TypedDict
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from firmware.delta_image import SECTOR_BYTES, DeltaPlan, SectorRange, plan, ranges
 from migration.receipt import validate_model_receipt
-from tools.json_data import load_object, object_value
+from tools.json_data import load_object, object_value, str_value
 from tools.model_checkpoint import digest
+from tools.model_deploy_journal import (
+    Directory,
+    Journal,
+    TargetProof,
+    execute,
+    inventory,
+    validate_target_proof,
+)
 from tools.model_install import main as install
 from tools.model_protocol import RSPProtocol
 from tools.usb_updater import Host
@@ -244,9 +254,44 @@ def main() -> int:
     parser.add_argument("--migration-archive", type=Path, help="Exact file-level recovery archive")
     parser.add_argument("--migration-before", type=Path, help="Complete pre-migration file capture")
     parser.add_argument("--migration-after", type=Path, help="Complete post-migration file capture")
+    journal_modes = parser.add_mutually_exclusive_group()
+    journal_modes.add_argument("--journal-create", type=Path, help="New private model-only journal")
+    journal_modes.add_argument(
+        "--journal-resume", type=Path, help="Existing private model-only journal"
+    )
+    parser.add_argument("--journal-sha256", help="Exact immutable job SHA256 required for resume")
+    parser.add_argument(
+        "--journal-target-receipt",
+        type=Path,
+        help="Target candidate.json from the recognized image builder (create only)",
+    )
+    parser.add_argument(
+        "--journal-bootstrap-receipt",
+        type=Path,
+        help="Matching bootstrap/build.py build.json (create only)",
+    )
     args = parser.parse_args()
+    journal_path = args.journal_create or args.journal_resume
+    if bool(args.journal_resume) != bool(args.journal_sha256):
+        parser.error("--journal-resume requires --journal-sha256, which is only valid with resume")
     base, target = args.base.read_bytes(), args.target.read_bytes()
     proposed = plan(base, target)
+    if journal_path and proposed["target"]["exact_original_image"]:
+        parser.error("Journal V1 refuses exact-stock targets and Bootstrap removal")
+    proof: TargetProof | None = None
+    proof_paths = (args.journal_target_receipt, args.journal_bootstrap_receipt)
+    if args.journal_create:
+        if any(path is None for path in proof_paths):
+            parser.error("--journal-create requires both target image and Bootstrap build receipts")
+        proof = TargetProof(
+            args.journal_target_receipt.read_bytes(), args.journal_bootstrap_receipt.read_bytes()
+        )
+        try:
+            validate_target_proof(target, proposed["target"], proof)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            parser.error(str(error))
+    elif any(path is not None for path in proof_paths):
+        parser.error("Target build receipt options are only valid with --journal-create")
     try:
         migration = validate_removal_inputs(
             removes_bootstrap=(
@@ -273,13 +318,57 @@ def main() -> int:
             "Different SB policy/version/header profile; use a separately reviewed deployment path"
         )
 
+    source_paths = [
+        ROOT / "tools/model_deploy.py",
+        ROOT / "tools/model_deploy_journal.py",
+        ROOT / "tools/model_install.py",
+        ROOT / "tools/usb_updater.py",
+        ROOT / "tools/model_protocol.py",
+        ROOT / "tools/model_identity.py",
+        ROOT / "tools/model_checkpoint.py",
+        ROOT / "tools/json_data.py",
+        ROOT / "tools/run_resources.py",
+        ROOT / "firmware/delta_image.py",
+        ROOT / "firmware/build_image.py",
+        ROOT / "bootstrap/build.py",
+        ROOT / "catalog/tools/build_hooks.py",
+        ROOT / "firmware/compatibility.py",
+        ROOT / "firmware/host_load.py",
+        ROOT / "firmware/sb_gate.py",
+        ROOT / "firmware/profiles/rev19148.json",
+        ROOT / "firmware/updater_metadata.json",
+        ROOT / "emulator/sources.lock.json",
+    ]
+
+    def current_bindings() -> dict[str, str]:
+        result = {str(path.relative_to(ROOT)): digest(path) for path in source_paths}
+        result.update(updater=digest(args.updater), model=digest(args.binary))
+        if args.binary_receipt:
+            result["model_receipt"] = digest(args.binary_receipt)
+        return result
+
+    bindings = current_bindings() if journal_path else {}
+    directory: Directory | None = None
+    journal: Journal | None = None
+
     def session(
         rsp: RSPProtocol, out: Path, operation: str, firmware_path: Path
     ) -> dict[str, object]:
         if operation != "write-firmware":
             raise ValueError("Delta deployment is a write operation")
+        nonlocal journal
         h = Host(rsp, out)
         try:
+            if directory is not None:
+                report = load_object(out / "run.json")
+                if (
+                    current_bindings() != bindings
+                    or report["updater_sha256"] != bindings["updater"]
+                    or report["qemu_sha256"] != bindings["model"]
+                    or report["candidate_sha256"] != sha(target)
+                    or digest(args.base) != sha(base)
+                ):
+                    raise ValueError("Frozen model/source/image identities changed before transfer")
             if migration is not None:
                 validate_copied_removal_seed(out, migration)
                 h.log["bootstrap_removal_migration"] = migration
@@ -288,7 +377,34 @@ def main() -> int:
                 raise RuntimeError("Physical host model access unavailable")
             h.enumerate()
             h.scsi(bytes.fromhex("120000002400"), 36)
-            transfer(h, base, target, proposed)
+            if directory is not None:
+                if journal is None:
+                    if (
+                        proof is None
+                        or args.journal_target_receipt.read_bytes() != proof.image_receipt
+                        or args.journal_bootstrap_receipt.read_bytes() != proof.bootstrap_receipt
+                    ):
+                        raise ValueError("Target proof inputs changed before initial publication")
+                    table, before = inventory(h, proposed["span_sectors"] * SECTOR_BYTES)
+                    report = load_object(out / "run.json")
+                    nand = object_value(report["nand"], "working NAND")
+                    journal = Journal.create(
+                        directory,
+                        base,
+                        target,
+                        table,
+                        before,
+                        bindings,
+                        {
+                            "source_sha256": str_value(report["seed_sha256"]),
+                            "copied_nand_sha256": str_value(nand["before_sha256"]),
+                        },
+                        proof,
+                    )
+                print(json.dumps({"journal_job_sha256": journal.job.digest}), flush=True)
+                execute(h, journal)
+            else:
+                transfer(h, base, target, proposed)
             h.log["first_failure"] = None
         except (OSError, RuntimeError, ValueError, struct.error) as error:
             h.log["first_failure"] = repr(error)
@@ -332,6 +448,9 @@ def main() -> int:
             for path in [
                 Path(__file__),
                 ROOT / "firmware/delta_image.py",
+                ROOT / "firmware/build_image.py",
+                ROOT / "bootstrap/build.py",
+                ROOT / "catalog/tools/build_hooks.py",
                 ROOT / "firmware/compatibility.py",
                 ROOT / "firmware/host_load.py",
                 ROOT / "firmware/profiles/rev19148.json",
@@ -344,7 +463,20 @@ def main() -> int:
             str(path.relative_to(ROOT)): digest(path)
             for path in sorted((ROOT / "migration").glob("*.py"))
         }
-    return install(argv, session_runner=session, report_metadata=metadata)
+    if journal_path:
+        metadata["mode"] = "compatible-system-sector-journal-v1"
+        metadata["journal_path"] = str(journal_path.absolute())
+        metadata["journal_sources"] = bindings
+    try:
+        if journal_path:
+            directory = Directory(journal_path, create=bool(args.journal_create))
+            if args.journal_resume:
+                journal = Journal.load(directory, base, target, bindings, args.journal_sha256)
+                metadata["journal_job_sha256"] = journal.job.digest
+        return install(argv, session_runner=session, report_metadata=metadata)
+    finally:
+        if directory is not None:
+            directory.close()
 
 
 if __name__ == "__main__":

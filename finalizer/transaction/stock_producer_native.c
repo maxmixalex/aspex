@@ -9,8 +9,23 @@ static void words(uint32_t* out, uint32_t address, uint32_t count) {
   for (uint32_t i = 0; i < count; ++i)
     out[i] = word(address + i * 4u);
 }
+/* The caller has already masked both IRQ and FIQ through the original
+ * critical-section API. Only r0-r2 are used while the FIQ bank is selected;
+ * no stack access or banked r8-r14 value escapes that mode. */
+__attribute__((naked, noinline)) static uint32_t fiq_stack(void) {
+  __asm__ volatile("mrs r1, cpsr\n"
+                   "bic r2, r1, #31\n"
+                   "orr r2, r2, #17\n"
+                   "msr cpsr_c, r2\n"
+                   "mov r0, sp\n"
+                   "msr cpsr_c, r1\n"
+                   "bx lr\n");
+}
 int32_t ax_spf_capture(struct ax_stock_producer_snapshot* s) {
-  if (!s || ax_swc_capture(&s->workers))
+  uint32_t cpsr;
+  __asm__ volatile("mrs %0, cpsr" : "=r"(cpsr));
+  /* A partial mask cannot make the temporary FIQ-bank read atomic. */
+  if (!s || (cpsr & 255u) != 0xd3u || ax_swc_capture(&s->workers))
     return -1;
   s->control = word(0x80000020u);
   /* STAT is observational. Reading VECTOR would acknowledge an interrupt. */
@@ -53,6 +68,10 @@ int32_t ax_spf_capture(struct ax_stock_producer_snapshot* s) {
   for (uint32_t i = 0; i < 4; ++i)
     s->dcp_sema[i] = word(0x80028110u + i * 64u);
   s->dcp_csc = word(0x80028300u);
+  __asm__ volatile("mrc p15, 0, %0, c1, c0, 0" : "=r"(s->protection_cpu[0]));
+  __asm__ volatile("mrc p15, 0, %0, c2, c0, 0" : "=r"(s->protection_cpu[1]));
+  __asm__ volatile("mrc p15, 0, %0, c3, c0, 0" : "=r"(s->protection_cpu[2]));
+  s->protection_cpu[3] = fiq_stack();
   return 0;
 }
 int32_t ax_spf_enable(uint32_t source, uint32_t enabled) {

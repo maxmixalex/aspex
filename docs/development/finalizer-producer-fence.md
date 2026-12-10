@@ -43,3 +43,39 @@ None of the rows below is a physical-device acceptance claim. Rev19148 firmware 
 | External producers and final restoration | A sealed observer and fixed host-input policy can exclude model injection; the read-only return requires closed native FS and worker ownership | Power removal, physical reset and external/debug writes are not prevented. A destructive transaction still needs durable intent, recovery and an independently reviewed original handoff |
 
 The next model observer must separately prove the actual IRQ, worker and FS stages, complete masked-source snapshots, natural collector completion, exact reverse restoration, and a bound measured from the model's original free-running counter. Even a successful run would remain model evidence under the frozen host-input policy.
+
+## Original-model refusal and protection capture
+
+The December 10 r5 observation reached the original boot-quiet stage successfully,
+then refused producer acquisition at stage 15 with `AX_REMOVAL_E_CONFLICT`.
+No original filesystem I/O, IRQ ownership or worker ownership had begun. The
+closed model receipt retains the failure, the changed startup NAND copy and the
+unchanged source seed; it is not an acceptance checkpoint.
+
+An independent replay of the exact captured bytes through the frozen ARM
+predicates isolates the refusal to the interrupt profile. The original
+`ICOLL_CTRL` was `0x700f0`: its four brownout sources retain their original FIQ
+routes. The tick flag was `0x30`, representing direct dispatch at priority three,
+rather than the old profile's assumed zero flag. Original registration and
+dispatcher instructions confirm that the high nibble stores the priority.
+Masking away that nibble or disabling brownout protection would not establish a
+valid producer fence.
+
+The native sampler now additionally records SCTLR, the translation-table base,
+domain access control and the actual banked FIQ stack pointer. It requires the
+original ARM SVC critical scope with both interrupt masks set (`0xd3`) before
+reading native state. Its bank inspection uses only shared registers, performs
+no stack access in FIQ mode and restores the original mode before returning.
+Controlled ARM execution checks distinct banked stacks, preserved FIQ LR,
+unchanged CP15 state and refusal of partial masks or other modes before any
+original-state read or output write.
+
+These new fields are observational. The current assessor still refuses FIQ
+routes. Its replacement requires a fresh model capture binding the active
+vector alias and table, exact original handler code, power globals, PMI stack
+and ring, scheduler state, and the original power-event subscriber tables.
+Offline original-instruction tests show that an owned, delayed-suspended PMI
+can receive an event without running, but the later state-three resume can
+schedule it and publish event `0x415`. Callback acceptance can leave an event
+pending; a return code alone does not prove completion. None of those results
+authorizes a destructive removal or a physical-device operation.

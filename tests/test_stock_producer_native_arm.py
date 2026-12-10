@@ -21,6 +21,7 @@ from elftools.elf.elffile import ELFFile
 from elftools.elf.sections import SymbolTableSection
 from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MODE_ARM
 from unicorn.arm_const import (
+    UC_ARM_REG_CP_REG,
     UC_ARM_REG_CPSR,
     UC_ARM_REG_LR,
     UC_ARM_REG_PC,
@@ -136,6 +137,13 @@ class ProducerMachine:
         self.uc.ctl_set_cpu_model(UC_CPU_ARM_926)
         self.uc.mem_map(0, 0x80000)
         self.uc.mem_map(0x80000000, 0x90000)
+        self.uc.reg_write(UC_ARM_REG_CPSR, 0xD1)
+        self.uc.reg_write(UC_ARM_REG_SP, 0x7FC)
+        self.uc.reg_write(UC_ARM_REG_CPSR, 0xD3)
+        cp_read = cast(Callable[[int, tuple[int, ...]], int], self.uc.reg_read)
+        self.initial_cpu = tuple(
+            cp_read(UC_ARM_REG_CP_REG, (15, 0, 0, n, 0, 0, 0)) for n in (1, 2, 3)
+        )
         self.code: list[tuple[int, int]] = []
         self.symbols: dict[str, int] = {}
         with image.open("rb") as stream:
@@ -216,9 +224,9 @@ class ProducerMachine:
         ):
             raise AssertionError(f"Sampler wrote outside its output/private stack: {address:#x}")
 
-    def call(self, name: str, first: int = OUTPUT, second: int = 0) -> int:
+    def call(self, name: str, first: int = OUTPUT, second: int = 0, cpsr: int = 0xD3) -> int:
         self.finished = False
-        self.uc.reg_write(UC_ARM_REG_CPSR, 0x93)
+        self.uc.reg_write(UC_ARM_REG_CPSR, cpsr)
         self.uc.reg_write(UC_ARM_REG_SP, STACK)
         self.uc.reg_write(UC_ARM_REG_LR, RETURN)
         self.uc.reg_write(UC_ARM_REG_R0, first)
@@ -226,7 +234,7 @@ class ProducerMachine:
         self.uc.emu_start(self.symbols[name], RETURN + 4, count=150000)
         if not self.finished or self.uc.reg_read(UC_ARM_REG_SP) != STACK:
             raise AssertionError("Native producer boundary did not return with its original stack")
-        if self.uc.reg_read(UC_ARM_REG_CPSR) & 255 != 0x93:
+        if self.uc.reg_read(UC_ARM_REG_CPSR) & 255 != cpsr:
             raise AssertionError("Native sampler altered IRQ mode/ownership")
         result = self.uc.reg_read(UC_ARM_REG_R0)
         return result if result < 0x80000000 else result - 0x100000000
@@ -268,6 +276,42 @@ class StockProducerNativeARM(unittest.TestCase):
         self.assertNotIn(0x80000000, machine.reads)
         self.assertNotIn(0x800300B0, machine.reads)
         self.assertFalse(machine.enable_calls)
+        cpu = struct.unpack(
+            "<4I", machine.uc.mem_read(OUTPUT + machine.fields["protection_cpu"], 16)
+        )
+        self.assertEqual(cpu[3], 0x7FC)
+        # CP15 values are observed, never configured to obtain a passing fence.
+        self.assertEqual(cpu[:3], machine.initial_cpu)
+        cp_read = cast(Callable[[int, tuple[int, ...]], int], machine.uc.reg_read)
+        self.assertEqual(
+            tuple(cp_read(UC_ARM_REG_CP_REG, (15, 0, 0, n, 0, 0, 0)) for n in (1, 2, 3)),
+            machine.initial_cpu,
+        )
+
+    def test_partial_mask_or_wrong_mode_refuses_before_native_reads(self) -> None:
+        for cpsr in (0x13, 0x93, 0x53, 0xD2, 0xDF):
+            with self.subTest(cpsr=cpsr):
+                machine = ProducerMachine(self.image)
+                self.assertLess(machine.call("ax_spf_capture", cpsr=cpsr), 0)
+                self.assertEqual(machine.continuity_calls, 0)
+                self.assertFalse(machine.reads)
+                self.assertFalse(machine.enable_calls)
+                self.assertEqual(machine.uc.mem_read(OUTPUT, machine.size), b"\xa7" * machine.size)
+
+    def test_banked_fiq_stack_is_observed_without_changing_either_stack(self) -> None:
+        machine = ProducerMachine(self.image)
+        machine.uc.reg_write(UC_ARM_REG_CPSR, 0xD1)
+        machine.uc.reg_write(UC_ARM_REG_SP, 0x72C)
+        machine.uc.reg_write(UC_ARM_REG_LR, 0x12345678)
+        machine.uc.reg_write(UC_ARM_REG_CPSR, 0xD3)
+        self.assertEqual(machine.call("ax_spf_capture"), 0)
+        cpu = struct.unpack(
+            "<4I", machine.uc.mem_read(OUTPUT + machine.fields["protection_cpu"], 16)
+        )
+        self.assertEqual(cpu[3], 0x72C)
+        machine.uc.reg_write(UC_ARM_REG_CPSR, 0xD1)
+        self.assertEqual(machine.uc.reg_read(UC_ARM_REG_SP), 0x72C)
+        self.assertEqual(machine.uc.reg_read(UC_ARM_REG_LR), 0x12345678)
 
     def test_continuity_failure_prevents_controller_access(self) -> None:
         machine = ProducerMachine(self.image, continuity_error=True)

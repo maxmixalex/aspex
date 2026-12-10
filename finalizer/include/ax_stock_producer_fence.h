@@ -15,6 +15,10 @@ struct ax_stock_producer_snapshot {
   uint32_t dma[2][8][4]; /* NEXT, SEMA, DEBUG1, DEBUG2 for every APBH/APBX channel */
   uint32_t dma_config[2], dma_control[2], usb[18], gpmi, gpmi_debug, ecc, lcd[2], dcp_sema[4],
       dcp_csc;
+  /* Observation only until the complete original protection path is bound.
+   * SCTLR, translation table base, domain access control, banked FIQ SP.
+   * Capturing these does not admit any FIQ route in the current assessor. */
+  uint32_t protection_cpu[4];
 };
 struct ax_stock_producer_fence {
   uint32_t initialized, busy, ready, poisoned, sequence, anchored, released, delivered_seen;

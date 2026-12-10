@@ -116,16 +116,23 @@ A surviving ordinary Aspex S replica is forbidden at that point.
 首次原数据变更前先完成 F 的三副本校验和独立启动。最后恢复中断时只能留下 F/O 组合：
 F 继续隔离，O 只读取已经验证为原厂兼容的数据，不能残留会重新 ensure Aspex 的 S。
 
-The current `tools/model_deploy.py` preflight requires every base replica to
-match the complete base image; it does **not** implement mixed-replica/torn-write
-resume. A future updater continuation must bind the previously verified drive
-table and exact changed-sector set, save an external progress record before each
-write batch, and read back all replicas. Unexpected bytes cannot be silently
-treated as a new base. This is a separate model/physical transport gate.
+The default `tools/model_deploy.py` preflight still requires every replica to
+match the complete base image. Its opt-in [model journal V1](model-deploy-journal-v1.md)
+now implements a bounded host continuation protocol for positively recognized
+Bootstrap builds with matched image/build receipts: exact complete drive table and replica preimages, derived changed-sector
+batches, external durable intent before each C123 batch, and complete target
+readback. Only the recorded pending extent may contain torn bytes. Synthetic host
+fault contracts cover the implementation; actual original-model acceptance is
+still separate. V1 explicitly refuses exact-stock targets and Bootstrap removal,
+so mixed F/O restoration in the table above remains a required future gate with
+immutable terminal-state and user-data proofs. The existing exact-stock migration
+receipt requirement is unchanged.
 
-现有 updater 主机流程不支持把混合副本当作正常 base 直接续写。断电续传必须单独实现
-并验证：精确 drive 表、变更扇区集合、每批写前的外部持久日志、全副本读回；不能默许
-第三种未知字节或把系统更新成功与首次独立冷启混为一谈。
+默认 updater 主机流程仍要求三个完整 base 副本。可选 model journal V1 只允许同一已绑定
+任务的非原厂目标续传：精确 drive 表与各副本前像、推导的变更扇区、每批写前外部持久
+intent、完整目标读回。仅当前 pending 范围可含撕裂字节。现有验证为合成主机故障测试，
+原始模型组合验收仍需单独完成；V1 明确拒绝恢复原厂及移除 Bootstrap，不能用来放行
+上表 F/O 混合状态或代替用户数据和 terminal 证明。
 
 ## Device state machine / 设备状态机
 
