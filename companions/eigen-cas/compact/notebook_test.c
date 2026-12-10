@@ -182,6 +182,7 @@ static const struct ax_api api = {.magic = AX_API_MAGIC,
                                   .pixel = pixel,
                                   .line = line,
                                   .key_wait = key_wait};
+static char checkpoint_buffer[CAS_MATH_CHECKPOINT_BYTES];
 static struct cas_view value, recalled, before;
 static char definitions[CAS_SESSION_BYTES], restored[CAS_SESSION_BYTES];
 static void unchanged(struct cas_notebook* book, const char* expression, unsigned restore,
@@ -215,6 +216,7 @@ static void ui_contract(void) {
   value = (struct cas_view){.magic = CAS_PHASE_MAGIC,
                             .version = CAS_PHASE_VERSION,
                             .bytes = sizeof(value),
+                            .math_checkpoint = checkpoint_buffer,
                             .initialized = 1,
                             .heap_budget = CAS_ENGINE_HEAP_BUDGET,
                             .matrix_rows = 2,

@@ -421,6 +421,7 @@ if "ui" in modules:
     sources = [
         HERE / "supervisor.c",
         HERE / "session.c",
+        HERE / "checkpoint.c",
         HERE / "runtime.c",
         HERE / "format.c",
         PORT / "history.c",

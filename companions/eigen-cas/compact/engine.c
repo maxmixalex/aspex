@@ -36,7 +36,7 @@ int32_t cas_engine_entry(const struct ax_api* api, const struct cas_host* host,
       !memchr(request->view->expression, 0, sizeof(request->view->expression)) ||
       !memchr(request->session, 0, request->session_capacity) ||
       !memchr(request->view->answer, 0, sizeof(request->view->answer)) ||
-      request->view->evaluation_mode > CAS_BINDING_SOURCE)
+      request->view->evaluation_mode > CAS_BINDING_SOURCE || request->view->math_checkpoint)
     return AX_E_ABI;
   int binding_only = request->view->evaluation_mode == CAS_BINDING_SOURCE;
   if (binding_only &&

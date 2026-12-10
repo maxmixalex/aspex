@@ -389,7 +389,7 @@ static int natural_checkpoint(void) {
     return AXM_OK;
   size_t bytes;
   int status =
-      axme_checkpoint_export(&editor, view->math_checkpoint, sizeof(view->math_checkpoint), &bytes);
+      axme_checkpoint_export(&editor, view->math_checkpoint, CAS_MATH_CHECKPOINT_BYTES, &bytes);
   if (!status)
     view->math_checkpoint_bytes = (uint32_t)(bytes - 1u);
   return status;
@@ -1508,9 +1508,12 @@ static int bounded(const char* value, size_t capacity) {
       return 1;
   return 0;
 }
+static int overlaps(const void* left, size_t left_bytes, const void* right, size_t right_bytes) {
+  uintptr_t a = (uintptr_t)left, b = (uintptr_t)right;
+  return a >= b ? a - b < right_bytes : b - a < left_bytes;
+}
 static int source_overlaps(const char* source, const void* target, size_t extent) {
-  uintptr_t a = (uintptr_t)source, b = (uintptr_t)target;
-  return a >= b ? a - b < extent : b - a < strlen(source) + 1u;
+  return overlaps(source, strlen(source) + 1u, target, extent);
 }
 static int32_t leave(int32_t request) {
   close_objects();
@@ -1542,7 +1545,7 @@ static int valid_view(void) {
   if (view->initialized > 1 || !bounded(view->expression, sizeof(view->expression)) ||
       !bounded(view->answer, sizeof(view->answer)) ||
       !bounded(view->message, sizeof(view->message)) || view->function_mode > 6 ||
-      view->math_checkpoint_bytes >= sizeof(view->math_checkpoint) ||
+      !view->math_checkpoint || view->math_checkpoint_bytes >= CAS_MATH_CHECKPOINT_BYTES ||
       (view->math_checkpoint_bytes && view->math_checkpoint[view->math_checkpoint_bytes]) ||
       view->natural > 1 || view->result_text > 1 || view->save_failed > 1 ||
       view->notebook_available > 1 || view->notebook_pending > 1 || view->result_valid > 1 ||
@@ -1587,8 +1590,13 @@ int32_t cas_ui_entry_preview(const struct ax_api* input_api, struct cas_view* st
       !input_api->managed_surface || !input_api->line || !input_api->pixel ||
       !input_api->key_wait || !state || state->magic != CAS_PHASE_MAGIC ||
       state->version != CAS_PHASE_VERSION || state->bytes != sizeof(*state) ||
-      (session && !bounded(session, CAS_SESSION_BYTES)) ||
+      !state->math_checkpoint || (session && !bounded(session, CAS_SESSION_BYTES)) ||
       (source && !bounded(source, CAS_ANSWER_BYTES)))
+    return AX_E_ARGUMENT;
+  if (overlaps(state->math_checkpoint, CAS_MATH_CHECKPOINT_BYTES, state, sizeof(*state)) ||
+      (session &&
+       overlaps(state->math_checkpoint, CAS_MATH_CHECKPOINT_BYTES, session, CAS_SESSION_BYTES)) ||
+      (source && source_overlaps(source, state->math_checkpoint, CAS_MATH_CHECKPOINT_BYTES)))
     return AX_E_ARGUMENT;
   if (source && (source_overlaps(source, state, sizeof(*state)) ||
                  (session && source_overlaps(source, session, CAS_SESSION_BYTES))))
@@ -1605,6 +1613,7 @@ int32_t cas_ui_entry_preview(const struct ax_api* input_api, struct cas_view* st
     *view = (struct cas_view){.magic = CAS_PHASE_MAGIC,
                               .version = CAS_PHASE_VERSION,
                               .bytes = sizeof(*view),
+                              .math_checkpoint = view->math_checkpoint,
                               .initialized = 1,
                               .natural = 1,
                               .heap_budget = CAS_ENGINE_HEAP_BUDGET,

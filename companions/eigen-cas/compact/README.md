@@ -338,3 +338,28 @@ D/Q/Ans publication, module lifecycle failures and measured full-arena bounds.
 session replay. CI and the isolated corresponding-source rebuild execute the
 independent leaf oracle, full engine/ARM eigensolver phases and bit-level
 decimal replay checks before packaging these resources.
+
+### Editor checkpoint lifetime
+
+Private phase version `0x00010009` keeps the natural editor's full 8192-byte
+serialized checkpoint capacity. Its buffer is owned by the supervisor rather
+than embedded in the always-resident view. Before UI entry the supervisor grows
+the buffer to full capacity. Between UI and engine phases it retains the exact
+used bytes plus their terminator; an empty checkpoint needs no allocation.
+Neither the source, session, answer nor 32/48 KiB engine limits change.
+
+The UI borrows that full buffer only until its synchronous return. The engine
+receives a null checkpoint pointer and rejects a nonnull one before evaluation.
+Saved draft encoding is unchanged. A failed shrink allocation preserves the
+existing bytes and capacity; a failed grow exits without entering another UI.
+Any failed release transfers remaining cleanup to Core and forbids another
+phase. This is explicit allocation lifetime management, not transparent paging,
+and it does not promise that every full-size editor state fits available RAM.
+
+The buffer's 8192-byte API payload is not a physical two-page promise: scope
+and original allocator headers can make it occupy three 4 KiB pages. A measured
+11-page resident AXF plus that full buffer can therefore use 14 pages during UI,
+versus the earlier 13-page AXF with its embedded checkpoint. Engine-phase savings
+must be assessed alongside UI tree/undo/history peaks, and a failed shrink keeps
+the larger owner. Original-OS page observations are required for acceptance;
+synthetic API byte counts alone do not establish physical availability.

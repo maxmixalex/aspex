@@ -8,22 +8,37 @@ workspace limits, and the exact result `16777216`. The matrix contains 576
 binary64 values and occupies 4608 logical bytes. No input-specific algorithm
 or smaller matrix is selected for the comparison.
 
-The qualification on production source `1abe18098c8f9a27716fdb2ece13461e4d2a3424`
-uses GCC 14.2.1, `--jobs 1`, and the final intrinsic PI/E guards. Each build
+The qualification on production source `df440250210c3ed29f80f53ea51bf889e6a520f1`
+uses GCC 14.2.1, `--jobs 1`, the final intrinsic PI/E guards, and the supervisor
+checkpoint owner. Each build
 receipt binds its source, compiler options, complete resources and module
 bytes. `matrix_profile.py` separately compiles the observation layout and binds
 it to the exact production engine ELF.
 
 | Policy | Engine allocation request | Nominal 4096-byte pages | Numeric owner bytes | Logical page reads / writes |
 | --- | ---: | ---: | ---: | ---: |
-| `auto` | 135071 | 33 | 4608 | 0 / 0 |
-| `paged` | 134983 | 33 | 1448 | 111 / 9 |
-| `legacy-paged` | 134879 | 33 | 1256 | 270 / 154 |
+| `auto` | 135087 | 33 | 4608 | 0 / 0 |
+| `paged` | 134999 | 33 | 1448 | 111 / 9 |
+| `legacy-paged` | 134895 | 33 | 1256 | 270 / 154 |
 
 The page column rounds the engine request only. It does not establish the
 original allocator's actual charge or available contiguous pool space. The
-production app requests 52928 bytes in all three builds. The auto engine has
-only 97 bytes of nominal margin below 33 pages.
+production app declares 44536 bytes for its image, BSS and stack in all three
+builds; the allocator request includes 31 alignment bytes, for 44567 bytes
+(11 nominal pages, 489 bytes of margin). The auto engine has only 81 bytes of
+nominal margin below 33 pages. Dynamic checkpoint storage is separately owned
+and observed; it is not included in that resident app request.
+
+The public application ABI remains `0x10008`. The private synchronous phase
+contract is `0x10009`: the compiled view is 10448 bytes, the evaluation request
+is 56 bytes, and the supervisor checkpoint owner is 8 bytes. Each policy has
+its own exact ELF-bound phase and matrix observation layouts. The engine
+receives no checkpoint pointer. Between phases, the full 8192-byte UI owner
+normally shrinks to its exact used extent plus a terminator, or releases empty
+storage. A failed shrink allocation preserves the original full owner.
+
+The earlier three builds on `1abe180` remain separate preliminary evidence.
+Their resources and phase `0x10008` layouts are not reused for this comparison.
 
 `check_matrix_policies.py` passes 31 host cases with AddressSanitizer and
 UndefinedBehaviorSanitizer. All policies use the same 131072-byte host quota;
@@ -47,7 +62,8 @@ The matched production ARM modules also pass the reference input at both
 32768- and 49152-byte evaluator quotas. Their evaluator peaks are respectively
 24472, 21312 and 21120 bytes. All six runs return the exact result with zero
 retained RAM and file handles, balanced stack and preserved callee-saved
-registers. The synthetic provider deliberately splits I/O into short transfers:
+registers. The synthetic API peaks are 161584, 158352 and 158048 bytes,
+respectively. The synthetic provider deliberately splits I/O into short transfers:
 its callback reads/writes are `0/0`, `888/72` and `2160/1232`. These callback
 counts are distinct from logical page transfers and original filesystem calls.
 

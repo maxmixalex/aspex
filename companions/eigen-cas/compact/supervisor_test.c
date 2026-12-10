@@ -4,17 +4,50 @@
 #include "supervisor.c"
 #undef main
 #include <assert.h>
+#include <stdlib.h>
 
 static struct ax_api test_api;
 static unsigned scenario, steps, saves, module_live, loaded, unloaded, redrawn;
 static const char* home_text;
 static int token;
+static unsigned checkpoint_live, checkpoint_allocations, checkpoint_releases;
+static void* checkpoint_retained;
+static void* checkpoint_allocate(void* context, ax_u32 bytes) {
+  assert(context == &token && !module_live);
+  ++checkpoint_allocations;
+  if (scenario == 5 || (scenario == 6 && checkpoint_allocations == 3))
+    return NULL;
+  void* result = malloc(bytes);
+  assert(result);
+  ++checkpoint_live;
+  return result;
+}
+static ax_status checkpoint_release(void* context, void* data) {
+  assert(context == &token && !module_live && data && checkpoint_live);
+  ++checkpoint_releases;
+  if (scenario == 7 && checkpoint_releases == 1) {
+    checkpoint_retained = data;
+    return AX_E_IO;
+  }
+  free(data);
+  --checkpoint_live;
+  return AX_OK;
+}
 
 static int32_t test_ui(const struct ax_api* api, struct cas_view* state, char* definitions) {
   assert(api == &test_api && state == &view && module_live == 1);
+  assert(state->math_checkpoint == checkpoint.data &&
+         checkpoint.capacity == CAS_MATH_CHECKPOINT_BYTES);
   ++steps;
-  if (steps == 1)
+  if (steps == 1) {
+    memset(state->math_checkpoint, 'A', 48);
+    state->math_checkpoint[48] = 0;
+    state->math_checkpoint_bytes = 48;
     return CAS_UI_EVALUATE;
+  }
+  assert(state->math_checkpoint_bytes == 48 && strlen(state->math_checkpoint) == 48);
+  for (unsigned i = 0; i < 48; ++i)
+    assert(state->math_checkpoint[i] == 'A');
   if (steps == 2) {
     assert(!strcmp(definitions, "a=7\n"));
     assert(state->result_valid == (scenario != 1));
@@ -34,7 +67,7 @@ static int32_t test_ui(const struct ax_api* api, struct cas_view* state, char* d
 static int32_t test_engine(const struct ax_api* api, const struct cas_host* host,
                            struct cas_evaluation* evaluation) {
   assert(api == &test_api && host->bytes == sizeof(*host) && module_live == 2);
-  assert(evaluation->view == &view);
+  assert(evaluation->view == &view && !view.math_checkpoint && checkpoint.capacity == 49);
   assert(evaluation->session == session && evaluation->session_capacity == sizeof(session));
   for (unsigned i = 0; i < sizeof("a=7\n"); ++i)
     evaluation->session[i] = "a=7\n"[i];
@@ -109,17 +142,41 @@ static ax_u32 wait_key(ax_u32 timeout) {
   return AX_KEY_NONE;
 }
 int main(void) {
-  for (scenario = 0; scenario != 5; ++scenario) {
+  for (scenario = 0; scenario != 8; ++scenario) {
     view = (struct cas_view){0};
     session[0] = 0;
     generation = steps = saves = module_live = loaded = unloaded = redrawn = 0;
     home_text = NULL;
+    checkpoint_allocations = checkpoint_releases = 0;
+    checkpoint_retained = NULL;
     test_api = (struct ax_api){.context = &token,
+                               .mem_alloc = checkpoint_allocate,
+                               .mem_free = checkpoint_release,
                                .capabilities = scenario == 2 ? 0 : AX_CAP_HOME_INPUT,
                                .managed_surface = surface,
                                .managed_redraw = redraw,
                                .key_wait = wait_key};
     int result = application_main();
+    assert(!checkpoint.data && !view.math_checkpoint);
+    if (scenario == 7) {
+      assert(checkpoint_retained && checkpoint_live == 1);
+      free(checkpoint_retained); /* Core's final scope cleanup, never the supervisor retry. */
+      --checkpoint_live;
+      assert(result == AX_E_RESOURCE && steps == 1 && loaded == 1 && unloaded == 1 &&
+             redrawn == 1 && !home_text && !saves && checkpoint_releases == 2);
+      continue;
+    }
+    assert(!checkpoint_live);
+    if (scenario == 5) {
+      assert(result == AX_E_RESOURCE && !steps && !loaded && !unloaded && !redrawn && !home_text &&
+             !saves && checkpoint_allocations == 1);
+      continue;
+    }
+    if (scenario == 6) {
+      assert(result == AX_E_RESOURCE && steps == 1 && loaded == 2 && unloaded == 2 &&
+             redrawn == 1 && !home_text && !saves && checkpoint_allocations == 3);
+      continue;
+    }
     if (scenario == 4) {
       assert(result == AX_E_RESOURCE && steps == 1 && loaded == 2 && unloaded == loaded &&
              redrawn == 1 && !home_text && !saves);

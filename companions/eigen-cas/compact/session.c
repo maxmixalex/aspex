@@ -183,7 +183,7 @@ static size_t bounded_length(const char* data, size_t capacity) {
 static int draft_read(unsigned legacy, uint32_t generation, struct cas_view* view,
                       const unsigned char* expected) {
   const struct ax_api* api = aspex_api();
-  if (!api || !generation)
+  if (!api || !generation || (view && !view->math_checkpoint))
     return -1;
   ax_i32 file =
       api->file_open_named(api->context, draft_names[legacy][generation & 1u], AX_FILE_READ);
@@ -276,7 +276,7 @@ int cas_draft_stage(const struct cas_view* view, uint32_t generation) {
   if (lengths[0] >= CAS_EXPRESSION_BYTES || lengths[1] >= CAS_ANSWER_BYTES ||
       lengths[2] >= CAS_MATH_CHECKPOINT_BYTES || view->cursor > lengths[0] ||
       view->answer_page > CAS_ANSWER_BYTES ||
-      (lengths[2] && bounded_length(inputs[2], lengths[2] + 1u) != lengths[2]))
+      (lengths[2] && (!inputs[2] || bounded_length(inputs[2], lengths[2] + 1u) != lengths[2])))
     return -1;
   unsigned char header[64] = {'E', 'C', 'E', 'D'};
   put32(header + 4, 3);

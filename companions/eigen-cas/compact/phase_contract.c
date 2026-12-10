@@ -492,5 +492,20 @@ int cas_contract_entry(void) {
       return 330 + i;
     ++fixture_cases;
   }
+  /* A full UI checkpoint is never borrowed by the engine. Reject it before
+   * runtime setup, import, evaluation or any AST allocation. */
+  view.math_checkpoint = view.answer;
+  struct cas_evaluation invalid = {.version = CAS_PHASE_VERSION,
+                                   .bytes = sizeof(invalid),
+                                   .view = &view,
+                                   .session = session,
+                                   .session_capacity = sizeof(session),
+                                   .heap_budget = CAS_ENGINE_HEAP_BUDGET,
+                                   .work_limit = 1000000};
+  if (cas_evaluate_phase(&api, &invalid) != AX_E_ABI || invalid.live_bytes || invalid.peak_bytes ||
+      fixture_live || fixture_file_open)
+    return 340;
+  view.math_checkpoint = NULL;
+  ++fixture_cases;
   return 0;
 }

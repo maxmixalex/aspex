@@ -4,6 +4,13 @@
 #include <stdio.h>
 #include <string.h>
 int main(void) {
+  struct history prefixes = {0};
+  history_push(&prefixes, "a");
+  history_push(&prefixes, "ab");
+  history_push(&prefixes, "a");
+  history_push(&prefixes, "a");
+  assert(prefixes.count == 3 && !strcmp(prefixes.entry[0], "a") &&
+         !strcmp(prefixes.entry[1], "ab") && !strcmp(prefixes.entry[2], "a"));
   struct history h = {0}, restored = {0};
   for (unsigned i = 0; i < 12; ++i) {
     char s[16];

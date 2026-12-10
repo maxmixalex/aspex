@@ -11,6 +11,7 @@
 #include "runtime.h"
 #include "session.h"
 #include "draft.h"
+#include "checkpoint.h"
 #include "aspex_sdk.h"
 #include <string.h>
 struct phase_io {
@@ -162,6 +163,7 @@ int32_t cas_evaluate_phase(const struct ax_api* api, struct cas_evaluation* eval
 static struct cas_view view;
 static char session[CAS_SESSION_BYTES];
 static uint32_t generation;
+static struct cas_checkpoint checkpoint;
 static int32_t release_binding(const struct ax_api* api, char** source) {
   if (!*source)
     return AX_OK;
@@ -189,6 +191,15 @@ static int save(void) {
   return failed;
 }
 static void editor_defaults(void) {
+  uint32_t budget = view.heap_budget;
+  /* Preserve the restored command history and the supervisor's checkpoint
+   * owner, while resetting every editor/result flag, including future tail
+   * fields. These are bounded regions of the same complete view object. */
+  memset(&view.cursor, 0,
+         offsetof(struct cas_view, command_history) - offsetof(struct cas_view, cursor));
+  memset(&view.math_checkpoint_bytes, 0,
+         sizeof(view) - offsetof(struct cas_view, math_checkpoint_bytes));
+  view.heap_budget = budget;
   strcpy(view.expression, "1/3+1/6");
   strcpy(view.answer, "Try 1/3+1/6, factor(x^4-1), d(x^3,x)");
   view.cursor = 7;
@@ -196,18 +207,16 @@ static void editor_defaults(void) {
   view.result_selection = view.input_selection = 0xffffu;
   view.natural = 1;
   view.math_checkpoint[0] = 0;
-  view.math_checkpoint_bytes = view.input_flags = view.result_valid = 0;
-  view.result_text = view.answer_page = view.function_mode = view.selected = view.replace_end = 0;
-  view.answer_approximate = view.answer_is_ans = view.evaluation_mode = 0;
-  view.error_active = 0;
   view.error_offset = UINT32_MAX;
-  view.binding_begin = view.binding_length = view.binding_choice = view.binding_action = 0;
-  view.binding_status = 0;
 }
+
 int main(void) {
   const struct ax_api* api = aspex_api();
   if (!api || !api->managed_surface || !api->managed_redraw || !api->key_wait)
     return 1;
+  if (cas_checkpoint_resize(api, &checkpoint, 0, CAS_MATH_CHECKPOINT_BYTES) != AX_OK)
+    return AX_E_RESOURCE;
+  view.math_checkpoint = checkpoint.data;
   view.magic = CAS_PHASE_MAGIC;
   view.version = CAS_PHASE_VERSION;
   view.bytes = sizeof(view);
@@ -252,12 +261,19 @@ int main(void) {
   int result = 0;
   char* binding_source = NULL;
   for (;;) {
+    result = cas_checkpoint_resize(api, &checkpoint, view.math_checkpoint_bytes,
+                                   CAS_MATH_CHECKPOINT_BYTES);
+    view.math_checkpoint = checkpoint.data;
+    if (result != AX_OK)
+      break;
     struct ax_overlay module = {0};
     result = ax_overlay_load(api, cas_ui_asset.path, &cas_ui_asset.identity, &module);
     // AXRT loader checked the pinned image and published this owned entry.
     int32_t request =
         // NOLINTNEXTLINE(performance-no-int-to-ptr)
         result == AX_OK ? ((cas_ui_fn)module.entry)(api, &view, session, binding_source) : result;
+    if (view.math_checkpoint != checkpoint.data)
+      request = AX_E_ABI;
     int32_t released = ax_overlay_unload(api, &module);
     if (released != AX_OK || request < 0) {
       result = released != AX_OK ? released : request;
@@ -268,6 +284,12 @@ int main(void) {
       break;
     }
     if (request == CAS_UI_EVALUATE || request == CAS_UI_DISPLAY || request == CAS_UI_BINDING) {
+      result =
+          cas_checkpoint_resize(api, &checkpoint, view.math_checkpoint_bytes,
+                                view.math_checkpoint_bytes ? view.math_checkpoint_bytes + 1u : 0);
+      view.math_checkpoint = checkpoint.data;
+      if (result != AX_OK)
+        break;
       if (request == CAS_UI_BINDING && !binding_source) {
         if (api->mem_alloc && api->mem_free)
           binding_source = api->mem_alloc(api->context, CAS_ANSWER_BYTES);
@@ -294,7 +316,10 @@ int main(void) {
                                           0,
                                           request == CAS_UI_BINDING ? binding_source : NULL,
                                           request == CAS_UI_BINDING ? CAS_ANSWER_BYTES : 0};
+      /* No engine operation can read, mutate or retain the editor checkpoint. */
+      view.math_checkpoint = NULL;
       result = cas_evaluate_phase(api, &evaluation);
+      view.math_checkpoint = checkpoint.data;
       if (request == CAS_UI_EVALUATE)
         view.result_valid = result == AX_OK && evaluation.status == 0;
       if (result != AX_OK)
@@ -331,6 +356,9 @@ int main(void) {
     }
   }
   if (release_binding(api, &binding_source) != AX_OK)
+    result = AX_E_RESOURCE;
+  view.math_checkpoint = NULL;
+  if (cas_checkpoint_destroy(api, &checkpoint) != AX_OK)
     result = AX_E_RESOURCE;
   if (api->managed_redraw(api->context) != AX_OK)
     return 2;

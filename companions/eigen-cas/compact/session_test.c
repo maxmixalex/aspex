@@ -50,7 +50,11 @@ const struct ax_api* aspex_api(void) {
 }
 static void draft_transport(void) {
   static struct cas_view original, recovered;
+  static char original_checkpoint[CAS_MATH_CHECKPOINT_BYTES];
+  static char recovered_checkpoint[CAS_MATH_CHECKPOINT_BYTES];
+  recovered.math_checkpoint = recovered_checkpoint;
   original = (struct cas_view){.natural = 1,
+                               .math_checkpoint = original_checkpoint,
                                .input_flags = 3,
                                .result_valid = 1,
                                .answer_approximate = 1,
@@ -72,6 +76,7 @@ static void draft_transport(void) {
   assert(cas_draft_load(&recovered, 1) == 0);
   assert(!cas_draft_stage(&original, 1));
   memset(&recovered, 0xcc, sizeof(recovered));
+  recovered.math_checkpoint = recovered_checkpoint;
   assert(cas_draft_load(&recovered, 1) == 1);
   assert(!strcmp(original.expression, recovered.expression) &&
          !strcmp(original.answer, recovered.answer) &&
@@ -101,6 +106,7 @@ static void draft_transport(void) {
     read_calls = 0;
     fail_read_at = (int)(fail * 11u);
     memset(&recovered, 0xcc, sizeof(recovered));
+    recovered.math_checkpoint = recovered_checkpoint;
     assert(cas_draft_load(&recovered, 3) == -1 && !opened);
     assert((unsigned char)recovered.expression[0] == 0xcc); /* Validation precedes copy. */
     fail_read_at = 0;
@@ -152,7 +158,9 @@ static void session_migration(void) {
   FILE* old = fopen("session.1.cas", "wb");
   assert(old && fwrite(old_header, 1, sizeof(old_header), old) == sizeof(old_header) &&
          fwrite(old_text, 1, sizeof(old_text) - 1u, old) == sizeof(old_text) - 1u && !fclose(old));
-  struct cas_view draft = {.natural = 0, .matrix_rows = 2, .matrix_columns = 2}, restored;
+  char restored_checkpoint[CAS_MATH_CHECKPOINT_BYTES];
+  struct cas_view draft = {.natural = 0, .matrix_rows = 2, .matrix_columns = 2};
+  struct cas_view restored = {.math_checkpoint = restored_checkpoint};
   strcpy(draft.expression, "old draft");
   assert(!cas_draft_stage(&draft, 1));
   unsigned char old_draft[128];

@@ -4,6 +4,7 @@
 #include "objects.h"
 #include <string.h>
 
+static char checkpoint_buffer[CAS_MATH_CHECKPOINT_BYTES];
 static struct cas_view view;
 static unsigned char raster[127][256];
 static const ax_u32* keys;
@@ -231,6 +232,7 @@ static int run(const ax_u32* sequence, unsigned count) {
   view = (struct cas_view){.magic = CAS_PHASE_MAGIC,
                            .version = CAS_PHASE_VERSION,
                            .bytes = sizeof(view),
+                           .math_checkpoint = checkpoint_buffer,
                            .initialized = 1,
                            .expression = "1/3+1/6",
                            .cursor = 7,

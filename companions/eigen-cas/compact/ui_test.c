@@ -325,9 +325,14 @@ static void capture(const char* name) {
   assert(fwrite(raster, 1, sizeof(raster), output) == sizeof(raster));
   assert(fclose(output) == 0);
 }
+static char checkpoint_fixture[512][CAS_MATH_CHECKPOINT_BYTES];
+static unsigned checkpoint_count;
 static struct cas_view fresh(void) {
-  struct cas_view view = {
-      .magic = CAS_PHASE_MAGIC, .version = CAS_PHASE_VERSION, .bytes = sizeof(view)};
+  assert(checkpoint_count < 512);
+  struct cas_view view = {.magic = CAS_PHASE_MAGIC,
+                          .version = CAS_PHASE_VERSION,
+                          .bytes = sizeof(view),
+                          .math_checkpoint = checkpoint_fixture[checkpoint_count++]};
   const ax_u32 save[] = {AX_KEY_F5};
   assert(run(&view, save, 1) == CAS_UI_SAVE);
   assert(view.natural && view.math_checkpoint_bytes); /* New default is structured. */
@@ -337,8 +342,7 @@ static struct cas_view fresh(void) {
 }
 static void natural_store(struct cas_view* view, struct axme_editor* editor) {
   size_t bytes;
-  assert(!axme_checkpoint_export(editor, view->math_checkpoint, sizeof(view->math_checkpoint),
-                                 &bytes));
+  assert(!axme_checkpoint_export(editor, view->math_checkpoint, CAS_MATH_CHECKPOINT_BYTES, &bytes));
   view->math_checkpoint_bytes = (unsigned)(bytes - 1);
   view->natural = 1;
 }
@@ -1295,6 +1299,12 @@ int main(void) {
   view = keyboard;
   unsigned before_calls = surface_calls;
   struct cas_view bad = view;
+  bad.math_checkpoint = NULL;
+  assert(cas_ui_entry(&api, &bad) == AX_E_ARGUMENT && surface_calls == before_calls);
+  bad = view;
+  bad.math_checkpoint = bad.answer;
+  assert(cas_ui_entry(&api, &bad) == AX_E_ARGUMENT && surface_calls == before_calls);
+  bad = view;
   bad.cursor = 999;
   assert(cas_ui_entry(&api, &bad) == AX_E_TYPE && surface_calls == before_calls);
   bad = view;
@@ -1310,6 +1320,9 @@ int main(void) {
   assert(cas_ui_entry(&api, &bad) == AX_E_TYPE);
   bad = view;
   natural_view(&bad, AXM_FRACTION);
+  char rejected_checkpoint[CAS_MATH_CHECKPOINT_BYTES];
+  memcpy(rejected_checkpoint, bad.math_checkpoint, bad.math_checkpoint_bytes + 1u);
+  bad.math_checkpoint = rejected_checkpoint;
   bad.math_checkpoint[0] = '?';
   assert(cas_ui_entry(&api, &bad) == AX_E_TYPE);
   bad = view;
@@ -1321,7 +1334,7 @@ int main(void) {
   display_error = 1;
   assert(cas_ui_entry(&api, &view) == AX_E_IO && !restored);
   printf("CAS UI phases, menus, physical operators, exact reuse, and EN/zh font contracts passed; "
-         "pointer-free view=%zu bytes; restores=%u\n",
+         "supervisor-borrowed checkpoint; view=%zu bytes; restores=%u\n",
          sizeof(view), restored);
   return 0;
 }

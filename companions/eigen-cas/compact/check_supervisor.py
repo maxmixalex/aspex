@@ -28,10 +28,21 @@ def main() -> None:
         subprocess.run(
             [str(lifecycle)], env={**os.environ, "ASAN_OPTIONS": "detect_leaks=0"}, check=True
         )
+        checkpoint = Path(directory) / "checkpoint"
+        checkpoint_command = compile_command(checkpoint, args.build.resolve())
+        checkpoint_command[checkpoint_command.index(str(HERE / "rule_io_test.c"))] = str(
+            HERE / "checkpoint_test.c"
+        )
+        checkpoint_command.append(str(HERE / "checkpoint.c"))
+        subprocess.run(checkpoint_command, check=True)
+        subprocess.run(
+            [str(checkpoint)], env={**os.environ, "ASAN_OPTIONS": "detect_leaks=0"}, check=True
+        )
         command.extend(
             [
                 str(HERE / "format.c"),
                 str(HERE / "session.c"),
+                str(HERE / "checkpoint.c"),
                 str(HERE.parent / "eigenmath-port/history.c"),
                 "-Wl,--wrap=session_load,--wrap=session_save,--wrap=cas_draft_stage,--wrap=cas_draft_load",
             ]

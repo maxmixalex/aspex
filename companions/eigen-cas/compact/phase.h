@@ -7,7 +7,7 @@
 #include "workspace.h"
 #include <stdint.h>
 #define CAS_PHASE_MAGIC 0x31504345u
-#define CAS_PHASE_VERSION 0x00010008u
+#define CAS_PHASE_VERSION 0x00010009u
 /* Input and result reuse share the engine's complete source extent. This
  * application limit is independent of the original Home editor contract. */
 #define CAS_EXPRESSION_BYTES 4096u
@@ -15,8 +15,9 @@
 #define CAS_SESSION_BYTES 4096u
 #define CAS_MATH_NODES 256u
 #define CAS_MATH_CHECKPOINT_BYTES 8192u
-/* Only plain values survive a module return. No AST, module pointer,
- * surface lease, callback, or math-tree node pointer is stored here. */
+/* No AST, module pointer, surface lease, callback or math-tree node pointer
+ * survives a phase. The sole checkpoint pointer borrows supervisor-owned
+ * serialized bytes during UI/save only; the engine always receives NULL. */
 struct cas_view {
   uint32_t magic, version, bytes, initialized;
   char expression[CAS_EXPRESSION_BYTES], answer[CAS_ANSWER_BYTES], message[64];
@@ -27,7 +28,7 @@ struct cas_view {
   struct history command_history;
   /* Versioned logical editor state preserves incomplete fields. Dynamic tree,
    * layout and undo allocations are released before every overlay return. */
-  char math_checkpoint[CAS_MATH_CHECKPOINT_BYTES];
+  char* math_checkpoint;
   uint32_t math_checkpoint_bytes;
   /* Input flags: ALPHA active=1, locked=2, uppercase=4. */
   uint8_t input_flags;

@@ -6,7 +6,7 @@ void history_push(struct history* h, const char* source) {
   if (!n || n > HISTORY_LENGTH || strchr(source, '\n') || strchr(source, '\r'))
     return;
   if (h->count && !(h->preview_mask & (1u << (h->count - 1u))) &&
-      !strcmp(h->entry[h->count - 1], source))
+      strlen(h->entry[h->count - 1]) == n && !memcmp(h->entry[h->count - 1], source, n))
     return;
   if (h->count == HISTORY_COUNT) {
     memmove(h->entry, h->entry + 1, (HISTORY_COUNT - 1) * sizeof(h->entry[0]));
