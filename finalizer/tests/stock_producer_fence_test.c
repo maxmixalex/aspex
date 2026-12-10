@@ -219,6 +219,48 @@ static void poison(void) {
   assert(ax_stock_producer_release_readonly(&fence, &journal) == AX_REMOVAL_E_RECOVERY);
   assert(previous == captures + writes + suspends + resumes);
 }
+static void deliver(void) {
+  uint32_t* dpc = current.workers.boot.tasks[2].words;
+  dpc[13] = 3;
+  dpc[14] = dpc[20] = dpc[27] = 0;
+  current.workers.boot.queues[1][10] = current.workers.boot.queues[1][11] = 0;
+  current.workers.delivered[0] = current.workers.dpc_stack[244] = 0xef339u;
+}
+static void delivery_history(void) {
+  setup();
+  acquire();
+  struct ax_stock_producer_snapshot before = current;
+  deliver();
+  assert(!worker.delivered_seen && !fence.delivered_seen);
+  assert(!ax_stock_producer_check(&fence));
+  assert(fence.delivered_seen == 1 && !worker.delivered_seen);
+  /* Construct an otherwise byte-identical prior waiting state. The original
+   * run-count/stack anchors reject real resume-and-run; this synthetic return
+   * demonstrates the additional cross-sample history missing in a pure check. */
+  current = before;
+  assert(!ax_stock_continuity_assess(&worker, &current.workers, 3, 0));
+  assert(ax_stock_producer_check(&fence) == AX_REMOVAL_E_CONFLICT);
+  assert(fence.delivered_seen == 1 && !worker.delivered_seen && writes == 5 && !resumes);
+  poison();
+  for (uint32_t i = 0; i < 3; ++i) {
+    setup();
+    acquire();
+    deliver();
+    if (i == 0)
+      current.dma[1][7][0] = 0x30000u;
+    else if (i == 1)
+      fail_capture = captures + 1u;
+    else
+      worker.ready = 0; /* A completed acquisition is required before latching. */
+    assert(ax_stock_producer_check(&fence) < 0);
+    assert(!fence.delivered_seen && !worker.delivered_seen && writes == 5 && !resumes);
+    poison();
+  }
+  setup();
+  fence.delivered_seen = 1;
+  assert(ax_stock_producer_acquire(&fence, &worker) == AX_REMOVAL_E_RECOVERY);
+  assert(!captures && !writes && !suspends && !resumes);
+}
 static void profile_rejections(void) {
   setup();
   acquire();
@@ -321,15 +363,14 @@ int main(void) {
   assert(ax_stock_producer_release_readonly(&fence, &journal) == AX_REMOVAL_E_RECOVERY);
   setup();
   acquire();
-  uint32_t* dpc = current.workers.boot.tasks[2].words;
-  dpc[13] = 3;
-  dpc[14] = dpc[20] = dpc[27] = 0;
-  current.workers.boot.queues[1][10] = current.workers.boot.queues[1][11] = 0;
-  current.workers.delivered[0] = current.workers.dpc_stack[244] = 0xef339u;
-  assert(!ax_stock_continuity_check(&worker));
+  deliver();
   assert(!ax_stock_producer_check(&fence));
+  assert(fence.delivered_seen == 1 && !worker.delivered_seen);
   worker_release();
+  assert(current.workers.boot.tasks[2].words[13] == 5 && worker.delivered_seen == 1);
   assert(!ax_stock_producer_release_readonly(&fence, &journal));
+  assert(fence.delivered_seen == 1 && fence.released);
+  delivery_history();
   setup();
   retired_last_slot();
   acquire();

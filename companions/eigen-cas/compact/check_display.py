@@ -18,7 +18,12 @@ from check_engine import HERE, PROJECT, identity_map, run, verify
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build", type=Path)
+    parser.add_argument(
+        "--bindings", action="store_true", help="Check exact read-only binding sources"
+    )
     args = parser.parse_args()
+    contract = "binding_contract.cpp" if args.bindings else "display_contract.cpp"
+    name = "binding" if args.bindings else "display"
     build = args.build.resolve()
     port = build / "source/eigenmath-port"
     receipt = json.loads((build / "build.json").read_text())
@@ -26,12 +31,9 @@ def main() -> None:
     verify(port, identity_map(receipt["generated_port_files"]))
     verify(
         HERE,
-        {
-            name: receipt["companion_sources"]["compact/" + name]
-            for name in ("display_contract.cpp", "format.c")
-        },
+        {name: receipt["companion_sources"]["compact/" + name] for name in (contract, "format.c")},
     )
-    output = build / "display-host"
+    output = build / (name + "-host")
     output.mkdir(exist_ok=False)
     flags = [
         "-O1",
@@ -60,7 +62,7 @@ def main() -> None:
         HERE / "eigensym.c",
         HERE / "eigensym_host.cpp",
         HERE / "format.c",
-        HERE / "display_contract.cpp",
+        HERE / contract,
     ]
     commands, objects = [], []
     for index, source in enumerate(sources):
@@ -86,7 +88,7 @@ def main() -> None:
         max_workers=int(os.environ.get("ASPEX_COMPACT_JOBS", "4"))
     ) as workers:
         list(workers.map(run, commands))
-    binary = output / "display"
+    binary = output / name
     command = [
         os.environ.get("CXX", "g++"),
         *flags,
@@ -115,10 +117,11 @@ def main() -> None:
         "original_os_execution": False,
         "production_display_linked": False,
         "build_receipt_sha256": hashlib.sha256((build / "build.json").read_bytes()).hexdigest(),
-        "contract_sha256": hashlib.sha256((HERE / "display_contract.cpp").read_bytes()).hexdigest(),
+        "contract_sha256": hashlib.sha256((HERE / contract).read_bytes()).hexdigest(),
+        "exact_binding_sources": args.bindings,
         "result": json.loads(result.stdout),
     }
-    (build / "display-host-contract.json").write_text(json.dumps(report, indent=2) + "\n")
+    (build / (name + "-host-contract.json")).write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report))
 
 

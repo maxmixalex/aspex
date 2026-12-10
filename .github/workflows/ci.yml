@@ -120,10 +120,12 @@ jobs:
           poetry run python companions/eigen-cas/compact/check_engine.py build/ci-cas
           poetry run python companions/eigen-cas/compact/check_product_phase.py build/ci-cas
           poetry run python companions/eigen-cas/compact/check_display.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_display.py build/ci-cas --bindings
           poetry run python companions/eigen-cas/compact/check_values.py build/ci-cas
           poetry run python companions/eigen-cas/compact/check_decimal.py build/ci-cas
           poetry run python companions/eigen-cas/compact/check_eigensym.py --output build/ci-cas-eigensym
           poetry run python companions/eigen-cas/compact/check_eigensym_engine.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_inverse.py build/ci-cas
           poetry run python companions/eigen-cas/compact/check_limits.py build/ci-cas
           poetry run python companions/eigen-cas/compact/check_special.py build/ci-cas
           poetry run python companions/eigen-cas/compact/check_paged_math.py build/ci-cas
@@ -135,6 +137,8 @@ jobs:
           poetry run python companions/eigen-cas/compact/check_phase.py build/ci-cas
           poetry run python companions/eigen-cas/compact/check_phase.py build/ci-cas --offset 4096
           poetry run python companions/eigen-cas/compact/check_eigensym_phase.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_binding_phase.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_inverse_phase.py build/ci-cas
           poetry run python companions/eigen-cas/compact/check_capacity.py build/ci-cas --out build/ci-cas/capacity-contract
           poetry run python companions/eigen-cas/compact/check_capacity.py build/ci-cas --limits --out build/ci-cas/limit-contract
           poetry run python companions/eigen-cas/compact/check_capacity.py build/ci-cas --special --out build/ci-cas/special-contract

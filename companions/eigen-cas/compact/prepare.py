@@ -15,6 +15,7 @@ from prepare_decimal import transform_decimal
 from prepare_display import transform_display
 from prepare_eigensym import transform_eigensym
 from prepare_errors import transform_errors
+from prepare_inverse import transform_inverse
 from prepare_values import transform_values
 
 # Internal build policy, deliberately not a runtime or command-line option.
@@ -39,6 +40,7 @@ def transform(root: Path) -> dict[str, object]:
         p.write_text(source.replace(old, new))
 
     transform_decimal(port, change)
+    transform_inverse(port, change)
     transform_eigensym(port, change)
     change("src/defs.h", "#define NSYM 500", "#define NSYM 256")
     change("src/defs.h", "#define NSYM 256", "#define NSYM 256\n#define HAS_LIMIT_SOLVER 1")
@@ -495,4 +497,5 @@ void* eigen_malloc(size_t n) {""",
         "special_functions": ["erf", "erfc", "besselj", "bessely", "Gamma"],
         "numeric_bessel_order_limit": 4096,
         "paged_numeric_determinant": "finite all-DOUBLE matrices with side >= 12; quota-bound RAM first, row-cached transient fallback",
+        "numeric_inverse": "finite mixed numeric matrices with a DOUBLE; magnitude pivoting and two-sided representable residual certification",
     }

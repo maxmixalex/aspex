@@ -305,7 +305,7 @@ if ui.exists():
         "ui",
         objects,
         '#include "phase.h"',
-        "int32_t ax_runtime_dispatch(const struct ax_api* a,struct cas_view* v,char* s) { return cas_ui_entry_session(a,v,s); }",
+        "int32_t ax_runtime_dispatch(const struct ax_api* a,struct cas_view* v,char* s,const char* p) { return cas_ui_entry_preview(a,v,s,p); }",
     )
 
 shutil.copyfile(SOURCE / "integral-rules.bin", OUT / "resources/integral-rules.bin")

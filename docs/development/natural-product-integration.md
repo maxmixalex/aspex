@@ -108,3 +108,50 @@ Allocation, save or close failure preserves the earlier committed checkpoint.
 The corresponding UI, session, notebook and actual ARM engine checks are
 component evidence; the combined candidate still requires original-system
 keyboard, LCD, storage and exit acceptance.
+
+## Read-only variable values and matched integration checks
+
+Phase `0x10008` adds an explicit variable-value request. The UI leaves with
+`CAS_UI_BINDING`; the supervisor obtains a temporary 4 KiB output buffer and
+loads the engine only after the UI's owners have retired. The engine imports
+the saved session and formats the selected binding directly. It does not
+evaluate the input, intern an unknown name, update Ans or append history.
+The value source preserves typed lists, tensor shape and all round-trip
+binary64 digits. The UI renders that source with the same mathematical layout
+as input and results. The borrowed buffer is freed before a subsequent overlay
+change; an uncertain release stops the application lifecycle.
+
+The complete `build-binding-r11-pre1` build has a receipt SHA-256 of
+`968d8f24fa6020f16f9c428d254dc6e17e283c5dba18ec61e61a2aec34660366`.
+Its read-only formatter passes 600 ASan/UBSan checks and six allocation failures
+under both 32 and 48 KiB ceilings. Its matched ARM engine passes 38 binding
+phase cases and 184 typed-value/eigensystem cases. Observed fixture stack use
+is 1,816 and 3,276 bytes respectively; those figures are not original-system
+stack measurements. The supervisor's buffer-ownership checks also pass.
+
+The original-object UI regression now explicitly expects an imported stock
+list to remain `list(2,4,8)`, rather than treating it as a vector. It also
+exercises `list(2)` and `list()` through the actual production key loop.
+ARM and Thumb each pass 352 serializer checks and 28 UI checks with unchanged
+register, stack, failed-read, close and rollback requirements. This corrects
+the stale integration fixture that had failed CI after typed lists were added;
+it does not change the production importer to satisfy the old expectation.
+
+The subsequent `build-inverse-r12-pre1` combines the same preview UI with the
+[certified numerical inverse](../../companions/eigen-cas/compact/INVERSE.md).
+Its loader requests are 52,959 bytes / 13 pages for the supervisor, 80,655 bytes
+/ 20 pages for the UI, and 130,551 bytes / 32 pages for the engine. Compared
+with the preview-only r11 engine, this adds 2,904 bytes and stays within the
+same 32 pages. The older r10 engine requested 126,567 bytes / 31 pages. These
+module requests exclude the separately charged work heap and optional leaves;
+they are not a measured combined original-OS peak. Resident Core remains a
+separate 61,047-byte / 15-page candidate.
+
+The r12-pre1 complete host engine passes 306 inverse phase cases, including
+independent exact-rational residual oracles, both heap ceilings, cancellation,
+work exhaustion, allocation failure and subsequent recovery. The repaired
+engine resource is SHA-256
+`966e8f325d0ed2d4e24e106d1ff5f88734f55b1f36a36803cafba61978e6203e`.
+These records identify separate development builds. They do not turn the
+older Core29/r8 original-key plan into acceptance of phase `0x10008`, the new
+archive helper, or a final Aspex 3.1 release.

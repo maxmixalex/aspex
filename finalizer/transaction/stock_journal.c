@@ -1,5 +1,7 @@
 #include "ax_stock_journal.h"
+#include "ax_stock_fs_borrow.h"
 #include "stock_journal_native.h"
+#include <stddef.h>
 
 struct selected_slot {
   uint32_t present, index, token[2];
@@ -23,7 +25,17 @@ static int32_t fail(struct ax_stock_journal* s, int32_t status) {
   s->poisoned = 1;
   return status;
 }
-static int32_t lease(struct ax_stock_journal* s) {
+int32_t ax_stock_journal_check_lease(struct ax_stock_journal* s,
+                                     const struct ax_stock_fs_borrow* expected) {
+  if (!s || s->initialized != 1)
+    return AX_REMOVAL_E_ARGUMENT;
+  if (!expected && s->borrower)
+    return AX_REMOVAL_E_BUSY;
+  if (s->borrower != expected ||
+      (expected && (expected->parent != s || expected->initialized != 1 || expected->active != 1 ||
+                    !expected->epoch || expected->epoch != s->borrow_epoch || s->busy != 1 ||
+                    s->journal.busy != 1 || s->owner.busy != 1)))
+    return fail(s, AX_REMOVAL_E_RECOVERY);
   struct ax_stock_journal_state state;
   if (!s->lease_owned || ax_sj_state(&state) || state.thread != s->thread || state.manager ||
       state.fs_pointer != 0x1f84cu || state.fs_count != 1 || state.fs_owner != s->thread ||
@@ -31,10 +43,13 @@ static int32_t lease(struct ax_stock_journal* s) {
     return fail(s, AX_REMOVAL_E_RECOVERY);
   return 0;
 }
+static int32_t lease(struct ax_stock_journal* s) {
+  return ax_stock_journal_check_lease(s, NULL);
+}
 static int32_t enter(struct ax_stock_journal* s, uint32_t closing) {
   if (!s || !s->initialized)
     return AX_REMOVAL_E_ARGUMENT;
-  if (s->busy)
+  if (s->busy || s->borrower)
     return AX_REMOVAL_E_BUSY;
   if (s->poisoned && !closing)
     return AX_REMOVAL_E_RECOVERY;
@@ -331,7 +346,7 @@ static int32_t sync_slots(void* context) {
 int32_t ax_stock_journal_acquire(struct ax_stock_journal* s, const uint8_t transaction[16]) {
   if (!s || !transaction)
     return AX_REMOVAL_E_ARGUMENT;
-  if (s->initialized || s->busy || s->poisoned || s->lease_owned)
+  if (s->initialized || s->busy || s->poisoned || s->lease_owned || s->borrower || s->borrow_epoch)
     return AX_REMOVAL_E_RECOVERY;
   uint32_t nonzero = 0;
   for (uint32_t i = 0; i < 16; ++i)
@@ -364,7 +379,7 @@ int32_t ax_stock_journal_acquire(struct ax_stock_journal* s, const uint8_t trans
   return status ? fail(s, status) : 0;
 }
 uint32_t ax_stock_journal_quiescent(const struct ax_stock_journal* s) {
-  return s && s->initialized && !s->busy && !s->poisoned && !s->journal.busy &&
+  return s && s->initialized && !s->busy && !s->poisoned && !s->journal.busy && !s->borrower &&
          !s->directory_live && !s->file_live && !s->unknown_open_owner &&
          ax_removal_owner_quiescent(&s->owner);
 }

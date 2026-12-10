@@ -2,6 +2,8 @@
 #define ASPEX_STOCK_JOURNAL_H
 #include "ax_removal_owner.h"
 
+struct ax_stock_fs_borrow;
+
 /* Rev19148 original-filesystem adapter. This object, every callback and the
  * caller's stack must reside in the immutable finalizer's resident owner.
  * It never returns to manager restoration and never releases an uncertain
@@ -27,6 +29,10 @@ struct ax_stock_journal {
   int32_t directory_handle, file_handle, first_status;
   uint32_t file_live, file_close_attempted, slot, writing, created, written;
   int32_t cache_status, media_status;
+  /* One synchronous sub-owner may reserve all three busy guards while using
+   * this same FS level. The epoch is monotonic and remains after return. */
+  struct ax_stock_fs_borrow* borrower;
+  uint32_t borrow_epoch;
 };
 
 /* A fresh zeroed object only. A successful acquire owns one original FS mutex

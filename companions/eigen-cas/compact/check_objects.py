@@ -183,13 +183,14 @@ def check(path: Path, *, thumb: bool, ui: bool = False) -> dict[str, object]:
     machine.emu_start(symbols[entry] | int(thumb), RETURN, count=140000000 if ui else 5000000)
     assert machine.reg_read(UC_ARM_REG_PC) == RETURN, "Object contract instruction budget exhausted"
     assert machine.reg_read(UC_ARM_REG_R0) == 0, (
-        f"Object contract failed at C line {machine.reg_read(UC_ARM_REG_R0)}"
+        f"Object contract failed at C line {machine.reg_read(UC_ARM_REG_R0)} "
+        f"(ui={ui}, thumb={thumb}, elf={path.name})"
     )
     assert machine.reg_read(UC_ARM_REG_SP) == STACK + STACK_BYTES
     assert not machine.reg_read(UC_ARM_REG_CPSR) & 0x20
     assert [machine.reg_read(r) for r in SAVED] == preserved
     checks = int.from_bytes(machine.mem_read(symbols["cas_objects_checks"], 4), "little")
-    assert checks >= (26 if ui else 328)
+    assert checks >= (28 if ui else 328)
     stack = machine.mem_read(STACK, STACK_BYTES)
     first = next(i for i, value in enumerate(stack) if value != 0xA5)
     assert first >= 32

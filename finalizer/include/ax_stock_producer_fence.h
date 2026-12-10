@@ -17,7 +17,7 @@ struct ax_stock_producer_snapshot {
       dcp_csc;
 };
 struct ax_stock_producer_fence {
-  uint32_t initialized, busy, ready, poisoned, sequence, anchored, released;
+  uint32_t initialized, busy, ready, poisoned, sequence, anchored, released, delivered_seen;
   uint32_t attempted[2], owned[2], restore_attempted[2], restored[2];
   int32_t first_status;
   const struct ax_stock_worker_continuity* worker;

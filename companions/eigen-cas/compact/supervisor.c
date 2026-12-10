@@ -162,6 +162,15 @@ int32_t cas_evaluate_phase(const struct ax_api* api, struct cas_evaluation* eval
 static struct cas_view view;
 static char session[CAS_SESSION_BYTES];
 static uint32_t generation;
+static int32_t release_binding(const struct ax_api* api, char** source) {
+  if (!*source)
+    return AX_OK;
+  void* owned = *source;
+  *source = NULL;
+  /* A failed release transfers cleanup to Core finish_scope. Never retry or
+   * enter another overlay with that retained allocation. */
+  return api->mem_free && api->mem_free(api->context, owned) == AX_OK ? AX_OK : AX_E_RESOURCE;
+}
 static int save(void) {
   size_t definition_bytes = strlen(session);
   int failed = cas_workspace_append(session, sizeof(session), view.heap_budget);
@@ -192,6 +201,8 @@ static void editor_defaults(void) {
   view.answer_approximate = view.answer_is_ans = view.evaluation_mode = 0;
   view.error_active = 0;
   view.error_offset = UINT32_MAX;
+  view.binding_begin = view.binding_length = view.binding_choice = view.binding_action = 0;
+  view.binding_status = 0;
 }
 int main(void) {
   const struct ax_api* api = aspex_api();
@@ -239,18 +250,34 @@ int main(void) {
                  : restored < 0 ? "Session read failed"
                                 : "ON clears input; F4 opens tools");
   int result = 0;
+  char* binding_source = NULL;
   for (;;) {
     struct ax_overlay module = {0};
     result = ax_overlay_load(api, cas_ui_asset.path, &cas_ui_asset.identity, &module);
     // AXRT loader checked the pinned image and published this owned entry.
-    // NOLINTNEXTLINE(performance-no-int-to-ptr)
-    int32_t request = result == AX_OK ? ((cas_ui_fn)module.entry)(api, &view, session) : result;
+    int32_t request =
+        // NOLINTNEXTLINE(performance-no-int-to-ptr)
+        result == AX_OK ? ((cas_ui_fn)module.entry)(api, &view, session, binding_source) : result;
     int32_t released = ax_overlay_unload(api, &module);
     if (released != AX_OK || request < 0) {
       result = released != AX_OK ? released : request;
       break;
     }
-    if (request == CAS_UI_EVALUATE || request == CAS_UI_DISPLAY) {
+    if (request != CAS_UI_BINDING && release_binding(api, &binding_source) != AX_OK) {
+      result = AX_E_RESOURCE;
+      break;
+    }
+    if (request == CAS_UI_EVALUATE || request == CAS_UI_DISPLAY || request == CAS_UI_BINDING) {
+      if (request == CAS_UI_BINDING && !binding_source) {
+        if (api->mem_alloc && api->mem_free)
+          binding_source = api->mem_alloc(api->context, CAS_ANSWER_BYTES);
+        if (!binding_source) {
+          view.binding_status = AX_E_RESOURCE;
+          eigen_snprintf(view.message, sizeof(view.message),
+                         "Value preview unavailable; value kept");
+          continue;
+        }
+      }
       if (request == CAS_UI_EVALUATE)
         view.notebook_pending = 0;
       struct cas_evaluation evaluation = {CAS_PHASE_VERSION,
@@ -264,7 +291,9 @@ int main(void) {
                                           0,
                                           0,
                                           0,
-                                          0};
+                                          0,
+                                          request == CAS_UI_BINDING ? binding_source : NULL,
+                                          request == CAS_UI_BINDING ? CAS_ANSWER_BYTES : 0};
       result = cas_evaluate_phase(api, &evaluation);
       if (request == CAS_UI_EVALUATE)
         view.result_valid = result == AX_OK && evaluation.status == 0;
@@ -272,8 +301,14 @@ int main(void) {
         break;
       if (request == CAS_UI_EVALUATE && evaluation.status == 0)
         view.notebook_pending = 1;
-      if (evaluation.exit_requested && !save())
-        break;
+      if (evaluation.exit_requested) {
+        if (release_binding(api, &binding_source) != AX_OK) {
+          result = AX_E_RESOURCE;
+          break;
+        }
+        if (!save())
+          break;
+      }
     } else if (request == CAS_UI_SEND_HOME) {
       size_t length = view.result_valid ? cas_home_length(view.answer) : 0;
       if (!(api->capabilities & AX_CAP_HOME_INPUT) || !length) {
@@ -295,6 +330,8 @@ int main(void) {
       break;
     }
   }
+  if (release_binding(api, &binding_source) != AX_OK)
+    result = AX_E_RESOURCE;
   if (api->managed_redraw(api->context) != AX_OK)
     return 2;
   return result;

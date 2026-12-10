@@ -75,3 +75,56 @@ each engine reset must release all owners. Its report distinguishes this host
 contract from actual ARM/original-OS execution. Before UI integration, link-time
 collection can remove this unused API, so an unchanged engine image size must
 not be presented as the cost of the enabled feature.
+
+## Read-only variable sources
+
+`eigen_display_variable(const char* name, size_t length, char* output, size_t capacity)`
+prints one existing user binding without evaluating its name or value. The
+name is an exact byte span, so a caller can refer to the name in a saved
+definition without copying or terminating it. Unknown and reserved names fail
+without interning a symbol. Function bindings return their body without calling
+it. Ans, other bindings, and every live allocation present on entry remain
+unchanged on success and on failure.
+
+The returned source uses explicit `list`, `vector`, and `matrix` constructors
+where shape requires them. Binary64 literals use round-trip precision, including
+negative zero and scientific notation. Successful output ends with a newline;
+an editor can omit that final separator when inserting the value into an
+assignment. This is source text, so strings include their quotes. Strings which
+the ordinary editor grammar cannot represent (control characters, embedded
+quotes, or non-ASCII bytes) fail with an empty output instead of exposing the
+private `axvalue` persistence codec or altering the saved value. The original
+typed session remains the lossless fallback.
+
+The formatter shares the isolated temporary pools and quota of read-only Ans
+display. It does not create a second heap, execute user functions, substitute
+later variable bindings, or publish LAST. `check_display.py BUILD --bindings`
+exercises complete typed values, exact float source, cancellation, missing
+names, every observed printer allocation failure, and each insufficient output
+capacity under both engine quotas. These are sanitized host tests; the report
+does not imply original-OS execution.
+
+The optional companion uses phase version `0x00010008` for this preview. Opening
+a typed variable requests `CAS_UI_BINDING` with a bounded name slice in the
+unchanged session. The supervisor allocates one 4096-byte source buffer on
+demand, unloads the UI, imports the session in the engine, and calls the read-only
+formatter. It then unloads the engine and lends the source to the next UI call.
+No AST, engine pointer, or additional full result/session array enters the
+persistent view. Its 20 new bytes contain only the request's indices, action,
+and status. The matched UI entry and engine request ABI must both be rebuilt.
+
+This phase preserves the input checkpoint, caret, current answer, Ans link,
+exact/decimal preference, history, and complete session. The UI renders the
+ordinary mathematical source and uses it for explicit Edit at full precision.
+It never inserts a clipped value or the private codec. A failed preview keeps
+the saved value and permits returning to input or selecting another variable.
+The temporary owner is reused for another preview and released before an
+ordinary calculation, save, or exit. A failed release ends the application and
+leaves cleanup to Core's scope owner instead of loading another module.
+
+`check_binding_phase.py BUILD` runs the matched actual ARM engine and loader in
+38 cases across both workspace quotas. It checks every preserved view byte,
+session and owner lifetime, exact source, rejected overlapping outputs and
+invalid requests, cancellation, exit, work/quota exhaustion, and recovery.
+The OS services in this fixture are synthetic; original-OS model acceptance is
+a separate run with its own frozen source and artifact identities.

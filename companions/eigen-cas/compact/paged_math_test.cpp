@@ -261,17 +261,22 @@ int main(int argc, char** argv) {
   strcpy(previous_session, session);
   const char* supplied_heap = std::getenv("ASPEX_TEST_HEAP");
   size_t heap_budget = supplied_heap ? std::strtoul(supplied_heap, NULL, 10) : 512u * 1024u;
+  const char* supplied_work = std::getenv("ASPEX_TEST_WORK");
+  uint32_t work_budget =
+      supplied_work ? static_cast<uint32_t>(std::strtoul(supplied_work, NULL, 10)) : 1000000u;
   struct cas_evaluation evaluation = {CAS_PHASE_VERSION,
                                       sizeof(evaluation),
                                       &view,
                                       session,
                                       sizeof(session),
                                       heap_budget,
-                                      1000000,
+                                      work_budget,
                                       0,
                                       0,
                                       0,
                                       0,
+                                      0,
+                                      NULL,
                                       0};
   int result = cas_engine_entry(&api, &host, &evaluation);
   struct cas_paged_report stats = *cas_paged_statistics();

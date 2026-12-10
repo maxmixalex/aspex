@@ -8,7 +8,7 @@ static struct cas_view view;
 static unsigned char raster[127][256];
 static const ax_u32* keys;
 static unsigned key_count, key_at, faults, draws, presented;
-static unsigned enabled, lazy, singleton, fail_at, reads, menu_extent;
+static unsigned enabled, lazy, singleton, empty, fail_at, reads, menu_extent;
 static unsigned saved, file_live, file_opens, file_closes, file_position, close_failure;
 static unsigned char saved_list[68];
 static int context;
@@ -81,7 +81,7 @@ static ax_status inspect(void* owner, const struct ax_object_path* path,
   *out = (struct ax_object_info){.size = sizeof(*out), .kind = AX_VALUE_INTEGER};
   if (path->root >= AX_OBJECT_ROOT_LIST) {
     out->kind = AX_OBJECT_LIST;
-    out->count = singleton ? 1 : 3;
+    out->count = empty ? 0 : singleton ? 1 : 3;
     if (lazy) {
       out->state = AX_OBJECT_LAZY;
       return AX_E_UNAVAILABLE;
@@ -265,6 +265,8 @@ int cas_objects_ui_test(void) {
                                 AX_KEY_RIGHT, AX_KEY_RIGHT, AX_KEY_F1, AX_KEY_F5};
   const ax_u32 lazy_keys[] = {AX_KEY_F4,    AX_KEY_UP,    AX_KEY_UP, AX_KEY_F1, AX_KEY_RIGHT,
                               AX_KEY_RIGHT, AX_KEY_RIGHT, AX_KEY_F1, AX_KEY_F6, AX_KEY_F5};
+  const ax_u32 small_list[] = {AX_KEY_F4,    AX_KEY_UP,    AX_KEY_UP, AX_KEY_F1, AX_KEY_RIGHT,
+                               AX_KEY_RIGHT, AX_KEY_RIGHT, AX_KEY_F1, AX_KEY_F5};
   const ax_u32 failed_matrix[] = {AX_KEY_F4,    AX_KEY_UP, AX_KEY_UP, AX_KEY_F1, AX_KEY_RIGHT,
                                   AX_KEY_RIGHT, AX_KEY_F1, AX_KEY_F6, AX_KEY_F5};
   const ax_u32 cancel[] = {AX_KEY_F4, AX_KEY_UP, AX_KEY_UP, AX_KEY_F1, AX_KEY_F6, AX_KEY_F5};
@@ -277,7 +279,7 @@ int cas_objects_ui_test(void) {
   CHECK(run(complex, sizeof(complex) / sizeof(*complex)));
   CHECK(!strcmp(view.expression, "(1+(-2)*sqrt(-1))") && reads == 1);
   CHECK(run(list, sizeof(list) / sizeof(*list)));
-  CHECK(!strcmp(view.expression, "(2,4,8)") && reads == 3);
+  CHECK(!strcmp(view.expression, "list(2,4,8)") && reads == 3);
   CHECK(run(matrix_keys, sizeof(matrix_keys) / sizeof(*matrix_keys)));
   CHECK(!strcmp(view.expression, "((1,2),(3,4))") && reads == 4);
   lazy = 1;
@@ -285,20 +287,24 @@ int cas_objects_ui_test(void) {
   CHECK(!strcmp(view.expression, "1/3+1/6") && !reads);
   saved = 1;
   CHECK(run(list, sizeof(list) / sizeof(*list)));
-  CHECK(!strcmp(view.expression, "(2,4,8)") && !reads && file_opens == 1 && file_closes == 1 &&
+  CHECK(!strcmp(view.expression, "list(2,4,8)") && !reads && file_opens == 1 && file_closes == 1 &&
         !view.function_mode && !view.natural);
   close_failure = 1;
   CHECK(run(lazy_keys, sizeof(lazy_keys) / sizeof(*lazy_keys)));
   CHECK(!strcmp(view.expression, "1/3+1/6") && !reads && file_opens == 2 && file_closes == 2);
   close_failure = 0;
   CHECK(run(list, sizeof(list) / sizeof(*list)));
-  CHECK(!strcmp(view.expression, "(2,4,8)") && !reads && file_opens == 3 && file_closes == 3);
+  CHECK(!strcmp(view.expression, "list(2,4,8)") && !reads && file_opens == 3 && file_closes == 3);
   saved = 0;
   lazy = 0;
   singleton = 1;
-  CHECK(run(lazy_keys, sizeof(lazy_keys) / sizeof(*lazy_keys)));
-  CHECK(!strcmp(view.expression, "1/3+1/6") && !reads);
+  CHECK(run(small_list, sizeof(small_list) / sizeof(*small_list)));
+  CHECK(!strcmp(view.expression, "list(2)") && reads == 1);
   singleton = 0;
+  empty = 1;
+  CHECK(run(small_list, sizeof(small_list) / sizeof(*small_list)));
+  CHECK(!strcmp(view.expression, "list()") && !reads);
+  empty = 0;
   fail_at = 3;
   CHECK(run(failed_matrix, sizeof(failed_matrix) / sizeof(*failed_matrix)));
   CHECK(!strcmp(view.expression, "1/3+1/6") && reads == 3);

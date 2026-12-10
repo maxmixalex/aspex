@@ -330,6 +330,8 @@ static int evaluate(const char* expression, unsigned budget, unsigned expected) 
                                    0,
                                    0,
                                    0,
+                                   0,
+                                   NULL,
                                    0};
   ax_u32 published = fixture_publish, reads = fixture_reads, allocations = fixture_calls;
   struct io_record io_before = fixture_io;

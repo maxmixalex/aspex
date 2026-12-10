@@ -75,9 +75,14 @@ Hermite, generalized Laguerre and associated Legendre identities under both
 identities peak at 7,132, 7,456 and 7,131 charged bytes respectively. Larger
 orders remain subject to the ordinary work, stack and allocation limits.
 
-This profile still explicitly rejects Bessel functions, eigensystems, erf/erfc,
-gamma, differential-equation solving and `invg`. Plot-range and vector helper startup definitions are omitted. Rules
-whose answers require an excluded operation can therefore fail. General
+The supported exact and approximate special functions include `Gamma`,
+`erf`/`erfc` and the Bessel functions within the domains documented in
+[SPECIAL-FUNCTIONS.md](SPECIAL-FUNCTIONS.md). Real symmetric numerical
+eigensystems use the optional module described in [EIGENSYM.md](EIGENSYM.md).
+The remaining excluded keywords are differential-equation solving (`dsolve`)
+and `invg`; see the [capability audit](EXCLUDED-OPERATIONS.md). Plot-range and
+vector helper startup definitions are still omitted. Rules whose answers
+require an excluded operation can therefore fail. General
 rational-expression cancellation and arbitrary integral solvability are not
 promised. The symbol table has 256 slots; the small-integer free cache retains
 32 blocks. These are bounded capacity/cache choices and do not reduce numeric

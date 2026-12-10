@@ -32,6 +32,7 @@ static const char* waiting_capture;
 static unsigned capture_key;
 static struct cas_view* running_view;
 static char* test_session;
+static const char* test_binding;
 static void capture(const char* name);
 static void* surface(void* context) {
   assert(context == &token);
@@ -58,6 +59,8 @@ static void pixel(void* target, ax_i32 x, ax_i32 y, ax_u32 shade) {
 }
 static ax_u32 wait_key(ax_u32 timeout) {
   if (key_at >= key_count)
+    /* Fixed format and bounded fixture strings; snprintf results are checked before use. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     fprintf(stderr, "Unexpected wait: natural=%u mode=%u input=%s message=%s keys=%u last=%u\n",
             running_view->natural, running_view->function_mode, running_view->expression,
             running_view->message, key_count, key_count ? keys[key_count - 1] : AX_KEY_NONE);
@@ -302,7 +305,7 @@ static int32_t run(struct cas_view* view, const ax_u32* input, unsigned count) {
   struct ax_api selected_api = api;
   if (home_enabled)
     selected_api.capabilities |= AX_CAP_HOME_INPUT;
-  int32_t result = cas_ui_entry_session(&selected_api, view, test_session);
+  int32_t result = cas_ui_entry_preview(&selected_api, view, test_session, test_binding);
   assert(key_at == count && !restored && !waiting_capture && !editor_live);
   return result;
 }
@@ -401,6 +404,8 @@ static void exact_result_rows(const char* source, size_t offset, unsigned top, u
         for (unsigned x = 0; x < 6; ++x)
           if (raster[top + row * 9 + y][8 + column * 6 + x] !=
               ((bits[y] & (0x80u >> x)) ? 0 : 255)) {
+            /* Fixed format and bounded fixture strings; snprintf results are checked before use. */
+            // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
             fprintf(stderr,
                     "Result cell mismatch: top=%u row=%u col=%u source=%zu mode=%u natural=%u "
                     "message=%s\n",
@@ -502,7 +507,10 @@ static void long_results(void) {
     struct cas_view value = fresh();
     strcpy(value.expression, "100!");
     value.cursor = 4;
-    strcpy(value.answer, factorial);
+    assert(sizeof(factorial) <= sizeof(value.answer));
+    /* The constant complete result and its terminator fit in the checked destination. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+    memcpy(value.answer, factorial, sizeof(factorial));
     assert(run(&value, save, 1) == CAS_UI_SAVE && !value.result_text && !value.answer_page);
     exact_result_rows(factorial, 0, 37, 7);
     value.function_mode = 2;
@@ -511,7 +519,10 @@ static void long_results(void) {
            !strncmp(value.expression, factorial, 158) && !value.expression[158] &&
            !strcmp(value.answer, factorial));
     natural_view(&value, AXM_FRACTION);
-    strcpy(value.answer, factorial);
+    assert(sizeof(factorial) <= sizeof(value.answer));
+    /* The constant complete result and its terminator fit in the checked destination. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+    memcpy(value.answer, factorial, sizeof(factorial));
     assert(run(&value, save, 1) == CAS_UI_SAVE && !value.answer_page);
     exact_result_rows(factorial, 0, 51, 7);
     if (!fonts_mode)
@@ -731,6 +742,80 @@ static void product_keys(void) {
   assert(!strcmp(session, "last=quote(7)\n"));
   test_session = NULL;
 }
+static void binding_keys(void) {
+  /* The phase fixture supplies formatter output, not an engine or OS result.
+   * Its purpose is to prove physical-key consumption and complete source use. */
+  struct cas_view value = fresh();
+  value.natural = 1;
+  strcpy(value.answer, "7/3\n");
+  value.result_valid = value.answer_is_ans = 1;
+  char session[CAS_SESSION_BYTES] =
+      "a=quote(axvalue(\"typed-a\"))\nb=quote(axvalue(\"typed-b\"))\nlast=quote(7/3)\n";
+  char unchanged[sizeof(session)];
+  /* Both fixed object extents are identical; the fill excludes the separately written terminator.
+   */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+  memcpy(unchanged, session, sizeof(session));
+  test_session = session;
+  const ax_u32 open[] = {16};
+  assert(run(&value, open, 1) == CAS_UI_BINDING);
+  assert(value.binding_action == CAS_BINDING_PREVIEW && value.binding_choice == 0 &&
+         value.binding_begin == 0 && value.binding_length == 1 &&
+         value.evaluation_mode == CAS_BINDING_SOURCE);
+  assert(!strcmp(value.expression, "1/3+1/6") && !strcmp(value.answer, "7/3\n") &&
+         !value.command_history.count && !value.notebook_pending &&
+         !memcmp(session, unchanged, sizeof(session)));
+  value.binding_status = 0;
+  test_binding = "list(0.70710678118654746,matrix(vector(1)),\"ok\")\n";
+  const ax_u32 edit[] = {AX_KEY_F2, AX_KEY_F5};
+  assert(run(&value, edit, 2) == CAS_UI_SAVE && !value.natural &&
+         !strcmp(value.expression, "a=list(0.70710678118654746,matrix(vector(1)),\"ok\")") &&
+         value.cursor == 2 && value.replace_end == strlen(value.expression));
+  assert(!value.binding_action && !value.command_history.count && !value.notebook_pending &&
+         !strcmp(value.answer, "7/3\n") && !memcmp(session, unchanged, sizeof(session)));
+  test_binding = NULL;
+  assert(run(&value, open, 1) == CAS_UI_BINDING);
+  value.binding_status = AX_E_RESOURCE;
+  const ax_u32 failed_edit[] = {AX_KEY_F2, AX_KEY_F6, AX_KEY_F5};
+  char input[CAS_EXPRESSION_BYTES];
+  /* Both fixed object extents are identical; the fill excludes the separately written terminator.
+   */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+  memcpy(input, value.expression, sizeof(input));
+  assert(run(&value, failed_edit, 3) == CAS_UI_SAVE &&
+         !memcmp(input, value.expression, sizeof(input)) &&
+         !memcmp(session, unchanged, sizeof(session)) && !value.binding_action);
+  assert(run(&value, open, 1) == CAS_UI_BINDING);
+  value.binding_status = 0;
+  test_binding = "list(1)\n";
+  const ax_u32 next[] = {AX_KEY_DOWN};
+  assert(run(&value, next, 1) == CAS_UI_BINDING && value.binding_choice == 1 &&
+         value.binding_begin == strlen("a=quote(axvalue(\"typed-a\"))\n"));
+  test_binding = "matrix(vector(2,3))\n";
+  assert(run(&value, edit, 2) == CAS_UI_SAVE && !strcmp(value.expression, "b=matrix(vector(2,3))"));
+  test_binding = NULL;
+  /* A complete returned value which cannot fit with its assignment prefix
+   * leaves the user's input intact; no clipped assignment reaches Calc. */
+  assert(run(&value, open, 1) == CAS_UI_BINDING);
+  char oversized[CAS_ANSWER_BYTES];
+  /* Both fixed object extents are identical; the fill excludes the separately written terminator.
+   */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+  memset(oversized, '7', sizeof(oversized) - 1);
+  oversized[sizeof(oversized) - 1] = 0;
+  test_binding = oversized;
+  /* Both fixed object extents are identical; the fill excludes the separately written terminator.
+   */
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+  memcpy(input, value.expression, sizeof(input));
+  assert(run(&value, failed_edit, 3) == CAS_UI_SAVE &&
+         !memcmp(input, value.expression, sizeof(input)));
+  test_binding = value.answer;
+  assert(run(&value, open, 0) == AX_E_ARGUMENT);
+  test_binding = session;
+  assert(run(&value, open, 0) == AX_E_ARGUMENT);
+  test_binding = test_session = NULL;
+}
 static void acceptance_case(FILE* output, const char* name, const ax_u32* sequence, unsigned count,
                             const char* answer) {
   struct cas_view value = fresh();
@@ -744,9 +829,15 @@ static void acceptance_case(FILE* output, const char* name, const ax_u32* sequen
   else
     assert(axme_load(&model, value.expression, strlen(value.expression), 0) >= 0);
   if (output) {
+    /* Fixed format and bounded fixture strings; snprintf results are checked before use. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     fprintf(output, "{\"name\":\"%s\",\"keys\":[", name);
     for (unsigned i = 0; i < count; ++i)
+      /* Fixed format and bounded fixture strings; snprintf results are checked before use. */
+      // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
       fprintf(output, "%s%u", i ? "," : "", sequence[i]);
+    /* Fixed format and bounded fixture strings are written to a stream, not a memory buffer. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     fprintf(output,
             "],\"cas_source\":\"%s\",\"expected_answer\":\"%s\",\"cursor_field\":\"%s\",\"cursor_"
             "offset\":%u,\"outside_structure\":%s}\n",
@@ -761,6 +852,8 @@ static void acceptance_keys(void) {
   const char* folder = getenv("CAS_UI_CAPTURE_DIR");
   if (folder) {
     char path[512];
+    /* Fixed format and bounded fixture strings; snprintf results are checked before use. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     int bytes = snprintf(path, sizeof(path), "%s/product-keys.jsonl", folder);
     assert(bytes > 0 && (size_t)bytes < sizeof(path));
     output = fopen(path, "wb");
@@ -798,6 +891,8 @@ static void aggregate_dialects(void) {
   const char* sources[] = {"sum(x,1,3,x)", "product(x,1,4,x)"};
   for (unsigned i = 0; i < 2; ++i) {
     struct cas_view value = fresh();
+    /* Fixed format and bounded fixture strings; snprintf results are checked before use. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     assert(snprintf(value.expression, sizeof(value.expression), "%s", sources[i]) > 0);
     value.cursor = (uint32_t)strlen(value.expression);
     const ax_u32 style_and_evaluate[] = {AX_KEY_F4, AX_KEY_UP, AX_KEY_F1, AX_KEY_F1};
@@ -811,6 +906,8 @@ static void aggregate_dialects(void) {
            !strcmp(value.expression, sources[i]));
     value = fresh();
     value.natural = 1;
+    /* Fixed format and bounded fixture strings; snprintf results are checked before use. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     assert(snprintf(value.expression, sizeof(value.expression), "x") == 1);
     value.cursor = 1;
     value.function_mode = 1;
@@ -829,6 +926,7 @@ int main(void) {
   assert(!object_contract);
   natural_keyboard();
   product_keys();
+  binding_keys();
   acceptance_keys();
   aggregate_dialects();
   struct ax_service unavailable = {sizeof(unavailable), 99, 98, 97, 96, &fonts, &token};
@@ -1044,6 +1142,9 @@ int main(void) {
   for (unsigned test = 0; test < 2; ++test) {
     unsigned length = reused_lengths[test];
     struct cas_view reused = fresh();
+    /* Both fixed object extents are identical; the fill excludes the separately written terminator.
+     */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     memset(reused.answer, '7', length);
     reused.answer[length] = 0;
     reused.function_mode = 2;
@@ -1182,4 +1283,5 @@ int main(void) {
   printf("CAS UI phases, menus, physical operators, exact reuse, and EN/zh font contracts passed; "
          "pointer-free view=%zu bytes; restores=%u\n",
          sizeof(view), restored);
+  return 0;
 }

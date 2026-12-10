@@ -19,6 +19,12 @@ static uint32_t fresh_worker(const struct ax_stock_worker_continuity* w) {
          !w->attempted && !w->sequence && !w->anchored && !w->delivered_seen &&
          !w->release_attempted && !w->released && !w->drain_waits && !w->first_status;
 }
+static uint32_t delivered(const struct ax_stock_producer_snapshot* s) {
+  for (uint32_t i = 0; i < s->workers.boot.count && i < AX_STOCK_BOOT_TASKS; ++i)
+    if (s->workers.boot.tasks[i].address == 0x18a34u)
+      return s->workers.boot.tasks[i].words[13] == 3;
+  return 0;
+}
 static int32_t workers(const struct ax_stock_producer_fence* owner,
                        const struct ax_stock_producer_snapshot* s, uint32_t closed) {
   const struct ax_stock_worker_continuity* w = owner->worker;
@@ -35,6 +41,8 @@ static int32_t workers(const struct ax_stock_producer_fence* owner,
               w->release_attempted || w->released || w->first_status))
     return AX_REMOVAL_E_RECOVERY;
   if (ax_stock_continuity_assess(w, &s->workers, w->owned, closed))
+    return AX_REMOVAL_E_CONFLICT;
+  if (!closed && (w->owned & 1u) && owner->delivered_seen && !delivered(s))
     return AX_REMOVAL_E_CONFLICT;
   const struct ax_stock_continuity_snapshot* native = &s->workers;
   if (native->fs_pointer != 0x1f84cu || native->fs_mutex[0] != 0x4d555445u ||
@@ -190,16 +198,21 @@ static int32_t sample(struct ax_stock_producer_fence* s, uint32_t closed) {
   if (ax_spf_capture(&s->snapshot))
     return AX_REMOVAL_E_IO;
   ++s->sequence;
-  return ax_stock_producer_assess(s, &s->snapshot, closed);
+  int32_t status = ax_stock_producer_assess(s, &s->snapshot, closed);
+  /* Producer checks do not mutate the separate worker owner. Remember this
+   * history only after the complete worker/timer/controller sample passes. */
+  if (!status && !closed && (s->worker->owned & 1u))
+    s->delivered_seen |= delivered(&s->snapshot);
+  return status;
 }
 int32_t ax_stock_producer_acquire(struct ax_stock_producer_fence* s,
                                   const struct ax_stock_worker_continuity* worker) {
   if (!s || !worker)
     return AX_REMOVAL_E_ARGUMENT;
   if (s->initialized || s->busy || s->ready || s->poisoned || s->sequence || s->anchored ||
-      s->released || s->first_status || s->worker || s->attempted[0] || s->attempted[1] ||
-      s->owned[0] || s->owned[1] || s->restore_attempted[0] || s->restore_attempted[1] ||
-      s->restored[0] || s->restored[1] || !fresh_worker(worker))
+      s->released || s->delivered_seen || s->first_status || s->worker || s->attempted[0] ||
+      s->attempted[1] || s->owned[0] || s->owned[1] || s->restore_attempted[0] ||
+      s->restore_attempted[1] || s->restored[0] || s->restored[1] || !fresh_worker(worker))
     return AX_REMOVAL_E_RECOVERY;
   s->initialized = s->busy = 1;
   s->worker = worker;

@@ -7,7 +7,7 @@
 #include "workspace.h"
 #include <stdint.h>
 #define CAS_PHASE_MAGIC 0x31504345u
-#define CAS_PHASE_VERSION 0x00010007u
+#define CAS_PHASE_VERSION 0x00010008u
 /* Input and result reuse share the engine's complete source extent. This
  * application limit is independent of the original Home editor contract. */
 #define CAS_EXPRESSION_BYTES 4096u
@@ -43,27 +43,37 @@ struct cas_view {
   uint32_t answer_approximate, answer_is_ans, evaluation_mode;
   /* Syntax offsets refer only to the exact source sent to eigen_eval. */
   uint32_t error_active, error_offset;
+  /* One pending variable view. Names are bounded slices of the unchanged
+   * session; formatted bytes are borrowed from a temporary supervisor owner. */
+  uint32_t binding_begin, binding_length, binding_choice, binding_action;
+  int32_t binding_status;
 };
 enum cas_evaluation_mode {
   CAS_EVAL_EXACT,
   CAS_EVAL_APPROXIMATE,
   CAS_DISPLAY_EXACT,
-  CAS_DISPLAY_APPROXIMATE
+  CAS_DISPLAY_APPROXIMATE,
+  CAS_BINDING_SOURCE
 };
+enum cas_binding_action { CAS_BINDING_NONE, CAS_BINDING_PREVIEW, CAS_BINDING_EDIT };
 enum cas_ui_request {
   CAS_UI_EVALUATE = 1,
   CAS_UI_SAVE = 2,
   CAS_UI_SAVE_EXIT = 3,
   CAS_UI_EXIT_UNSAVED = 4,
   CAS_UI_SEND_HOME = 5,
-  CAS_UI_DISPLAY = 6
+  CAS_UI_DISPLAY = 6,
+  CAS_UI_BINDING = 7
 };
 /* Rebuild all borrowed views on entry. Return a request only after the UI
  * call stack and painter callbacks have returned. Do not restore the stock
  * UI for an intermediate phase; the supervisor owns final restoration. */
-typedef int32_t (*cas_ui_fn)(const struct ax_api*, struct cas_view*, char* session);
+typedef int32_t (*cas_ui_fn)(const struct ax_api*, struct cas_view*, char* session,
+                             const char* binding_source);
 int32_t cas_ui_entry(const struct ax_api*, struct cas_view*);
 int32_t cas_ui_entry_session(const struct ax_api*, struct cas_view*, char* session);
+int32_t cas_ui_entry_preview(const struct ax_api*, struct cas_view*, char* session,
+                             const char* binding_source);
 
 struct cas_eigensym_request;
 struct cas_host {
@@ -85,6 +95,10 @@ struct cas_evaluation {
   uint32_t session_capacity, heap_budget, work_limit;
   int32_t status;
   uint32_t exit_requested, live_bytes, peak_bytes, polls;
+  /* Only CAS_BINDING_SOURCE accepts this separate borrowed output. It must
+   * not alias the view or session and is never retained by the engine. */
+  char* binding_output;
+  uint32_t binding_capacity;
 };
 typedef int32_t (*cas_engine_fn)(const struct ax_api*, const struct cas_host*,
                                  struct cas_evaluation*);

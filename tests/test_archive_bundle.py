@@ -16,6 +16,9 @@ from runtime.tools.axf import HEADER, checksum, parse
 from tests.test_distribution import executable
 from tests.test_msc_v2 import begin_v2, finish
 from tests.test_msc_v2 import fixture as v2_fixture
+from tests.test_msc_v3 import begin_v3
+from tests.test_msc_v3 import finish as v3_finish
+from tests.test_msc_v3 import fixture as v3_fixture
 from tests.test_platform_bundle import archive_at, native_members
 from tools.bundle_platform import (
     ARCHIVE_FEATURES,
@@ -81,6 +84,12 @@ def built_fixture(root: Path) -> dict[str, object]:
 
 class ArchiveDistribution(unittest.TestCase):
     def test_extracted_tool_copies_and_verifies_v2_on_a_separate_filesystem(self) -> None:
+        self.check_extracted_copy(2)
+
+    def test_extracted_tool_binds_and_verifies_v3_on_a_separate_filesystem(self) -> None:
+        self.check_extracted_copy(3)
+
+    def check_extracted_copy(self, version: int) -> None:
         external_root = Path("/dev/shm")
         if not external_root.is_dir() or not os.access(external_root, os.W_OK):
             self.skipTest("A separate writable filesystem is needed for this transport contract")
@@ -95,10 +104,11 @@ class ArchiveDistribution(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)
             mount = root / "mounted"
-            capture = Path("System/Maintenance") / decode_begin(begin_v2()).directory
+            begin = begin_v2() if version == 2 else begin_v3()
+            capture = Path("System/Maintenance") / decode_begin(begin).directory
             directory = mount / capture
             directory.mkdir(parents=True)
-            stream, complete = finish(v2_fixture(), 3)
+            stream, complete = finish(v2_fixture(), 3) if version == 2 else v3_finish(v3_fixture())
             (directory / "native.axs").write_bytes(stream)
             (directory / "complete.axc").write_bytes(complete)
             (mount / "阅读.txt").write_bytes(b"shared logical file")
@@ -134,7 +144,10 @@ class ArchiveDistribution(unittest.TestCase):
                 result = json.loads(copied.stdout)
                 self.assertFalse(result["receipt"]["conversion_authorized"])
                 self.assertEqual(
-                    result["receipt"]["native"]["schema"], "aspex.msc-native-summary.v2"
+                    result["receipt"]["native"]["schema"], f"aspex.msc-native-summary.v{version}"
+                )
+                self.assertEqual(
+                    result["receipt"]["native"]["opened_handle_to_raw_slot_proven"], version == 3
                 )
                 rows = [
                     json.loads(row)
@@ -142,8 +155,49 @@ class ArchiveDistribution(unittest.TestCase):
                 ]
                 self.assertNotEqual(rows[0]["raw_identity_sha256"], rows[1]["raw_identity_sha256"])
                 self.assertEqual(rows[0]["sha256"], rows[1]["sha256"])
+                if version == 3:
+                    self.assertEqual(result["receipt"]["native"]["handle_bindings"], 3)
+                    self.assertFalse(result["receipt"]["native"]["deletion_authorized"])
+                    self.assertEqual((output / "native/00000003.dat").read_bytes(), b"")
+                    for row in rows:
+                        if row["kind"] == "file":
+                            self.assertTrue(row["opened_handle_to_raw_slot_proven"])
+                            self.assertEqual(len(bytes.fromhex(row["handle_binding_hex"])), 224)
                 verified = run("verify", str(output), "--receipt-sha256", result["receipt_sha256"])
                 self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)
+                if version == 3:
+                    invalid = v3_fixture()
+                    binding = next(
+                        index
+                        for index, frame in enumerate(invalid)
+                        if struct.unpack_from("<I", frame, 4)[0] == 13
+                    )
+                    changed = bytearray(invalid[binding])
+                    changed[560 + 28] ^= 1
+                    invalid[binding] = bytes(changed)
+                    bad_stream, bad_complete = v3_finish(invalid)
+                    bad_mount = root / "mounted-invalid-binding"
+                    for mounted_name, data in before.items():
+                        path = bad_mount / mounted_name
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_bytes(data)
+                    (bad_mount / capture / "native.axs").write_bytes(bad_stream)
+                    (bad_mount / capture / "complete.axc").write_bytes(bad_complete)
+                    rejected_output = Path(external) / "rejected-binding"
+                    rejected = run(
+                        "copy",
+                        "--mount",
+                        str(bad_mount),
+                        "--capture",
+                        str(capture),
+                        "--output",
+                        str(rejected_output),
+                    )
+                    self.assertNotEqual(rejected.returncode, 0)
+                    self.assertIn(
+                        "Original descriptor table or filesystem owner differs", rejected.stderr
+                    )
+                    self.assertFalse((rejected_output / "receipt.json").exists())
                 (output / "native/00000001.dat").write_bytes(b"changed")
                 corrupted = run("verify", str(output), "--receipt-sha256", result["receipt_sha256"])
                 self.assertNotEqual(corrupted.returncode, 0)
@@ -242,11 +296,12 @@ class ArchiveDistribution(unittest.TestCase):
             path = root / "platform.zip"
             archive_at(path, members, version="3.0.0")
             verify_archive(path)
-            missing = dict(members)
-            del missing["maintenance/host/migration/snapshot.py"]
-            archive_at(path, missing, version="3.0.0")
-            with self.assertRaisesRegex(ValueError, "allowlist"):
-                verify_archive(path)
+            for name in ("snapshot.py", "msc_handle_binding.py"):
+                missing = dict(members)
+                del missing["maintenance/host/migration/" + name]
+                archive_at(path, missing, version="3.0.0")
+                with self.subTest(missing=name), self.assertRaisesRegex(ValueError, "allowlist"):
+                    verify_archive(path)
             record["archive_tools"] = {**contract, "conversion_authorized": True}
             members["build.json"] = json.dumps(record).encode()
             archive_at(path, members, version="3.0.0")

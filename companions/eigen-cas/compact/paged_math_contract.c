@@ -169,6 +169,8 @@ static int pg_case(const char* expression, ax_u32 budget, ax_i32 expected, const
                                    0,
                                    0,
                                    0,
+                                   0,
+                                   NULL,
                                    0};
   ax_i32 result = cas_evaluate_phase(&pg_api, &request);
   unsigned terminal = fault == PG_CLOSE_ALWAYS || fault == PG_FREE_ALWAYS;

@@ -27,7 +27,12 @@ def transform_display(port: Path, change: Callable[[str, str, str], None]) -> No
         " * approximate is 0 (exact) or 1 (numeric literals and pure elementary functions).\n"
         " * Every failure preserves the full session; output is empty on display failure.\n"
         " * All temporary allocations remain charged to the configured heap budget. */\n"
-        "int eigen_display_answer(int approximate, char* output, size_t capacity);",
+        "int eigen_display_answer(int approximate, char* output, size_t capacity);\n"
+        "/* Print one existing user binding as complete editable source, without evaluation.\n"
+        " * name is an exact byte span; no name is created and LAST never changes.\n"
+        " * Binary64 uses round-trip precision; strings outside the editor's printable\n"
+        " * grammar fail without exposing the private value codec. All failure output is empty. */\n"
+        "int eigen_display_variable(const char* name, size_t length, char* output, size_t capacity);",
     )
     change(
         "src/eval.cpp",

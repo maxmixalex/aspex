@@ -56,6 +56,10 @@ static unsigned workspace_open, workspace_choice;
 static unsigned home_open;
 static unsigned objects_open, object_choice;
 static unsigned variables_open, variable_choice, variable_delete;
+/* Borrowed for this UI call only. The supervisor releases the one temporary
+ * source after return, before any ordinary evaluation or save. */
+static const char* binding_source;
+static unsigned binding_ready;
 static struct cas_object_provider original_objects;
 /* Rebuilt for each result frame; no preference or borrowed pointer survives. */
 static unsigned result_pages, result_can_2d, history_preview_ready;
@@ -625,12 +629,38 @@ static void variable_value(struct variable_slice* v) {
     --v->end;
   }
 }
+static int variable_encoded(const struct variable_slice* variable) {
+  for (size_t at = variable->value; at + 8u <= variable->end; ++at)
+    if (!memcmp(active_session + at, "axvalue(", 8))
+      return 1;
+  return 0;
+}
+static void request_binding(unsigned action, const struct variable_slice* variable) {
+  view->binding_begin = (uint32_t)variable->begin;
+  view->binding_length = (uint32_t)(variable->name_end - variable->begin);
+  view->binding_choice = variable_choice;
+  view->binding_action = action;
+  view->binding_status = 0;
+  view->evaluation_mode = CAS_BINDING_SOURCE;
+}
+static size_t binding_bytes(void) {
+  size_t bytes = strlen(binding_source);
+  return bytes && binding_source[bytes - 1u] == '\n' ? bytes - 1u : bytes;
+}
 static void draw_variable_value(void) {
   struct variable_slice variable;
   uint16_t selected = AXM_NONE;
   if (variable_at(variable_choice, &variable)) {
     variable_value(&variable);
-    if (load_document_n(active_session + variable.value, variable.end - variable.value, &selected))
+    const char* source = active_session + variable.value;
+    size_t length = variable.end - variable.value;
+    if (variable_encoded(&variable)) {
+      if (!binding_ready || !binding_source || view->binding_status || !binding_source[0])
+        return;
+      source = binding_source;
+      length = binding_bytes();
+    }
+    if (load_document_n(source, length, &selected))
       paint_document(selected, 69, 32, 0, 1);
   }
 }
@@ -661,6 +691,19 @@ static void edit_variable(unsigned create) {
       return;
     variable_value(&variable);
     size_t prefix = variable.equal - variable.begin + 1u, bytes = variable.end - variable.value;
+    const char* source = active_session + variable.value;
+    if (variable_encoded(&variable)) {
+      if (!binding_ready) {
+        request_binding(CAS_BINDING_EDIT, &variable);
+        return;
+      }
+      if (view->binding_status || !binding_source || !binding_source[0]) {
+        message("Value cannot be edited; saved value kept", "无法编辑此值；保留已保存的值");
+        return;
+      }
+      source = binding_source;
+      bytes = binding_bytes();
+    }
     if (prefix + bytes >= sizeof(view->expression)) {
       message("Value exceeds input capacity", "此值超过输入容量");
       return;
@@ -670,7 +713,7 @@ static void edit_variable(unsigned create) {
     memcpy(view->expression, active_session + variable.begin, prefix);
     /* The same checked total leaves room for the terminating NUL. */
     // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
-    memcpy(view->expression + prefix, active_session + variable.value, bytes);
+    memcpy(view->expression + prefix, source, bytes);
     view->expression[prefix + bytes] = 0;
     view->cursor = (uint32_t)prefix;
     view->replace_end = (uint32_t)(prefix + bytes);
@@ -1428,6 +1471,10 @@ static int bounded(const char* value, size_t capacity) {
       return 1;
   return 0;
 }
+static int source_overlaps(const char* source, const void* target, size_t extent) {
+  uintptr_t a = (uintptr_t)source, b = (uintptr_t)target;
+  return a >= b ? a - b < extent : b - a < strlen(source) + 1u;
+}
 static int32_t leave(int32_t request) {
   close_objects();
   ax_status closed = cas_notebook_close(&notebook);
@@ -1450,6 +1497,8 @@ static int32_t leave(int32_t request) {
   api = NULL;
   surface = NULL;
   active_session = NULL;
+  binding_source = NULL;
+  binding_ready = 0;
   return request;
 }
 static int valid_view(void) {
@@ -1461,7 +1510,7 @@ static int valid_view(void) {
       view->natural > 1 || view->result_text > 1 || view->save_failed > 1 ||
       view->notebook_available > 1 || view->notebook_pending > 1 || view->result_valid > 1 ||
       view->answer_approximate > 1 || view->answer_is_ans > 1 || view->error_active > 1 ||
-      view->evaluation_mode > CAS_DISPLAY_APPROXIMATE ||
+      view->evaluation_mode > CAS_BINDING_SOURCE || view->binding_action > CAS_BINDING_EDIT ||
       (view->heap_budget != CAS_ENGINE_HEAP_BUDGET && view->heap_budget != CAS_ENGINE_HEAP_LARGE) ||
       view->command_history.count > HISTORY_COUNT || view->matrix_rows < 1 ||
       view->matrix_rows > AXD_MAX_MATRIX || view->matrix_columns < 1 ||
@@ -1491,17 +1540,27 @@ int32_t cas_ui_entry(const struct ax_api* input_api, struct cas_view* state) {
 }
 int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* state,
                              char* session) {
+  return cas_ui_entry_preview(input_api, state, session, NULL);
+}
+int32_t cas_ui_entry_preview(const struct ax_api* input_api, struct cas_view* state, char* session,
+                             const char* source) {
   if (!input_api || input_api->magic != AX_API_MAGIC || input_api->major != 1 ||
       input_api->size <
           offsetof(struct ax_api, managed_redraw) + sizeof(input_api->managed_redraw) ||
       !input_api->managed_surface || !input_api->line || !input_api->pixel ||
       !input_api->key_wait || !state || state->magic != CAS_PHASE_MAGIC ||
       state->version != CAS_PHASE_VERSION || state->bytes != sizeof(*state) ||
-      (session && !bounded(session, CAS_SESSION_BYTES)))
+      (session && !bounded(session, CAS_SESSION_BYTES)) ||
+      (source && !bounded(source, CAS_ANSWER_BYTES)))
+    return AX_E_ARGUMENT;
+  if (source && (source_overlaps(source, state, sizeof(*state)) ||
+                 (session && source_overlaps(source, session, CAS_SESSION_BYTES))))
     return AX_E_ARGUMENT;
   api = input_api;
   view = state;
   active_session = session;
+  binding_source = source;
+  binding_ready = 0;
   notebook = (struct cas_notebook){0};
   editor = document = (struct axme_editor){0};
   editor_ready = document_ready = editor_release_failed = shift_pending = 0;
@@ -1524,6 +1583,7 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
     view = NULL;
     api = NULL;
     active_session = NULL;
+    binding_source = NULL;
     return AX_E_TYPE;
   }
   if (view->error_active && view->error_offset != UINT32_MAX &&
@@ -1555,8 +1615,33 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
   workspace_open = workspace_choice = 0;
   objects_open = object_choice = variables_open = variable_choice = variable_delete = 0;
   original_objects = (struct cas_object_provider){0};
+  if (view->binding_action) {
+    unsigned action = view->binding_action;
+    view->binding_action = CAS_BINDING_NONE;
+    view->evaluation_mode = CAS_EVAL_EXACT;
+    struct variable_slice variable;
+    if (variable_at(view->binding_choice, &variable) && variable.begin == view->binding_begin &&
+        variable.name_end - variable.begin == view->binding_length) {
+      variable_choice = view->binding_choice;
+      variables_open = binding_ready = 1;
+      if (view->binding_status || !binding_source || !binding_source[0])
+        message("Value preview unavailable; value kept", "暂时无法预览；保留变量值");
+      else {
+        view->message[0] = 0;
+        if (action == CAS_BINDING_EDIT)
+          edit_variable(0);
+      }
+    }
+  }
   int redraw = 1;
   for (;;) {
+    if (variables_open && !variable_delete && !binding_ready) {
+      struct variable_slice variable;
+      if (variable_at(variable_choice, &variable) && variable_encoded(&variable)) {
+        request_binding(CAS_BINDING_PREVIEW, &variable);
+        return leave(CAS_UI_BINDING);
+      }
+    }
     if (redraw) {
       draw();
       redraw = 0;
@@ -1602,6 +1687,7 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
           if (variable_choice && variable_choice + 1u == count)
             --variable_choice;
           variable_delete = 0;
+          binding_ready = 0;
         } else if (key == AX_KEY_F6 || key == AX_KEY_ON_C)
           variable_delete = 0;
         continue;
@@ -1612,14 +1698,17 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
         return leave(CAS_UI_SAVE);
       else if (key == AX_KEY_F4)
         edit_variable(1);
-      else if (count && (key == AX_KEY_UP || key == AX_KEY_DOWN))
+      else if (count && (key == AX_KEY_UP || key == AX_KEY_DOWN)) {
         variable_choice = (variable_choice + (key == AX_KEY_DOWN ? 1u : count - 1u)) % count;
-      else if (count && key == AX_KEY_F3)
+        binding_ready = 0;
+      } else if (count && key == AX_KEY_F3)
         variable_delete = 1;
-      else if (count && key == AX_KEY_F2)
+      else if (count && key == AX_KEY_F2) {
         edit_variable(0);
-      else if (count && (key == AX_KEY_F1 || key == KEY_ENTER) &&
-               variable_at(variable_choice, &variable)) {
+        if (view->binding_action)
+          return leave(CAS_UI_BINDING);
+      } else if (count && (key == AX_KEY_F1 || key == KEY_ENTER) &&
+                 variable_at(variable_choice, &variable)) {
         size_t bytes = variable.name_end - variable.begin;
         int function = variable.equal > variable.name_end;
         unsigned arguments = 1;
@@ -1698,6 +1787,7 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
           tools_open = 0;
           variables_open = 1;
           variable_choice = variable_delete = 0;
+          binding_ready = 0;
           continue;
         }
         if (tool_choice == 9) {
@@ -1798,6 +1888,7 @@ int32_t cas_ui_entry_session(const struct ax_api* input_api, struct cas_view* st
       if (key == 16) {
         variables_open = 1;
         variable_choice = variable_delete = 0;
+        binding_ready = 0;
         continue;
       }
       if (key >= 21 && key <= 25) {

@@ -41,18 +41,13 @@ static int check(const char* expression, ax_u32 budget, ax_u32 expected, const c
     return 1;
   strcpy(view.expression, expression);
   strcpy(prior, session);
-  struct cas_evaluation request = {CAS_PHASE_VERSION,
-                                   sizeof(request),
-                                   &view,
-                                   session,
-                                   sizeof(session),
-                                   budget,
-                                   eigen_work_limit,
-                                   0,
-                                   0,
-                                   0,
-                                   0,
-                                   0};
+  struct cas_evaluation request = {.version = CAS_PHASE_VERSION,
+                                   .bytes = sizeof(request),
+                                   .view = &view,
+                                   .session = session,
+                                   .session_capacity = sizeof(session),
+                                   .heap_budget = budget,
+                                   .work_limit = eigen_work_limit};
   fixture_active_request = &request;
   ax_i32 returned = cas_evaluate_phase(&api, &request);
   fixture_active_request = NULL;

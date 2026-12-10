@@ -12,6 +12,10 @@ struct interruption {
   const struct ax_api* api;
   struct cas_evaluation* evaluation;
 };
+static int overlaps(const void* left, size_t left_bytes, const void* right, size_t right_bytes) {
+  uintptr_t a = (uintptr_t)left, b = (uintptr_t)right;
+  return a >= b ? a - b < right_bytes : b - a < left_bytes;
+}
 static int interrupt(void* opaque) {
   struct interruption* state = opaque;
   if (!state->api->key_wait)
@@ -32,7 +36,20 @@ int32_t cas_engine_entry(const struct ax_api* api, const struct cas_host* host,
       !memchr(request->view->expression, 0, sizeof(request->view->expression)) ||
       !memchr(request->session, 0, request->session_capacity) ||
       !memchr(request->view->answer, 0, sizeof(request->view->answer)) ||
-      request->view->evaluation_mode > CAS_DISPLAY_APPROXIMATE)
+      request->view->evaluation_mode > CAS_BINDING_SOURCE)
+    return AX_E_ABI;
+  int binding_only = request->view->evaluation_mode == CAS_BINDING_SOURCE;
+  if (binding_only &&
+      (!request->binding_output || request->binding_capacity != CAS_ANSWER_BYTES ||
+       overlaps(request->binding_output, request->binding_capacity, request->view,
+                sizeof(*request->view)) ||
+       overlaps(request->binding_output, request->binding_capacity, request->session,
+                request->session_capacity) ||
+       overlaps(request->binding_output, request->binding_capacity, request, sizeof(*request)) ||
+       request->view->binding_action < CAS_BINDING_PREVIEW ||
+       request->view->binding_action > CAS_BINDING_EDIT ||
+       request->view->binding_begin > strlen(request->session) || !request->view->binding_length ||
+       request->view->binding_length > strlen(request->session) - request->view->binding_begin))
     return AX_E_ABI;
   if (cas_runtime_begin(api) != AX_OK)
     return AX_E_ABI;
@@ -49,26 +66,33 @@ int32_t cas_engine_entry(const struct ax_api* api, const struct cas_host* host,
   eigen_set_interrupt(interrupt, &state);
   struct cas_view* view = request->view;
   int display_only = view->evaluation_mode >= CAS_DISPLAY_EXACT;
+  char* output = binding_only ? request->binding_output : view->answer;
+  if (binding_only)
+    output[0] = 0;
   int approximate = view->evaluation_mode & 1u;
   int status = EIGEN_OK;
   uint32_t input_error_offset = UINT32_MAX;
   char* previous = NULL;
   size_t previous_bytes = strlen(view->answer) + 1u;
-  if (display_only) {
+  if (display_only && !binding_only) {
     previous = malloc(previous_bytes);
     if (!previous)
       status = EIGEN_OOM;
     else
+      /* The saved terminated answer length bounds this copy and its exact-size allocation. */
+      // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
       memcpy(previous, view->answer, previous_bytes);
   }
   if (status == EIGEN_OK && request->session[0])
-    status = eigen_import_session(request->session, view->answer, sizeof(view->answer));
+    status = eigen_import_session(request->session, output, CAS_ANSWER_BYTES);
   struct eigen_stats statistics = eigen_statistics();
   request->peak_bytes = statistics.peak_bytes;
   request->polls += statistics.poll_count;
   if (status == EIGEN_OK) {
-    status = display_only ? eigen_display_answer(approximate, view->answer, sizeof(view->answer))
-                          : eigen_eval(view->expression, view->answer, sizeof(view->answer));
+    status = binding_only   ? eigen_display_variable(request->session + view->binding_begin,
+                                                     view->binding_length, output, CAS_ANSWER_BYTES)
+             : display_only ? eigen_display_answer(approximate, output, CAS_ANSWER_BYTES)
+                            : eigen_eval(view->expression, output, CAS_ANSWER_BYTES);
     if (!display_only && status != EIGEN_OK)
       input_error_offset = eigen_error_offset();
     statistics = eigen_statistics();
@@ -78,12 +102,20 @@ int32_t cas_engine_entry(const struct ax_api* api, const struct cas_host* host,
   }
   /* Display reads the already imported complete Ans. It never evaluates the
    * input, exports bindings, or publishes a replacement LAST. */
-  if (display_only) {
+  if (binding_only) {
+    view->binding_status = status;
+    if (status != EIGEN_OK) {
+      output[0] = 0;
+      eigen_snprintf(view->message, sizeof(view->message), "Value preview unavailable; value kept");
+    }
+  } else if (display_only) {
     if (status == EIGEN_OK) {
       view->answer_approximate = (uint32_t)approximate;
       eigen_snprintf(view->message, sizeof(view->message), "OK");
     } else {
       if (previous)
+        /* The saved terminated answer length bounds this copy and its exact-size allocation. */
+        // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
         memcpy(view->answer, previous, previous_bytes);
       eigen_snprintf(view->message, sizeof(view->message), "Display unavailable; result kept");
     }
@@ -102,10 +134,17 @@ int32_t cas_engine_entry(const struct ax_api* api, const struct cas_host* host,
       if (!answer_copy)
         status = EIGEN_OOM;
       else {
+        /* The saved terminated answer length bounds this copy and its exact-size allocation. */
+        // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
         memcpy(answer_copy, view->answer, answer_bytes);
         status = eigen_export_session(view->answer, sizeof(view->answer));
         if (status == EIGEN_OK)
+          /* Successful export guarantees a NUL within CAS_SESSION_BYTES, equal to the answer
+           * extent. */
+          // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
           memcpy(request->session, view->answer, strlen(view->answer) + 1);
+        /* The saved terminated answer length bounds this copy and its exact-size allocation. */
+        // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
         memcpy(view->answer, answer_copy, answer_bytes);
         if (status == EIGEN_OK) {
           view->answer_is_ans = 1;
@@ -114,6 +153,9 @@ int32_t cas_engine_entry(const struct ax_api* api, const struct cas_host* host,
             if (eigen_display_answer(1, view->answer, sizeof(view->answer)) == EIGEN_OK)
               view->answer_approximate = 1;
             else {
+              /* The saved terminated answer length bounds this copy and its exact-size allocation.
+               */
+              // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
               memcpy(view->answer, answer_copy, answer_bytes);
               eigen_snprintf(view->message, sizeof(view->message),
                              "Decimal unavailable; exact shown");
@@ -140,10 +182,12 @@ int32_t cas_engine_entry(const struct ax_api* api, const struct cas_host* host,
   if (statistics.peak_bytes > request->peak_bytes)
     request->peak_bytes = statistics.peak_bytes;
   request->polls += statistics.poll_count;
-  view->answer_page = 0;
-  view->result_selection = UINT16_MAX;
-  view->replace_end = 0;
-  view->result_text = 0;
+  if (!binding_only) {
+    view->answer_page = 0;
+    view->result_selection = UINT16_MAX;
+    view->replace_end = 0;
+    view->result_text = 0;
+  }
   eigen_set_interrupt(NULL, NULL);
   eigen_reset();
   request->live_bytes = eigen_statistics().live_bytes;
