@@ -125,7 +125,8 @@ static void leave_critical(ax_u32 saved) {
 }
 static int monitor_valid(void) {
   return read_word(USB_MONITOR) == 0x4154494du && read_word(USB_MONITOR + 12) == 100 &&
-         read_word(USB_MONITOR + 16) == 0x0013ad49u && read_word(USB_MONITOR + 8);
+         read_word(USB_MONITOR + 16) == AX_STOCK(USB_MONITOR_CALLBACK) &&
+         read_word(USB_MONITOR + 8);
 }
 /* The original timer worker replaces +32 with a stack-list pointer before
  * calling OTG_DET with IRQs enabled. Only after the callback returns can it

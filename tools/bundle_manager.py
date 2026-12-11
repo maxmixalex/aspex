@@ -38,6 +38,7 @@ from tools.bundle_platform import ARCHIVE_HOST_FILES
 from tools.json_data import decode_object, object_value
 from tools.native_licenses import collect as collect_native_licenses
 from tools.native_licenses import verify_archive_licenses
+from tools.platform_image import BOOTSTRAP_SOURCES
 from tools.release import source_identity
 from tools.windows_bundle import build_environment, spec_source
 from tools.windows_deploy_admission import SOURCE_FILES as UPDATER_SOURCE_FILES
@@ -345,6 +346,7 @@ def maintained_source_files() -> tuple[str, ...]:
         sorted(
             {
                 *INSPECTION_SOURCE_FILES,
+                *BOOTSTRAP_SOURCES,
                 *UPDATER_SOURCE_FILES,
                 *ARCHIVE_HOST_FILES,
                 *RECOVERY_HOST_FILES,
@@ -461,6 +463,7 @@ def build(output: Path) -> Path:
     # small MIT sources as data, in addition to PyInstaller's executable code.
     for directory in (
         "aspex_manager",
+        "bootstrap",
         "emulator",
         "firmware",
         "tools",
@@ -482,6 +485,28 @@ def build(output: Path) -> Path:
                 }.intersection(source.parts)
             ):
                 data.append((str(source), str(source.parent.relative_to(ROOT))))
+    # Firmware TargetProof reopens native source bytes even in the frozen desktop.
+    for relative in BOOTSTRAP_SOURCES:
+        pair = (str(ROOT / relative), str(Path(relative).parent))
+        if pair not in data:
+            data.append(pair)
+    # Compiler-free uninstall reconstruction reopens the reviewed native
+    # program's source closure too. These are public project sources, not an
+    # original SB, a device archive, or executable build dependencies.
+    for directory in ("finalizer", "migration", "hardware/reader", "runtime", "services"):
+        for source in sorted((ROOT / directory).rglob("*")):
+            if (
+                source.is_file()
+                and source.suffix in (".c", ".h", ".S", ".ld")
+                and "tests" not in source.parts
+            ):
+                pair = (str(source), str(source.parent.relative_to(ROOT)))
+                if pair not in data:
+                    data.append(pair)
+    for relative in ("integration/module.ld", "bootstrap/src/sha256.c"):
+        pair = (str(ROOT / relative), str(Path(relative).parent))
+        if pair not in data:
+            data.append(pair)
     # The restore observer hashes the AXF metadata validator as raw source.
     data.append((str(ROOT / "runtime/tools/axf.py"), "runtime/tools"))
     if target_os == "windows":

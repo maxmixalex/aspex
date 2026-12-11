@@ -214,7 +214,20 @@ class Desktop:
                     "This inspection was already started. Preserve its saved evidence for review; no automatic retry is available"
                 )
             path, inspection_digest, backup = self.inspection_kit
-            inspection.load_selection(path, inspection_digest)
+            selected_inspection = inspection.load_selection(path, inspection_digest)
+            loading: dict[str, bytes] = {}
+            for name, limit in (
+                ("loader_receipt", 65536),
+                ("loader_log", inspection.MAX_LOADER_LOG),
+            ):
+                if request.get(name) is not None:
+                    encoded = str_value(request[name])
+                    if len(encoded) > 2 * limit:
+                        raise ValueError("The loading-result file is too large")
+                    loading[name] = self.package({"data": encoded})
+            inspection.validate_loader(
+                selected_inspection, loading.get("loader_receipt"), loading.get("loader_log")
+            )
             output, trace = (
                 self.destination("updater-inspection"),
                 self.destination("inspection-trace"),
@@ -225,7 +238,7 @@ class Desktop:
             self.progress(
                 "Checking the retained original backup, then reading the three actual system images / 正在核对原始备份并只读检查三份系统映像"
             )
-            return inspection.run(path, inspection_digest, backup, output, trace)
+            return inspection.run(path, inspection_digest, backup, output, trace, **loading)
         if action in (
             "lifecycle-select",
             "lifecycle-collect",
@@ -291,6 +304,44 @@ class Desktop:
                 "device_writes_performed": False,
                 "next_step": "Previous transaction selection cleared. Existing files are retained. Select the reviewed read admission before preparing a new transaction.",
             }
+        if action == "platform-prepare":
+            from aspex_manager.platform_install import MAX_PLATFORM_BYTES
+            from aspex_manager.platform_install import prepare as prepare_platform
+
+            if self.model is not None:
+                raise ValueError("Select physical maintenance before preparing a platform image")
+            encoded = str_value(request.get("data"))
+            if len(encoded) > 2 * MAX_PLATFORM_BYTES:
+                raise ValueError("The public platform package is too large")
+            selected: dict[str, str] = dict(self.deployment_inputs or {})
+            for key in ("config", "admission", "admission_sha256", "backup"):
+                if request.get(key):
+                    selected[key] = str_value(request[key])
+            if not all(
+                selected.get(key) for key in ("config", "admission", "admission_sha256", "backup")
+            ):
+                raise ValueError(
+                    "Open the reviewed maintenance selection and original backup first"
+                )
+            saved_read = request.get("inspection_result")
+            if saved_read is not None and len(str_value(saved_read)) > 2 * 1024 * 1024:
+                raise ValueError("The saved system inspection result is too large")
+            self.progress("Preparing installation files locally; no device is opened")
+            result = prepare_platform(
+                self.package(request),
+                Path(selected["config"]),
+                Path(selected["admission"]),
+                selected["admission_sha256"],
+                Path(selected["backup"]),
+                self.destination("installation-files"),
+                inspection_result=self.package({"data": saved_read}) if saved_read else None,
+            )
+            self.deployment_inputs = {
+                key: str_value(value)
+                for key, value in object_value(result["deployment_inputs"]).items()
+            }
+            self.deployment = None
+            return result
         if action == "updater-select":
             if self.model is not None:
                 raise ValueError("The reviewed Windows updater cannot run in model mode")

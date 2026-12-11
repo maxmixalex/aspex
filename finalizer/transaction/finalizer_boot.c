@@ -12,6 +12,20 @@ __attribute__((noinline)) void ax_finalizer_loaded(void* base, uint32_t total,
 int32_t ax_finalizer_load(int32_t fs_status, uint32_t incoming_sp) {
   if (fs_status)
     return -1;
+#ifdef ASPEX_FINALIZER_PARAMETERIZED_LOADER
+  /* Only these two immutable dimensions vary between admitted transactions.
+   * An unfilled distribution template must park before any allocation/read. */
+  if (AX_FINALIZER_PACKAGE_BYTES < AX_FINALIZER_ADMISSION_HEADER ||
+      AX_FINALIZER_PACKAGE_BYTES > AX_FINALIZER_ADMISSION_MAX_PACKAGE ||
+      (AX_FINALIZER_PACKAGE_BYTES & 3u) || (AX_FINALIZER_CODE_OFFSET & 3u) ||
+      AX_FINALIZER_CODE_OFFSET < AX_FINALIZER_ADMISSION_HEADER ||
+      AX_FINALIZER_CODE_OFFSET > AX_FINALIZER_PACKAGE_BYTES - 64u ||
+      AX_FINALIZER_IMAGE_BYTES > AX_FINALIZER_PACKAGE_BYTES - AX_FINALIZER_CODE_OFFSET - 64u ||
+      AX_FINALIZER_RELOCATIONS >
+          (AX_FINALIZER_PACKAGE_BYTES - AX_FINALIZER_CODE_OFFSET - 64u - AX_FINALIZER_IMAGE_BYTES) /
+              4u)
+    return -9;
+#endif
   const uint32_t live = AX_FINALIZER_IMAGE_BYTES + AX_FINALIZER_BSS_BYTES;
   const uint32_t total = live + ((AX_FINALIZER_PACKAGE_BYTES + 7u) & ~7u);
   if (total > AX_FINALIZER_ADMISSION_MAX_RESIDENT)

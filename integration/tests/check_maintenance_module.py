@@ -34,6 +34,12 @@ from tools.axrt import parse
 
 CORE, DATA, STACK, STOP = 0x100000, 0xC00000, 0xD00000, 0xF00000
 READ, ALLOCATE, RELEASE, PUBLISH = (STOP + n for n in (16, 32, 48, 64))
+# Format4 retains five 516-byte directory scopes, the 812-byte file validator,
+# 1152-byte pending identity and 20-byte tree state. The enclosing writer adds
+# 1220 bytes. These ARM layouts were measured from the production declarations;
+# the old 4 KiB fixture bound predated the nested-directory grammar.
+ARCHIVE_WRITER_BYTES = 812 + 5 * 516 + 1152 + 20 + 1220
+ARCHIVE_WRITER_BUDGET = 6 * 1024
 
 
 def execute(folder: Path, heap: int) -> dict[str, object]:
@@ -70,13 +76,13 @@ def execute(folder: Path, heap: int) -> dict[str, object]:
             "<7I", 28, 0x10000, len(child), header["module_version"], header["crc32"], DATA, READ
         ),
     )
-    owned = published = freed = writer_bytes = writer_freed = 0
+    owned = published = freed = writer_bytes = writer_freed = writer_peak = 0
     allocation = heap + 1
     memory_allocate = CORE + (core_symbols["ax_app_mem_alloc"] & ~1)
     memory_free = CORE + (core_symbols["ax_app_mem_free"] & ~1)
 
     def boundary(machine: ArmMachine, address: int, size: int, unused: object) -> None:
-        nonlocal owned, published, freed, writer_bytes, writer_freed
+        nonlocal owned, published, freed, writer_bytes, writer_freed, writer_peak
         del size, unused
         a, b, c, d = [machine.reg_read(r) for r in REGS]
         if address == READ:
@@ -100,8 +106,19 @@ def execute(folder: Path, heap: int) -> dict[str, object]:
             published += 1
             result = 0
         elif address == memory_allocate:
-            assert a == scope and 0 < b <= 4096 and not writer_bytes
+            assert (
+                a == scope
+                and b == ARCHIVE_WRITER_BYTES <= ARCHIVE_WRITER_BUDGET
+                and not writer_bytes
+            ), (
+                "archive writer allocation",
+                a,
+                scope,
+                b,
+                writer_bytes,
+            )
             writer_bytes = b
+            writer_peak = max(writer_peak, b)
             machine.mem_write(writer, bytes(b))
             result = writer
         elif address == memory_free:
@@ -187,6 +204,8 @@ def execute(folder: Path, heap: int) -> dict[str, object]:
         "publishes": published,
         "releases": freed,
         "archive_writers_released": writer_freed,
+        "archive_writer_bytes": writer_peak,
+        "archive_writer_budget_bytes": ARCHIVE_WRITER_BUDGET,
         "busy_kept_imports_and_image": True,
     }
 

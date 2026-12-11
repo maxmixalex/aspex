@@ -52,7 +52,7 @@ def words(*values: int) -> bytes:
 
 
 class Stock:
-    def __init__(self, image: bytes, symbols: dict[str, int]) -> None:
+    def __init__(self, image: bytes, symbols: dict[str, int], revision: int = 19148) -> None:
         self.image, self.symbols = image, symbols
         self.uc = create_arm_machine(UC_ARCH_ARM, UC_MODE_ARM)
         for base, size in (
@@ -81,7 +81,7 @@ class Stock:
                 0x13B3E0,
                 13,
                 100,
-                0x13AD49,
+                0x13AD11 if revision == 17818 else 0x13AD49,
                 0,
                 0x11514,
                 0x11514,
@@ -635,9 +635,34 @@ class Stock:
 class DmaContract(unittest.TestCase):
     image: ClassVar[bytes]
     symbols: ClassVar[dict[str, int]]
+    revision: ClassVar[int] = 19148
 
     def fixture(self) -> Stock:
-        return Stock(self.image, self.symbols)
+        return Stock(self.image, self.symbols, self.revision)
+
+    def test_monitor_revision_binding_and_shape(self) -> None:
+        stock = self.fixture()
+        self.assertEqual(stock.invoke("stock_binding_status"), 0)
+        expected = 0x13AD11 if self.revision == 17818 else 0x13AD49
+        other = 0x13AD49 if self.revision == 17818 else 0x13AD11
+        for offset, value in ((0, 0), (8, 0), (12, 99), (16, other), (16, expected & ~1)):
+            with self.subTest(offset=offset, value=value):
+                stock = self.fixture()
+                stock.uc.mem_write(0x1150C + offset, words(value))
+                self.assertEqual(stock.invoke("stock_binding_status"), -3)
+                self.assertEqual(stock.timer_events, [])
+        stock = self.fixture()
+        paused = HEAP + 0x80
+        stock.uc.mem_write(paused, words(1))
+        stock.uc.mem_write(0x1152C, words(0))
+        stock.uc.mem_write(0x1151C, words(other))
+        self.assertEqual(stock.invoke("resume_monitor_lease", paused, 1), -3)
+        self.assertEqual(stock.word(paused), 1)
+        self.assertEqual(stock.timer_events, [])
+        stock.uc.mem_write(0x1151C, words(expected))
+        self.assertEqual(stock.invoke("resume_monitor_lease", paused, 1), 0)
+        self.assertEqual(stock.word(paused), 0)
+        self.assertEqual(stock.timer_events, ["resume"])
 
     def assert_poisoned_buffer_is_not_reused(self, stock: Stock) -> None:
         before = bytes(stock.uc.mem_read(stock.cpu, 4096))
@@ -1683,7 +1708,7 @@ class DmaContract(unittest.TestCase):
         self.assertEqual(stock.events.count("release"), 1)
 
 
-def check(output: Path, compiler: str) -> None:
+def check(output: Path, compiler: str, revision: int = 19148, monitor_only: bool = False) -> None:
     output.mkdir(parents=True, exist_ok=True)
     sources = [
         ROOT / name
@@ -1710,6 +1735,15 @@ def check(output: Path, compiler: str) -> None:
         "-Wextra",
         "-Werror",
     ]
+    command.append(f"-DASPEX_STOCK_REVISION={revision}")
+    if revision == 17818:
+        command.extend(
+            [
+                "-DASPEX_STOCK_MODEL_NATIVE=1",
+                "-DASPEX_STOCK_MODEL_ROLE=3",
+                "-DAX_UNINSTALL_ARCHIVE_ONLY=1",
+            ]
+        )
     for directory in ("storage/include", "services/include", "integration"):
         command.extend(["-I", str(ROOT / directory)])
     command.extend(map(str, sources))
@@ -1727,12 +1761,18 @@ def check(output: Path, compiler: str) -> None:
         if len(fields := line.split()) == 3
     }
     DmaContract.image = binary.read_bytes()
-    result = unittest.TextTestRunner(verbosity=2).run(
-        unittest.defaultTestLoader.loadTestsFromTestCase(DmaContract)
+    DmaContract.revision = revision
+    suite = (
+        unittest.TestSuite([DmaContract("test_monitor_revision_binding_and_shape")])
+        if monitor_only
+        else unittest.defaultTestLoader.loadTestsFromTestCase(DmaContract)
     )
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
     report = {
         "schema": "aspex.usb-dma.contract.v1",
         "scope": __doc__,
+        "revision": revision,
+        "monitor_only": monitor_only,
         "original_os_acceptance": False,
         "device_acceptance": False,
         "original_completion_callbacks_synthetic": True,
@@ -1760,9 +1800,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "build/storage-usb-checks")
     parser.add_argument("--cc", default=shutil.which("arm-none-eabi-gcc"))
+    parser.add_argument("--revision", type=int, choices=(17818, 19148), default=19148)
+    parser.add_argument("--monitor-only", action="store_true")
     args = parser.parse_args()
+    if args.revision == 17818 and not args.monitor_only:
+        parser.error("Rev17818 currently has only the isolated monitor contract here")
     compiler = args.cc or str(ROOT / "toolchain/sysroot/usr/bin/arm-none-eabi-gcc")
-    check(args.out.resolve(), compiler)
+    check(args.out.resolve(), compiler, args.revision, args.monitor_only)
 
 
 if __name__ == "__main__":

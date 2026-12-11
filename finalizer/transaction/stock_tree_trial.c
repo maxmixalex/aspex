@@ -141,21 +141,26 @@ static int32_t file_content(struct ax_stock_producer_fence* fence, int32_t direc
   /* The exact original non-root read-only opener first seeks to the SFN,
    * then seeks back one directory slot before converting to a file handle.
    * Bind that real prior token; sector/cluster boundaries are never guessed. */
-  if (s->index < 2)
+  if (s->first && s->index < 2)
     return AX_REMOVAL_E_CONFLICT;
-  uint8_t prior_again[32];
-  s->previous = (struct ax_archive_v2_slot){.index = s->index - 1};
-  for (uint32_t i = 0; i < 32; ++i) {
-    s->previous.raw[i] = 0xa5;
-    prior_again[i] = 0x5a;
+  uint32_t expected_token[2] = {s->token[0], s->token[1]};
+  if (s->first) {
+    uint8_t prior_again[32];
+    s->previous = (struct ax_archive_v2_slot){.index = s->index - 1};
+    for (uint32_t i = 0; i < 32; ++i) {
+      s->previous.raw[i] = 0xa5;
+      prior_again[i] = 0x5a;
+    }
+    uint64_t prior = ax_sj_raw_slot(directory, s->index - 1, s->previous.raw),
+             repeated = ax_sj_raw_slot(directory, s->index - 1, prior_again);
+    s->previous.token_low = (uint32_t)prior;
+    s->previous.token_high = (uint32_t)(prior >> 32);
+    if (!prior || prior != repeated || (s->previous.token_high & 0x80000000u) ||
+        !same(s->previous.raw, prior_again, 32))
+      return record(4, AX_REMOVAL_E_CONFLICT);
+    expected_token[0] = s->previous.token_low;
+    expected_token[1] = s->previous.token_high;
   }
-  uint64_t prior = ax_sj_raw_slot(directory, s->index - 1, s->previous.raw),
-           repeated = ax_sj_raw_slot(directory, s->index - 1, prior_again);
-  s->previous.token_low = (uint32_t)prior;
-  s->previous.token_high = (uint32_t)(prior >> 32);
-  if (!prior || prior != repeated || (s->previous.token_high & 0x80000000u) ||
-      !same(s->previous.raw, prior_again, 32))
-    return record(4, AX_REMOVAL_E_CONFLICT);
   status = guard(fence);
   if (status)
     return record(4, status);
@@ -182,9 +187,9 @@ static int32_t file_content(struct ax_stock_producer_fence* fence, int32_t direc
   const uint8_t* h = s->handle;
   uint32_t cluster = first_cluster(s->raw), size = word(s->raw + 28);
   if (status || h[0] != 1 || (h[1] & 0x80u) || h[2] != 1 || word(h + 4) != cluster ||
-      word(h + 12) != cluster || word(h + 8) || word(h + 20) ||
-      word(h + 28) != s->previous.token_low || word(h + 32) >= 4096 ||
-      (((uint32_t)h[1] << 12) | word(h + 32)) != s->previous.token_high || word(h + 40) != size)
+      word(h + 12) != cluster || word(h + 8) || word(h + 20) || word(h + 28) != expected_token[0] ||
+      word(h + 32) >= 4096 || (((uint32_t)h[1] << 12) | word(h + 32)) != expected_token[1] ||
+      word(h + 40) != size)
     return record(4, status ? status : AX_REMOVAL_E_CONFLICT);
   s->position = 0;
   s->bytes = size;
@@ -349,4 +354,30 @@ int32_t ax_stock_tree_trial(struct ax_stock_chain* chain, struct ax_stock_produc
   int32_t no_directory = -1;
   status = enter(fence, 0, 0, &no_directory);
   return record(8, status);
+}
+
+/* The root census already owns its directory handle. Reuse exactly the same
+ * guarded open/read/EOF/close path, with the original root opener's current
+ * SFN token contract. No directory or file mutation callback is introduced. */
+int32_t ax_stock_tree_trial_root_file(struct ax_stock_producer_fence* fence, int32_t directory,
+                                      uint32_t index, uint32_t low, uint32_t high,
+                                      const uint8_t raw[32]) {
+  struct ax_stock_tree_trial_state* s = &ax_stock_tree_trial_state;
+  *s = (struct ax_stock_tree_trial_state){.index = index, .token = {low, high}};
+  s->path[0] = 'A';
+  s->path[1] = ':';
+  s->path[2] = '/';
+  s->directories[0] = directory;
+  if (!raw[0] || raw[0] == 0xe5u || raw[11] == 15u || (raw[11] & 0xd8u) || !(low | high) ||
+      (high & 0x80000000u))
+    return record(9, AX_REMOVAL_E_CONFLICT);
+  int32_t no_directory = -1;
+  int32_t status = enter(fence, 0, 0, &no_directory);
+  if (status)
+    return record(9, status);
+  status = raw_slot(fence, directory, index);
+  if (status || !same(s->raw, raw, 32) || s->token[0] != low || s->token[1] != high)
+    return record(9, status ? status : AX_REMOVAL_E_CONFLICT);
+  status = file_content(fence, directory);
+  return status ? status : record(8, 0);
 }

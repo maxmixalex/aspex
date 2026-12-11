@@ -20,7 +20,7 @@ audited 3.1 runs separate.
 | Component | Requirement |
 |---|---|
 | Permanent Bootstrap | Legacy monolithic Runtime needs ABI1.3; startup archive needs ABI1.4; split Core/Shell needs ABI1.5; optional Home input needs ABI1.6. Runtime floor stays 3.0.0; recovery is immutable |
-| Resident Runtime | 3.1.51 (`0x00030133`) candidate; ABI1.8 service discovery preserves older application prefixes |
+| Resident Runtime | 3.1.52 (`0x00030134`) integration candidate; ABI1.8 service discovery preserves older application prefixes |
 | Six default application AXFs | Declared application ABI/core 1.7 |
 | Older AXFs | Earlier API prefixes remain; actual entry kind, capabilities, firmware and service semantics must still be checked |
 | Paths | `ASPEX:/`, `aspex:/` and absolute FAT paths; old `exchange:` and `workspace:` compatibility aliases |
@@ -51,7 +51,7 @@ revision information and follow [deployment](../installation.md).
 Historical results remain in [2.x acceptance](../history/2.x/README.md). Their versions,
 architecture and host/device scope are not automatically inherited by a new build.
 
-Optional, separately enabled providers now expose foreground-owned computation
+The complete default profile includes providers for foreground-owned computation
 tasks, read-only hardware observations and copied original values/lazy-list
 streams. They retain their own thread, ownership and profile restrictions; see
 the [service contract](../../sdk/native-services.md). Provider discovery does not

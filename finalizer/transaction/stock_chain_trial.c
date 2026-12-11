@@ -15,6 +15,8 @@
 #ifdef ASPEX_STOCK_TREE_TRIAL
 int32_t ax_stock_tree_trial(struct ax_stock_chain*, struct ax_stock_producer_fence*,
                             struct ax_stock_chain_link*, uint32_t, const uint8_t[32]);
+int32_t ax_stock_tree_trial_root_file(struct ax_stock_producer_fence*, int32_t, uint32_t, uint32_t,
+                                      uint32_t, const uint8_t[32]);
 #endif
 
 /* Natural early-F read-only allocation census. No journal record is created
@@ -181,6 +183,11 @@ int32_t ax_stock_chain_trial(void) {
     if (directory) {
       status = ax_stock_tree_trial(&s->chain, &ax_stock_chain_producer_fence,
                                    ax_stock_chain_trial_links, TRIAL_LINKS, s->raw);
+      if (status)
+        break;
+    } else {
+      status = ax_stock_tree_trial_root_file(&ax_stock_chain_producer_fence, s->directory, s->index,
+                                             s->token[0], s->token[1], s->raw);
       if (status)
         break;
     }

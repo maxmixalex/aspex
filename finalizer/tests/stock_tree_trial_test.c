@@ -103,7 +103,7 @@ uint64_t ax_sj_raw_slot(int32_t descriptor, uint32_t index, uint8_t raw[32]) {
   return (uint64_t)17 << 32 | (cwd_cluster * 100 + index);
 }
 int32_t ax_sj_open(const uint16_t* name, const char* mode) {
-  assert(cwd_cluster == 3 && name[0] == 'K' && !strcmp(mode, "r"));
+  assert((cwd_cluster == 3 || cwd_cluster == 0) && name[0] == 'K' && !strcmp(mode, "r"));
   opens++;
   offset = 0;
   handles[5][0] = fault == 5 ? 0 : 1;
@@ -116,7 +116,7 @@ int32_t ax_sj_handle(int32_t descriptor, uint8_t raw[44]) {
   raw[2] = 1;
   put32(raw + 4, 4);
   put32(raw + 12, 4);
-  put32(raw + 28, fault == 14 ? 302 : 301);
+  put32(raw + 28, cwd_cluster ? (fault == 14 ? 302 : 301) : (fault == 14 ? 1 : 2));
   put32(raw + 32, fault == 6 ? 18 : 17);
   put32(raw + 40, sizeof contents);
   return 0;
@@ -180,6 +180,17 @@ static int32_t run(int failure) {
     contents[i] = (uint8_t)(i * 7);
   return ax_stock_tree_trial(&chain, &fence, links, 8, root);
 }
+static int32_t run_root(int failure) {
+  struct ax_stock_producer_fence fence = {0};
+  uint8_t root[32];
+  entry(root, "KEEP    DAT", 7, 4, sizeof contents);
+  fault = failure;
+  cwd_cluster = opens = closes = reads = guards = offset = pool_samples = 0;
+  directory_opens = directory_closes = 0;
+  fill(handles, 0, sizeof handles);
+  handles[1][0] = 1;
+  return ax_stock_tree_trial_root_file(&fence, 1, 2, 2, 17, root);
+}
 int main(void) {
   assert(run(0) == 0);
   assert(cwd_cluster == 0 && opens == 1 && closes == 1 && reads == 2 && guards > 20);
@@ -207,6 +218,13 @@ int main(void) {
   assert(run(17) != 0 && closes == 1 && ax_stock_tree_trial_state.file_live);
   assert(run(18) != 0 && !directory_opens && !reads && !guards);
   assert(run(19) != 0 && !directory_opens && !reads && !guards);
+  assert(run_root(0) == 0);
+  assert(opens == 1 && closes == 1 && reads == 2 && handles[1][0]);
+  assert(!directory_opens && !directory_closes && !ax_stock_tree_trial_state.file_live);
+  assert(ax_stock_tree_trial_state.stage == 8 && ax_stock_tree_trial_state.position == 79);
+  assert(run_root(14) != 0 && opens == 1 && !closes && ax_stock_tree_trial_state.file_live);
+  assert(run_root(16) != 0 && closes == 1 && ax_stock_tree_trial_state.file_live);
+  assert(run_root(17) != 0 && closes == 1 && ax_stock_tree_trial_state.file_live);
   puts("PASS bounded directory tree ownership, content and fail-closed paths");
   return 0;
 }

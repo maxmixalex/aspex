@@ -8,6 +8,7 @@ on:
       - 'tools/release_reader.py'
       - 'tests/test_reader_source_package.py'
       - 'tests/test_release_reader.py'
+      - 'hardware/updater/**'
       - 'toolchain/packages.json'
       - '.github/workflows/reader-v2-contracts.yml'
   pull_request:
@@ -16,6 +17,7 @@ on:
       - 'tools/release_reader.py'
       - 'tests/test_reader_source_package.py'
       - 'tests/test_release_reader.py'
+      - 'hardware/updater/**'
       - 'toolchain/packages.json'
       - '.github/workflows/reader-v2-contracts.yml'
   workflow_dispatch:
@@ -52,6 +54,21 @@ jobs:
       - name: Compile x86/x64/AnyCPU and verify metadata-only scope
         shell: pwsh
         run: ./hardware/reader/csharp-reader-v2/build-path-diagnostics-ci.ps1
+      - name: Build fixed original-updater loader without original firmware
+        shell: pwsh
+        run: ./hardware/updater/csharp-fixed/build-ci.ps1
+      - name: Retain fixed-loader code and offline evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fixed-original-updater-loader
+          path: |
+            dist/windows-fixed-updater/aspex-fixed-updater-loader.zip
+            dist/windows-fixed-updater/aspex-fixed-updater-loader.zip.sha256
+            dist/windows-fixed-updater/build-receipt.json
+            dist/windows-fixed-updater/validation/*.json
+            dist/windows-fixed-updater/validation/*.log
+          if-no-files-found: error
+          retention-days: 7
       - name: Retain standalone diagnostic and build evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

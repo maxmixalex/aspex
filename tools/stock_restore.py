@@ -106,6 +106,14 @@ def _facts(
         or assemble(target, addon, revision=layout.revision)[0] != base
     ):
         raise ValueError("Terminal SB does not reconstruct from the exact original and admission")
+    if physical and object_value(candidate["qualification"]).get("schema") == (
+        "aspex.finalizer.template-instance-qualification.v1"
+    ):
+        from finalizer.template_qualification import verify_image
+
+        if predeployment_review_sha256 is None:
+            raise ValueError("The immutable program review was not independently selected")
+        verify_image(base, candidate, admission, predeployment_review_sha256)
     usb = {
         name: bytes.fromhex(str_value(value))
         for name, value in object_value(evidence["usb_output"]).items()

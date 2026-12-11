@@ -1052,7 +1052,9 @@ def maintenance_entries(
     }, entries
 
 
-def collect(build_dir: Path, expected_runtime: str | None) -> tuple[str, dict[str, bytes]]:
+def collect(
+    build_dir: Path, expected_runtime: str | None, image_receipt: Path | None = None
+) -> tuple[str, dict[str, bytes]]:
     version, module_version = release_version()
     runtime_version = (
         f"{module_version >> 16}.{(module_version >> 8) & 0xFF}.{module_version & 0xFF}"
@@ -1169,6 +1171,16 @@ def collect(build_dir: Path, expected_runtime: str | None) -> tuple[str, dict[st
         ("app-build/build-report.json", "receipts/applications.json"),
     ):
         entries[destination] = json_bytes(portable(load_object(build_dir / relative), build_dir))
+    if tuple(int(part) for part in version.split(".")) >= (3, 1, 0):
+        from tools.platform_image import collect as image_recipe
+
+        entries.update(image_recipe(build_dir, ROOT))
+    if image_receipt is not None:
+        from tools.platform_image import RECIPE_CANDIDATE, check_candidate_record
+
+        candidate_raw = file_bytes(image_receipt)
+        check_candidate_record(candidate_raw, file_bytes(build_dir / "bootstrap/build.json"))
+        entries[RECIPE_CANDIDATE] = candidate_raw
     entries.update({"SDK/" + name: data for name, data in sdk_entries(version).items()})
     entries["Resources/sdk.txt"] = file_bytes(ROOT / "apps/resources/sdk.txt")
     entries["Resources/sdk-large.dat"] = resource_bytes()
@@ -1386,6 +1398,17 @@ def verify_archive(path: Path) -> dict[str, object]:
         verify_archived_newlib(archive, prefix, expected)
         verify_archived_native(archive, prefix, expected)
         verify_archived_maintenance(archive, prefix, expected)
+        if any(name.startswith("installation/") for name in expected):
+            from tools.platform_image import validate as validate_image_recipe
+
+            validate_image_recipe(lambda name: archive.read(prefix + name))
+            if "installation/candidate.json" in expected:
+                from tools.platform_image import RECIPE_BOOTSTRAP, check_candidate_record
+
+                check_candidate_record(
+                    archive.read(prefix + "installation/candidate.json"),
+                    archive.read(prefix + RECIPE_BOOTSTRAP),
+                )
         for relative in (
             "LICENSE",
             "licenses/LICENSE.FatFs",
@@ -1399,9 +1422,15 @@ def verify_archive(path: Path) -> dict[str, object]:
     return {"members": len(names), "sha256": sha256(file_bytes(path)), "bytes": path.stat().st_size}
 
 
-def build(build_dir: Path, output: Path, expected_runtime: str | None = None) -> Path:
+def build(
+    build_dir: Path,
+    output: Path,
+    expected_runtime: str | None = None,
+    *,
+    image_receipt: Path | None = None,
+) -> Path:
     build_dir, output = build_dir.resolve(), output.resolve()
-    version, entries = collect(build_dir, expected_runtime)
+    version, entries = collect(build_dir, expected_runtime, image_receipt)
     output.mkdir(parents=True, exist_ok=True)
     destination = output / f"aspex-platform-{version}.zip"
     descriptor, temporary_name = tempfile.mkstemp(prefix=".aspex-platform-", dir=output)
@@ -1438,13 +1467,18 @@ def main() -> None:
     mode.add_argument("--build-dir", type=Path, help="completed reproduce.py output")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--runtime-sha256", help="require the exact accepted AXRT binary")
+    parser.add_argument(
+        "--image-receipt",
+        type=Path,
+        help="retain an existing reviewed image receipt, without firmware or issuing a review",
+    )
     args = parser.parse_args()
     if args.sdk_only:
-        if args.runtime_sha256:
-            parser.error("--runtime-sha256 is only valid with --build-dir")
+        if args.runtime_sha256 or args.image_receipt:
+            parser.error("Runtime/image selection is only valid with --build-dir")
         build_sdk(args.out)
     else:
-        build(args.build_dir, args.out, args.runtime_sha256)
+        build(args.build_dir, args.out, args.runtime_sha256, image_receipt=args.image_receipt)
 
 
 if __name__ == "__main__":

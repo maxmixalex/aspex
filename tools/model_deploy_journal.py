@@ -300,6 +300,15 @@ def validate_target_proof(
             target
         ):
             raise ValueError("Finalizer target differs from its actual firmware profile")
+        if object_value(image["qualification"]).get("schema") == (
+            "aspex.finalizer.template-instance-qualification.v1"
+        ):
+            from finalizer.template_qualification import validate_previous
+
+            if base is None:
+                raise ValueError("Finalizer requires its exact prior image")
+            validate_previous(base, image, admission, predeployment_review_sha256)
+            return None
         expected_base = admission.installed_sha256
         if admission.control_proof is not None:
             preserved = object_value(image["qualification"])

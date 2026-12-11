@@ -9,11 +9,18 @@ from pathlib import Path
 from firmware.compatibility import profile_path
 from tools.json_data import decode_object, int_value, object_value, str_value
 from tools.model_deploy_journal import BoundJob, canonical, geometry, sha
+from tools.platform_image import BOOTSTRAP_SOURCES
 from tools.windows_backup import digest_string
 from tools.windows_updater import Endpoint
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_FILES = (
+    *BOOTSTRAP_SOURCES,
+    "aspex_manager/platform_install.py",
+    "aspex_manager/web.py",
+    "tools/platform_image.py",
+    "tools/bundle_platform.py",
+    "firmware/build_image.py",
     "aspex_manager/ownership.py",
     "aspex_manager/deployment.py",
     "aspex_manager/restoration.py",
@@ -29,6 +36,8 @@ SOURCE_FILES = (
     "aspex_manager/recovery.py",
     "finalizer/output_host.py",
     "finalizer/qualification.py",
+    "finalizer/loader_template.py",
+    "finalizer/template_qualification.py",
     "finalizer/continue_finalizer.py",
     "aspex_manager/__main__.py",
     "tools/windows_deploy_admission.py",

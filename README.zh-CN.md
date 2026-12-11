@@ -19,11 +19,25 @@ Runtime 在整个会话期间保持常驻，在 Shell 主界面按 ON/C 返回�
 移动、重命名、删除、新建目录、排序、详情和文本预览。应用私有数据按稳定 ID
 保存，移动或重命名 AXF 不改变其数据目录。
 
-**本分支正在开发 3.1。** 设置页和中英文资源已经实现；原厂字体文字服务、批量
-图形服务仍为可选开发功能，原系统验收期间在默认 Runtime 构建中保持关闭。
-默认构建使用英文 ASCII 回退界面。具体构建的测试结果见
-[验收记录](docs/acceptance.md)和[兼容性](docs/zh-CN/compatibility.md)；源码、
-宿主测试和 ARM 合约测试不等于实体机验收。
+**Aspex 3.1 正在完成最终验收。** 普通构建现已采用完整的分离 Core/Shell 配置，
+包括原厂字体、批量图形、计算任务、同步、原厂对象访问和只读硬件服务。
+设置中可选择简体中文或英语。[兼容性说明](docs/zh-CN/compatibility.md)列出
+仍需完成的实体机项目；原厂系统模型通过不等于实体安装和恢复已经通过。
+
+## 3.1 的主要功能
+
+| 类别 | 功能 |
+|---|---|
+| 应用 | 独立 ARM 应用、文件 Shell、返回时恢复目录和选中项、应用私有数据 |
+| 数学 | 独立 Eigen CAS 应用，支持自然输入、结构化光标、精确与近似结果、矩阵、列表、变量、历史和会话保存 |
+| 高级数学 | 特征值与特征向量、复数多项式求根、已支持的特殊函数及一阶线性微分方程；各函数保留其文档说明的定义域和资源限制 |
+| 开发 | 独立 C/C++ SDK，提供图形、Unicode、自然数学编辑、原厂对象、计算线程与同步能力 |
+| 大型工作负载 | 显式分页数据和按需装卸的代码模块；小型数值工作集可直接留在 RAM 中，无需创建分页文件 |
+| 维护 | Windows Manager 提供安装更新、备份、继续已保存操作、完整卸载及原厂系统恢复入口 |
+
+[CAS 界面指南](companions/eigen-cas/compact/PRODUCT-UI.md)说明当前分阶段加载的应用。
+CAS 引擎及完整对应源码按 GPL 单独发行。[分页指南](sdk/paged-memory.md#中文用法与边界)
+说明数据视图及其有效期；它不会把任意 C/C++ 指针自动变成透明虚拟内存。
 
 ## 开始使用
 
@@ -61,8 +75,10 @@ Runtime 在整个会话期间保持常驻，在 Shell 主界面按 ON/C 返回�
 [104 次启动／52 次工作负载](docs/acceptance/long-sequence-3.1.md)另有绑定实际时段的
 LCD 与分配审计；后续 Runtime 候选需单独验收。
 [Runtime 0x30106 上的 C++17 示例](docs/acceptance/cpp-30106.md#中文说明)也已在冷启动新进程中
-连续运行两次，并保留[真实 LCD 画面](docs/media/3.1-cpp/README.md)。其加载占用为 9 页；
-较大的压力案例仍失败，需单独解决。
+连续运行两次，并保留[真实 LCD 画面](docs/media/3.1-cpp/README.md)。这些历史画面保留
+原有构建身份。当前独立 SDK 重建与大型工作负载结果见
+[SDK 验证](docs/development/aspex-3.1-ci-sdk-qualification.md)和
+[原厂模型工作负载记录](docs/development/sdk-original-model-3.1.md)。
 
 ## 按任务查找文档
 
@@ -71,6 +87,7 @@ LCD 与分配审计；后续 Runtime 候选需单独验收。
 | 日常使用 | [快速开始](docs/zh-CN/quickstart.md)、[手册](docs/zh-CN/manual.md)、[设置](docs/zh-CN/settings.md) |
 | 管理文件与空间 | [文件与容量](docs/zh-CN/files.md)、[备份与恢复](docs/zh-CN/backup-recovery.md) |
 | 查看环境信息 | [系统信息与有界测试](docs/zh-CN/diagnostics.md) |
+| 使用 CAS 与自然数学 | [CAS 界面](companions/eigen-cas/compact/PRODUCT-UI.md)、[支持的运算及限制](companions/eigen-cas/compact/README.md) |
 | 在 Windows 读取和备份原厂计算器 | [只读 USB 流程](docs/zh-CN/windows-readonly.md)，包含 Rev 17818 的实际边界 |
 | 编写应用 | [C/C++ SDK 中文入口](sdk/README.zh-CN.md)、[可选服务](sdk/native-services.md)、[显式分页](sdk/paged-memory.md) |
 | 构建与维护 | [维护流程](docs/maintenance/README.zh-CN.md)、[架构](docs/zh-CN/architecture.md)、[技术参考](docs/development/README.md) |
@@ -88,4 +105,5 @@ SDK、ABI 与维护工具的详细约定集中在开发文档。
 
 Aspex 自有代码采用 [MIT 许可](LICENSE)。EmuGII/QEMU 修改继续遵守上游 GPL；
 newlib、libgcc 等依赖的声明见 [THIRD-PARTY.md](THIRD-PARTY.md)。公开包不包含
-HP 固件。Aspex 是独立项目，与 HP 无隶属关系。
+HP 固件。Eigen CAS 二进制随附完整匹配的 GPL 源码及依赖声明。
+Aspex 是独立项目，与 HP 无隶属关系。

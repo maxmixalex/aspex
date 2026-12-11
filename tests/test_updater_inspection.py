@@ -256,6 +256,7 @@ class SelectionTests(unittest.TestCase):
             desktop.output = Path(directory)
             with (
                 patch("aspex_manager.web.inspection.load_selection"),
+                patch("aspex_manager.web.inspection.validate_loader", return_value=None),
                 patch(
                     "aspex_manager.web.inspection.run", return_value={"write_permission": False}
                 ) as run,

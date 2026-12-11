@@ -448,17 +448,21 @@ def build(
                 raise ValueError("Private stack/entry alignment changed")
             if native_output and any(name.startswith("anr_nand_") for name in symbols):
                 raise ValueError("NAND reader code cannot enter the terminal output image")
-            if revision != 19148 and any(
-                name.startswith(("ax_capsule_channel_", "ax_stock_purge_", "ax_finalizer_"))
-                or name
-                in (
-                    "ax_removal_start",
-                    "ax_removal_finish_initial",
-                    "ax_removal_publish",
-                    "ax_removal_mirror_terminal",
-                    "ax_removal_purge_step",
+            if (
+                revision != 19148
+                and not model_only_finalizer
+                and any(
+                    name.startswith(("ax_capsule_channel_", "ax_stock_purge_", "ax_finalizer_"))
+                    or name
+                    in (
+                        "ax_removal_start",
+                        "ax_removal_finish_initial",
+                        "ax_removal_publish",
+                        "ax_removal_mirror_terminal",
+                        "ax_removal_purge_step",
+                    )
+                    for name in symbols
                 )
-                for name in symbols
             ):
                 raise ValueError("A mutating entry cannot enter the read-only model component")
             instruction_set = "arm-thumb-v5tej" if native_output else "arm"

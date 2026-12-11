@@ -207,7 +207,10 @@ footer{padding:0 18px 22px}
 <h2 data-en="Read and preserve the evidence" data-zh="读取并保留检查资料" >读取并保留检查资料</h2>
 <span data-en="HOST READS ONLY" data-zh="主机只读" class="badge">主机只读</span>
 <p data-en="Keep Manager open and the calculator connected while all three actual system images are saved. Each copy is checked separately; differences are preserved for review." data-zh="检查时请保持 Manager 运行、计算器连接。三份实际系统映像会分别保存与校验；发现差异也会保留供审核。" class="muted">检查时请保持 Manager 运行、计算器连接。三份实际系统映像会分别保存与校验；发现差异也会保留供审核。</p>
-<button data-en="Read and save system images" data-zh="读取并保存系统映像" type="button" onclick="action(&#x27;updater-inspect&#x27;)" id="inspection-start" class="primary block-button" disabled>读取并保存系统映像</button>
+<input id="loader-folder" type="file" webkitdirectory multiple hidden onchange="chooseLoaderFolder()">
+<button data-en="Choose the loading-result folder" data-zh="选择加载结果文件夹" type="button" onclick="$('loader-folder').click()" id="inspection-loader-select" class="quiet" disabled>选择加载结果文件夹</button>
+<p data-en="If your kit uses the supplied factory-program loader, select its completed run folder containing load-receipt.json and run.jsonl. Keep the same USB port. This evidence does not grant permission to write." data-zh="如果随包要求先运行原厂程序加载器，请选择它完成后保存的运行文件夹（含 load-receipt.json 和 run.jsonl）。保持同一 USB 端口；加载结果不授予写入权限。" class="note">如果随包要求先运行原厂程序加载器，请选择它完成后保存的运行文件夹（含 load-receipt.json 和 run.jsonl）。保持同一 USB 端口；加载结果不授予写入权限。</p>
+<button data-en="Read and save system images" data-zh="读取并保存系统映像" type="button" onclick="inspectUpdater()" id="inspection-start" class="primary block-button" disabled>读取并保存系统映像</button>
 <p data-en="Use this only after following the supplied instructions to start the factory update program. Reading does not start or close that program." data-zh="请先按随包说明运行原厂更新程序，再开始检查。读取操作不会启动或退出该程序。" class="note">请先按随包说明运行原厂更新程序，再开始检查。读取操作不会启动或退出该程序。</p>
 </section>
 <section class="card" >
@@ -353,6 +356,10 @@ footer{padding:0 18px 22px}
 <p data-en="Preparation checks the package and backup, reads the three system copies and saves this operation. Installation needs a separate review for that saved operation. Manager keeps the information needed to continue." data-zh="准备时会核对安装包与备份、读取三份系统副本，并保存本次操作。安装还需要针对这次操作的独立审核，Manager 会保留继续所需的信息。" class="muted">准备时会核对安装包与备份、读取三份系统副本，并保存本次操作。安装还需要针对这次操作的独立审核，Manager 会保留继续所需的信息。</p>
 <p data-en="No installation package or saved operation is selected." data-zh="尚未选择安装包或已保存的操作。" id="updater-selection" class="selection">尚未选择安装包或已保存的操作。</p>
 <div class="row" style="margin-bottom:14px">
+<input id="platform-file" type="file" accept=".zip,application/zip" hidden onchange="choosePlatform()">
+<input id="system-result-file" type="file" accept=".json,application/json" hidden onchange="chooseSystemResult()">
+<button data-en="Prepare files from a platform package" data-zh="从平台包准备安装文件" type="button" onclick="$('platform-file').click()" class="updater-action">从平台包准备安装文件</button>
+<button data-en="Use saved system reads" data-zh="选择已保存的系统读取结果" type="button" onclick="$('system-result-file').click()" class="quiet updater-action">选择已保存的系统读取结果</button>
 <input id="transaction-file" type="file" accept=".json,application/json" hidden onchange="chooseTransaction()">
 <button data-en="Open a saved operation" data-zh="打开已保存的操作" type="button" onclick="$('transaction-file').click()" class="quiet updater-action">打开已保存的操作</button>
 </div>
@@ -566,7 +573,7 @@ footer{padding:0 18px 22px}
 <script>
 const token='__ASPEX_TOKEN__';
 const $=id=>document.getElementById(id);
-let packageData=null,model=false,lastJob='',busy=false,kitPrefilled=false,deploymentPrefilled=false;
+let packageData=null,inspectionResultData=null,loaderEvidence=null,model=false,lastJob='',busy=false,kitPrefilled=false,deploymentPrefilled=false;
 let currentView='connection',inspectionMode=false,lastState=null,localMessage=null,polling=false,lastFilesSignature='';
 let language='en';
 try{language=localStorage.getItem('aspex-manager-language')||(navigator.language.toLowerCase().startsWith('zh')?'zh':'en')}catch{language=navigator.language.toLowerCase().startsWith('zh')?'zh':'en'}
@@ -580,6 +587,7 @@ const TASKS={
   'lifecycle-select':['Check uninstall package and backup','验证卸载包与备份'],'lifecycle-collect':['Read uninstall results','读取卸载结果'],
   'lifecycle-verify':['Check saved uninstall results','验证已保存的卸载结果'],'lifecycle-continue':['Prepare to finish uninstalling','准备继续完成卸载'],
   'finalizer-verify':['Verify saved removal evidence','验证已保存的卸载证据'],'finalizer-continue':['Prepare continuation package','准备继续包'],
+  'platform-prepare':['Prepare installation files locally','在电脑上准备安装文件'],
   'updater-prepare':['Check and prepare installation','检查并准备安装'],'updater-deploy':['Install, update or continue','安装、更新或继续'],
   'updater-new':['Prepare a new operation','准备新操作'],'updater-select':['Open a saved operation','打开已保存的操作'],'updater-inspect':['Check the factory update program','检查原厂更新程序'],
   'restoration-prepare':['Prepare stock restoration','准备原厂恢复'],'restoration-deploy':['Start or continue factory restoration','开始或继续恢复原厂'],
@@ -594,6 +602,7 @@ const PHASES={
   'lifecycle-select':'正在验证卸载包和完整备份。','lifecycle-collect':'正在采集并验证两遍 USB 结果记录。请保持连接。',
   'lifecycle-verify':'正在重新核对保存的 USB 结果记录、映像与完整备份。','lifecycle-continue':'正在核对已保存的结果，并准备继续完成卸载。',
   'finalizer-verify':'正在重新核对映像、备份与保存的 USB 结果记录。','finalizer-continue':'正在准备不可变继续包。',
+  'platform-prepare':'正在核对公开平台包和原始系统文件，并重建已审核的安装映像；不连接设备。',
   'updater-prepare':'正在验证安装包和备份，并读取设备系统副本。',
   'updater-deploy':'正在安装或继续上次操作，并读回检查。请保持连接。',
   'updater-select':'正在打开已保存的操作；继续前仍会检查匹配的安装审核文件。',
@@ -620,6 +629,7 @@ const MESSAGE_RULES=[
 ];
 function errorWords(message){
   const rules=[
+    [/loading.result|loader log|reviewed loader/i,'The factory-program loading results are missing or did not match the independently reviewed loader and USB port. Select the completed run folder; no inspection has started if this check failed before USB.','原厂程序加载结果缺失，或与独立审定的加载器、USB 端口不匹配。请选择完整的运行文件夹；若在 USB 操作前核对失败，则检查尚未启动。'],
     [/maintenance package selects a different saved transaction/i,'This maintenance package belongs to another saved operation. Select the matching result file or maintenance package.','此维护包与所选操作不匹配。请选择对应的结果文件或维护包。'],
     [/unconfirmed|not exited|unknown close|retained.*owner|retain owner/i,'USB worker exit or handle release is unconfirmed. Keep Manager running and the calculator connected; preserve the trace and do not retry.','后台进程退出或句柄释放尚未确认。请保持 Manager 运行和设备连接，保留日志；不要重试。'],
     [/already started|no.*retry/i,'This inspection was already started. Preserve its evidence for review; the task will not be repeated automatically.','本次检查已启动过。请保留已有结果供审核，界面不会重复发送操作。'],
@@ -638,7 +648,7 @@ function explain(message,state,action){
   if(typeof message!=='string')message='';
   if(state==='failed')return choose(...errorWords(message));
   if(message.includes(' / ')&&/[\u3400-\u9fff]/.test(message))return language==='zh'?message.split(' / ').slice(-1)[0]:message.split(' / ')[0];
-  if(state==='completed'&&/^(updater-|restoration-|lifecycle-)/.test(action||''))return completedMessage(action);
+  if(state==='completed'&&/^(updater-|restoration-|lifecycle-|platform-)/.test(action||''))return completedMessage(action);
   if(language==='en')return message||choose('Ready','就绪');
   if(message==='Ready')return '请选择左侧任务。操作结果会保存在这台电脑上。';
   if(message==='Completed')return '操作已结束。请查看保存的结果和对应下一步说明。';
@@ -648,6 +658,7 @@ function explain(message,state,action){
   return '请查看当前任务与保存结果；完整原始消息位于技术详情。';
 }
 function completedMessage(action){
+  if(action==='platform-prepare')return choose('Installation files match the reviewed image. Choose Check and prepare installation to read the device and save the operation.','安装文件与已审核的映像匹配。请点击“检查并准备安装”，再读取设备并保存本次操作。');
   if(action==='updater-new')return choose('Previous selection cleared. Existing operation files are retained. Open the supplied maintenance package before preparing a new operation.','已清除之前的选择，已有操作文件仍被保留。请打开提供的维护包，再准备新操作。');
   if(action==='updater-select')return choose('The saved operation is selected. A matching installation review is checked before continuing.','已打开保存的操作，继续前仍会检查匹配的安装审核文件。');
   if(action==='updater-inspect')return choose('Host reading has finished. Keep the calculator connected and preserve all files for the separately reviewed return procedure. This does not establish safe disconnection.','主机读取已结束。请保持计算器连接并保留全部文件，等待单独审定的返回流程；这不代表可以安全拔线。');
@@ -702,6 +713,27 @@ function copyArchive(){action('archive-copy',{mount:$('archive-mount').value,cap
 function verifyArchive(){action('archive-verify',{backup:$('archive-output').value,receipt_sha256:$('archive-hash').value})}
 function recovery(actionName){action(actionName,{image:$('recovery-image').value,image_sha256:$('recovery-hash').value,usb_output:$('recovery-usb').value,backup:$('recovery-backup').value,output:$('recovery-output').value})}
 function lifecycle(actionName){action(actionName,{kit:$('lifecycle-kit').value,kit_sha256:$('lifecycle-digest').value,backup:$('lifecycle-backup').value,usb_output:$('lifecycle-proof').value})}
+async function chooseLoaderFolder(){
+  const files=[...$('loader-folder').files];loaderEvidence=null;
+  const receipt=files.filter(file=>file.name==='load-receipt.json'),log=files.filter(file=>file.name==='run.jsonl');
+  if(files.length!==2||receipt.length!==1||log.length!==1||receipt[0].webkitRelativePath.split('/').length!==2||log[0].webkitRelativePath.split('/').length!==2||!receipt[0].size||receipt[0].size>65536||!log[0].size||log[0].size>8*1024*1024){setLocalMessage('Choose the completed loader run folder containing only load-receipt.json and run.jsonl.','请选择加载器已完成的运行文件夹，其中应包含 load-receipt.json 和 run.jsonl 两个文件。');return}
+  function encoded(file){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(Error('The loading-result file could not be read'));reader.readAsDataURL(file)})}
+  try{const data=await Promise.all([encoded(receipt[0]),encoded(log[0])]);loaderEvidence={loader_receipt:data[0],loader_log:data[1]};setLocalMessage('Loading results selected. Read and save system images to check the reviewed loader and the same USB port.','已选中加载结果。点击“读取并保存系统映像”后，会先核对审定的加载器与同一 USB 端口。')}
+  catch(e){showError(e.message)}finally{$('loader-folder').value=''}
+}
+function inspectUpdater(){action('updater-inspect',loaderEvidence||{})}
+function choosePlatform(){
+  const file=$('platform-file').files[0];if(!file)return;
+  if(!file.size||file.size>64*1024*1024){setLocalMessage('Select the public platform ZIP (up to 64 MiB).','请选择公开平台 ZIP 包（不超过 64 MiB）。');return}
+  const reader=new FileReader();reader.onload=()=>{const payload={data:reader.result.split(',')[1],config:$('updater-config').value,admission:$('updater-admission').value,admission_sha256:$('updater-admission-hash').value,backup:$('updater-backup').value};if(inspectionResultData)payload.inspection_result=inspectionResultData;action('platform-prepare',payload);$('platform-file').value=''};
+  reader.onerror=()=>setLocalMessage('The platform package could not be read.','无法读取平台包。');reader.readAsDataURL(file);
+}
+function chooseSystemResult(){
+  const file=$('system-result-file').files[0];if(!file)return;
+  if(!file.size||file.size>1024*1024){setLocalMessage('Select the saved inspection result.json (up to 1 MiB).','请选择已保存的检查 result.json（不超过 1 MiB）。');return}
+  const reader=new FileReader();reader.onload=()=>{inspectionResultData=reader.result.split(',')[1];$('system-result-file').value='';setLocalMessage('Saved system reads selected. Choose the matching platform package next; no device has been opened.','已选中保存的系统读取结果。下一步选择匹配的平台包；尚未连接设备。')};
+  reader.onerror=()=>setLocalMessage('The system read result could not be read.','无法读取系统检查结果。');reader.readAsDataURL(file);
+}
 function chooseTransaction(){
   const file=$('transaction-file').files[0];if(!file)return;
   if(!file.size||file.size>1024*1024){setLocalMessage('Select the saved result.json file (up to 1 MiB).','请选择保存的 result.json 文件（不超过 1 MiB）。');return}
@@ -721,12 +753,13 @@ function applyResult(s){
     const title=document.createElement('strong');title.textContent=v.name;
     const description=document.createElement('span');description.textContent=`${v.kind} · v${v.version>>>16}.${(v.version>>>8)&255}.${v.version&255}${v.app_id===null?'':' · ID '+v.app_id} · ${(v.bytes/1024).toFixed(1)} KiB · ${v.description}`;box.append(title,description);
   }
-  if(v.transaction_selection_cleared){['updater-journal','updater-job-hash','updater-trace','updater-result','updater-admission','updater-admission-hash'].forEach(id=>$(id).value='')}
+  if(v.transaction_selection_cleared){inspectionResultData=null;['updater-journal','updater-job-hash','updater-trace','updater-result','updater-admission','updater-admission-hash'].forEach(id=>$(id).value='')}
   if(v.transaction){
     $('updater-config').value=v.transaction.config;$('updater-backup').value=v.transaction.backup;$('updater-journal').value=v.transaction.journal;$('updater-job-hash').value=v.transaction.job_sha256;$('updater-trace').value='';
     if(v.trace)$('updater-result').value=v.trace+'/result.json';
     if(['updater-prepare','restoration-prepare','updater-select'].includes(s.job.action)){$('updater-admission').value='';$('updater-admission-hash').value=''}
   }
+  if(v.deployment_inputs){const selected=v.deployment_inputs;$('updater-config').value=selected.config;$('updater-admission').value=selected.admission;$('updater-admission-hash').value=selected.admission_sha256;$('updater-backup').value=selected.backup;['updater-journal','updater-job-hash','updater-trace','updater-result'].forEach(id=>$(id).value='');deploymentPrefilled=true}
   if(v.admission_selection){$('updater-admission').value=v.admission_selection.admission;$('updater-admission-hash').value=v.admission_selection.admission_sha256}
   if(v.restoration){$('lifecycle-kit').value=v.restoration.kit;$('lifecycle-digest').value=v.restoration.kit_sha256;$('lifecycle-backup').value=v.restoration.backup;$('lifecycle-proof').value=v.restoration.usb_output}
   if(v.restoration_config&&!$('updater-config').value)$('updater-config').value=v.restoration_config;
@@ -763,7 +796,7 @@ function renderState(s){
   document.body.classList.remove('loading');document.body.classList.toggle('model',model);document.body.classList.toggle('inspection-mode',inspectionMode);
   $('mode').textContent=model?choose('Model environment','模型环境'):inspectionMode?choose('Selected read-only task','已选只读任务'):choose('Windows USB · Preview','Windows USB · 预览');
   busy=job.state==='running';const blocked=Boolean(job.restart_required);
-  $('inspection-start').disabled=!s.inspection_available||busy||blocked;
+  $('inspection-loader-select').disabled=$('inspection-start').disabled=!s.inspection_available||busy||blocked;
   $('close-manager').disabled=busy||Boolean(job.restart_required&&!job.worker_exit_confirmed);
   $('worker-check').hidden=!job.waiting_for_worker_exit;
   document.querySelectorAll('.updater-action').forEach(b=>b.disabled=model||busy||blocked||inspectionMode);
@@ -794,7 +827,7 @@ async function poll(){
     const signature=JSON.stringify(s.job);if(signature!==lastJob){lastJob=signature;localMessage=null;$('details').textContent=JSON.stringify(s.job,null,2);applyResult(s)}
     lastState=s;renderState(s);
     if(model){const r=await fetch('/frame.png?t='+Date.now());if(r.status===200){const image=$('panel'),url=URL.createObjectURL(await r.blob());const old=image.src;image.src=url;image.style.display='inline-block';$('empty-panel').style.display='none';if(old.startsWith('blob:'))URL.revokeObjectURL(old)}}
-  }catch(e){setLocalMessage('Connection to Manager is unavailable. An operation may still be running; keep Manager and the calculator connected.','无法连接 Manager，已有操作可能仍在运行。请保持 Manager 和计算器连接。',e.message);document.querySelectorAll('.task-action,.updater-action,#inspection-start,#install,#prepare').forEach(b=>b.disabled=true)}
+  }catch(e){setLocalMessage('Connection to Manager is unavailable. An operation may still be running; keep Manager and the calculator connected.','无法连接 Manager，已有操作可能仍在运行。请保持 Manager 和计算器连接。',e.message);document.querySelectorAll('.task-action,.updater-action,#inspection-start,#inspection-loader-select,#install,#prepare').forEach(b=>b.disabled=true)}
   finally{polling=false}
 }
 async function closeManager(){

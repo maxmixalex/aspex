@@ -17,10 +17,13 @@ from tools.model_deploy_journal import canonical, sha
 from tools.usb_journal import EventJournal
 from tools.windows_backup import BLOCK_BYTES, RAW_BYTES, BackupOwner, digest_string
 from tools.windows_transaction_directory import WindowsDirectory, require_windows
-from tools.windows_updater import WindowsReadOnly
+from tools.windows_updater import PORT_SCHEME, WindowsReadOnly
 from tools.windows_updater_inspection import MAX_IMAGE_BYTES, capture
 from tools.windows_updater_worker import WindowsReadWorker
 
+FIXED_UPDATER_SHA256 = "471915a767d1cbe4f9c1f0f919fef84984862eeb3568094c3173d09280c062b2"
+FIXED_UPDATER_BYTES = 176992
+MAX_LOADER_LOG = 8 * 1024 * 1024
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_FILES = (
     "aspex_manager/inspection.py",
@@ -56,6 +59,7 @@ class Selection:
     port_sha256: str
     raw_sha256: str
     original_sha256: str
+    loader_sha256: str | None = None
 
 
 def load_selection(path: Path, expected_sha256: str) -> Selection:
@@ -87,7 +91,98 @@ def load_selection(path: Path, expected_sha256: str) -> Selection:
         digest_string(bindings.get("physical_port_sha256")),
         digest_string(bindings.get("backup_raw_sha256")),
         digest_string(bindings.get("original_sb_sha256")),
+        digest_string(bindings["fixed_updater_loader_sha256"])
+        if "fixed_updater_loader_sha256" in bindings
+        else None,
     )
+
+
+def validate_loader(
+    selected: Selection, receipt: bytes | None, log: bytes | None
+) -> dict[str, object] | None:
+    """Join optional execution evidence to the independent read permit, never issue one."""
+    if receipt is None and log is None and selected.loader_sha256 is None:
+        return None
+    if selected.loader_sha256 is None or receipt is None or log is None:
+        raise ValueError("The reviewed loader and both loading-result files are required")
+    if not 0 < len(receipt) <= 65536 or not 0 < len(log) <= MAX_LOADER_LOG:
+        raise ValueError("The loading result exceeds its bounded size")
+    record = decode_object(receipt)
+    expected: dict[str, object] = {
+        "schema": "aspex.fixed-stock-updater-load.v1",
+        "status": "rom-transfer-complete-awaiting-storage",
+        "sb_sha256": FIXED_UPDATER_SHA256,
+        "sb_bytes": FIXED_UPDATER_BYTES,
+        "loader_sha256": selected.loader_sha256,
+        "usb_port_sha256": selected.port_sha256,
+        "port_scheme": PORT_SCHEME,
+        "rom_status_accepted": True,
+        "worker_exit_observed": True,
+        "worker_exit_code": 0,
+        "updater_cdbs_sent": 0,
+        "retry_attempted": False,
+        "log_sha256": sha(log),
+        "stock_updater_may_maintain_nand": True,
+        "physical_device_acceptance": False,
+    }
+    if selected.revision != 17818 or any(
+        type(record.get(key)) is not type(value) or record.get(key) != value
+        for key, value in expected.items()
+    ):
+        raise ValueError("Loading result differs from the reviewed loader, fixed image or USB port")
+    rom_path = digest_string(record.get("rom_path_sha256"))
+    lines = log.splitlines()
+    if not 0 < len(lines) <= 16384 or any(not line or len(line) > 65536 for line in lines):
+        raise ValueError("Invalid bounded loader event log")
+    events = [decode_object(line) for line in lines]
+    results = [event for event in events if event.get("event") == "result"]
+    exits = [event for event in events if event.get("event") == "worker-exit"]
+    commands = [event for event in events if event.get("event") == "rom-command"]
+    accepted = [event for event in events if event.get("event") == "rom-status-accepted"]
+    if (
+        len(results) != 2
+        or len(exits) != 2
+        or len(commands) != 1
+        or len(accepted) != 1
+        or results[0].get("status") != "rom-inspected-no-commands"
+        or results[1].get("status") != expected["status"]
+        or results[1].get("rom_status_accepted") is not True
+        or type(results[1].get("updater_cdbs_sent")) is not int
+        or results[1].get("updater_cdbs_sent") != 0
+        or any(
+            event.get("path_sha256") != rom_path
+            or event.get("usb_port_sha256") != selected.port_sha256
+            or event.get("port_scheme") != PORT_SCHEME
+            for event in results
+        )
+        or any(
+            type(event.get("exit_code")) is not int
+            or event.get("exit_code") != 0
+            or event.get("exit_observed") is not True
+            or event.get("reason") is not None
+            or event.get("stderr") != ""
+            for event in exits
+        )
+        or events[-2:] != [results[1], exits[1]]
+        or events.index(exits[0]) != events.index(results[0]) + 1
+        or events.index(exits[0]) >= events.index(commands[0])
+        or events.index(commands[0]) >= events.index(accepted[0])
+        or events.index(accepted[0]) >= events.index(results[1])
+        or any(event.get("event") == "failure" for event in events)
+    ):
+        raise ValueError("The loader log lacks the completed supervised fixed transfer")
+    command = commands[0]
+    if (
+        command.get("sb_sha256") != FIXED_UPDATER_SHA256
+        or type(command.get("sb_bytes")) is not int
+        or command.get("sb_bytes") != FIXED_UPDATER_BYTES
+        or type(command.get("tag")) is not int
+        or not 0 < int_value(command.get("tag")) <= 0xFFFFFFFF
+        or type(accepted[0].get("tag")) is not int
+        or accepted[0].get("tag") != command["tag"]
+    ):
+        raise ValueError("The loader log selects another fixed transfer")
+    return record
 
 
 def open_backup(path: Path, revision: int) -> BackupOwner:
@@ -126,11 +221,19 @@ def verify_backup(owner: BackupOwner, selected: Selection) -> bytes:
 
 
 def run(
-    path: Path, expected_sha256: str, backup: Path, output: Path, trace_path: Path
+    path: Path,
+    expected_sha256: str,
+    backup: Path,
+    output: Path,
+    trace_path: Path,
+    *,
+    loader_receipt: bytes | None = None,
+    loader_log: bytes | None = None,
 ) -> dict[str, object]:
     if ownership._RETAINED_DEPLOYMENTS:
         raise OSError("Wait for the retained USB worker to exit before another operation")
     selected = load_selection(path, expected_sha256)
+    loaded = validate_loader(selected, loader_receipt, loader_log)
     require_windows()
     with ExitStack() as owners:
         backup_owner = owners.enter_context(open_backup(backup, selected.revision))
@@ -138,6 +241,10 @@ def run(
         directory = owners.enter_context(WindowsDirectory(output, create=True))
         trace_owner = owners.enter_context(WindowsDirectory(trace_path, create=True))
         trace = EventJournal(trace_path)
+        if loaded is not None:
+            assert loader_receipt is not None and loader_log is not None
+            directory.publish("load-receipt.json", loader_receipt)
+            directory.publish("loader-run.jsonl", loader_log)
         worker: WindowsReadWorker | None = None
         session: WindowsReadOnly | None = None
         try:
@@ -146,6 +253,8 @@ def run(
             backup_owner.check()
             worker = WindowsReadWorker(None, trace, discover_port=selected.port_sha256)
             endpoint = worker.endpoints()[0]
+            if loaded is not None and endpoint.port_sha256 != loaded["usb_port_sha256"]:
+                raise ValueError("The original updater is not on the loader's physical USB port")
             session = WindowsReadOnly(endpoint, trace, api=worker, owner_check=backup_owner.check)
             result = capture(
                 session, original, selected.revision, directory.publish, backup_owner.check
@@ -163,6 +272,17 @@ def run(
                 output=str(output.resolve()),
                 trace=str(trace_path.resolve()),
             )
+            if loaded is not None:
+                assert loader_receipt is not None
+                result["fixed_updater_load"] = {
+                    "receipt_sha256": sha(loader_receipt),
+                    "log_sha256": loaded["log_sha256"],
+                    "loader_sha256": loaded["loader_sha256"],
+                    "rom_path_sha256": loaded["rom_path_sha256"],
+                    "physical_port_sha256": loaded["usb_port_sha256"],
+                    "storage_port_matched": True,
+                    "grants_permission": False,
+                }
             directory.publish("result.json", canonical(result))
             return result
         except BaseException as error:

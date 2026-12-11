@@ -100,6 +100,14 @@ def verify_image_bytes(
         or addon[offset : offset + len(package)] != package
     ):
         raise ValueError("The selected image does not embed this admission package")
+    if physical and object_value(candidate["qualification"]).get("schema") == (
+        "aspex.finalizer.template-instance-qualification.v1"
+    ):
+        from finalizer.template_qualification import verify_image
+
+        if predeployment_review_sha256 is None:
+            raise ValueError("The immutable program review was not independently selected")
+        verify_image(raw, candidate, admission, predeployment_review_sha256)
     return admission
 
 
@@ -221,6 +229,10 @@ def validate_candidate(
 ) -> dict[str, object]:
     """The expected digest must come from the independently selected kit/admission."""
     proof = object_value(candidate.get("qualification"))
+    if proof.get("schema") == "aspex.finalizer.template-instance-qualification.v1":
+        from finalizer.template_qualification import validate_candidate as validate_instance
+
+        return validate_instance(candidate, admission, expected_review_sha256)
     if (
         set(proof)
         != {
