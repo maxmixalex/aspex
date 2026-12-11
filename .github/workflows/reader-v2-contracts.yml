@@ -173,5 +173,8 @@ jobs:
             dist/windows-reader-v2-contracts/validation/*.json
             dist/windows-reader-v2-candidate/validation/*.json
             dist/windows-reader-v2-backup-candidate/validation/*.json
+            dist/windows-reader-offline-checks/launcher-success/**
+            dist/windows-reader-offline-checks/launcher-failure-fixture/offline-results/**
+            dist/windows-reader-offline-checks/launcher-failure-fixture/offline-kit.json
           if-no-files-found: ignore
           retention-days: 7

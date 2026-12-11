@@ -97,21 +97,37 @@ static int32_t timers(const struct ax_stock_producer_fence* owner,
   return 0;
 }
 static int32_t interrupts(const struct ax_stock_producer_fence* owner,
-                          const struct ax_stock_producer_snapshot* s) {
+                          const struct ax_stock_producer_snapshot* s, uint32_t closed) {
   /* The legacy model profile has no FIQ routes. The separate power-live
    * profile retains all four exact original routes and both delivery enables. */
   uint32_t invalid_control = owner->power_live
                                  ? s->control != 0x700f0u
                                  : (s->control & 0xc01000ffu) || !(s->control & 0x10000u);
+  /* RAW observes the peripheral line, independently of the priority enable.
+   * The original periodic LCD timer may assert while source 30 is owned and
+   * disabled. This does not authorize an already latched vector. During the
+   * read-only close, an actually restored source may become pending before
+   * the critical section returns; all filesystem/worker owners are then gone.
+   * Never acknowledge or clear the original request to obtain this state. */
+  uint32_t timer_bit = 1u << 30;
+  uint32_t deferred_timer = owner->power_live && owner->anchored &&
+                            ((owner->owned[0] | (closed ? owner->restored[0] : 0u)) & timer_bit);
+  uint32_t allowed_raw = 0x10202000u | (deferred_timer ? timer_bit : 0u);
   if (invalid_control || (owner->anchored && s->control != owner->anchor.control) ||
-      (s->debug & 0xf06e0000u) || (s->raw[0] & ~0x10202000u) || s->raw[1])
+      (s->debug & 0xf06e0000u) || (s->raw[0] & ~allowed_raw) || s->raw[1])
+    return AX_REMOVAL_E_CONFLICT;
+  if (owner->power_live && (byte(s->irq_flags, 30) != 0x30u || s->irq_handlers[60] != 0x2d3ddu ||
+                            s->irq_handlers[61] != 0x1c630u ||
+                            byte(s->priority, 30) != ((owner->owned[0] & timer_bit) ? 3u : 7u)))
     return AX_REMOVAL_E_CONFLICT;
   uint32_t fsm = s->debug & 65535u;
   if (fsm != 0 && fsm != 4)
     return AX_REMOVAL_E_CONFLICT;
   if (fsm == 4) {
-    if (!(s->debug & 0x10000u) || !essential(s->vector) ||
-        ((s->debug >> 24) & 15u) != (s->vector == 28 ? 8u : 1u))
+    uint32_t restored_timer = closed && deferred_timer && s->vector == 30 &&
+                              (owner->restored[0] & timer_bit) && !(owner->owned[0] & timer_bit);
+    if (!(s->debug & 0x10000u) || (!essential(s->vector) && !restored_timer) ||
+        ((s->debug >> 24) & 15u) != ((s->vector == 28 || restored_timer) ? 8u : 1u))
       return AX_REMOVAL_E_CONFLICT;
   } else if ((s->debug & 0x10000u) || s->vector || (s->debug & 0x0f000000u))
     return AX_REMOVAL_E_CONFLICT;
@@ -222,7 +238,7 @@ int32_t ax_stock_producer_assess(const struct ax_stock_producer_fence* owner,
   if (!status)
     status = timers(owner, s, closed);
   if (!status)
-    status = interrupts(owner, s);
+    status = interrupts(owner, s, closed);
   if (!status)
     status = protection(owner, s);
   if (!status)

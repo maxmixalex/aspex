@@ -66,9 +66,47 @@ for budget in (32768, 49152):
     run("200!", str(math.factorial(200)), 1)
     run("", "previous complete answer", 3, status=1)
     run("", str(math.factorial(200)), 2)
+
+# Five numeric values need another pool allocation while terminal rendering;
+# injecting after exact export therefore exercises a real shared-pool OOM.
+expression = "(" + ",".join(f"log({n})/log(10)" for n in range(100, 105)) + ")"
+os.environ["ASPEX_TEST_MODE"] = "0"
+baseline = execute(binary, expression, enabled=1, session="", compact_session=True)
+assert baseline["evaluation_status"] == 0
+os.environ["ASPEX_TEST_MODE"] = "1"
+decimal = execute(binary, expression, enabled=1, session="", compact_session=True)
+assert decimal["evaluation_status"] == 0 and decimal["answer"] != baseline["answer"]
+terminal_rows = []
+for mode in (1, 3):
+    for fault, terminal_status in (("none", 0), ("oom", 2), ("cancel", 6)):
+        os.environ["ASPEX_TEST_MODE"] = str(mode)
+        os.environ["ASPEX_TEST_TERMINAL_FAULT"] = fault
+        os.environ["ASPEX_TEST_TERMINAL_STATUS"] = str(terminal_status)
+        row = execute(
+            binary,
+            "danger=999\n1/0" if mode == 3 else expression,
+            enabled=1,
+            session=baseline["session"] if mode == 3 else "",
+            compact_session=True,
+        )
+        expected = (
+            decimal["answer"]
+            if not terminal_status
+            else ("previous complete answer" if mode == 3 else baseline["answer"])
+        )
+        assert row["answer"] == expected and row["session"] == baseline["session"], row
+        assert row["evaluation_status"] == (terminal_status if mode == 3 else 0), row
+        assert not row["retained"], row
+        terminal_rows.append(dict(row, mode=mode, terminal_fault=fault))
+del os.environ["ASPEX_TEST_TERMINAL_FAULT"]
+del os.environ["ASPEX_TEST_TERMINAL_STATUS"]
+os.environ["ASPEX_TEST_MODE"] = "2"
+restored = execute(binary, "danger=999", enabled=1, session=baseline["session"])
+assert restored["answer"] == baseline["answer"] and restored["session"] == baseline["session"]
 report = {
     "status": "PASS",
     "cases": rows,
+    "terminal_render_cases": terminal_rows,
     "phase_version": hex(int(phase[1], 16)),
     "original_os_execution": False,
     "physical_hardware_execution": False,
@@ -80,6 +118,7 @@ print(
         {
             "status": "PASS",
             "case_count": len(rows),
+            "terminal_render_cases": len(terminal_rows),
             "adapter_cases": len(adapter["cases"]),
             "unsupported_preserved": len(adapter["unsupported_preserved"]),
             "heap_budgets": [32768, 49152],

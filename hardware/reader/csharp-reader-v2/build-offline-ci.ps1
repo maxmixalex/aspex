@@ -46,12 +46,33 @@ $source = Join-Path $OutputRoot 'failure-child.cs'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 & $compiler /nologo /target:exe (('/out:') + (Join-Path $failure 'Aspex.ReaderV2.Contracts.exe')) $source
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile offline launcher failure fixture' }
+# First establish that this is an executable returning 7, not a missing file,
+# compiler failure, or a launcher-wide exit code. Process avoids PowerShell's
+# native stderr policy changing the meaning of the intentional error output.
+$probe = [Diagnostics.Process]::new()
+$probe.StartInfo = [Diagnostics.ProcessStartInfo]::new()
+$probe.StartInfo.FileName = Join-Path $failure 'Aspex.ReaderV2.Contracts.exe'
+$probe.StartInfo.UseShellExecute = $false
+$probe.StartInfo.RedirectStandardError = $true
+try {
+    if (!$probe.Start()) { throw 'Could not start the exit-7 fixture' }
+    $probeError = $probe.StandardError.ReadToEnd()
+    $probe.WaitForExit()
+    $probeCode = $probe.ExitCode
+    if ($probeCode -ne 7 -or $probeError.Trim() -ne 'intentional exit-code fixture') { throw 'Exit-7 fixture itself is invalid' }
+} finally { $probe.Dispose() }
 Manifest $failure
 & $env:ComSpec /d /c ('call "' + (Join-Path $failure 'run-offline-checks.cmd') + '" <nul')
 if ($LASTEXITCODE -ne 1) { throw 'Offline .cmd did not propagate failure' }
 $failed = Get-ChildItem -LiteralPath (Join-Path $failure 'offline-results') -Recurse -Filter 'run-summary.json' |
     ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json }
-if ($failed.status -ne 'failed' -or $failed.tests.Count -ne 4 -or $failed.tests[0].exit_code -ne 7 -or $failed.tests[1].exit_code -ne 7) { throw 'Offline launcher lost native failure exit codes' }
+# Retain setup errors separately from native child exit codes. A failed hash
+# admission starts no children and must never be mislabeled as exit-code loss.
+$failed | ConvertTo-Json -Depth 20 | Write-Host
+if ($failed.files_verified -ne $true -or $failed.error) { throw ('Failure fixture never reached child tests: ' + $failed.error) }
+if ($failed.status -ne 'failed' -or $failed.tests.Count -ne 4 -or
+    $failed.tests[0].exit_code -ne 7 -or $failed.tests[1].exit_code -ne 7 -or
+    $failed.tests[2].exit_code -ne 0 -or $failed.tests[3].exit_code -ne 0) { throw 'Offline launcher lost native failure exit codes' }
 $zip = Join-Path $OutputRoot 'aspex-windows-offline-checks.zip'
 Compress-Archive -LiteralPath $kit -DestinationPath $zip -CompressionLevel Optimal
 [IO.File]::WriteAllText(($zip + '.sha256'), ((Hash $zip) + '  aspex-windows-offline-checks.zip' + "`n"), [Text.ASCIIEncoding]::new())

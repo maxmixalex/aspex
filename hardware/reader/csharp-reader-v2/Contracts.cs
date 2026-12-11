@@ -741,6 +741,7 @@ internal static partial class Contracts
         int rom = RomContracts(vectorPath);
         InfoDiagnosticContracts();
         HynixProfileContracts();
+        ProgressContracts();
         WorkflowContracts();
         int locations = DevicePathContracts.Run();
         int diagnostics = UsbPathDiagnosticContracts.Run();

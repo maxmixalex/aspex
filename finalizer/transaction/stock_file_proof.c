@@ -360,6 +360,10 @@ int32_t ax_stock_file_scan_exact(struct ax_stock_file_reader* r, const uint16_t*
     status = resolve(r, &current, count, safe);
     if (status)
       goto done;
+    if (current.raw[11] & 0x18u)
+      ++r->observed_nonfiles;
+    else
+      ++r->observed_files;
     const uint8_t* formal = count ? r->derived.long_name : r->derived.alias_name;
     uint32_t length = count ? r->derived.long_bytes : r->derived.alias_bytes;
     uint32_t matched = name_match(formal, length, r);

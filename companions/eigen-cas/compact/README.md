@@ -374,3 +374,36 @@ replacement only after engine retirement. Failed allocation or evaluation
 preserves the prior session; release failure remains terminal. The answer and
 16 KiB stack retain their existing sizes. Full UI allocations include original
 allocator headers, so physical UI and engine peaks require separate measurement.
+
+After a successful exact session export, decimal formatting is the terminal
+engine operation. `eigen_finish_answer` reuses that phase's atom/integer pools
+instead of allocating a second set solely to preserve an AST that is about to
+be retired. Its pure-display and finite-result checks remain active. The caller
+retains the exact answer text and complete serialized session, restores the text
+if rendering fails, and destroys every evaluator allocation before returning to
+the UI. The public read-only `eigen_display_answer` API keeps its independent
+pools and existing state-preservation contract.
+
+The ARM symbol table still has 256 entries. Each symbol stores its binding in
+the existing padding at byte 12 of its 16-byte atom, and its argument list in
+the second union pointer, which symbols do not otherwise use. Compile-time
+checks enforce that ARM layout; the 64-bit host keeps a separate binding table.
+Initialization visits the same complete ordered symbol names using compact
+offset/index tables. The four sorts of atom pointers use iterative heapsort,
+with no temporary allocation or recursive stack and worst-case O(n log n) work.
+
+The Bessel and numerical root/eigenvalue leaves rebuild a small, unchanged
+subset of newlib 4.5.0.20241231 from `../newlib-math/`. Its source manifest binds
+every file to the same archive already pinned for the toolchain, and includes
+the complete newlib notices. Function sections and ordinary size-oriented LTO
+remove unused routines that otherwise share archive objects; there is no fast
+math, replacement approximation, or change to the public newlib wrappers.
+These source files and their identities travel in the corresponding-source
+bundle, so rebuilding needs no additional network download.
+
+This makes the J/Y leaves four original 4 KiB pages and numerical roots two
+pages in the current ARM build. The root leaf requests 8,167 bytes before the
+16-byte public allocation scope. The original large-allocation path rounds
+that 8,183-byte request to two pages; its separate small-pool growth overhead
+does not apply. Exact resource identities, actual original-OS availability,
+and full release are still checked for the combined application candidate.

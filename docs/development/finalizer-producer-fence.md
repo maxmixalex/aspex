@@ -79,3 +79,25 @@ can receive an event without running, but the later state-three resume can
 schedule it and publish event `0x415`. Callback acceptance can leave an event
 pending; a return code alone does not prove completion. None of those results
 authorizes a destructive removal or a physical-device operation.
+
+## Power-live original lifecycle
+
+The separate power-live entry now preserves the original four FIQ routes and
+keeps PMI schedulable. It binds the actual CPU/vector, event-subscriber, mutex
+and power snapshots while owning only the deferred cache worker. The original
+`0x415` event dispatch has no subscribers in this exact early-boot profile.
+
+Source 30 is the original periodic LCD callback (`0x2d3dd`, argument `0x1c630`,
+flag `0x30`). Its RAW request can remain asserted after the fence changes its
+priority byte from seven to three. The pinned ICOLL implementation exposes RAW
+independently of enable, and selects an interrupt only when enabled. The fence
+therefore permits this one owned, disabled RAW line, while still rejecting a
+previously selected source-30 vector. It never clears or acknowledges the line.
+After healthy read-only worker/FS release, successful reverse restoration may
+select that exact original callback before the critical section returns.
+
+The December 11 bound ARM run completed its 270-stage read-only lifecycle,
+including full allocation census, cache drainage, reverse restoration and intact
+stack guards. It closed normally with an unchanged source seed. This establishes
+the original-model ownership path; it does not certify a resource purge, a
+physical brownout or a physical-device uninstall.

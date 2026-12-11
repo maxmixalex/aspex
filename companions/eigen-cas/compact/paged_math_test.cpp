@@ -157,6 +157,22 @@ extern "C" void __wrap_eigen_set_interrupt(eigen_interrupt callback, void* conte
     eigen_fail_after(std::strtoul(failure, NULL, 10));
   }
 }
+static int terminal_cancel(void*) {
+  return 1;
+}
+extern "C" int __real_eigen_finish_answer(int, char*, size_t);
+extern "C" int __wrap_eigen_finish_answer(int approximate, char* output, size_t capacity) {
+  const char* fault = std::getenv("ASPEX_TEST_TERMINAL_FAULT");
+  if (fault && !strcmp(fault, "oom"))
+    eigen_fail_after(0);
+  if (fault && !strcmp(fault, "cancel"))
+    __real_eigen_set_interrupt(terminal_cancel, NULL);
+  int status = __real_eigen_finish_answer(approximate, output, capacity);
+  const char* expected = std::getenv("ASPEX_TEST_TERMINAL_STATUS");
+  if (expected)
+    assert(status == std::atoi(expected));
+  return status;
+}
 int eigen_read_rule(unsigned index, char* output, unsigned capacity) {
   /* Only the complete product contract opts into the exact generated rules.
    * Determinant tests still reject any unexpected integration-engine call. */

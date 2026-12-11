@@ -27,6 +27,7 @@ struct ax_stock_file_reader {
   int32_t first_status, directory_handle, file_handle;
   uint16_t name[256], native_name[261];
   uint32_t sfn_slot, first_cluster, slot_count, boundary_kind;
+  uint32_t observed_files, observed_nonfiles;
   struct ax_archive_v2_slot slots[AX_ARCHIVE_V2_MAX_SLOTS];
   struct ax_archive_v2_slot lfn[AX_ARCHIVE_V2_MAX_LFN_SLOTS], outer;
   struct ax_archive_v2_names derived;

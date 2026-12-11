@@ -71,12 +71,12 @@ def check() -> dict[str, object]:
             pointer = ct.cast(ct.byref(array, ct.sizeof(ct.c_double)), ct.POINTER(ct.c_double))
             calls = 0
 
-            @POLL
-            def poll(_: object) -> int:
+            def poll_callback(_: object) -> int:
                 nonlocal calls
                 calls += 1
                 return callback_status
 
+            poll = POLL(poll_callback)
             request = Request(
                 version,
                 ct.sizeof(Request),

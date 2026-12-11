@@ -5,6 +5,7 @@
 #include <string.h>
 
 static char checkpoint_buffer[CAS_MATH_CHECKPOINT_BYTES];
+static char expression_buffer[CAS_EXPRESSION_BYTES];
 static struct cas_view view;
 static unsigned char raster[127][256];
 static const ax_u32* keys;
@@ -229,12 +230,15 @@ static const struct ax_api api = {.magic = AX_API_MAGIC,
                                   .key_wait = key_wait,
                                   .query_service = query};
 static int run(const ax_u32* sequence, unsigned count) {
+  static const char initial_expression[] = "1/3+1/6";
+  memcpy(expression_buffer, initial_expression, sizeof(initial_expression));
   view = (struct cas_view){.magic = CAS_PHASE_MAGIC,
                            .version = CAS_PHASE_VERSION,
                            .bytes = sizeof(view),
                            .math_checkpoint = checkpoint_buffer,
                            .initialized = 1,
-                           .expression = "1/3+1/6",
+                           .expression = expression_buffer,
+                           .expression_capacity = sizeof(expression_buffer),
                            .cursor = 7,
                            .matrix_rows = 2,
                            .matrix_columns = 2,

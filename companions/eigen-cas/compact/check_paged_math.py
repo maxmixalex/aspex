@@ -130,6 +130,7 @@ def compile_fixture(port: Path, output: Path, policy: int = 0) -> Path:
         *objects,
         "-Wl,--gc-sections",
         "-Wl,--wrap=eigen_set_interrupt",
+        "-Wl,--wrap=eigen_finish_answer",
         "-lm",
         "-o",
         str(binary),
@@ -208,10 +209,14 @@ def check_cases(binary: Path, output: Path) -> dict[str, Any]:
             compact[key] != full[key] for key in ("answer", "session")
         ):
             raise ValueError("Compacted phase buffers changed complete source/session capacity")
-    for fault, expression, expected in (("allocate", "a+1", 2), ("none", "a=99\n1/0", 1)):
+    for fault, expression, expected_status in (("allocate", "a+1", 2), ("none", "a=99\n1/0", 1)):
         row = execute(binary, expression, fault, enabled=1, session=prior, compact_session=True)
         record(row)
-        if row["evaluation_status"] != expected or row["session"] != prior or row["retained"]:
+        if (
+            row["evaluation_status"] != expected_status
+            or row["session"] != prior
+            or row["retained"]
+        ):
             raise ValueError("Failed compact session export changed its previous owner")
 
     for expression, expected, paged in CASES:

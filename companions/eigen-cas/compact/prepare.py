@@ -18,6 +18,7 @@ from prepare_errors import transform_errors
 from prepare_inverse import transform_inverse
 from prepare_nroots import transform_nroots
 from prepare_ode import transform_ode
+from prepare_storage import transform_storage
 from prepare_values import transform_values
 
 # Internal build policy, deliberately not a runtime or command-line option.
@@ -479,11 +480,15 @@ void* eigen_malloc(size_t n) {""",
     transform_display(port, change)
     transform_values(port, change)
     transform_errors(port, change)
+    transform_storage(port, change)
     return {
         "excluded_operations": list(EXCLUDED),
         "first_order_ode": "exact real linear scalar; nonzero rational derivative coefficient; proved smooth coefficients/primitives and zero residual",
         "eigensym": "owned optional binary64 symmetric leaf; certified residual and orthogonality",
         "symbol_slots": 256,
+        "symbol_storage": "ARM bindings occupy existing atom tail padding; argument lists occupy the unused symbol union pointer",
+        "symbol_initialization": "complete ordered names with checked 16-bit offsets and 8-bit indices",
+        "pointer_sort": "iterative heapsort; no temporary allocation or recursive stack",
         "small_integer_cache_entries": 32,
         "big_integer_power": "left-to-right binary exponentiation",
         "big_integer_multiply": "direct 64-bit carry accumulation",

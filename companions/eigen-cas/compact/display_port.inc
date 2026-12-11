@@ -20,7 +20,7 @@ static void binding_source_text(U* value, unsigned depth) {
 }
 
 static int display_binding(int index, int approximate, int source_form, char* output,
-                            size_t capacity) {
+                           size_t capacity) {
   /* This is a synchronous API boundary, never an evaluator callback. No init
    * is attempted: an unavailable Ans has no persistent value to display. */
   if (!output || !capacity || (approximate != 0 && approximate != 1) || eigen_display_active ||
@@ -108,6 +108,54 @@ static int display_binding(int index, int approximate, int source_form, char* ou
 
 int eigen_display_answer(int approximate, char* output, size_t capacity) {
   return display_binding(LAST, approximate, 0, output, capacity);
+}
+
+int eigen_finish_answer(int approximate, char* output, size_t capacity) {
+  /* The phase already owns a complete serialized session. Its AST will be
+   * destroyed immediately after this terminal rendering, so no suspended
+   * atom/integer pools are needed. The ordinary read-only API above retains
+   * its separate temporary allocation list and restoration guarantees. */
+  if (!output || !capacity || (approximate != 0 && approximate != 1) || eigen_display_active ||
+      tos || frame != stack + TOS)
+    return EIGEN_INVALID;
+  output[0] = 0;
+  status = EIGEN_OK;
+  error_text[0] = 0;
+  stats.peak_bytes = stats.live_bytes;
+  stats.allocations = stats.poll_count = 0;
+  U* answer = binding[LAST];
+  if (!answer || answer == symbol(LAST)) {
+    eigen_record_error("Ans is not available");
+    return status;
+  }
+  p0 = p1 = p2 = p3 = p4 = p5 = p6 = p7 = p8 = p9 = symbol(NIL);
+  expanding = 1;
+  trigmode = esc_flag = eigen_exporting = 0;
+  eigen_display_active = 1;
+  destination = output;
+  destination_size = capacity;
+  destination_used = 0;
+  if (!setjmp(stop_return)) {
+    if (approximate) {
+      push(answer);
+      yyfloat();
+      eigen_display_finite(stack[tos - 1], 0);
+      eval();
+      p0 = pop();
+      eigen_display_finite(p0, 0);
+    } else
+      p0 = answer;
+    printline(p0);
+  }
+  eigen_display_active = 0;
+  destination = NULL;
+  destination_size = destination_used = 0;
+  if (status != EIGEN_OK)
+    output[0] = 0;
+  /* Even a failed conversion can leave incomplete objects in the shared
+   * allocation list. Only statistics and eigen_reset are valid after return;
+   * the owner must retire the entire list without another GC/evaluation. */
+  return status;
 }
 
 int eigen_display_variable(const char* name, size_t length, char* output, size_t capacity) {

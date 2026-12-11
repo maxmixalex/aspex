@@ -233,28 +233,38 @@ internal static class LiveProgram
                 Console.WriteLine(
                     "One attempt in progress. Ctrl+C cancels; do not unplug during a " +
                     "successful read. / 单次执行中，Ctrl+C 取消。");
-                var result = WorkerSupervisor.Run(
-                    executable, "--worker", request, writer, () => Volatile.Read(ref cancel) != 0,
-                    record =>
-                    {
-                        string kind = (string)record["event"];
-                        if (backup && kind == "page")
+                Dictionary<string, object> result;
+                using (var display = backup
+                    ? new LiveProgress(Console.Out, new MonotonicClock(),
+                                       !Console.IsOutputRedirected, true)
+                    : null)
+                {
+                    if (backup)
+                        Console.WriteLine("Live progress: pass, pages, pass %, average pages/s, elapsed. / " +
+                                          "实时进度：遍数、页数、本遍百分比、平均页速和读取耗时。");
+                    result = WorkerSupervisor.Run(
+                        executable, "--worker", request, writer, () => Volatile.Read(ref cancel) != 0,
+                        record =>
                         {
-                            uint completed = Convert.ToUInt32(record["completed"]);
-                            if (completed % 1024 == 0 || completed == Wire.Pages)
-                                Console.WriteLine("Read pass / 读取遍数 " + record["pass"] + ": " +
-                                                  completed + " / " + Wire.Pages + " pages");
-                        }
-                        if (kind == "rom-status-accepted" || kind == "reader-reenumerated" ||
-                            kind == "reader-info-accepted")
-                            Console.WriteLine(
-                                kind == "rom-status-accepted"
-                                    ? "ROM status accepted / ROM 接收状态通过"
-                                : kind == "reader-reenumerated"
-                                    ? "SRAM reader connected / SRAM reader 已连接"
-                                    : "Reader identity verified / reader 身份与 NAND 信息已核对");
-                    },
-                    backup ? 7200000 : 120000);
+                            string kind = (string)record["event"];
+                            if (display != null)
+                                display.Observe(record);
+                            if (kind == "rom-status-accepted" || kind == "reader-reenumerated" ||
+                                kind == "reader-info-accepted")
+                            {
+                                string message = kind == "rom-status-accepted"
+                                        ? "ROM status accepted / ROM 接收状态通过"
+                                    : kind == "reader-reenumerated"
+                                        ? "SRAM reader connected / SRAM reader 已连接"
+                                        : "Reader identity verified / reader 身份与 NAND 信息已核对";
+                                if (display != null)
+                                    display.Message(message);
+                                else
+                                    Console.WriteLine(message);
+                            }
+                        },
+                        backup ? 7200000 : 120000);
+                }
                 Console.WriteLine("Result / 结果: " + result["status"]);
                 code = 0;
             }

@@ -144,6 +144,10 @@ int32_t ax_spf_enable(uint32_t source, uint32_t value) {
   value_log[writes++] = value;
   uint32_t before = priority_value(source);
   priority(source, (before & ~4u) | (value ? 4u : 0u));
+  if (source == 30 && value && (current.raw[0] & (1u << 30))) {
+    current.debug = 0x08010004u;
+    current.vector = 30;
+  }
   if (writes == latched_after_write) {
     current.debug = 0x10004u;
     current.vector = 45;
@@ -182,7 +186,7 @@ int32_t ax_swl_resume(uint32_t address) {
   return 0;
 }
 int32_t ax_sbq_wait_one_tick(void) {
-  assert(!locked && fence.ready && !fence.poisoned && writes == 5);
+  assert(!locked && fence.ready && !fence.poisoned && writes == (worker.power_live ? 6u : 5u));
   assert(worker.owned == (worker.power_live ? 0u : 2u) && resumes == 1 &&
          current.workers.boot.tasks[5].words[14] == (worker.power_live ? 0u : 1u));
   assert(drain_after);
@@ -344,6 +348,10 @@ static void power_profile(void) {
   setup();
   current.control = 0x700f0u;
   current.irq_flags[7] = 0x30u;
+  current.irq_flags[7] |= 0x30u << 16;
+  current.irq_handlers[60] = 0x2d3ddu;
+  current.irq_handlers[61] = 0x1c630u;
+  priority(30, 7);
   const uint32_t cpu[] = {0x5307fu, 0x800c0000u, 1u, 0x7fcu};
   const uint32_t vectors[] = {0xea000006u, 0xe59ff024u, 0xe59ff024u, 0xe59ff024u, 0xe59ff024u,
                               0xe59ff024u, 0xe59ff024u, 0xe59ff024u, 0xe59fd000u, 0xe59ff000u,
@@ -377,12 +385,20 @@ static void power_live_lifecycle(void) {
     if (deferred)
       retired_last_slot();
     assert(!ax_stock_producer_acquire_power_live(&fence, &worker));
-    assert(fence.power_live && fence.ready && writes == 5 && !suspends);
+    assert(fence.power_live && fence.ready && writes == 6 && !suspends);
     assert(!ax_stock_continuity_acquire_power_live(&worker));
     assert(worker.power_live && worker.ready && worker.owned == 1 && suspends == 1);
     /* An original PMI event can complete and return to its receive frame. */
     ++current.workers.boot.tasks[5].words[1];
     assert(!ax_stock_producer_check(&fence));
+    current.raw[0] = 1u << 30;
+    assert(priority_value(30) == 3);
+    assert(!ax_stock_producer_check(&fence));
+    /* A disabled raw line is harmless; a previously selected vector is not. */
+    current.debug = 0x08010004u;
+    current.vector = 30;
+    assert(ax_stock_producer_assess(&fence, &current, 0) == AX_REMOVAL_E_CONFLICT);
+    current.debug = current.vector = 0;
     if (deferred) {
       deliver();
       drain_after = 2;
@@ -392,11 +408,17 @@ static void power_live_lifecycle(void) {
     assert(worker.released == 1 && !worker.owned && resumes == 1);
     assert(!current.workers.boot.tasks[5].words[14]);
     assert(!ax_stock_producer_release_readonly(&fence, &journal));
-    assert(fence.released && writes == 10 && current.control == 0x700f0u);
+    assert(fence.released && writes == 12 && current.control == 0x700f0u);
+    assert(current.raw[0] == (1u << 30) && current.vector == 30 && current.debug == 0x08010004u &&
+           priority_value(30) == 7);
     for (uint32_t i = 32; i <= 35; ++i)
       assert(priority_value(i) == 5);
     assert(waits == (deferred ? 2u : 0u));
   }
+  power_profile();
+  current.raw[0] = 1u << 30;
+  assert(ax_stock_producer_acquire_power_live(&fence, &worker) == AX_REMOVAL_E_CONFLICT);
+  assert(!writes && !suspends && !resumes);
   /* Every bound protection word is checked before acquiring a producer. */
   for (uint32_t group = 0; group < 5; ++group) {
     const uint32_t sizes[] = {4, 20, 61, 22, 3};

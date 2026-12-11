@@ -25,7 +25,9 @@ from typing import NotRequired, TypedDict
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from firmware.delta_image import SECTOR_BYTES, DeltaPlan, SectorRange, plan, ranges
 from migration.receipt import validate_model_receipt
-from tools.json_data import load_object, object_value, str_value
+from migration.terminal_receipt import SCHEMA as TERMINAL_SCHEMA
+from migration.terminal_receipt import validate_model_receipt as validate_terminal_receipt
+from tools.json_data import int_value, load_object, object_value, str_value
 from tools.model_checkpoint import digest
 from tools.model_deploy_journal import (
     Directory,
@@ -76,13 +78,20 @@ def validate_removal_inputs(
     seed: Path,
     base: Path,
     target: Path,
+    finalizer_receipt: Path | None = None,
 ) -> dict[str, object] | None:
     """Fail closed unless an exact-stock model removal has all its evidence."""
-    evidence = (receipt, archive, before_capture, after_capture)
+    evidence = (receipt, archive, before_capture, after_capture, finalizer_receipt)
     if not removes_bootstrap:
         if any(path is not None for path in evidence):
             raise ValueError("Migration evidence is only used for exact-stock Bootstrap removal")
         return None
+    if finalizer_receipt is not None:
+        if any(path is not None for path in evidence[:4]):
+            raise ValueError("Use one complete v1 migration or v2 native finalizer evidence set")
+        return validate_terminal_receipt(
+            finalizer_receipt, stopped_nand=seed, base_image=base, target_image=target
+        )
     if receipt is None or archive is None or before_capture is None or after_capture is None:
         raise ValueError(
             "Removing the compatibility shim requires user-object migration; provide "
@@ -265,6 +274,11 @@ def main() -> int:
     parser.add_argument("--migration-archive", type=Path, help="Exact file-level recovery archive")
     parser.add_argument("--migration-before", type=Path, help="Complete pre-migration file capture")
     parser.add_argument("--migration-after", type=Path, help="Complete post-migration file capture")
+    parser.add_argument(
+        "--finalizer-receipt",
+        type=Path,
+        help="Verified native v2 terminal receipt for exact-stock model restoration",
+    )
     journal_modes = parser.add_mutually_exclusive_group()
     journal_modes.add_argument("--journal-create", type=Path, help="New private model-only journal")
     journal_modes.add_argument(
@@ -316,12 +330,21 @@ def main() -> int:
             seed=args.seed,
             base=args.base,
             target=args.target,
+            finalizer_receipt=args.finalizer_receipt,
         )
         if migration and (
             sha(base) != migration["base_image_sha256"]
             or sha(target) != migration["target_image_sha256"]
         ):
             raise ValueError("An image changed while validating its migration receipt")
+        if migration and migration["schema"] == TERMINAL_SCHEMA:
+            span = int_value(migration["terminal_span_sectors"])
+            if span < proposed["span_sectors"]:
+                raise ValueError("Terminal restoration does not cover the installed image extent")
+            proposed["span_sectors"] = span
+            proposed["execution_requirement"] += (
+                "; include the full earlier installed extent and independently verify its 0xff tail"
+            )
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
     if base[20:28] != target[20:28] or base[32:96] != target[32:96]:

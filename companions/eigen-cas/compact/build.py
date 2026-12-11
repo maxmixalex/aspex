@@ -72,6 +72,25 @@ SOURCE.mkdir(exist_ok=True)
 for name in ("prepare_port.py", "prepare_upstream.py", "SOURCE.json"):
     shutil.copyfile(ROOT / name, SOURCE / name)
 upstream_identities = copy_upstream(args.upstream, SOURCE / "eigenmath-upstream")
+# The pinned newlib archive groups J/Y functions in the same objects. Rebuild
+# only their required closure and the numerical leaves' sqrt closure with
+# function sections, so unused routines do not occupy original-OS RAM pages.
+# Keep the upstream algorithms, wrappers, errno and floating-point semantics.
+NEWLIB = ROOT / "newlib-math"
+newlib_index = load_object(NEWLIB / "SOURCE.json")
+newlib_files = object_value(newlib_index["files"])
+newlib_source_paths = [NEWLIB / "SOURCE.json"]
+for relative, value in newlib_files.items():
+    if Path(relative).is_absolute() or ".." in Path(relative).parts:
+        raise ValueError(f"Invalid pinned newlib path: {relative}")
+    path = NEWLIB / relative
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != str_value(object_value(value)["sha256"]):
+        raise ValueError(f"Pinned newlib source changed: {relative}")
+    target = SOURCE / "newlib-math" / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    newlib_source_paths.append(path)
 shutil.copytree(
     ROOT / "eigenmath-port",
     SOURCE / "eigenmath-port",
@@ -248,6 +267,20 @@ math_names = (
     "yn",
     "tgamma",
 )
+newlib_options = (
+    "-std=gnu11",
+    "-D_DEFAULT_SOURCE",
+    "-I" + str(SOURCE / "newlib-math/common"),
+)
+with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+    newlib_objects = list(
+        pool.map(
+            lambda p: compile_source(p, OUT / "newlib-math", newlib_options),
+            sorted((SOURCE / "newlib-math/math").glob("*.c")),
+        )
+    )
+bessel_objects = [p for p in newlib_objects if p.stem != "w_sqrt"]
+sqrt_objects = [p for p in newlib_objects if p.stem in ("e_sqrt", "w_sqrt", "s_fabs")]
 for name in math_names:
     directory = OUT / ("math-" + name)
     options = (
@@ -259,7 +292,7 @@ for name in math_names:
     obj = compile_source(HERE / "math_module.c", directory, options)
     modules["math-" + name] = link_module(
         "math-" + name,
-        [obj],
+        [obj, *(bessel_objects if name in ("jn", "yn") else ())],
         "#include <stdint.h>\nextern int32_t cas_math_entry(double,double,double*);",
         "int32_t ax_runtime_dispatch(double a,double b,double* r) { return cas_math_entry(a,b,r); }",
     )
@@ -271,7 +304,7 @@ eigensym_entry = compile_source(
 )
 modules["eigensym"] = link_module(
     "eigensym",
-    [eigensym_object, eigensym_entry],
+    [eigensym_object, eigensym_entry, *sqrt_objects],
     '#include "eigensym_api.h"',
     "int32_t ax_runtime_dispatch(struct cas_eigensym_request* r) { return cas_eigensym_entry(r); }",
 )
@@ -280,7 +313,7 @@ modules["eigensym"] = link_module(
 nroots_object = compile_source(HERE / "nroots.c", OUT / "nroots")
 modules["nroots"] = link_module(
     "nroots",
-    [nroots_object],
+    [nroots_object, *sqrt_objects],
     '#include "nroots_api.h"',
     "int32_t ax_runtime_dispatch(struct cas_nroots_request* r) { return cas_nroots_entry(r); }",
 )
@@ -508,6 +541,7 @@ def digest(path: Path) -> str:
 
 
 source_paths = [
+    *newlib_source_paths,
     *HERE.glob("*.c"),
     *HERE.glob("*.h"),
     *HERE.glob("*.cpp"),

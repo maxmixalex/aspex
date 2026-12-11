@@ -97,7 +97,7 @@ int32_t cas_engine_entry(const struct ax_api* api, const struct cas_host* host,
   if (status == EIGEN_OK) {
     status = binding_only   ? eigen_display_variable(request->session + view->binding_begin,
                                                      view->binding_length, output, CAS_ANSWER_BYTES)
-             : display_only ? eigen_display_answer(approximate, output, CAS_ANSWER_BYTES)
+             : display_only ? eigen_finish_answer(approximate, output, CAS_ANSWER_BYTES)
                             : eigen_eval(view->expression, output, CAS_ANSWER_BYTES);
     if (!display_only && status != EIGEN_OK)
       input_error_offset = eigen_error_offset();
@@ -168,7 +168,7 @@ int32_t cas_engine_entry(const struct ax_api* api, const struct cas_host* host,
           view->answer_is_ans = 1;
           eigen_snprintf(view->message, sizeof(view->message), "OK");
           if (approximate) {
-            if (eigen_display_answer(1, view->answer, sizeof(view->answer)) == EIGEN_OK)
+            if (eigen_finish_answer(1, view->answer, sizeof(view->answer)) == EIGEN_OK)
               view->answer_approximate = 1;
             else {
               /* The saved terminated answer length bounds this copy and its exact-size allocation.
