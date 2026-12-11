@@ -21,13 +21,14 @@ $legacy = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../csharp-metadata-
 foreach ($file in $legacy.files.PSObject.Properties) { if ((Hash (Join-Path $repo $file.Name)) -ne $file.Value) { throw "Legacy preflight changed: $($file.Name)" } }
 $compiler = Join-Path $env:WINDIR "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 if (!(Test-Path $compiler)) { throw "In-box Framework compiler missing" }
+$framework = & (Join-Path $PSScriptRoot 'framework-references.ps1') -Compiler $compiler -Evidence $evidence
 $sources = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' -File | Sort-Object Name | ForEach-Object { $_.FullName })
 $sources += @((Join-Path $PSScriptRoot '../csharp-metadata-v2/MetadataV2.cs'),(Join-Path $PSScriptRoot '../csharp-metadata-v2/ValueCaps.cs'))
 $commands = [Collections.Generic.List[object]]::new()
 function Compile([string]$Target, [string]$Platform) {
     $argv = @('/nologo','/noconfig','/target:exe',"/platform:$Platform",'/codepage:65001','/langversion:5','/optimize+','/warnaserror+',
-        '/r:System.dll','/r:System.Core.dll','/r:System.Web.Extensions.dll','/main:Aspex.ReaderV2.Program',
-        "/win32manifest:$PSScriptRoot/app.manifest", "/out:$Target") + $sources
+        '/main:Aspex.ReaderV2.Program',
+        "/win32manifest:$PSScriptRoot/app.manifest", "/out:$Target") + $framework.arguments + $sources
     $commands.Add(@{ executable=$compiler; arguments=$argv })
     & $compiler @argv
     if ($LASTEXITCODE -ne 0) { throw "C# compile failed: $Platform" }
@@ -87,7 +88,7 @@ Json (Join-Path $evidence 'isolated-rebuild.json') $rebuilt
 $hashes = @{};Get-ChildItem -LiteralPath $kit -File | ForEach-Object { $hashes[$_.Name]=Hash $_.FullName }
 Json (Join-Path $kit 'kit.json') @{schema='aspex.reader-v2.offline-kit.v1';source_commit=$env:GITHUB_SHA;native_device_calls=0;physical_device_acceptance=$false;firmware_payload_included=$false;live_device_cli_implemented=$false;sha256=$hashes}
 $sourceHashes=@{};foreach($source in $sources) {$sourceHashes[[IO.Path]::GetRelativePath($repo,$source).Replace('\','/')]=Hash $source}
-$receipt=@{schema='aspex.reader-v2.windows-contract-build.v1';source_commit=$env:GITHUB_SHA;compiler=$compiler;compiler_sha256=(Hash $compiler);commands=$commands;contracts=$contracts;arm_vectors_sha256=(Hash $vectors);rom_vectors_sha256=(Hash $romVectors);arm_contract=$armReceipt;offline_self_check=$offline;source_sha256=$sourceHashes;sdk_probe_sha256=(Hash (Join-Path $PSScriptRoot 'abi-features.c'));build_script_sha256=(Hash $PSCommandPath);legacy_preflight_unchanged=$true;native_device_calls=0;physical_device_acceptance=$false;executable_sha256=(Hash $program)}
+$receipt=@{schema='aspex.reader-v2.windows-contract-build.v1';source_commit=$env:GITHUB_SHA;compiler=$compiler;compiler_sha256=(Hash $compiler);framework=$framework;commands=$commands;contracts=$contracts;arm_vectors_sha256=(Hash $vectors);rom_vectors_sha256=(Hash $romVectors);arm_contract=$armReceipt;offline_self_check=$offline;source_sha256=$sourceHashes;sdk_probe_sha256=(Hash (Join-Path $PSScriptRoot 'abi-features.c'));build_script_sha256=(Hash $PSCommandPath);legacy_preflight_unchanged=$true;native_device_calls=0;physical_device_acceptance=$false;executable_sha256=(Hash $program)}
 Json (Join-Path $OutputRoot 'build-receipt.json') $receipt
 $zip=Join-Path $OutputRoot 'aspex-reader-v2-offline-contracts.zip'
 Compress-Archive -LiteralPath $kit -DestinationPath $zip -CompressionLevel Optimal

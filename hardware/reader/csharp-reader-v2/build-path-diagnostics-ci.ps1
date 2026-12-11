@@ -12,7 +12,7 @@ function Hash([string]$Path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $Pat
 function Json([string]$Path, $Value) { $Value | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $Path -Encoding utf8 }
 # Explicit source allowlist: this executable has no ROM/feature transport, session,
 # workflow or embedded reader. It cannot reach those operations through a CLI mode.
-$names = @('DevicePath.cs','DevicePathContracts.cs','DescriptorLog.cs','WorkerSupervisor.cs',
+$names = @('FrameworkTarget.cs','DevicePath.cs','DevicePathContracts.cs','DescriptorLog.cs','WorkerSupervisor.cs',
     'UsbPathDiagnostics.cs','UsbPathDiagnosticContracts.cs')
 $sources = @($names | ForEach-Object { Join-Path $PSScriptRoot $_ })
 $sources += @((Join-Path $PSScriptRoot '../csharp-metadata-v2/MetadataV2.cs'),
@@ -26,13 +26,14 @@ $text = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'build-path-diagnostics.
 [IO.File]::WriteAllText((Join-Path $kit 'build.cmd'), $text, [Text.ASCIIEncoding]::new())
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 if (!(Test-Path $compiler)) { throw 'In-box Framework compiler missing' }
+$framework = & (Join-Path $PSScriptRoot 'framework-references.ps1') -Compiler $compiler -Evidence $evidence
 $commands = [Collections.Generic.List[object]]::new()
 $tests = @{}
 foreach ($platform in @('x86','x64','anycpu')) {
     $target = if ($platform -eq 'anycpu') { Join-Path $kit 'Aspex.UsbPathDiagnostics.exe' } else { Join-Path $evidence "Diagnostics-$platform.exe" }
     $argv = @('/nologo','/noconfig','/target:exe',"/platform:$platform",'/codepage:65001','/langversion:5','/optimize+','/warnaserror+',
-        '/r:System.dll','/r:System.Core.dll','/r:System.Web.Extensions.dll',
         '/main:Aspex.ReaderV2.UsbPathDiagnostics',"/win32manifest:$kit/app.manifest", "/out:$target")
+    $argv += $framework.arguments
     $argv += @($sources | ForEach-Object { Join-Path $kit ([IO.Path]::GetFileName($_)) })
     $commands.Add(@{ executable=$compiler; arguments=$argv })
     & $compiler @argv
@@ -65,7 +66,7 @@ Json (Join-Path $kit 'kit.json') @{schema='aspex.usb-path-diagnostics-kit.v1';so
     sha256=$hashes;entry='Aspex.UsbPathDiagnostics.exe';embedded_sram_image=$false;rom_commands=0;
     feature_reports=0;code_downloads=0;nand_page_reads=0;physical_device_acceptance=$false}
 Json (Join-Path $OutputRoot 'build-receipt.json') @{schema='aspex.usb-path-diagnostics-build.v1';source_commit=$env:GITHUB_SHA;
-    compiler_sha256=(Hash $compiler);commands=$commands;tests=$tests;native_device_calls=0;
+    compiler_sha256=(Hash $compiler);framework=$framework;commands=$commands;tests=$tests;native_device_calls=0;
     build_script_sha256=(Hash $PSCommandPath);kit_sha256=(Hash (Join-Path $kit 'kit.json'))}
 $zip=Join-Path $OutputRoot 'aspex-usb-path-diagnostics.zip'
 Compress-Archive -LiteralPath $kit -DestinationPath $zip -CompressionLevel Optimal

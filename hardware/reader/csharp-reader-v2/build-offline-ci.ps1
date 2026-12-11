@@ -1,0 +1,57 @@
+param([string]$OutputRoot = '')
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
+if (!$OutputRoot) { $OutputRoot = Join-Path $repo 'dist/windows-reader-offline-checks' }
+if (Test-Path -LiteralPath $OutputRoot) { throw 'Use a fresh offline output directory' }
+$kit = Join-Path $OutputRoot 'aspex-windows-offline-checks'
+New-Item -ItemType Directory -Path $kit | Out-Null
+$contracts = Join-Path $repo 'dist/windows-reader-v2-contracts'
+$candidate = Join-Path $repo 'dist/windows-reader-v2-candidate'
+function Hash([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
+function Manifest([string]$Directory) {
+    $hashes = @{}
+    Get-ChildItem -LiteralPath $Directory -File | Where-Object { $_.Name -ne 'offline-kit.json' } | ForEach-Object { $hashes[$_.Name] = Hash $_.FullName }
+    @{schema='aspex.reader.offline-windows-kit.v2';public_source_commit=$env:GITHUB_SHA;windows_ci_run=$env:GITHUB_RUN_ID;sha256=$hashes} |
+        ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $Directory 'offline-kit.json') -Encoding utf8
+}
+foreach ($name in @('Aspex.ReaderV2.Contracts.exe','Aspex.ReaderV2.Contracts.exe.config','arm-vectors.json','rom-vectors.json')) {
+    Copy-Item -LiteralPath (Join-Path $contracts ('aspex-reader-v2-offline-contracts/' + $name)) -Destination $kit
+}
+foreach ($name in @('Aspex.ReaderInfo.Candidate.exe','Aspex.ReaderInfo.Candidate.exe.config')) {
+    Copy-Item -LiteralPath (Join-Path $candidate ('aspex-reader-info-candidate/' + $name)) -Destination $kit
+}
+foreach ($name in @('Run-OfflineChecks.ps1','run-offline-checks.cmd','OFFLINE_CHECKS.zh-CN.md')) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $kit
+}
+Copy-Item -LiteralPath (Join-Path $contracts 'build-receipt.json') -Destination (Join-Path $kit 'contracts-windows-build-receipt.json')
+Copy-Item -LiteralPath (Join-Path $candidate 'build-receipt.json') -Destination (Join-Path $kit 'candidate-windows-build-receipt.json')
+Copy-Item -LiteralPath (Join-Path $contracts 'aspex-reader-v2-offline-contracts.zip') -Destination $kit
+Copy-Item -LiteralPath (Join-Path $candidate 'aspex-reader-info-candidate.zip') -Destination $kit
+Manifest $kit
+# Exercise the shipped wrapper in Windows PowerShell 5.1, the user's host shell.
+& powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $kit 'Run-OfflineChecks.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'Packaged offline launcher failed' }
+$summary = Get-ChildItem -LiteralPath (Join-Path $kit 'offline-results') -Recurse -Filter 'run-summary.json' |
+    ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json }
+if ($summary.status -ne 'passed' -or $summary.tests.Count -ne 4 -or @($summary.tests | Where-Object { $_.exit_code -ne 0 }).Count) { throw 'Offline launcher did not retain all numeric success codes' }
+Copy-Item -LiteralPath (Join-Path $kit 'offline-results') -Destination (Join-Path $OutputRoot 'launcher-success') -Recurse
+Remove-Item -LiteralPath (Join-Path $kit 'offline-results') -Recurse -Force
+# A real exit-7 child proves the failure report keeps a numeric code, and the
+# .cmd entry preserves the PowerShell failure code even after its final pause.
+$failure = Join-Path $OutputRoot 'launcher-failure-fixture'
+Copy-Item -LiteralPath $kit -Destination $failure -Recurse
+$source = Join-Path $OutputRoot 'failure-child.cs'
+[IO.File]::WriteAllText($source, 'class FailureChild { static int Main() { System.Console.Error.WriteLine("intentional exit-code fixture"); return 7; } }', [Text.ASCIIEncoding]::new())
+$compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+& $compiler /nologo /target:exe (('/out:') + (Join-Path $failure 'Aspex.ReaderV2.Contracts.exe')) $source
+if ($LASTEXITCODE -ne 0) { throw 'Could not compile offline launcher failure fixture' }
+Manifest $failure
+& $env:ComSpec /d /c ('call "' + (Join-Path $failure 'run-offline-checks.cmd') + '" <nul')
+if ($LASTEXITCODE -ne 1) { throw 'Offline .cmd did not propagate failure' }
+$failed = Get-ChildItem -LiteralPath (Join-Path $failure 'offline-results') -Recurse -Filter 'run-summary.json' |
+    ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json }
+if ($failed.status -ne 'failed' -or $failed.tests.Count -ne 4 -or $failed.tests[0].exit_code -ne 7 -or $failed.tests[1].exit_code -ne 7) { throw 'Offline launcher lost native failure exit codes' }
+$zip = Join-Path $OutputRoot 'aspex-windows-offline-checks.zip'
+Compress-Archive -LiteralPath $kit -DestinationPath $zip -CompressionLevel Optimal
+[IO.File]::WriteAllText(($zip + '.sha256'), ((Hash $zip) + '  aspex-windows-offline-checks.zip' + "`n"), [Text.ASCIIEncoding]::new())

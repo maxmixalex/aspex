@@ -26,6 +26,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+      - name: Pin .NET Framework 4.5.2 reference assemblies
+        shell: pwsh
+        run: ./hardware/reader/csharp-reader-v2/prepare-framework-references.ps1
       - name: Compile x86/x64/AnyCPU and verify metadata-only scope
         shell: pwsh
         run: ./hardware/reader/csharp-reader-v2/build-path-diagnostics-ci.ps1
@@ -98,6 +101,9 @@ jobs:
         with:
           name: reader-v2-arm-contracts
           path: arm-contracts
+      - name: Pin .NET Framework 4.5.2 reference assemblies
+        shell: pwsh
+        run: ./hardware/reader/csharp-reader-v2/prepare-framework-references.ps1
       - name: Compile offline Framework executable and run contracts
         shell: pwsh
         run: ./hardware/reader/csharp-reader-v2/build-ci.ps1 -ArmContracts ./arm-contracts
@@ -126,6 +132,19 @@ jobs:
             dist/windows-reader-v2-candidate/aspex-reader-info-candidate.zip.sha256
             dist/windows-reader-v2-candidate/build-receipt.json
             dist/windows-reader-v2-candidate/validation/*.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Package and check Windows 5.1 offline launcher exit codes
+        shell: pwsh
+        run: ./hardware/reader/csharp-reader-v2/build-offline-ci.ps1
+      - name: Retain ready-to-run offline compatibility kit
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: reader-v2-windows-offline-checks
+          path: |
+            dist/windows-reader-offline-checks/aspex-windows-offline-checks.zip
+            dist/windows-reader-offline-checks/aspex-windows-offline-checks.zip.sha256
           if-no-files-found: error
           retention-days: 7
 

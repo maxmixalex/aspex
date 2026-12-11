@@ -60,12 +60,14 @@ $content = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'build-live.cmd')).Re
 [IO.File]::WriteAllText((Join-Path $kit 'build.cmd'),$content,[Text.ASCIIEncoding]::new())
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 if (!(Test-Path $compiler)) { throw 'In-box Framework compiler missing' }
+$framework = & (Join-Path $PSScriptRoot 'framework-references.ps1') -Compiler $compiler -Evidence $evidence
 $commands = [Collections.Generic.List[object]]::new()
 function Compile([string]$Target, [string]$Platform) {
     $argv = @('/nologo','/noconfig','/target:exe',"/platform:$Platform",'/codepage:65001','/langversion:5','/optimize+','/warnaserror+',
-        '/define:READER_IMAGE','/r:System.dll','/r:System.Core.dll','/r:System.Web.Extensions.dll',
+        '/define:READER_IMAGE',
         '/main:Aspex.ReaderV2.LiveProgram',"/win32manifest:$kit/app.manifest", "/out:$Target",
         "/resource:$kit/aspex-nand-reader.bin,Aspex.ReaderV2.Binary", "/resource:$kit/aspex-nand-reader.sb,Aspex.ReaderV2.SB")
+    $argv += $framework.arguments
     $argv += @(Get-ChildItem -LiteralPath $kit -Filter '*.cs' -File | Sort-Object Name | ForEach-Object { $_.FullName })
     $commands.Add(@{ executable=$compiler; arguments=$argv })
     & $compiler @argv
@@ -102,7 +104,7 @@ Json (Join-Path $kit 'kit.json') @{schema='aspex.reader-v2.windows-candidate.v1'
     embedded_sram_image=$true;physical_device_acceptance=$false;windows_rom_wire_acceptance=$false;
     no_device_commands_in_ci=$true;review_required_before_first_device_attempt=$true}
 Json (Join-Path $OutputRoot 'build-receipt.json') @{schema='aspex.reader-v2.live-candidate-build.v1';source_commit=$env:GITHUB_SHA;
-    compiler_sha256=(Hash $compiler);commands=$commands;tests=$tests;reader=$record;arm_contract=$check;
+    compiler_sha256=(Hash $compiler);framework=$framework;commands=$commands;tests=$tests;reader=$record;arm_contract=$check;
     native_device_calls=0;attempt_scope='info-and-stop-only';backup_entry_available=$false;maximum_nand_page_reads=0;
     physical_device_acceptance=$false;windows_rom_wire_acceptance=$false;
     build_script_sha256=(Hash $PSCommandPath);kit_sha256=(Hash (Join-Path $kit 'kit.json'))}

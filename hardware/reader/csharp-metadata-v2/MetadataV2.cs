@@ -353,7 +353,7 @@ namespace Aspex.MetadataV2
             catch (NotSupportedException) { throw new InspectionError("output-must-be-an-ordinary-json-file"); }
             catch (PathTooLongException) { throw new InspectionError("output-must-be-an-ordinary-json-file"); }
             string leaf = Path.GetFileName(full);
-            string stem = leaf.Split('.')[0].TrimEnd(' ', '.').ToUpperInvariant();
+            string stem = leaf.Split(new char[] { '.' })[0].TrimEnd(' ', '.').ToUpperInvariant();
             if (!leaf.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || leaf.IndexOf(':') >= 0 ||
                 stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" ||
                 Regex.IsMatch(stem, @"^(COM|LPT)[1-9]$", RegexOptions.CultureInvariant))

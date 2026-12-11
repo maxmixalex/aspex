@@ -218,6 +218,7 @@ def main(
                 Path(__file__),
                 ROOT / "tools/model_protocol.py",
                 ROOT / "tools/usb_updater.py",
+                ROOT / "tools/usb_journal.py",
                 ROOT / "firmware/sb_gate.py",
                 ROOT / "firmware/updater_metadata.json",
                 ROOT / "tools/model_identity.py",

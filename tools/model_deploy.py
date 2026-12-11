@@ -323,6 +323,7 @@ def main() -> int:
         ROOT / "tools/model_deploy_journal.py",
         ROOT / "tools/model_install.py",
         ROOT / "tools/usb_updater.py",
+        ROOT / "tools/usb_journal.py",
         ROOT / "tools/model_protocol.py",
         ROOT / "tools/model_identity.py",
         ROOT / "tools/model_checkpoint.py",
@@ -357,7 +358,7 @@ def main() -> int:
         if operation != "write-firmware":
             raise ValueError("Delta deployment is a write operation")
         nonlocal journal
-        h = Host(rsp, out)
+        h = Host(rsp, out, incremental=True)
         try:
             if directory is not None:
                 report = load_object(out / "run.json")
@@ -419,7 +420,7 @@ def main() -> int:
                 h.log["gdb_physical_memory_mode_restore_error"] = repr(error)
                 if h.log.get("first_failure") is None:
                     h.log["first_failure"] = repr(error)
-            h.save(force=True)
+            h.finish_log()
         return h.log
 
     argv = [

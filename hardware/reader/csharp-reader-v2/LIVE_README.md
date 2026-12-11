@@ -41,3 +41,6 @@ Ctrl+C 取消后不补发 STOP，也不重试。结束后拔下 USB、取出电�
 `build.cmd` rebuilds the extracted package using the in-box Framework compiler and pinned resources. `ReaderLive.csproj` is the equivalent project. `kit.json`, `reader-build.json`, `reader-arm-contract.json` and the CI build receipt bind source, payload, executable and the INFO-only scope. The release packager checks this scope on x86/x64/AnyCPU and the isolated rebuild. Real child-process contracts verify that a `backup` request is rejected before payload loading or enumeration.
 
 The separate `Aspex.ReaderV2.Contracts.exe` remains offline and has no embedded SRAM payload. Neither package claims physical ROM acceptance, NAND correctness or successful return to the original OS from API/fixture checks. See `ROM_PROTOCOL.md` for the API/protocol distinction and primary references.
+
+
+Direct compiler builds use `/nostdlib+` and explicit .NET Framework 4.5.2 reference assemblies. Rebuilding requires the 4.5.2 targeting pack, or `ASPEX_NET452_REFERENCE_DIR` pointing to those reference assemblies. CI downloads the SHA-256-pinned `Microsoft.NETFramework.ReferenceAssemblies.net452` 1.0.3 package and verifies that the unsupported `String.Split(char, StringSplitOptions)` overload cannot compile. Runtime and Mono assemblies are not a reference fallback. Normal users run the packaged EXE and do not need the targeting pack.

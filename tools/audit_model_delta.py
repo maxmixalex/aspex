@@ -9,7 +9,6 @@ assumes it when deciding what to write.
 from __future__ import annotations
 
 import argparse
-import gzip
 import hashlib
 import json
 import struct
@@ -20,13 +19,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from firmware.delta_image import SECTOR_BYTES, plan
 from tools.audit_model_update import audit
 from tools.json_data import (
-    decode_object,
     int_value,
     list_value,
     load_object,
     object_value,
     str_value,
 )
+from tools.usb_journal import events, load_session
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -48,10 +47,7 @@ def review(directory: Path, base: bytes, target: bytes) -> dict[str, object]:
     ):
         raise ValueError("Delta inputs do not match the executed plan")
     log = object_value(report["usb_log"], "USB log")
-    usb = decode_object(
-        gzip.decompress((directory / str_value(log["path"], "USB log path")).read_bytes()),
-        "USB session",
-    )
+    usb = load_session(directory, log)
     if not usb["preflight_complete_before_writes"]:
         raise ValueError("Missing complete three-replica base preflight")
     records = {
@@ -72,8 +68,7 @@ def review(directory: Path, base: bytes, target: bytes) -> dict[str, object]:
     changed = [item["sector"] for item in expected["changes"]]
     first_write = False
     write_order: list[int] = []
-    for value in list_value(usb["transactions"], "transactions"):
-        event = object_value(value, "USB transaction")
+    for event in events(directory, usb, "transactions"):
         if event["kind"] != "BOT/SCSI":
             continue
         cdb = bytes.fromhex(str_value(event["cdb_hex"], "cdb_hex"))
@@ -136,6 +131,7 @@ def review(directory: Path, base: bytes, target: bytes) -> dict[str, object]:
             for path in [
                 Path(__file__),
                 ROOT / "tools/audit_model_update.py",
+                ROOT / "tools/usb_journal.py",
                 ROOT / "firmware/delta_image.py",
                 ROOT / "firmware/compatibility.py",
                 ROOT / "firmware/host_load.py",

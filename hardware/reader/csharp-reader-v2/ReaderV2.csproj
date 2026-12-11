@@ -1,5 +1,6 @@
 <Project ToolsVersion="4.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
     <OutputType>Exe</OutputType><TargetFrameworkVersion>v4.5.2</TargetFrameworkVersion>
     <AssemblyName>Aspex.ReaderV2.Contracts</AssemblyName><RootNamespace>Aspex.ReaderV2</RootNamespace>
     <StartupObject>Aspex.ReaderV2.Program</StartupObject><PlatformTarget>AnyCPU</PlatformTarget>

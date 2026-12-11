@@ -19,6 +19,8 @@ from typing import NotRequired, TypedDict
 from firmware.sb_gate import inspect
 from tools.json_data import list_value, load_object, object_value, str_value
 from tools.model_protocol import RSPProtocol, RunStop
+from tools.run_resources import atomic_json
+from tools.usb_journal import EventJournal
 
 
 class CswStatus(TypedDict):
@@ -70,7 +72,7 @@ EndpointStall = EndpointStallError
 
 
 class Host:
-    def __init__(self, rsp: RSPProtocol, out: Path) -> None:
+    def __init__(self, rsp: RSPProtocol, out: Path, *, incremental: bool = False) -> None:
         self.rsp = rsp
         self.out = out
         self.transactions: list[Mapping[str, object]] = []
@@ -89,11 +91,47 @@ class Host:
         self.compact = False
         self.delay = 0.03
         self.last_response = b""
+        self.journal = EventJournal(out) if incremental else None
+        self._checkpoints = 0
 
     def save(self, force: bool = False) -> None:
+        if self.journal is not None:
+            self._save_events(force=force)
+            return
         if self.compact and not force:
             return
         (self.out / "usb-session.json").write_text(json.dumps(self.log, indent=2) + "\n")
+
+    def _save_events(self, *, force: bool = False, final: bool = False) -> None:
+        assert self.journal is not None
+        # A STALL control request can complete inside an unfinished SCSI event.
+        # Retain that small pending prefix until its final CSW/after state exists.
+        completed = 0
+        for event in self.transactions:
+            if not final and "after" not in event:
+                break
+            completed += 1
+        self.journal.append("transactions", self.transactions[:completed])
+        del self.transactions[:completed]
+        self.journal.append("staging", list(self.staging))
+        self.staging.clear()
+        self.journal.append("mmio_writes", list(self.mmio_writes))
+        self.mmio_writes.clear()
+        self._checkpoints += 1
+        if force or self._checkpoints % 128 == 0:
+            self.log["event_log"] = self.journal.receipt()
+            atomic_json(self.out / "usb-session.json", self.log)
+
+    def finish_log(self) -> None:
+        """Seal all evidence, including an incomplete failing transaction."""
+        if self.journal is None:
+            self.save(force=True)
+            return
+        self._save_events(force=True, final=True)
+        self.log["event_log"] = self.journal.seal()
+        atomic_json(self.out / "usb-session.json", self.log)
+        # Publication/readback precede deletion. Interrupted runs retain raw JSONL.
+        self.journal.path.unlink()
 
     def read(self, a: int, n: int) -> bytes:
         if n > 1024:
@@ -630,7 +668,7 @@ def session(rsp: RSPProtocol, out: Path, operation: str, firmware_path: Path) ->
     """Update/verify system drives only. No erase, format or media allocation."""
     if operation not in ("write-firmware", "verify-firmware"):
         raise ValueError("Unsupported updater operation")
-    h = Host(rsp, out)
+    h = Host(rsp, out, incremental=True)
     try:
         h.log["gdb_physical_memory_mode"] = rsp.command("Qqemu.PhyMemMode:1")
         if h.log["gdb_physical_memory_mode"] != "OK":
@@ -654,5 +692,5 @@ def session(rsp: RSPProtocol, out: Path, operation: str, firmware_path: Path) ->
             h.log["gdb_physical_memory_mode_restore_error"] = repr(restore_error)
             if h.log.get("first_failure") is None:
                 h.log["first_failure"] = repr(restore_error)
-        h.save(force=True)
+        h.finish_log()
     return h.log

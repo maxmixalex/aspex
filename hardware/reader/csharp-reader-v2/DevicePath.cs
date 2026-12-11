@@ -65,7 +65,7 @@ internal static class DevicePath
         string text = new UnicodeEncoding(false, false, true).GetString(bytes);
         if (!text.EndsWith("\0\0", StringComparison.Ordinal))
             throw new IOException("Unterminated USB location-path list");
-        string[] paths = text.Substring(0, text.Length - 2).Split('\0');
+        string[] paths = text.Substring(0, text.Length - 2).Split(new char[] { '\0' });
         if (paths.Length == 0 || paths.Length > 16)
             throw new IOException("Unexpected USB location-path count");
         for (int i = 0; i < paths.Length; ++i)

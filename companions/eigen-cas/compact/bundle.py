@@ -35,6 +35,7 @@ sys.path.insert(0, str(HERE))
 from check_capacity import CASES as CAPACITY_CASES
 from check_capacity import LIMIT_CASES, SPECIAL_CASES
 from check_paged_arm import CASES as PAGED_CASES
+from check_phase import CASE_COUNT as PHASE_CASE_COUNT
 
 from runtime.tools.axf import parse as parse_application
 from tools.axrt import parse as parse_module
@@ -164,10 +165,10 @@ def phase_evidence(build: Path, receipt: dict[str, object]) -> list[dict[str, ob
             or evidence.get("file_handles_live_at_return") != 0
             or evidence.get("original_os_execution") is not False
             or evidence.get("physical_hardware_execution") is not False
-            or len(list_value(evidence.get("cases"))) != 30
+            or len(list_value(evidence.get("cases"))) != PHASE_CASE_COUNT
             or evidence.get("io_failure_checks") != 9
-            or len(list_value(evidence.get("io_cases"))) != 30
-            or len(list_value(evidence.get("phase_execution"))) != 42
+            or len(list_value(evidence.get("io_cases"))) != PHASE_CASE_COUNT
+            or len(list_value(evidence.get("phase_execution"))) != PHASE_CASE_COUNT + 12
         ):
             raise ValueError(f"Missing or mismatched successful ARM phase evidence: {offset}")
         # Publish only this fixture's structured facts, never incidental paths,

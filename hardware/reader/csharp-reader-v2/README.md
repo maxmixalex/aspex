@@ -44,3 +44,6 @@ Primary references:
 - https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidpi/ns-hidpi-_hidp_caps
 
 These contracts are the next reviewable implementation boundary. Physical reader entry, ROM report lengths, supervised blocking-call cancellation, physical storage durability, repeated physical acquisition and recovery remain separate gates.
+
+
+Direct compiler builds use `/nostdlib+` and explicit .NET Framework 4.5.2 reference assemblies. Rebuilding requires the 4.5.2 targeting pack, or `ASPEX_NET452_REFERENCE_DIR` pointing to those reference assemblies. CI downloads the SHA-256-pinned `Microsoft.NETFramework.ReferenceAssemblies.net452` 1.0.3 package and verifies that the unsupported `String.Split(char, StringSplitOptions)` overload cannot compile. Runtime and Mono assemblies are not a reference fallback. Normal users run the packaged EXE and do not need the targeting pack.
