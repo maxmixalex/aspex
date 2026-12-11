@@ -8,11 +8,13 @@ import tempfile
 import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import TypedDict
 from unittest.mock import patch
 
 from aspex_manager.protocol import AppSections
+from firmware.layout import image_layout
 from migration.archive import write_archive
 from migration.plan import StockProfile, make_plan
 from migration.receipt import create_model_receipt, validate_model_receipt
@@ -43,7 +45,7 @@ def path_items(paths: EvidencePaths) -> tuple[tuple[str, Path], ...]:
 
 
 @contextmanager
-def fixture() -> Iterator[tuple[EvidencePaths, Path, dict[str, object]]]:
+def fixture(revision: int = 19148) -> Iterator[tuple[EvidencePaths, Path, dict[str, object]]]:
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         paths: EvidencePaths = {
@@ -54,7 +56,7 @@ def fixture() -> Iterator[tuple[EvidencePaths, Path, dict[str, object]]]:
             "base_image": root / "aspex-image.fixture",
             "target_image": root / "stock-image.fixture",
         }
-        target = b"synthetic original-image identity, never executed"
+        target = f"synthetic Rev{revision} original-image identity, never executed".encode("ascii")
         template = bytes(400)
         profile = StockProfile(hashlib.sha256(target).hexdigest(), template, b"\x3c\0\0\0")
         files = (
@@ -82,10 +84,14 @@ def fixture() -> Iterator[tuple[EvidencePaths, Path, dict[str, object]]]:
         # without redistributing either proprietary firmware or a NAND image.
         with (
             patch("migration.receipt.NAND_BYTES", 64),
-            patch("migration.receipt.TEMPLATE_SHA256", hashlib.sha256(template).hexdigest()),
+            patch("migration.plan.TEMPLATE_SHA256", hashlib.sha256(template).hexdigest()),
             patch(
-                "migration.receipt.load_profile",
-                return_value={"original_sb_sha256": profile.image_sha256},
+                "migration.plan.LAYOUTS",
+                {revision: replace(image_layout(revision), original_sha256=profile.image_sha256)},
+            ),
+            patch(
+                "migration.plan.load_profile",
+                return_value={"revision": revision, "original_sb_sha256": profile.image_sha256},
             ),
         ):
             record = create_model_receipt(
@@ -139,22 +145,28 @@ class ModelRemovalTests(unittest.TestCase):
             )
 
     def test_valid_removal_receipt_preserves_all_input_files(self) -> None:
-        with fixture() as (paths, receipt, expected):
-            before = {name: path.read_bytes() for name, path in path_items(paths)}
-            actual = validate_removal_inputs(
-                removes_bootstrap=True,
-                receipt=receipt,
-                archive=paths["archive"],
-                before_capture=paths["before_capture"],
-                after_capture=paths["after_capture"],
-                seed=paths["stopped_nand"],
-                base=paths["base_image"],
-                target=paths["target_image"],
-            )
-            self.assertEqual(actual, expected)
-            self.assertEqual({name: path.read_bytes() for name, path in path_items(paths)}, before)
-            self.assertFalse(expected["physical_device_test"])
-            self.assertTrue(expected["inactive_native_files_retained"])
+        for revision in (19148, 17818):
+            with self.subTest(revision=revision), fixture(revision) as (paths, receipt, expected):
+                before = {name: path.read_bytes() for name, path in path_items(paths)}
+                actual = validate_removal_inputs(
+                    removes_bootstrap=True,
+                    receipt=receipt,
+                    archive=paths["archive"],
+                    before_capture=paths["before_capture"],
+                    after_capture=paths["after_capture"],
+                    seed=paths["stopped_nand"],
+                    base=paths["base_image"],
+                    target=paths["target_image"],
+                )
+                self.assertEqual(actual, expected)
+                self.assertEqual(
+                    {name: path.read_bytes() for name, path in path_items(paths)}, before
+                )
+                self.assertFalse(expected["physical_device_test"])
+                self.assertTrue(expected["inactive_native_files_retained"])
+                paths["target_image"].write_bytes(b"another original firmware")
+                with self.assertRaisesRegex(ValueError, "archive's exact original firmware"):
+                    validate_model_receipt(receipt, **paths)
 
     def test_changed_nand_archive_capture_and_images_invalidate_receipt(self) -> None:
         with fixture() as (paths, receipt, _record):

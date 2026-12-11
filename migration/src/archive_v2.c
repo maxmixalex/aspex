@@ -1,4 +1,5 @@
 #include "ax_archive_v2.h"
+#include "aspex_boot.h"
 #include "ax_sha256.h"
 #if defined(ASPEX_MAINTENANCE_MODULE)
 #include "maintenance_imports.h"
@@ -336,7 +337,7 @@ int32_t ax_archive_v2_scope_decode(const void* data, uint32_t bytes,
     return AX_ARCHIVE_V2_E_RANGE;
   const uint8_t* p = data;
   if (!same(p, "AXD2", 4) || get32(p + 4) != 67u || get32(p + 8) || get32(p + 12) != 1u ||
-      get32(p + 16) != 19148u || get32(p + 20) != 3u || (get32(p + 24) & 0x80000000u) ||
+      get32(p + 16) != AX_BOOT_REVISION || get32(p + 20) != 3u || (get32(p + 24) & 0x80000000u) ||
       get32(p + 28) != 1u || get32(p + 32) != 1u || get32(p + 36) != 1u || !empty(p + 40, 24) ||
       !same(p + 64, "*.*", 3))
     return AX_ARCHIVE_V2_E_FORMAT;
@@ -496,7 +497,7 @@ int32_t ax_archive_v2_scope_encode(int32_t descriptor, void* output, uint32_t ca
   copy(scratch, "AXD2", 4);
   put32(scratch + 4, sizeof scratch);
   put32(scratch + 12, 1);
-  put32(scratch + 16, 19148);
+  put32(scratch + 16, AX_BOOT_REVISION);
   put32(scratch + 20, 3);
   put32(scratch + 24, (uint32_t)descriptor);
   put32(scratch + 28, 1);

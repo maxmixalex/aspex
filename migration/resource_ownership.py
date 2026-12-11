@@ -19,7 +19,7 @@ from migration.maintenance import (
     intent_record,
 )
 from migration.msc_tree import path_bytes
-from migration.plan import StockProfile, make_plan
+from migration.plan import StockProfile, make_plan, stock_revision
 from migration.snapshot import FileRecord, validate_inventory
 from migration.typed import migrate_settings
 from tools.axrt import parse as parse_runtime
@@ -136,7 +136,9 @@ def migration_receipt(container: Inventory) -> dict[str, Any]:
     }
 
 
-def inspect_resources(files: tuple[FileRecord, ...]) -> dict[str, Any]:
+def inspect_resources(
+    files: tuple[FileRecord, ...], *, revision: int | None = None
+) -> dict[str, Any]:
     validate_inventory(files)
     named = {item.name: item for item in files}
     selected = {name: named[name] for name in RESOURCE_NAMES if name in named}
@@ -159,6 +161,13 @@ def inspect_resources(files: tuple[FileRecord, ...]) -> dict[str, Any]:
             "Runtime does not match the Core/Shell platform profile",
         )
         proofs[name] = {"kind": "runtime-package", "metadata": runtime[name]}
+    revisions = {row["firmware_revision"] for row in runtime.values()}
+    require(len(revisions) == 1, "Runtime banks belong to different firmware revisions")
+    runtime_revision = next(iter(revisions))
+    require(
+        revision is None or runtime_revision == revision,
+        "Runtime banks differ from the exact original firmware profile",
+    )
     require(
         selected["AXRTSTG.bin"].sha256
         in {selected["AXRT0.bin"].sha256, selected["AXRT1.bin"].sha256},
@@ -211,14 +220,14 @@ def inspect_resources(files: tuple[FileRecord, ...]) -> dict[str, Any]:
         and max(migration_records, key=lambda row: row["generation"])["state"] == 2,
         "Migration is not durably complete in the captured pair",
     )
-    maintenance = inspect_maintenance_files(files)
+    maintenance = inspect_maintenance_files(files, revision=runtime_revision)
     records = []
     for name in INTENT_NAMES:
         require(
             name in selected and maintenance[name]["eligible_for_explicit_cleanup"] is True,
             "Complete valid maintenance intent pair is required",
         )
-        records.append(intent_record(selected[name].data))
+        records.append(intent_record(selected[name].data, revision=runtime_revision))
     require(
         abs(int(records[0]["sequence"]) - int(records[1]["sequence"])) == 1,
         "Maintenance intent sequences are not adjacent",
@@ -281,7 +290,9 @@ def typed_zero_plan(
         "Aspex" not in migrate_settings(settings.data, profile.configuration_tag).workspace_names,
         "Saved Catalog still references the platform entry",
     )
-    ownership = inspect_resources(files)
+    revision = stock_revision(profile.image_sha256)
+    require(revision is not None, "Resource planning requires an exact original firmware profile")
+    ownership = inspect_resources(files, revision=revision)
     require(ownership["maintenance_terminal"], "Maintenance is still armed, entered or incomplete")
     require(
         container_receipt.get("schema") == "aspex.container-export-verification.v1"

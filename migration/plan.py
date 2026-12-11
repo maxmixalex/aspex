@@ -8,11 +8,27 @@ from dataclasses import dataclass
 
 from aspex_manager.app_transfer import original_name_key
 from aspex_manager.protocol import ProtocolError
-from firmware.compatibility import load_profile
+from firmware.compatibility import Profile, load_profile
+from firmware.layout import LAYOUTS
 from firmware.sb_gate import GateReport, inspect
 from migration.snapshot import FileRecord, validate_inventory
 from migration.typed import PLATFORM_APP_NAME, Transformation, is_platform_entry, migrate_file
 from migration.values import EXTENDED_COMMANDS
+
+FUNCTION_TEMPLATES = {19148: 0x45A348, 17818: 0x459D00}
+TEMPLATE_SHA256 = "4557328b24474fd0de975665c052545f62912f8d7213bd78760cb9bcdbc0a195"
+
+
+def stock_revision(image_sha256: str) -> int | None:
+    """Identify an exact original image, without assigning unknown images a default."""
+    return next(
+        (
+            revision
+            for revision, layout in LAYOUTS.items()
+            if layout.original_sha256 == image_sha256
+        ),
+        None,
+    )
 
 
 @dataclass(frozen=True)
@@ -23,14 +39,16 @@ class StockProfile:
 
     @classmethod
     def from_image(cls, image: bytes) -> StockProfile:
-        profile = load_profile()
         digest = hashlib.sha256(image).hexdigest()
-        if digest != profile["original_sb_sha256"]:
-            raise ValueError("Migration requires the pinned unmodified Rev 19148 ARM image")
+        revision = stock_revision(digest)
+        if revision is None:
+            raise ValueError("Migration requires an exact supported unmodified ARM image")
+        profile = load_profile(revision)
         gate: GateReport = {}
         sections = inspect(image, gate)
         base = profile["hvmi_virtual_base"]
-        template = sections["hvmi"][0x45A348 - base : 0x45A348 - base + 400]
+        address = FUNCTION_TEMPLATES[revision]
+        template = sections["hvmi"][address - base : address - base + 400]
         # calc.settings' format tag belongs to the original initialized RAM
         # configuration, emitted by an SB LOAD, not the flat hvmi section.
         host = sections["host"]
@@ -47,7 +65,21 @@ class StockProfile:
                 at += (size + 15) & ~15
         if len(template) != 400 or configuration_tag is None:
             raise ValueError("The original migration profile is incomplete")
-        return cls(digest, template, configuration_tag)
+        result = cls(digest, template, configuration_tag)
+        verified_stock_profile(result)
+        return result
+
+
+def verified_stock_profile(profile: StockProfile) -> Profile:
+    """Require the pinned image, Function bytes and original serialized-format tag."""
+    revision = stock_revision(profile.image_sha256)
+    if (
+        revision is None
+        or hashlib.sha256(profile.function_template).hexdigest() != TEMPLATE_SHA256
+        or profile.configuration_tag != b"\x3c\0\0\0"
+    ):
+        raise ValueError("The archive does not contain an exact supported original profile")
+    return load_profile(revision)
 
 
 @dataclass(frozen=True)

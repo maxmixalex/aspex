@@ -6,6 +6,7 @@ import hashlib
 import struct
 from dataclasses import dataclass
 
+from migration.msc_format import SUPPORTED_REVISIONS
 from migration.msc_v2_records import Identity, OpenObservation, decode_open, u32
 
 BINDING_BYTES = 224
@@ -24,7 +25,12 @@ class HandleBinding:
 
 
 def decode_handle_binding(
-    data: bytes, identity: Identity, opened: OpenObservation, directory: int
+    data: bytes,
+    identity: Identity,
+    opened: OpenObservation,
+    directory: int,
+    *,
+    revision: int = 19148,
 ) -> HandleBinding:
     """Independently join the raw identity, actual open return and native record.
 
@@ -32,9 +38,10 @@ def decode_handle_binding(
     device mutex, establish allocation ownership or upgrade a legacy receipt.
     """
     if (
-        len(data) != BINDING_BYTES
+        revision not in SUPPORTED_REVISIONS
+        or len(data) != BINDING_BYTES
         or data[:8] != b"AXHNDL01"
-        or struct.unpack_from("<4I", data, 8) != (BINDING_BYTES, 1, 19148, identity.ordinal)
+        or struct.unpack_from("<4I", data, 8) != (BINDING_BYTES, 1, revision, identity.ordinal)
         or not 0 <= directory < 8
         or u32(data, 24) != directory
         or u32(data, 76)

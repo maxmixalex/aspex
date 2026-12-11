@@ -1,3 +1,4 @@
+#include "stock_profile.h"
 #include "ax_stock_boot_quiet.h"
 #include "stock_boot_quiet_native.h"
 
@@ -6,12 +7,12 @@ struct task_shape {
 };
 static const struct task_shape tasks[] = {
     {0x1bdccu, 0x2814du, 0x4154494du, 0x1be68u, 1024, 4, 3, 0},
-    {0x181ccu, 0x2ea73u, 0x18194u, 0x184e8u, 1300, 5, 5, 0x18194u},
+    {0x181ccu, AX_STOCK(TIMER_THREAD_ENTRY), 0x18194u, 0x184e8u, 1300, 5, 5, 0x18194u},
     {0x18a34u, 0x26ed1u, 0x189fcu, 0x18b10u, 1024, 15, 5, 0x189fcu},
     {0x1d014u, 0x2aa79u, 0, 0x1cae8u, 512, 0, 5, 0x1cf40u},
     {0x1cf78u, 0x2ab91u, 0, 0x1cd08u, 512, 1, 5, 0x1cf08u},
-    {0x1f3f8u, 0x3afec1u, 0, 0x1f164u, 512, 3, 5, 0x1f3c0u},
-    {0xa3c4u, 0x13b10fu, 0, 0xa460u, 28672, 20, 0, 0},
+    {0x1f3f8u, AX_STOCK(PMI_THREAD_ENTRY), 0, 0x1f164u, 512, 3, 5, 0x1f3c0u},
+    {AX_STOCK(MAIN_THREAD), AX_STOCK(MAIN_THREAD_ENTRY), 0, 0xa460u, 28672, 20, 0, 0},
 };
 struct queue_shape {
   uint32_t words, capacity, start, end;
@@ -29,13 +30,13 @@ static uint32_t nonzero(const uint32_t* words, uint32_t count) {
 int32_t ax_stock_boot_quiet_assess(const struct ax_stock_boot_snapshot* s) {
   if (!s)
     return AX_REMOVAL_E_ARGUMENT;
-  if (s->manager || s->current != 0xa3c4u || s->execute != s->current || s->head != 0x1bdccu ||
-      (s->count != 7 && s->count != 8) || s->worker_count != 1 || s->worker_queue != 0x189fcu ||
-      s->msc_ready != 1 || s->mode || s->msc_pointer || s->irq_flags ||
-      s->irq_slots[0] != 0x2ea91u || s->irq_slots[1] || s->irq_slots[2] != 0x2ea91u ||
-      s->irq_slots[3] || nonzero(s->flags, 3) || s->flags[3] != 0x44acu || s->flags[4] ||
-      nonzero(s->timers, 22) || nonzero(s->msc_task, 39) || nonzero(s->completion, 27) ||
-      nonzero(s->power, 4))
+  if (s->manager || s->current != AX_STOCK(MAIN_THREAD) || s->execute != s->current ||
+      s->head != 0x1bdccu || (s->count != 7 && s->count != 8) || s->worker_count != 1 ||
+      s->worker_queue != 0x189fcu || s->msc_ready != 1 || s->mode || s->msc_pointer ||
+      s->irq_flags || s->irq_slots[0] != AX_STOCK(DEFAULT_IRQ_HANDLER) || s->irq_slots[1] ||
+      s->irq_slots[2] != AX_STOCK(DEFAULT_IRQ_HANDLER) || s->irq_slots[3] || nonzero(s->flags, 3) ||
+      s->flags[3] != 0x44acu || s->flags[4] || nonzero(s->timers, 22) || nonzero(s->msc_task, 39) ||
+      nonzero(s->completion, 27) || nonzero(s->power, 4))
     return AX_REMOVAL_E_CONFLICT;
   for (uint32_t i = 0; i < 13; ++i)
     if (s->event[i] != (i == 0 ? 1u : (i == 5 || i == 11) ? 255u : 0u))
@@ -55,8 +56,8 @@ int32_t ax_stock_boot_quiet_assess(const struct ax_stock_boot_snapshot* s) {
         selected = j;
     if (selected == 7) {
       if (sdk || s->count != 8 || node->address < 0x30000u || node->address > 0x80000u - 156u ||
-          (node->address & 3u) || w[18] != 0xf4847u || w[19] != 0xf7f88u ||
-          (w[13] != 1 && w[13] != 2))
+          (node->address & 3u) || w[18] != AX_STOCK(SDK_THREAD_ENTRY) ||
+          w[19] != AX_STOCK(SDK_THREAD_INPUT) || (w[13] != 1 && w[13] != 2))
         return AX_REMOVAL_E_CONFLICT;
       sdk = node->address;
       continue;

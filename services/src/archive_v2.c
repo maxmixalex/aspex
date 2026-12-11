@@ -150,8 +150,9 @@ int ax_archive_v2_accept(struct ax_archive_v2_writer* state,
                          const struct ax_msc_archive_begin* begin,
                          const struct ax_uninstall_chunk* frame) {
   if (!state || !begin || !frame || (begin->format != 2 && begin->format != 3) ||
-      !begin->name_bytes || begin->name_bytes > sizeof(begin->backing_name) ||
-      (begin->name_bytes & 1u) || !accept(state, begin, frame))
+      begin->revision != AX_TARGET_REVISION || !begin->name_bytes ||
+      begin->name_bytes > sizeof(begin->backing_name) || (begin->name_bytes & 1u) ||
+      !accept(state, begin, frame))
     return 0;
   state->frames++;
   return 1;

@@ -1,3 +1,4 @@
+#include "stock_profile.h"
 #include "ax_stock_producer_fence.h"
 #include "stock_producer_native.h"
 #include "stock_worker_native.h"
@@ -49,9 +50,9 @@ static int32_t workers(const struct ax_stock_producer_fence* owner,
   if (!closed && (w->owned & 1u) && owner->delivered_seen && !delivered(s))
     return AX_REMOVAL_E_CONFLICT;
   const struct ax_stock_continuity_snapshot* native = &s->workers;
-  if (native->fs_pointer != 0x1f84cu || native->fs_mutex[0] != 0x4d555445u ||
+  if (native->fs_pointer != AX_STOCK(FS_MUTEX) || native->fs_mutex[0] != 0x4d555445u ||
       native->fs_mutex[2] > (!closed && w->owned == required ? 1u : 0u) ||
-      (native->fs_mutex[2] && native->fs_mutex[3] != 0xa3c4u) ||
+      (native->fs_mutex[2] && native->fs_mutex[3] != AX_STOCK(MAIN_THREAD)) ||
       native->nand_mutex[0] != 0x4d555445u || native->nand_mutex[2] ||
       native->heap_mutex[0] != 0x4d555445u || native->heap_mutex[2])
     return AX_REMOVAL_E_CONFLICT;
@@ -66,7 +67,7 @@ static int32_t timers(const struct ax_stock_producer_fence* owner,
   static const uint32_t shape[3][5] = {
       {0x24f29u, 0, 0, 0x1f0e0u, 0x1a688u},
       {0x2bab5u, 0, 3, 0x1a688u, 0x20044u},
-      {0x3ab47du, 1, 200, 0x20044u, 0x1f0e0u},
+      {AX_STOCK(PERIODIC_TIMER_CALLBACK), 1, 200, 0x20044u, 0x1f0e0u},
   };
   for (uint32_t i = 0; i < 3; ++i) {
     const uint32_t* t = s->timers[i];
@@ -140,7 +141,7 @@ static int32_t interrupts(const struct ax_stock_producer_fence* owner,
     if (p & ~7u) /* software-pending and all reserved bits remain clear */
       return AX_REMOVAL_E_CONFLICT;
     if (essential(i)) {
-      uint32_t function = i == 13 ? 0x2552du : i == 21 ? 0x2557fu : 0x2e6c1u;
+      uint32_t function = i == 13 ? 0x2552du : i == 21 ? 0x2557fu : AX_STOCK(TICK_IRQ_HANDLER);
       uint32_t argument = i == 28 ? 0x1c610u : 0x22024u;
       uint32_t flag = owner->power_live && i == 28 ? 0x30u : 0u;
       if (p != (i == 28 ? 7u : 4u) || byte(s->irq_flags, i) != flag ||
@@ -165,12 +166,29 @@ static int32_t protection(const struct ax_stock_producer_fence* owner,
   if (!owner->power_live)
     return 0;
   static const uint32_t cpu[4] = {0x5307fu, 0x800c0000u, 1u, 0x7fcu};
-  static const uint32_t vectors[20] = {
-      0xea000006u, 0xe59ff024u, 0xe59ff024u, 0xe59ff024u, 0xe59ff024u, 0xe59ff024u, 0xe59ff024u,
-      0xe59ff024u, 0xe59fd000u, 0xe59ff000u, 0x23ce0u,    0xffff0020u, 0x2e6dcu,    0x2e714u,
-      0x246dcu,    0x24550u,    0u,          0x2eaa0u,    0x2ec7cu,    0u};
-  static const uint32_t subscriptions[6] = {0x4160000u, 0x3ab27bu,  0x4170000u,
-                                            0x3ab28fu,  0x4190000u, 0x3ab2bfu};
+  static const uint32_t vectors[20] = {0xea000006u,
+                                       0xe59ff024u,
+                                       0xe59ff024u,
+                                       0xe59ff024u,
+                                       0xe59ff024u,
+                                       0xe59ff024u,
+                                       0xe59ff024u,
+                                       0xe59ff024u,
+                                       0xe59fd000u,
+                                       0xe59ff000u,
+                                       0x23ce0u,
+                                       0xffff0020u,
+                                       AX_STOCK(UNDEFINED_VECTOR),
+                                       AX_STOCK(SUPERVISOR_VECTOR),
+                                       0x246dcu,
+                                       0x24550u,
+                                       0u,
+                                       AX_STOCK(IRQ_VECTOR),
+                                       AX_STOCK(FIQ_VECTOR),
+                                       0u};
+  static const uint32_t subscriptions[6] = {0x4160000u, AX_STOCK(POWER_SUBSCRIBER_416),
+                                            0x4170000u, AX_STOCK(POWER_SUBSCRIBER_417),
+                                            0x4190000u, AX_STOCK(POWER_SUBSCRIBER_419)};
   uint32_t power = s->protection_power[0] == 0x4156cu && s->protection_power[1] == 0x80004001u;
   if (output) {
     uint32_t connected =
@@ -190,9 +208,28 @@ static int32_t protection(const struct ax_stock_producer_fence* owner,
   /* The original 0x415 dispatcher has no subscribers in this early-boot
    * profile. It takes and releases only these two original event mutexes;
    * the PMI stays schedulable throughout filesystem ownership and drainage. */
-  static const uint32_t mutexes[22] = {
-      0x4d555445u, 0xeceb8u, 0, 0x1f3f8u, 1, 3, 3, 0, 0, 0x1f810u, 0x1f03cu,
-      0x4d555445u, 0xececcu, 0, 0x1f3f8u, 1, 3, 3, 0, 0, 0x1f4b0u, 0x1f7e4u};
+  static const uint32_t mutexes[22] = {0x4d555445u,
+                                       AX_STOCK(POWER_EVENT_MUTEX_NAME),
+                                       0,
+                                       0x1f3f8u,
+                                       1,
+                                       3,
+                                       3,
+                                       0,
+                                       0,
+                                       0x1f810u,
+                                       0x1f03cu,
+                                       0x4d555445u,
+                                       AX_STOCK(POWER_PENDING_MUTEX_NAME),
+                                       0,
+                                       0x1f3f8u,
+                                       1,
+                                       3,
+                                       3,
+                                       0,
+                                       0,
+                                       0x1f4b0u,
+                                       0x1f7e4u};
   if (!same(s->protection_mutexes, mutexes, 22))
     return AX_REMOVAL_E_CONFLICT;
   return 0;
@@ -402,7 +439,7 @@ int32_t ax_stock_producer_release_readonly(struct ax_stock_producer_fence* s,
   if (status)
     return status;
   if (!journal || !ax_stock_journal_quiescent(journal) || journal->lease_owned ||
-      journal->thread != 0xa3c4u)
+      journal->thread != AX_STOCK(MAIN_THREAD))
     status = AX_REMOVAL_E_RECOVERY;
   if (!status)
     status = sample(s, 1);

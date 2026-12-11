@@ -13,10 +13,10 @@ import os
 import tempfile
 from pathlib import Path
 
-from firmware.compatibility import load_profile
 from migration.archive import read_archive
 from migration.maintenance import MAINTENANCE_NAMES, inspect_maintenance_files
-from migration.receipt import TEMPLATE_SHA256, create_model_receipt, digest, validate_model_receipt
+from migration.plan import stock_revision, verified_stock_profile
+from migration.receipt import create_model_receipt, digest, validate_model_receipt
 from migration.typed import PLATFORM_APP_NAME, is_platform_entry
 from tools.json_data import bool_value, int_value, load_object
 
@@ -33,7 +33,10 @@ STORAGE_ROLES = {
 
 def removal_plan(archive: Path) -> dict[str, object]:
     plan, capture = read_archive(archive)
-    maintenance = inspect_maintenance_files(tuple(item.original for item in plan.files))
+    maintenance = inspect_maintenance_files(
+        tuple(item.original for item in plan.files),
+        revision=stock_revision(plan.profile.image_sha256),
+    )
     blockers = list(plan.blockers)
     if plan.mode != "uninstall":
         blockers.append("A legacy upgrade archive cannot authorize full uninstallation")
@@ -41,13 +44,11 @@ def removal_plan(archive: Path) -> dict[str, object]:
         is_platform_entry(item.original.name, item.original.data) for item in plan.files
     ):
         blockers.append(f"Explicitly select archived {PLATFORM_APP_NAME} for complete removal")
-    original = load_profile()["original_sb_sha256"]
-    if (
-        plan.profile.image_sha256 != original
-        or hashlib.sha256(plan.profile.function_template).hexdigest() != TEMPLATE_SHA256
-        or plan.profile.configuration_tag != b"\x3c\0\0\0"
-    ):
-        blockers.append("The archive does not contain the pinned original Rev19148 profile")
+    original = plan.profile.image_sha256
+    try:
+        verified_stock_profile(plan.profile)
+    except ValueError as error:
+        blockers.append(str(error))
     changes = []
     removals = []
     retained = []
@@ -149,7 +150,11 @@ def cleanup_selection(archive: Path, names: list[str]) -> dict[str, object]:
     if not names or len(names) > 64 or len(names) != len(set(names)):
         raise ValueError("Select between 1 and 64 distinct exact filenames")
     files = {row.original.name: row for row in plan.files}
-    maintenance = inspect_maintenance_files(tuple(row.original for row in plan.files))
+    revision = stock_revision(plan.profile.image_sha256)
+    maintenance = inspect_maintenance_files(
+        tuple(row.original for row in plan.files),
+        revision=revision,
+    )
     selected = []
     for name in names:
         row = files.get(name)
@@ -162,8 +167,13 @@ def cleanup_selection(archive: Path, names: list[str]) -> dict[str, object]:
             )
         ):
             raise ValueError(f"Cannot remove an absent, typed or protected file: {name!r}")
-        if name in MAINTENANCE_NAMES and not maintenance[name]["eligible_for_explicit_cleanup"]:
-            raise ValueError(f"Cannot identify the exact maintenance file: {name!r}")
+        if name in MAINTENANCE_NAMES:
+            if revision is None:
+                raise ValueError(
+                    "Maintenance selection requires an exact original firmware profile"
+                )
+            if not maintenance[name]["eligible_for_explicit_cleanup"]:
+                raise ValueError(f"Cannot identify the exact maintenance file: {name!r}")
         selected.append(
             {
                 "name": name,

@@ -16,9 +16,9 @@ from typing import Any
 
 from elftools.elf.elffile import ELFFile
 
-from finalizer.build_transaction_core import FLAGS, ROOT
+from finalizer.build_transaction_core import FLAGS, READONLY_MODEL_FLAGS, ROOT
 from finalizer.immutable_image import assemble
-from finalizer.profile import ENTRY
+from finalizer.profile import immutable_profile
 from tools.axrt import parse
 
 SOURCES = (
@@ -28,12 +28,14 @@ SOURCES = (
     "finalizer/build_journal_trial.py",
     "finalizer/immutable_image.py",
     "finalizer/profile.py",
+    "services/include/stock_profile.h",
     "services/include/stock19148_profile.h",
     "firmware/build_image.py",
     "firmware/compatibility.py",
     "firmware/host_load.py",
     "firmware/sb_gate.py",
     "firmware/profiles/rev19148.json",
+    "firmware/layout.py",
 )
 
 
@@ -48,7 +50,12 @@ def build(
     compiler: str,
     *,
     stock_chain: bool = False,
+    revision: int = 19148,
 ) -> dict[str, Any]:
+    profile = immutable_profile(revision)
+    entry = profile.layout.addon_address
+    if revision != 19148 and not stock_chain:
+        raise ValueError("Rev17818 supports only the explicitly bound read-only model trial")
     compiler = str(Path(shutil.which(compiler) or compiler).resolve(strict=True))
     prefix = compiler.removesuffix("gcc")
     component = component.resolve(strict=True)
@@ -73,9 +80,27 @@ def build(
     meta = parse(blob.read_bytes())
     if meta != receipt["axrt"] or meta["entry_offset"]:
         raise ValueError("Component bytes changed")
+    if meta["firmware_revision"] != revision or receipt.get("firmware_revision", 19148) != revision:
+        raise ValueError("Component and immutable loader firmware revisions differ")
+    if revision != 19148 and not all(
+        receipt.get(key)
+        for key in (
+            "stock_boot_quiet_prerequisite_linked",
+            "stock_worker_continuity_linked",
+            "stock_producer_fence_linked",
+            "stock_power_live_linked",
+        )
+    ):
+        raise ValueError("Rev17818 requires the complete read-only power-live model trial")
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=False)
-    frozen = {name: sha(ROOT / name) for name in SOURCES}
+    selected_sources = tuple(
+        name.replace("stock19148_profile.h", f"stock{revision}_profile.h").replace(
+            "profiles/rev19148.json", f"profiles/rev{revision}.json"
+        )
+        for name in SOURCES
+    )
+    frozen = {name: sha(ROOT / name) for name in selected_sources}
     for name in frozen:
         target = output / "source-snapshot" / name
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -100,10 +125,12 @@ def build(
             *FLAGS,
             "-I" + str(output),
             "-Iservices/include",
+            *(READONLY_MODEL_FLAGS if revision != 19148 else []),
             *SOURCES[:2],
             str(embedded),
             "-nostdlib",
             "-Wl,--fatal-warnings,--build-id=none,--no-undefined,--gc-sections",
+            *([f"-Wl,--defsym,AX_JOURNAL_ENTRY={entry}"] if revision != 19148 else []),
             "-Wl,-T,finalizer/journal_layout.ld",
             "-Wl,-Map," + str(output / "journal-boot.map"),
             "-o",
@@ -128,7 +155,7 @@ def build(
     addon = binary.read_bytes()
     with elf.open("rb") as stream:
         linked = ELFFile(stream)
-        if linked.header["e_entry"] != ENTRY or symbols["ax_fence_entry"] != ENTRY:
+        if linked.header["e_entry"] != entry or symbols["ax_fence_entry"] != entry:
             raise ValueError("Journal boot entry changed")
         for section in linked.iter_sections():
             if section["sh_flags"] & 2 and section["sh_size"]:
@@ -136,8 +163,8 @@ def build(
                 if (
                     section["sh_flags"] & 1
                     or section["sh_type"] == "SHT_NOBITS"
-                    or not ENTRY <= start < start + size <= ENTRY + len(addon)
-                    or addon[start - ENTRY : start - ENTRY + size] != section.data()
+                    or not entry <= start < start + size <= entry + len(addon)
+                    or addon[start - entry : start - entry + size] != section.data()
                 ):
                     raise ValueError("Mutable or noncontiguous immutable loader")
     if frozen != {name: sha(ROOT / name) for name in frozen}:
@@ -147,6 +174,7 @@ def build(
         if stock_chain
         else "aspex.finalizer.journal-model-image.v1",
         "status": "built-loader-component" if original is None else "built-and-verified",
+        "firmware_revision": revision,
         "stage": "readonly-original-allocation-chain-v1"
         if stock_chain
         else "synthetic-preparing-journal-original-io-v1",
@@ -164,11 +192,11 @@ def build(
         "commands": commands,
     }
     if original is not None:
-        candidate, packed = assemble(original.read_bytes(), addon)
+        candidate, packed = assemble(original.read_bytes(), addon, revision=revision)
         target = output / (
-            "aspex-chain-model-only-rev19148.sb"
+            f"aspex-chain-model-only-rev{revision}.sb"
             if stock_chain
-            else "aspex-journal-model-only-rev19148.sb"
+            else f"aspex-journal-model-only-rev{revision}.sb"
         )
         target.write_bytes(candidate)
         report.update(candidate_path=str(target), **packed)
@@ -189,9 +217,15 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--cc", default="arm-none-eabi-gcc")
     parser.add_argument("--stock-chain", action="store_true")
+    parser.add_argument("--revision", type=int, choices=(19148, 17818), default=19148)
     args = parser.parse_args()
     report = build(
-        args.original, args.component, args.output, args.cc, stock_chain=args.stock_chain
+        args.original,
+        args.component,
+        args.output,
+        args.cc,
+        stock_chain=args.stock_chain,
+        revision=args.revision,
     )
     print(
         json.dumps({key: report.get(key) for key in ("status", "candidate_sha256", "model_only")})

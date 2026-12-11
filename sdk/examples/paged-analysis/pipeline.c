@@ -6,6 +6,7 @@ struct phase_context {
   const struct ax_api* api;
   struct paged_analysis* owner;
   ax_i32 file;
+  ax_u32 chunks;
 };
 static ax_status read_records(void* context, ax_u32 offset, void* bytes, ax_u32 count) {
   struct phase_context* call = context;
@@ -21,6 +22,11 @@ static ax_status write_records(void* context, ax_u32 offset, const void* bytes, 
 }
 static ax_status poll(void* context) {
   struct phase_context* call = context;
+  /* Avoid calling the original keyboard service for every tiny data read.
+   * Poll before the first chunk, then every eight bounded chunks: at most
+   * 1 KiB of input or 4 KiB of analysis reads between cancellation checks. */
+  if (call->chunks++ & 7u)
+    return AX_OK;
   ax_u32 key = call->api->key_wait(0);
   return key == AX_KEY_F6 || key == AX_KEY_ON_C ? AX_E_CANCELLED : AX_OK;
 }
@@ -41,7 +47,7 @@ static ax_status run_phase(const struct ax_api* api, struct paged_analysis* owne
                            const struct ax_overlay_identity* identity, ax_i32 file) {
   ax_status status = ax_overlay_load(api, path, identity, &owner->image);
   if (!status) {
-    struct phase_context context = {api, owner, file};
+    struct phase_context context = {api, owner, file, 0};
     status = ax_overlay_invoke(&owner->image, call_phase, &context);
   }
   ax_status cleaned = ax_overlay_unload(api, &owner->image);

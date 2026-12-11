@@ -141,7 +141,7 @@ def scan_native_v2(
             if sequence == 2:
                 if (kind, index, total, at, count, attr) != (12, 0, 67, 0, 67, 1):
                     raise ValueError("Archive lacks its bounded directory scope")
-                scope = decode_scope(data)
+                scope = decode_scope(data, revision=begin.revision)
                 continue
             if kind == 2:
                 if (
@@ -193,7 +193,9 @@ def scan_native_v2(
                 ):
                     raise ValueError("Repeated or misplaced native handle binding")
                 assert scope is not None
-                binding = decode_handle_binding(data, current, opened, scope.descriptor)
+                binding = decode_handle_binding(
+                    data, current, opened, scope.descriptor, revision=begin.revision
+                )
                 continue
             if kind == 10:
                 if opened is not None or is_excluded or at:
@@ -325,6 +327,9 @@ def scan_native_v2(
                     sync_directory(directory)
         return {
             "schema": f"aspex.msc-native-summary.v{begin.format}",
+            # Keep historical Rev19148 receipt bytes reproducible. Other
+            # supported originals retain their explicit identity in the report.
+            **({"firmware_revision": begin.revision} if begin.revision != 19148 else {}),
             "context": begin.context,
             "capture_directory": begin.directory,
             "begin_sha256": hashlib.sha256(begin.raw).hexdigest(),

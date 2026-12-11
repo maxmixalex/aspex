@@ -11,16 +11,14 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from firmware.compatibility import load_profile
 from migration.archive import read_archive
-from migration.plan import MigrationPlan, make_plan
+from migration.plan import MigrationPlan, make_plan, verified_stock_profile
 from migration.snapshot import FileRecord, decode_snapshot
 from migration.typed import PLATFORM_APP_NAME, is_platform_entry
 from tools.json_data import load_object
 from tools.model_checkpoint import NAND_BYTES
 
 SCHEMA = "aspex.bootstrap-removal-model.v1"
-TEMPLATE_SHA256 = "4557328b24474fd0de975665c052545f62912f8d7213bd78760cb9bcdbc0a195"
 
 
 def digest(path: Path) -> str:
@@ -122,14 +120,9 @@ def create_model_receipt(
     plan, capture = read_archive(archive)
     if plan.mode != "uninstall":
         raise ValueError("Legacy upgrade preparation cannot authorize stock firmware restoration")
-    profile = load_profile()
-    if (
-        plan.profile.image_sha256 != profile["original_sb_sha256"]
-        or hashlib.sha256(plan.profile.function_template).hexdigest() != TEMPLATE_SHA256
-        or plan.profile.configuration_tag != b"\x3c\0\0\0"
-        or digest(target_image) != profile["original_sb_sha256"]
-    ):
-        raise ValueError("Only the pinned original Rev 19148 removal target is supported")
+    profile = verified_stock_profile(plan.profile)
+    if digest(target_image) != profile["original_sb_sha256"]:
+        raise ValueError("Removal target differs from the archive's exact original firmware")
     before = decode_snapshot(before_capture.read_bytes())
     if before != tuple(item.original for item in plan.files):
         raise ValueError("The recovery archive does not contain the exact pre-migration inventory")

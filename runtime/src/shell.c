@@ -1734,8 +1734,10 @@ static void migrate_data(struct shell* s, int announce_success) {
     return;
   }
   if (s->migration_status)
-    message(s, tr(s, AXS_DATA_MIGRATION_INCOMPLETE), tr(s, AXS_ORIGINAL_FILES_RETAINED),
-            s->migration_status);
+    message(s,
+            tr(s, s->migration_status == AX_E_DIRTY ? AXS_DISK_NEEDS_REPAIR
+                                                    : AXS_DATA_MIGRATION_INCOMPLETE),
+            tr(s, AXS_ORIGINAL_FILES_RETAINED), s->migration_status);
   else if (announce_success)
     notice(s, tr(s, AXS_DATA_MIGRATION_COMPLETE));
 }

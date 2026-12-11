@@ -128,8 +128,10 @@ def fixture(*, empty: bool = True) -> list[bytes]:
     return result
 
 
-def finish(frames: list[bytes], count: int = 4) -> tuple[bytes, bytes]:
-    stream, footer = v2_finish(frames, count, begin_v3())
+def finish(
+    frames: list[bytes], count: int = 4, *, header: bytes | None = None
+) -> tuple[bytes, bytes]:
+    stream, footer = v2_finish(frames, count, begin_v3() if header is None else header)
     complete = bytearray(footer)
     complete[:8] = b"AXMSEND3"
     struct.pack_into("<I", complete, 8, 3)

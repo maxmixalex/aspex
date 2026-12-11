@@ -1,7 +1,7 @@
 ENTRY(ax_fence_entry)
 SECTIONS
 {
-  . = 0x006b85b0;
+  . = DEFINED(AX_JOURNAL_ENTRY) ? AX_JOURNAL_ENTRY : 0x006b85b0;
   .text : { KEEP(*(.text.ax_fence_entry)) *(.text*) }
   .rodata : ALIGN(8) { *(.rodata*) }
   .data : { *(.data*) }

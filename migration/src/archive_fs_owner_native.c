@@ -8,15 +8,15 @@ static uint32_t word(uint32_t address) {
 int32_t ax_archive_fs_native_state(struct ax_archive_fs_state* s) {
   if (!s)
     return -1;
-  s->thread = word(0x1bb90u);
-  s->thread_magic = word(0xa3c4u);
-  s->fs_pointer = word(0x1f878u);
-  s->fs_magic = word(0x1f84cu);
-  s->fs_count = word(0x1f854u);
-  s->fs_owner = word(0x1f858u);
-  s->nand_magic = word(0x22050u);
-  s->nand_count = word(0x22058u);
-  s->nand_owner = word(0x2205cu);
+  s->thread = word(AX_STOCK(CURRENT_THREAD_POINTER));
+  s->thread_magic = word(AX_STOCK(MAIN_THREAD));
+  s->fs_pointer = word(AX_STOCK(FS_MUTEX_POINTER));
+  s->fs_magic = word(AX_STOCK(FS_MUTEX));
+  s->fs_count = word(AX_STOCK(FS_MUTEX) + 8u);
+  s->fs_owner = word(AX_STOCK(FS_MUTEX) + 12u);
+  s->nand_magic = word(AX_STOCK(NAND_MUTEX));
+  s->nand_count = word(AX_STOCK(NAND_MUTEX) + 8u);
+  s->nand_owner = word(AX_STOCK(NAND_MUTEX) + 12u);
   return 0;
 }
 int32_t ax_archive_fs_native_take(void) {

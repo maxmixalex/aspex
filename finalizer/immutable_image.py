@@ -11,16 +11,7 @@ import hashlib
 import struct
 from typing import Any
 
-from finalizer.profile import (
-    BASE,
-    BOUND_LITERALS,
-    ENTRY,
-    ENTRY_BEFORE,
-    ENTRY_HOOK_VA,
-    MEDIA_PATCH_ROLES,
-    OLD_PAGE_END,
-    ORIGINAL_SHA,
-)
+from finalizer.profile import MEDIA_PATCH_ROLES, immutable_profile
 from firmware.build_image import align, checked_patch, checksum_command, sha
 from firmware.compatibility import check as check_compatibility
 from firmware.compatibility import load_profile, profile_bytes
@@ -28,34 +19,38 @@ from firmware.host_load import find_host_load
 from firmware.sb_gate import GateReport, aes, crc_mpeg, inspect
 
 
-def assemble(data: bytes, addon: bytes) -> tuple[bytes, dict[str, Any]]:
+def assemble(data: bytes, addon: bytes, *, revision: int = 19148) -> tuple[bytes, dict[str, Any]]:
     if not __debug__:
         raise RuntimeError("Image consistency assertions require Python without -O")
-    assert sha(data) == ORIGINAL_SHA
+    profile = immutable_profile(revision)
+    layout = profile.layout
+    base, entry = layout.hvmi_base, layout.addon_address
+    old_page_end = layout.original_page_end
+    assert sha(data) == layout.original_sha256
     original_gate: GateReport = {}
     old = inspect(data, original_gate)
     check_compatibility(data)
-    assert addon and len(addon) <= 0x700000 - ENTRY
+    assert addon and len(addon) <= layout.maximum_page_end - entry
     headers = original_gate["sections"]
     assert [header["name"] for header in headers] == ["host", "hvmi", "rsrc"]
     host_header, hv_header, resource_header = headers
-    assert BASE + len(old["hvmi"]) == ENTRY
+    assert base + len(old["hvmi"]) == entry
     assert host_header["file_offset"] == 0xC0 and hv_header["file_offset"] == 0x23000
     gap = resource_header["file_offset"] - 16 - hv_header["file_offset"] - len(old["hvmi"])
-    assert gap == 0xA40
-    page_end = align(ENTRY + len(addon), 0x1000)
-    assert OLD_PAGE_END <= page_end <= 0x700000
-    old_tables = align(OLD_PAGE_END - 0x100000, 0x100000) // 0x100000
+    assert gap == layout.original_gap_bytes
+    page_end = align(entry + len(addon), 0x1000)
+    assert old_page_end <= page_end <= layout.maximum_page_end
+    old_tables = align(old_page_end - 0x100000, 0x100000) // 0x100000
     new_tables = align(page_end - 0x100000, 0x100000) // 0x100000
     assert old_tables == new_tables == 6
     preserve = align(len(addon), 16) <= gap
     if preserve:
-        assert page_end == OLD_PAGE_END
+        assert page_end == old_page_end
         new_hv_len = align(len(old["hvmi"]) + len(addon), 16)
         resource_offset, image_bytes = resource_header["file_offset"], len(data)
     else:
-        assert page_end > OLD_PAGE_END
-        new_hv_len = page_end - BASE
+        assert page_end > old_page_end
+        new_hv_len = page_end - base
         resource_offset = align(hv_header["file_offset"] + new_hv_len + 16, 0x1000)
         image_bytes = resource_offset + len(old["rsrc"]) + 32
     keys, key_offset = struct.unpack_from("<HH", data, 40)
@@ -82,11 +77,12 @@ def assemble(data: bytes, addon: bytes) -> tuple[bytes, dict[str, Any]]:
         tags.append(bytearray(tag))
     hvmi = bytearray(old["hvmi"])
     changes: list[dict[str, object]] = []
-    after = bytes.fromhex("004b1847") + struct.pack("<I", ENTRY)
-    checked_patch(hvmi, ENTRY_HOOK_VA - BASE, ENTRY_BEFORE, after, "immutable early fence", changes)
-    allowed_hv = set(range(ENTRY_HOOK_VA - BASE, ENTRY_HOOK_VA - BASE + len(after)))
+    after = bytes.fromhex("004b1847") + struct.pack("<I", entry)
+    hook_offset = profile.entry_hook - base
+    checked_patch(hvmi, hook_offset, profile.entry_before, after, "immutable early fence", changes)
+    allowed_hv = set(range(hook_offset, hook_offset + len(after)))
     allowed_host: set[int] = set()
-    patches = load_profile()["integration_patches"]
+    patches = load_profile(revision=revision)["integration_patches"]
     assert tuple(patch["role"] for patch in patches) == MEDIA_PATCH_ROLES
     changed_commands: set[int] = set()
 
@@ -113,19 +109,19 @@ def assemble(data: bytes, addon: bytes) -> tuple[bytes, dict[str, Any]]:
         changed_commands.add(load.command_index)
 
     if not preserve:
-        for address in BOUND_LITERALS:
-            before, after = struct.pack("<I", OLD_PAGE_END), struct.pack("<I", page_end)
+        for address in layout.bound_literals:
+            before, after = struct.pack("<I", old_page_end), struct.pack("<I", page_end)
             checked_patch(
-                hvmi, address - BASE, before, after, "original pager upper bound", changes
+                hvmi, address - base, before, after, "original pager upper bound", changes
             )
-            allowed_hv.update(range(address - BASE, address - BASE + 4))
+            allowed_hv.update(range(address - base, address - base + 4))
             assert find_host_load(original_gate, address, 4).command_index == 14
             patch_host(address, before, after, "same pager bound in resident LOAD14")
     for patch in patches:
         address = patch["virtual_address"]
         before, after = bytes.fromhex(patch["before_hex"]), bytes.fromhex(patch["after_hex"])
         if patch["section"] == "hvmi":
-            offset = address - BASE
+            offset = address - base
             checked_patch(hvmi, offset, before, after, patch["role"], changes)
             allowed_hv.update(range(offset, offset + len(after)))
         else:
@@ -192,9 +188,9 @@ def assemble(data: bytes, addon: bytes) -> tuple[bytes, dict[str, Any]]:
         assert aes(result[offset - 16 : offset], key, new_iv) == bytes(final_tag)
         end = offsets[index + 1] - 16 if index < 2 else len(result) - 32
         assert offset + struct.unpack_from("<I", final_tag, 8)[0] * 16 == end
-    for address in BOUND_LITERALS:
-        assert struct.unpack_from("<I", new["hvmi"], address - BASE)[0] == page_end
-        assert profile_bytes(new, candidate_gate, BASE, "host", address, 4) == struct.pack(
+    for address in layout.bound_literals:
+        assert struct.unpack_from("<I", new["hvmi"], address - base)[0] == page_end
+        assert profile_bytes(new, candidate_gate, base, "host", address, 4) == struct.pack(
             "<I", page_end
         )
     for i, (a, b) in enumerate(
@@ -213,7 +209,7 @@ def assemble(data: bytes, addon: bytes) -> tuple[bytes, dict[str, Any]]:
         "candidate_sha256": sha(result),
         "addon_sha256": sha(addon),
         "addon_bytes": len(addon),
-        "pager_page_end_before": OLD_PAGE_END,
+        "pager_page_end_before": old_page_end,
         "pager_page_end_after": page_end,
         "original_hvmi_changed_offsets": sorted(hv_differences),
         "original_host_changed_offsets": sorted(host_differences),

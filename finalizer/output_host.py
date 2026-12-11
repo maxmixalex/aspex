@@ -103,7 +103,8 @@ def verify_info(data: bytes, admission: Admission) -> None:
     if (
         len(data) != 192
         or data[:8] != b"AXFOUT01"
-        or struct.unpack_from("<6I", data, 8) != (1, 192, 19148, expected_stage, 1024, 1024)
+        or struct.unpack_from("<6I", data, 8)
+        != (1, 192, admission.code["firmware_revision"], expected_stage, 1024, 1024)
         or data[32:48] != admission.ready_record.transaction
         or data[48:80].hex() != admission.sha256
         or data[80:112] != admission.ready_record.hashes[Binding.FINALIZER_IMAGE]

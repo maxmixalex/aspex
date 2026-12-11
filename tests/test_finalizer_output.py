@@ -9,10 +9,10 @@ from pathlib import Path
 from tests.test_catalog_control import ROOT
 
 
-def export_fixture(directory: Path) -> tuple[bytes, bytes, bytes, bytes]:
+def export_fixture(directory: Path, revision: int = 19148) -> tuple[bytes, bytes, bytes, bytes]:
     """Actual C fixture bytes for host rejection tests, never deployment inputs."""
     executable = directory / "output-fixture"
-    subprocess.run(compile_command(executable), cwd=ROOT, check=True, capture_output=True)
+    subprocess.run(compile_command(executable, revision), cwd=ROOT, check=True, capture_output=True)
     paths = [
         directory / name for name in ("admission.bin", "terminal.bin", "proof.bin", "info.bin")
     ]
@@ -30,7 +30,7 @@ def export_fixture(directory: Path) -> tuple[bytes, bytes, bytes, bytes]:
     )
 
 
-def compile_command(output: Path) -> list[str]:
+def compile_command(output: Path, revision: int = 19148) -> list[str]:
     return [
         "cc",
         "-std=c11",
@@ -43,6 +43,7 @@ def compile_command(output: Path) -> list[str]:
         "-no-pie",
         "-DASPEX_FINALIZER_OUTPUT=1",
         "-DANR_WINDOWS_FEATURE_V2=1",
+        f"-DASPEX_STOCK_REVISION={revision}",
         "-Ifinalizer/include",
         "-Ifinalizer/tests",
         "-Ihardware/reader",

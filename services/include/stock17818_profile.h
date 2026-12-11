@@ -3,11 +3,21 @@
 /* Static bindings from the independently decoded Rev17818 original ARM SB:
  * a4173914004ca01b8104bda81a83042d4a3e4f8b036bc9384e23e040763bd934.
  * These are individually identified addresses, not a uniform relocation of
- * Rev19148. Thumb function pointers include bit 0. The original Rev17818 boot
- * and live native-owner profile have not yet passed model admission. Missing
- * roles must not inherit Rev19148 values. */
+ * Rev19148. Thumb function pointers include bit 0. Original early Main has
+ * been observed under an explicitly experimental model hardware identity.
+ * Only the fixed read-only lifecycle trial is admitted below; physical and
+ * mutating native entries remain blocked. Missing roles never inherit values. */
 #if defined(ASPEX_STOCK_REVISION) && ASPEX_STOCK_REVISION == 17818
-#error "Rev17818 native execution remains blocked pending original boot and complete ABI admission"
+#if !defined(ASPEX_STOCK_READONLY_MODEL) || ASPEX_STOCK_READONLY_MODEL != 1 ||                     \
+    !defined(ASPEX_STOCK_CHAIN_TRIAL) || ASPEX_STOCK_CHAIN_TRIAL != 1 ||                           \
+    !defined(ASPEX_STOCK_BOOT_QUIET) || ASPEX_STOCK_BOOT_QUIET != 1 ||                             \
+    !defined(ASPEX_STOCK_WORKER_CONTINUITY) || ASPEX_STOCK_WORKER_CONTINUITY != 1 ||               \
+    !defined(ASPEX_STOCK_PRODUCER_FENCE) || ASPEX_STOCK_PRODUCER_FENCE != 1 ||                     \
+    !defined(ASPEX_STOCK_POWER_LIVE) || ASPEX_STOCK_POWER_LIVE != 1 ||                             \
+    defined(ASPEX_NATIVE_FINALIZER) || defined(ASPEX_STOCK_JOURNAL_TRIAL) ||                       \
+    defined(ASPEX_STOCK_WORKER_LEASE)
+#error "Rev17818 native execution is confined to the fixed read-only model lifecycle"
+#endif
 #endif
 
 #define AX17818_ALLOCATE_STATUS 0x000EF4C5u
@@ -60,6 +70,17 @@
 #define AX17818_MUTEX_LOCK 0x00028409u
 #define AX17818_FS_TAKE 0x00029039u
 #define AX17818_FS_GIVE 0x00029079u
+/* Independently decoded original resident data roles. The FS wrappers,
+ * current-thread query and NAND wrappers are byte-identical to Rev19148;
+ * the original FS initializer separately pins the same eight 44-byte handles.
+ * Live ownership must still pass admission; these constants do not unlock it. */
+#define AX17818_CURRENT_THREAD_POINTER 0x0001BB90u
+#define AX17818_MAIN_THREAD 0x0000A3C4u
+#define AX17818_FS_MUTEX 0x0001F84Cu
+#define AX17818_FS_MUTEX_POINTER 0x0001F878u
+#define AX17818_NAND_MUTEX 0x00022050u
+#define AX17818_FILE_TABLE_POINTER 0x0001F87Cu
+#define AX17818_FILE_HANDLE_COUNT_POINTER 0x00024068u
 #define AX17818_IRQ_ENABLE 0x0002E8F1u
 #define AX17818_MUTEX_CREATE 0x000E82D1u
 #define AX17818_MUTEX_DESTROY 0x000E8321u
@@ -153,5 +174,28 @@
 #define AX17818_FONT_LARGE 0x00604550u
 #define AX17818_OTG_TIMER_CALLBACK 0x0013AD11u
 #define AX17818_FUNCTION_DEFAULTS 0x00459D00u
+
+/* Original early-Main task, deferred producer and power-event identities.
+ * Exact live shapes remain mandatory in the native guards. Rev17818 values
+ * have static bindings and an experimental-model early-Main capture; they do
+ * not establish physical identity or waive the pending native admission. */
+#define AX17818_TIMER_THREAD_ENTRY 0x0002EA6Fu
+#define AX17818_PMI_THREAD_ENTRY 0x003AFE91u
+#define AX17818_MAIN_THREAD_ENTRY 0x0013B0D7u
+#define AX17818_SDK_THREAD_ENTRY 0x000F484Bu
+#define AX17818_SDK_THREAD_INPUT 0x000F7F8Cu
+#define AX17818_DEFAULT_IRQ_HANDLER 0x0002EA8Du
+#define AX17818_DELAYED_FREE_CALLBACK 0x000EF33Du
+#define AX17818_PERIODIC_TIMER_CALLBACK 0x003AB44Du
+#define AX17818_TICK_IRQ_HANDLER 0x0002E6BDu
+#define AX17818_UNDEFINED_VECTOR 0x0002E6D8u
+#define AX17818_SUPERVISOR_VECTOR 0x0002E710u
+#define AX17818_IRQ_VECTOR 0x0002EA9Cu
+#define AX17818_FIQ_VECTOR 0x0002EC78u
+#define AX17818_POWER_SUBSCRIBER_416 0x003AB24Bu
+#define AX17818_POWER_SUBSCRIBER_417 0x003AB25Fu
+#define AX17818_POWER_SUBSCRIBER_419 0x003AB28Fu
+#define AX17818_POWER_EVENT_MUTEX_NAME 0x000ECEBCu
+#define AX17818_POWER_PENDING_MUTEX_NAME 0x000ECED0u
 
 #endif

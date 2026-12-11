@@ -7,8 +7,9 @@
  * It binds the original descriptor table and saved raw-directory position,
  * not a guessed name, equal payload or equal first cluster alone. */
 #define AX_ARCHIVE_BINDING_BYTES 224u
-/* Rev19148's original FS pool is 1A6B4 + 80 * one drive. It contains eight
- * 44-byte handle records in resident RAM, ending exclusively at 1A864. */
+/* Both selected original revisions initialize their FS pool at 1A6B4 +
+ * 80 * one drive: eight 44-byte resident handles, ending at 1A864.
+ * This common wire geometry does not establish live native ownership. */
 #define AX_ARCHIVE_BINDING_TABLE 0x1a704u
 #define AX_ARCHIVE_BINDING_HANDLES 8u
 struct ax_archive_binding_snapshot {

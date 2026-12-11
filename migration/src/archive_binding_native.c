@@ -8,16 +8,16 @@ static uint32_t word(uint32_t address) {
   return *(volatile const uint32_t*)(uintptr_t)address;
 }
 static int32_t sample(struct ax_archive_binding_snapshot* s) {
-  s->thread = word(0x1bb90u);
-  s->fs_pointer = word(0x1f878u);
-  if (s->fs_pointer != 0x1f84cu || s->thread < 0x1000u || s->thread > 0x80000u - 156u ||
+  s->thread = word(AX_STOCK(CURRENT_THREAD_POINTER));
+  s->fs_pointer = word(AX_STOCK(FS_MUTEX_POINTER));
+  if (s->fs_pointer != AX_STOCK(FS_MUTEX) || s->thread < 0x1000u || s->thread > 0x80000u - 156u ||
       (s->thread & 3u) || word(s->thread) != 0x54485244u)
     return AX_ARCHIVE_V2_E_BINDING;
   s->fs_magic = word(s->fs_pointer);
   s->fs_count = word(s->fs_pointer + 8u);
   s->fs_owner = word(s->fs_pointer + 12u);
-  s->table = word(0x1f87cu);
-  s->count = word(0x24068u);
+  s->table = word(AX_STOCK(FILE_TABLE_POINTER));
+  s->count = word(AX_STOCK(FILE_HANDLE_COUNT_POINTER));
   if (s->fs_magic != 0x4d555445u || s->fs_count != 1 || s->fs_owner != s->thread ||
       s->directory < 0 || s->descriptor < 0 || s->directory == s->descriptor ||
       s->count != AX_ARCHIVE_BINDING_HANDLES || (uint32_t)s->descriptor >= s->count ||

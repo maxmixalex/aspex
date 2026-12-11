@@ -27,7 +27,7 @@ def record(*words: int) -> bytes:
     return raw + struct.pack("<I", zlib.crc32(raw))
 
 
-def resources() -> tuple[FileRecord, ...]:
+def resources(*, revision: int = 19148) -> tuple[FileRecord, ...]:
     data = medium()
     data[4096 + 35 * 512 :] = bytes(len(data) - 4096 - 35 * 512)
     for cluster in (2, 3, 4, 5):
@@ -77,8 +77,20 @@ def resources() -> tuple[FileRecord, ...]:
     entry(content + 512 + 128, "retire.bin", b"RETIRE  BIN", 5, len(retired), 0x20)
     data[content + 1024 : content + 1024 + len(receipt)] = receipt
     data[content + 1536 : content + 1536 + len(retired)] = retired
-    core0 = bytes(package(module_version=0x30127, shell=package(module_version=0x30127)))
-    core1 = bytes(package(module_version=0x30129, shell=package(module_version=0x30129)))
+    core0 = bytes(
+        package(
+            module_version=0x30127,
+            revision=revision,
+            shell=package(module_version=0x30127, revision=revision),
+        )
+    )
+    core1 = bytes(
+        package(
+            module_version=0x30129,
+            revision=revision,
+            shell=package(module_version=0x30129, revision=revision),
+        )
+    )
     bank = helper()
     return (
         FileRecord("calc.settings", settings(("Function",))),
@@ -101,8 +113,8 @@ def resources() -> tuple[FileRecord, ...]:
         ),
         FileRecord("AX3MIG0.DAT", record(0x334A4D41, 1, 1, 1, zlib.crc32(body), 0, 0)),
         FileRecord("AX3MIG1.DAT", record(0x334A4D41, 1, 2, 2, zlib.crc32(body), 0, 0)),
-        FileRecord("AXMI0.dat", intent(bank, sequence=3, phase=3)),
-        FileRecord("AXMI1.dat", intent(bank, sequence=4, phase=2)),
+        FileRecord("AXMI0.dat", intent(bank, sequence=3, phase=3, revision=revision)),
+        FileRecord("AXMI1.dat", intent(bank, sequence=4, phase=2, revision=revision)),
         FileRecord("AXMH0.axf", bank),
         FileRecord("ASPEXUSB.DAT", bytes(data)),
     )
@@ -113,6 +125,28 @@ def replace(files: tuple[FileRecord, ...], name: str, payload: bytes) -> tuple[F
 
 
 class ResourceOwnership(unittest.TestCase):
+    def test_resource_banks_and_maintenance_share_the_archive_target(self) -> None:
+        for revision, other in ((17818, 19148), (19148, 17818)):
+            files = resources(revision=revision)
+            with self.subTest(revision=revision):
+                self.assertTrue(inspect_resources(files, revision=revision)["maintenance_terminal"])
+                with self.assertRaisesRegex(ValueError, "exact original firmware profile"):
+                    inspect_resources(files, revision=other)
+                wrong = package(
+                    module_version=0x30127,
+                    revision=other,
+                    shell=package(module_version=0x30127, revision=other),
+                )
+                with self.assertRaisesRegex(ValueError, "different firmware revisions"):
+                    inspect_resources(replace(files, "AXRT0.bin", bytes(wrong)))
+                mixed = replace(
+                    files, "AXMI1.dat", intent(helper(), sequence=4, phase=2, revision=other)
+                )
+                with self.assertRaisesRegex(ValueError, "valid maintenance intent pair"):
+                    inspect_resources(mixed)
+        with self.assertRaisesRegex(ValueError, "exact original firmware profile"):
+            typed_zero_plan(resources(), profile(), {})
+
     def test_all_eleven_resources_and_user_payload_are_bound(self) -> None:
         files = resources()
         report = inspect_resources(files)
@@ -127,7 +161,7 @@ class ResourceOwnership(unittest.TestCase):
             "unreferenced_allocated_clusters": [],
             "container": container.header,
         }
-        plan = typed_zero_plan(files, profile(), proof)
+        plan = typed_zero_plan(files, profile(19148), proof)
         self.assertEqual((plan["typed_actions"], plan["resource_count"]), (0, 11))
         self.assertIn(
             files[2].name_utf16.hex(), {row["name_utf16_hex"] for row in plan["retained_files"]}
@@ -135,7 +169,7 @@ class ResourceOwnership(unittest.TestCase):
         self.assertFalse(plan["deletion_authorized"])
         proof["container"] = {"sha256": "00" * 32}
         with self.assertRaisesRegex(ValueError, "separately reopened"):
-            typed_zero_plan(files, profile(), proof)
+            typed_zero_plan(files, profile(19148), proof)
 
     def test_valid_crc_does_not_replace_cross_file_identity(self) -> None:
         files = resources()
@@ -155,7 +189,7 @@ class ResourceOwnership(unittest.TestCase):
         armed = replace(files, "AXMI1.dat", intent(helper(), sequence=4, phase=1))
         self.assertFalse(inspect_resources(armed)["maintenance_terminal"])
         with self.assertRaisesRegex(ValueError, "still armed"):
-            typed_zero_plan(armed, profile(), {})
+            typed_zero_plan(armed, profile(19148), {})
         with self.assertRaisesRegex(ValueError, "Persistent roots"):
             typed_zero_plan(
                 replace(files, "calc.settings", settings(("Aspex", "Function"))), profile(), {}

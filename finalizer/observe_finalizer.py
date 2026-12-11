@@ -21,9 +21,8 @@ from typing import Any
 from unittest.mock import patch
 
 from emulator import linux_usb, ui
-from finalizer.admission import parse, relocated_image, validate_control_proof
+from finalizer.admission import original_layout, parse, relocated_image, validate_control_proof
 from finalizer.observe_journal_trial import seed_identity, step_past_stop
-from finalizer.profile import ENTRY
 from migration.msc_archive import verify_backup
 from migration.msc_format import sync_directory
 from migration.removal_protocol import Binding
@@ -48,15 +47,19 @@ def require(value: bool, message: str) -> None:
 
 def run(args: argparse.Namespace) -> dict[str, Any]:
     image = json.loads((args.image / "candidate.json").read_text())
-    candidate = args.image / "aspex-finalizer-model-only-rev19148.sb"
     package_bytes = (args.image / "admission.bin").read_bytes()
     admission = parse(package_bytes)
+    layout = original_layout(admission)
+    entry = layout.addon_address
+    candidate = args.image / f"aspex-finalizer-model-only-rev{layout.revision}.sb"
     cut_controls = bool(getattr(args, "cut_before_second_control", False))
     usb_output = bool(getattr(args, "usb_output", False))
     require(not usb_output or not cut_controls, "USB output and interruption are separate runs")
     require(not cut_controls or admission.control_proof is not None, "Control cut needs mode1")
     require(
         image["schema"] == "aspex.finalizer.native-model-image.v2"
+        and image.get("firmware_revision", 19148) == layout.revision
+        and image["original_sha256"] == layout.original_sha256
         and image["candidate_sha256"] == digest(candidate)
         and image["admission_sha256"] == admission.sha256,
         "Immutable candidate identity changed",
@@ -117,7 +120,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             self.park = 0
             self.unlink = 0
             self.control_calls = 0
-            self.bp(ENTRY)
+            self.bp(entry)
             self.bp(self.ready)
             self.bp(self.loader_park)
 
@@ -180,14 +183,14 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             while True:
                 stop = super().run(seconds)
                 pc = self.reg(15)
-                if pc == ENTRY:
+                if pc == entry:
                     require("entry" not in report, "Native entry was reached twice")
                     self.sealed = True
                     report["entry"] = self.regs()
                     report["entry_seq"] = self.seq
                     require(report["entry"]["cpsr"] & 255 == 0x13, "Entry is not unmasked Main")
                     report["early_pool"] = self.pool()
-                    self.bp(ENTRY, False)
+                    self.bp(entry, False)
                     continue
                 if pc == self.ready:
                     require("entry" in report and not self.base, "Unexpected loader boundary")

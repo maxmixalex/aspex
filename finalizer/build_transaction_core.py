@@ -15,6 +15,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from firmware.layout import image_layout
 from tools.arm_image import read_arm_image
 from tools.axrt import pack
 
@@ -116,6 +117,15 @@ INCLUDES = (
     "-Isdk/include",
     "-Iservices/include",
 )
+READONLY_MODEL_FLAGS = (
+    "-DASPEX_STOCK_REVISION=17818",
+    "-DASPEX_STOCK_READONLY_MODEL=1",
+    "-DASPEX_STOCK_CHAIN_TRIAL=1",
+    "-DASPEX_STOCK_BOOT_QUIET=1",
+    "-DASPEX_STOCK_WORKER_CONTINUITY=1",
+    "-DASPEX_STOCK_PRODUCER_FENCE=1",
+    "-DASPEX_STOCK_POWER_LIVE=1",
+)
 
 
 def digest(path: Path) -> str:
@@ -136,7 +146,18 @@ def build(
     native_finalizer: bool = False,
     native_members: int = 256,
     native_output: bool = False,
+    revision: int = 19148,
 ) -> dict[str, Any]:
+    image_layout(revision)
+    if revision != 19148 and not (
+        stock_chain
+        and stock_boot_quiet
+        and stock_worker_continuity
+        and stock_producer_fence
+        and stock_power_live
+        and not any((stock_journal, stock_worker_lease, native_finalizer, native_output))
+    ):
+        raise ValueError("Rev17818 is confined to the explicit read-only power-live model trial")
     if native_output and not native_finalizer:
         raise ValueError("Read-only output requires the native terminal entry")
     if not 1 <= native_members <= 256 or (native_members != 256 and not native_finalizer):
@@ -166,6 +187,7 @@ def build(
     output.mkdir(parents=True, exist_ok=False)
     report: dict[str, Any] = {
         "schema": "aspex.finalizer.resident-purge-core-build.v1",
+        "firmware_revision": revision,
         "status": "started",
         "firmware_adapter_linked": stock_journal or stock_chain or native_finalizer,
         "stock_journal_adapter_linked": stock_journal or stock_chain or native_finalizer,
@@ -182,6 +204,12 @@ def build(
         "guest_executed": False,
         "physical_device_test": False,
     }
+    if revision != 19148:
+        report.update(
+            native_admission="readonly-model-only",
+            physical_identity_status="pending",
+            required_experimental_model={"chip_id": 0x37B00001, "nand_profile": "h27u1g8f2b-cs0"},
+        )
 
     def save() -> None:
         (output / "build.json").write_text(json.dumps(report, indent=2) + "\n")
@@ -227,6 +255,7 @@ def build(
                 "finalizer/build_transaction_core.py",
                 "tools/arm_image.py",
                 "tools/axrt.py",
+                "firmware/layout.py",
             }
             variant = (
                 ["-DASPEX_STOCK_CHAIN_TRIAL=1"]
@@ -256,6 +285,8 @@ def build(
                         "-Ihardware/reader",
                     ]
                 )
+            if revision != 19148:
+                variant = list(READONLY_MODEL_FLAGS)
             source_isa = {
                 source: "thumb"
                 if native_output and source.endswith(".c") and not source.endswith("_native.c")
@@ -301,7 +332,7 @@ def build(
                             "-Wl,--undefined=ax_removal_owner_quiescent,--undefined=ax_removal_start",
                             "-Wl,--undefined=ax_removal_mirror_terminal",
                         ]
-                        if not native_finalizer
+                        if not native_finalizer and revision == 19148
                         else []
                     ),
                     *(
@@ -326,7 +357,7 @@ def build(
                                 "accept",
                             )
                         ]
-                        if not native_finalizer
+                        if not native_finalizer and revision == 19148
                         else []
                     ),
                     *(["-lgcc"] if native_finalizer else []),
@@ -351,12 +382,29 @@ def build(
                 raise ValueError("Private stack/entry alignment changed")
             if native_output and any(name.startswith("anr_nand_") for name in symbols):
                 raise ValueError("NAND reader code cannot enter the terminal output image")
+            if revision != 19148 and any(
+                name.startswith(("ax_capsule_channel_", "ax_stock_purge_", "ax_finalizer_"))
+                or name
+                in (
+                    "ax_removal_start",
+                    "ax_removal_finish_initial",
+                    "ax_removal_publish",
+                    "ax_removal_mirror_terminal",
+                    "ax_removal_purge_step",
+                )
+                for name in symbols
+            ):
+                raise ValueError("A mutating entry cannot enter the read-only model component")
             instruction_set = "arm-thumb-v5tej" if native_output else "arm"
             image = read_arm_image(
                 elf, entry_symbol="ax_runtime_dispatch", instruction_set=instruction_set
             )
             metadata = pack(
-                elf, output / "purge-core.axrt", 0xF1000001, instruction_set=instruction_set
+                elf,
+                output / "purge-core.axrt",
+                0xF1000001,
+                instruction_set=instruction_set,
+                revision=revision,
             )
             if sources != {name: digest(ROOT / name) for name in sources}:
                 raise ValueError("Source changed while compiling the core")
@@ -459,6 +507,7 @@ def main() -> int:
     parser.add_argument("--native-finalizer", action="store_true")
     parser.add_argument("--native-members", type=int, default=256)
     parser.add_argument("--native-output", action="store_true")
+    parser.add_argument("--revision", type=int, choices=(19148, 17818), default=19148)
     args = parser.parse_args()
     result = build(
         args.output,
@@ -473,6 +522,7 @@ def main() -> int:
         native_finalizer=args.native_finalizer,
         native_members=args.native_members,
         native_output=args.native_output,
+        revision=args.revision,
     )
     print(json.dumps({key: result[key] for key in ("status", "axrt", "private_stack_bytes")}))
     return 0

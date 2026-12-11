@@ -1,5 +1,6 @@
 #include "finalizer_admission_fixture.h"
 #include "ax_sha256.h"
+#include "aspex_boot.h"
 #include <string.h>
 
 static void fill(void* output, int value, size_t bytes) {
@@ -33,7 +34,7 @@ int ax_finalizer_admission_fixture(struct ax_finalizer_admission_fixture* f,
   put(code, 0x54525841u);
   put(code + 4, 1);
   put(code + 8, 64);
-  put(code + 12, 19148);
+  put(code + 12, AX_BOOT_REVISION);
   put(code + 16, 0x30100);
   put(code + 20, 4);
   put(code + 24, 64);

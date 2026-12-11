@@ -15,6 +15,8 @@ static char last_draw[AX_TEXT_MAX_BYTES + 1u];
 static char capacity_summary[128], capacity_free[128], capacity_values[5][32];
 static int saw_chinese, saw_cpu, saw_battery, saw_clock;
 static int record_header;
+static int record_migration;
+static char migration_heading[64], migration_detail[64];
 static unsigned header_labels;
 static struct {
   char value[64];
@@ -84,6 +86,10 @@ static ax_status native_draw(void* context, const char* data, ax_u32 bytes,
   assert(native_measure(context, data, bytes, style, rect->width, out) == AX_OK);
   copy_bytes(last_draw, data, bytes);
   last_draw[bytes] = 0;
+  if (record_migration && rect->y == 0)
+    fixture_copy(migration_heading, sizeof(migration_heading), last_draw);
+  if (record_migration && rect->y == 31)
+    fixture_copy(migration_detail, sizeof(migration_detail), last_draw);
   if (record_header && rect->y == 0 && bytes) {
     assert(header_labels < sizeof(header_label) / sizeof(header_label[0]));
     fixture_copy(header_label[header_labels].value, sizeof(header_label[header_labels].value),
@@ -666,6 +672,35 @@ static void telemetry_headers(const char* directory) {
   shell_free(s);
 }
 
+static void migration_recovery_message(const char* directory) {
+  setup(directory, "migration-recovery-message");
+  struct shell* s = shell_new();
+  struct ax_shell_ops providers = native_ops;
+  providers.migrate = mock_migrate;
+  s->ops = &providers;
+  const char* repair[] = {"Disk needs repair", "磁盘需要修复"};
+  record_migration = 1;
+  for (ax_u32 language = 1; language <= 2; ++language) {
+    s->preferences.language = language;
+    presentation(s);
+    migration_result = AX_E_DIRTY;
+    KEYS(AX_KEY_F6);
+    migrate_data(s, 0);
+    END_KEYS;
+    assert(s->migration_status == AX_E_DIRTY && !create_count && !launch_count);
+    assert(!strcmp(migration_heading, repair[language - 1u]));
+    assert(!strcmp(migration_detail, ax_shell_string(language, AXS_ORIGINAL_FILES_RETAINED)));
+    migration_result = AX_E_IO;
+    KEYS(AX_KEY_F6);
+    migrate_data(s, 0);
+    END_KEYS;
+    assert(s->migration_status == AX_E_IO);
+    assert(!strcmp(migration_heading, ax_shell_string(language, AXS_DATA_MIGRATION_INCOMPLETE)));
+  }
+  record_migration = 0;
+  shell_free(s);
+}
+
 int main(int argc, char** argv) {
   assert(argc == 2 && setlocale(LC_CTYPE, "C.UTF-8"));
   strings_and_language();
@@ -676,6 +711,7 @@ int main(int argc, char** argv) {
   capacity_details(argv[1]);
   telemetry_headers(argv[1]);
   utf8_preview(argv[1]);
+  migration_recovery_message(argv[1]);
   assert(opened == closed && !live_handles && !live_allocations);
   puts("Shell localization, UTF-8 layout, settings failures and cached capacity: PASS");
   return 0;

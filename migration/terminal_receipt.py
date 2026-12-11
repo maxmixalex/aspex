@@ -18,10 +18,9 @@ from pathlib import Path
 from elftools.elf.elffile import ELFFile
 from elftools.elf.sections import SymbolTableSection
 
-from finalizer.admission import Admission, relocated_image, validate_control_proof
+from finalizer.admission import Admission, original_layout, relocated_image, validate_control_proof
 from finalizer.admission import parse as parse_admission
 from finalizer.immutable_image import assemble
-from finalizer.profile import ENTRY, ORIGINAL_SHA
 from finalizer.verify_capture import Wire
 from firmware.delta_image import SECTOR_BYTES
 from migration.msc_archive import verify_backup
@@ -148,6 +147,7 @@ def verify_native_wire(
 ) -> dict[str, object]:
     require(report.get("schema") == REPORT_SCHEMA, "Unsupported native terminal observation")
     require(report.get("error") is None, "Native observation contains a failure")
+    layout = original_layout(admission)
     symbols = symbols_and_image(elf_path, admission)
     resident = object_value(report["resident"])
     base = int_value(resident["base"])
@@ -160,7 +160,7 @@ def verify_native_wire(
     entry, park = object_value(report["entry"]), object_value(report["park"])
     entry_seq, park_seq = int_value(report["entry_seq"]), int_value(report["park_seq"])
     require(
-        int_value(entry["r15"]) == ENTRY
+        int_value(entry["r15"]) == layout.addon_address
         and int_value(park["r15"]) == base + (symbols["ax_finalizer_terminal_park"] & ~1)
         and int_value(park["r0"]) == address
         and int_value(park["cpsr"]) & 0x20 == 0
@@ -409,6 +409,7 @@ def create_model_receipt(
     )
     require(stopped_nand.stat().st_size == NAND_BYTES, "Invalid stopped terminal NAND geometry")
     admission = parse_admission(files.admission.read_bytes())
+    layout = original_layout(admission)
     precontrol = parse_admission(files.precontrol_admission.read_bytes())
     proof = files.control_proof.read_bytes()
     require(
@@ -425,15 +426,17 @@ def create_model_receipt(
     target = target_image.read_bytes()
     base = base_image.read_bytes()
     require(
-        hashlib.sha256(target).hexdigest() == ORIGINAL_SHA
+        hashlib.sha256(target).hexdigest() == layout.original_sha256
         and len(target) == admission.original_bytes
-        and admission.ready_record.hashes[Binding.ORIGINAL_IMAGE].hex() == ORIGINAL_SHA,
+        and admission.ready_record.hashes[Binding.ORIGINAL_IMAGE].hex() == layout.original_sha256,
         "Only the exact supported stock image may complete this terminal transaction",
     )
-    rebuilt, _ = assemble(target, files.addon.read_bytes())
+    rebuilt, _ = assemble(target, files.addon.read_bytes(), revision=layout.revision)
     require(rebuilt == base, "The finalizer SB differs from its immutable builder inputs")
     precontrol_image = files.precontrol_image.read_bytes()
-    precontrol_rebuilt, _ = assemble(target, files.precontrol_addon.read_bytes())
+    precontrol_rebuilt, _ = assemble(
+        target, files.precontrol_addon.read_bytes(), revision=layout.revision
+    )
     require(
         precontrol_rebuilt == precontrol_image,
         "The precontrol finalizer SB differs from its immutable builder inputs",

@@ -22,6 +22,7 @@ MAX_BYTES = 0x7FFFFFFF
 MAX_FILES = 65536
 FRAME = struct.Struct("<8IiI")
 ACTIVE_NAMES = ("ASPEXUSB.DAT", "ASPEXALT.DAT")
+SUPPORTED_REVISIONS = (19148, 17818)
 
 
 def canonical_json(value: object) -> bytes:
@@ -124,6 +125,10 @@ class Begin:
         return int(struct.unpack_from("<I", self.raw, 8)[0])
 
     @property
+    def revision(self) -> int:
+        return int(struct.unpack_from("<I", self.raw, 28)[0])
+
+    @property
     def directory(self) -> str:
         return f"{int(str(self.context['sequence'])):08x}-{self.context['nonce_hex']}"
 
@@ -137,7 +142,8 @@ def decode_begin(data: bytes) -> Begin:
     if (
         version not in (1, 2, 3)
         or data[:8] != b"AXMSCAP" + bytes((48 + version,))
-        or fields[:6] != (version, 256, 560, 4096, 1, 19148)
+        or fields[:5] != (version, 256, 560, 4096, 1)
+        or fields[5] not in SUPPORTED_REVISIONS
         or fields[10] > 1
         or fields[11] != 1
         or not 0 < name_bytes <= 64
@@ -486,6 +492,7 @@ def scan_native(
                     sync_directory(directory)
         return {
             "schema": "aspex.msc-native-summary.v1",
+            **({"firmware_revision": begin.revision} if begin.revision != 19148 else {}),
             "context": begin.context,
             "capture_directory": begin.directory,
             "begin_sha256": hashlib.sha256(begin.raw).hexdigest(),

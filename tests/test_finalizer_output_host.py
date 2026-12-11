@@ -12,7 +12,14 @@ from pathlib import Path
 from typing import ClassVar
 
 from finalizer.admission import Admission, parse
-from finalizer.output_host import FEATURE_BYTES, MAGIC, OutputSession, read_output, verify_output
+from finalizer.output_host import (
+    FEATURE_BYTES,
+    MAGIC,
+    OutputSession,
+    read_output,
+    verify_info,
+    verify_output,
+)
 from tests.test_finalizer_output import export_fixture
 
 
@@ -76,6 +83,29 @@ class FinalizerOutputHost(unittest.TestCase):
 
     def device(self) -> FixtureFeatures:
         return FixtureFeatures(self.info, self.report, self.proof)
+
+    def test_selected_revision_native_info_and_complete_readback(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            package, report, proof, info = export_fixture(root, 17818)
+            admission = parse(package)
+            self.assertEqual(admission.code["firmware_revision"], 17818)
+            self.assertEqual(struct.unpack_from("<I", info, 16)[0], 17818)
+            verify_info(info, admission)
+            for revision in (0, 19148, 17819):
+                changed = bytearray(info)
+                struct.pack_into("<I", changed, 16, revision)
+                with self.assertRaisesRegex(ValueError, "exact admitted image"):
+                    verify_info(bytes(changed), admission)
+            for data, identity in ((info, self.admission), (self.info, admission)):
+                with self.assertRaisesRegex(ValueError, "exact admitted image"):
+                    verify_info(data, identity)
+            device = FixtureFeatures(info, report, proof)
+            output = root / "capture"
+            receipt = read_output(device, admission, output)
+            self.assertEqual(device.calls, 7)
+            self.assertEqual(receipt, verify_output(output, admission))
+            self.assertFalse(receipt["removal_authorized"])
 
     def test_two_actual_reads_durable_reopen_trace_and_stop(self) -> None:
         with tempfile.TemporaryDirectory() as root:

@@ -44,7 +44,9 @@ Safely eject, then run **Paged CSV analysis**. ABI 1.8, transient-file service v
 (ID3), executable-memory publication v1 (ID8), and writable Aspex storage are
 required. Missing services or phase resources return an error; the sample does
 not substitute another mapping or code-publication mechanism. F6 or ON/C cancels
-between bounded chunks while processing; **Back** returns after the result.
+while processing; the supervisor checks before each phase and every eight
+bounded chunks (at most 1 KiB of CSV input or 4 KiB of record reads between
+checks). **Back** returns after the result.
 
 The generated input contains 4,096 values. Expected results are:
 
@@ -84,7 +86,7 @@ The page-store allocation includes a four-byte slot for each of 256 logical
 pages. On the pinned ARM build the library requests 2,240 bytes, including the
 1,024-byte cache; the sample's successful synthetic run peaks at 3,847 dynamic
 API allocation bytes with the active phase. The built supervisor additionally
-declares 26,688 image/BSS/stack bytes. These are build/API quantities, not physical
+declares 26,832 image/BSS/stack bytes. These are build/API quantities, not physical
 peak RAM: the loader guards, Runtime, filesystem and original OS add live owners.
 Read the current receipts after rebuilding instead of treating these numbers as
 a permanent budget or an allocator guarantee.
@@ -105,21 +107,23 @@ reference, and every handle/allocation is retired after explicit cleanup.
 I/O and ownership. Backing bytes use synthetic public service calls in this ARM
 fixture; original OS, FatFs and physical NAND do not execute here. The maintained
 SDK host/FatFs contracts separately cover those library/backend boundaries.
-The byte-identical application subsequently processed the full 65,535-value
+The previous supervisor, which polled after every chunk, processed the full 65,535-value
 input on the Rev 19148 original-OS model with Core `0x30132`, ordinary files and
 real storage services. It returned the independently expected results in
 87.686858 seconds of modeled guest time. Both phases were erased/released,
 explicit cleanup retained no API owners, and cold continuation verified unchanged
 input, an empty temporary directory, full Core release, Home/HID and normal OFF.
 See the [exact model evidence and limits](../../../docs/development/sdk-original-model-3.1.md).
-This is not a physical-device timing or acceptance claim.
+That timing identifies the earlier build; it does not measure the revised
+polling interval or represent physical-device timing or acceptance.
 
 中文版：本例把 CSV 导入与分析拆成两个依次卸载的代码阶段，主程序在阶段间保留
 128 KiB 逻辑 store，实际页框只有 1 KiB。第二阶段两次读取数据，计算数量、最小值、
 最大值、总和及严格高于精确均值的数量。构建后按上表复制 AXF、两份模块与输入文件；
 F6／ON 可取消，结果页返回后临时 store 清理。支持最多 65,535 个有符号 16 位整数，
 不改写输入、不保存结果文件。失败保留清理 owner，不能继续下一阶段或丢弃非空 owner。
-ARM checker 从独立 SDK 运行实际代码并核对独立宿主结果。相同二进制已另行在
-Rev 19148 原厂模型处理最大输入，实际客体耗时 87.686858 秒，阶段和临时文件完成
+ARM checker 从独立 SDK 运行实际代码并核对独立宿主结果。此前每个数据块都检查按键的
+版本已另行在 Rev 19148 原厂模型处理最大输入，实际客体耗时 87.686858 秒，阶段和临时文件完成
 清理，冷启动续验通过原厂 Home／HID／正常关机。具体身份及边界见上面的证据链接；
-实体机尚未取得同项结果，显式缓存和 overlay 也不等于透明虚拟内存。
+该耗时不代表本次按键检查合并后的版本或实体机成绩。显式缓存和 overlay
+也不等于透明虚拟内存。

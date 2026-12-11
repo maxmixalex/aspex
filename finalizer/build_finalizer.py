@@ -17,10 +17,10 @@ from typing import Any
 
 from elftools.elf.elffile import ELFFile
 
+from finalizer.admission import original_layout
 from finalizer.admission import parse as parse_admission
 from finalizer.build_transaction_core import FLAGS, ROOT
 from finalizer.immutable_image import assemble
-from finalizer.profile import ENTRY
 from migration.removal_protocol import Binding
 from tools.axrt import RuntimeMetadata, parse
 
@@ -32,10 +32,12 @@ SOURCES = (
     "finalizer/admission.py",
     "finalizer/immutable_image.py",
     "finalizer/profile.py",
+    "services/include/stock_profile.h",
     "services/include/stock19148_profile.h",
     "firmware/build_image.py",
     "firmware/compatibility.py",
     "firmware/host_load.py",
+    "firmware/layout.py",
     "firmware/sb_gate.py",
     "firmware/profiles/rev19148.json",
 )
@@ -55,13 +57,14 @@ def package_header(meta: RuntimeMetadata, package_bytes: int, code_offset: int) 
     )
 
 
-def loader_flags(header_directory: Path) -> list[str]:
+def loader_flags(header_directory: Path, revision: int = 19148) -> list[str]:
     return [
         *FLAGS,
         "-I" + str(header_directory),
         "-Iservices/include",
         "-Ifinalizer/include",
         "-Imigration/include",
+        *([f"-DASPEX_STOCK_REVISION={revision}"] if revision != 19148 else []),
     ]
 
 
@@ -71,6 +74,8 @@ def build(
     admission: Path,
     output: Path,
     compiler: str,
+    *,
+    revision: int = 19148,
 ) -> dict[str, Any]:
     compiler = str(Path(shutil.which(compiler) or compiler).resolve(strict=True))
     prefix = compiler.removesuffix("gcc")
@@ -91,10 +96,17 @@ def build(
         raise ValueError("Component ELF changed")
     blob = component / "purge-core.axrt"
     meta = parse(blob.read_bytes())
-    if meta != receipt["axrt"] or meta["entry_offset"]:
+    if (
+        meta != receipt["axrt"]
+        or meta["entry_offset"]
+        or meta["firmware_revision"] != revision
+        or receipt.get("firmware_revision", 19148) != revision
+    ):
         raise ValueError("Component bytes changed")
     package_bytes = admission.resolve(strict=True).read_bytes()
     package = parse_admission(package_bytes)
+    layout = original_layout(package)
+    entry = layout.addon_address
     if package.segments[Binding.FINALIZER_IMAGE] != blob.read_bytes():
         raise ValueError("Admission executable differs from this component")
     capacity = receipt["native_member_capacity"]
@@ -104,7 +116,13 @@ def build(
     code_offset = struct.unpack_from("<I", package_bytes, 640 + 8 * 5)[0]
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=False)
-    frozen = {name: sha(ROOT / name) for name in SOURCES}
+    source_names = tuple(
+        name.replace("stock19148_profile.h", f"stock{revision}_profile.h").replace(
+            "profiles/rev19148.json", f"profiles/rev{revision}.json"
+        )
+        for name in SOURCES
+    )
+    frozen = {name: sha(ROOT / name) for name in source_names}
     for name in frozen:
         target = output / "source-snapshot" / name
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -126,12 +144,13 @@ def build(
     commands = [
         [
             compiler,
-            *loader_flags(output),
+            *loader_flags(output, revision),
             *SOURCES[:2],
             str(embedded),
             "-nostdlib",
             "-Wl,--fatal-warnings,--build-id=none,--no-undefined,--gc-sections",
             "-Wl,-T,finalizer/journal_layout.ld",
+            *([f"-Wl,--defsym,AX_JOURNAL_ENTRY={entry}"] if revision != 19148 else []),
             "-Wl,-Map," + str(output / "addon.map"),
             "-o",
             str(elf),
@@ -155,7 +174,7 @@ def build(
     addon = binary.read_bytes()
     with elf.open("rb") as stream:
         linked = ELFFile(stream)
-        if linked.header["e_entry"] != ENTRY or symbols["ax_fence_entry"] != ENTRY:
+        if linked.header["e_entry"] != entry or symbols["ax_fence_entry"] != entry:
             raise ValueError("Journal boot entry changed")
         for section in linked.iter_sections():
             if section["sh_flags"] & 2 and section["sh_size"]:
@@ -163,13 +182,14 @@ def build(
                 if (
                     section["sh_flags"] & 1
                     or section["sh_type"] == "SHT_NOBITS"
-                    or not ENTRY <= start < start + size <= ENTRY + len(addon)
-                    or addon[start - ENTRY : start - ENTRY + size] != section.data()
+                    or not entry <= start < start + size <= entry + len(addon)
+                    or addon[start - entry : start - entry + size] != section.data()
                 ):
                     raise ValueError("Mutable or noncontiguous immutable loader")
     if frozen != {name: sha(ROOT / name) for name in frozen}:
         raise ValueError("Image source changed during build")
     report = {
+        **({"firmware_revision": revision} if revision != 19148 else {}),
         "schema": "aspex.finalizer.native-model-image.v2",
         "status": "built-and-verified",
         "stage": "terminal-controls" if package.control_proof else "resource-purge-and-seal",
@@ -189,8 +209,8 @@ def build(
         "elf_sha256": sha(elf),
         "commands": commands,
     }
-    candidate, packed = assemble(original.read_bytes(), addon)
-    target = output / "aspex-finalizer-model-only-rev19148.sb"
+    candidate, packed = assemble(original.read_bytes(), addon, revision=revision)
+    target = output / f"aspex-finalizer-model-only-rev{revision}.sb"
     target.write_bytes(candidate)
     report.update(candidate_path=str(target), **packed)
     (output / "candidate.json").write_text(json.dumps(report, indent=2) + "\n")
@@ -204,8 +224,11 @@ def main() -> None:
     parser.add_argument("--component", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--cc", default="arm-none-eabi-gcc")
+    parser.add_argument("--revision", type=int, choices=(19148, 17818), default=19148)
     args = parser.parse_args()
-    report = build(args.original, args.component, args.admission, args.output, args.cc)
+    report = build(
+        args.original, args.component, args.admission, args.output, args.cc, revision=args.revision
+    )
     print(
         json.dumps({key: report.get(key) for key in ("status", "candidate_sha256", "model_only")})
     )

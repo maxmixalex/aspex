@@ -1,5 +1,6 @@
 #include "ax_finalizer_admission.h"
 #include "ax_sha256.h"
+#include "aspex_boot.h"
 #include <stdint.h>
 
 static const uint8_t bindings[AX_FINALIZER_ADMISSION_SEGMENTS] = {0, 1, 2, 3, 4, 5, 7, 8, 9};
@@ -41,7 +42,7 @@ static void hash(const uint8_t* p, uint32_t n, uint8_t out[32]) {
 }
 static int32_t image(const struct ax_finalizer_admission* a, const uint8_t* p, uint32_t n) {
   if (n < 64u || word(p) != 0x54525841u || word(p + 4) != 1u || word(p + 8) != 64u ||
-      word(p + 12) != 19148u || !word(p + 16) || word(p + 36) != n || !zero(p + 44, 20))
+      word(p + 12) != AX_BOOT_REVISION || !word(p + 16) || word(p + 36) != n || !zero(p + 44, 20))
     return AX_REMOVAL_E_FORMAT;
   uint32_t bytes = word(p + 20), bss = word(p + 24), entry = word(p + 28);
   uint32_t count = word(p + 32);

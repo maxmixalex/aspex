@@ -6,6 +6,8 @@ import hashlib
 import struct
 from dataclasses import dataclass
 
+from migration.msc_format import SUPPORTED_REVISIONS
+
 MAX_SLOT = 0x03FFFFFE
 MAX_FILE_BYTES = 0x7FFFFFFF
 SFN_ONLY, VALID_LFN, UNRESOLVED_LFN = 1, 2, 3
@@ -242,11 +244,12 @@ class Scope:
         return hashlib.sha256(self.raw).digest()
 
 
-def decode_scope(data: bytes) -> Scope:
+def decode_scope(data: bytes, *, revision: int = 19148) -> Scope:
     if (
-        len(data) != 67
+        revision not in SUPPORTED_REVISIONS
+        or len(data) != 67
         or data[:4] != b"AXD2"
-        or struct.unpack_from("<5I", data, 4) != (67, 0, 1, 19148, 3)
+        or struct.unpack_from("<5I", data, 4) != (67, 0, 1, revision, 3)
         or i32(data, 24) < 0
         or struct.unpack_from("<3I", data, 28) != (1, 1, 1)
         or any(data[40:64])

@@ -8,6 +8,7 @@ import zipfile
 from pathlib import Path
 
 from aspex_manager.protocol import AppSections
+from firmware.layout import image_layout
 from migration.archive import read_archive, write_archive
 from migration.plan import StockProfile, make_plan
 from migration.receipt import verify_transformed_inventory
@@ -50,9 +51,10 @@ def settings(names: tuple[str, ...] = (), history: tuple[bytes, ...] = ()) -> by
     return bytes(header) + write_records(records)
 
 
-def profile() -> StockProfile:
+def profile(revision: int | None = None) -> StockProfile:
     # Synthetic data exercises byte transformations, not original-OS acceptance.
-    return StockProfile("0" * 64, b"\0" * 400, b"\x3c\0\0\0")
+    image = "0" * 64 if revision is None else image_layout(revision).original_sha256
+    return StockProfile(image, b"\0" * 400, b"\x3c\0\0\0")
 
 
 class SerializedValueMigrationTests(unittest.TestCase):

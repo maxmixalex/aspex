@@ -11,7 +11,8 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from finalizer.admission import Admission
+from finalizer.admission import Admission, original_layout
+from firmware.layout import image_layout
 from migration.removal_protocol import ZERO, Binding, Phase, Record, encode
 from migration.terminal_receipt import terminal_frame, verify_semantic_header
 from tools.axrt import RuntimeMetadata
@@ -53,6 +54,25 @@ def frame_fixture() -> tuple[bytes, Admission]:
 
 
 class TerminalReceiptTests(unittest.TestCase):
+    def test_original_image_and_executable_revision_cannot_be_mixed(self) -> None:
+        _, admission = frame_fixture()
+        for revision, other in ((17818, 19148), (19148, 17818)):
+            layout = image_layout(revision)
+            hashes = list(admission.ready_record.hashes)
+            hashes[Binding.ORIGINAL_IMAGE] = bytes.fromhex(layout.original_sha256)
+            selected = replace(
+                admission,
+                code={**admission.code, "firmware_revision": revision},
+                ready_record=replace(admission.ready_record, hashes=tuple(hashes)),
+            )
+            self.assertEqual(original_layout(selected), layout)
+            with self.assertRaisesRegex(ValueError, "targets differ"):
+                original_layout(
+                    replace(selected, code={**selected.code, "firmware_revision": other})
+                )
+            with self.assertRaisesRegex(ValueError, "Unsupported original firmware revision"):
+                original_layout(replace(selected, code={**selected.code, "firmware_revision": 0}))
+
     def test_semantic_header_requires_unchanged_external_report_and_source_bytes(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aspex-semantic-bind-") as temporary:
             root = Path(temporary)

@@ -24,15 +24,72 @@ def helper(*, app_id: int = 0x41584447, code: int = 0xE12FFF1E) -> bytes:
     return bytes(data)
 
 
-def intent(blob: bytes, *, sequence: int = 1, bank: int = 0, phase: int = 1) -> bytes:
+def intent(
+    blob: bytes, *, sequence: int = 1, bank: int = 0, phase: int = 1, revision: int = 19148
+) -> bytes:
     data = struct.pack(
-        "<12I", 0x31494D41, 1, 160, sequence, phase, 1, 19148, len(blob), 0x30000, bank, 0x30000, 0
+        "<12I",
+        0x31494D41,
+        1,
+        160,
+        sequence,
+        phase,
+        1,
+        revision,
+        len(blob),
+        0x30000,
+        bank,
+        0x30000,
+        0,
     )
     data += bytes(range(1, 17)) + hashlib.sha256(blob).digest() + bytes(60)
     return data + struct.pack("<I", zlib.crc32(data))
 
 
 class MaintenanceInventoryTests(unittest.TestCase):
+    def test_intents_and_helpers_bind_to_one_known_original_revision(self) -> None:
+        bank = helper()
+        for revision, other in ((17818, 19148), (19148, 17818)):
+            files = (
+                FileRecord("AXMI0.dat", intent(bank, revision=revision)),
+                FileRecord("AXMI1.dat", intent(bank, sequence=2, revision=revision)),
+                FileRecord("AXMH0.axf", bank),
+            )
+            with self.subTest(revision=revision):
+                report = inspect_maintenance_files(files, revision=revision)
+                self.assertTrue(all(row["recognized"] for row in report.values()))
+                self.assertTrue(report["AXMH0.axf"]["historical_journal_ownership_proven"])
+                self.assertEqual(
+                    intent_record(files[0].data).get("firmware_revision", 19148), revision
+                )
+                with self.assertRaises(ValueError):
+                    intent_record(files[0].data, revision=other)
+                mixed = (
+                    files[0],
+                    FileRecord("AXMI1.dat", intent(bank, sequence=2, revision=other)),
+                    files[2],
+                )
+                for expected in (None, revision, other):
+                    rejected = inspect_maintenance_files(mixed, revision=expected)
+                    self.assertFalse(rejected["AXMI0.dat"]["recognized"])
+                    self.assertFalse(rejected["AXMI1.dat"]["recognized"])
+                    self.assertFalse(rejected["AXMH0.axf"]["historical_journal_ownership_proven"])
+                rejected = inspect_maintenance_files(files, revision=other)
+                self.assertFalse(rejected["AXMI0.dat"]["recognized"])
+                self.assertFalse(rejected["AXMH0.axf"]["historical_journal_ownership_proven"])
+        for revision in (0, 17819, 19149, 0xFFFFFFFF):
+            with self.subTest(unknown=revision), self.assertRaises(ValueError):
+                intent_record(intent(bank, revision=revision))
+
+    def test_maintenance_selection_cannot_infer_an_unknown_archive_target(self) -> None:
+        bank = helper()
+        files = (FileRecord("calc.settings", settings()), FileRecord("AXMI0.dat", intent(bank)))
+        with tempfile.TemporaryDirectory() as temporary:
+            archive = Path(temporary) / "unknown.axm"
+            write_archive(archive, make_plan(files, profile()), {"complete": True})
+            with self.assertRaisesRegex(ValueError, "exact original firmware profile"):
+                cleanup_selection(archive, ["AXMI0.dat"])
+
     def test_exact_intent_and_reserved_helper_identity_are_distinguished(self) -> None:
         bank = helper()
         files = (
@@ -97,7 +154,7 @@ class MaintenanceInventoryTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as temporary:
             archive = Path(temporary) / "recovery.axm"
-            write_archive(archive, make_plan(files, profile()), {"complete": True})
+            write_archive(archive, make_plan(files, profile(19148)), {"complete": True})
             result = cleanup_selection(archive, ["AXMI0.dat", "AXMH0.axf", "AXMH1.axf"])
             self.assertEqual(
                 result["names_utf16_hex"], [files[i].name_utf16.hex() for i in (1, 3, 4)]

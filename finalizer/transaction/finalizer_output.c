@@ -1,5 +1,6 @@
 #include "ax_finalizer_output.h"
 #include "ax_sha256.h"
+#include "aspex_boot.h"
 
 static uint32_t get(const uint8_t* p) {
   return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
@@ -104,7 +105,7 @@ int32_t ax_finalizer_output_init(struct ax_finalizer_output* out,
   copy(out->info, "AXFOUT01", 8);
   put(out->info + 8, 1);
   put(out->info + 12, AX_FINALIZER_OUTPUT_INFO_BYTES);
-  put(out->info + 16, 19148);
+  put(out->info + 16, AX_BOOT_REVISION);
   put(out->info + 20, report->stage);
   put(out->info + 24, 1024);
   put(out->info + 28, 1024);

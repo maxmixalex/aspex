@@ -15,7 +15,7 @@ ARCHIVE_APP_ID = 0x41584447
 MAINTENANCE_CAPABILITIES = 1 | 2 | 32 | 256 | 1024 | 4096
 
 
-def intent_record(data: bytes) -> dict[str, int | str]:
+def intent_record(data: bytes, *, revision: int | None = None) -> dict[str, int | str]:
     """Validate the same fixed AMI1 identity as Bootstrap, including its CRC."""
     if len(data) != 160:
         raise ValueError("Maintenance intent must contain exactly 160 bytes")
@@ -24,7 +24,9 @@ def intent_record(data: bytes) -> dict[str, int | str]:
         fields[:3] != (0x31494D41, 1, 160)
         or not fields[3]
         or not 1 <= fields[4] <= 6
-        or fields[5:7] != (1, 19148)
+        or fields[5] != 1
+        or fields[6] not in (19148, 17818)
+        or (revision is not None and fields[6] != revision)
         or not 128 <= fields[7] <= 0x7FFFFFFF
         or not 0x30000 <= fields[8] <= 0x7FFFFFFF
         or fields[9] > 1
@@ -38,6 +40,7 @@ def intent_record(data: bytes) -> dict[str, int | str]:
     ):
         raise ValueError("Maintenance intent identity, reserved fields or CRC differs")
     return {
+        **({"firmware_revision": fields[6]} if fields[6] != 19148 else {}),
         "sequence": fields[3],
         "phase": fields[4],
         "helper_bytes": fields[7],
@@ -48,7 +51,9 @@ def intent_record(data: bytes) -> dict[str, int | str]:
     }
 
 
-def inspect_maintenance_files(files: tuple[FileRecord, ...]) -> dict[str, dict[str, object]]:
+def inspect_maintenance_files(
+    files: tuple[FileRecord, ...], *, revision: int | None = None
+) -> dict[str, dict[str, object]]:
     """Classify exact names and bytes; recognition never selects a file to delete.
 
     Two current journal slots cannot prove the historical origin of every old
@@ -78,6 +83,14 @@ def inspect_maintenance_files(files: tuple[FileRecord, ...]) -> dict[str, dict[s
                 records[name] = intent_record(item.data)
             except ValueError as error:
                 result[name]["reason"] = str(error)
+    if len({record.get("firmware_revision", 19148) for record in records.values()}) > 1:
+        for name in records:
+            result[name]["reason"] = "Maintenance intents belong to different firmware revisions"
+        records.clear()
+    for name in tuple(records):
+        if revision is not None and records[name].get("firmware_revision", 19148) != revision:
+            result[name]["reason"] = "Maintenance intent differs from the original firmware profile"
+            del records[name]
     if (
         len(records) == 2
         and records[INTENT_NAMES[0]]["sequence"] == records[INTENT_NAMES[1]]["sequence"]

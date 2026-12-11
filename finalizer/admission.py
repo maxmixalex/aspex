@@ -12,6 +12,7 @@ import hashlib
 import struct
 from dataclasses import dataclass
 
+from firmware.layout import ImageLayout, image_layout
 from migration.removal_protocol import Binding, Phase, Record, decode, encode
 from tools.axrt import RuntimeMetadata
 from tools.axrt import parse as parse_axrt
@@ -33,6 +34,18 @@ class Admission:
     code: RuntimeMetadata
     sha256: str
     control_proof: bytes | None
+
+
+def original_layout(admission: Admission) -> ImageLayout:
+    """Bind the executable target to the exact original-image digest in its plan.
+
+    This is an image identity check, not permission to execute or restore it.
+    The generic wire codec also remains usable with synthetic test evidence.
+    """
+    layout = image_layout(admission.code["firmware_revision"])
+    if admission.ready_record.hashes[Binding.ORIGINAL_IMAGE].hex() != layout.original_sha256:
+        raise ValueError("Finalizer executable and original firmware targets differ")
+    return layout
 
 
 def parse(data: bytes) -> Admission:

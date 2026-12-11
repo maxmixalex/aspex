@@ -271,4 +271,5 @@ const char* const ax_shell_strings_zh_cn[AXS_COUNT] = {
     [AXS_USB_RESUME] = "继续",
     [AXS_USB_STOP] = "结束",
     [AXS_USB_PREPARING] = "正在准备 USB 传输",
+    [AXS_DISK_NEEDS_REPAIR] = "磁盘需要修复",
 };

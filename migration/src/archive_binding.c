@@ -1,4 +1,5 @@
 #include "ax_archive_binding.h"
+#include "aspex_boot.h"
 #include "ax_sha256.h"
 #if defined(ASPEX_MAINTENANCE_MODULE)
 #include "maintenance_imports.h"
@@ -148,7 +149,7 @@ int32_t ax_archive_binding_encode(const void* identity, uint32_t identity_bytes,
   copy(data, "AXHNDL01", 8);
   const uint32_t fields[] = {sizeof data,
                              1,
-                             19148,
+                             AX_BOOT_REVISION,
                              id.ordinal,
                              (uint32_t)s->directory,
                              (uint32_t)s->descriptor,
@@ -181,7 +182,7 @@ static int32_t decode_snapshot(const void* data, uint32_t bytes, int32_t directo
     return AX_ARCHIVE_V2_E_RANGE;
   const uint8_t* p = data;
   if (!same(p, "AXHNDL01", 8) || get32(p + 8) != bytes || get32(p + 12) != 1 ||
-      get32(p + 16) != 19148 || directory < 0 || get32(p + 24) != (uint32_t)directory ||
+      get32(p + 16) != AX_BOOT_REVISION || directory < 0 || get32(p + 24) != (uint32_t)directory ||
       get32(p + 28) > 0x7fffffffu || get32(p + 76) || get32(p + 156))
     return AX_ARCHIVE_V2_E_FORMAT;
   struct ax_archive_binding_snapshot s = {.directory = directory,

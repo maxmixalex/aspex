@@ -1,3 +1,4 @@
+#include "stock_profile.h"
 #include "ax_stock_worker_continuity.h"
 #include "stock_boot_quiet_native.h"
 #include "stock_continuity_native.h"
@@ -32,8 +33,8 @@ static int32_t cache_assess(const struct ax_stock_continuity_snapshot* s, uint32
   if ((c[76] == UINT32_MAX && c[73]) ||
       (c[73] && (c[73] < 0x1bd4cu || c[73] > 0x1bdc8u || (c[73] & 3u))))
     return AX_REMOVAL_E_CONFLICT;
-  if (closed && (s->fs_pointer != 0x1f84cu || s->fs_mutex[0] != 0x4d555445u || s->fs_mutex[2] ||
-                 s->nand_mutex[0] != 0x4d555445u || s->nand_mutex[2]))
+  if (closed && (s->fs_pointer != AX_STOCK(FS_MUTEX) || s->fs_mutex[0] != 0x4d555445u ||
+                 s->fs_mutex[2] || s->nand_mutex[0] != 0x4d555445u || s->nand_mutex[2]))
     return AX_REMOVAL_E_CONFLICT;
   uint32_t records = 0, available = 0;
   for (uint32_t i = 0; i < 10; ++i) {
@@ -90,14 +91,14 @@ int32_t ax_stock_continuity_assess(const struct ax_stock_worker_continuity* owne
   const uint32_t* q = s->boot.queues[1];
   if (delivered) {
     if (!(owned & 1u) || !owner->anchored || task[14] || task[20] || task[27] ||
-        task[32] != 0x18ee0u || s->delivered[0] != 0xef339u || s->delivered[1] || q[4] > 8 ||
-        q[5] != 8u - q[4] || q[10] || q[11] || q[8] < 0x18ad0u || q[8] >= 0x18b10u ||
-        q[9] < 0x18ad0u || q[9] >= 0x18b10u || ((q[8] | q[9]) & 7u) ||
+        task[32] != 0x18ee0u || s->delivered[0] != AX_STOCK(DELAYED_FREE_CALLBACK) ||
+        s->delivered[1] || q[4] > 8 || q[5] != 8u - q[4] || q[10] || q[11] || q[8] < 0x18ad0u ||
+        q[8] >= 0x18b10u || q[9] < 0x18ad0u || q[9] >= 0x18b10u || ((q[8] | q[9]) & 7u) ||
         ((q[9] - q[8]) & 63u) != ((q[4] * 8u) & 63u))
       return AX_REMOVAL_E_CONFLICT;
     for (uint32_t i = 0; i < q[4]; ++i) {
       uint32_t at = (((q[8] - 0x18ad0u) / 8u + i) & 7u) * 2u;
-      if (s->ring[at] != 0xef339u || s->ring[at + 1u])
+      if (s->ring[at] != AX_STOCK(DELAYED_FREE_CALLBACK) || s->ring[at + 1u])
         return AX_REMOVAL_E_CONFLICT;
     }
     /* A local validation projection only. Every changed word has its exact

@@ -1,8 +1,38 @@
-"""Pinned Rev19148 profile for the isolated diagnostic fence.
+"""Pinned original profiles for immutable early entry.
 
 These targets are private original-OS ABI entry points, not SDK services.
 The complete original SB digest is mandatory before producing an image.
 """
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from firmware.layout import ImageLayout, image_layout
+
+
+@dataclass(frozen=True)
+class ImmutableProfile:
+    layout: ImageLayout
+    entry_hook: int
+    entry_before: bytes
+
+
+def immutable_profile(revision: int = 19148) -> ImmutableProfile:
+    """Select an exact early-Main hook; this grants no native/physical admission.
+
+    Both sites immediately precede the original cwd call and follow its checked
+    filesystem initialization. Native calls and passive diagnostic observers
+    remain separately bound; the legacy constants below describe Rev19148.
+    """
+    layout = image_layout(revision)
+    hooks = {
+        19148: (0x13B160, bytes.fromhex("98a075f291fe6421")),
+        17818: (0x13B128, bytes.fromhex("98a075f295fe6421")),
+    }
+    address, before = hooks[revision]
+    return ImmutableProfile(layout, address, before)
+
 
 ORIGINAL_SHA = "1eed3bed373d8721d7ba79aa9d217a18fe40e475dff5395ccf532e0d15b26cc5"
 STAGE = "readonly-content-capture-fence-v5"

@@ -6,6 +6,15 @@ The native sampler requires the caller to own exactly one original filesystem mu
 
 The Rev19148 table is pinned to `0x1A704`, with exactly eight 44-byte records and an exclusive end of `0x1A864`. The original FS initializer passes the fixed RAM pool `0x1A6B4`, one drive and eight handles; its pool assignment computes `pool + 80 * drive_count` and publishes that table pointer. The independently replayed 94-file, two-pass trace agrees with this geometry. The earlier 64 MiB debugger observation bound is not a valid native memory contract and is no longer accepted. These table copies cannot address an HVMI page. The original raw-slot API can still perform normal directory-media I/O; this interface does not claim that the entire original call is free of paging or storage access.
 
+Rev17818's intact original image independently gives the same pool geometry:
+its initializer at `0x3B1344` publishes the table through `0x1F87C`, using the
+original loaded drive/handle counts at `0x24064` and `0x24068`. Native admission
+still requires the initialized owner and actual original-system execution.
+The selected C target writes and checks its exact revision in directory-scope
+and handle records. The desktop reader requires every such record to match the
+archive BEGIN revision; mixed-revision streams are rejected. Existing Rev19148
+wire bytes and historical summary hashes remain reproducible.
+
 The pure codec decodes the exact existing v2 identity and open records before accepting the snapshot. The descriptor must be the successful long-name or permitted alias-open result, distinct from the directory descriptor. The real file record must be active and read-only, have both initial cluster fields equal to the SFN's first cluster, have both initial position fields zero, preserve the exact sector/within-sector/drive token and contain the recorded file length. A different directory entry is rejected even when its cluster and content could be identical. Unknown handle bytes are preserved rather than assigned guessed semantics.
 
 The fixed 224-byte `AXHNDL01` record carries the original table geometry, filesystem owner, actual handle bytes, raw SFN and token, and hashes of both input records. Its independent Python decoder repeats the joins. This is evidence validation, not producer authentication or a global writer lease. It also does not prove FAT-chain ownership, directory EOF or complete uninstall. No existing host receipt is upgraded by the presence of the standalone codec.
