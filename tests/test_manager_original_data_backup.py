@@ -336,8 +336,12 @@ class LifecycleTests(unittest.TestCase):
                 self.assertIs(backup, current[0].backup)
                 self.assertIs(census, current[0].census)
                 self.assertIs(container, current[0].container)
-                self.assertEqual(kwargs["original_image"], base / "original/original.sb")
-                self.assertEqual(kwargs["recovery_nand"], base / "original/Rev17818.bin")
+                self.assertEqual(
+                    kwargs["original_image"], (base / "original/original.sb").resolve()
+                )
+                self.assertEqual(
+                    kwargs["recovery_nand"], (base / "original/Rev17818.bin").resolve()
+                )
                 self.assertEqual(kwargs["component"], program.component)
                 self.assertEqual(kwargs["selected_resources"], ["ASPEXUSB.DAT"])
                 self.assertEqual(kwargs["boot_sequence"], 1)
