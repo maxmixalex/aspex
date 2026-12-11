@@ -738,6 +738,7 @@ internal static partial class Contracts
              });
         int arm = vectorPath == null ? 0 : ArmVectors(vectorPath);
         int rom = RomContracts(vectorPath);
+        InfoDiagnosticContracts();
         WorkflowContracts();
         int locations = DevicePathContracts.Run();
         int diagnostics = UsbPathDiagnosticContracts.Run();

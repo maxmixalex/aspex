@@ -148,6 +148,21 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Build separate read-only two-pass review candidate
+        shell: pwsh
+        run: ./hardware/reader/csharp-reader-v2/build-live-ci.ps1 -ArmContracts ./arm-contracts -Backup
+      - name: Retain two-pass candidate for review before hardware admission
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: reader-v2-windows-backup-review-candidate
+          path: |
+            dist/windows-reader-v2-backup-candidate/aspex-reader-backup-candidate.zip
+            dist/windows-reader-v2-backup-candidate/aspex-reader-backup-candidate.zip.sha256
+            dist/windows-reader-v2-backup-candidate/build-receipt.json
+            dist/windows-reader-v2-backup-candidate/validation/*.json
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Retain Windows diagnostics even when a contract fails
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -157,5 +172,6 @@ jobs:
             dist/windows-reader-v2-contracts/validation/*.log
             dist/windows-reader-v2-contracts/validation/*.json
             dist/windows-reader-v2-candidate/validation/*.json
+            dist/windows-reader-v2-backup-candidate/validation/*.json
           if-no-files-found: ignore
           retention-days: 7

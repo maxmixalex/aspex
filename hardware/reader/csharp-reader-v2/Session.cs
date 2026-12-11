@@ -119,12 +119,31 @@ internal sealed class Session : IDisposable
             busy = false;
         }
     }
-    internal Identity Info()
+    internal Identity Info(Action<Dictionary<string, object>> observed = null)
     {
         byte[] payload = Exchange(Operation.Info, 0);
         try
         {
+            // Exchange has already checked the fixed INFO length, frame identity,
+            // sequence, status, padding and both CRCs. Retain the bounded response
+            // before a rejected NAND ID/geometry loses the only physical evidence.
+            if (observed != null)
+                observed(new Dictionary<string, object> {
+                    { "event", "reader-info-response" }, { "payload_bytes", payload.Length },
+                    { "payload_hex", Wire.Hex(payload) }, { "frame_integrity_validated", true },
+                    { "identity_accepted", false }, { "expected_reader_build_id", buildId }
+                });
             Identity identity = new Identity(payload);
+            if (observed != null)
+                observed(new Dictionary<string, object> {
+                    { "event", "reader-info-fields" }, { "nand_id", identity.NandId },
+                    { "reader_build_id", identity.BuildId }, { "main_bytes", identity.MainBytes },
+                    { "spare_bytes", identity.SpareBytes }, { "page_count", identity.PageCount },
+                    { "block_pages", identity.BlockPages }, { "raw_mode", identity.RawMode },
+                    { "pages_read", identity.PagesRead }, { "page_bytes", identity.PageBytes },
+                    { "feature_bytes", identity.FeatureBytes },
+                    { "transport_version", identity.TransportVersion }, { "identity_accepted", false }
+                });
             identity.Require(buildId);
             identified = true;
             return identity;

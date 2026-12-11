@@ -157,3 +157,46 @@ Run the bounded host contracts with:
 ```sh
 python -m unittest tests.test_model_deploy_journal tests.test_model_deploy -q
 ```
+
+## Transfer evidence storage / 传输证据存储
+
+`model_install.py` and `model_deploy.py` now append completed USB transactions,
+DMA staging records and MMIO observations to `usb-events.jsonl`. Completed event
+buffers are released after each transaction, including in detailed capture mode;
+the complete history is never rewritten on each transfer. A nested control
+request retains its unfinished parent SCSI event until the final state is known.
+Periodic `usb-session.json` checkpoints contain metadata and event counts only.
+
+Both successful and failed sessions seal their event journal to gzip, verify its
+readback with streaming SHA-256, and atomically publish its exact hash/counts in
+the session summary before removing the raw journal. An interrupted process or
+failed write retains its raw prefix for inspection. An unsealed log is never
+accepted as a successful transfer, and it does not authorize resuming writes;
+the separate deployment journal above controls that decision. Final failure
+records retain incomplete transactions and failed DMA restoration evidence.
+The update and delta auditors stream the new event records and continue to read
+historical complete JSON logs. Custom short-lived observers using `Host` retain
+their existing in-memory interface unless they request `incremental=True`.
+
+Before the first sector write, each complete baseline read is also saved and
+fsynced as `base-preimage-<drive>.bin`. Its full span, original SB prefix and
+trailing bytes are bound to the transfer record. Delta audits compare each
+replica with its own actual preimage, including non-erased bytes beyond the
+original SB; they reject missing, altered or swapped preimages. Historical
+runs can supply independently recovered `drive-<drive>.bin` files with
+`audit_model_delta.py --recovered-preimages`; both recorded hashes and every
+original read response must match. This option does not alter the old run or
+authorize any write.
+
+模型安装及更新工具将完整 USB 事务、DMA 暂存及 MMIO 观察追加到 JSONL，而非每次传输
+重新写入全部历史；事务完成后释放缓冲区，详细采集也保持有界内存。嵌套控制请求不会
+提前冻结尚未结束的 SCSI 事务。成功与失败会话均以流式散列核验压缩日志，先原子发布
+摘要，再移除原始日志；中断或写入失败保留原始前缀。未封存日志仅供检查，不能证明
+更新成功，也不授予继续写入权限；恢复授权仍由上述独立部署日志决定。失败事务及 DMA
+恢复失败信息保留，审计器兼容历史 JSON，并流式读取新事件记录。
+
+首次扇区写入前，每份系统副本的完整预读内容保存为独立文件并执行 fsync，记录完整
+范围、原始 SB 前缀及尾部散列。增量审计使用各副本实际内容，包括原始 SB 之后非空白
+的字节；缺失、篡改或互换的预读文件均拒绝通过。历史运行可明确提供从原始传输证据
+独立恢复的预读文件，但必须匹配原记录的完整与尾部散列及每次读取响应；此操作不改写
+旧记录，也不授权任何设备写入。

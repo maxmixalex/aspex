@@ -10,7 +10,7 @@ namespace Aspex.ReaderV2
 {
 internal static class FileAcquisition
 {
-    private static string FreshDirectory(string path)
+    internal static string RequireOutput(string path, uint pages)
     {
         if (String.IsNullOrEmpty(path) || !Path.IsPathRooted(path))
             throw new ArgumentException("Use a new absolute output directory");
@@ -23,6 +23,20 @@ internal static class FileAcquisition
         for (DirectoryInfo next = parent; next != null; next = next.Parent)
             if ((next.Attributes & FileAttributes.ReparsePoint) != 0)
                 throw new IOException("Output cannot traverse a reparse point");
+        if (pages == 0 || pages > Wire.Pages)
+            throw new ArgumentOutOfRangeException("pages");
+        string root = Path.GetPathRoot(full);
+        if (root == null || root.StartsWith(@"\\", StringComparison.Ordinal))
+            throw new IOException("Use a normal local disk for the acquisition");
+        var drive = new DriveInfo(root);
+        long required = Math.Max(512L * 1024 * 1024, checked((long)pages * 2112 * 2));
+        if (!drive.IsReady || drive.AvailableFreeSpace < required)
+            throw new IOException("The output disk needs at least 512 MiB free before acquisition");
+        return full;
+    }
+    private static string FreshDirectory(string path, uint pages)
+    {
+        string full = RequireOutput(path, pages);
         Directory.CreateDirectory(full);
         if ((File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0)
             throw new IOException("Output directory became a reparse point");
@@ -50,7 +64,7 @@ internal static class FileAcquisition
         if (first >= Wire.Pages || count == 0 || count > Wire.Pages - first)
             throw new ArgumentOutOfRangeException("count");
         Acquisition.CheckCancelled(cancelled);
-        string directory = FreshDirectory(outputDirectory);
+        string directory = FreshDirectory(outputDirectory, count);
         string firstPart = Path.Combine(directory, "pass1.raw.partial");
         string secondPart = Path.Combine(directory, "pass2.raw.partial");
         string manifestPart = Path.Combine(directory, "receipt.json.partial");

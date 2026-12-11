@@ -116,6 +116,46 @@ internal static partial class Contracts
                  LiveProgram.RequireInfoMode("info");
                  foreach (string mode in new[] { "backup", "INFO", "", null })
                      Reject(() => LiveProgram.RequireInfoMode(mode));
+                 LiveProgram.RequireMode("inspect", true);
+                 LiveProgram.RequireMode("backup", true);
+                 foreach (string mode in new[] { "info", "BACKUP", "", null })
+                     Reject(() => LiveProgram.RequireMode(mode, true));
+             });
+        Case(() =>
+             {
+                 var p = new FixturePlatform();
+                 Reject(() => new ReaderWorkflow().Run(
+                     p, release, ReaderWorkflow.PathHash(p.Before.Path), p.Before.Port,
+                     true, Path.GetTempPath(), 29, () => false, logs.Add, p.Clock));
+                 Check(p.Inventories == 0 && p.Rom.Sent.Count == 0 && p.Opens == 0,
+                       "invalid backup output fails before enumeration or ROM download");
+             });
+        Case(() =>
+             {
+                 string parent = Path.Combine(Path.GetTempPath(), "aspex-backup-contract-" +
+                                              Guid.NewGuid().ToString("N"));
+                 Directory.CreateDirectory(parent);
+                 string output = Path.Combine(parent, "nand");
+                 try
+                 {
+                     var p = new FixturePlatform();
+                     var flow = new ReaderWorkflow();
+                     Reject(() => flow.Run(
+                         p, release, ReaderWorkflow.PathHash(p.Before.Path), p.Before.Port,
+                         true, output, 29, () => p.Reports.Reads == 3, logs.Add, p.Clock));
+                     Check(p.Reports.Reads == 3 && !p.Reports.Stopped && p.Reports.Disposed &&
+                               p.Rom.Disposed && p.Rom.Reads == 1 && p.Opens == 1,
+                           "backup cancellation closes one ROM/reader attempt without hidden STOP or retry");
+                     Check(File.Exists(Path.Combine(output, "pass1.raw.partial")) &&
+                               !File.Exists(Path.Combine(output, "receipt.json")),
+                           "cancelled backup retains partial raw bytes but cannot commit a receipt");
+                     Reject(() => flow.Run(
+                         p, release, ReaderWorkflow.PathHash(p.Before.Path), p.Before.Port,
+                         true, output, 29, () => false, logs.Add, p.Clock));
+                     Check(p.Reports.Reads == 3 && p.Opens == 1,
+                           "a second workflow attempt never reopens or reads the reader");
+                 }
+                 finally { Directory.Delete(parent, true); }
              });
         Case(() =>
              {
@@ -423,12 +463,22 @@ internal static partial class Contracts
                      Reject(() => WorkerSupervisor.Run(
                                 exe, "--worker",
                                 Data.Map("schema", "aspex.reader-v2.reviewed-attempt.v1", "mode",
+#if READER_BACKUP
+                                         "info"),
+#else
                                          "backup"),
+#endif
                                 output, () => false, null, 5000));
                      string raw = output.ToString();
+#if READER_BACKUP
+                     Check(raw.Contains("backup candidate accepts only inspect or backup") &&
+                               raw.Contains("worker-exit"),
+                           "actual backup worker rejects INFO-only mode under its supervisor");
+#else
                      Check(raw.Contains("INFO-only candidate accepts only inspect or info") &&
                                raw.Contains("worker-exit"),
                            "actual live worker rejects backup and exits under its supervisor");
+#endif
                      Check(!raw.Contains("worker-start") && !raw.Contains("hid-capabilities"),
                            "mode rejection precedes payload loading and device enumeration");
                  });

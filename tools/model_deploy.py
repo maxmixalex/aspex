@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import struct
 import sys
 import time
@@ -51,6 +52,7 @@ class DeltaTransfer(TypedDict):
     base_original_sha256: str
     base_actual_span_sha256: str
     base_actual_tail_sha256: str
+    base_preimage_path: str
     changed_sectors: int
     changed_runs: list[SectorRange]
     writes: int
@@ -161,6 +163,14 @@ def transfer(host: Host, base: bytes, target: bytes, proposed: DeltaPlan) -> Non
         observed = read_sectors(host, drive, sectors)
         if observed[: len(base)] != base:
             raise RuntimeError(f"Base mismatch in tag {tag:x}; no sectors were written")
+        preimage = host.out / f"base-preimage-{drive}.bin"
+        with preimage.open("xb") as output:
+            if output.write(observed) != len(observed):
+                raise OSError("Short baseline preimage write")
+            output.flush()
+            os.fsync(output.fileno())
+        if digest(preimage) != sha(observed):
+            raise ValueError("Baseline preimage readback differs from the original drive")
         changed = [
             i
             for i in range(sectors)
@@ -177,6 +187,7 @@ def transfer(host: Host, base: bytes, target: bytes, proposed: DeltaPlan) -> Non
             "base_original_sha256": sha(observed[: len(base)]),
             "base_actual_span_sha256": sha(observed),
             "base_actual_tail_sha256": sha(observed[len(base) :]),
+            "base_preimage_path": preimage.name,
             "changed_sectors": len(changed),
             "changed_runs": ranges(changed),
             "writes": 0,

@@ -174,23 +174,39 @@ internal sealed class Identity
         PageBytes = Wire.Get(data, 48);
         FeatureBytes = Wire.Get(data, 52);
         TransportVersion = Wire.Get(data, 56);
-        Wire.Zero(data, 60, 64);
+        RequireValue("reserved", Wire.Get(data, 60), 0);
+    }
+    private static void RequireValue(string field, uint actual, uint required)
+    {
+        if (actual != required)
+            throw new IOException("Reader INFO " + field + " mismatch: actual=" + actual +
+                                  ", required=" + required);
     }
     internal void Require(string build)
     {
-        if (BuildId != Wire.Hex(Wire.Unhex(build, 16)))
-            throw new IOException("Reader build identity changed");
-        if (!NandId.StartsWith("ecf1009540", StringComparison.Ordinal) || MainBytes != 2048 ||
-            SpareBytes != 64 || PageCount != Wire.Pages || BlockPages != 64 || RawMode != 1 ||
-            PageBytes != Wire.PageBytes || FeatureBytes != Wire.FeatureBytes ||
-            TransportVersion != Wire.Version)
-            throw new IOException("Unknown NAND or incompatible reader geometry/transport");
+        string expectedBuild = Wire.Hex(Wire.Unhex(build, 16));
+        if (BuildId != expectedBuild)
+            throw new IOException("Reader INFO build_id mismatch: actual=" + BuildId +
+                                  ", required=" + expectedBuild);
+        if (!NandId.StartsWith("ecf1009540", StringComparison.Ordinal))
+            throw new IOException("Reader INFO nand_id mismatch: actual=" + NandId +
+                                  ", required_prefix=ecf1009540");
+        RequireValue("main_bytes", MainBytes, 2048);
+        RequireValue("spare_bytes", SpareBytes, 64);
+        RequireValue("page_count", PageCount, Wire.Pages);
+        RequireValue("block_pages", BlockPages, 64);
+        RequireValue("raw_mode", RawMode, 1);
+        RequireValue("page_bytes", PageBytes, Wire.PageBytes);
+        RequireValue("feature_bytes", FeatureBytes, Wire.FeatureBytes);
+        RequireValue("transport_version", TransportVersion, Wire.Version);
     }
     internal void RequireSame(Identity previous, uint expectedReads)
     {
         Require(previous.BuildId);
-        if (NandId != previous.NandId || PagesRead != expectedReads)
-            throw new IOException("Reader identity or page counter changed between passes");
+        if (NandId != previous.NandId)
+            throw new IOException("Reader INFO nand_id changed: actual=" + NandId +
+                                  ", required=" + previous.NandId);
+        RequireValue("pages_read", PagesRead, expectedReads);
     }
 }
 }

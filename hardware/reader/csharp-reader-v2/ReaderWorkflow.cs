@@ -117,6 +117,8 @@ internal sealed class ReaderWorkflow
             throw new ArgumentException("Missing reviewed release or workflow dependencies");
         attempted = true;
         Acquisition.CheckCancelled(cancelled);
+        if (backup)
+            FileAcquisition.RequireOutput(output, Wire.Pages); // Before any device enumeration/download.
         ReaderEndpoint rom = DevicePath.RequireRom(platform.Inventory());
         if (PathHash(rom.Path) != expectedPathHash || rom.Port != expectedPort)
             throw new IOException("ROM identity changed after inspection; start a new review");
@@ -145,11 +147,12 @@ internal sealed class ReaderWorkflow
         {
             Acquisition.CheckCancelled(cancelled);
             Identity info =
-                session.Info(); // Same-handle profile, build and NAND geometry are all required.
+                session.Info(log); // Record observed fields, then require profile/build/NAND geometry.
             log(Data.Map("event", "reader-info-accepted", "reader_build_id", release.Build,
                          "nand_id", info.NandId, "pages_read", info.PagesRead));
             if (info.PagesRead != 0)
-                throw new IOException("A fresh SRAM reader already reports page reads");
+                throw new IOException("Reader INFO pages_read mismatch: actual=" + info.PagesRead +
+                                      ", required=0 for a fresh SRAM reader");
             if (backup)
             {
                 var receipt = FileAcquisition.Run(
