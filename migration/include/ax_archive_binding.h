@@ -76,4 +76,21 @@ int32_t ax_archive_tree_binding_decode_joined(const void*, uint32_t,
                                               const struct ax_archive_binding_join*,
                                               const struct ax_archive_tree_scope*,
                                               struct ax_archive_binding_snapshot*);
+struct ax_archive_binding_tree_locator {
+  struct ax_archive_v2_slot slot;
+  uint8_t identity_sha256[32];
+};
+int32_t ax_archive_binding_tree_locator_decode(const void*, uint32_t,
+                                               struct ax_archive_binding_tree_locator*);
+int32_t ax_archive_binding_encode_tree(const void*, uint32_t, const void*, uint32_t,
+                                       const struct ax_archive_binding_snapshot*,
+                                       const struct ax_archive_tree_scope*,
+                                       const struct ax_archive_binding_tree_locator*, void*,
+                                       uint32_t, uint32_t*);
+int32_t ax_archive_binding_decode_joined_tree(const void*, uint32_t,
+                                              const struct ax_archive_v2_identity*,
+                                              const struct ax_archive_binding_join*,
+                                              const struct ax_archive_tree_scope*,
+                                              const struct ax_archive_binding_tree_locator*,
+                                              struct ax_archive_binding_snapshot*);
 #endif

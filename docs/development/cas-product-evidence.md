@@ -2,10 +2,122 @@
 
 The independent GPL companion has separate host, ARM-provider and original-OS
 model evidence. None of the measurements below represents a physical calculator
-test. Complete mathematics, history, original-object import and final-platform
-acceptance are separate from this focused run.
+test. Each section identifies its own binaries and acceptance boundary;
+historical runs are not relabeled as acceptance of a later combination.
 
-## Frozen production binaries
+## Current Core33 and lazy-notebook combination
+
+The final focused combination used Core `0x30133` and the unchanged
+`cas-notebook-lazy-r2` artifacts on the Rev 19148 original-OS model. Ordinary
+calculator keys exercised the current editor, engine, persistence and display.
+The requested checks completed across three linked runs; this was **not one
+uninterrupted passing run**.
+
+| Check | Observed result |
+|---|---|
+| Calculator decimal-log key with argument `100` | Numeric `2`; the editor serialized `(log(100)/log(10))` |
+| Natural two-dimensional `1/3 + 1/6` | Exact `1/2`, read-only approximate `0.5`, then exact `1/2` |
+| History | Complete fraction input and exact answer recalled |
+| `eigenval(((2,0),(0,3)))` | `((2,0),(0,3))` |
+| `dsolve(d(y(x),x)+y(x),y(x),x)` | `C exp(-x)` |
+| `besselj(1.0,0)` | `0.7651976866` |
+| Unevaluated natural `1/3` draft | Saved, exited and reopened with denominator and cursor restored |
+| Restored draft and Ans | Approximate `0.3333333333`, exact `1/3`, then `1+last` returned `4/3` |
+| Chinese interface | Original language 2 plus saved Shell “Follow original OS” resolved CAS language 2 with native text |
+| Final lifecycle | Full application/Core owner release, preserved original Home, HID and normal saved OFF |
+
+The first run passed the numerical and exact/approximate prefix, then its
+private plan selected the wrong Tools item because it assumed input focus
+instead of the actual result focus. The History assertion failed with
+`function_mode=6` instead of 4. Ordinary failure cleanup still reached normal
+OFF and closed with model exit zero; the overall test remained failed.
+
+The second run cold-booted that exact normal-OFF successor and completed
+History, the three advanced computations, draft restoration and Ans. Its
+Chinese assertion then failed: the original OS was Chinese, but Shell had an
+explicit English preference, so CAS correctly remained English. This was a
+second test-plan assumption failure. Its ordinary cleanup also completed normal
+OFF; its overall report likewise remained failed.
+
+The final **32/32 passing** tail used actual Settings feedback to select and
+save “Follow original OS”. It verified Chinese CAS with the preserved `4/3`
+answer and eight history/notebook entries, then full owner release, Home/HID
+and normal OFF. All three model sessions closed with exit code zero, unchanged
+source seeds and no finalization errors. Those session-close results do not
+convert the first two failed test reports into passes. Already successful math
+was not repeated to repair the private plans.
+
+| Current artifact or receipt | SHA-256 |
+|---|---|
+| Core `0x30133` AXRT | `aa828d3575393a13b73089a38492fc5e5e4cb61dd358a1838d9559badbb8c8f3` |
+| CAS AXF | `86d3bc18325a679523554c2cb6f66ec12472400c5b428f051e6643d389093ba0` |
+| Engine AXRT | `dfe303185e537ee1b3d1514f44f5c887909032879f3e11a62fadc217750439e7` |
+| UI AXRT | `ea1c9ddccbff7e2f3c19daa1f287c526f833683b4fbfd838307af235f3b6a974` |
+| Production build receipt | `4dc0b881022435342dd5615d68210545296b010219ea991faf5654e6f6cfe2db` |
+| Combined checks and separate run outcomes | `7d02574347c789ba7c87565048f22fc3f10b95630f596ff0eb03cae55241ff13` |
+| First failed-plan report | `6c5062db55386c77351b653f1f5d543ba5bc390f41d343e91e41df0e3cd798b8` |
+| Second failed-plan report | `d3b5888d23875a4098f2993e0d51163c5294fbe8860f24c85c030be2d43c49b1` |
+| Final 32-command report | `addf3b28841c502d604375e983fa7bbc4f2e70451b6d6c2f707e1f07ad08a99b` |
+| Final normal-OFF raw NAND | `3ce0646a28a975f6fb3897555f8369527a22eb2ba621e6fbe80e7d21bce72989` |
+
+The preserved, unaltered LCD images show the actual completed presentation of
+the natural fraction and the Chinese interface. Their PNG hashes are
+`ab8d14705cc00c05a95353c36fbe1e68718311f825315043a75f1463b9b325d5`
+and `b5354d75709c5bd162f518e05eff0e90a9cfc97816d71a8fd62179e678bf0e22`.
+They are selected model LCD states, not generated pictures or physical-device
+photographs.
+
+The same lazy-notebook build had already passed its separate 38-command
+save/reopen and lifecycle run. With eight history entries it created no
+temporary backing file. Measured `1+1` response to the first completed display
+presentation was **4.202018–4.206413 guest seconds**, including a 0.060093-second
+engine phase and 2.3379 seconds of durable save work. This remains a visible
+latency limitation; engine-only timing is not the user response time. The final
+combination above makes no new latency claim. The 38-command report hash is
+`0ede16a1f64173b721d1556b15449571a9c1d14f24b109fbe1c722c9f78310c1`.
+
+中文摘要：当前 Core33 与 lazy-notebook-r2 的数学、二维输入、精确/近似、历史、
+Ans、草稿重开和中文界面已按实际按键完成组合检查。前两次分别保留焦点假设和
+语言偏好假设造成的测试计划失败；最后中文设置与退出尾段为 32/32 通过，不能
+合称一次完整流程通过。约 4.2 秒的简单计算首屏响应仍是性能限制。
+
+## Three-policy 24 × 24 matrix measurements
+
+The earlier Core `0x30132` comparison used the same expression
+`det(float(2*unit(24)))`, result `16777216`, and the same Rev 19148 model binary.
+It used separately frozen policy builds. AUTO/RAM and LEGACY ran in native
+execution environments; PAGED ran in the Bridge sandbox, and the later native
+environment was restored separately. These are guest-counter observations
+under different hosts, **not a controlled wall-time speedup or a physical-device
+performance claim**. They do not measure the later Core33 notebook UI above.
+
+| Policy | Guest seconds | Matrix RAM bytes | Backing reads / writes | Engine heap peak / final live bytes |
+|---|---:|---:|---:|---:|
+| AUTO, selected RAM | 1.062422 | 4,608 | 0 / 0 | 13,616 / 0 |
+| New PAGED | 23.075283 | 1,448 | 111 / 9 | 13,616 / 0 |
+| LEGACY paged | 478.063144 | 1,256 | 270 / 154 | 13,616 / 0 |
+
+AUTO used six bounded pressure-retry ticks, totaling 0.431969 guest seconds;
+the two paged runs used none. The RAM and I/O columns describe matrix storage,
+not the whole application. The new pager issued 120 backing operations versus
+424 for LEGACY, using 192 additional matrix RAM bytes. These operation counts
+are directly observed; no cross-host speed multiplier is inferred.
+
+The PAGED determinant body completed before the host-budget stop. That
+33-command run remained incomplete, with no normal-OFF claim; a separate
+26/26 recovery tail completed save/exit, owners and normal OFF without repeating
+the determinant. LEGACY completed its 33/33 run, including a subsequent `1+1`
+and normal OFF, with an unchanged source seed and no finalization errors.
+Its mathematics summary hash is
+`2139c63b2a31476f30424e5d98c1f01b1ea8272ab5e84006fbb5777c47ce5662`;
+the PAGED recovery report hash is
+`78f42b634e0c5b05a0832d0082fb3c7b64bbfc00d859caacf40312fa92ee229b`.
+
+中文说明：三策略的 Guest 时间、分页读写与内存如表保留；宿主环境不同，不将
+时间比值宣称为严格提速。PAGED 的计算主体与恢复关机分别验收，LEGACY 的
+33 步完整通过，均不替代当前 Core33 的界面组合记录。
+
+## Earlier frozen production binaries
 
 The 60-command original-OS model run used Core `0x30121` and these identities:
 

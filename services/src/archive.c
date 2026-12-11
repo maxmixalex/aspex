@@ -23,7 +23,7 @@ struct archive_writer {
   union {
     struct ax_archive_v2_writer v2;
     struct ax_archive_tree_writer tree;
-  };
+  } records;
   char directory[80], stream_path[96], complete_path[96];
   ax_u32 phase, stream_bytes, frames, files, excluded, file_offset, file_size, attributes;
   ax_u32 name_bytes, alias, in_file, ended;
@@ -147,13 +147,20 @@ static void remember_file(struct archive_writer* writer, const struct ax_uninsta
   axl_copy(writer->name, frame->name, frame->name_bytes);
 }
 static int accept_frame(struct archive_writer* writer, const struct ax_uninstall_chunk* frame) {
-  if (writer->begin.format >= 2) {
-    if (!(writer->begin.format == 4 ? ax_archive_tree_accept(&writer->tree, &writer->begin, frame)
-                                    : ax_archive_v2_accept(&writer->v2, &writer->begin, frame)))
+  if (writer->begin.format == 4) {
+    if (!ax_archive_tree_accept(&writer->records.tree, &writer->begin, frame))
       return 0;
-    writer->files = writer->v2.files;
-    writer->excluded = writer->v2.excluded;
-    writer->ended = writer->v2.ended;
+    writer->files = writer->records.tree.files;
+    writer->excluded = writer->records.tree.excluded;
+    writer->ended = writer->records.tree.ended;
+    return 1;
+  }
+  if (writer->begin.format >= 2) {
+    if (!ax_archive_v2_accept(&writer->records.v2, &writer->begin, frame))
+      return 0;
+    writer->files = writer->records.v2.files;
+    writer->excluded = writer->records.v2.excluded;
+    writer->ended = writer->records.v2.ended;
     return 1;
   }
   if (frame->magic != 0x31434d41u || frame->sequence != writer->frames || frame->status ||
@@ -377,7 +384,9 @@ ax_status ax_platform_archive_context(struct ax_service_scope* scope,
    * after initialization rather than spilling another 96-byte value to stack. */
   writer->begin.context = *cold;
   if (cold->helper_version >= 0x30001u) {
-    writer->begin.format = cold->helper_version >= 0x30003u ? cold->helper_version - 0x30000u : 2u;
+    writer->begin.format = cold->helper_version == 0x30004u   ? 4u
+                           : cold->helper_version == 0x30003u ? 3u
+                                                              : 2u;
     writer->begin.magic[7] = (uint8_t)('0' + writer->begin.format);
   }
   append(writer->directory, "/System/Maintenance/");

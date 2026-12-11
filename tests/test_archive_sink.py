@@ -194,7 +194,7 @@ class NativeArchiveSink(unittest.TestCase):
             root = Path(temporary)
             executable = root / "sink"
             subprocess.run(archive_compile_command(executable), check=True, capture_output=True)
-            rows = fixture(revision=19148, backing_bytes=4096 + 8192 * 512)
+            rows = fixture(revision=19148, backing_bytes=4096 + 8192 * 512, payload=b"desktop")
             for name, frames, mode in (
                 ("complete", rows, "--v4"),
                 ("unfinished", rows[:-1], "--v4-incomplete"),

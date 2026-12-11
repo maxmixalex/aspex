@@ -334,3 +334,84 @@ int32_t ax_archive_tree_binding_decode_joined(const void* data, uint32_t bytes,
     copy(output, &s, sizeof s);
   return status;
 }
+
+int32_t ax_archive_binding_tree_locator_decode(const void* data, uint32_t bytes,
+                                               struct ax_archive_binding_tree_locator* output) {
+  if (!data || !output)
+    return AX_ARCHIVE_V2_E_ARGUMENT;
+  struct ax_archive_v2_identity id;
+  int32_t status = ax_archive_v2_identity_decode(data, bytes, &id);
+  if (status)
+    return status;
+  if (id.sfn_slot < 2 || id.slot_count < 2)
+    return AX_ARCHIVE_V2_E_BINDING;
+  const uint8_t* p = (const uint8_t*)data + 144u;
+  struct ax_archive_binding_tree_locator result = {0};
+  result.slot.index = get32(p);
+  result.slot.role = get32(p + 4);
+  result.slot.token_low = get32(p + 8);
+  result.slot.token_high = get32(p + 12);
+  copy(result.slot.raw, p + 16, 32);
+  copy(result.identity_sha256, id.sha256, 32);
+  if (result.slot.index != id.sfn_slot - 1u ||
+      (result.slot.role != AX_ARCHIVE_V2_LFN && result.slot.role != AX_ARCHIVE_V2_OUTER))
+    return AX_ARCHIVE_V2_E_BINDING;
+  copy(output, &result, sizeof result);
+  return 0;
+}
+static int tree_locator_valid(const struct ax_archive_v2_identity* id,
+                              const struct ax_archive_tree_scope* scope,
+                              const struct ax_archive_binding_tree_locator* locator) {
+  if (!id || !scope || !locator || !scope->depth || scope->depth > AX_ARCHIVE_TREE_MAX_DEPTH ||
+      !scope->id || scope->first_cluster < 2 || scope->first_cluster >= 0x0ffffff0u ||
+      scope->descriptor < 2 || scope->descriptor >= 8 || scope->snapshot.phase != 4 ||
+      scope->snapshot.revision != AX_BOOT_REVISION || scope->snapshot.thread != 0xa3c4u ||
+      scope->snapshot.fs_owner != scope->snapshot.thread ||
+      scope->snapshot.first_cluster != scope->first_cluster ||
+      scope->snapshot.parent_cluster != scope->parent_cluster || scope->snapshot.handle[0] != 1 ||
+      (scope->snapshot.handle[1] & 0x80u) ||
+      get32(scope->snapshot.handle + 4) != scope->first_cluster || scope->handle[0] != 1 ||
+      (scope->handle[1] & 0x80u) || scope->handle[2] != 0x11u ||
+      get32(scope->handle + 4) != scope->first_cluster || id->sfn_slot < 2 ||
+      locator->slot.index != id->sfn_slot - 1u ||
+      (locator->slot.role != AX_ARCHIVE_V2_LFN && locator->slot.role != AX_ARCHIVE_V2_OUTER) ||
+      !(locator->slot.token_low | locator->slot.token_high) ||
+      (locator->slot.token_low == id->token_low && locator->slot.token_high == id->token_high) ||
+      (locator->slot.token_high & 0x80000000u) || !same(locator->identity_sha256, id->sha256, 32))
+    return 0;
+  return 1;
+}
+int32_t ax_archive_binding_encode_tree(const void* identity, uint32_t identity_bytes,
+                                       const void* open, uint32_t open_bytes,
+                                       const struct ax_archive_binding_snapshot* sample,
+                                       const struct ax_archive_tree_scope* scope,
+                                       const struct ax_archive_binding_tree_locator* locator,
+                                       void* output, uint32_t capacity, uint32_t* written) {
+  if (!written)
+    return AX_ARCHIVE_V2_E_ARGUMENT;
+  *written = 0;
+  struct ax_archive_v2_identity id;
+  struct ax_archive_binding_tree_locator actual;
+  int32_t status = ax_archive_v2_identity_decode(identity, identity_bytes, &id);
+  if (!status)
+    status = ax_archive_binding_tree_locator_decode(identity, identity_bytes, &actual);
+  if (status)
+    return status;
+  if (!tree_locator_valid(&id, scope, locator) || !same(&actual, locator, sizeof actual))
+    return AX_ARCHIVE_V2_E_BINDING;
+  return ax_archive_tree_binding_encode(identity, identity_bytes, open, open_bytes, sample, scope,
+                                        output, capacity, written);
+}
+int32_t ax_archive_binding_decode_joined_tree(const void* data, uint32_t bytes,
+                                              const struct ax_archive_v2_identity* id,
+                                              const struct ax_archive_binding_join* joined,
+                                              const struct ax_archive_tree_scope* scope,
+                                              const struct ax_archive_binding_tree_locator* locator,
+                                              struct ax_archive_binding_snapshot* output) {
+  if (!joined || !tree_locator_valid(id, scope, locator) ||
+      joined->previous_index != locator->slot.index ||
+      joined->previous[0] != locator->slot.token_low ||
+      joined->previous[1] != locator->slot.token_high)
+    return AX_ARCHIVE_V2_E_BINDING;
+  return ax_archive_tree_binding_decode_joined(data, bytes, id, joined, scope, output);
+}

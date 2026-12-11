@@ -1,3 +1,4 @@
+#include "ax_archive_directory_native.h"
 /* Reuse the real power-live producer/worker fixture, never a fence stub. */
 #define main stock_producer_fixture_main
 #include "stock_producer_fence_test.c"
@@ -751,4 +752,35 @@ int main(void) {
   puts("Stock purge uses real durable journal, live fence, complete inventory and retained native "
        "owners");
   return 0;
+}
+
+/* This existing purge fixture exercises the unchanged root-only verifier.
+ * A CWD/scoped native call here is a regression, never a synthetic success. */
+int32_t ax_archive_directory_native_state(struct ax_archive_directory_state* s) {
+  (void)s;
+  assert(0);
+  return -1;
+}
+int32_t ax_archive_directory_native_cwd(const char* path) {
+  (void)path;
+  assert(0);
+  return -1;
+}
+int32_t ax_archive_directory_native_first(void* entry) {
+  (void)entry;
+  assert(0);
+  return -1;
+}
+int32_t ax_archive_directory_native_close(int32_t descriptor) {
+  (void)descriptor;
+  assert(0);
+  return -1;
+}
+int32_t ax_archive_directory_native_slot(int32_t descriptor, uint32_t index,
+                                         struct ax_archive_v2_slot* slot) {
+  (void)descriptor;
+  (void)index;
+  (void)slot;
+  assert(0);
+  return -1;
 }

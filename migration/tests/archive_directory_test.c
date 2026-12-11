@@ -7,7 +7,8 @@
 #include <string.h>
 
 static struct ax_archive_directory_state state;
-static unsigned mode, calls, slots, cwd_calls;
+static unsigned mode, calls, slots, cwd_calls, first_calls, close_calls;
+#define OWNED_FD 6
 static void put32(uint8_t* p, uint32_t v) {
   for (unsigned i = 0; i < 4; i++)
     p[i] = (uint8_t)(v >> (8 * i));
@@ -29,13 +30,18 @@ static void reset(void) {
   state.table = AX_ARCHIVE_BINDING_TABLE;
   state.count = 8;
   state.handles[0][0] = 1;
-  state.handles[0][2] = 1;
-  mode = calls = slots = cwd_calls = 0;
+  state.handles[0][2] = 0x13;
+  state.handles[3][0] = 1; /* An unrelated live descriptor is retained exactly. */
+  mode = calls = slots = cwd_calls = first_calls = close_calls = 0;
 }
 int32_t ax_archive_directory_native_state(struct ax_archive_directory_state* out) {
   calls++;
   if (mode == 6 && calls == 3)
     state.fs.fs_count = 2;
+  if (mode == 26 && calls == 11)
+    put32(state.handles[0] + 4, 112);
+  if ((mode == 27 || mode == 28) && calls == 3)
+    return -19;
   *out = state;
   return 0;
 }
@@ -52,9 +58,57 @@ int32_t ax_archive_directory_native_cwd(const char* path) {
     put32(state.handles[0] + 4, 112);
   return 0;
 }
-int32_t ax_archive_directory_native_slot(int32_t directory, uint32_t index,
+int32_t ax_archive_directory_native_first(void* entry) {
+  assert(entry);
+  first_calls++;
+  if (mode == 10 || mode == 28)
+    return (int32_t)0xf030501fu; /* Empty directory: native has already closed it. */
+  if (mode == 12)
+    return 1;
+  if (mode == 13)
+    return 8;
+  for (unsigned i = 0; i < 44; i++)
+    state.handles[OWNED_FD][i] = state.handles[0][i];
+  state.handles[OWNED_FD][2] = 0x11;
+  if (mode == 11)
+    return -18; /* Unknown native outcome retains a possibly live fd. */
+  if (mode == 15)
+    put32(state.handles[OWNED_FD] + 4, 112);
+  if (mode == 16)
+    state.handles[OWNED_FD][2] = 0x13;
+  if (mode == 17)
+    state.handles[4][9]++;
+  if (mode == 18)
+    state.fs.fs_owner++;
+  if (mode == 19)
+    state.handles[1][0] = 1;
+  return OWNED_FD;
+}
+int32_t ax_archive_directory_native_close(int32_t descriptor) {
+  assert(descriptor == OWNED_FD && state.handles[descriptor][0]);
+  close_calls++;
+  if (mode == 22)
+    return -21;
+  if (mode != 23)
+    state.handles[descriptor][0] = 0;
+  if (mode == 24)
+    state.handles[4][8]++;
+  if (mode == 25)
+    state.fs.fs_count++;
+  return mode == 29 ? -22 : 0;
+}
+int32_t ax_archive_directory_native_slot(int32_t descriptor, uint32_t index,
                                          struct ax_archive_v2_slot* out) {
-  assert(directory == 3);
+  assert(descriptor == OWNED_FD && state.handles[descriptor][0]);
+  state.handles[descriptor][8]++;
+  state.handles[descriptor][24]++;
+  state.handles[descriptor][36]++;
+  state.handles[descriptor][39]++;
+  if (mode == 20)
+    state.handles[4][8]++;
+  if (mode == 21)
+    state.handles[descriptor][25]++;
+
   slots++;
   if (mode == 5)
     return -10;
@@ -72,53 +126,56 @@ int32_t ax_archive_directory_native_slot(int32_t directory, uint32_t index,
     out->raw[26] = 112;
   if (mode == 9 && slots == 2)
     out->token_low++;
+  if (mode == 30 && index)
+    out->token_high = 0;
+  if (mode == 31)
+    out->role = 2;
   return 0;
-}
-static int32_t capture(const char* path, uint32_t first, uint32_t parent,
-                       struct ax_archive_directory_snapshot* out) {
-  int32_t status = ax_archive_directory_enter_locked(path, first, parent, out);
-  if (status || !first)
-    return status;
-  state.handles[3][0] = 1;
-  state.handles[3][2] = 0x11;
-  put32(state.handles[3] + 4, first);
-  return ax_archive_directory_capture_locked(3, out);
 }
 int main(void) {
   struct ax_archive_directory_snapshot out;
   reset();
-  assert(!capture("A:/RECYCLER", 111, 0, &out));
-  assert(out.phase == 4 && slots == 4 && cwd_calls == 1 && calls == 4);
-  assert(!capture("A:/", 0, 0, &out));
-  assert(out.phase == 4);
-  /* The native give operation retains the previous owner at depth zero. */
+  assert(!ax_archive_directory_capture_locked("A:/RECYCLER", 111, 0, &out));
+  assert(out.phase == 4 && slots == 4 && cwd_calls == 1 && first_calls == 1 && close_calls == 1 &&
+         calls == 11);
+  assert(!ax_archive_directory_capture_locked("A:/", 0, 0, &out));
+  assert(out.phase == 4 && first_calls == 1 && close_calls == 1);
+  /* A released original mutex retains the last owner pointer. Only depth
+   * determines ownership; the native R5 sample had count0 and owner0x1cf78. */
   reset();
-  state.fs.nand_owner = AX_STOCK(MAIN_THREAD);
-  assert(!capture("A:/RECYCLER", 111, 0, &out));
-  assert(out.phase == 4 && state.fs.nand_owner == AX_STOCK(MAIN_THREAD));
+  state.fs.nand_owner = 0x1cf78u;
+  assert(!ax_archive_directory_capture_locked("A:/RECYCLER", 111, 0, &out));
+  assert(out.phase == 4 && cwd_calls == 1);
+  reset();
+  state.fs.nand_owner = 0x1cf78u;
   state.fs.nand_count = 1;
-  assert(capture("A:/RECYCLER", 111, 0, &out));
-  assert(!out.phase);
-  reset();
-  assert(!ax_archive_directory_enter_locked("A:/RECYCLER", 111, 0, &out));
-  assert(out.phase == 2 && !slots);
-  assert(ax_archive_directory_capture_locked(0, &out));
-  assert(ax_archive_directory_capture_locked(1, &out));
-  assert(ax_archive_directory_capture_locked(3, &out));
-  assert(!slots);
+  assert(ax_archive_directory_capture_locked("A:/RECYCLER", 111, 0, &out));
+  assert(!out.phase && !cwd_calls);
   const char* invalid[] = {"",        "A:",      "B:/RECYCLER",  "RECYCLER",  "A:/..",
                            "A:/BAD/", "A:/A//B", "A:/RECYCLERX", "A:/A.LONG", "A:/A?",
                            "A:/A:B",  "A:/A+B",  "A:/A\\B"};
   for (unsigned i = 0; i < sizeof invalid / sizeof invalid[0]; i++) {
     reset();
-    assert(capture(invalid[i], 111, 0, &out));
+    assert(ax_archive_directory_capture_locked(invalid[i], 111, 0, &out));
     assert(!cwd_calls && !out.phase);
   }
   for (unsigned i = 1; i <= 9; i++) {
     reset();
     mode = i;
-    assert(capture("A:/RECYCLER", 111, 0, &out));
+    assert(ax_archive_directory_capture_locked("A:/RECYCLER", 111, 0, &out));
     assert(out.phase && out.phase < 4 && cwd_calls == 1);
+  }
+  for (unsigned i = 10; i <= 31; i++) {
+    reset();
+    mode = i;
+    if (i == 14)
+      state.handles[OWNED_FD][0] = 1;
+    assert(ax_archive_directory_capture_locked("A:/RECYCLER", 111, 0, &out));
+    assert(out.phase >= 2 && out.phase < 4 && first_calls == 1 && cwd_calls == 1);
+    assert(close_calls == ((i >= 22 && i <= 26) || i == 29 ? 1u : 0u));
+    if (i == 10 || i == 11 || i == 12 || i == 13 || i == 28)
+      assert(calls == 3 && slots == 0);
+    assert(state.fs.fs_count); /* The primitive never releases the outer lease. */
   }
   for (unsigned i = 0; i < 5; i++) {
     reset();
@@ -132,7 +189,7 @@ int main(void) {
       state.fs.nand_count = 1;
     if (i == 4)
       state.table++;
-    assert(capture("A:/RECYCLER", 111, 0, &out));
+    assert(ax_archive_directory_capture_locked("A:/RECYCLER", 111, 0, &out));
     assert(!out.phase && !cwd_calls);
   }
   puts(

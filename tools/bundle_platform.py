@@ -24,6 +24,13 @@ from urllib.parse import quote, unquote, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from apps.generate_resources import resource_bytes
+from firmware.compatibility import load_profile, profile_path
+from reproduce import (
+    ARCHIVE_HELPER_BASENAME,
+    ARCHIVE_HELPER_MODE,
+    ARCHIVE_PROTOCOL_FORMAT,
+    native_profile_budget,
+)
 from runtime.tools.axf import parse as parse_application
 from sdk.build_libraries import HEADERS as LIBRARY_HEADERS
 from sdk.build_libraries import LIBRARIES
@@ -189,30 +196,85 @@ ARCHIVE_HOST_FILES = (
     "migration/msc_v2.py",
     "migration/msc_v2_records.py",
     "migration/msc_handle_binding.py",
+    "migration/msc_tree.py",
     "migration/msc_tree_records.py",
     "migration/msc_tree_stream.py",
-    "migration/msc_tree.py",
+    "migration/msc_v4.py",
     "migration/removal_protocol.py",
     "migration/journal_inspect.py",
     "migration/snapshot.py",
     "tools/json_data.py",
 )
 ARCHIVE_HELPER_SOURCES = (
-    "migration/src/stock19148.c",
     "apps/app.ld",
     "bootstrap/include/aspex_boot.h",
+    "bootstrap/include/ax_sha256.h",
+    "bootstrap/src/sha256.c",
+    "integration/support.c",
+    "migration/include/ax_archive_binding.h",
+    "migration/include/ax_archive_cache17818.h",
+    "migration/include/ax_archive_cache_read.h",
+    "migration/include/ax_archive_cache_read_native.h",
+    "migration/include/ax_archive_directory.h",
+    "migration/include/ax_archive_directory_native.h",
+    "migration/include/ax_archive_empty.h",
+    "migration/include/ax_archive_empty_proof.h",
+    "migration/include/ax_archive_fs_owner.h",
+    "migration/include/ax_archive_fs_owner_native.h",
+    "migration/include/ax_archive_tree.h",
+    "migration/include/ax_archive_usb_ui.h",
+    "migration/include/ax_archive_v2.h",
     "migration/include/ax_migration.h",
     "migration/include/ax_msc_archive.h",
     "migration/include/ax_uninstall.h",
+    "migration/src/archive_binding.c",
+    "migration/src/archive_binding_native.c",
+    "migration/src/archive_cache_read.c",
+    "migration/src/archive_cache_read_native.c",
+    "migration/src/archive_directory.c",
+    "migration/src/archive_directory_native.c",
+    "migration/src/archive_empty.c",
+    "migration/src/archive_fs_owner.c",
+    "migration/src/archive_fs_owner_native.c",
+    "migration/src/archive_stock19148.c",
+    "migration/src/archive_tree.c",
+    "migration/src/archive_tree_empty_producer.h",
+    "migration/src/archive_tree_producer.h",
+    "migration/src/archive_usb_ui.c",
+    "migration/src/archive_v2.c",
     "runtime/include/ax_diagnostic.h",
-    "services/include/aspex.h",
-    "services/include/stock_profile.h",
-    "services/include/stock19148_profile.h",
-    "services/include/stock17818_profile.h",
-    "services/include/stock_assembly_profile.h",
+    "runtime/include/ax_storage_view.h",
+    "sdk/include/aspex_display.h",
+    "sdk/include/aspex_lcd.h",
+    "sdk/include/aspex_services.h",
+    "sdk/include/aspex_system_information_service.h",
     "sdk/include/aspex_text.h",
+    "sdk/include/aspex_text_service.h",
+    "sdk/include/aspex_unicode.h",
+    "sdk/include/ax_ui.h",
+    "sdk/src/ax_ui.c",
+    "sdk/src/unicode.c",
+    "services/include/aspex.h",
+    "services/include/ax_decimal.h",
+    "services/include/lcd19148.h",
+    "services/include/stock17818_profile.h",
+    "services/include/stock19148_profile.h",
+    "services/include/stock_assembly_profile.h",
+    "services/include/stock_profile.h",
+    "services/include/text19148.h",
+    "services/include/text_services.h",
+    "services/src/text19148.c",
+    "services/src/text19148_call.c",
 )
-ARCHIVE_FEATURES = ["archive-only-v1", "startup-diagnostic-v1", "fat-archive-sink-v1"]
+ARCHIVE_FEATURES = [
+    "archive-only-v4",
+    "startup-diagnostic-v1",
+    "fat-archive-sink-v4",
+    "raw-directory-observations-v2",
+    "copied-font-usb-ui-v1",
+    "checked-fs-owner-v1",
+    "original-open-handle-binding-v1",
+]
 
 
 def sha256(data: bytes) -> str:
@@ -975,16 +1037,16 @@ def validate_archive_helper(data: bytes, report: dict[str, object]) -> None:
     parsed = parse_application(data).metadata
     if (
         report.get("schema") != "aspex.native-migration-helper.v1"
-        or report.get("mode") != "archive"
+        or report.get("mode") != ARCHIVE_HELPER_MODE
         or report.get("features") != ARCHIVE_FEATURES
-        or report.get("artifact") != "aspex-original-archive.axf"
+        or report.get("artifact") != ARCHIVE_HELPER_BASENAME + ".axf"
         or report.get("physical_device_acceptance") is not False
         or report.get("original_os_execution_in_this_build") is not False
         or report.get("artifact_sha256") != sha256(data)
         or parsed["app_id"] != 0x41584447
-        or parsed["app_version"] < 0x30000
+        or parsed["app_version"] != 0x30004
         or parsed["abi"] != 0x10004
-        or parsed["min_core"] != 0x10004
+        or parsed["min_core"] != 0x10007
         or parsed["capabilities"] != 1058
         or parsed["entry_kind"] != 1
     ):
@@ -1010,7 +1072,8 @@ def maintenance_entries(
     contract = object_value(reproduction.get("archive_helper"), "archive helper reproduction")
     report = load_object(build_dir / "archive-helper/build.json")
     if (
-        contract.get("mode") != "archive"
+        contract.get("mode") != ARCHIVE_HELPER_MODE
+        or contract.get("protocol_format") != ARCHIVE_PROTOCOL_FORMAT
         or contract.get("report") != "archive-helper/build.json"
         or contract.get("artifact_sha256") != report.get("artifact_sha256")
         or contract.get("original_os_execution_in_this_build") is not False
@@ -1029,7 +1092,7 @@ def maintenance_entries(
         ("axf", "artifact_sha256", "maintenance/aspex-original-archive.axf"),
         ("elf", "elf_sha256", "symbols/aspex-original-archive.elf"),
     ):
-        relative = "archive-helper/aspex-original-archive." + extension
+        relative = "archive-helper/" + ARCHIVE_HELPER_BASENAME + "." + extension
         if hashes.get(relative) != report.get(key):
             raise ValueError("The archive helper artifact differs from its reproduction receipt")
         entries[destination] = verified(build_dir / relative, report[key])
@@ -1046,6 +1109,9 @@ def maintenance_entries(
     entries.update(host)
     return {
         "schema": "aspex.archive-tools.v1",
+        "mode": ARCHIVE_HELPER_MODE,
+        "protocol_format": ARCHIVE_PROTOCOL_FORMAT,
+        "source_artifact": ARCHIVE_HELPER_BASENAME + ".axf",
         "helper": "maintenance/aspex-original-archive.axf",
         "helper_report": "maintenance/build.json",
         "helper_sha256": report["artifact_sha256"],
@@ -1106,9 +1172,6 @@ def collect(
     module = artifact("runtime/aspex-runtime.axrt", "runtime/aspex-runtime.axrt", runtime["sha256"])
     parsed_runtime = release_runtime(module, module_version)
     if tuple(int(part) for part in version.split(".")) >= (3, 1, 0):
-        from firmware.compatibility import load_profile, profile_path
-        from reproduce import native_profile_budget
-
         revision = parsed_runtime["firmware_revision"]
         profile = load_profile(revision)
         if (
@@ -1347,6 +1410,9 @@ def verify_archived_maintenance(
     contract = object_value(record.get("archive_tools"), "archive tools receipt")
     if (
         contract.get("schema") != "aspex.archive-tools.v1"
+        or contract.get("mode") != ARCHIVE_HELPER_MODE
+        or contract.get("protocol_format") != ARCHIVE_PROTOCOL_FORMAT
+        or contract.get("source_artifact") != ARCHIVE_HELPER_BASENAME + ".axf"
         or contract.get("helper") != "maintenance/aspex-original-archive.axf"
         or contract.get("helper_report") != "maintenance/build.json"
         or contract.get("conversion_authorized") is not False

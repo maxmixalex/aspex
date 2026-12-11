@@ -19,6 +19,9 @@ from tests.test_msc_v2 import fixture as v2_fixture
 from tests.test_msc_v3 import begin_v3
 from tests.test_msc_v3 import finish as v3_finish
 from tests.test_msc_v3 import fixture as v3_fixture
+from tests.test_msc_v4 import begin_v4
+from tests.test_msc_v4 import finish as v4_finish
+from tests.test_msc_v4 import fixture as v4_fixture
 from tests.test_platform_bundle import archive_at, native_members
 from tools.bundle_platform import (
     ARCHIVE_FEATURES,
@@ -32,19 +35,19 @@ from tools.bundle_platform import (
 )
 
 
-def helper_fixture() -> tuple[bytes, dict[str, object]]:
-    data = bytearray(executable(version=0x30000))
+def helper_fixture(version: int = 0x30004) -> tuple[bytes, dict[str, object]]:
+    data = bytearray(executable(version=version))
     header = list(HEADER.unpack_from(data))
-    header[4] = header[6] = 0x10004
+    header[4], header[6] = 0x10004, 0x10007
     header[7], header[9] = 0x41584447, 1058
     data[:128] = HEADER.pack(*header)
     struct.pack_into("<I", data, 84, checksum(data))
     result = bytes(data)
     return result, {
         "schema": "aspex.native-migration-helper.v1",
-        "mode": "archive",
+        "mode": "archive-v4",
         "features": list(ARCHIVE_FEATURES),
-        "artifact": "aspex-original-archive.axf",
+        "artifact": "aspex-original-archive-v4.axf",
         "artifact_sha256": sha256(result),
         "elf_sha256": sha256(b"unexecuted ELF fixture"),
         "physical_device_acceptance": False,
@@ -65,19 +68,20 @@ def built_fixture(root: Path) -> dict[str, object]:
     data, helper = helper_fixture()
     directory = root / "archive-helper"
     directory.mkdir()
-    (directory / "aspex-original-archive.axf").write_bytes(data)
-    (directory / "aspex-original-archive.elf").write_bytes(b"unexecuted ELF fixture")
+    (directory / "aspex-original-archive-v4.axf").write_bytes(data)
+    (directory / "aspex-original-archive-v4.elf").write_bytes(b"unexecuted ELF fixture")
     (directory / "build.json").write_text(json.dumps(helper))
     return {
         "archive_helper": {
-            "mode": "archive",
+            "mode": "archive-v4",
+            "protocol_format": 4,
             "report": "archive-helper/build.json",
             "artifact_sha256": sha256(data),
             "original_os_execution_in_this_build": False,
         },
         "deliverable_sha256": {
-            "archive-helper/aspex-original-archive.axf": sha256(data),
-            "archive-helper/aspex-original-archive.elf": helper["elf_sha256"],
+            "archive-helper/aspex-original-archive-v4.axf": sha256(data),
+            "archive-helper/aspex-original-archive-v4.elf": helper["elf_sha256"],
         },
     }
 
@@ -88,6 +92,9 @@ class ArchiveDistribution(unittest.TestCase):
 
     def test_extracted_tool_binds_and_verifies_v3_on_a_separate_filesystem(self) -> None:
         self.check_extracted_copy(3)
+
+    def test_extracted_tool_replays_complete_v4_tree_on_a_separate_filesystem(self) -> None:
+        self.check_extracted_copy(4)
 
     def check_extracted_copy(self, version: int) -> None:
         external_root = Path("/dev/shm")
@@ -104,11 +111,17 @@ class ArchiveDistribution(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)
             mount = root / "mounted"
-            begin = begin_v2() if version == 2 else begin_v3()
+            begin = begin_v2() if version == 2 else begin_v3() if version == 3 else begin_v4()
             capture = Path("System/Maintenance") / decode_begin(begin).directory
             directory = mount / capture
             directory.mkdir(parents=True)
-            stream, complete = finish(v2_fixture(), 3) if version == 2 else v3_finish(v3_fixture())
+            stream, complete = (
+                finish(v2_fixture(), 3)
+                if version == 2
+                else v3_finish(v3_fixture())
+                if version == 3
+                else v4_finish(v4_fixture())
+            )
             (directory / "native.axs").write_bytes(stream)
             (directory / "complete.axc").write_bytes(complete)
             (mount / "阅读.txt").write_bytes(b"shared logical file")
@@ -147,14 +160,25 @@ class ArchiveDistribution(unittest.TestCase):
                     result["receipt"]["native"]["schema"], f"aspex.msc-native-summary.v{version}"
                 )
                 self.assertEqual(
-                    result["receipt"]["native"]["opened_handle_to_raw_slot_proven"], version == 3
+                    result["receipt"]["native"]["opened_handle_to_raw_slot_proven"], version >= 3
                 )
                 rows = [
                     json.loads(row)
                     for row in (output / "native/manifest.jsonl").read_text().splitlines()
                 ]
-                self.assertNotEqual(rows[0]["raw_identity_sha256"], rows[1]["raw_identity_sha256"])
-                self.assertEqual(rows[0]["sha256"], rows[1]["sha256"])
+                if version < 4:
+                    self.assertNotEqual(
+                        rows[0]["raw_identity_sha256"], rows[1]["raw_identity_sha256"]
+                    )
+                    self.assertEqual(rows[0]["sha256"], rows[1]["sha256"])
+                else:
+                    files = [row for row in rows if row["kind"] == "file"]
+                    self.assertEqual(len(files), 1)
+                    self.assertEqual(files[0]["handle_binding_version"], 2)
+                    self.assertEqual((output / "native/00000002.dat").read_bytes(), b"content")
+                    self.assertEqual(
+                        result["receipt"]["native"]["archived_original_directories"], 2
+                    )
                 if version == 3:
                     self.assertEqual(result["receipt"]["native"]["handle_bindings"], 3)
                     self.assertFalse(result["receipt"]["native"]["deletion_authorized"])
@@ -198,7 +222,9 @@ class ArchiveDistribution(unittest.TestCase):
                         "Original descriptor table or filesystem owner differs", rejected.stderr
                     )
                     self.assertFalse((rejected_output / "receipt.json").exists())
-                (output / "native/00000001.dat").write_bytes(b"changed")
+                (
+                    output / ("native/00000002.dat" if version == 4 else "native/00000001.dat")
+                ).write_bytes(b"changed")
                 corrupted = run("verify", str(output), "--receipt-sha256", result["receipt_sha256"])
                 self.assertNotEqual(corrupted.returncode, 0)
             after = {
@@ -256,6 +282,8 @@ class ArchiveDistribution(unittest.TestCase):
         validate_archive_helper(data, report)
         for key, value in (
             ("mode", "uninstall"),
+            ("mode", "archive"),
+            ("mode", "archive-v3"),
             ("features", ["canonical-platform-removal-v1"]),
             ("physical_device_acceptance", True),
             ("original_os_execution_in_this_build", True),
@@ -264,6 +292,10 @@ class ArchiveDistribution(unittest.TestCase):
         ):
             with self.subTest(field=key), self.assertRaises(ValueError):
                 validate_archive_helper(data, {**report, key: value})
+        for version in (0x30000, 0x30003, 0x30005):
+            other_data, other_report = helper_fixture(version)
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                validate_archive_helper(other_data, other_report)
         other = executable(version=0x30000)
         with self.assertRaisesRegex(ValueError, "read-only"):
             validate_archive_helper(other, {**report, "artifact_sha256": sha256(other)})
@@ -272,7 +304,7 @@ class ArchiveDistribution(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             reproduced = built_fixture(root)
-            artifact = root / "archive-helper/aspex-original-archive.axf"
+            artifact = root / "archive-helper/aspex-original-archive-v4.axf"
             data = artifact.read_bytes()
             artifact.write_bytes(data + b"changed")
             with self.assertRaisesRegex(ValueError, "checksum"):
@@ -280,7 +312,7 @@ class ArchiveDistribution(unittest.TestCase):
             artifact.write_bytes(data)
             report_path = root / "archive-helper/build.json"
             report = json.loads(report_path.read_text())
-            report["source_sha256"]["migration/src/stock19148.c"] = "0" * 64
+            report["source_sha256"]["migration/src/archive_stock19148.c"] = "0" * 64
             report_path.write_text(json.dumps(report))
             with self.assertRaisesRegex(ValueError, "checksum"):
                 maintenance_entries(root, reproduced)
@@ -296,7 +328,7 @@ class ArchiveDistribution(unittest.TestCase):
             path = root / "platform.zip"
             archive_at(path, members, version="3.0.0")
             verify_archive(path)
-            for name in ("snapshot.py", "msc_handle_binding.py"):
+            for name in ("snapshot.py", "msc_handle_binding.py", "msc_v4.py"):
                 missing = dict(members)
                 del missing["maintenance/host/migration/" + name]
                 archive_at(path, missing, version="3.0.0")

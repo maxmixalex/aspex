@@ -43,11 +43,15 @@ from tests.test_archive_binding import (
     shared_compile_command as archive_binding_shared_compile_command,
 )
 from tests.test_archive_binding_arm import compile_command as archive_binding_arm_compile_command
+from tests.test_archive_cache_read import compile_command as archive_cache_read_compile_command
 from tests.test_archive_directory import compile_command as archive_directory_compile_command
 from tests.test_archive_fs_owner import compile_command as archive_fs_owner_compile_command
 from tests.test_archive_fs_owner_arm import compile_command as archive_fs_owner_arm_compile_command
 from tests.test_archive_sink import archive_compile_command
 from tests.test_archive_tree import compile_command as archive_tree_compile_command
+from tests.test_archive_tree_producer import (
+    compile_trial_command as archive_tree_producer_compile_command,
+)
 from tests.test_archive_ui_arm import compile_command as archive_ui_arm_compile_command
 from tests.test_archive_usb_ui import archive_ui_compile_command
 from tests.test_capsule_channel import compile_command as capsule_channel_compile_command
@@ -59,6 +63,7 @@ from tests.test_finalizer_content import compile_command as fence_content_compil
 from tests.test_finalizer_fence import compile_command as fence_compile_command
 from tests.test_finalizer_file_probe import compile_command as fence_file_compile_command
 from tests.test_finalizer_output import compile_command as finalizer_output_compile_command
+from tests.test_finalizer_plan_native import compile_plan_command as finalizer_plan_compile_command
 from tests.test_finalizer_probe import compile_command as fence_probe_compile_command
 from tests.test_finalizer_recovery import compile_command as finalizer_recovery_compile_command
 from tests.test_graphics_services import compile_command as graphics_compile_command
@@ -69,6 +74,7 @@ from tests.test_maintenance_lease import compile_command as maintenance_lease_co
 from tests.test_module_resource import compile_command as module_resource_compile_command
 from tests.test_msc_tree_native import compile_command as msc_tree_compile_command
 from tests.test_msc_v3 import compile_command as archive_v3_compile_command
+from tests.test_msc_v4 import compile_command as archive_v4_compile_command
 from tests.test_objects import compile_command as objects_compile_command
 from tests.test_objects_backing import compile_command as objects_backing_compile_command
 from tests.test_platform import platform_compile_command
@@ -87,9 +93,11 @@ from tests.test_shell_settings import compile_command as settings_compile_comman
 from tests.test_stock_boot_quiet import compile_command as stock_boot_quiet_compile_command
 from tests.test_stock_chain import compile_command as stock_chain_compile_command
 from tests.test_stock_chain import compile_trial_command as stock_chain_trial_compile_command
+from tests.test_stock_empty import compile_command as stock_empty_compile_command
 from tests.test_stock_file_proof import compile_command as stock_file_proof_compile_command
 from tests.test_stock_fs_borrow import compile_command as stock_fs_borrow_compile_command
 from tests.test_stock_inventory import compile_command as stock_inventory_compile_command
+from tests.test_stock_inventory_tree import compile_command as stock_inventory_tree_compile_command
 from tests.test_stock_journal import compile_command as stock_journal_compile_command
 from tests.test_stock_journal_native_arm import (
     compile_command as stock_journal_native_arm_compile_command,
@@ -875,6 +883,10 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(stock_chain_trial_compile_command(output / "analysis-stock-chain-trial"))
     result.append(stock_journal_compile_command(output / "analysis-stock-journal"))
     result.append(stock_inventory_compile_command(output / "analysis-stock-inventory"))
+    result.append(finalizer_plan_compile_command(output / "analysis-finalizer-plan"))
+    result.append(stock_inventory_tree_compile_command(output / "analysis-stock-inventory-tree"))
+    result.append(stock_empty_compile_command(output / "analysis-stock-empty"))
+    result.append(archive_cache_read_compile_command(output / "analysis-archive-cache-read"))
     result.append(stock_purge_compile_command(output / "analysis-stock-purge"))
     result.append(stock_fs_borrow_compile_command(output / "analysis-stock-fs-borrow"))
     result.append(stock_file_proof_compile_command(output / "analysis-stock-file-proof"))
@@ -891,10 +903,12 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(archive_binding_compile_command(output / "analysis-archive-binding"))
     result.append(archive_directory_compile_command(output / "analysis-archive-directory"))
     result.append(archive_tree_compile_command(output / "analysis-archive-tree"))
+    result.append(archive_tree_producer_compile_command(output / "analysis-archive-tree-producer"))
     result.append(archive_fs_owner_compile_command(output / "analysis-archive-fs-owner"))
     result.append(archive_binding_shared_compile_command(output / "analysis-archive-binding.so"))
     result.append(archive_v2_compile_command(output / "analysis-archive-v2-codec"))
     result.append(archive_v3_compile_command(output / "analysis-archive-v3-codec"))
+    result.append(archive_v4_compile_command(output / "analysis-archive-v4-service"))
     result.append(archive_v3_compile_command(output / "analysis-archive-v3-codec.so", shared=True))
     result.append(msc_tree_compile_command(output / "analysis-msc-tree"))
     result.append(shell_compile_command(output / "analysis-shell"))
@@ -1414,6 +1428,15 @@ def test_contracts(output: Path, env: dict[str, str]) -> None:
             ],
             env,
         )
+    run(
+        [
+            sys.executable,
+            "bootstrap/tests/check_recovery_update.py",
+            "--out",
+            str(output / "bootstrap-recovery-update/recovery-update.json"),
+        ],
+        env,
+    )
     run(
         [
             sys.executable,

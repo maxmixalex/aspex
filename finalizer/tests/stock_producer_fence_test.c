@@ -12,6 +12,7 @@ static struct ax_stock_producer_fence fence;
 static struct ax_stock_journal journal;
 static uint32_t locked, captures, writes, suspends, resumes, waits, drain_after;
 static uint32_t fail_enter, fail_capture, fail_write, latched_after_write, timer_after_write;
+static uint32_t lcd_after_write, lcd_other_change, lcd_worker_change, lcd_after_restore_change;
 static uint32_t source_log[128], value_log[128];
 static const uint32_t enabled[] = {0, 3, 45, 46, 63};
 
@@ -89,6 +90,7 @@ static void setup(void) {
   current.usb[17] = 0x200020u;
   locked = captures = writes = suspends = resumes = waits = drain_after = 0;
   fail_enter = fail_capture = fail_write = latched_after_write = timer_after_write = 0;
+  lcd_after_write = lcd_other_change = lcd_worker_change = lcd_after_restore_change = 0;
 }
 static void retired_last_slot(void) {
   struct ax_stock_continuity_snapshot* w = &current.workers;
@@ -159,6 +161,25 @@ int32_t ax_spf_enable(uint32_t source, uint32_t value) {
     current.debug = 0x10004u;
     current.vector = 45;
   }
+  if (writes == lcd_after_write) {
+    current.debug = 0x08010004u;
+    current.vector = 30;
+    current.raw[0] |= 1u << 30;
+    uint32_t* other[] = {&current.protection_power[2],
+                         &current.workers.fs_mutex[2],
+                         &current.timer_globals[10],
+                         &current.irq_handlers[60],
+                         &current.usb[0],
+                         &current.protection_events[1],
+                         &current.raw[1],
+                         &current.priority[11]};
+    if (lcd_other_change)
+      *other[lcd_other_change - 1u] ^= 1;
+    if (lcd_worker_change)
+      worker.initialized = 1;
+  }
+  if (value && writes == lcd_after_restore_change)
+    current.protection_power[2] ^= 1;
   /* The call may have changed hardware before reporting an unknown result. */
   return writes == fail_write ? -1 : (int32_t)((before >> 2) & 1u);
 }
@@ -498,7 +519,83 @@ static void output_power_profile(void) {
   assert(!ax_stock_producer_output_assess(&fence, &current));
 }
 #endif
+
+static void cancelled_power_acquisition(void) {
+  /* The power-live path masks LCD first; cancellation restores only its
+   * known-owned sources in the established descending source order. */
+  const uint32_t first[] = {30, 0, 3};
+  const uint32_t restored[3][3] = {{30, 0, 0}, {30, 0, 0}, {30, 3, 0}};
+  for (uint32_t at = 1; at <= 3; ++at) {
+    power_profile();
+    lcd_after_write = at;
+    assert(ax_stock_producer_acquire_power_live(&fence, &worker) == AX_REMOVAL_E_CONFLICT);
+    assert(ax_stock_producer_acquisition_cancelled(&fence));
+    assert(!locked && !suspends && !resumes && !waits && writes == 2u * at);
+    assert(!fence.owned[0] && !fence.owned[1]);
+    assert(fence.restore_attempted[0] == fence.attempted[0]);
+    assert(fence.restored[0] == fence.attempted[0]);
+    assert(current.debug == 0x08010004u && current.vector == 30 && current.raw[0] == (1u << 30));
+    for (uint32_t i = 0; i < at; ++i) {
+      assert(source_log[i] == first[i] && !value_log[i]);
+      assert(source_log[at + i] == restored[at - 1u][i] && value_log[at + i] == 1);
+    }
+    for (uint32_t i = 32; i <= 35; ++i)
+      assert(priority_value(i) == 5);
+    assert(ax_stock_producer_assess(&fence, &current, 0) == AX_REMOVAL_E_CONFLICT);
+    poison();
+  }
+  for (uint32_t changed = 1; changed <= 8; ++changed) {
+    power_profile();
+    lcd_after_write = 3;
+    lcd_other_change = changed;
+    assert(ax_stock_producer_acquire_power_live(&fence, &worker) < 0);
+    assert(writes == 3 && !fence.released && !fence.restore_attempted[0] &&
+           !ax_stock_producer_acquisition_cancelled(&fence));
+    poison();
+  }
+  power_profile();
+  lcd_after_write = 3;
+  lcd_worker_change = 1;
+  assert(ax_stock_producer_acquire_power_live(&fence, &worker) < 0);
+  assert(writes == 3 && !fence.released && !ax_stock_producer_acquisition_cancelled(&fence));
+  poison();
+  power_profile();
+  lcd_after_write = fail_write = 3;
+  assert(ax_stock_producer_acquire_power_live(&fence, &worker) == AX_REMOVAL_E_IO);
+  assert(writes == 3 && fence.owned[0] == ((1u << 30) | 1u) && !fence.restore_attempted[0] &&
+         !ax_stock_producer_acquisition_cancelled(&fence));
+  poison();
+  for (uint32_t at = 1; at <= 3; ++at) {
+    power_profile();
+    lcd_after_write = 3;
+    fail_write = 3u + at;
+    assert(ax_stock_producer_acquire_power_live(&fence, &worker) == AX_REMOVAL_E_IO);
+    assert(writes == 3u + at && !fence.released &&
+           !ax_stock_producer_acquisition_cancelled(&fence));
+    uint32_t bit = 1u << restored[2][at - 1u];
+    assert((fence.restore_attempted[0] & bit) && (fence.owned[0] & bit) &&
+           !(fence.restored[0] & bit));
+    poison();
+    power_profile();
+    lcd_after_write = 3;
+    fail_capture = 4u + at;
+    assert(ax_stock_producer_acquire_power_live(&fence, &worker) == AX_REMOVAL_E_IO);
+    assert(writes == 3u + at && captures == fail_capture && !fence.released &&
+           !ax_stock_producer_acquisition_cancelled(&fence));
+    poison();
+  }
+  power_profile();
+  lcd_after_write = 3;
+  lcd_after_restore_change = 4;
+  assert(ax_stock_producer_acquire_power_live(&fence, &worker) == AX_REMOVAL_E_CONFLICT);
+  assert(writes == 4 && fence.owned[0] == 9 && fence.restored[0] == (1u << 30) && !fence.released &&
+         !ax_stock_producer_acquisition_cancelled(&fence));
+  poison();
+  assert(!ax_stock_producer_acquisition_cancelled(0));
+}
+
 int main(void) {
+  cancelled_power_acquisition();
 #if defined(ASPEX_FINALIZER_OUTPUT)
   output_power_profile();
 #endif

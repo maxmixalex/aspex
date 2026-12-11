@@ -73,7 +73,7 @@ class TreeRecordsTests(unittest.TestCase):
                 decode_tree_end(records["end"][0], child, 1, 2, before, after)
                 self.assertEqual((child.scope_id, child.parent_id, child.depth), (1, 0, 1))
                 self.assertEqual((before.members, before.count, before.ended), (1, 4, True))
-                for at in (0, 8, 12, 16, 20, 24, 28, 32, 40, 72, 104, 128, 172, 268, 316):
+                for at in (0, 8, 12, 16, 20, 24, 28, 32, 40, 72, 104, 128, 172, 268, 270, 316):
                     changed = bytearray(child.raw)
                     changed[at] ^= 0x80
                     with self.subTest(offset=at), self.assertRaises(ValueError):

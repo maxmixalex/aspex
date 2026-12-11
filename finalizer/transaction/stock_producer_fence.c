@@ -2,6 +2,7 @@
 #include "ax_stock_producer_fence.h"
 #include "stock_producer_native.h"
 #include "stock_worker_native.h"
+#include <stddef.h>
 
 static uint32_t same(const uint32_t* a, const uint32_t* b, uint32_t count) {
   for (uint32_t i = 0; i < count; ++i)
@@ -339,6 +340,80 @@ static int32_t sample(struct ax_stock_producer_fence* s, uint32_t closed) {
     s->delivered_seen |= delivered(&s->snapshot);
   return status;
 }
+
+/* A failed acquisition may return to the original dispatcher only when its
+ * sole conflict is the original LCD request arriving inside our critical
+ * section. This never admits that request into a held producer fence. */
+static uint32_t cancel_field(size_t offset, size_t start, size_t length) {
+  return offset >= start && offset - start < length;
+}
+static uint32_t late_lcd_only(const struct ax_stock_producer_fence* s) {
+  const struct ax_stock_producer_snapshot* a = &s->anchor;
+  const struct ax_stock_producer_snapshot* b = &s->snapshot;
+  const uint32_t timer_bit = 1u << 30;
+  if (!s->power_live || !s->anchored || !fresh_worker(s->worker) || a->debug || a->vector ||
+      (a->raw[0] & timer_bit) || !(byte(a->priority, 30) & 4u) || b->debug != 0x08010004u ||
+      b->vector != 30 || b->raw[0] != (a->raw[0] | timer_bit))
+    return 0;
+  for (uint32_t i = 0; i < 64; ++i) {
+    uint32_t bit = 1u << (i & 31u);
+    uint32_t owned = s->owned[i / 32u] & bit;
+    uint32_t before = byte(a->priority, i);
+    if (owned && (essential(i) || (i >= 32 && i <= 35) || !(before & 4u)))
+      return 0;
+    if (byte(b->priority, i) != (before & ~(owned ? 4u : 0u)))
+      return 0;
+  }
+  const unsigned char* before = (const unsigned char*)a;
+  const unsigned char* after = (const unsigned char*)b;
+  for (size_t i = 0; i < sizeof *a; ++i) {
+    if (cancel_field(i, offsetof(struct ax_stock_producer_snapshot, debug), sizeof a->debug) ||
+        cancel_field(i, offsetof(struct ax_stock_producer_snapshot, vector), sizeof a->vector) ||
+        cancel_field(i, offsetof(struct ax_stock_producer_snapshot, raw), sizeof a->raw[0]) ||
+        cancel_field(i, offsetof(struct ax_stock_producer_snapshot, priority), sizeof a->priority))
+      continue;
+    if (before[i] != after[i])
+      return 0;
+  }
+  return 1;
+}
+static int32_t cancel_late_lcd(struct ax_stock_producer_fence* s) {
+  /* The caller still owns the same IRQ critical section. No worker, journal
+   * or filesystem acquisition has started; every disable has a known result. */
+  if (!s->initialized || !s->busy || s->ready || s->poisoned || s->released || s->delivered_seen ||
+      s->first_status || !s->anchored || !(s->owned[0] | s->owned[1]) ||
+      s->attempted[0] != s->owned[0] || s->attempted[1] != s->owned[1] || s->restore_attempted[0] ||
+      s->restore_attempted[1] || s->restored[0] || s->restored[1] || !late_lcd_only(s))
+    return AX_REMOVAL_E_CONFLICT;
+  for (uint32_t n = 64; n; --n) {
+    uint32_t i = n - 1u, group = i / 32u, bit = 1u << (i & 31u);
+    if (!(s->owned[group] & bit))
+      continue;
+    s->restore_attempted[group] |= bit;
+    if (ax_spf_enable(i, 1) != 0)
+      return AX_REMOVAL_E_IO;
+    s->restored[group] |= bit;
+    s->owned[group] &= ~bit;
+    if (ax_spf_capture(&s->snapshot))
+      return AX_REMOVAL_E_IO;
+    ++s->sequence;
+    if (!late_lcd_only(s))
+      return AX_REMOVAL_E_CONFLICT;
+  }
+  /* The acquisition still fails. The released+poisoned combination records a
+   * completed cancellation, not a successful worker/filesystem lifecycle. */
+  s->released = 1;
+  return 0;
+}
+uint32_t ax_stock_producer_acquisition_cancelled(const struct ax_stock_producer_fence* s) {
+  return s && s->initialized && s->anchored && s->released && s->poisoned && !s->busy &&
+         !s->ready && s->first_status == AX_REMOVAL_E_CONFLICT && s->power_live == 1 &&
+         !s->delivered_seen && fresh_worker(s->worker) && !(s->owned[0] | s->owned[1]) &&
+         (s->attempted[0] | s->attempted[1]) && s->restore_attempted[0] == s->attempted[0] &&
+         s->restore_attempted[1] == s->attempted[1] && s->restored[0] == s->attempted[0] &&
+         s->restored[1] == s->attempted[1] && late_lcd_only(s);
+}
+
 static int32_t acquire(struct ax_stock_producer_fence* s,
                        const struct ax_stock_worker_continuity* worker, uint32_t power_live) {
   if (!s || !worker)
@@ -377,6 +452,11 @@ static int32_t acquire(struct ax_stock_producer_fence* s,
       s->owned[group] |= bit;
       status = sample(s, 0);
     }
+  }
+  if (status == AX_REMOVAL_E_CONFLICT && late_lcd_only(s)) {
+    int32_t cancellation = cancel_late_lcd(s);
+    if (cancellation)
+      status = cancellation;
   }
   ax_swl_leave(saved);
   if (status)

@@ -79,6 +79,16 @@ NATIVE_FINALIZER_SOURCES = (
     "finalizer/transaction/stock_chain.c",
     "finalizer/transaction/stock_chain_native.c",
     "finalizer/transaction/stock_inventory.c",
+    "finalizer/transaction/stock_inventory_tree.c",
+    "finalizer/transaction/stock_tree.c",
+    "finalizer/transaction/stock_tree_native.c",
+    "finalizer/transaction/stock_empty.c",
+    "migration/src/archive_directory.c",
+    "migration/src/archive_directory_native.c",
+    "migration/src/archive_fs_owner_native.c",
+    "migration/src/archive_cache_read.c",
+    "migration/src/archive_cache_read_native.c",
+    "migration/src/archive_empty.c",
     "finalizer/transaction/stock_purge.c",
     "finalizer/transaction/stock_purge_native.c",
 )
@@ -163,6 +173,7 @@ def build(
     stock_power_live: bool = False,
     native_finalizer: bool = False,
     native_members: int = 256,
+    native_tree_members: int = 0,
     native_output: bool = False,
     revision: int = 19148,
     model_only_finalizer: bool = False,
@@ -208,6 +219,8 @@ def build(
         raise ValueError("Read-only output requires the native terminal entry")
     if not 1 <= native_members <= 256 or (native_members != 256 and not native_finalizer):
         raise ValueError("Native member capacity requires a native finalizer and range 1..256")
+    if not 0 <= native_tree_members <= 256 or (native_tree_members and not native_finalizer):
+        raise ValueError("Tree capacity requires a native finalizer and range 0..256")
     if native_finalizer:
         if any((stock_journal, stock_chain, stock_worker_lease)):
             raise ValueError("Native finalizer is a separate immutable entry")
@@ -245,6 +258,7 @@ def build(
         "stock_power_live_linked": stock_power_live,
         "stock_purge_adapter_linked": native_finalizer,
         "native_member_capacity": native_members if native_finalizer else None,
+        "native_tree_capacity": native_tree_members if native_finalizer else None,
         "native_terminal_output": native_output,
         "deployable_sb": False,
         "guest_executed": False,
@@ -329,6 +343,7 @@ def build(
             if native_finalizer:
                 variant.append("-DASPEX_NATIVE_FINALIZER=1")
                 variant.append(f"-DAX_FINALIZER_MEMBER_CAPACITY={native_members}")
+                variant.append(f"-DAX_FINALIZER_TREE_CAPACITY={native_tree_members}")
             if stock_boot_quiet:
                 variant.append("-DASPEX_STOCK_BOOT_QUIET=1")
             if stock_worker_lease:
@@ -582,6 +597,7 @@ def main() -> int:
     parser.add_argument("--native-finalizer", action="store_true")
     parser.add_argument("--model-only-finalizer", action="store_true")
     parser.add_argument("--native-members", type=int, default=256)
+    parser.add_argument("--native-tree-members", type=int, default=0)
     parser.add_argument("--native-output", action="store_true")
     parser.add_argument("--revision", type=int, choices=(19148, 17818), default=19148)
     args = parser.parse_args()
@@ -599,6 +615,7 @@ def main() -> int:
         native_finalizer=args.native_finalizer,
         model_only_finalizer=args.model_only_finalizer,
         native_members=args.native_members,
+        native_tree_members=args.native_tree_members,
         native_output=args.native_output,
         revision=args.revision,
     )

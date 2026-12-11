@@ -157,3 +157,32 @@ That separate contract, full resource uninstall, pure-stock recovery, physical
 Rev17818 deployment and qualification of newer CAS/SDK binaries are not established
 by this English run. No proprietary firmware, NAND or raw execution log is
 included in the public receipt.
+
+## Rev 17818 ordinary Core35 use, 11 December 2026
+
+The exact `0x30135` model candidate completed the original-updater installation
+and all three system-copy readbacks, then used the normal update prompt to load
+the newer bundled Runtime. The observed Core SHA-256 was
+`65c77ae126f18600012aff71808d747531f5ae639375da59c25c8cd5782425a3`;
+its 60,920-byte image and 144-byte BSS still require fifteen pages. This is
+original-OS model evidence, not physical-device qualification.
+
+Ordinary USB transferred and independently read back the Hello AXF and a
+153-byte text file on the 32 MiB volume, followed by remount verification and
+safe eject. A subsequent continuation copied Hello from Inbox to Apps through
+the Shell, ran its exact relocated image, returned zero with F6, and read all
+three paragraphs through Files. It then returned to the actual original Home,
+completed two original HID handshakes, released the observed application and
+Core owners, and completed normal SAVE/OFF. The closed medium has SHA-256
+`e6a9735e6c483808bdd9658046792a429b72b5037e7e70eb520090f7bbc35970`.
+The earlier interrupted observer and successful continuation remain separate
+records; this is not represented as one uninterrupted run or a subsequent
+cold-persistence test.
+
+A separate copied medium displayed the new Chinese update prompt using the
+original language setting and fonts. The displayed right-hand label exposed
+clipping, so its Chinese/English positions were moved left. Those final two
+coordinates have the 15-case actual ARM recovery/update fixture coverage;
+their final LCD confirmation belongs to the unified candidate run. The earlier
+Chinese screenshot is not relabelled as showing those final positions, and
+this UI-only observation does not establish another normal-OFF cycle.

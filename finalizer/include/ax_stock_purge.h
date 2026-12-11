@@ -2,6 +2,7 @@
 #define ASPEX_STOCK_PURGE_H
 #include "ax_removal_purge.h"
 #include "ax_stock_inventory.h"
+#include "ax_stock_tree.h"
 #include "ax_stock_producer_fence.h"
 struct ax_finalizer_admission;
 
@@ -25,6 +26,8 @@ struct ax_stock_purge {
   struct ax_stock_worker_continuity* worker;
   const struct ax_stock_inventory_member* members;
   uint32_t member_count;
+  const struct ax_stock_tree_member* tree;
+  uint32_t tree_count;
   uint8_t* absent; /* resident scratch, derived afresh; never caller authority */
   uint32_t absent_bytes;
   struct ax_stock_inventory inventory;
@@ -61,6 +64,13 @@ int32_t ax_stock_purge_init(struct ax_stock_purge*, struct ax_stock_journal*,
                             const struct ax_stock_inventory_member*, uint32_t member_count,
                             uint8_t* absent_workspace, uint32_t absent_bytes,
                             const uint8_t* capsule, uint32_t capsule_bytes);
+/* Same root-only action table; tree entries are permanently retained. */
+int32_t ax_stock_purge_init_tree(struct ax_stock_purge*, struct ax_stock_journal*,
+                                 struct ax_stock_producer_fence*,
+                                 struct ax_stock_worker_continuity*,
+                                 const struct ax_stock_inventory_member*, uint32_t, uint8_t*,
+                                 uint32_t, const uint8_t*, uint32_t,
+                                 const struct ax_stock_tree_member*, uint32_t);
 /* Guarded entry: fixed callbacks and owner bindings; snapshots/output cannot
  * overlap any mutable resident owner or immutable metadata. Input action may
  * refer directly to its immutable capsule item. Output never aliases input.

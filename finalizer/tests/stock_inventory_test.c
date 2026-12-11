@@ -342,7 +342,7 @@ static void terminal_control_census(void) {
   disk.slots[0][0] = 0xe5;
   failed_inventory(); /* Ordinary resource verification still requires both. */
 }
-int main(void) {
+static int inventory_fixture_main(void) {
   matching_inventory();
   released_inventory();
   changed_inventory();
@@ -353,3 +353,9 @@ int main(void) {
   puts("Complete read-only stock inventory fixture passed");
   return 0;
 }
+
+#ifndef AX_STOCK_INVENTORY_EMBEDDED
+int main(void) {
+  return inventory_fixture_main();
+}
+#endif

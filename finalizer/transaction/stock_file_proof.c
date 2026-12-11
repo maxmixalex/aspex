@@ -1,7 +1,9 @@
-#include "stock_name_opaque.h"
+#include "ax_archive_directory_native.h"
 #include "ax_stock_file_proof.h"
+#include "stock_file_scope_internal.h"
 #include "stock_fs_borrow_internal.h"
 #include "stock_journal_native.h"
+#include "stock_name_opaque.h"
 
 #define FILE_EOF 0xf0305008u
 #define HANDLE_COUNT 8u
@@ -57,7 +59,8 @@ static uint32_t scope_bound(const struct ax_stock_file_reader* r, const struct a
 static int32_t retain_scope(struct ax_stock_file_reader* r, const struct ax_stock_fs_io* io,
                             int32_t status) {
   /* Preserve the authority captured before the callback, including when a
-   * callback corrupts the reader's binding. Never follow a substituted pointer. */
+   * callback corrupts the reader's binding. Never follow a substituted pointer.
+   */
   r->child = io->child;
   r->parent = io->parent;
   r->epoch = io->epoch;
@@ -78,6 +81,50 @@ static uint32_t owned_handles(const struct ax_stock_file_reader* r) {
   return (child->directory_live || r->directory_handle == -1) &&
          (child->file_live || r->file_handle == -1);
 }
+static int32_t scoped_pool(struct ax_stock_file_reader* r) {
+  if (r->scope_active > 1 || r->child->scope_live != r->scope_active)
+    return AX_REMOVAL_E_RECOVERY;
+  if (!r->scope_active || !r->scope_ready)
+    return 0;
+  struct ax_archive_directory_state actual;
+  int32_t status = ax_archive_directory_state_locked(&actual);
+  if (status || r->poisoned || actual.fs.thread != r->scope.thread ||
+      actual.fs.fs_owner != r->scope.fs_owner ||
+      word(actual.handles[0] + 4) != r->scope.first_cluster)
+    return AX_REMOVAL_E_CONFLICT;
+  /* CWD identity and every non-owned pool entry stay exact. Actual dot slots
+   * are read only through the owned stream in scan_exact/raw_slot; fd0 is
+   * never treated as a readable directory stream. */
+  for (uint32_t i = 0; i < HANDLE_COUNT; ++i) {
+    uint32_t is_directory = r->directory_handle >= 0 && i == (uint32_t)r->directory_handle;
+    uint32_t is_file = r->file_handle >= 0 && i == (uint32_t)r->file_handle;
+    if (is_directory || is_file) {
+      const uint8_t* current = actual.handles[i];
+      if (i < 2 || r->scope_pool[i][0] || current[0] != 1 || current[1] ||
+          current[2] != (is_directory ? 0x11u : 1u) ||
+          word(current + 4) != (is_directory ? r->scope.first_cluster : r->first_cluster))
+        return AX_REMOVAL_E_CONFLICT;
+      uint32_t bit = is_directory ? 1u : 2u;
+      uint8_t* saved = is_directory ? r->scope_directory_handle : r->initial_handle;
+      if (!(r->scope_bound_handles & bit)) {
+        copy(saved, current, 44);
+        r->scope_bound_handles |= bit;
+      } else {
+        for (uint32_t j = 0; j < 44; ++j)
+          if (!((j >= 8 && j <= 24) || (j >= 36 && j < 40)) && current[j] != saved[j])
+            return AX_REMOVAL_E_CONFLICT;
+      }
+    } else if (r->scope_closed_mask & (1u << i)) {
+      /* Only a certainly closed, previously inactive owned slot may retain
+       * original cursor bytes. It must remain inactive. */
+      if (i < 2 || actual.handles[i][0])
+        return AX_REMOVAL_E_CONFLICT;
+    } else if (!same(actual.handles[i], r->scope_pool[i], 44)) {
+      return AX_REMOVAL_E_CONFLICT;
+    }
+  }
+  return 0;
+}
 static int32_t io_begin(struct ax_stock_file_reader* r, struct ax_stock_fs_io* io) {
   if (!bound(r) || r->poisoned || !owned_handles(r))
     return fail(r, AX_REMOVAL_E_RECOVERY);
@@ -90,13 +137,28 @@ static int32_t io_begin(struct ax_stock_file_reader* r, struct ax_stock_fs_io* i
       ax_stock_fs_io_end(io, AX_REMOVAL_E_RECOVERY);
     return AX_REMOVAL_E_RECOVERY;
   }
-  return status ? fail(r, status) : 0;
+  if (!status)
+    status = scoped_pool(r);
+  if (!scope_bound(r, io))
+    status = retain_scope(r, io, status ? status : AX_REMOVAL_E_RECOVERY);
+  if (!status && !owned_handles(r))
+    status = fail(r, AX_REMOVAL_E_RECOVERY);
+  if (status) {
+    if (io->active)
+      ax_stock_fs_io_end(io, status);
+    return fail(r, status);
+  }
+  return 0;
 }
 static int32_t io_end(struct ax_stock_file_reader* r, struct ax_stock_fs_io* io, int32_t status) {
   if (!scope_bound(r, io)) {
     retain_scope(r, io, status ? status : AX_REMOVAL_E_RECOVERY);
     status = status ? status : AX_REMOVAL_E_RECOVERY;
   }
+  if (!status)
+    status = scoped_pool(r);
+  if (!scope_bound(r, io))
+    status = retain_scope(r, io, status ? status : AX_REMOVAL_E_RECOVERY);
   status = ax_stock_fs_io_end(io, status);
   if (!scope_bound(r, io))
     return retain_scope(r, io, status ? status : AX_REMOVAL_E_RECOVERY);
@@ -119,7 +181,8 @@ static int32_t directory(struct ax_stock_file_reader* r) {
     return status;
   status = ax_sj_handle(r->child->directory_handle, r->handle);
   status = io_end(r, &io, status ? AX_REMOVAL_E_CONFLICT : 0);
-  if (!status && (r->handle[0] != 1 || r->handle[1]))
+  if (!status && (r->handle[0] != 1 || r->handle[1] ||
+                  (r->scope_active && word(r->handle + 4) != r->scope.first_cluster)))
     status = fail(r, AX_REMOVAL_E_CONFLICT);
   return status;
 }
@@ -177,7 +240,8 @@ static int32_t resolve(struct ax_stock_file_reader* r, const struct ax_archive_v
   for (uint32_t i = 0; i < count; ++i)
     nearest[i] = r->lfn[count - 1u - i].raw;
   /* Parse directory/volume names too, to reject a same-name collision. Only
-   * the selected ordinary file may be opened. Checksum covers the unchanged SFN. */
+   * the selected ordinary file may be opened. Checksum covers the unchanged
+   * SFN. */
   copy(r->raw_a, sfn->raw, 32);
   r->raw_a[11] &= (uint8_t)~0x18u;
   if (!safe || ax_archive_v2_classify(r->raw_a, nearest, count, &r->derived))
@@ -220,10 +284,19 @@ static int32_t identity(struct ax_stock_file_reader* r) {
   return 0;
 }
 static int32_t close_owned(struct ax_stock_file_reader* r, uint32_t directory_kind) {
+  /* A poisoned child scope can contain an uncertain native descriptor.
+   * Preserve every such owner; ordinary root-reader cleanup is unchanged. */
+  if (r->scope_active) {
+    if (r->poisoned)
+      return r->first_status;
+    int32_t checked = check(r);
+    if (checked)
+      return checked;
+  }
   if (!bound(r))
     return fail(r, AX_REMOVAL_E_RECOVERY);
   int32_t expected = directory_kind ? r->directory_handle : r->file_handle;
-  if (expected < 0 ||
+  if (expected < 0 || (uint32_t)expected >= HANDLE_COUNT ||
       (directory_kind ? r->child->directory_handle : r->child->file_handle) != expected)
     return fail(r, AX_REMOVAL_E_RECOVERY);
   const struct ax_stock_fs_io owned = {r->child, r->parent, r->epoch, 0};
@@ -237,6 +310,11 @@ static int32_t close_owned(struct ax_stock_file_reader* r, uint32_t directory_ki
     r->directory_handle = -1;
   else
     r->file_handle = -1;
+  if (r->scope_active) {
+    r->scope_closed_mask |= 1u << (uint32_t)expected;
+    if (!r->poisoned)
+      return check(r);
+  }
   return 0;
 }
 static int32_t close_file(struct ax_stock_file_reader* r) {
@@ -245,6 +323,30 @@ static int32_t close_file(struct ax_stock_file_reader* r) {
 static int32_t close_directory(struct ax_stock_file_reader* r) {
   return close_owned(r, 1);
 }
+static const struct ax_archive_v2_slot* handle_locator(const struct ax_stock_file_reader* r) {
+  if (!r->slot_count || r->slot_count > AX_ARCHIVE_V2_MAX_SLOTS ||
+      r->slots[0].index != r->sfn_slot || r->slots[0].role != AX_ARCHIVE_V2_SFN)
+    return 0;
+  if (!r->scope_active)
+    return &r->slots[0];
+  if (!r->scope_ready || r->scope.phase != 4 || r->scope.first_cluster < 2 || r->sfn_slot < 2)
+    return 0;
+  /* The qualified child lookup seeks to the SFN's absolute position. The
+   * original read-only FILE_OPEN then seeks back one slot before binding its
+   * parent locator. Obtain that slot's actual token, never subtract an offset:
+   * a preceding sector/cluster need not be physically adjacent. The complete
+   * identity() check independently rereads this slot as well as the SFN. */
+  const struct ax_archive_v2_slot* previous = 0;
+  for (uint32_t i = 1; i < r->slot_count; ++i) {
+    if (r->slots[i].index == r->sfn_slot - 1u) {
+      if (previous)
+        return 0;
+      previous = &r->slots[i];
+    }
+  }
+  return previous;
+}
+
 static int32_t handle(struct ax_stock_file_reader* r, uint32_t initial, uint32_t eof) {
   struct ax_stock_fs_io io = {0};
   int32_t status = io_begin(r, &io);
@@ -255,9 +357,10 @@ static int32_t handle(struct ax_stock_file_reader* r, uint32_t initial, uint32_t
   if (status)
     return status;
   const uint8_t* h = r->handle;
-  if (h[0] != 1 || h[1] || h[2] != 1 || word(h + 4) != r->first_cluster ||
-      word(h + 8) != r->position || word(h + 28) != r->slots[0].token_low ||
-      word(h + 32) != r->slots[0].token_high || word(h + 40) != r->bytes ||
+  const struct ax_archive_v2_slot* locator = handle_locator(r);
+  if (!locator || h[0] != 1 || h[1] || h[2] != 1 || word(h + 4) != r->first_cluster ||
+      word(h + 8) != r->position || word(h + 28) != locator->token_low ||
+      word(h + 32) != locator->token_high || word(h + 40) != r->bytes ||
       word(h + 36) != (eof ? FILE_EOF : 0u) ||
       (initial && (word(h + 12) != r->first_cluster || word(h + 20))))
     return fail(r, AX_REMOVAL_E_CONFLICT);
@@ -266,7 +369,8 @@ static int32_t handle(struct ax_stock_file_reader* r, uint32_t initial, uint32_t
   else {
     /* Preserve unknown bytes, while allowing the qualified absolute/sector
      * cursors, current cluster/sector, the one-byte sector index at +24 and
-     * status to advance. Qualified LDRB/STRB access leaves +25..27 unchanged. */
+     * status to advance. Qualified LDRB/STRB access leaves +25..27 unchanged.
+     */
     for (uint32_t i = 0; i < 44; ++i)
       if (!((i >= 8 && i <= 24) || (i >= 36 && i < 40)) && h[i] != r->initial_handle[i])
         return fail(r, AX_REMOVAL_E_CONFLICT);
@@ -289,12 +393,115 @@ int32_t ax_stock_file_reader_init(struct ax_stock_file_reader* r,
   r->initialized = r->busy = 1;
   int32_t status = check(r);
   if (!status && (child->directory_open_attempted || child->file_open_attempted ||
-                  child->directory_live || child->file_live))
+                  child->directory_live || child->file_live || child->scope_live))
     status = fail(r, AX_REMOVAL_E_RECOVERY);
   if (!status)
     r->phase = AX_STOCK_FILE_READY;
   r->busy = 0;
   return status;
+}
+
+static uint32_t overlaps(const void*, uint32_t, const void*, uint32_t);
+
+int32_t ax_stock_file_reader_init_scoped(struct ax_stock_file_reader* r,
+                                         struct ax_stock_fs_borrow* child, const char* path,
+                                         uint32_t first, uint32_t parent) {
+  if (!r || !child || !path || first < 2)
+    return AX_REMOVAL_E_ARGUMENT;
+  uint32_t path_bytes = 0;
+  while (path_bytes < AX_ARCHIVE_DIRECTORY_PATH_BYTES && path[path_bytes])
+    ++path_bytes;
+  if (path_bytes < 4 || path_bytes == AX_ARCHIVE_DIRECTORY_PATH_BYTES ||
+      overlaps(path, path_bytes + 1u, r, sizeof *r) ||
+      overlaps(path, path_bytes + 1u, child, sizeof *child) ||
+      (child->parent && overlaps(path, path_bytes + 1u, child->parent, sizeof *child->parent)))
+    return AX_REMOVAL_E_ARGUMENT;
+  int32_t status = ax_stock_file_reader_init(r, child);
+  if (status)
+    return status;
+  r->busy = 1;
+  struct ax_stock_fs_io io = {0};
+  status = io_begin(r, &io);
+  if (status)
+    goto done;
+  /* Publish responsibility before CWD can change even if its return is lost. */
+  r->scope_active = child->scope_live = 1;
+  status = ax_archive_directory_capture_locked(path, first, parent, &r->scope);
+  if (!status) {
+    struct ax_archive_directory_state actual;
+    status = ax_archive_directory_state_locked(&actual);
+    if (!status &&
+        (r->scope.phase != 4 || r->scope.first_cluster != first ||
+         r->scope.parent_cluster != parent || actual.fs.thread != r->scope.thread ||
+         actual.fs.fs_owner != r->scope.fs_owner || word(actual.handles[0] + 4) != first))
+      status = AX_REMOVAL_E_CONFLICT;
+    if (!status) {
+      copy(r->scope_pool, actual.handles, sizeof r->scope_pool);
+      r->scope_ready = 1;
+    }
+  }
+  status = io_end(r, &io, status);
+done:
+  r->busy = 0;
+  return status;
+}
+
+static int32_t restore_scope(struct ax_stock_file_reader* r) {
+  if (!r->scope_active)
+    return r->child->scope_live ? fail(r, AX_REMOVAL_E_RECOVERY) : 0;
+  if (!r->scope_ready || r->scope_restore_attempted || r->poisoned || r->child->directory_live ||
+      r->child->file_live)
+    return fail(r, AX_REMOVAL_E_RECOVERY);
+  struct ax_stock_fs_io io = {0};
+  int32_t status = io_begin(r, &io);
+  if (status)
+    return status;
+  r->scope_restore_attempted = 1;
+  struct ax_archive_directory_snapshot root;
+  status = ax_archive_directory_capture_locked("A:/", 0, 0, &root);
+  if (!status) {
+    struct ax_archive_directory_state actual;
+    status = ax_archive_directory_state_locked(&actual);
+    if (!status && (root.phase != 4 || root.first_cluster || root.parent_cluster ||
+                    actual.fs.thread != r->scope.thread ||
+                    actual.fs.fs_owner != r->scope.fs_owner || word(actual.handles[0] + 4)))
+      status = AX_REMOVAL_E_CONFLICT;
+    for (uint32_t i = 2; !status && i < HANDLE_COUNT; ++i) {
+      if (r->scope_closed_mask & (1u << i)) {
+        if (actual.handles[i][0])
+          status = AX_REMOVAL_E_CONFLICT;
+      } else if (!same(actual.handles[i], r->scope_pool[i], 44)) {
+        status = AX_REMOVAL_E_CONFLICT;
+      }
+    }
+  }
+  if (!status) {
+    r->scope_ready = r->scope_active = 0;
+    r->child->scope_live = 0;
+  }
+  return io_end(r, &io, status);
+}
+
+static int32_t open_directory(struct ax_stock_file_reader* r) {
+  int32_t status;
+  struct ax_stock_fs_io io = {0};
+  status = io_begin(r, &io);
+  if (status)
+    return status;
+  io.child->directory_open_attempted = 1;
+  int32_t descriptor = ax_sj_first(r->first);
+  if (descriptor < 0 || (uint32_t)descriptor >= HANDLE_COUNT ||
+      (r->scope_active && (descriptor < 2 || r->scope_pool[descriptor][0]))) {
+    io.child->unknown_open_owner = 1;
+    status = AX_REMOVAL_E_IO;
+  } else {
+    r->directory_handle = io.child->directory_handle = descriptor;
+    io.child->directory_live = 1;
+  }
+  status = io_end(r, &io, status);
+  if (status)
+    return status;
+  return 0;
 }
 
 int32_t ax_stock_file_scan_exact(struct ax_stock_file_reader* r, const uint16_t* name,
@@ -316,20 +523,7 @@ int32_t ax_stock_file_scan_exact(struct ax_stock_file_reader* r, const uint16_t*
     status = fail(r, AX_REMOVAL_E_ARGUMENT);
     goto done;
   }
-  struct ax_stock_fs_io io = {0};
-  status = io_begin(r, &io);
-  if (status)
-    goto done;
-  io.child->directory_open_attempted = 1;
-  int32_t descriptor = ax_sj_first(r->first);
-  if (descriptor < 0 || (uint32_t)descriptor >= HANDLE_COUNT) {
-    io.child->unknown_open_owner = 1;
-    status = AX_REMOVAL_E_IO;
-  } else {
-    r->directory_handle = io.child->directory_handle = descriptor;
-    io.child->directory_live = 1;
-  }
-  status = io_end(r, &io, status);
+  status = open_directory(r);
   if (status)
     goto done;
   uint32_t count = 0, safe = 1, ended = 0;
@@ -338,6 +532,16 @@ int32_t ax_stock_file_scan_exact(struct ax_stock_file_reader* r, const uint16_t*
     status = raw_slot(r, index, &current);
     if (status)
       goto done;
+    if (r->scope_active && index < 2) {
+      const struct ax_archive_v2_slot* dot = &r->scope.dots[index];
+      if (current.index != dot->index || current.token_low != dot->token_low ||
+          current.token_high != dot->token_high || !same(current.raw, dot->raw, 32)) {
+        status = fail(r, AX_REMOVAL_E_CONFLICT);
+        goto done;
+      }
+      r->outer = current;
+      continue;
+    }
     if (!current.raw[0]) {
       if (count) {
         status = fail(r, AX_REMOVAL_E_CONFLICT);
@@ -412,6 +616,8 @@ int32_t ax_stock_file_scan_exact(struct ax_stock_file_reader* r, const uint16_t*
       r->phase = AX_STOCK_FILE_PRESENT;
   } else {
     status = close_directory(r);
+    if (!status)
+      status = restore_scope(r);
     if (!status && !r->poisoned)
       r->phase = AX_STOCK_FILE_ABSENT;
   }
@@ -436,7 +642,8 @@ int32_t ax_stock_file_open_bound(struct ax_stock_file_reader* r) {
   io.child->file_open_attempted = 1;
   int32_t descriptor = ax_sj_open(r->name, "r");
   if (descriptor < 0 || (uint32_t)descriptor >= HANDLE_COUNT ||
-      descriptor == io.child->directory_handle) {
+      descriptor == io.child->directory_handle ||
+      (r->scope_active && (descriptor < 2 || r->scope_pool[descriptor][0]))) {
     io.child->unknown_open_owner = 1;
     status = AX_REMOVAL_E_IO;
   } else {
@@ -516,6 +723,8 @@ int32_t ax_stock_file_read_digest(struct ax_stock_file_reader* r,
   if (!status && !r->poisoned)
     status = close_directory(r);
   if (!status)
+    status = restore_scope(r);
+  if (!status)
     status = check(r);
   if (!status) {
     r->phase = AX_STOCK_FILE_SEALED;
@@ -542,9 +751,57 @@ int32_t ax_stock_file_reader_end(struct ax_stock_file_reader* r) {
   if (!status && r->poisoned)
     status = r->first_status;
   if (!status)
+    status = restore_scope(r);
+  if (!status)
     status = check(r);
   if (!status)
     r->phase = AX_STOCK_FILE_ENDED;
+  r->busy = 0;
+  return status;
+}
+
+/* Internal streaming census. It shares the exact native descriptor and scope
+ * ownership checks used for ordinary files; it provides no mutation authority. */
+int32_t ax_stock_directory_reader_begin(struct ax_stock_file_reader* r) {
+  int32_t status = enter(r, AX_STOCK_FILE_READY);
+  if (status)
+    return status;
+  if (r->child->directory_open_attempted || r->child->file_open_attempted)
+    status = fail(r, AX_REMOVAL_E_RECOVERY);
+  if (!status)
+    status = open_directory(r);
+  if (!status) {
+    r->position = r->bytes = 0;
+    r->phase = 7;
+  }
+  r->busy = 0;
+  return status;
+}
+int32_t ax_stock_directory_reader_next(struct ax_stock_file_reader* r,
+                                       struct ax_archive_v2_slot* output) {
+  if (!r || !output || overlaps(output, sizeof *output, r, sizeof *r) ||
+      (r->child && overlaps(output, sizeof *output, r->child, sizeof *r->child)) ||
+      (r->parent && overlaps(output, sizeof *output, r->parent, sizeof *r->parent)))
+    return AX_REMOVAL_E_ARGUMENT;
+  int32_t status = enter(r, 7);
+  if (status)
+    return status;
+  if (r->bytes || r->position >= AX_ARCHIVE_V2_MAX_FILES)
+    status = fail(r, AX_REMOVAL_E_RANGE);
+  struct ax_archive_v2_slot slot;
+  if (!status)
+    status = raw_slot(r, r->position, &slot);
+  if (!status && r->scope_active && r->position < 2) {
+    const struct ax_archive_v2_slot* expected = &r->scope.dots[r->position];
+    if (slot.index != expected->index || slot.token_low != expected->token_low ||
+        slot.token_high != expected->token_high || !same(slot.raw, expected->raw, 32))
+      status = fail(r, AX_REMOVAL_E_CONFLICT);
+  }
+  if (!status) {
+    ++r->position;
+    r->bytes = !slot.raw[0];
+    *output = slot;
+  }
   r->busy = 0;
   return status;
 }

@@ -57,6 +57,7 @@ def job_check(mode: str) -> dict[str, object]:
     # Import the complete, unchanged production owner, not a test replacement.
     from finalizer.windows_output import _Job
 
+    require(mode in ("normal", "kill"), "Unknown Job check mode")
     process = subprocess.Popen(
         [
             sys.executable,
@@ -91,6 +92,7 @@ def job_check(mode: str) -> dict[str, object]:
     try:
         require(rows.get(timeout=WAIT_SECONDS) == b"READY\n", "Child did not reach its gate")
         owner = _Job()
+        # Production assign checks IsProcessInJob on the same process handle.
         owner.assign(process.pid)
         try:
             premature = rows.get(timeout=0.2)
@@ -100,6 +102,16 @@ def job_check(mode: str) -> dict[str, object]:
         process.stdin.write(b"G")
         process.stdin.flush()
         require(rows.get(timeout=WAIT_SECONDS) == b"ACK\n", "Gated child did not acknowledge")
+        # The worker is blocked on its second pipe read. Keep stdin open and
+        # prove it has not already exited before testing either exit path.
+        try:
+            premature = rows.get(timeout=0.2)
+        except queue.Empty:
+            premature = None
+        require(
+            premature is None and process.poll() is None,
+            "Child did not remain alive awaiting its exit action",
+        )
         if mode == "normal":
             process.stdin.write(b"X")
             process.stdin.flush()
@@ -109,10 +121,21 @@ def job_check(mode: str) -> dict[str, object]:
         else:
             owner.close()
             code = process.wait(timeout=WAIT_SECONDS)
-            require(code != 0, "Kill-on-close child returned a normal success")
+            # KILL_ON_JOB_CLOSE promises termination, not a nonzero exit code.
+            # No X or stdin EOF was sent. wait() confirms the retained process
+            # handle is signaled; timeout is a failure, even if cleanup kills it.
         owner = None
         require(process.poll() is not None, "Worker exit was not confirmed")
-        return {"mode": mode, "exit_code": code, "gate_before_work": True, "exit_confirmed": True}
+        return {
+            "mode": mode,
+            "exit_code": code,
+            "gate_before_work": True,
+            "job_membership_confirmed": True,
+            "alive_before_exit_action": True,
+            "finish_command_sent": mode == "normal",
+            "stdin_open_until_exit": True,
+            "exit_confirmed": True,
+        }
     finally:
         # These children own only standard pipes. No backup, journal or device
         # handle can outlive this test. Even assignment failure must close them.
@@ -193,7 +216,7 @@ def verify_package(root: Path) -> dict[str, object]:
     }
 
 
-def run(root: Path) -> int:
+def run(root: Path, *, job_only: bool = False) -> int:
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
     output = root / "results" / stamp
     output.mkdir(parents=True, exist_ok=False)
@@ -207,6 +230,9 @@ def run(root: Path) -> int:
         "python": platform.python_version(),
         "pointer_bits": ctypes.sizeof(ctypes.c_void_p) * 8,
         "results": rows,
+        "scope": "job-kill-on-close-only" if job_only else "local-ntfs-and-job",
+        "ntfs_checks_run": False,
+        "normal_job_check_run": False,
     }
 
     def passed(name: str, detail: dict[str, object]) -> None:
@@ -218,7 +244,7 @@ def run(root: Path) -> int:
         passed("package_identity", verify_package(root))
         require(
             sys.platform == "win32" and ctypes.sizeof(ctypes.c_void_p) == 8,
-            "This package requires Windows x64 on a local NTFS directory",
+            "This package requires Windows x64",
         )
         # Restrict this offline process to its filesystem/process native DLLs.
         # HID, SetupAPI and all other native-library loads fail before access.
@@ -235,8 +261,11 @@ def run(root: Path) -> int:
         # ctypes itself is already initialized; module imports do not open devices.
         sys.addaudithook(audit)
         passed("windows_x64", {"version": platform.version()})
-        local_checks(output, passed)
-        passed("job_gated_normal_exit", job_check("normal"))
+        if not job_only:
+            local_checks(output, passed)
+            facts["ntfs_checks_run"] = True
+            passed("job_gated_normal_exit", job_check("normal"))
+            facts["normal_job_check_run"] = True
         passed("job_kill_on_close", job_check("kill"))
         code = 0
     except Exception as error:
@@ -259,6 +288,8 @@ def run(root: Path) -> int:
 def main() -> int:
     if len(sys.argv) == 3 and sys.argv[1] == "--worker":
         return worker(sys.argv[2])
+    if len(sys.argv) == 2 and sys.argv[1] == "--job-only":
+        return run(Path(__file__).resolve().parents[2], job_only=True)
     if len(sys.argv) != 1:
         return 64
     return run(Path(__file__).resolve().parents[2])

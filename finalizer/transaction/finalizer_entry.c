@@ -1,5 +1,6 @@
 #include "ax_finalizer_entry.h"
 #include "ax_stock_purge.h"
+#include "ax_stock_tree.h"
 #include "ax_stock_boot_quiet.h"
 #include "stock_fs_borrow_internal.h"
 #include "finalizer_recovery.h"
@@ -12,6 +13,12 @@
 _Static_assert(AX_FINALIZER_MEMBER_CAPACITY >= 1 && AX_FINALIZER_MEMBER_CAPACITY <= 256,
                "Complete native manifest capacity must be within the protocol limit");
 #define MEMBERS AX_FINALIZER_MEMBER_CAPACITY
+#ifndef AX_FINALIZER_TREE_CAPACITY
+#define AX_FINALIZER_TREE_CAPACITY 0u
+#endif
+_Static_assert(AX_FINALIZER_TREE_CAPACITY <= 256u,
+               "Retained tree capacity must fit the immutable manifest budget");
+#define TREES AX_FINALIZER_TREE_CAPACITY
 struct ax_finalizer_state {
   struct ax_finalizer_admission admission;
   struct ax_stock_boot_quiet boot;
@@ -22,10 +29,11 @@ struct ax_finalizer_state {
   struct ax_removal_snapshot pair, next;
   struct ax_removal_record ready, record;
   struct ax_stock_inventory_member members[MEMBERS], controls[2];
+  struct ax_stock_tree_member tree[TREES ? TREES : 1u];
   struct ax_archive_v2_slot control_slots[2][2];
   struct ax_stock_chain_link control_links[2][1];
   uint8_t absent[MEMBERS], inventory[32];
-  uint32_t count;
+  uint32_t count, tree_count;
 };
 struct ax_finalizer_state ax_finalizer_state;
 uint32_t ax_finalizer_resident_end;
@@ -76,45 +84,61 @@ void ax_finalizer_export(const struct ax_finalizer_terminal_report* report) {
   ax_finalizer_output_native(&s->admission, &s->producer, report, proof);
 }
 #endif
-/* Complete immutable post-Catalog manifest. Variable metadata remains inside
- * the package; only internal pointer views occupy mutable BSS. */
+/* Variable fields must follow their table exactly: no aliases, hidden bytes,
+ * unaligned views or overlapping names/slots/chains enter the resident state. */
+static int32_t plan_member(struct ax_stock_inventory_member* m, const uint8_t* p, uint32_t n,
+                           const uint8_t* d, uint32_t* cursor) {
+  uint32_t end = *cursor;
+  m->name_units = word(d + 4);
+  m->bytes = word(d + 8);
+  m->slot_count = word(d + 16);
+  m->link_count = word(d + 24);
+  if (end > n || word(d) != end || !m->name_units || m->name_units > 255u ||
+      m->name_units * 2u > n - end || word(d + 28))
+    return AX_REMOVAL_E_FORMAT;
+  m->name = (const uint16_t*)(p + end);
+  end += m->name_units * 2u;
+  uint32_t padding = (0u - end) & 3u;
+  if (padding > n - end)
+    return AX_REMOVAL_E_RANGE;
+  for (uint32_t j = 0; j < padding; ++j)
+    if (p[end + j])
+      return AX_REMOVAL_E_FORMAT;
+  end += padding;
+  if (word(d + 12) != end || !m->slot_count || m->slot_count > 21u ||
+      m->slot_count > (n - end) / 48u)
+    return AX_REMOVAL_E_RANGE;
+  m->slots = (const struct ax_archive_v2_slot*)(p + end);
+  end += m->slot_count * 48u;
+  if (word(d + 20) != end || m->link_count > (n - end) / 8u)
+    return AX_REMOVAL_E_RANGE;
+  m->links = (const struct ax_stock_chain_link*)(p + end);
+  end += m->link_count * 8u;
+  copy(m->content_sha256, d + 32, 32);
+  *cursor = end;
+  return 0;
+}
+/* Complete immutable post-Catalog manifest. Version 2 adds only retained
+ * original directories/children. Root resource/action indexes stay unchanged. */
 static int32_t plan(struct ax_finalizer_state* s, const uint8_t* p, uint32_t n) {
-  if (n < 64 || !same(p, "AXFPLN01", 8) || word(p + 8) != 1 || word(p + 12) != n || !word(p + 16) ||
-      word(p + 16) > MEMBERS || word(p + 20) != 64 || word(p + 24) != 1 || word(p + 28))
+  if (n < 64u || word(p + 12) != n || !word(p + 16) || word(p + 16) > MEMBERS ||
+      word(p + 20) != 64u || word(p + 24) != 1u)
+    return AX_REMOVAL_E_FORMAT;
+  uint32_t version = word(p + 8);
+  if ((version == 1u && (!same(p, "AXFPLN01", 8) || word(p + 28))) ||
+      (version == 2u && !same(p, "AXFPLN02", 8)) || (version != 1u && version != 2u))
     return AX_REMOVAL_E_FORMAT;
   s->count = word(p + 16);
-  uint32_t end = 64 + s->count * 64;
-  if (end > n)
+  s->tree_count = 0;
+  uint32_t limit = version == 2u ? word(p + 28) : n;
+  uint32_t end = 64u + s->count * 64u;
+  if (limit > n || end > limit)
     return AX_REMOVAL_E_RANGE;
   for (uint32_t i = 0; i < s->count; ++i) {
-    const uint8_t* d = p + 64 + 64 * i;
     struct ax_stock_inventory_member* m = s->members + i;
-    m->name_units = word(d + 4);
-    m->bytes = word(d + 8);
-    m->slot_count = word(d + 16);
-    m->link_count = word(d + 24);
-    if (word(d) != end || !m->name_units || m->name_units > 255 || m->name_units * 2 > n - end ||
-        word(d + 28))
-      return AX_REMOVAL_E_FORMAT;
-    m->name = (const uint16_t*)(p + end);
-    end += m->name_units * 2;
-    uint32_t padding = (0u - end) & 3u;
-    if (padding > n - end)
-      return AX_REMOVAL_E_RANGE;
-    for (uint32_t j = 0; j < padding; ++j)
-      if (p[end + j])
-        return AX_REMOVAL_E_FORMAT;
-    end += padding;
-    if (word(d + 12) != end || !m->slot_count || m->slot_count > 21 ||
-        m->slot_count > (n - end) / 48u)
-      return AX_REMOVAL_E_RANGE;
-    m->slots = (const struct ax_archive_v2_slot*)(p + end);
-    end += m->slot_count * 48;
-    if (word(d + 20) != end || m->link_count > (n - end) / 8u)
-      return AX_REMOVAL_E_RANGE;
-    m->links = (const struct ax_stock_chain_link*)(p + end);
-    end += m->link_count * 8;
-    copy(m->content_sha256, d + 32, 32);
+    int32_t status = plan_member(m, p, limit, p + 64u + 64u * i, &end);
+    if (status)
+      return status;
     static const char installed[] = "aspex.hpapp";
     if (m->name_units == sizeof installed - 1) {
       uint32_t match = 1;
@@ -128,10 +152,73 @@ static int32_t plan(struct ax_finalizer_state* s, const uint8_t* p, uint32_t n) 
         return AX_REMOVAL_E_RECOVERY;
     }
   }
-  if (end != n)
+  if (end != limit)
     return AX_REMOVAL_E_FORMAT;
-  int32_t status = ax_stock_inventory_digest(s->members, s->count, s->absent, s->inventory);
+  if (version == 2u) {
+    if (n - end < 16u)
+      return AX_REMOVAL_E_RANGE;
+    const uint8_t* tail = p + end;
+    uint32_t count = word(tail);
+    if (!count || count > TREES || count > 256u - s->count || word(tail + 4) != 176u ||
+        word(tail + 8) || word(tail + 12))
+      return AX_REMOVAL_E_FORMAT;
+    end += 16u;
+    if (count > (n - end) / 176u)
+      return AX_REMOVAL_E_RANGE;
+    const uint8_t* table = p + end;
+    end += count * 176u;
+    for (uint32_t i = 0; i < count; ++i) {
+      const uint8_t* d = table + i * 176u;
+      struct ax_stock_tree_member* t = s->tree + i;
+      int32_t status = plan_member(&t->member, p, n, d, &end);
+      if (status)
+        return status;
+      t->parent_index = word(d + 64);
+      uint32_t kind = word(d + 68);
+      uint32_t directory = (t->member.slots[0].raw[11] & 0x10u) != 0;
+      if (kind != (directory ? 2u : 1u) || word(d + 72) || word(d + 76) ||
+          (t->parent_index == AX_STOCK_TREE_ROOT && !directory) ||
+          (t->parent_index != AX_STOCK_TREE_ROOT &&
+           (t->parent_index >= i || !(s->tree[t->parent_index].member.slots[0].raw[11] & 0x10u))))
+        return AX_REMOVAL_E_FORMAT;
+      uint32_t depth = directory, parent = t->parent_index;
+      while (parent != AX_STOCK_TREE_ROOT) {
+        if (++depth > 4u)
+          return AX_REMOVAL_E_RANGE;
+        parent = s->tree[parent].parent_index;
+      }
+      copy(&t->dot, d + 80, 48);
+      copy(&t->dotdot, d + 128, 48);
+      if (directory) {
+        if (t->dot.role != AX_ARCHIVE_V2_SFN || t->dotdot.role != AX_ARCHIVE_V2_SFN)
+          return AX_REMOVAL_E_FORMAT;
+      } else {
+        for (uint32_t j = 80u; j < 176u; ++j)
+          if (d[j])
+            return AX_REMOVAL_E_FORMAT;
+      }
+    }
+    if (end != n)
+      return AX_REMOVAL_E_FORMAT;
+    s->tree_count = count;
+  }
+  struct ax_stock_tree_workspace* work =
+      (struct ax_stock_tree_workspace*)(void*)s->purge.inventory.chain.visited;
+  _Static_assert(sizeof *work == sizeof s->purge.inventory.chain.visited,
+                 "Plan validation reuses the existing chain bitmap");
+  int32_t status = s->tree_count
+                       ? ax_stock_inventory_tree_digest(s->members, s->count, s->absent, s->tree,
+                                                        s->tree_count, work, s->inventory)
+                       : ax_stock_inventory_digest(s->members, s->count, s->absent, s->inventory);
   return status ? status : same(s->inventory, p + 32, 32) ? 0 : AX_REMOVAL_E_CONFLICT;
+}
+static int32_t verify_inventory(struct ax_finalizer_state* s, uint32_t controls) {
+  return s->tree_count
+             ? ax_stock_inventory_verify_tree_controls(
+                   &s->purge.inventory, s->members, s->count, s->absent, s->tree, s->tree_count,
+                   &s->producer, &s->worker, controls, s->inventory)
+             : ax_stock_inventory_verify_controls(&s->purge.inventory, s->members, s->count,
+                                                  s->absent, controls, s->inventory);
 }
 static int32_t publish(struct ax_finalizer_state* s, uint32_t phase) {
   int32_t status = quiet(s);
@@ -283,8 +370,12 @@ int32_t ax_finalizer_entry(const struct ax_finalizer_admission* input) {
     status = ax_stock_journal_acquire(&s->journal, s->ready.transaction);
   if (status)
     return status;
-  status = ax_stock_purge_init(&s->purge, &s->journal, &s->producer, &s->worker, s->members,
-                               s->count, s->absent, sizeof s->absent, capsule, capsule_size);
+  status = s->tree_count
+               ? ax_stock_purge_init_tree(&s->purge, &s->journal, &s->producer, &s->worker,
+                                          s->members, s->count, s->absent, sizeof s->absent,
+                                          capsule, capsule_size, s->tree, s->tree_count)
+               : ax_stock_purge_init(&s->purge, &s->journal, &s->producer, &s->worker, s->members,
+                                     s->count, s->absent, sizeof s->absent, capsule, capsule_size);
   if (status)
     return status;
   if (word(input->package + AX_FINALIZER_ADMISSION_MODE_OFFSET) ==
@@ -321,8 +412,7 @@ int32_t ax_finalizer_entry(const struct ax_finalizer_admission* input) {
     if (!status)
       status = ax_stock_inventory_init(&s->purge.inventory, &s->journal);
     if (!status)
-      status = ax_stock_inventory_verify_controls(&s->purge.inventory, s->members, s->count,
-                                                  s->absent, 1, s->inventory);
+      status = verify_inventory(s, 1);
     if (!status && !same(s->inventory, plan_bytes + 32, 32))
       status = AX_REMOVAL_E_CONFLICT;
     if (!status)
@@ -342,8 +432,7 @@ int32_t ax_finalizer_entry(const struct ax_finalizer_admission* input) {
     if (!s->purge.inventory.initialized)
       status = ax_stock_inventory_init(&s->purge.inventory, &s->journal);
     if (!status)
-      status = ax_stock_inventory_verify(&s->purge.inventory, s->members, s->count, s->absent,
-                                         s->inventory);
+      status = verify_inventory(s, 2);
     if (!status && !same(s->inventory, plan_bytes + 32, 32))
       status = AX_REMOVAL_E_CONFLICT;
     if (status)

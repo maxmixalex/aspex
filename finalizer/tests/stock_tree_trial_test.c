@@ -41,8 +41,8 @@ int32_t ax_stock_producer_check(struct ax_stock_producer_fence* fence) {
   guards++;
   return fault == 1 ? AX_REMOVAL_E_CONFLICT : 0;
 }
-int32_t ax_archive_directory_enter_locked(const char* path, uint32_t first, uint32_t parent,
-                                          struct ax_archive_directory_snapshot* result) {
+int32_t ax_archive_directory_capture_locked(const char* path, uint32_t first, uint32_t parent,
+                                            struct ax_archive_directory_snapshot* result) {
   assert((first == 2 && parent == 0 && !strcmp(path, "A:/RECYCLER")) ||
          (first == 3 && parent == 2 && !strcmp(path, "A:/RECYCLER/CHILD")) ||
          (first == 0 && parent == 0 && !strcmp(path, "A:/")));
@@ -50,12 +50,12 @@ int32_t ax_archive_directory_enter_locked(const char* path, uint32_t first, uint
     return -1;
   cwd_cluster = first;
   *result = (struct ax_archive_directory_snapshot){0};
-  result->phase = first ? 2 : 4;
+  result->phase = 4;
   result->first_cluster = first;
   result->parent_cluster = parent;
   return 0;
 }
-int32_t ax_sj_first(void* output) {
+int32_t ax_archive_directory_native_first(void* output) {
   (void)output;
   assert(cwd_cluster == 2 || cwd_cluster == 3);
   int32_t descriptor = (int32_t)cwd_cluster + 1;
@@ -65,13 +65,6 @@ int32_t ax_sj_first(void* output) {
   put32(handles[descriptor] + 4, cwd_cluster);
   directory_opens++;
   return descriptor;
-}
-int32_t ax_archive_directory_capture_locked(int32_t descriptor,
-                                            struct ax_archive_directory_snapshot* out) {
-  assert(descriptor == (int32_t)cwd_cluster + 1 && handles[descriptor][0]);
-  assert(out->phase == 2);
-  out->phase = 4;
-  return 0;
 }
 int32_t ax_stock_chain_collect(struct ax_stock_chain* chain, uint32_t first, uint32_t bytes,
                                struct ax_stock_chain_link* links, uint32_t capacity) {
@@ -85,9 +78,10 @@ int32_t ax_stock_chain_collect(struct ax_stock_chain* chain, uint32_t first, uin
   return 0;
 }
 uint64_t ax_sj_raw_slot(int32_t descriptor, uint32_t index, uint8_t raw[32]) {
-  assert(descriptor == (int32_t)cwd_cluster + 1 && handles[descriptor][0] && index <= 3);
+  assert(descriptor == (cwd_cluster ? (int32_t)cwd_cluster + 1 : 2) && handles[descriptor][0] &&
+         index <= 3);
   if (fault == 15 && index == 1 && cwd_cluster == 3)
-    return (uint64_t)17 << 32 | (cwd_cluster * 100 + index);
+    return (uint64_t)(index * 32) << 32 | (cwd_cluster * 100 + index);
   fill(raw, 0, 32);
   if (index < 2) {
     entry(raw, index ? "..         " : ".          ", 0x10,
@@ -100,7 +94,7 @@ uint64_t ax_sj_raw_slot(int32_t descriptor, uint32_t index, uint8_t raw[32]) {
   }
   if (fault == 4 && index == 3)
     raw[0] = '.';
-  return (uint64_t)17 << 32 | (cwd_cluster * 100 + index);
+  return (uint64_t)(index * 32) << 32 | (cwd_cluster * 100 + index);
 }
 int32_t ax_sj_open(const uint16_t* name, const char* mode) {
   assert((cwd_cluster == 3 || cwd_cluster == 0) && name[0] == 'K' && !strcmp(mode, "r"));
@@ -117,7 +111,7 @@ int32_t ax_sj_handle(int32_t descriptor, uint8_t raw[44]) {
   put32(raw + 4, 4);
   put32(raw + 12, 4);
   put32(raw + 28, cwd_cluster ? (fault == 14 ? 302 : 301) : (fault == 14 ? 1 : 2));
-  put32(raw + 32, fault == 6 ? 18 : 17);
+  put32(raw + 32, fault == 6 ? 18 : cwd_cluster ? 32 : 64);
   put32(raw + 40, sizeof contents);
   return 0;
 }
@@ -146,6 +140,9 @@ int32_t ax_sj_close(int32_t descriptor) {
   if (fault == 12)
     handles[6][0] = 1;
   return fault == 9 ? -1 : 0;
+}
+int32_t ax_archive_directory_native_close(int32_t descriptor) {
+  return ax_sj_close(descriptor);
 }
 int32_t ax_archive_directory_state_locked(struct ax_archive_directory_state* state) {
   *state = (struct ax_archive_directory_state){0};
@@ -188,14 +185,16 @@ static int32_t run_root(int failure) {
   cwd_cluster = opens = closes = reads = guards = offset = pool_samples = 0;
   directory_opens = directory_closes = 0;
   fill(handles, 0, sizeof handles);
-  handles[1][0] = 1;
-  return ax_stock_tree_trial_root_file(&fence, 1, 2, 2, 17, root);
+  handles[2][0] = 1;
+  handles[2][2] = 0x11;
+  return ax_stock_tree_trial_root_file(&fence, 2, 2, 2, 64, root);
 }
 int main(void) {
   assert(run(0) == 0);
   assert(cwd_cluster == 0 && opens == 1 && closes == 1 && reads == 2 && guards > 20);
-  assert(directory_opens == 2 && directory_closes == 2);
-  assert(!ax_stock_tree_trial_state.directory_live);
+  assert(directory_opens == 3 && directory_closes == 3);
+  for (uint32_t i = 2; i < 8; ++i)
+    assert(!handles[i][0]);
   assert(ax_stock_tree_trial_state.stage == 8 && !ax_stock_tree_trial_state.file_live &&
          !ax_stock_tree_trial_state.unknown_open_owner);
   for (int i = 1; i <= 13; i++) {
@@ -219,7 +218,7 @@ int main(void) {
   assert(run(18) != 0 && !directory_opens && !reads && !guards);
   assert(run(19) != 0 && !directory_opens && !reads && !guards);
   assert(run_root(0) == 0);
-  assert(opens == 1 && closes == 1 && reads == 2 && handles[1][0]);
+  assert(opens == 1 && closes == 1 && reads == 2 && handles[2][0]);
   assert(!directory_opens && !directory_closes && !ax_stock_tree_trial_state.file_live);
   assert(ax_stock_tree_trial_state.stage == 8 && ax_stock_tree_trial_state.position == 79);
   assert(run_root(14) != 0 && opens == 1 && !closes && ax_stock_tree_trial_state.file_live);

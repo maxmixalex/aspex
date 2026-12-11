@@ -24,6 +24,9 @@ from tools.axrt import parse as parse_runtime
 from tools.json_data import list_value, load_object, object_value, str_value
 
 ROOT = Path(__file__).resolve().parent
+ARCHIVE_HELPER_MODE = "archive-v4"
+ARCHIVE_HELPER_BASENAME = "aspex-original-archive-v4"
+ARCHIVE_PROTOCOL_FORMAT = 4
 NATIVE_RUNTIME_ARGUMENTS = (
     "--instruction-set",
     "arm-thumb-v5tej",
@@ -335,7 +338,7 @@ def main() -> int:
                 "migration",
                 "build-helper",
                 "--mode",
-                "archive",
+                ARCHIVE_HELPER_MODE,
                 "--output",
                 out / "archive-helper",
                 "--revision",
@@ -349,10 +352,13 @@ def main() -> int:
             and archive_helper.get("native_admission") != "ordinary-model-only"
         ):
             raise ValueError("Archive helper lost its model-only build scope")
+        if archive_helper.get("mode") != ARCHIVE_HELPER_MODE:
+            raise ValueError("The complete archive build requires format four")
         if archive_helper.get("firmware_revision") != args.revision:
             raise ValueError("Archive helper build receipt has a different firmware revision")
         receipt["archive_helper"] = {
-            "mode": "archive",
+            "mode": ARCHIVE_HELPER_MODE,
+            "protocol_format": ARCHIVE_PROTOCOL_FORMAT,
             "firmware_revision": args.revision,
             "report": "archive-helper/build.json",
             "artifact_sha256": archive_helper["artifact_sha256"],
@@ -469,8 +475,8 @@ def main() -> int:
             out / "bootstrap/addon.elf",
             out / "runtime-build/aspex-runtime.elf",
             out / "runtime/aspex-runtime.axrt",
-            out / "archive-helper/aspex-original-archive.axf",
-            out / "archive-helper/aspex-original-archive.elf",
+            out / f"archive-helper/{ARCHIVE_HELPER_BASENAME}.axf",
+            out / f"archive-helper/{ARCHIVE_HELPER_BASENAME}.elf",
         ]
         if stock:
             artifact_paths.append(out / f"firmware/aspex-runtime-rev{args.revision}.sb")

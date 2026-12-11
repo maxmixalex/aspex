@@ -184,14 +184,15 @@ class Reproduction(unittest.TestCase):
                     },
                 )
             elif is_archive:
-                self.assertEqual(command[command.index("--mode") + 1], "archive")
-                artifact("archive-helper/aspex-original-archive.axf")
-                artifact("archive-helper/aspex-original-archive.elf")
+                self.assertEqual(command[command.index("--mode") + 1], "archive-v4")
+                artifact("archive-helper/aspex-original-archive-v4.axf")
+                artifact("archive-helper/aspex-original-archive-v4.elf")
                 write(
                     "archive-helper/build.json",
                     {
                         "firmware_revision": observed_revision,
                         "artifact_sha256": "archive fixture hash",
+                        "mode": "archive-v4",
                     },
                 )
             else:
@@ -288,10 +289,11 @@ class Reproduction(unittest.TestCase):
             rows = [object_value(row) for row in list_value(receipt["applications"])]
             self.assertEqual([row["artifact"] for row in rows], ["normal"])
             archive = object_value(receipt["archive_helper"])
-            self.assertEqual(archive["mode"], "archive")
+            self.assertEqual(archive["mode"], "archive-v4")
+            self.assertEqual(archive["protocol_format"], 4)
             self.assertFalse(archive["original_os_execution_in_this_build"])
             self.assertIn(
-                "archive-helper/aspex-original-archive.axf",
+                "archive-helper/aspex-original-archive-v4.axf",
                 object_value(receipt["deliverable_sha256"]),
             )
             shell = load_object(output / "shell-checks.json")

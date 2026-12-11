@@ -2,6 +2,12 @@
 #define AX_STRING_LITERAL_INNER(value) #value
 #define AX_STRING_LITERAL(value) AX_STRING_LITERAL_INNER(value)
 #include "stock_profile.h"
+#ifndef AX_ARCHIVE_TREE
+#define AX_ARCHIVE_TREE 0
+#endif
+#if AX_ARCHIVE_TREE && (!AX_ARCHIVE_CACHED_USB || !AX_ARCHIVE_HANDLE_BINDING)
+#error "Tree export requires the checked cached-USB archive helper"
+#endif
 /* Archive-only Rev19148 producer. Raw slots use one owned original directory
  * handle. No LongName, file-write, delete or apply ABI is linked. These records
  * are observations; the opt-in v3 producer also captures the actual read-only
@@ -37,9 +43,6 @@ static struct ax_archive_usb_ui usb_ui;
 #define ARCHIVE_DISK_FORMAT 4u
 #define ARCHIVE_BEGIN_MAGIC "AXMSCAP4"
 #define ARCHIVE_FRAME_MAGIC 0x34434d41u
-static uint32_t tree_depth;
-#include "ax_archive_tree.h"
-static struct ax_archive_tree_scope tree_scopes[AX_ARCHIVE_TREE_MAX_DEPTH + 1];
 #else
 #define ARCHIVE_DISK_FORMAT 3u
 #define ARCHIVE_BEGIN_MAGIC "AXMSCAP3"
@@ -47,6 +50,9 @@ static struct ax_archive_tree_scope tree_scopes[AX_ARCHIVE_TREE_MAX_DEPTH + 1];
 #endif
 static uint8_t identity_wire[AX_ARCHIVE_V2_MAX_IDENTITY];
 static uint8_t binding_wire[AX_ARCHIVE_BINDING_BYTES];
+#if AX_ARCHIVE_TREE
+static int tree_encode_binding(const struct ax_archive_binding_snapshot*, uint32_t, uint32_t*);
+#endif
 static uint32_t identity_wire_bytes;
 static struct ax_archive_fs_owner file_owner;
 static volatile int32_t owner_fault;
@@ -81,8 +87,34 @@ static struct ax_archive_v2_scope directory_scope;
 static const struct ax_diagnostic_context* transport;
 static const struct ax_msc_archive_begin* backing;
 static uint32_t crc_table[256];
+static uint32_t captured_identity_bytes;
 static volatile uint32_t delivered;
 static int close_uncertain;
+
+#if AX_ARCHIVE_TREE
+#include "ax_archive_tree.h"
+#include "ax_archive_empty.h"
+#include "ax_archive_directory_native.h"
+struct tree_producer_node {
+  struct ax_archive_tree_scope scope;
+  struct ax_archive_tree_digest before, after;
+  struct original_entry entry;
+  uint8_t initial_handle[44], identity[AX_ARCHIVE_V2_MAX_IDENTITY];
+  char path[AX_ARCHIVE_DIRECTORY_PATH_BYTES];
+  uint32_t identity_bytes, members, last_slot, live;
+};
+static struct tree_producer_node tree_nodes[AX_ARCHIVE_TREE_MAX_DEPTH + 1u];
+static struct ax_archive_directory_state tree_before_open;
+static uint8_t tree_file_handle[44];
+static uint32_t tree_depth, tree_ordinal, tree_excluded;
+static int tree_file = -1;
+static int tree_read_slot(int, uint32_t, struct ax_archive_v2_slot*);
+static int tree_read_file(int, void*, uint32_t);
+static int tree_close(int);
+static void tree_before_file_open(int);
+static void tree_after_file_open(int);
+static void tree_root(void);
+#endif
 
 static void clear(void* output, uint32_t bytes) {
   uint8_t* data = output;
@@ -133,12 +165,16 @@ static int emit(uint32_t kind, uint32_t ordinal, uint32_t size, uint32_t offset,
   return transport->emit(transport->context, &frame);
 }
 static int close_original(int descriptor) {
+#if AX_ARCHIVE_TREE
+  return tree_close(descriptor);
+#else
   int status = ((int (*)(int))AX_STOCK(FILE_CLOSE))(descriptor);
   if (status)
     close_uncertain = 1;
   return status;
+#endif
 }
-static int read_slot(int descriptor, uint32_t index, struct ax_archive_v2_slot* output) {
+static int read_slot_original(int descriptor, uint32_t index, struct ax_archive_v2_slot* output) {
   if (descriptor < 0 || index > AX_ARCHIVE_V2_MAX_SLOT || !output)
     return AX_E_ARGUMENT;
   uint8_t first[32], second[32];
@@ -165,7 +201,22 @@ static int read_slot(int descriptor, uint32_t index, struct ax_archive_v2_slot* 
     output->raw[i] = first[i];
   return AX_OK;
 }
-static int capture_identity(int directory, const struct original_entry* entry, uint32_t ordinal) {
+static int read_slot(int descriptor, uint32_t index, struct ax_archive_v2_slot* output) {
+#if AX_ARCHIVE_TREE
+  return tree_read_slot(descriptor, index, output);
+#else
+  return read_slot_original(descriptor, index, output);
+#endif
+}
+static int source_read(int descriptor, void* data, uint32_t count) {
+#if AX_ARCHIVE_TREE
+  return tree_read_file(descriptor, data, count);
+#else
+  return ((int (*)(int, void*, uint32_t))AX_STOCK(FILE_READ))(descriptor, data, count);
+#endif
+}
+static int capture_identity_data(int directory, const struct original_entry* entry,
+                                 uint32_t ordinal) {
   if (!entry->next || entry->next - 1u > AX_ARCHIVE_V2_MAX_SLOT)
     return AX_E_RANGE;
   uint32_t index = entry->next - 1u, count = 1, lfn = 0;
@@ -193,26 +244,25 @@ static int capture_identity(int directory, const struct original_entry* entry, u
     slot->role = AX_ARCHIVE_V2_LFN;
   }
   uint32_t bytes = 0;
-  if (!status)
+  if (!status) {
 #if AX_ARCHIVE_TREE
-    status =
-        (entry->attributes & 0x10u)
-            ? ax_archive_directory_identity_encode(ordinal, (const uint8_t*)entry, slots, count,
-                                                   boundary, frame.data, sizeof frame.data, &bytes)
-            : ax_archive_v2_identity_encode(ordinal, (const uint8_t*)entry, slots, count, boundary,
-                                            frame.data, sizeof frame.data, &bytes);
-#else
-    status = ax_archive_v2_identity_encode(ordinal, (const uint8_t*)entry, slots, count, boundary,
-                                           frame.data, sizeof(frame.data), &bytes);
+    if (entry->attributes & 0x10u)
+      status =
+          ax_archive_directory_identity_encode(ordinal, (const uint8_t*)entry, slots, count,
+                                               boundary, frame.data, sizeof frame.data, &bytes);
+    else
 #endif
-  if (!status)
+      status = ax_archive_v2_identity_encode(ordinal, (const uint8_t*)entry, slots, count, boundary,
+                                             frame.data, sizeof(frame.data), &bytes);
+  }
+  if (!status) {
 #if AX_ARCHIVE_TREE
-    status = (entry->attributes & 0x10u)
-                 ? ax_archive_directory_identity_decode(frame.data, bytes, &identity)
-                 : ax_archive_v2_identity_decode(frame.data, bytes, &identity);
-#else
-    status = ax_archive_v2_identity_decode(frame.data, bytes, &identity);
+    if (entry->attributes & 0x10u)
+      status = ax_archive_directory_identity_decode(frame.data, bytes, &identity);
+    else
 #endif
+      status = ax_archive_v2_identity_decode(frame.data, bytes, &identity);
+  }
   if (status)
     return status;
 #if AX_ARCHIVE_HANDLE_BINDING
@@ -222,7 +272,20 @@ static int capture_identity(int directory, const struct original_entry* entry, u
     identity_wire[i] = frame.data[i];
   identity_wire_bytes = bytes;
 #endif
-  return emit(9, ordinal, identity.size, 0, bytes, identity.attributes);
+  captured_identity_bytes = bytes;
+  return 0;
+}
+static int capture_identity(int directory, const struct original_entry* entry, uint32_t ordinal) {
+  int status = capture_identity_data(directory, entry, ordinal);
+  if (status)
+    return status;
+#if AX_ARCHIVE_TREE
+  uint32_t kind = identity.attributes & 0x10u ? 14u : 9u;
+#else
+  uint32_t kind = 9;
+#endif
+  uint32_t bytes = captured_identity_bytes;
+  return emit(kind, ordinal, identity.size, 0, bytes, identity.attributes);
 }
 static int post_check(int directory) {
   for (uint32_t i = 0; i < identity.slot_count; ++i) {
@@ -288,8 +351,14 @@ static int open_bound(int directory, int* file, uint32_t* open_bytes) {
     ax_archive_owner_uncertain(status);
   if (status)
     return status;
+#if AX_ARCHIVE_TREE
+  tree_before_file_open(directory);
+#endif
   struct ax_archive_v2_open observation;
   *file = open_observed(&observation);
+#if AX_ARCHIVE_TREE
+  tree_after_file_open(*file);
+#endif
   if (*file < 0)
     status = *file;
   if (!status)
@@ -301,21 +370,19 @@ static int open_bound(int directory, int* file, uint32_t* open_bytes) {
   if (ax_archive_fs_uncertain(&file_owner))
     ax_archive_owner_uncertain(status);
   uint32_t written = 0;
-  if (!status)
+  if (!status) {
 #if AX_ARCHIVE_TREE
-    status =
-        tree_depth
-            ? ax_archive_tree_binding_encode(identity_wire, identity_wire_bytes, frame.data,
-                                             *open_bytes, &captured, &tree_scopes[tree_depth],
-                                             binding_wire, sizeof binding_wire, &written)
-            : ax_archive_binding_encode(identity_wire, identity_wire_bytes, frame.data, *open_bytes,
-                                        &captured, binding_wire, sizeof binding_wire, &written);
+    status = tree_encode_binding(&captured, *open_bytes, &written);
 #else
     status = ax_archive_binding_encode(identity_wire, identity_wire_bytes, frame.data, *open_bytes,
                                        &captured, binding_wire, sizeof(binding_wire), &written);
 #endif
+  }
   if (!status && written != sizeof(binding_wire))
     status = AX_E_TYPE;
+#if AX_ARCHIVE_TREE
+  tree_root();
+#endif
   int released = ax_archive_fs_release(&file_owner);
   if (ax_archive_fs_uncertain(&file_owner))
     ax_archive_owner_uncertain(released);
@@ -330,7 +397,7 @@ static int capture_content(int directory, uint32_t* exclusions) {
                       folded(identity.long_name, identity.long_bytes);
   int status;
 #if AX_ARCHIVE_TREE
-  excluded &= tree_depth == 0;
+  excluded &= !tree_depth;
 #endif
   if (excluded) {
     if (*exclusions || identity.alias_bytes != backing->name_bytes ||
@@ -371,8 +438,7 @@ static int capture_content(int directory, uint32_t* exclusions) {
         count = sizeof(frame.data);
       uint32_t read = 0;
       while (!status && read < count) {
-        int got = ((int (*)(int, void*, uint32_t))AX_STOCK(FILE_READ))(file, frame.data + read,
-                                                                       count - read);
+        int got = source_read(file, frame.data + read, count - read);
         if (got <= 0 || (uint32_t)got > count - read)
           status = got < 0 ? got : AX_E_IO;
         else
@@ -386,7 +452,7 @@ static int capture_content(int directory, uint32_t* exclusions) {
     } while (!status && offset < identity.size);
     if (!status) {
       uint8_t tail;
-      int eof = ((int (*)(int, void*, uint32_t))AX_STOCK(FILE_READ))(file, &tail, 1);
+      int eof = source_read(file, &tail, 1);
       if (eof)
         status = eof < 0 ? eof : AX_E_IO;
     }
@@ -406,9 +472,12 @@ static int capture_content(int directory, uint32_t* exclusions) {
   return status;
 }
 #if AX_ARCHIVE_TREE
-#include "archive_tree_export.inc"
-#else
+#include "archive_tree_producer.h"
+#endif
 static int export_files(void) {
+#if AX_ARCHIVE_TREE
+  return export_tree_files();
+#else
   struct original_entry entry;
   clear(&entry, sizeof(entry));
   int directory = ax_uninstall_findfirst(&entry, "*.*");
@@ -462,8 +531,8 @@ static int export_files(void) {
     status = ax_archive_v2_end_encode(&directory_scope, ordinal, last_slot, frame.data,
                                       sizeof(frame.data), &bytes);
   return status ? status : emit(2, ordinal, bytes, 0, bytes, 0);
-}
 #endif
+}
 static int startup_context(const struct ax_call* call) {
   if (!call->context)
     return AX_E_ABI;
@@ -641,11 +710,7 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
        backing->crc32 != ~crc_update(~0u, (const uint8_t*)backing, 252)))
     status = AX_E_ARGUMENT;
   if (!status)
-#if AX_ARCHIVE_TREE
-    status = export_tree();
-#else
     status = export_files();
-#endif
   int finished = transport->finish(transport->context, status);
   if (!status)
     status = finished;

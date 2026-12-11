@@ -11,9 +11,13 @@ import hashlib
 import struct
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from migration.msc_v2_records import RawSlot, component
 from migration.removal_protocol import Binding, Record
+
+if TYPE_CHECKING:
+    from finalizer.inventory_tree import TreeMember
 
 EOF_CLUSTER = 0xF0305008
 RESOURCE_NAMES = (
@@ -116,7 +120,12 @@ def validate(members: Sequence[Member]) -> None:
             clusters.add(cluster)
 
 
-def inventory_digest(members: Sequence[Member], absent: frozenset[int] = frozenset()) -> bytes:
+def inventory_digest(
+    members: Sequence[Member],
+    absent: frozenset[int] = frozenset(),
+    *,
+    tree: Sequence[TreeMember] = (),
+) -> bytes:
     validate(members)
     if not absent <= set(range(len(members))):
         raise ValueError("Invalid absent set")
@@ -131,11 +140,17 @@ def inventory_digest(members: Sequence[Member], absent: frozenset[int] = frozens
             digest.update(slot_bytes(slot))
         digest.update(chain_digest(m))
         digest.update(m.sha256)
+    if tree:
+        from finalizer.inventory_tree import tree_digest
+
+        return hashlib.sha256(b"AXINV002" + digest.digest() + tree_digest(members, tree)).digest()
     return digest.digest()
 
 
-def encode(members: Sequence[Member]) -> bytes:
+def encode(members: Sequence[Member], *, tree: Sequence[TreeMember] = ()) -> bytes:
     validate(members)
+    if tree:
+        return _encode_tree(members, tree)
     data = bytearray(64 + 64 * len(members))
     struct.pack_into("<8s6I", data, 0, b"AXFPLN01", 1, 0, len(members), 64, 1, 0)
     data[32:64] = inventory_digest(members)
@@ -167,8 +182,12 @@ def encode(members: Sequence[Member]) -> bytes:
     return bytes(data)
 
 
-def actions(members: Sequence[Member]) -> tuple[bytes, ...]:
+def actions(members: Sequence[Member], *, tree: Sequence[TreeMember] = ()) -> tuple[bytes, ...]:
     validate(members)
+    if tree:
+        from finalizer.inventory_tree import validate_tree
+
+        validate_tree(members, tree)
     absent: frozenset[int] = frozenset()
     result: list[bytes] = []
     # The separately backed-up archive container is usually the largest
@@ -181,9 +200,9 @@ def actions(members: Sequence[Member]) -> tuple[bytes, ...]:
     for i, m in ordered:
         if m.name not in {name.encode("utf-16le") for name in RESOURCE_NAMES}:
             continue
-        before = inventory_digest(members, absent)
+        before = inventory_digest(members, absent, tree=tree)
         absent = absent | {i}
-        after = inventory_digest(members, absent)
+        after = inventory_digest(members, absent, tree=tree)
         sfn = m.slots[0]
         wire = bytearray(320)
         struct.pack_into(
@@ -209,6 +228,143 @@ def actions(members: Sequence[Member]) -> tuple[bytes, ...]:
     if not result:
         raise ValueError("No exact platform resource action remains")
     return tuple(result)
+
+
+def _append_member(data: bytearray, offset: int, m: Member) -> None:
+    name = len(data)
+    data.extend(m.name)
+    data.extend(bytes(-len(data) % 4))
+    slots = len(data)
+    for slot in m.slots:
+        data.extend(slot_bytes(slot))
+    links = len(data)
+    for link in m.links:
+        data.extend(struct.pack("<2I", *link))
+    struct.pack_into(
+        "<8I",
+        data,
+        offset,
+        name,
+        len(m.name) // 2,
+        m.size,
+        slots,
+        len(m.slots),
+        links,
+        len(m.links),
+        0,
+    )
+    data[offset + 32 : offset + 64] = m.sha256
+
+
+def _encode_tree(members: Sequence[Member], tree: Sequence[TreeMember]) -> bytes:
+    from finalizer.inventory_tree import validate_tree
+
+    validate_tree(members, tree)
+    data = bytearray(encode(members))
+    tree_offset = len(data)
+    data.extend(struct.pack("<4I", len(tree), 176, 0, 0))
+    data.extend(bytes(176 * len(tree)))
+    for i, t in enumerate(tree):
+        offset = tree_offset + 16 + 176 * i
+        _append_member(data, offset, t.member)
+        struct.pack_into("<4I", data, offset + 64, t.parent_index, 2 if t.directory else 1, 0, 0)
+        data[offset + 80 : offset + 128] = slot_bytes(t.dot)
+        data[offset + 128 : offset + 176] = slot_bytes(t.dotdot)
+    struct.pack_into("<8s6I", data, 0, b"AXFPLN02", 2, len(data), len(members), 64, 1, tree_offset)
+    data[32:64] = inventory_digest(members, tree=tree)
+    return bytes(data)
+
+
+def decode(data: bytes) -> tuple[tuple[Member, ...], tuple[TreeMember, ...]]:
+    """Decode only the canonical complete plan, preserving the v1 byte contract."""
+    from finalizer.inventory_tree import TreeMember
+
+    if len(data) < 64:
+        raise ValueError("Truncated native inventory plan")
+    magic, version, length, count, table, flags, tree_offset = struct.unpack_from("<8s6I", data)
+    if (
+        (magic, version) not in ((b"AXFPLN01", 1), (b"AXFPLN02", 2))
+        or length != len(data)
+        or not 1 <= count <= 256
+        or table != 64
+        or flags != 1
+        or (version == 1 and tree_offset)
+    ):
+        raise ValueError("Native plan header or version differs")
+
+    def extent(offset: int, size: int) -> bytes:
+        if not 0 <= offset <= len(data) or size > len(data) - offset:
+            raise ValueError("Native plan extent escapes immutable bytes")
+        return data[offset : offset + size]
+
+    def raw_slot(raw: bytes) -> RawSlot:
+        if len(raw) != 48:
+            raise ValueError("Truncated raw slot")
+        index, role, low, high = struct.unpack_from("<4I", raw)
+        return RawSlot(index, role, low, high, raw[16:])
+
+    def read_member(offset: int, cursor: int) -> tuple[Member, int]:
+        descriptor = extent(offset, 64)
+        name, units, size, slots, slot_count, links, link_count, reserved = struct.unpack_from(
+            "<8I", descriptor
+        )
+        if (
+            name != cursor
+            or not 1 <= units <= 255
+            or not 1 <= slot_count <= 21
+            or link_count > 65534
+            or reserved
+        ):
+            raise ValueError("Member descriptor is not bounded and contiguous")
+        selected = extent(cursor, units * 2)
+        cursor += units * 2
+        padding = -cursor % 4
+        if any(extent(cursor, padding)):
+            raise ValueError("Nonzero member name padding")
+        cursor += padding
+        if slots != cursor:
+            raise ValueError("Member slot extent is not contiguous")
+        raw = extent(cursor, 48 * slot_count)
+        observations = tuple(raw_slot(raw[i : i + 48]) for i in range(0, len(raw), 48))
+        cursor += len(raw)
+        if links != cursor:
+            raise ValueError("Member chain extent is not contiguous")
+        raw = extent(cursor, 8 * link_count)
+        chain = tuple(struct.unpack_from("<2I", raw, i) for i in range(0, len(raw), 8))
+        cursor += len(raw)
+        return Member(selected, size, observations, chain, descriptor[32:64]), cursor
+
+    roots: list[Member] = []
+    cursor = 64 + count * 64
+    extent(64, count * 64)
+    for i in range(count):
+        member, cursor = read_member(64 + 64 * i, cursor)
+        roots.append(member)
+    tree: list[TreeMember] = []
+    if version == 2:
+        if cursor != tree_offset:
+            raise ValueError("Tree tail does not follow all root member bytes")
+        tree_count, entry_bytes, reserved0, reserved1 = struct.unpack("<4I", extent(cursor, 16))
+        if not 1 <= tree_count <= 256 - count or entry_bytes != 176 or reserved0 or reserved1:
+            raise ValueError("Bounded retained tree table required")
+        cursor += 16 + tree_count * 176
+        extent(tree_offset + 16, tree_count * 176)
+        for i in range(tree_count):
+            offset = tree_offset + 16 + 176 * i
+            member, cursor = read_member(offset, cursor)
+            parent, kind, reserved0, reserved1 = struct.unpack("<4I", extent(offset + 64, 16))
+            item = TreeMember(
+                parent,
+                member,
+                raw_slot(extent(offset + 80, 48)),
+                raw_slot(extent(offset + 128, 48)),
+            )
+            if kind != (2 if item.directory else 1) or reserved0 or reserved1:
+                raise ValueError("Tree kind or reserved flags differ")
+            tree.append(item)
+    if cursor != len(data) or encode(roots, tree=tree) != data:
+        raise ValueError("Noncanonical native plan bytes or digest")
+    return tuple(roots), tuple(tree)
 
 
 def capsule(record: Record, action_wires: Sequence[bytes]) -> bytes:

@@ -14,12 +14,7 @@ struct ax_archive_directory_snapshot {
  * Root and parent clusters are zero. Child cluster is >=2. Output records
  * reached phases even on failure; only return zero plus phase4 is complete.
  * Parent/manifest/full FAT/content verification remains the caller's duty. */
-int32_t ax_archive_directory_enter_locked(const char*, uint32_t expected_cluster,
-                                          uint32_t expected_parent_cluster,
-                                          struct ax_archive_directory_snapshot*);
-/* Complete a child scope through an actually owned findfirst descriptor.
- * CWD handle 0 is not a readable directory file. The caller retains the
- * descriptor on failure and closes it exactly once after successful use. */
-int32_t ax_archive_directory_capture_locked(int32_t descriptor,
+int32_t ax_archive_directory_capture_locked(const char*, uint32_t expected_cluster,
+                                            uint32_t expected_parent_cluster,
                                             struct ax_archive_directory_snapshot*);
 #endif

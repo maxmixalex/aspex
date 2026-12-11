@@ -51,8 +51,7 @@ static int owned(const struct ax_archive_directory_state* s) {
   return s->fs.thread == AX_STOCK(MAIN_THREAD) && s->fs.thread_magic == 0x54485244u &&
          s->fs.fs_pointer == AX_STOCK(FS_MUTEX) && s->fs.fs_magic == 0x4d555445u &&
          s->fs.fs_count == 1 && s->fs.fs_owner == s->fs.thread && s->fs.nand_magic == 0x4d555445u &&
-         /* Original mutex release leaves its last-owner word intact. Only
-          * the zero recursion count establishes that NAND is unlocked. */
+         /* Native release retains its historical owner; only count zero is idle. */
          !s->fs.nand_count && s->table == AX_ARCHIVE_BINDING_TABLE && s->count == 8 &&
          s->handles[0][0] == 1 && !(s->handles[0][1] & 0x80u) && !s->handles[1][0];
 }
@@ -72,8 +71,36 @@ static int dot_valid(const struct ax_archive_v2_slot* s, uint32_t index, uint32_
       return 0;
   return 1;
 }
-int32_t ax_archive_directory_enter_locked(const char* path, uint32_t expected, uint32_t parent,
-                                          struct ax_archive_directory_snapshot* output) {
+
+/* A successful FindFirst owns exactly one previously inactive descriptor.
+ * SEEK/READ may advance only the original cursor fields of that descriptor. */
+static int pool_except(const struct ax_archive_directory_state* before,
+                       const struct ax_archive_directory_state* after, int32_t descriptor) {
+  for (uint32_t i = 0; i < 8; ++i)
+    if ((int32_t)i != descriptor && !same(before->handles[i], after->handles[i], 44))
+      return 0;
+  return 1;
+}
+static int stream_handle(const uint8_t* reference, const uint8_t* actual) {
+  if (actual[0] != 1 || actual[1] || actual[2] != 0x11)
+    return 0;
+  for (uint32_t i = 0; i < 44; ++i)
+    if (!((i >= 8 && i <= 24) || (i >= 36 && i < 40)) && reference[i] != actual[i])
+      return 0;
+  return 1;
+}
+static int32_t stream_state(const struct ax_archive_directory_state* before, const uint8_t* handle,
+                            int32_t descriptor, struct ax_archive_directory_state* after) {
+  int32_t status = ax_archive_directory_state_locked(after);
+  return status ? status
+         : pool_except(before, after, descriptor) &&
+                 stream_handle(handle, after->handles[descriptor])
+             ? 0
+             : AX_ARCHIVE_V2_E_BINDING;
+}
+
+int32_t ax_archive_directory_capture_locked(const char* path, uint32_t expected, uint32_t parent,
+                                            struct ax_archive_directory_snapshot* output) {
   if (!output)
     return AX_ARCHIVE_V2_E_ARGUMENT;
   *output = (struct ax_archive_directory_snapshot){0};
@@ -100,46 +127,63 @@ int32_t ax_archive_directory_enter_locked(const char* path, uint32_t expected, u
     return status ? status : AX_ARCHIVE_V2_E_BINDING;
   for (uint32_t i = 0; i < 44; ++i)
     output->handle[i] = after.handles[0][i];
-  if (!expected)
-    output->phase = 4;
-  return 0;
-}
-int32_t ax_archive_directory_capture_locked(int32_t directory,
-                                            struct ax_archive_directory_snapshot* output) {
-  if (!output || output->phase != 2 || !output->first_cluster || directory < 2 || directory >= 8)
-    return AX_ARCHIVE_V2_E_ARGUMENT;
-  struct ax_archive_directory_state before, after;
-  int32_t status = ax_archive_directory_native_state(&before);
-  if (status || !owned(&before) || word(before.handles[0] + 4) != output->first_cluster ||
-      before.handles[directory][0] != 1 || before.handles[directory][2] != 0x11 ||
-      (before.handles[directory][1] & 0x80u) ||
-      word(before.handles[directory] + 4) != output->first_cluster)
-    return status ? status : AX_ARCHIVE_V2_E_BINDING;
-  {
+  /* Preserve the post-CWD pool. Handle0 is the directory identity, not an
+   * independently readable stream. FindFirst creates the actual stream. */
+  before = after;
+  if (expected) {
+    uint8_t entry[40] = {0}, handle[44];
+    int32_t descriptor = ax_archive_directory_native_first(entry);
+    status = ax_archive_directory_state_locked(&after);
+    /* Read back the whole pool even when FindFirst fails or internally closes
+     * an empty directory. No failed return is ever treated as an owned fd. */
+    if (status)
+      return status;
+    if (descriptor < 2 || descriptor >= 8)
+      return descriptor < 0 ? descriptor : AX_ARCHIVE_V2_E_BINDING;
+    if (before.handles[descriptor][0] || !pool_except(&before, &after, descriptor) ||
+        after.handles[descriptor][0] != 1 || after.handles[descriptor][1] ||
+        after.handles[descriptor][2] != 0x11 || word(after.handles[descriptor] + 4) != expected)
+      return AX_ARCHIVE_V2_E_BINDING;
+    for (uint32_t j = 0; j < 44; ++j)
+      handle[j] = after.handles[descriptor][j];
     for (uint32_t i = 0; i < 2; ++i) {
       struct ax_archive_v2_slot second = {0};
       for (uint32_t j = 0; j < 32; ++j) {
         output->dots[i].raw[j] = 0xa5;
         second.raw[j] = 0x5a;
       }
-      status = ax_archive_directory_native_slot(directory, i, &output->dots[i]);
-      if (!status)
-        status = ax_archive_directory_native_slot(directory, i, &second);
-      if (status || !same(&output->dots[i], &second, sizeof second) ||
-          !dot_valid(&second, i, i ? output->parent_cluster : output->first_cluster))
-        return status ? status : AX_ARCHIVE_V2_E_BINDING;
+      status = stream_state(&before, handle, descriptor, &after);
+      if (status)
+        return status;
+      status = ax_archive_directory_native_slot(descriptor, i, &output->dots[i]);
+      int32_t observed = stream_state(&before, handle, descriptor, &after);
+      if (status || observed)
+        return status ? status : observed;
+      status = ax_archive_directory_native_slot(descriptor, i, &second);
+      observed = stream_state(&before, handle, descriptor, &after);
+      if (status || observed || !same(&output->dots[i], &second, sizeof second) ||
+          !dot_valid(&second, i, i ? parent : expected))
+        return status ? status : observed ? observed : AX_ARCHIVE_V2_E_BINDING;
     }
+    if (output->dots[0].token_low == output->dots[1].token_low &&
+        output->dots[0].token_high == output->dots[1].token_high)
+      return AX_ARCHIVE_V2_E_BINDING;
+    /* Unknown close never permits a retry or a success snapshot. The caller
+     * retains the outer FS/scope owner on every failure in this function. */
+    status = ax_archive_directory_native_close(descriptor);
+    int32_t observed = ax_archive_directory_state_locked(&after);
+    if (status || observed || after.handles[descriptor][0] ||
+        !pool_except(&before, &after, descriptor))
+      return status ? status : observed ? observed : AX_ARCHIVE_V2_E_BINDING;
+    /* A certainly closed, previously inactive slot may retain native cursor
+     * bytes. All other slots must remain exact. Bind these residual bytes too. */
+    before = after;
   }
   output->phase = 3;
   status = ax_archive_directory_native_state(&after);
-  if (status || !owned(&after) || word(after.handles[0] + 4) != output->first_cluster ||
-      after.handles[directory][0] != 1 || after.handles[directory][2] != 0x11 ||
-      (after.handles[directory][1] & 0x80u) ||
-      word(after.handles[directory] + 4) != output->first_cluster)
+  if (status || !owned(&after) || !same(before.handles, after.handles, sizeof before.handles) ||
+      word(after.handles[0] + 4) != expected)
     return status ? status : AX_ARCHIVE_V2_E_BINDING;
-  for (uint32_t i = 2; i < 8; ++i)
-    if (i != (uint32_t)directory && !same(before.handles[i], after.handles[i], 44))
-      return AX_ARCHIVE_V2_E_BINDING;
   output->phase = 4;
   return 0;
 }

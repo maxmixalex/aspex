@@ -17,6 +17,8 @@ extern const struct ax_boot_descriptor* original_identifier_prologue(const uint8
 extern const struct ax_boot_descriptor* original_rebind_prologue(const uint16_t*);
 int32_t ax_boot_read_u31(const void*, uint32_t*);
 int32_t ax_boot_manage(uint32_t, uint32_t, const ax_value*, uint32_t*);
+/* Read-only: 1 means a newer immutable Runtime than the usable selected bank. */
+int32_t ax_boot_bundled_update(uint32_t*, uint32_t*);
 uintptr_t ax_boot_dispatch(const struct ax_boot_request*);
 int32_t ax_boot_dispatch_maintenance(const struct ax_boot_cold_context*, int32_t*);
 struct ax_boot_startup_frame {

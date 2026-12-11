@@ -115,11 +115,26 @@ static int32_t bind_action(struct ax_stock_purge* s, const uint8_t* a, uint32_t*
     return AX_REMOVAL_E_CONFLICT;
   return 0;
 }
+static int32_t inventory_digest(struct ax_stock_purge* s, uint8_t output[32]) {
+  if (s->tree_count)
+    return ax_stock_inventory_tree_digest(
+        s->members, s->member_count, s->absent, s->tree, s->tree_count,
+        (struct ax_stock_tree_workspace*)s->inventory.chain.visited, output);
+  return ax_stock_inventory_digest(s->members, s->member_count, s->absent, output);
+}
+static int32_t inventory_verify(struct ax_stock_purge* s, uint32_t controls, uint8_t output[32]) {
+  if (s->tree_count)
+    return ax_stock_inventory_verify_tree_controls(&s->inventory, s->members, s->member_count,
+                                                   s->absent, s->tree, s->tree_count, s->producer,
+                                                   s->worker, controls, output);
+  return ax_stock_inventory_verify_controls(&s->inventory, s->members, s->member_count, s->absent,
+                                            controls, output);
+}
 static int32_t bind_manifest(struct ax_stock_purge* s) {
   for (uint32_t i = 0; i < s->member_count; ++i)
     s->absent[i] = 0;
   uint8_t digest[32];
-  int32_t status = ax_stock_inventory_digest(s->members, s->member_count, s->absent, digest);
+  int32_t status = inventory_digest(s, digest);
   for (uint32_t i = 0; i < s->record.total && !status; ++i) {
     const uint8_t* a =
         s->engine.capsule + AX_REMOVAL_PURGE_CAPSULE_HEADER + i * AX_REMOVAL_PURGE_BYTES;
@@ -128,7 +143,7 @@ static int32_t bind_manifest(struct ax_stock_purge* s) {
       status = AX_REMOVAL_E_CONFLICT;
     if (!status) {
       s->absent[s->member_for_action[i]] = 1;
-      status = ax_stock_inventory_digest(s->members, s->member_count, s->absent, digest);
+      status = inventory_digest(s, digest);
       if (!status && !same(digest, a + 160, 32))
         status = AX_REMOVAL_E_CONFLICT;
     }
@@ -236,8 +251,7 @@ static int32_t prove(void* user, const struct ax_removal_purge_action* input,
     for (uint32_t i = 0; i < s->record.cursor; ++i)
       s->absent[s->member_for_action[i]] = 1;
     s->absent[s->target] = (uint8_t)missing;
-    status =
-        ax_stock_inventory_verify(&s->inventory, s->members, s->member_count, s->absent, digest);
+    status = inventory_verify(s, 2, digest);
   }
   if (!status && !same(digest, s->action.wire + (missing ? 160 : 128), 32))
     status = AX_REMOVAL_E_CONFLICT;
@@ -358,6 +372,15 @@ static uint32_t metadata_overlap(const struct ax_stock_inventory_member* m, uint
       return 1;
   return 0;
 }
+static uint32_t tree_metadata_overlap(const struct ax_stock_tree_member* tree, uint32_t count,
+                                      const void* p, uint32_t bytes) {
+  if (overlap(tree, count * sizeof *tree, p, bytes))
+    return 1;
+  for (uint32_t i = 0; i < count; ++i)
+    if (metadata_overlap(&tree[i].member, 1, p, bytes))
+      return 1;
+  return 0;
+}
 int32_t ax_stock_purge_init(struct ax_stock_purge* s, struct ax_stock_journal* parent,
                             struct ax_stock_producer_fence* producer,
                             struct ax_stock_worker_continuity* worker,
@@ -411,6 +434,40 @@ int32_t ax_stock_purge_init(struct ax_stock_purge* s, struct ax_stock_journal* p
   return 0;
 }
 
+int32_t ax_stock_purge_init_tree(struct ax_stock_purge* s, struct ax_stock_journal* parent,
+                                 struct ax_stock_producer_fence* producer,
+                                 struct ax_stock_worker_continuity* worker,
+                                 const struct ax_stock_inventory_member* members, uint32_t count,
+                                 uint8_t* absent, uint32_t absent_bytes, const uint8_t* capsule,
+                                 uint32_t capsule_bytes, const struct ax_stock_tree_member* tree,
+                                 uint32_t tree_count) {
+  if (!s || !parent || !producer || !worker || !members || !absent || !capsule || !tree ||
+      !tree_count || !count || count > 256 || tree_count > 256 - count)
+    return AX_REMOVAL_E_ARGUMENT;
+  /* Check lengths before arithmetic. Pure metadata proof does not acquire any
+   * native owner, and all root purge actions remain outside this retained tree. */
+  for (uint32_t i = 0; i < tree_count; ++i) {
+    const struct ax_stock_inventory_member* m = &tree[i].member;
+    if (!m->name || !m->name_units || m->name_units > 255 || !m->slots || !m->slot_count ||
+        m->slot_count > 21 || (!m->links && m->link_count) ||
+        m->link_count > AX_STOCK_CHAIN_LIMIT - 2u)
+      return AX_REMOVAL_E_ARGUMENT;
+  }
+  const void* owners[] = {s, parent, producer, worker, absent, capsule};
+  const uint32_t sizes[] = {sizeof *s,      sizeof *parent, sizeof *producer,
+                            sizeof *worker, absent_bytes,   capsule_bytes};
+  for (uint32_t i = 0; i < 6; ++i)
+    if (tree_metadata_overlap(tree, tree_count, owners[i], sizes[i]))
+      return AX_REMOVAL_E_ARGUMENT;
+  int32_t status = ax_stock_purge_init(s, parent, producer, worker, members, count, absent,
+                                       absent_bytes, capsule, capsule_bytes);
+  if (!status) {
+    s->tree = tree;
+    s->tree_count = tree_count;
+  }
+  return status;
+}
+
 static uint32_t owner_overlap(const struct ax_stock_purge* s, const void* p, uint32_t bytes) {
   return overlap(s, sizeof(*s), p, bytes) || overlap(s->parent, sizeof(*s->parent), p, bytes) ||
          overlap(s->producer, sizeof(*s->producer), p, bytes) ||
@@ -420,7 +477,8 @@ static uint32_t owner_overlap(const struct ax_stock_purge* s, const void* p, uin
 static uint32_t protected_overlap(const struct ax_stock_purge* s, const void* p, uint32_t bytes) {
   return owner_overlap(s, p, bytes) ||
          overlap(s->engine.capsule, s->engine.capsule_bytes, p, bytes) ||
-         metadata_overlap(s->members, s->member_count, p, bytes);
+         metadata_overlap(s->members, s->member_count, p, bytes) ||
+         tree_metadata_overlap(s->tree, s->tree_count, p, bytes);
 }
 static uint32_t binding_lengths(const struct ax_stock_purge* s) {
   if (!s->parent || !s->producer || !s->worker || !s->members || !s->member_count ||
@@ -430,6 +488,17 @@ static uint32_t binding_lengths(const struct ax_stock_purge* s) {
       s->engine.capsule_bytes >
           AX_REMOVAL_PURGE_CAPSULE_HEADER + AX_REMOVAL_MAX_PURGES * AX_REMOVAL_PURGE_BYTES)
     return 0;
+  if (s->tree_count && (!s->tree || s->member_count > 256 || s->tree_count > 256 - s->member_count))
+    return 0;
+  if ((!s->tree_count && s->tree) || (s->tree_count && !s->tree))
+    return 0;
+  for (uint32_t i = 0; i < s->tree_count; ++i) {
+    const struct ax_stock_inventory_member* m = &s->tree[i].member;
+    if (!m->name || !m->name_units || m->name_units > 255 || !m->slots || !m->slot_count ||
+        m->slot_count > 21 || m->link_count > AX_STOCK_CHAIN_LIMIT - 2u ||
+        (!m->links && m->link_count))
+      return 0;
+  }
   for (uint32_t i = 0; i < s->member_count; ++i) {
     const struct ax_stock_inventory_member* m = s->members + i;
     if (!m->name || !m->name_units || m->name_units > 255 || !m->slots || !m->slot_count ||
@@ -505,8 +574,7 @@ int32_t ax_stock_purge_verify_checkpoint(struct ax_stock_purge* s,
     uint8_t digest[32];
     /* bind_manifest derived exactly all completed actions, including original
      * chains of now absent resources; caller scratch never grants absence. */
-    status =
-        ax_stock_inventory_verify(&s->inventory, s->members, s->member_count, s->absent, digest);
+    status = inventory_verify(s, 2, digest);
     if (!status && !same(digest, s->record.hash[AX_REMOVAL_TERMINAL_INVENTORY], 32))
       status = AX_REMOVAL_E_CONFLICT;
   }
@@ -559,6 +627,13 @@ static int32_t control_digest(struct ax_stock_purge* s, uint8_t digest[32]) {
         return AX_REMOVAL_E_RANGE;
       visited[cluster / 8u] |= (uint8_t)(1u << (cluster & 7u));
     }
+  for (uint32_t i = 0; i < s->tree_count; ++i)
+    for (uint32_t j = 0; j < s->tree[i].member.link_count; ++j) {
+      uint32_t cluster = s->tree[i].member.links[j].cluster;
+      if (cluster < 2 || cluster >= AX_STOCK_CHAIN_LIMIT)
+        return AX_REMOVAL_E_RANGE;
+      visited[cluster / 8u] |= (uint8_t)(1u << (cluster & 7u));
+    }
   struct ax_sha256 hash;
   ax_sha256_begin(&hash);
   ax_sha256_update(&hash, "AXCTRL01", 8);
@@ -587,6 +662,18 @@ static int32_t control_digest(struct ax_stock_purge* s, uint8_t digest[32]) {
               (slot->token_low == other->token_low && slot->token_high == other->token_high))
             return AX_REMOVAL_E_CONFLICT;
         }
+      for (uint32_t t = 0; t < s->tree_count; ++t) {
+        const struct ax_stock_inventory_member* tm = &s->tree[t].member;
+        for (uint32_t k = 0; k < tm->slot_count + ((tm->slots[0].raw[11] & 0x10u) ? 2u : 0u); ++k) {
+          const struct ax_archive_v2_slot* other =
+              k < tm->slot_count ? tm->slots + k
+                                 : (k == tm->slot_count ? &s->tree[t].dot : &s->tree[t].dotdot);
+          if ((s->tree[t].parent_index == AX_STOCK_TREE_ROOT && k < tm->slot_count &&
+               slot->index == other->index) ||
+              (slot->token_low == other->token_low && slot->token_high == other->token_high))
+            return AX_REMOVAL_E_CONFLICT;
+        }
+      }
       for (uint32_t previous = 0; previous < i; ++previous)
         for (uint32_t k = 0; k < s->terminal_controls[previous].slot_count; ++k) {
           const struct ax_archive_v2_slot* other = s->terminal_controls[previous].slots + k;
@@ -667,8 +754,7 @@ static int32_t terminal_proof(struct ax_stock_purge* s) {
     controls += !missing;
   }
   if (!status)
-    status = ax_stock_inventory_verify_controls(&s->inventory, s->members, s->member_count,
-                                                s->absent, controls, digest);
+    status = inventory_verify(s, controls, digest);
   if (!status && !same(digest, s->record.hash[AX_REMOVAL_TERMINAL_INVENTORY], 32))
     status = AX_REMOVAL_E_CONFLICT;
   if (!status)

@@ -18,5 +18,7 @@ struct ax_archive_v2_writer {
 int ax_archive_v2_accept(struct ax_archive_v2_writer*, const struct ax_msc_archive_begin*,
                          const struct ax_uninstall_chunk*);
 int ax_archive_v2_accept_tree_file(struct ax_archive_v2_writer*, const struct ax_msc_archive_begin*,
-                                   const struct ax_uninstall_chunk*);
+                                   const struct ax_uninstall_chunk*,
+                                   const struct ax_archive_tree_scope*,
+                                   const struct ax_archive_binding_tree_locator*);
 #endif

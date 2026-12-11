@@ -54,7 +54,7 @@ int main(void) {
   struct ax_archive_tree_scope root, child, rejected;
   struct ax_archive_directory_snapshot root_snapshot = snapshot(0, 0),
                                        child_snapshot = snapshot(111, 0);
-  uint8_t handle[44] = {1};
+  uint8_t handle[44] = {1, 0, 0x11};
   assert(!ax_archive_tree_scope_encode(0, 0, 0, &root_snapshot, 2, handle, root_wire,
                                        sizeof root_wire, &written));
   assert(written == 320);

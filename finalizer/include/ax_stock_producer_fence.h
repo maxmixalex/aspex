@@ -41,6 +41,12 @@ int32_t ax_stock_producer_acquire(struct ax_stock_producer_fence*,
                                   const struct ax_stock_worker_continuity*);
 int32_t ax_stock_producer_acquire_power_live(struct ax_stock_producer_fence*,
                                              const struct ax_stock_worker_continuity*);
+/* A true result means only that a failed fresh acquisition restored every
+ * known IRQ enable before leaving its original critical section. The failed
+ * object remains poisoned. No pending request was acknowledged; an external
+ * caller may retire this closed object and let the original ISR run before
+ * one bounded retry with a fresh owner. All other failures retain ownership. */
+uint32_t ax_stock_producer_acquisition_cancelled(const struct ax_stock_producer_fence*);
 /* Requires the same worker's completed acquisition. A fresh native capture
  * under an original IRQ critical section validates both held components. */
 int32_t ax_stock_producer_check(struct ax_stock_producer_fence*);

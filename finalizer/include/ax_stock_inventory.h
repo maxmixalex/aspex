@@ -2,6 +2,9 @@
 #define ASPEX_STOCK_INVENTORY_H
 #include "ax_stock_chain.h"
 #include "ax_stock_file_proof.h"
+#include "ax_stock_empty.h"
+struct ax_stock_tree_member;
+struct ax_stock_tree_workspace;
 
 /* Resident decoded manifest. These are internal pointers, never a wire layout.
  * The enclosing finalizer owns and freezes all pointed-to bytes before taking
@@ -28,6 +31,8 @@ struct ax_stock_inventory {
   struct ax_stock_file_reader reader;
   struct ax_stock_chain chain;
   struct ax_stock_file_digest content;
+  struct ax_stock_empty tree_empty;
+  char tree_path[AX_ARCHIVE_DIRECTORY_PATH_BYTES];
   uint32_t initialized, busy, poisoned, sequence, current;
   int32_t first_status;
 };
@@ -65,4 +70,21 @@ int32_t ax_stock_inventory_verify_controls(struct ax_stock_inventory*,
                                            const uint8_t* absent, uint32_t controls,
                                            uint8_t output[32]);
 int32_t ax_stock_inventory_chain_digest(const struct ax_stock_inventory_member*, uint8_t[32]);
+/* Explicit immutable retained-tree path. Native proof, not a supplied count,
+ * establishes the root directories admitted to the complete census. Every
+ * tree member is retained; absent applies only to the ordinary root members. */
+int32_t ax_stock_inventory_tree_digest(const struct ax_stock_inventory_member*, uint32_t,
+                                       const uint8_t*, const struct ax_stock_tree_member*, uint32_t,
+                                       struct ax_stock_tree_workspace*, uint8_t[32]);
+int32_t ax_stock_inventory_verify_tree_controls(struct ax_stock_inventory*,
+                                                const struct ax_stock_inventory_member*, uint32_t,
+                                                const uint8_t*, const struct ax_stock_tree_member*,
+                                                uint32_t, struct ax_stock_producer_fence*,
+                                                struct ax_stock_worker_continuity*,
+                                                uint32_t controls, uint8_t[32]);
+int32_t ax_stock_inventory_verify_tree(struct ax_stock_inventory*,
+                                       const struct ax_stock_inventory_member*, uint32_t,
+                                       const uint8_t*, const struct ax_stock_tree_member*, uint32_t,
+                                       struct ax_stock_producer_fence*,
+                                       struct ax_stock_worker_continuity*, uint8_t[32]);
 #endif

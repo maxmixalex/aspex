@@ -25,12 +25,22 @@ int32_t ax_archive_directory_native_state(struct ax_archive_directory_state* s) 
 int32_t ax_archive_directory_native_cwd(const char* path) {
   return ((int32_t (*)(const char*))AX_STOCK(FILE_CWD))(path);
 }
-int32_t ax_archive_directory_native_slot(int32_t directory, uint32_t index,
+int32_t ax_archive_directory_native_first(void* entry) {
+  if (!entry)
+    return AX_ARCHIVE_V2_E_ARGUMENT;
+  return ((int32_t (*)(void*, const char*))AX_STOCK(FILE_FIND_FIRST))(entry, "*.*");
+}
+int32_t ax_archive_directory_native_close(int32_t descriptor) {
+  if (descriptor < 2 || descriptor >= 8)
+    return AX_ARCHIVE_V2_E_ARGUMENT;
+  return ((int32_t (*)(int32_t))AX_STOCK(FILE_CLOSE))(descriptor);
+}
+int32_t ax_archive_directory_native_slot(int32_t descriptor, uint32_t index,
                                          struct ax_archive_v2_slot* s) {
-  if (!s || index > 1 || directory < 2 || directory >= 8)
+  if (!s || descriptor < 2 || descriptor >= 8 || index > 1)
     return AX_ARCHIVE_V2_E_ARGUMENT;
   uint64_t token = ((uint64_t (*)(int32_t, uint32_t, void*))AX_STOCK(RAW_DIRECTORY_SLOT))(
-      directory, index, s->raw);
+      descriptor, index, s->raw);
   if ((uint32_t)(token >> 32) & 0x80000000u)
     return AX_ARCHIVE_V2_E_BINDING;
   s->index = index;

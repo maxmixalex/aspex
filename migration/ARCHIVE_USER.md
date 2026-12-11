@@ -1,23 +1,36 @@
 # Original data archive / 原厂数据归档
 
 This optional maintenance tool captures saved original-system files and the
-ordinary FAT tree through standard USB Mass Storage. Normal application use
-needs only AXF files and the resident Shell. The archive helper is separate
-from application execution and is identified as AXDG, not an ordinary app.
+ordinary FAT tree through standard USB Mass Storage. The current platform
+package supplies archive-v4, protocol format 4, under the stable filename
+`maintenance/aspex-original-archive.axf`. Its original-file capture preserves
+directory ancestry, raw long-name identity including Chinese names, and verified
+empty directories. Normal application use needs only AXF files and the resident
+Shell. The archive helper has its own AXDG startup flow.
 
 此可选维护工具通过标准 USB Mass Storage 备份已保存的原厂文件及普通 FAT 文件树。
-日常应用使用只需要 AXF 和常驻 Shell；归档工具具有独立的 AXDG 标识与启动流程。
+当前平台包以稳定文件名 `maintenance/aspex-original-archive.axf` 提供 archive-v4、
+协议格式 4，原厂文件捕获保留目录层级、包含中文名的原始长文件名身份及经过验证的
+空目录。日常应用使用只需要 AXF 和常驻 Shell；归档工具有独立的 AXDG 启动流程。
 
 ## Calculator / 计算器
 
-Use the compatible Rev19148 Bootstrap ABI1.4 and Aspex3 Runtime. Copy
-`aspex-original-archive.axf` to any ordinary FAT directory, safely eject USB,
-and select it in Shell. Read and confirm the startup archive prompt. Return
+Use the Bootstrap, Runtime and helper built for the same original firmware
+revision. Separate Rev17818 and Rev19148 builds are supported; inspect
+`maintenance/build.json` for `mode: "archive-v4"`, `firmware_revision`, and the
+exact artifact/source hashes, and the package manifest for `protocol_format: 4`.
+Building or packaging does not establish physical-device acceptance; use a
+helper only through its accepted device profile and startup path. Copy the
+packaged `aspex-original-archive.axf` to an ordinary FAT directory, safely eject
+USB, and select it in Shell. Read and confirm the startup archive prompt. Return
 to the original OS and complete its normal OFF/save before the next startup.
 The protected one-time request starts the helper during original initialization.
 The helper offers EXPORT, USB after completed export, and cancellation/return.
 
-使用兼容的 Rev19148 Bootstrap ABI1.4 及 Aspex3 Runtime。把
+Bootstrap、Runtime 和 helper 必须为同一原厂固件版本构建。构建器分别支持 Rev17818
+与 Rev19148；在 `maintenance/build.json` 核对 `mode: "archive-v4"`、
+`firmware_revision` 及精确产物／源码摘要，在包清单核对 `protocol_format: 4`。
+构建和打包不等于实体机验收，使用时仍需已通过验收的设备 profile 与启动路径。把包内
 `aspex-original-archive.axf` 复制到普通 FAT 目录，安全弹出 USB 后在 Shell 中选择，
 阅读并确认启动归档提示。返回原系统并完成普通 OFF 保存，再启动。受保护的一次性
 请求会在原系统初始化期间进入工具；可执行 EXPORT，完成后进入 USB，或取消/返回。
@@ -95,18 +108,24 @@ successful verification, then return on the calculator.
 The receipt always records `conversion_authorized: false`. It proves the
 checked saved-file capture and copied tree, not that every previously unsaved
 RAM edit was saved. Retain the exact helper/build receipt with the backup.
+Names remain bound to their original raw entries; the tool does not repair or
+guess unsupported names. An empty directory needs its own completed proof,
+not merely a failed enumeration. An interrupted or rejected export is retained
+for diagnosis and does not produce a valid complete archive.
 Model execution, physical-device deployment and complete removal have separate
 acceptance records in the repository. The public package contains no HP firmware.
 
 凭据始终为 `conversion_authorized: false`，证明本次已保存文件及文件树的复制核验，
-不证明此前所有未保存 RAM 编辑均已落盘。应保留工具及构建凭据。模型执行、真机部署
+不证明此前所有未保存 RAM 编辑均已落盘。名称仍绑定原始目录项，不会修补或猜测不支持的
+名称。空目录需要自身完整证明，不能把枚举失败当作空目录。中断或被拒绝的导出保留供
+诊断，不产生有效的完整归档。应保留工具及构建凭据。模型执行、真机部署
 和完整卸载分别验收，公开包不含原厂固件。
 
 ## Captured journal inspection / 已捕获 journal 检查
 
-The standalone host package includes both archive-v1/v2 decoders and the existing
-read-only AXMSTRE2 tool. Decoder availability does not upgrade an older helper's
-identity guarantees. For maintenance research, the same package can inspect two
+The standalone host package includes the supported archive decoders through v4
+and the existing read-only AXMSTRE2 tool. Decoder availability does not upgrade
+an older helper's identity guarantees. For maintenance research, the same package can inspect two
 explicitly captured AXURJNL2 journal files:
 
 ```sh
@@ -122,15 +141,18 @@ chain or terminal mirror has `apply_authorized: false`: host-supplied absence,
 stored bindings and two matching reads do not establish native durability,
 the startup witness, external backup authority or permission to remove files.
 
-独立主机包带齐 v1/v2 归档解码器与现有 AXMSTRE2 只读工具，不会提升旧 helper 的身份
+独立主机包包含支持至 v4 的归档解码器与现有 AXMSTRE2 只读工具，不会提升旧 helper 的身份
 保证。以上命令还可检查两个明确捕获的 AXURJNL2 槽位；缺失槽位必须显式使用对应的
 `--slotN-absent`，给定路径的文件不存在或读取失败不会被当作缺失。工具对至多512字节
 的实际文件重新打开比对，输出结构分类、哈希、阶段及绑定；没有设备 I/O 或写入。
 健康链和终态镜像仍不授权 apply，也不证明设备端持久化或启动见证。
 
-The explicit `archive-v2` helper has a separate [actual model acceptance record](../docs/acceptance/archive-v2-3.1.md). The ordinary package still supplies its v1 helper;
-the helper build receipt identifies the version. Shared host decoders do not
-change an older capture into v2.
+The earlier `archive-v2` helper retains its separate
+[actual model acceptance record](../docs/acceptance/archive-v2-3.1.md).
+That record applies to its original artifacts. The current package's v4 identity
+comes from its own build receipt; shared decoders do not convert an older capture
+into v4 or transfer a model result to a different helper or physical device.
 
-显式 `archive-v2` helper 的[实际模型验收](../docs/acceptance/archive-v2-3.1.md)独立记录；
-普通维护包仍提供 v1，以 helper 构建凭据辨别版本，公共主机解码器不会升级旧捕获。
+早先 `archive-v2` helper 的[实际模型验收](../docs/acceptance/archive-v2-3.1.md)仍独立保留，
+只适用于原记录中的产物。当前包的 v4 身份来自自身构建凭据；公共解码器不会把旧捕获
+变成 v4，也不会把模型结果移用于不同 helper 或实体机。

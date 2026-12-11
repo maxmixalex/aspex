@@ -28,16 +28,19 @@ UI_SOURCES = [
     ROOT / "services/src/text19148_call.c",
     ROOT / "sdk/src/unicode.c",
 ]
-TREE_SOURCES = [
-    ROOT / "migration/src/archive_tree.c",
-    ROOT / "migration/src/archive_directory.c",
-    ROOT / "migration/src/archive_directory_native.c",
-]
 BINDING_SOURCES = [
     ROOT / "migration/src/archive_binding.c",
     ROOT / "migration/src/archive_binding_native.c",
     ROOT / "migration/src/archive_fs_owner.c",
     ROOT / "migration/src/archive_fs_owner_native.c",
+]
+TREE_SOURCES = [
+    ROOT / "migration/src/archive_tree.c",
+    ROOT / "migration/src/archive_directory.c",
+    ROOT / "migration/src/archive_directory_native.c",
+    ROOT / "migration/src/archive_cache_read.c",
+    ROOT / "migration/src/archive_cache_read_native.c",
+    ROOT / "migration/src/archive_empty.c",
 ]
 MODES = (
     "legacy",
@@ -82,20 +85,7 @@ def mode_sources(mode: str) -> list[Path]:
 
 def mode_dependencies(mode: str) -> list[Path]:
     return (
-        (
-            [
-                ROOT / p
-                for p in (
-                    "migration/include/ax_archive_tree.h",
-                    "migration/include/ax_archive_directory.h",
-                    "migration/include/ax_archive_directory_native.h",
-                    "migration/src/archive_tree_export.inc",
-                )
-            ]
-            if mode == "archive-v4"
-            else []
-        )
-        + DEPENDENCIES
+        DEPENDENCIES
         + (
             [
                 ROOT / relative
@@ -135,10 +125,27 @@ def mode_dependencies(mode: str) -> list[Path]:
                 ROOT / "migration/include/ax_archive_binding.h",
                 ROOT / "migration/include/ax_archive_tree.h",
                 ROOT / "migration/include/ax_archive_directory.h",
+                ROOT / "migration/include/ax_archive_empty_proof.h",
                 ROOT / "migration/include/ax_archive_fs_owner.h",
                 ROOT / "migration/include/ax_archive_fs_owner_native.h",
             ]
             if mode in ("archive-v3", "archive-v4")
+            else []
+        )
+        + (
+            [
+                ROOT / relative
+                for relative in (
+                    "migration/src/archive_tree_producer.h",
+                    "migration/src/archive_tree_empty_producer.h",
+                    "migration/include/ax_archive_directory_native.h",
+                    "migration/include/ax_archive_cache_read.h",
+                    "migration/include/ax_archive_cache_read_native.h",
+                    "migration/include/ax_archive_cache17818.h",
+                    "migration/include/ax_archive_empty.h",
+                )
+            ]
+            if mode == "archive-v4"
             else []
         )
     )
@@ -154,7 +161,9 @@ def compile_command(
 ) -> list[str]:
     """Return the exact standalone helper command, also used by static checks."""
     if model_only_native and (revision != 17818 or mode not in ("archive", "archive-v4")):
-        raise ValueError("Ordinary model helper admission is confined to Rev17818 archive helpers")
+        raise ValueError(
+            "Ordinary model helper admission is confined to Rev17818 read-only archive helpers"
+        )
     if mode not in MODES:
         raise ValueError("Unknown migration mode")
     if revision not in (19148, 17818):
@@ -195,9 +204,10 @@ def compile_command(
         "-DAX_UNINSTALL_ARCHIVE_ONLY=" + str(int(mode in ("archive", "archive-v4"))),
         "-DAX_ARCHIVE_CACHED_USB="
         + str(int(mode in ("archive-v2-ui", "archive-v3", "archive-v4"))),
-        "-DAX_ARCHIVE_TREE=" + str(int(mode == "archive-v4")),
         "-DAX_ARCHIVE_HANDLE_BINDING=" + str(int(mode in ("archive-v3", "archive-v4"))),
+        "-DAX_ARCHIVE_TREE=" + str(int(mode == "archive-v4")),
         *map(str, mode_sources(mode)),
+        *(["-lgcc"] if mode == "archive-v4" else []),
         "-nostdlib",
         *(
             ["-Wl,--gc-sections"]
@@ -220,7 +230,9 @@ def build_helper(
     model_only_native: bool = False,
 ) -> dict[str, object]:
     if model_only_native and (revision != 17818 or mode not in ("archive", "archive-v4")):
-        raise ValueError("Ordinary model helper admission is confined to Rev17818 archive helpers")
+        raise ValueError(
+            "Ordinary model helper admission is confined to Rev17818 read-only archive helpers"
+        )
     if mode not in MODES:
         raise ValueError("Unknown migration mode")
     if revision not in (19148, 17818):
@@ -278,7 +290,7 @@ def build_helper(
                 "archive-v2": "Back up original data",
                 "archive-v2-ui": "Back up original data",
                 "archive-v3": "Back up original data",
-                "archive-v4": "Back up original data",
+                "archive-v4": "Back up original files and directories",
             }[mode],
             "description": "Read-only original-filesystem export; no conversion or deletion."
             if mode.startswith("archive")
@@ -343,6 +355,19 @@ def build_helper(
         },
         "package": package,
     }
+    if mode == "archive-v4":
+        query = subprocess.run(
+            [cc, "-mcpu=arm926ej-s", "-marm", "-mfloat-abi=soft", "-print-libgcc-file-name"],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        support = Path(query.stdout.strip()).resolve(strict=True)
+        report["runtime_support"] = {
+            "path": str(support),
+            "sha256": hashlib.sha256(support.read_bytes()).hexdigest(),
+        }
     if model_only_native:
         report["native_admission"] = "ordinary-model-only"
         report["physical_device_admission"] = False

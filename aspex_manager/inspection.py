@@ -19,6 +19,7 @@ from tools.windows_backup import BLOCK_BYTES, RAW_BYTES, BackupOwner, digest_str
 from tools.windows_transaction_directory import WindowsDirectory, require_windows
 from tools.windows_updater import PORT_SCHEME, WindowsReadOnly
 from tools.windows_updater_inspection import MAX_IMAGE_BYTES, capture
+from tools.windows_updater_return import WindowsReturnWorker, finish_inspection
 from tools.windows_updater_worker import WindowsReadWorker
 
 FIXED_UPDATER_SHA256 = "471915a767d1cbe4f9c1f0f919fef84984862eeb3568094c3173d09280c062b2"
@@ -35,6 +36,7 @@ SOURCE_FILES = (
     "tools/windows_updater_inspection.py",
     "tools/windows_updater.py",
     "tools/windows_updater_worker.py",
+    "tools/windows_updater_return.py",
     "tools/windows_backup.py",
     "tools/windows_transaction_directory.py",
     "tools/usb_journal.py",
@@ -60,6 +62,7 @@ class Selection:
     raw_sha256: str
     original_sha256: str
     loader_sha256: str | None = None
+    return_command: str | None = None
 
 
 def load_selection(path: Path, expected_sha256: str) -> Selection:
@@ -80,6 +83,13 @@ def load_selection(path: Path, expected_sha256: str) -> Selection:
         )
     revision = int_value(document.get("revision"))
     bindings = object_value(document.get("bindings"))
+    return_command = document.get("return_command")
+    if return_command is not None and (
+        return_command != "c031"
+        or revision != 17818
+        or "fixed_updater_loader_sha256" not in bindings
+    ):
+        raise ValueError("Only the reviewed fixed Rev17818 loader has a C031 return path")
     if sha(profile_path(revision).read_bytes()) != digest_string(
         bindings.get("physical_profile_sha256")
     ) or source_identity() != digest_string(bindings.get("inspection_source_sha256")):
@@ -94,6 +104,7 @@ def load_selection(path: Path, expected_sha256: str) -> Selection:
         digest_string(bindings["fixed_updater_loader_sha256"])
         if "fixed_updater_loader_sha256" in bindings
         else None,
+        "c031" if return_command is not None else None,
     )
 
 
@@ -251,7 +262,8 @@ def run(
             if load_selection(path, expected_sha256) != selected:
                 raise ValueError("The reviewed inspection selection changed before USB")
             backup_owner.check()
-            worker = WindowsReadWorker(None, trace, discover_port=selected.port_sha256)
+            worker_type = WindowsReturnWorker if selected.return_command else WindowsReadWorker
+            worker = worker_type(None, trace, discover_port=selected.port_sha256)
             endpoint = worker.endpoints()[0]
             if loaded is not None and endpoint.port_sha256 != loaded["usb_port_sha256"]:
                 raise ValueError("The original updater is not on the loader's physical USB port")
@@ -259,6 +271,8 @@ def run(
             result = capture(
                 session, original, selected.revision, directory.publish, backup_owner.check
             )
+            if selected.return_command:
+                result.update(finish_inspection(session))
             session.close()
             session = None
             backup_owner.check()

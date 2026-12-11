@@ -13,6 +13,7 @@ from tests.test_stock_fs_borrow import compile_command as borrow_command
 def compile_command(output: Path) -> list[str]:
     command = borrow_command(output)
     command.insert(-2, str(ROOT / "finalizer/transaction/stock_file_proof.c"))
+    command.insert(-2, str(ROOT / "migration/src/archive_directory.c"))
     return [
         part.replace(
             "finalizer/tests/stock_fs_borrow_test.c", "finalizer/tests/stock_file_proof_test.c"

@@ -10,6 +10,10 @@
 #endif
 #ifdef ASPEX_STOCK_PRODUCER_FENCE
 #include "ax_stock_producer_fence.h"
+#if defined(ASPEX_STOCK_POWER_LIVE) && defined(ASPEX_STOCK_TREE_TRIAL)
+#include "stock_boot_quiet_native.h"
+#include "ax_sha256.h"
+#endif
 #endif
 #include "stock_journal_native.h"
 #ifdef ASPEX_STOCK_TREE_TRIAL
@@ -46,6 +50,48 @@ struct ax_stock_worker_continuity ax_stock_chain_worker_continuity;
 #endif
 #ifdef ASPEX_STOCK_PRODUCER_FENCE
 struct ax_stock_producer_fence ax_stock_chain_producer_fence;
+#if defined(ASPEX_STOCK_POWER_LIVE) && defined(ASPEX_STOCK_TREE_TRIAL)
+/* Bounded evidence for the one cancelled attempt. The original failure is
+ * not reclassified as acquisition success and its snapshots remain hashed. */
+struct ax_stock_chain_cancelled_state {
+  uint32_t cancelled, sequence;
+  int32_t first_status;
+  uint32_t attempted[2], owned[2], restore_attempted[2], restored[2];
+  uint32_t anchor[5], restored_snapshot[5], returned_cpsr;
+  uint8_t anchor_sha256[32], restored_sha256[32];
+};
+struct ax_stock_chain_cancelled_state ax_stock_chain_producer_cancelled;
+static void preserve_cancelled(const struct ax_stock_producer_fence* p) {
+  struct ax_stock_chain_cancelled_state* c = &ax_stock_chain_producer_cancelled;
+  c->cancelled = ax_stock_producer_acquisition_cancelled(p);
+  c->sequence = p->sequence;
+  c->first_status = p->first_status;
+  for (uint32_t i = 0; i < 2; ++i) {
+    c->attempted[i] = p->attempted[i];
+    c->owned[i] = p->owned[i];
+    c->restore_attempted[i] = p->restore_attempted[i];
+    c->restored[i] = p->restored[i];
+  }
+  c->anchor[0] = p->anchor.control;
+  c->anchor[1] = p->anchor.debug;
+  c->anchor[2] = p->anchor.vector;
+  c->restored_snapshot[0] = p->snapshot.control;
+  c->restored_snapshot[1] = p->snapshot.debug;
+  c->restored_snapshot[2] = p->snapshot.vector;
+  for (uint32_t i = 0; i < 2; ++i) {
+    c->anchor[i + 3] = p->anchor.raw[i];
+    c->restored_snapshot[i + 3] = p->snapshot.raw[i];
+  }
+  __asm__ volatile("mrs %0, cpsr" : "=r"(c->returned_cpsr));
+  struct ax_sha256 hash;
+  ax_sha256_begin(&hash);
+  ax_sha256_update(&hash, &p->anchor, sizeof p->anchor);
+  ax_sha256_end(&hash, c->anchor_sha256);
+  ax_sha256_begin(&hash);
+  ax_sha256_update(&hash, &p->snapshot, sizeof p->snapshot);
+  ax_sha256_end(&hash, c->restored_sha256);
+}
+#endif
 #endif
 #define TRIAL_LINKS 8192u
 struct ax_stock_chain_link ax_stock_chain_trial_links[TRIAL_LINKS];
@@ -89,6 +135,19 @@ int32_t ax_stock_chain_trial(void) {
 #ifdef ASPEX_STOCK_POWER_LIVE
   status = ax_stock_producer_acquire_power_live(&ax_stock_chain_producer_fence,
                                                 &ax_stock_chain_worker_continuity);
+#ifdef ASPEX_STOCK_TREE_TRIAL
+  if (status && ax_stock_producer_acquisition_cancelled(&ax_stock_chain_producer_fence)) {
+    preserve_cancelled(&ax_stock_chain_producer_fence);
+    /* Acquire has restored the original CPSR and every enable it changed.
+     * Give the original ISR/PMI one normal tick before the only fresh retry. */
+    status = ax_sbq_wait_one_tick();
+    if (status)
+      return recorded(15, status);
+    ax_stock_chain_producer_fence = (struct ax_stock_producer_fence){0};
+    status = ax_stock_producer_acquire_power_live(&ax_stock_chain_producer_fence,
+                                                  &ax_stock_chain_worker_continuity);
+  }
+#endif
 #else
   status =
       ax_stock_producer_acquire(&ax_stock_chain_producer_fence, &ax_stock_chain_worker_continuity);

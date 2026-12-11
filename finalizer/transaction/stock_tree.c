@@ -99,7 +99,7 @@ static int32_t member_valid(const struct ax_stock_inventory_member* m, uint32_t 
   return derive(m, &names);
 }
 static uint32_t dot_valid(const struct ax_archive_v2_slot* s, uint32_t parent, uint32_t first) {
-  if (s->index != parent || !token_valid(s) || s->raw[0] != '.' ||
+  if (s->role != AX_ARCHIVE_V2_SFN || s->index != parent || !token_valid(s) || s->raw[0] != '.' ||
       s->raw[1] != (parent ? '.' : ' ') || s->raw[11] != 0x10u || word(s->raw + 28) ||
       cluster(s->raw) != first)
     return 0;
@@ -246,6 +246,14 @@ int32_t ax_stock_tree_digest(const struct ax_stock_inventory_member* roots, uint
         return AX_REMOVAL_E_FORMAT;
       parent_cluster = cluster(tree[t->parent_index].member.slots[0].raw);
     }
+    uint32_t depth = directory(&t->member), ancestor = t->parent_index;
+    while (ancestor != AX_STOCK_TREE_ROOT) {
+      if (++depth > 4)
+        return AX_REMOVAL_E_FORMAT;
+      ancestor = tree[ancestor].parent_index;
+    }
+    if (t->parent_index == AX_STOCK_TREE_ROOT && !directory(&t->member))
+      return AX_REMOVAL_E_FORMAT;
     if (directory(&t->member)) {
       if (!dot_valid(&t->dot, 0, cluster(t->member.slots[0].raw)) ||
           !dot_valid(&t->dotdot, 1, parent_cluster))

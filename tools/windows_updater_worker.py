@@ -1,8 +1,9 @@
 """Bound the existing read-only SPT adapter with a gated Windows job worker.
 
-No updater entry, write CDB, reset or retry is added. Native buffers and the
-storage handle belong to the child until it exits. The exact JobObject ABI and
-kill-on-close implementation are shared with the finalizer read-only host.
+The default worker accepts only reads. A dedicated inspection-return subclass
+adds one fixed terminal C031 request, with no caller-selected CDB or retry.
+Native buffers and the storage handle belong to the child until it exits.
+JobObject ownership is shared with the finalizer read-only host.
 """
 
 from __future__ import annotations
@@ -27,7 +28,12 @@ DEADLINE_MS = 15000  # SPT requests themselves retain their existing 10-second t
 HANDLE_TOKEN = 1  # Not a native handle; the parent cannot name a different device.
 
 
-def _worker(pipe: _Pipe, endpoint: Endpoint | None, discover_port: str | None = None) -> None:
+def _worker(
+    pipe: _Pipe,
+    endpoint: Endpoint | None,
+    discover_port: str | None = None,
+    return_to_stock: bool = False,
+) -> None:
     api: StorageApi | None = None
     handle: int | None = None
     identity: bytes | None = None
@@ -78,6 +84,16 @@ def _worker(pipe: _Pipe, endpoint: Endpoint | None, discover_port: str | None = 
                 if len(data) != length:
                     raise OSError("Updater native read returned a short or excess response")
                 pipe.send_bytes(b"0" + data)
+            elif message == b"X" and return_to_stock and handle is not None:
+                from tools.windows_updater_return import request_return
+
+                owned, handle = handle, None
+                try:
+                    request_return(api, owned)
+                finally:
+                    api.close(owned)  # Never repeat an uncertain close.
+                pipe.send_bytes(b"0")
+                return
             else:
                 raise OSError("Invalid read-only updater worker operation or order")
     except BaseException as error:

@@ -709,21 +709,57 @@ __attribute__((noinline)) int32_t ax_boot_manage(uint32_t op, uint32_t offset,
  * It is copied through the same staged readback, inactive bank and journal
  * transaction as an ordinary update. It never resides in the public FAT. */
 extern const uint8_t ax_boot_recovery_start[], ax_boot_recovery_end[];
+static int32_t builtin_header(struct axrt_header* header) {
+  uintptr_t start = (uintptr_t)ax_boot_recovery_start, end = (uintptr_t)ax_boot_recovery_end;
+  if (end < start || end - start > 0x7fffffffu)
+    return AX_BOOT_E_FORMAT;
+  uint32_t bytes = (uint32_t)(end - start), allocation;
+  if (!bytes)
+    return AX_BOOT_E_ABSENT;
+  if (bytes < AXRT_HEADER_BYTES)
+    return AX_BOOT_E_FORMAT;
+  copy(header, ax_boot_recovery_start, sizeof(*header));
+  int32_t status = header_check(header, &allocation);
+  if (status)
+    return status;
+  if (header->file_bytes != bytes)
+    return AX_BOOT_E_FORMAT;
+  return crc_bytes(ax_boot_recovery_start, bytes, 40) == header->crc32 ? AX_BOOT_OK : AX_BOOT_E_CRC;
+}
+int32_t ax_boot_bundled_update(uint32_t* current, uint32_t* bundled) {
+  if (!current || !bundled)
+    return AX_BOOT_E_ARGUMENT;
+  *current = *bundled = 0;
+  struct axrt_header header;
+  int32_t status = builtin_header(&header);
+  /* Builds without a bundled Runtime retain their ordinary launch behavior. */
+  if (status == AX_BOOT_E_ABSENT)
+    return 0;
+  if (status)
+    return status;
+  struct journals journals;
+  int selected;
+  status = read_journals(&journals);
+  if (!status)
+    status = select_module(&journals, 0, &selected);
+  if (status)
+    return status;
+  *current = journals.record[selected].version;
+  *bundled = header.module_version;
+  return *bundled > *current;
+}
 int32_t ax_boot_restore_builtin(uint32_t* version) {
   if (!version)
     return AX_BOOT_E_ARGUMENT;
   *version = 0;
-  /* These are independent linker symbols, not two C array pointers. */
-  uintptr_t start = (uintptr_t)ax_boot_recovery_start, end = (uintptr_t)ax_boot_recovery_end;
-  if (end < start || end - start > 0x7fffffffu)
-    return AX_BOOT_E_FORMAT;
-  uint32_t bytes = (uint32_t)(end - start);
-  if (bytes < AXRT_HEADER_BYTES)
-    return AX_BOOT_E_ABSENT;
+  struct axrt_header header;
+  int32_t status = builtin_header(&header);
+  if (status)
+    return status;
   struct journals journals;
-  int32_t status = read_journals(&journals);
+  status = read_journals(&journals);
   if (!status)
-    status = replace(0, ax_boot_recovery_start, bytes);
+    status = replace(0, ax_boot_recovery_start, header.file_bytes);
   if (!status)
     status = seal(&journals, version, -1, 1);
   int32_t synced = ax_stock_storage_sync();

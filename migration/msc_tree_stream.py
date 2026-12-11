@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
+import struct
 from dataclasses import dataclass, field
 
 from migration.msc_tree_records import (
     DirectoryDigest,
+    EmptyScope,
     TreeScope,
+    decode_empty_end,
+    decode_empty_scope,
     decode_tree_end,
     decode_tree_scope,
 )
@@ -23,7 +28,7 @@ def _fold(data: bytes) -> bytes:
 
 @dataclass
 class _Scope:
-    record: TreeScope
+    record: TreeScope | EmptyScope
     before: DirectoryDigest
     after: DirectoryDigest
     identity: Identity | None
@@ -32,6 +37,9 @@ class _Scope:
     members: int = 0
     last_slot: int = -1
     after_started: bool = False
+    chain: list[tuple[int, int]] = field(default_factory=list)
+    chain_complete: bool = False
+    chain_seen: set[int] = field(default_factory=set)
 
 
 class TreeStream:
@@ -50,16 +58,32 @@ class TreeStream:
             raise ValueError("Tree frame has no actual open directory scope")
         return self.stack[-1]
 
-    def begin(self, data: bytes) -> TreeScope:
+    def begin(self, data: bytes, *, empty: bool = False) -> TreeScope | EmptyScope:
         if self.root is not None and not self.stack:
             raise ValueError("Tree archive attempts another root scope")
         parent = self.current.record if self.stack else None
-        record = decode_tree_scope(
-            data, revision=self.revision, parent=parent, identity=self.pending
-        )
+        if isinstance(parent, EmptyScope):
+            raise TypeError("Empty scope cannot contain a child")
+        if empty:
+            if parent is None or self.pending is None:
+                raise ValueError("Empty scope has no exact parent directory identity")
+            record: TreeScope | EmptyScope = decode_empty_scope(
+                data, revision=self.revision, parent=parent, identity=self.pending
+            )
+        else:
+            record = decode_tree_scope(
+                data, revision=self.revision, parent=parent, identity=self.pending
+            )
         if (
             record.scope_id in self.ids
-            or any(node.record.descriptor == record.descriptor for node in self.stack)
+            or (
+                isinstance(record, TreeScope)
+                and any(
+                    isinstance(node.record, TreeScope)
+                    and node.record.descriptor == record.descriptor
+                    for node in self.stack
+                )
+            )
             or (record.first_cluster and record.first_cluster in self.clusters)
         ):
             raise ValueError("Repeated tree scope, live directory descriptor or first cluster")
@@ -76,13 +100,51 @@ class TreeStream:
         )
         self.pending = None
         if parent is None:
+            assert isinstance(record, TreeScope)
             self.root = record
         return record
+
+    def chain(self, data: bytes, index: int) -> None:
+        scope = self.current
+        record = scope.record
+        if (
+            not isinstance(record, EmptyScope)
+            or self.pending is not None
+            or scope.before.count
+            or scope.chain_complete
+            or len(data) != 8
+            or index != len(scope.chain)
+            or index >= record.chain_count
+        ):
+            raise ValueError("Unexpected empty-directory chain record")
+        current, following = struct.unpack("<2I", data)
+        expected = scope.chain[-1][1] if scope.chain else record.first_cluster
+        last = index + 1 == record.chain_count
+        if (
+            current != expected
+            or not 2 <= current < 65536
+            or current in scope.chain_seen
+            or (following != 0xF0305008 if last else not 2 <= following < 65536)
+        ):
+            raise ValueError("Empty-directory chain adjacency, cycle or EOF differs")
+        scope.chain.append((current, following))
+        scope.chain_seen.add(current)
+        if last:
+            actual = hashlib.sha256(
+                b"AXDCHAIN1"
+                + struct.pack("<2I", self.revision, record.first_cluster)
+                + b"".join(struct.pack("<2I", *item) for item in scope.chain)
+            ).digest()
+            if actual != record.chain_sha256:
+                raise ValueError("Complete original FAT chain differs from native empty proof")
+            scope.chain_complete = True
 
     def raw(self, data: bytes, *, after: bool) -> None:
         scope = self.current
         if self.pending is not None:
             raise ValueError("Child identity must be followed by its own scope")
+        if isinstance(scope.record, EmptyScope) and not scope.chain_complete:
+            raise ValueError("Empty raw slots precede their complete actual FAT chain")
         if after:
             if not scope.before.ended or scope.members != scope.before.members:
                 raise ValueError("Directory reread precedes complete native member capture")
@@ -98,7 +160,12 @@ class TreeStream:
             scope.slots[slot.index] = slot
 
     def ready(self) -> None:
-        if self.pending is not None or not self.current.before.ended or self.current.after_started:
+        if (
+            isinstance(self.current.record, EmptyScope)
+            or self.pending is not None
+            or not self.current.before.ended
+            or self.current.after_started
+        ):
             raise ValueError("Native member lies outside the complete initial directory census")
 
     def member(self, identity: Identity, *, directory: bool) -> None:
@@ -125,18 +192,25 @@ class TreeStream:
         if directory:
             self.pending = identity
 
-    def end(self, data: bytes) -> dict[str, object] | None:
+    def end(self, data: bytes, *, empty: bool = False) -> dict[str, object] | None:
         scope = self.current
         if self.pending is not None:
             raise ValueError("Tree closes before its pending child scope")
-        decode_tree_end(
-            data,
-            scope.record,
-            scope.members,
-            max(scope.last_slot, 0),
-            scope.before,
-            scope.after,
-        )
+        if empty != isinstance(scope.record, EmptyScope):
+            raise ValueError("Mixed native descriptor and empty-cache completion")
+        if isinstance(scope.record, EmptyScope):
+            if scope.members or not scope.chain_complete:
+                raise ValueError("Empty scope contains a member or lacks its complete FAT chain")
+            decode_empty_end(data, scope.record, scope.before, scope.after)
+        else:
+            decode_tree_end(
+                data,
+                scope.record,
+                scope.members,
+                max(scope.last_slot, 0),
+                scope.before,
+                scope.after,
+            )
         self.stack.pop()
         if scope.identity is None:
             self.root_end = bytes(data)
@@ -158,8 +232,25 @@ class TreeStream:
             "directory_digest_format": "AXDIRS01",
             "raw_slot_count": scope.before.count,
             "raw_directory_end_proven": True,
-            "enumeration_completion": "original-findnext-sentinel",
-            "content_binding": "native-directory-scope-and-equal-raw-reread",
+            "enumeration_completion": (
+                "original-cache-double-raw-eof" if empty else "original-findnext-sentinel"
+            ),
+            "content_binding": (
+                "native-empty-cache-chain-and-equal-raw-reread"
+                if empty
+                else "native-directory-scope-and-equal-raw-reread"
+            ),
+            **(
+                {
+                    "empty_directory": True,
+                    "directory_chain_count": scope.record.chain_count,
+                    "directory_chain": scope.chain,
+                    "directory_chain_sha256": scope.record.chain_sha256.hex(),
+                    "directory_chain_digest_format": "AXDCHAIN1",
+                }
+                if isinstance(scope.record, EmptyScope)
+                else {}
+            ),
             "conversion_authorized": False,
             "deletion_authorized": False,
         }

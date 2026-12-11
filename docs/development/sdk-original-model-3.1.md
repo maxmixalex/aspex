@@ -1,5 +1,85 @@
 # SDK applications on the Rev 19148 original-OS model
 
+## Current Core33 maximum-data run
+
+The final 29-command run on 2026-12-11 passed the maximum-size
+[paged CSV analysis example](../../sdk/examples/paged-analysis/README.md), ordinary
+USB transfer and complete readback, safe eject, a subsequent read-only remount
+with an empty temporary directory, full owner release, original Home/HID and
+normal saved OFF. The model closed with exit code zero, no finalization errors
+and an unchanged source seed. This is original-OS model evidence, not a
+physical-device measurement.
+
+This run used Core `0x30133` and the updated 1 KiB input reader. Import polls
+after each input block; analysis polls after eight 512-byte blocks. The same
+403,762-byte CSV described below produced all 65,535 records and the exact
+count, minimum, maximum, sum and above-mean results. It retained 131,070 record
+bytes in a 131,072-byte logical store. The store used **2,240 RAM bytes**: two
+512-byte frames and 1,216 bytes of metadata. The final counters were 768 misses,
+766 evictions, 512 backing reads and 256 backing writes; 262,144 bytes were read
+and 131,072 written, with no I/O or busy errors and no pinned or dirty pages.
+
+| Current measured interval | Guest seconds |
+|---|---:|
+| Complete analysis operation | 80.984682 |
+| Import | 77.343121 |
+| Analysis | 2.435867 |
+| Explicit cleanup after the operation | 0.404915 |
+
+These intervals come from the model's DIGCTL guest counter, backed by
+`QEMU_CLOCK_VIRTUAL`. They include the instrumented original-OS execution;
+they are neither host wall time nor physical calculator timings. The old run
+below used a different executable and host conditions, so this is not a
+controlled speedup comparison. Import remains the dominant cost.
+
+The 2,503-byte importer allocation was erased and released before the
+1,527-byte analyzer loaded. The modules did not overlap. Their descriptors
+were cleared, and final scope counters for owned bytes, files, blocks,
+directories, threads, mutexes and cleanup errors were all zero. The 2,240-byte
+store figure is not a total application or original-OS memory peak; no new
+whole-system peak is inferred by adding selected allocations.
+
+| Current artifact or receipt | SHA-256 |
+|---|---|
+| Core `0x30133` AXRT | `aa828d3575393a13b73089a38492fc5e5e4cb61dd358a1838d9559badbb8c8f3` |
+| `paged-analysis-0.1.0.axf` | `970639f4c35b282a1cbaf9f9d76310497b46dc26b086ccc4dda20a3148df45e4` |
+| `import.axrt` | `7398bd72f6919932a5d73ae8920f9e1d1d9852f61893411152e57309890c50f2` |
+| `analyze.axrt` | `0241adb1a96649878ceceb00c21dde26640fc99fcb7d32c9d9fc8800e69fec79` |
+| SDK build receipt | `e10257e051bf4557daf64d30fd2c3739b417d097090a08486d024a066dbc9f84` |
+| 29-command report | `3b99c410a77c5fdc8545cdcccfb7ce8a75cf85d01e662f5561d4a8406cc58ab9` |
+| Completed-call trace | `e2c34d0dfae3a8aa35e4f94a40895f3491b376bf55c211d6e8ace19804d9080b` |
+| Result summary | `bf040f2ae00a7593da90977d776753a2a025bb633f795e798b143a80bc7672ec` |
+| Normal-OFF raw NAND | `b2874cbce8eb68beaf5cec37a6b74379f4ef2197c41f0427f55e0d99b57d9553` |
+
+中文摘要：当前 Core33 的新版分页分析示例已完成 29/29 步原厂系统模型验收，
+最大输入为 65,535 个数，分页库占用 2,240 字节 RAM，实际 Guest 总耗时
+80.984682 秒。完整文件读回、安全弹出、临时文件清理、资源释放及正常关机均通过。
+这是模型实测；旧版的 87.686858 秒记录保留在下文，不作为跨宿主的严格提速对照。
+
+## Current independent C++ artifact identity
+
+The successful [C++ profile workflow for `97bb3b3`](https://github.com/maxmixalex/aspex/actions/runs/48827361192)
+records `standalone_byte_identical=true` for the extracted SDK. Its sample AXF
+SHA-256 is
+`1f863967abfd5fdb6aa16e24ca41b25850ef3b25a2eca5e9b06f217c36576791`,
+identical to the 17,160-byte AXF already used by the Core33 original-OS observer.
+The workflow's four ARM cases use that same identity. Its retained `check.json`
+hash is `0a89e82c16e095a66897fcbdd4a66e865ebd6ad602c400ab8e465c8b050a92bd`.
+CI supplies build and ARM-contract evidence; it explicitly does not claim
+original-OS execution or LCD publication.
+
+The separate Core33 original-OS run verified the C++ example's exact LCD,
+F6 interaction and return value zero within its completed 29-command prefix.
+The host observer subsequently reached its CPU limit; the 46-command run
+remained incomplete and did not reach normal OFF. Its completed-prefix hash is
+`552b47706c5e14385cf0d0ce9dd1a85085f4cd4324df6d685935033a6128b167`,
+and its report hash is
+`b965629b8b0be82e0f83950481bfb7b2045f059de0a8d196b50b24316e2c4245`.
+These exact bytes support reuse of the C++ application-body result; the current
+29/29 maximum-data lifecycle above is a separate run, not a renamed C++ pass.
+
+## Earlier Core32 workload
+
 The maximum-size [paged CSV analysis example](../../sdk/examples/paged-analysis/README.md)
 ran through ordinary Shell launch and the original model's storage services on
 2026-12-11. The executable and its two code modules match the earlier standalone
@@ -14,7 +94,7 @@ application, phase resources and CSV arrived through normal Shell USB transfer,
 with independent complete file readback and safe eject. The observer did not
 write guest state or substitute native services.
 
-## Maximum data workload
+### Earlier maximum-data measurements
 
 The input contained 65,535 signed 16-bit values generated by
 `(i * 257) % 65536 - 32768`, for `i = 0..65534`. Its 403,762 CSV bytes have SHA-256
@@ -57,9 +137,9 @@ bytes, file handles, blocks, directories, threads, mutexes or cleanup errors.
 | `analyze.axrt` | `0241adb1a96649878ceceb00c21dde26640fc99fcb7d32c9d9fc8800e69fec79` |
 | Completed-call trace | `03d2be1530ba41e7d308358e160dd3c0dab8e73ed0bf97586f7a6d55d1695ed7` |
 
-## Bounded polling on Core33
+## Separately retained bounded polling on Core33
 
-The current supervisor groups eight work chunks between keyboard polls. Its
+This separately retained supervisor groups eight work chunks between keyboard polls. Its
 maximum-input run used Core `0x30133`, SHA-256
 `aa828d3575393a13b73089a38492fc5e5e4cb61dd358a1838d9559badbb8c8f3`,
 and the same 403,762-byte CSV identified above. The independently checked
@@ -97,7 +177,7 @@ logical analysis bytes between polls, no phase I/O after cancellation, and
 complete owner cleanup. These are work bounds, not measured physical-device
 cancellation latency.
 
-## Natural mathematical UI
+## Earlier natural mathematical UI validation
 
 Visual inspection found that the Natural Math example could clip the numerator
 of a fraction that fit its pane. The editor's documented scroll operation
@@ -131,7 +211,7 @@ this is separate from its dynamic API peak and from original-OS owners.
 | Combined trace audit | `166eb5c1703cd1c9d6569efcd500b1cd1563b41667f5ce4ec473863a7335e46c` |
 | Final normal-OFF raw NAND | `8153c3669e198ec261c8a63d6b9213681f6c2bba2f0bee1451f9faf19868ee30` |
 
-## Evidence boundaries
+## Evidence boundaries of the earlier runs
 
 The first maximum-data run returned successfully to Shell, then a private
 observer required an optional `axui_begin` symbol absent from the separate

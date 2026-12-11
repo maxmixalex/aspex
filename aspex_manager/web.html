@@ -827,7 +827,12 @@ function renderState(s){
   if(job.waiting_for_worker_exit)message=choose('Waiting for actual USB worker exit. Keep Manager running and the calculator connected. Observation is automatic; no device command is repeated.','正在等待 USB 后台进程实际退出。请保持 Manager 运行和计算器连接。状态会自动检查，不会重复发送设备命令。');
   else if(job.worker_exit_confirmed&&job.state==='failed')message=job.restart_required?choose('Worker exit is confirmed, but local cleanup failed. Preserve the files and close Manager before reopening the saved operation.','后台进程已确认退出，但本地清理失败。请保留文件，关闭 Manager 后再重新打开已保存操作。'):choose('The USB worker has exited and its handles were released. The operation did not complete. Preserve the files before reopening the same operation or closing Manager.','USB 后台进程已退出并释放句柄。本次操作未完成；重新打开同一操作或关闭 Manager 前，请保留文件。');
   else if(job.state==='completed'&&job.action==='updater-select'&&job.result?.admission_selection)message=choose('The saved operation matches the supplied maintenance package. You can choose Install, update or continue.','已保存的操作与所提供的维护包匹配，可以选择安装、更新或继续。');
-  else if(job.state==='completed'&&job.action==='updater-inspect')message=completedMessage(job.action)+(job.result?.complete===false?choose(' Some copies could not be fully captured; review the saved headers and trace.',' 部分副本未能完整采集，请审核已保存的头部和日志。'):'');
+  else if(job.state==='completed'&&job.action==='updater-inspect'){
+    message=job.result?.updater_exit_command_accepted===true
+      ?choose('The original return request was accepted. Keep USB connected until the calculator shows its normal Home screen, then report the result. If it does not return, preserve the files and connection; do not repeat the request.','原厂返回请求已被接受。请保持 USB 连接，等待计算器显示正常主界面并反馈结果。若未返回，请保留文件和连接，不要重复操作。')
+      :completedMessage(job.action);
+    if(job.result?.complete===false)message+=choose(' Some copies could not be fully captured; review the saved headers and trace.',' 部分副本未能完整采集，请审核已保存的头部和日志。');
+  }
   else message=explain(job.result?.next_step||job.message,job.state,job.action);
   const visibleMessage=localMessage?localMessage[language]:message;if($('status').textContent!==visibleMessage)$('status').textContent=visibleMessage;
   $('progress-track').hidden=!['running','waiting'].includes(phase);$('progress-track').setAttribute('aria-label',choose('Operation in progress; no numeric progress is reported.','操作进行中；后台未提供百分比进度。'));

@@ -35,8 +35,8 @@ static uint32_t fresh(const struct ax_stock_fs_borrow* child) {
          !child->poisoned && !child->epoch && !child->directory_live &&
          !child->directory_open_attempted && !child->directory_close_attempted &&
          !child->file_live && !child->file_open_attempted && !child->file_close_attempted &&
-         !child->unknown_open_owner && !child->close_uncertain && !child->directory_handle &&
-         !child->file_handle && !child->first_status;
+         !child->unknown_open_owner && !child->close_uncertain && !child->scope_live &&
+         !child->directory_handle && !child->file_handle && !child->first_status;
 }
 
 /* Check again after each native callback: the shared lease primitive checks
@@ -155,12 +155,13 @@ int32_t ax_stock_fs_borrow_end(struct ax_stock_fs_borrow* child) {
   int32_t status = enter(child, 0);
   if (status)
     return status;
-  if (child->directory_live || child->file_live)
+  if (child->directory_live || child->file_live || child->scope_live)
     status = ax_stock_fs_borrow_poison(child, AX_REMOVAL_E_BUSY);
   else
     status = lease(child, child->parent);
   /* Reentry may have poisoned the scope while the physical state was read. */
-  if (!status && (!healthy(child) || child->directory_live || child->file_live))
+  if (!status &&
+      (!healthy(child) || child->directory_live || child->file_live || child->scope_live))
     status = ax_stock_fs_borrow_poison(child, AX_REMOVAL_E_RECOVERY);
   if (!status) {
     child->parent->borrower = 0;

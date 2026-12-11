@@ -13,6 +13,10 @@ struct ax_stock_fs_borrow {
   uint32_t directory_live, directory_open_attempted, directory_close_attempted;
   uint32_t file_live, file_open_attempted, file_close_attempted;
   uint32_t unknown_open_owner, close_uncertain;
+  /* Published by the internal scoped reader before attempting original CWD.
+   * Clear only after certain A:/ restoration and the complete handle-pool
+   * check. It is ownership state, never caller authorization for a scope. */
+  uint32_t scope_live;
   int32_t directory_handle, file_handle, first_status;
 };
 
@@ -31,7 +35,7 @@ int32_t ax_stock_fs_borrow_begin(struct ax_stock_fs_borrow*, struct ax_stock_jou
 int32_t ax_stock_fs_borrow_check(struct ax_stock_fs_borrow*);
 /* Record the first error in BOTH child and parent; never clears ownership. */
 int32_t ax_stock_fs_borrow_poison(struct ax_stock_fs_borrow*, int32_t status);
-/* No handles, unknown opens, uncertain closes, busy operation or poison.
+/* No handles, retained directory scope, unknown opens, uncertain closes, busy operation or poison.
  * A fresh native depth-1 check is required before clearing parent->borrower
  * and the three reserved busy fields. The epoch remains consumed.
  * Does not sync, give, unload or authorize ordinary manager restoration. */

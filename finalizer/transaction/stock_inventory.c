@@ -1,4 +1,5 @@
 #include "ax_stock_inventory.h"
+#include "stock_inventory_internal.h"
 
 static uint32_t overlap(const void* a, uint32_t a_bytes, const void* b, uint32_t b_bytes) {
   uintptr_t x = (uintptr_t)a, y = (uintptr_t)b;
@@ -10,7 +11,7 @@ static uint32_t overlap(const void* a, uint32_t a_bytes, const void* b, uint32_t
 }
 static uint32_t metadata_overlap(const struct ax_stock_inventory_member* m, uint32_t count,
                                  const uint8_t* absent, const void* p, uint32_t bytes) {
-  if (overlap(m, count * sizeof(*m), p, bytes) || overlap(absent, count, p, bytes))
+  if (overlap(m, count * sizeof(*m), p, bytes) || (absent && overlap(absent, count, p, bytes)))
     return 1;
   for (uint32_t i = 0; i < count; ++i)
     if (overlap(m[i].name, m[i].name_units * 2u, p, bytes) ||
@@ -219,10 +220,11 @@ int32_t ax_stock_inventory_init(struct ax_stock_inventory* s, struct ax_stock_jo
   int32_t status = ax_stock_chain_init(&s->chain, parent);
   return status ? fail(s, status) : 0;
 }
-int32_t ax_stock_inventory_verify_controls(struct ax_stock_inventory* s,
-                                           const struct ax_stock_inventory_member* members,
-                                           uint32_t count, const uint8_t* absent, uint32_t controls,
-                                           uint8_t output[32]) {
+int32_t ax_stock_inventory_verify_root_census(struct ax_stock_inventory* s,
+                                              const struct ax_stock_inventory_member* members,
+                                              uint32_t count, const uint8_t* absent,
+                                              uint32_t controls, uint8_t output[32],
+                                              uint32_t directories) {
   if (!s || !output || s->initialized != 1 || controls > 2)
     return AX_REMOVAL_E_ARGUMENT;
   if (s->busy)
@@ -269,7 +271,8 @@ int32_t ax_stock_inventory_verify_controls(struct ax_stock_inventory* s,
       status = ax_stock_file_reader_init(&s->reader, &s->child);
     if (!status)
       status = ax_stock_file_scan_exact(&s->reader, m->name, m->name_units);
-    if (!status && (s->reader.observed_files != expected_files || s->reader.observed_nonfiles))
+    if (!status &&
+        (s->reader.observed_files != expected_files || s->reader.observed_nonfiles != directories))
       status = AX_REMOVAL_E_CONFLICT;
     uint32_t missing = absent[s->current];
     if (!status && s->reader.phase != (missing ? AX_STOCK_FILE_ABSENT : AX_STOCK_FILE_PRESENT))
@@ -315,4 +318,11 @@ int32_t ax_stock_inventory_verify(struct ax_stock_inventory* s,
                                   const struct ax_stock_inventory_member* members, uint32_t count,
                                   const uint8_t* absent, uint8_t output[32]) {
   return ax_stock_inventory_verify_controls(s, members, count, absent, 2, output);
+}
+
+int32_t ax_stock_inventory_verify_controls(struct ax_stock_inventory* s,
+                                           const struct ax_stock_inventory_member* members,
+                                           uint32_t count, const uint8_t* absent, uint32_t controls,
+                                           uint8_t output[32]) {
+  return ax_stock_inventory_verify_root_census(s, members, count, absent, controls, output, 0);
 }
