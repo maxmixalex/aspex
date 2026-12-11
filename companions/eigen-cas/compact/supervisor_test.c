@@ -106,9 +106,9 @@ ax_status ax_overlay_unload(const struct ax_api* api, struct ax_overlay* module)
   unsigned retiring = module_live;
   module_live = 0;
   module->entry = 0;
-  if (scenario == 8 && retiring == 3) {
+  if ((scenario == 8 && retiring == 3) || (scenario == 9 && retiring == 1)) {
     module->allocation = &token; /* Core cleanup retains bytes, never executable callbacks. */
-    return AX_E_RESOURCE;
+    return scenario == 9 ? AX_OK : AX_E_RESOURCE;
   }
   return AX_OK;
 }
@@ -168,7 +168,7 @@ static ax_u32 wait_key(ax_u32 timeout) {
   return AX_KEY_NONE;
 }
 int main(void) {
-  for (scenario = 0; scenario != 9; ++scenario) {
+  for (scenario = 0; scenario != 10; ++scenario) {
     view = (struct cas_view){0};
     assert(!definitions.data);
     persistence_state.generation = steps = saves = module_live = loaded = unloaded = redrawn = 0;
@@ -185,9 +185,10 @@ int main(void) {
     int result = application_main();
     assert(!checkpoint.data && !view.math_checkpoint && !expression.data && !definitions.data &&
            !view.expression && !definitions.data);
-    if (scenario == 8) {
-      assert(result == AX_E_RESOURCE && !steps && loaded == 1 && unloaded == 1 && !redrawn &&
-             !home_text && !saves && !checkpoint_live);
+    if (scenario == 8 || scenario == 9) {
+      assert(result == AX_E_RESOURCE && steps == (scenario == 9 ? 1u : 0u) &&
+             loaded == (scenario == 9 ? 2u : 1u) && unloaded == loaded &&
+             redrawn == (scenario == 9 ? 1u : 0u) && !home_text && !saves && !checkpoint_live);
       continue;
     }
     if (scenario == 7) {

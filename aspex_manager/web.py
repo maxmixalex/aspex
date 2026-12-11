@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 from aspex_manager import VERSION
 from aspex_manager.__main__ import connect, probe
+from aspex_manager.archive import copy_archive, verify_archive
 from aspex_manager.backup import backup_device
 from aspex_manager.model import Model, ModelConfig
 from aspex_manager.operations import install_package, prepare_stream_packages
@@ -105,6 +106,21 @@ class Desktop:
 
     def perform(self, request: dict[str, object]) -> object:
         action = str_value(request["action"], "action")
+        if action == "archive-copy":
+            self.progress(
+                "Copying the saved original files and FAT tree; verifying both source passes"
+            )
+            return copy_archive(
+                Path(str_value(request["mount"], "mounted calculator volume")),
+                Path(str_value(request["capture"], "exact capture directory")),
+                Path(str_value(request["output"], "new external backup directory")),
+            )
+        if action == "archive-verify":
+            self.progress("Flushing and independently reopening every external backup payload")
+            return verify_archive(
+                Path(str_value(request["backup"], "external backup directory")),
+                str_value(request["receipt_sha256"], "receipt SHA-256"),
+            )
         if action == "inspect":
             return asdict(inspect(self.package(request)))
         if action == "prepare":

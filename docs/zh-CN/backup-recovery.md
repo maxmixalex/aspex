@@ -28,6 +28,21 @@ Bootstrap，也不是刷固件。
 `aspex-original-archive.axf`，安全弹出后在 Shell 选择并确认启动归档。返回原厂系统，
 完成**普通 OFF 保存**；下一次启动选择 **EXPORT**，记录精确捕获目录名，再进入 USB。
 
+打包后的 Manager 提供 **Saved original files and shared-volume backup** 入口，
+填写同样的挂载目录、捕获
+目录及新输出目录。对应命令为：
+
+```sh
+AspexManager archive-copy --mount /mounted/calculator \
+  --capture System/Maintenance/EXACT-CAPTURE-NAME --out /external/new-backup
+AspexManager archive-verify /external/new-backup \
+  --receipt-sha256 EXACT-LOWERCASE-64-DIGIT-HASH
+```
+
+Windows 使用 `AspexManager.exe`，含空格路径加引号；无需另装 Python。Manager 复用
+相同的复制／核对实现，只读取计算器挂载卷并写入、核对外部备份；该凭据不授权转换、
+删除文件或安装固件。上面的计算器端 EXPORT 步骤仍必须完成。
+
 在包内 `maintenance/host` 目录使用 Python 3.12 或更新版本：
 
 ```sh
@@ -54,7 +69,10 @@ python -S -m migration.msc_archive verify /external/new-backup \
 | 准备／迁移失败 | 保留原件并阻止运行；检查磁盘和空间，解决前置问题后重试数据迁移 |
 | 卷缺失但仍有迁移／退役记录 | 保留记录，恢复已有卷；不能用创建空盘替代 |
 | USB 中断或脏卷 | 保留证据，按存储流程检查／修复；不要仅为消除错误而格式化 |
-| 完整卸载／纯原厂固件 | 尚不是普通用户可用操作；诊断 finalizer 和归档 helper 都不会执行 |
+| 完整卸载／纯原厂固件 | 双阶段原生卸载和精确原厂还原已在 Rev 19148 模型通过。当前 Manager 提供归档复制／核对；实体卸载另需支持的 updater 传输、常驻证明输出与设备准入 |
+
+[原生卸载证据](../development/finalizer-native-terminal-evidence.md)绑定外部备份、不可变
+阶段、终态控制文件与中断恢复；只读归档 helper 本身仍不是卸载器。
 
 完整模型 NAND 检查点会恢复**检查点时的旧数据**，属于维护恢复手段，不是从当前数据中
 无损移除 Aspex。初始 Bootstrap 部署与恢复见[维护部署流程](deployment.md)；实体机

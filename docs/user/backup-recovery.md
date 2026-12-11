@@ -39,6 +39,22 @@ startup archive prompt, return to the original OS and complete **normal OFF**.
 At the next startup choose **EXPORT**, retain the exact capture directory name,
 then enter its USB mode.
 
+The packaged Manager offers **Saved original files and shared-volume backup**
+with the same mount, capture and output fields. Its command-line equivalents are:
+
+```sh
+AspexManager archive-copy --mount /mounted/calculator \
+  --capture System/Maintenance/EXACT-CAPTURE-NAME --out /external/new-backup
+AspexManager archive-verify /external/new-backup \
+  --receipt-sha256 EXACT-LOWERCASE-64-DIGIT-HASH
+```
+
+On Windows, use `AspexManager.exe` and quote paths containing spaces. The Manager
+uses the same copy/verify implementation and needs no separate Python install.
+These commands read the mounted calculator volume, write the external backup,
+and verify it; their receipt does not authorize conversion, unlink or firmware
+installation. The device-side EXPORT step above is still required.
+
 From the package's `maintenance/host` directory, with Python 3.12 or newer:
 
 ```sh
@@ -68,7 +84,11 @@ on an original Rev17818 calculator instead have the narrower
 | Preparation/migration error | Originals remain; Run stays blocked. Inspect Disk and free space, then use Retry data migration when its prerequisite is fixed |
 | Missing volume with migration/retirement records | Preserve the records and recover the existing volume; Create must not replace it with a new empty disk |
 | Dirty or interrupted USB session | Keep evidence and inspect/repair the volume through the documented storage path; do not format merely to dismiss the error |
-| Complete uninstall / pure original firmware | Not an available ordinary-user operation. The diagnostic finalizer and archive helper do not perform it |
+| Complete uninstall / pure original firmware | Native two-stage removal and exact-stock restoration have passed on the Rev 19148 model. The packaged Manager currently exposes archive copy/verify; physical removal additionally requires the supported updater transport, resident proofs and device admission |
+
+[The native removal evidence](../development/finalizer-native-terminal-evidence.md)
+binds the external backup, immutable stages, terminal controls and interruption
+recovery. It does not make the read-only archive helper an uninstaller.
 
 A full model NAND checkpoint restores the checkpoint's **old data timestamp**.
 It is a maintenance recovery technique, not a lossless removal of Aspex from a

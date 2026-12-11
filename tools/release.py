@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate a release tag and assemble the three final, firmware-free packages."""
+"""Validate a release tag and assemble the final, firmware-free packages."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from pathlib import Path, PurePosixPath
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools.bundle_platform import verify_archive as verify_platform_archive
+from tools.bundle_platform import verify_sdk_archive
 from tools.json_data import decode_object, object_value, str_value
 from tools.native_licenses import verify_archive_licenses
 from tools.versions import module_version, project_versions
@@ -88,10 +89,25 @@ def expected_packages(version: str) -> dict[str, str]:
         f"aspex-manager-{version}-linux-x86_64.zip": "linux",
         f"aspex-manager-{version}-windows-x86_64.zip": "windows",
         f"aspex-platform-{version}.zip": "platform",
+        f"aspex-sdk-{version}.zip": "sdk",
     }
 
 
 def inspect_bundle(path: Path, kind: str, release: Release, lock_digest: str) -> None:
+    if kind == "sdk":
+        verify_sdk_archive(path)
+        prefix = f"AspexSDK-{release.version}/"
+        with zipfile.ZipFile(path) as archive:
+            record = decode_object(archive.read(prefix + "sdk-source.json"), "SDK source receipt")
+            source = object_value(record["source"], "SDK source identity")
+            if (
+                record.get("version") != release.version
+                or source.get("revision") != release.commit
+                or source.get("worktree_clean") is not True
+                or hashlib.sha256(archive.read(prefix + "poetry.lock")).hexdigest() != lock_digest
+            ):
+                raise ValueError("The SDK differs from the clean release source or dependency lock")
+        return
     prefix = f"Aspex-{release.version}" if kind == "platform" else "AspexManager"
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
@@ -186,7 +202,7 @@ def assemble(
         or {path.name for path in files} != set(expected)
         or any(path.is_symlink() for path in files)
     ):
-        raise ValueError("Release input must contain exactly the three final ZIP packages")
+        raise ValueError("Release input must contain exactly the four final ZIP packages")
     lock_digest = digest(root / "poetry.lock")
     packages: list[dict[str, object]] = []
     for path in sorted(files):
@@ -226,7 +242,7 @@ def verify_download(downloaded: Path, expected: Path) -> dict[str, object]:
         if {path.name for path in members} != names or any(
             path.is_symlink() or not path.is_file() for path in members
         ):
-            raise ValueError("Release verification requires exactly the five final regular files")
+            raise ValueError("Release verification requires exactly the six final regular files")
     assets: list[dict[str, object]] = []
     for name in sorted(names):
         original, received = expected / name, downloaded / name

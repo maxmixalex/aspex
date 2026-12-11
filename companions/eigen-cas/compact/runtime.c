@@ -4,6 +4,7 @@
  */
 #include "aspex_sdk.h"
 #include "runtime.h"
+#include "aspex_threads.h"
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
@@ -33,6 +34,37 @@ struct arena_block {
   size_t span, requested;
 };
 static struct arena* arenas;
+static ax_status (*retry_sleep)(void*, ax_u32);
+static void* retry_context;
+static unsigned retry_ticks;
+int cas_runtime_begin_engine(const struct ax_api* api) {
+  int status = cas_runtime_begin(api);
+  if (status != AX_OK)
+    return status;
+  struct ax_service service = {.size = sizeof(service)};
+  status = aspex_query_service(api, AX_SERVICE_THREADS, AX_THREADS_VERSION, &service);
+  if (status == AX_E_UNAVAILABLE)
+    return AX_OK;
+  if (status == AX_OK) {
+    if (service.size < sizeof(service) || service.id != AX_SERVICE_THREADS ||
+        service.version != AX_THREADS_VERSION || service.flags != AX_SERVICE_EXPERIMENTAL ||
+        !service.table || !service.context || service.table_bytes < sizeof(struct ax_threads_api))
+      status = AX_E_ABI;
+    else {
+      const struct ax_threads_api* threads = service.table;
+      if (threads->size < sizeof(*threads) || !threads->sleep)
+        status = AX_E_ABI;
+      else {
+        retry_sleep = threads->sleep;
+        retry_context = service.context;
+        retry_ticks = 32;
+      }
+    }
+  }
+  if (status != AX_OK)
+    current = NULL;
+  return status;
+}
 static size_t aligned(size_t bytes) {
   return (bytes + MALLOC_ALIGNMENT - 1) & ~(size_t)(MALLOC_ALIGNMENT - 1);
 }
@@ -96,6 +128,18 @@ void* malloc(size_t bytes) {
     if (request < ARENA_REQUEST_BYTES)
       request = ARENA_REQUEST_BYTES;
     void* raw = current->mem_alloc(current->context, (ax_u32)request);
+    /* The public allocator has returned; no new arena has been published and
+     * no allocator mutex or filesystem API call remains active. Retry only
+     * this allocation, giving original deferred cleanup a bounded chance to
+     * run. The tick budget is shared by the complete engine invocation. */
+    while (!raw && retry_ticks && retry_sleep) {
+      --retry_ticks;
+      if (retry_sleep(retry_context, 1) != AX_OK) {
+        retry_ticks = 0;
+        return NULL;
+      }
+      raw = current->mem_alloc(current->context, (ax_u32)request);
+    }
     if (!raw)
       return NULL;
     size_t padding = (0u - (uintptr_t)raw) & (MALLOC_ALIGNMENT - 1);
@@ -161,6 +205,9 @@ void* realloc(void* pointer, size_t bytes) {
   return result;
 }
 unsigned cas_runtime_end(void) {
+  retry_sleep = NULL;
+  retry_context = NULL;
+  retry_ticks = 0;
   unsigned retained = 0;
   for (struct arena** owner = &arenas; *owner;) {
     struct arena* arena = *owner;

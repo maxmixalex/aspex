@@ -8,6 +8,29 @@ from pathlib import Path
 
 
 def transform_storage(port: Path, change: Callable[[str, str, str], None]) -> None:
+    change(
+        "src/float.cpp",
+        "\t\tp1 = pop();\n\t\tfor (i = 0; i < p1->u.tensor->nelem; i++) {\n"
+        "\t\t\tpush(p1->u.tensor->elem[i]);\n\t\t\tyyfloat();\n"
+        "\t\t\tp1->u.tensor->elem[i] = pop();\n\t\t}",
+        "\t\tp1 = pop();\n"
+        "        /* Numeric atoms are immutable. Keep the converted positive zero\n"
+        "         * in this new tensor's first zero cell, which is a collector root.\n"
+        "         * Existing DOUBLE values, including negative zero, stay distinct. */\n"
+        "        int zero_index = -1;\n"
+        "\t\tfor (i = 0; i < p1->u.tensor->nelem; i++) {\n"
+        "            U* value = p1->u.tensor->elem[i];\n"
+        "            if (isrational(value) && MZERO(value->u.q.a) && MSIGN(value->u.q.a) == 1) {\n"
+        "                if (zero_index >= 0) {\n"
+        "                    eigen_poll();\n"
+        "                    p1->u.tensor->elem[i] = p1->u.tensor->elem[zero_index];\n"
+        "                    continue;\n"
+        "                }\n"
+        "                zero_index = i;\n"
+        "            }\n"
+        "\t\t\tpush(value);\n\t\t\tyyfloat();\n"
+        "\t\t\tp1->u.tensor->elem[i] = pop();\n\t\t}",
+    )
     arm = "defined(__arm__) && __SIZEOF_POINTER__ == 4"
     change(
         "src/defs.h",

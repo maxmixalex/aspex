@@ -57,7 +57,7 @@ int32_t cas_engine_entry(const struct ax_api* api, const struct cas_host* host,
        request->view->binding_begin > strlen(request->session) || !request->view->binding_length ||
        request->view->binding_length > strlen(request->session) - request->view->binding_begin))
     return AX_E_ABI;
-  if (cas_runtime_begin(api) != AX_OK)
+  if (cas_runtime_begin_engine(api) != AX_OK)
     return AX_E_ABI;
   if (cas_paged_begin(api) != AX_OK) {
     /* begin cannot have an arena before allocation; a retained pager owner

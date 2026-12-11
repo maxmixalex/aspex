@@ -4,6 +4,12 @@
 #include <stdio.h>
 #include <string.h>
 
+static void fill(void* output, int value, size_t bytes) {
+  uint8_t* target = output;
+  for (size_t i = 0; i < bytes; ++i)
+    target[i] = (uint8_t)value;
+}
+
 int main(void) {
   struct ax_finalizer_admission_fixture f;
   struct ax_removal_record r = {0};
@@ -12,9 +18,9 @@ int main(void) {
   r.phase = AX_REMOVAL_TERMINAL_SEALED;
   r.operation = 1;
   r.capture_sequence = r.boot_sequence = r.cursor = r.total = 1;
-  memset(r.transaction, 0x41, sizeof r.transaction);
+  fill(r.transaction, 0x41, sizeof r.transaction);
   for (uint32_t i = 0; i < 12; ++i)
-    memset(r.hash[i], i + 1, 32);
+    fill(r.hash[i], i + 1, 32);
   assert(!ax_finalizer_admission_fixture(&f, &r, capsule, sizeof capsule));
   assert(!ax_removal_encode(&r, sealed));
   assert(!ax_finalizer_admission_terminal(&f.admission, sealed));

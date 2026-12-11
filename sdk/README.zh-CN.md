@@ -6,7 +6,8 @@ Bootstrap、Runtime 或原厂固件。目标为 ARM926EJ-S、小端 ARM EABI5、
 
 ## 从一个可运行示例开始
 
-在源码目录或解压后的独立 SDK 根目录，安装固定依赖并构建：
+可使用独立 `aspex-sdk-<version>.zip`、平台包中的 `SDK/` 目录或源码目录。
+在解压后的 SDK 根目录，安装固定依赖并构建：
 
 ```sh
 poetry sync --only main
@@ -124,7 +125,8 @@ bytes 是不同数值；底层文件、Runtime、程序映像和栈还有额外�
 
 已完成的精确原厂模型记录分别见 [数学／Unicode／批量图形示例](../docs/media/3.1-sdk/README.md)、
 [显式分页工作负载](../docs/media/3.1-diagnostics/README.md#memory-benchmark)、
-[分页清理后的冷启动](../docs/acceptance/paged-memory-cold-3.1.md) 和
+[分页清理后的冷启动](../docs/acceptance/paged-memory-cold-3.1.md)、
+[128 KiB CSV／代码覆盖模块与修正后的自然数学界面](../docs/development/sdk-original-model-3.1.md) 和
 [Runtime 0x30106 的 9 页 C++ 示例](../docs/acceptance/cpp-30106.md)。这些记录不代表
 实体机通过、17 页压力故障已修复或较大 CAS 已执行，也不将实验混合 Runtime／guard
 候选纳入本 SDK 契约或称为完整 3.1 发行。

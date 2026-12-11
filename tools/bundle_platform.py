@@ -53,6 +53,7 @@ SDK_FILES = (
     "docs/development/icons.md",
     "docs/development/original-objects.md",
     "docs/development/original-threads.md",
+    "docs/development/sdk-original-model-3.1.md",
     "docs/development/native-app-distribution.md",
     "docs/zh-CN/native-app-distribution.md",
     "apps/README.md",
@@ -511,9 +512,10 @@ separate flags and lifecycle contracts; discovery availability does not
 guarantee a provider or acceptance. A raw RTC counter is not a calendar date;
 battery percentage and clock-control setters remain unavailable.
 
-The guides link exact original-OS model evidence for the SDK math/graphics and
-9-page C++ examples separately from host/ARM tests. This kit is not a completed
-3.1 release, an experimental Runtime distribution, or a CAS execution result.
+The guides link exact original-OS model evidence for the SDK math/graphics,
+9-page C++ example and [128 KiB analysis plus natural UI](docs/development/sdk-original-model-3.1.md),
+separately from host/ARM tests. Building this source kit does not establish
+acceptance of a particular Runtime or CAS build.
 Local guide links stay inside the kit when included; other documentation links
 point to its recorded source revision. `sdk-source.json` records that revision
 and hashes the distributed contents. Repository-wide test commands in the guides
@@ -587,8 +589,9 @@ Standard C 另需将 `apps/resources/sdk.txt` 及以下生成的文件复制到 
 poetry run python apps/generate_resources.py --output build/resources/sdk-large.dat
 ```
 
-已有 SDK 数学图形与 9 页 C++ 示例的原厂模型验收在各自指南中单独链接；它们不代表
-完整 3.1 发行、实验 Runtime 推广、实体机验收或 CAS 运行。宿主／ARM 夹具也不能替代
+已有 SDK 数学图形、9 页 C++ 示例和[128 KiB 分析／自然界面](docs/development/sdk-original-model-3.1.md)
+的原厂模型验收在各自指南中单独链接。构建源码包不代表某个 Runtime、CAS 或实体机
+候选已经验收。宿主／ARM 夹具也不能替代
 真实 LCD 证据。包内链接优先保留本地，未打包的仓库文档链接固定到源码提交；
 `sdk-source.json` 记录提交和包内文件摘要。指南中标明“完整仓库”的门禁不属于本工具包。
 分发链接产物时保留根 MIT 许可及 `sdk/licenses/` 中适用的 newlib／GCC 声明。
@@ -643,6 +646,7 @@ def platform_readme(version: str, runtime_version: str) -> bytes:
     return f"""# Aspex {version} platform package
 
 A resident ARM application environment inside the original HP 39gII OS.
+[简体中文](README.zh-CN.md)
 
 - `runtime/aspex-runtime.axrt`: independent Runtime {runtime_version}, including
   the built-in Shell, loader, application resource scopes and FAT services.
@@ -673,10 +677,21 @@ its own resources and restores the same Shell directory and selection.
 AXFs are ordinary FAT files and need no package registration or PPL wrapper.
 Private data uses `/Data/<application-ID>/`; AXF rename/move leaves that data in
 place. Public documents and resources use `/Documents` and `/Resources`.
-The default FAT volume is 32 MiB; the DISK menu can grow it when the original
-filesystem has enough free space. Existing volumes are never silently formatted.
+Genuine first use asks you to confirm a volume size: 32 MiB by default, 16 MiB,
+64 MiB or a custom whole-MiB size. Cancelling leaves file/disk tools available
+and RUN blocked. The DISK menu can grow an existing volume when original storage
+has enough free space. Existing volumes are never silently formatted.
+
+## Back up, update and archive
+
+Before changing versions, close applications and use **More → More → Disk →
+USB transfer** to copy ordinary files to a new folder on the computer. Include
+applications, `/Data`, `/Documents`, `/Resources` and `/System/Settings`. Verify
+the copied files and retain matching application versions. A backup kept only
+on the calculator's own volume is not an independent copy.
 
 To update Runtime, copy an `.axrt` to `/System/Updates`, select it and confirm UPDATE.
+Safely eject on the computer before selecting the package on the calculator.
 The validated inactive bank is committed transactionally. Exit and reopen
 Aspex to activate it. Bootstrap retains immutable recovery code if mutable
 Runtime selection is unavailable. Updating an application or Runtime does not
@@ -684,9 +699,33 @@ require rebuilding the firmware for each app.
 
 For original-system data archives, follow `maintenance/README.md`. The dedicated
 AXDG is staged from Shell for controlled startup after normal OFF. Its host tool
-reads the mounted USB volume and writes a new backup to another filesystem;
-Python is needed only for this optional archival operation. Ordinary AXF use
-and standard USB file transfers require no PC Manager or special host driver.
+reads the mounted USB volume and writes a new backup to another filesystem.
+The separate Manager ZIP also exposes `archive-copy --mount PATH --capture CAPTURE
+--out NEW` and `archive-verify BACKUP --receipt-sha256 HASH`, without installing
+Python; its backup UI offers the same operation. The standalone script requires
+Python 3.12+. Ordinary AXF use and standard USB file transfers require no PC
+Manager or special host driver.
+Retain the exact capture name and receipt hash. From `maintenance/host`, use
+Python 3.12 or newer to run `python -S -m migration.msc_archive copy` with the
+mount, capture and new output paths, then `python -S -m migration.msc_archive
+verify` with that output and receipt hash; the complete commands are in the
+[included archive guide](maintenance/README.md). This captures checked saved
+files, not every unsaved edit or a complete raw NAND image.
+
+## Removing an application or Aspex
+
+Close an application before deleting its AXF through Shell or USB. Its private
+`/Data/<application-ID>/` directory remains; back up and deliberately remove it
+only when its saved data is no longer wanted. Shared resources may belong to
+other applications. Deleting an AXF does not remove Bootstrap or Aspex itself.
+
+Native two-stage removal and exact-stock restoration have passed on the
+Rev 19148 original-OS model. This package's archive helper and Manager backup
+commands export and verify data; they do not authorize or perform physical
+removal. That path additionally requires supported updater transport, resident
+proof output and separate device admission. Do not delete the native container,
+Runtime banks or maintenance records to simulate uninstall. A model checkpoint
+restores the checkpoint's old data timestamp, not later user changes.
 
 The raw `bootstrap/addon.bin` is not a firmware-updater input. Initial Bootstrap
 installation and recovery use the revision-specific deployment workflow and
@@ -698,10 +737,11 @@ This candidate targets the maintained Rev 19148 ARM original-OS profile.
 Ordinary environment use requires Bootstrap ABI 1.3 and Runtime 3.0; startup
 archive diagnostics additionally require the bundled ABI 1.4. The public
 application API is ABI 1.8 with preserved earlier prefixes. Optional provider
-discovery does not guarantee a provider is present; see sdk/native-services.md.
+discovery does not guarantee a provider is present; see
+[SDK service discovery](SDK/sdk/native-services.md).
 Model, host USB and physical-device
-acceptance are separate. This package's build receipts do not assert completed
-complete original-OS acceptance, Rev 17818 native support or physical deployment.
+acceptance are separate. This package's build receipts do not assert complete
+original-OS acceptance, Rev 17818 native support or physical deployment.
 Consult the current acceptance record for exact binaries and completed operations.
 
 English: https://github.com/maxmixalex/aspex/blob/main/docs/user/quickstart.md
@@ -713,6 +753,78 @@ This public archive contains no HP firmware, integrated firmware image, NAND
 state, compiler archive or emulator binary. Historical original-App/PPL tools
 are not part of the normal 3.0 application distribution. Local command prefixes
 in receipts use $ASPEX_SOURCE and $ASPEX_BUILD. Keep the included license notices.
+""".encode()
+
+
+def platform_readme_chinese(version: str, runtime_version: str) -> bytes:
+    return f"""# Aspex {version} 平台发行包
+
+在 HP 39gII 原厂系统中运行的 ARM 应用环境。[English](README.md)
+
+| 包内位置 | 用途 |
+|---|---|
+| `runtime/aspex-runtime.axrt` | Runtime {runtime_version}，包含 Shell、加载器和文件服务 |
+| `apps/` | 六个普通 AXF 应用，复制到 Aspex 卷的 `/Apps` 后运行 |
+| `Resources/` | Standard C 所需的 `sdk.txt` 与 `sdk-large.dat`，两者都要复制 |
+| `bootstrap/` | 永久入口和匹配的不可变恢复 Runtime；不是直接刷写的固件 |
+| `SDK/` | 可独立解压使用的源码、构建脚本、依赖锁和许可 |
+| `maintenance/` | 已保存原厂文件的归档 helper 与电脑端复制／核对工具 |
+| `receipts/`、`SHA256SUMS` | 构建与测试范围、包内文件摘要 |
+
+## 首次准备与日常使用
+
+本包要求已经安装匹配的 Bootstrap。当前原生地址配置面向维护版 Rev 19148 ARM
+模型；公开包不含 HP 固件、NAND 或模拟器，也不是已验收的真机安装包。
+`bootstrap/addon.bin` 不能直接交给固件更新器。首次系统部署仍需受支持的原厂输入、
+独立数据备份和对应版本的安装／恢复验收。
+
+1. 从原厂 Apps 打开 **Aspex**，或按 **ALPHA + APPS**。
+2. 真正首次缺盘时选择并确认容量：默认 32 MiB，可选 16 MiB、64 MiB 或自定义
+   整数 MiB。取消会保留文件／磁盘工具并阻止 RUN；已有卷不会静默格式化。
+3. 打开**更多 → 更多 → 磁盘 → USB 传输**，复制应用到 `/Apps`，资源到 `/Resources`。
+4. 在电脑安全弹出，等待 Shell 恢复设备侧文件访问，再选 AXF 按 **RUN** 或 ENTER。
+   应用退出后返回同一 Shell 会话；Shell 主界面按 ON/C 返回原厂系统。
+
+AXF 是普通文件，不需要逐应用注册或 PPL 载体。私有数据按稳定应用 ID 放在
+`/Data/<application-ID>/`，重命名或移动 AXF 不会移动它。公共文档放在 `/Documents`。
+
+## 备份、更新与原厂数据归档
+
+更新前关闭应用，经 USB 把应用、`/Data`、`/Documents`、`/Resources` 和
+`/System/Settings` 复制到电脑上的新目录并核对，保留匹配的应用版本。只存在计算器
+同一卷中的副本不是独立备份。恢复应用数据前也应先保留当前副本。
+
+把匹配的 `.axrt` 放进 `/System/Updates`，电脑安全弹出后在 Shell 选中它并确认
+**更新**。等待提交结果，退出再重新进入 Aspex 才启用新 Runtime。更新只提交经过
+验证的非活动 Runtime 槽，不替换 Bootstrap；拒绝或失败不代表新版本已启用。
+
+已保存原厂数据的完整操作见包内[归档指南](maintenance/README.md)。从 Shell 暂存
+配套 `aspex-original-archive.axf`，确认启动归档，返回原厂并完成普通 OFF 保存，
+下次启动选择 EXPORT，记下实际捕获目录再进入 USB。电脑需要 Python 3.12 或更新
+版本；在 `maintenance/host` 运行指南中的 `migration.msc_archive copy`，输出必须
+是另一文件系统中的新目录，再用 `verify` 和实际 receipt 摘要独立核对。也可使用独立
+Manager ZIP 的备份界面或 `archive-copy`／`archive-verify` 命令，无需另装 Python。
+归档涵盖核对成功的已保存文件，不等于所有未保存编辑或完整原始 NAND 克隆。
+普通文件传输与 AXF 运行不需要 PC Manager 或额外驱动。
+
+## 删除应用与完整卸载
+
+先退出应用，再通过 Shell 或 USB 删除 AXF。其 `/Data/<application-ID>/` 私有目录
+会保留；只有确认不再需要且已备份数据时才单独删除。共享资源可能仍被其他应用使用。
+删除 AXF 不会移除 Bootstrap 或 Aspex 环境。
+
+Rev 19148 原厂模型中的双阶段原生卸载与精确原厂还原已通过。本包归档 helper 及
+Manager 备份命令负责导出／核对数据，不授予或执行实体卸载；该路径另需支持的
+updater 传输、常驻证明输出和独立设备准入。不要手动删容器、Runtime 槽或维护记录来模拟卸载。旧模型 NAND 检查点
+会恢复旧数据时刻，不会自动保留检查点之后的新数据。
+
+## 兼容性与证据
+
+普通会话支持 Bootstrap ABI 1.3 前缀，启动归档需要包内 ABI 1.4；公共应用 API 为
+ABI 1.8 并保留早期前缀。可选服务须实际查询，不能从版本号推断存在，见
+[服务说明](SDK/sdk/native-services.md)与[中文 SDK 指南](SDK/sdk/README.zh-CN.md)。
+构建、原厂模型、USB 宿主和实体机结果分别记录；构建收据不代表 Rev 17818 原生安装
+或任意真机部署已通过。请按确切二进制查看当前验收记录，保留包内许可和摘要。
 """.encode()
 
 
@@ -758,6 +870,93 @@ def sdk_entries(version: str) -> dict[str, bytes]:
         }
     )
     return entries
+
+
+def verify_sdk_archive(path: Path) -> dict[str, object]:
+    """Verify the independently distributable source kit, without device inputs."""
+    with zipfile.ZipFile(path) as archive:
+        names = archive.namelist()
+        if not names or len(names) != len(set(names)) or archive.testzip() is not None:
+            raise ValueError("Empty, duplicate or corrupt SDK archive members")
+        if any(stat.S_ISLNK(item.external_attr >> 16) for item in archive.infolist()):
+            raise ValueError("Symbolic links are not SDK archive members")
+        roots = {PurePosixPath(member_name(name)).parts[0] for name in names}
+        if len(roots) != 1:
+            raise ValueError("The SDK archive must have one enclosing directory")
+        prefix = roots.pop() + "/"
+        record = decode_object(archive.read(prefix + "sdk-source.json"), "SDK source receipt")
+        version = str_value(record.get("version"), "SDK version")
+        source = object_value(record.get("source"), "SDK source identity")
+        if (
+            re.fullmatch(VERSION_PATTERN, version) is None
+            or prefix != f"AspexSDK-{version}/"
+            or record.get("schema") != "aspex.sdk.source-kit.v1"
+            or record.get("includes_toolchain_or_firmware") is not False
+            or record.get("packaging_executes_original_os") is not False
+            or re.fullmatch(r"[0-9a-f]{40,64}", str_value(source.get("revision"))) is None
+            or not isinstance(source.get("worktree_clean"), bool)
+        ):
+            raise ValueError("The SDK version, source identity or execution scope differs")
+        expected = object_value(record.get("files"), "SDK source checksums")
+        if set(names) != {prefix + name for name in expected} | {
+            prefix + "sdk-source.json",
+            prefix + "SHA256SUMS",
+        }:
+            raise ValueError("SDK members differ from the source manifest")
+        required = set(SDK_FILES) | set(LICENSE_FILES) | {"README.md", "README.zh-CN.md"}
+        if not required.issubset(expected):
+            raise ValueError("The SDK is missing required source, guide or license members")
+        checksums: dict[str, str] = {}
+        for name, value in expected.items():
+            public_member("SDK/" + name)
+            checksum = str_value(value, "SDK member checksum")
+            if re.fullmatch(r"[0-9a-f]{64}", checksum) is None:
+                raise ValueError("Invalid SDK source checksum")
+            data = archive.read(prefix + name)
+            if sha256(data) != checksum:
+                raise ValueError("SDK source checksum differs: " + name)
+            if name in {*LICENSE_FILES, "LICENSE", "README.md", "README.zh-CN.md"} and not data:
+                raise ValueError("A required SDK license or guide is empty: " + name)
+            checksums[name] = checksum
+        checksums["sdk-source.json"] = sha256(archive.read(prefix + "sdk-source.json"))
+        expected_text = "".join(f"{value}  {name}\n" for name, value in sorted(checksums.items()))
+        if archive.read(prefix + "SHA256SUMS").decode("ascii") != expected_text:
+            raise ValueError("SDK archive checksums differ from the complete source receipt")
+    return {"members": len(names), "sha256": sha256(file_bytes(path)), "bytes": path.stat().st_size}
+
+
+def build_sdk(output: Path) -> Path:
+    """Package the same source kit as the platform, independently of ARM/device builds."""
+    version, _ = release_version()
+    entries = sdk_entries(version)
+    entries["SHA256SUMS"] = "".join(
+        f"{sha256(data)}  {name}\n" for name, data in sorted(entries.items())
+    ).encode("ascii")
+    output = output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    destination = output / f"aspex-sdk-{version}.zip"
+    descriptor, temporary_name = tempfile.mkstemp(prefix=".aspex-sdk-", dir=output)
+    os.close(descriptor)
+    temporary = Path(temporary_name)
+    try:
+        with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for name, data in sorted(entries.items()):
+                info = zipfile.ZipInfo(
+                    f"AspexSDK-{version}/{member_name(name)}", (1980, 1, 1, 0, 0, 0)
+                )
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.external_attr = 0o100644 << 16
+                archive.writestr(info, data)
+        verification = verify_sdk_archive(temporary)
+        with temporary.open("r+b") as stream:
+            os.fsync(stream.fileno())
+        os.link(temporary, destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+    with (output / (destination.name + ".sha256")).open("x", encoding="ascii") as checksum:
+        checksum.write(f"{verification['sha256']}  {destination.name}\n")
+    print(json.dumps({"archive": str(destination), **verification}, indent=2))
+    return destination
 
 
 def validate_archive_helper(data: bytes, report: dict[str, object]) -> None:
@@ -945,6 +1144,7 @@ def collect(build_dir: Path, expected_runtime: str | None) -> tuple[str, dict[st
     entries["LICENSE"] = file_bytes(ROOT / "LICENSE")
     entries["THIRD-PARTY.md"] = file_bytes(ROOT / "THIRD-PARTY.md")
     entries["README.md"] = platform_readme(version, runtime_version)
+    entries["README.zh-CN.md"] = platform_readme_chinese(version, runtime_version)
     newlib_contracts, entries["receipts/target-newlib.json"] = target_newlib_contracts(
         build_dir, reproduction
     )
@@ -1196,13 +1396,20 @@ def build(build_dir: Path, output: Path, expected_runtime: str | None = None) ->
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--build-dir", type=Path, required=True, help="completed reproduce.py output"
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument(
+        "--sdk-only", action="store_true", help="package the standalone SDK without an ARM build"
     )
+    mode.add_argument("--build-dir", type=Path, help="completed reproduce.py output")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--runtime-sha256", help="require the exact accepted AXRT binary")
     args = parser.parse_args()
-    build(args.build_dir, args.out, args.runtime_sha256)
+    if args.sdk_only:
+        if args.runtime_sha256:
+            parser.error("--runtime-sha256 is only valid with --build-dir")
+        build_sdk(args.out)
+    else:
+        build(args.build_dir, args.out, args.runtime_sha256)
 
 
 if __name__ == "__main__":

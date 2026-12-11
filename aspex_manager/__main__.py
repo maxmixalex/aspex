@@ -85,6 +85,17 @@ def parser() -> argparse.ArgumentParser:
     probe_parser.add_argument("--out", type=Path)
     backup_parser = commands.add_parser("backup", help="back up objects exposed by original USB")
     backup_parser.add_argument("output", type=Path)
+    archive_copy = commands.add_parser(
+        "archive-copy", help="copy a completed original-file archive and mounted FAT tree"
+    )
+    archive_copy.add_argument("--mount", type=Path, required=True)
+    archive_copy.add_argument("--capture", type=Path, required=True)
+    archive_copy.add_argument("--out", type=Path, required=True)
+    archive_verify = commands.add_parser(
+        "archive-verify", help="independently reopen a complete external archive"
+    )
+    archive_verify.add_argument("backup", type=Path)
+    archive_verify.add_argument("--receipt-sha256", required=True)
     restore_parser = commands.add_parser(
         "restore", help="restore selected Program sources from a backup"
     )
@@ -147,7 +158,15 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.model and args.command in ("probe", "backup", "restore"):
             raise ValueError("This command uses physical USB; omit --model or use the model UI")
-        if args.command == "probe":
+        if args.command == "archive-copy":
+            from aspex_manager.archive import copy_archive
+
+            print_json(copy_archive(args.mount, args.capture, args.out))
+        elif args.command == "archive-verify":
+            from aspex_manager.archive import verify_archive
+
+            print_json(verify_archive(args.backup, args.receipt_sha256))
+        elif args.command == "probe":
             print_json(probe(), args.out)
         elif args.command == "inspect":
             from aspex_manager.packages import inspect

@@ -22,7 +22,7 @@ from unittest.mock import patch
 
 from emulator import linux_usb, ui
 from finalizer.admission import parse, relocated_image, validate_control_proof
-from finalizer.observe_journal_trial import seed_identity
+from finalizer.observe_journal_trial import seed_identity, step_past_stop
 from finalizer.profile import ENTRY
 from migration.msc_archive import verify_backup
 from migration.msc_format import sync_directory
@@ -51,6 +51,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     candidate = args.image / "aspex-finalizer-model-only-rev19148.sb"
     package_bytes = (args.image / "admission.bin").read_bytes()
     admission = parse(package_bytes)
+    cut_controls = bool(getattr(args, "cut_before_second_control", False))
+    require(not cut_controls or admission.control_proof is not None, "Control cut needs mode1")
     require(
         image["schema"] == "aspex.finalizer.native-model-image.v2"
         and image["candidate_sha256"] == digest(candidate)
@@ -86,11 +88,15 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "model_identity": model,
         "backup_verification": backup,
         "preflight_only": not args.execute,
+        "cut_before_second_control": cut_controls,
     }
     if not args.execute:
         return report
 
     class CompleteError(Exception):
+        pass
+
+    class ControlCutError(Exception):
         pass
 
     inputs: list[str] = []
@@ -102,6 +108,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             self.ready = image["symbols"]["ax_finalizer_loaded"] & ~1
             self.loader_park = image["symbols"]["ax_finalizer_loader_park"] & ~1
             self.park = 0
+            self.unlink = 0
+            self.control_calls = 0
             self.bp(ENTRY)
             self.bp(self.ready)
             self.bp(self.loader_park)
@@ -183,7 +191,31 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                     require(actual == package_bytes, "Actual immutable evidence differs")
                     self.park = self.base + sy["ax_finalizer_terminal_park"]
                     self.bp(self.park)
+                    if cut_controls:
+                        self.unlink = self.base + sy["ax_sp_unlink"]
+                        self.bp(self.unlink)
                     self.bp(self.ready, False)
+                    continue
+                if self.unlink and pc == self.unlink:
+                    registers = self.regs()
+                    event: dict[str, Any] = {"registers": registers, "registers_seq": self.seq}
+                    name = self.read(registers["r0"], 20)
+                    event.update(name_hex=name.hex(), name_seq=self.seq)
+                    require(
+                        name == f"AXUR{self.control_calls}.DAT\0".encode("utf-16le"),
+                        "Actual control unlink order/name changed",
+                    )
+                    report.setdefault("control_unlink_entries", []).append(event)
+                    if self.control_calls == 1:
+                        # The fixed native loop reaches this call only after
+                        # control0 unlink, sync and complete terminal proof.
+                        # Leave the second original call wholly unexecuted.
+                        raise ControlCutError
+                    self.control_calls += 1
+                    stalls: list[dict[str, Any]] = []
+                    step_past_stop(self, pc, stalls)
+                    report["control_boundary_step_stalls"] = stalls
+                    self.bp(self.unlink)
                     continue
                 if self.park and pc == self.park:
                     report["park"] = self.regs()
@@ -284,6 +316,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         raise ValueError("Native finalizer did not reach its terminal park")
     except CompleteError:
         report["status"] = "native-stage-closed"
+    except ControlCutError:
+        report["status"] = "interrupted-before-second-control-unlink"
     except BaseException as error:
         report["status"] = "failed"
         report["error"] = repr(error)
@@ -319,6 +353,12 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         and panel.report["seed_unchanged"] is True,
         "Model did not close with its seed intact",
     )
+    if cut_controls:
+        require(
+            report["status"] == "interrupted-before-second-control-unlink",
+            "Requested control interruption was not reached",
+        )
+        return report
     report["independent_wire"] = verify_native_wire(
         report,
         admission,
@@ -345,6 +385,7 @@ def main() -> None:
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--seconds", type=float, default=1200)
     parser.add_argument("--execute", action="store_true")
+    parser.add_argument("--cut-before-second-control", action="store_true")
     result = run(parser.parse_args())
     print(json.dumps({k: result.get(k) for k in ("status", "preflight_only", "error", "closed")}))
 

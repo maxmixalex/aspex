@@ -52,8 +52,10 @@ poetry run python tools/audit_model_update.py runs/aspex-3.0-install \
 
 ## 进入与传输
 
-从原厂单一 **Aspex** 入口或 **ALPHA + APPS** 进入。原生准备在必要时创建
-默认 32 MiB FAT 卷，并通过原生适配器迁移旧数据。迁移失败时原件保留、RUN
+从原厂单一 **Aspex** 入口或 **ALPHA + APPS** 进入。真正首次缺盘时选择并确认容量：
+默认 32 MiB，可选 16 MiB、64 MiB 或自定义整数 MiB；取消保留文件／磁盘工具并阻止
+RUN。已有卷不会重复询问；卷缺失但仍有迁移／退役记录时必须恢复已有数据，不能用
+新建空盘替代。确认后创建 FAT 卷，并通过原生适配器迁移旧数据。迁移失败时原件保留、RUN
 被阻止，Shell 文件/磁盘工具继续可用。检查空间，按需新建/扩容，或选择
 **DISK → RETRY DATA MIGRATION**；成功新建/扩容也会自动重试。
 

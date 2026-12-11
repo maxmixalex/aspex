@@ -2,6 +2,18 @@
 #include "ax_sha256.h"
 #include <string.h>
 
+static void fill(void* output, int value, size_t bytes) {
+  uint8_t* target = output;
+  for (size_t i = 0; i < bytes; ++i)
+    target[i] = (uint8_t)value;
+}
+static void copy(void* output, const void* input, size_t bytes) {
+  uint8_t* target = output;
+  const uint8_t* source = input;
+  for (size_t i = 0; i < bytes; ++i)
+    target[i] = source[i];
+}
+
 static void put(uint8_t* p, uint32_t n) {
   for (uint32_t i = 0; i < 4; ++i)
     p[i] = (uint8_t)(n >> (8u * i));
@@ -37,32 +49,32 @@ int ax_finalizer_admission_fixture(struct ax_finalizer_admission_fixture* f,
   if (!f || !sealed || !capsule || capsule_bytes < 256u || capsule_bytes > 4096u ||
       sealed->phase != AX_REMOVAL_TERMINAL_SEALED || sealed->generation < 4u)
     return -1;
-  memset(f, 0, sizeof *f);
-  memcpy(f->live, code + 64, 4);
+  fill(f, 0, sizeof *f);
+  copy(f->live, code + 64, 4);
   uint8_t evidence[9][16];
   for (uint32_t i = 0; i < 9; ++i) {
-    memset(evidence[i], 'A' + i, 16);
+    fill(evidence[i], 'A' + i, 16);
     if (indices[i] == AX_REMOVAL_EXPECTED_CAPSULE)
       continue;
     sha(indices[i] == AX_REMOVAL_FINALIZER_IMAGE ? code : evidence[i],
         indices[i] == AX_REMOVAL_FINALIZER_IMAGE ? sizeof code : 16, sealed->hash[indices[i]]);
   }
   for (uint32_t i = 0; i < 7; ++i)
-    memcpy(capsule + 32u + 32u * i, sealed->hash[capsule_indices[i]], 32);
+    copy(capsule + 32u + 32u * i, sealed->hash[capsule_indices[i]], 32);
   sha(capsule, capsule_bytes, sealed->hash[AX_REMOVAL_EXPECTED_CAPSULE]);
   struct ax_removal_record ready = *sealed;
   --ready.generation;
   ready.phase = AX_REMOVAL_FINAL_PURGE_READY;
   ready.cursor = ready.typed = 0;
   ready.status = 0;
-  memset(ready.hash[AX_REMOVAL_PENDING_ACTION], 0, 32);
-  memcpy(f->package, "AXFADM01", 8);
+  fill(ready.hash[AX_REMOVAL_PENDING_ACTION], 0, 32);
+  copy(f->package, "AXFADM01", 8);
   put(f->package + 8, 1);
   put(f->package + 12, 1024);
   put(f->package + 20, 1);
   put(f->package + 24, 6376480);
   put(f->package + 28, 6500000);
-  memset(f->package + 32, 0x63, 64);
+  fill(f->package + 32, 0x63, 64);
   if (ax_removal_encode(&ready, f->package + 128))
     return -2;
   uint32_t end = 1024;
@@ -75,7 +87,7 @@ int ax_finalizer_admission_fixture(struct ax_finalizer_admission_fixture* f,
                                                                  : 16;
     put(f->package + 640u + 8u * i, end);
     put(f->package + 644u + 8u * i, bytes);
-    memcpy(f->package + end, value, bytes);
+    copy(f->package + end, value, bytes);
     end = (end + bytes + 3u) & ~3u;
   }
   put(f->package + 16, end);

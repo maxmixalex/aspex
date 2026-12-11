@@ -2,6 +2,13 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+
+static void fill(void* output, int value, size_t bytes) {
+  uint8_t* target = output;
+  for (size_t i = 0; i < bytes; ++i)
+    target[i] = (uint8_t)value;
+}
+
 static void advance(struct ax_removal_record* r, uint32_t phase) {
   uint8_t raw[512];
   assert(!ax_removal_encode(r, raw));
@@ -21,10 +28,10 @@ static struct ax_removal_snapshot pair(const struct ax_removal_record* a,
 }
 int main(void) {
   struct ax_removal_record r = {.generation = 1, .phase = 1, .operation = 1, .boot_sequence = 3};
-  memset(r.transaction, 0x42, 16);
+  fill(r.transaction, 0x42, 16);
   const uint32_t initial[] = {4, 5, 6, 8};
   for (uint32_t i = 0; i < 4; ++i)
-    memset(r.hash[initial[i]], initial[i] + 1, 32);
+    fill(r.hash[initial[i]], initial[i] + 1, 32);
   struct ax_removal_record prefix[7];
   prefix[0] = r;
   const uint8_t phases[] = {1, 2, 3, 4, 6, 7};
@@ -34,15 +41,15 @@ int main(void) {
       r.capture_sequence = 9;
       r.total = 2;
       for (uint32_t j = 0; j < 3; ++j)
-        memset(r.hash[j], j + 1, 32);
+        fill(r.hash[j], j + 1, 32);
     } else if (r.phase == 3)
-      memset(r.hash[3], 4, 32);
+      fill(r.hash[3], 4, 32);
     else if (r.phase == 4)
-      memset(r.hash[9], 10, 32);
+      fill(r.hash[9], 10, 32);
     else if (r.phase == 6)
-      memset(r.hash[10], 11, 32);
+      fill(r.hash[10], 11, 32);
     else if (r.phase == 7)
-      memset(r.hash[7], 8, 32);
+      fill(r.hash[7], 8, 32);
     prefix[i + 1] = r;
   }
   const struct ax_removal_record ready = r;
@@ -56,14 +63,14 @@ int main(void) {
   for (uint32_t i = 0; i < 2; ++i) {
     struct ax_removal_record previous = r;
     advance(&r, 8);
-    memset(r.hash[12], 0x60 + i, 32);
+    fill(r.hash[12], 0x60 + i, 32);
     p = pair(&previous, &r);
     assert(!ax_finalizer_recovery_record(&ready, &p, &out));
     assert(out.cursor == i && out.hash[12][0]);
     previous = r;
     advance(&r, 8);
     ++r.cursor;
-    memset(r.hash[12], 0, 32);
+    fill(r.hash[12], 0, 32);
     p = pair(&previous, &r);
     assert(!ax_finalizer_recovery_record(&ready, &p, &out));
     assert(out.cursor == i + 1 && !out.hash[12][0]);

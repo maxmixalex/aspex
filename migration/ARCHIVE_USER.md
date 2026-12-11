@@ -44,6 +44,17 @@ calculator. Keep both source and output connected until verification finishes.
 自包含且只使用 Python 标准库，不需要调试器、PC Manager 或额外 Python 依赖。
 输出必须为计算器以外文件系统中的新目录；核验完成前保持源卷和输出介质连接。
 
+The packaged Manager can run the same operation without a separate Python
+installation: `AspexManager archive-copy --mount PATH --capture CAPTURE --out NEW`
+and `AspexManager archive-verify BACKUP --receipt-sha256 HASH`. Use
+`AspexManager.exe` on Windows. Its backup UI accepts the same paths. This is the
+same read-only mounted-volume operation; it does not flash firmware or grant
+removal permission. The standalone Python alternative follows.
+
+打包 Manager 可直接运行相同操作，无需另装 Python；命令见上段，Windows 使用
+`AspexManager.exe`，界面填写相同路径。它仍是读取挂载卷、写入并核对外部副本的操作，
+不会刷固件或授予卸载权限。下面是独立 Python 用法。
+
 ```sh
 cd maintenance/host
 python -S -m migration.msc_archive copy \

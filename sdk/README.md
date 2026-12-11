@@ -11,7 +11,8 @@ The target is ARM926EJ-S, little-endian ARM EABI5, software floating point.
 
 ## Start here
 
-From the repository or the extracted SDK root, install the locked Python inputs
+Use the standalone `aspex-sdk-<version>.zip`, the platform package's `SDK/` directory,
+or the repository. From the extracted SDK root, install the locked Python inputs
 and pinned ARM GCC/newlib, then build the ordinary C examples:
 
 ```sh
@@ -318,7 +319,8 @@ build success alone does not establish those results.
 Exact original-OS model records are available for the
 [SDK math/Unicode/batch-graphics example](../docs/media/3.1-sdk/README.md),
 [explicit paging workloads](../docs/media/3.1-diagnostics/README.md#memory-benchmark),
-[paging cleanup after cold start](../docs/acceptance/paged-memory-cold-3.1.md), and
+[paging cleanup after cold start](../docs/acceptance/paged-memory-cold-3.1.md),
+[128 KiB CSV analysis with code overlays and corrected natural UI](../docs/development/sdk-original-model-3.1.md), and
 [9-page C++ sample on Runtime 0x30106](../docs/acceptance/cpp-30106.md).
 These records identify the binaries and limits; they do not establish physical
 hardware acceptance, repair the separate 17-page pressure failure, or execute the
@@ -327,4 +329,4 @@ development providers separately expose owned computation tasks and copied
 original-object reads; they do not inherit the historical text/graphics
 acceptance. Optional hardware observations expose raw RTC counters without a
 calendar epoch; battery measurement and clock-control providers remain unavailable.
-Experimental Runtime candidates are not a completed3.1 release.
+Match acceptance to the recorded Runtime and application binaries before deployment.

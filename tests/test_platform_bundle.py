@@ -27,9 +27,12 @@ from tools.bundle_platform import (
     ROOT,
     SDK_FILES,
     build,
+    build_sdk,
     check_published_application,
     check_sources,
     collect,
+    platform_readme,
+    platform_readme_chinese,
     portable,
     public_member,
     release_runtime,
@@ -40,6 +43,7 @@ from tools.bundle_platform import (
     target_newlib_contracts,
     validate_recovery,
     verify_archive,
+    verify_sdk_archive,
 )
 
 
@@ -125,6 +129,85 @@ def archive_at(
 
 
 class PlatformDistribution(unittest.TestCase):
+    def test_standalone_sdk_packages_without_arm_build_and_extracts_usable_links(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary, contextlib.redirect_stdout(io.StringIO()):
+            directory = Path(temporary)
+            path = build_sdk(directory / "dist")
+            result = verify_sdk_archive(path)
+            self.assertEqual(result["sha256"], sha256(path.read_bytes()))
+            with zipfile.ZipFile(path) as archive:
+                archive.extractall(directory / "unpacked")
+            root = next((directory / "unpacked").iterdir())
+            receipt = json.loads((root / "sdk-source.json").read_text())
+            self.assertEqual(receipt["version"], release_version()[0])
+            self.assertTrue(set(SDK_FILES).issubset(receipt["files"]))
+            for document in root.rglob("*.md"):
+                for link in re.findall(r"\[[^\]\n]*\]\(([^\s)]+)\)", document.read_text()):
+                    target = urlsplit(link)
+                    if not target.scheme and target.path:
+                        self.assertTrue((document.parent / target.path).exists(), (document, link))
+            completed = subprocess.run(
+                [sys.executable, "-I", "apps/build.py", "--help"],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            with self.assertRaises(FileExistsError):
+                build_sdk(directory / "dist")
+
+    def test_standalone_sdk_rejects_changed_source_and_private_members(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary, contextlib.redirect_stdout(io.StringIO()):
+            directory = Path(temporary)
+            path = build_sdk(directory / "dist")
+            with zipfile.ZipFile(path) as archive:
+                original = {name: archive.read(name) for name in archive.namelist()}
+            prefix = next(iter(original)).split("/", 1)[0] + "/"
+            for private in (False, True):
+                entries = dict(original)
+                receipt = json.loads(entries[prefix + "sdk-source.json"])
+                if private:
+                    entries[prefix + "firmware.sb"] = b"forbidden private fixture"
+                    receipt["files"]["firmware.sb"] = sha256(entries[prefix + "firmware.sb"])
+                    entries[prefix + "sdk-source.json"] = json.dumps(receipt).encode()
+                else:
+                    entries[prefix + "apps/build.py"] += b"\nchanged after packaging"
+                changed = directory / "changed.zip"
+                with zipfile.ZipFile(changed, "w") as archive:
+                    for name, data in entries.items():
+                        archive.writestr(name, data)
+                with (
+                    self.subTest(private=private),
+                    self.assertRaisesRegex(
+                        ValueError, "private/build input" if private else "source checksum differs"
+                    ),
+                ):
+                    verify_sdk_archive(changed)
+
+    def test_platform_readmes_have_working_local_links_after_extraction(self) -> None:
+        entries = {"SDK/" + name: data for name, data in sdk_entries("3.1.0").items()}
+        entries["README.md"] = platform_readme("3.1.0", "3.1.50")
+        entries["README.zh-CN.md"] = platform_readme_chinese("3.1.0", "3.1.50")
+        entries["maintenance/README.md"] = (ROOT / "migration/ARCHIVE_USER.md").read_bytes()
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            archive = directory / "documentation.zip"
+            with zipfile.ZipFile(archive, "w") as stream:
+                for name, data in entries.items():
+                    stream.writestr(name, data)
+            extracted = directory / "unpacked"
+            with zipfile.ZipFile(archive) as stream:
+                stream.extractall(extracted)
+            for name in ("README.md", "README.zh-CN.md"):
+                document = extracted / name
+                links = re.findall(r"\[[^\]\n]*\]\(([^\s)]+)\)", document.read_text())
+                self.assertTrue(links)
+                for link in links:
+                    target = urlsplit(link)
+                    if not target.scheme and target.path:
+                        self.assertTrue((document.parent / target.path).is_file(), (name, link))
+
     def test_native_receipt_cannot_bypass_recovery_checks_with_old_directory_name(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "platform.zip"
@@ -844,6 +927,7 @@ class PlatformDistribution(unittest.TestCase):
                 self.assertIn("Resources/sdk.txt", collected)
                 self.assertEqual(collected["Resources/sdk-large.dat"], resource_bytes())
                 self.assertIn("receipts/shell.json", collected)
+                self.assertIn("README.zh-CN.md", collected)
                 self.assertFalse(
                     any(name.lower().endswith((".axapp", ".hpapp", ".ppl")) for name in collected)
                 )

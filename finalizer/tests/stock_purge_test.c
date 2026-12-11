@@ -9,6 +9,18 @@
 #include "stock_purge_native.h"
 #include <string.h>
 
+static void fill(void* output, int value, size_t bytes) {
+  uint8_t* target = output;
+  for (size_t i = 0; i < bytes; ++i)
+    target[i] = (uint8_t)value;
+}
+static void copy(void* output, const void* input, size_t bytes) {
+  uint8_t* target = output;
+  const uint8_t* source = input;
+  for (size_t i = 0; i < bytes; ++i)
+    target[i] = source[i];
+}
+
 static struct ax_stock_purge purge;
 static struct ax_stock_inventory_member manifest[2];
 static struct ax_archive_v2_slot slots[2];
@@ -73,7 +85,7 @@ int32_t ax_sj_cwd(void) {
 int32_t ax_sj_first(void* entry) {
   boundary();
   assert(!storage.dir);
-  memset(entry, 0, 40);
+  fill(entry, 0, 40);
   storage.dir = 1;
   return 3;
 }
@@ -81,9 +93,9 @@ uint64_t ax_sj_raw_slot(int32_t descriptor, uint32_t index, uint8_t raw[32]) {
   boundary();
   assert(descriptor == 3 && storage.dir && index <= 4);
   if (index < 4)
-    memcpy(raw, storage.raw[index], 32);
+    copy(raw, storage.raw[index], 32);
   else
-    memset(raw, 0, 32);
+    fill(raw, 0, 32);
   return (uint64_t)(index * 32u) << 32 | 900u;
 }
 int32_t ax_sj_name(int32_t descriptor, uint32_t index, uint16_t name[AX_SJ_NAME_UNITS]) {
@@ -119,7 +131,7 @@ int32_t ax_sj_open(const uint16_t* name, const char* mode) {
 int32_t ax_sj_handle(int32_t descriptor, uint8_t raw[44]) {
   boundary();
   assert((descriptor == 3 && storage.dir) || (descriptor == 4 && storage.file));
-  memset(raw, 0, 44);
+  fill(raw, 0, 44);
   raw[0] = 1;
   raw[2] = descriptor == 3 ? 0x10 : (uint8_t)storage.mode;
   if (descriptor == 3)
@@ -143,7 +155,7 @@ int32_t ax_sj_read(int32_t descriptor, void* out, uint32_t bytes) {
   uint32_t count = storage.length[storage.selected] - storage.position;
   if (count > bytes)
     count = bytes;
-  memcpy(out, storage.data[storage.selected] + storage.position, count);
+  copy(out, storage.data[storage.selected] + storage.position, count);
   storage.position += count;
   if (!count)
     storage.last_status = 0xf0305008u;
@@ -158,7 +170,7 @@ int32_t ax_sj_write(int32_t descriptor, const void* input, uint32_t bytes) {
   ++storage.journal_writes;
   if (storage.fail_commit && storage.journal_writes == 2)
     return -92;
-  memcpy(storage.data[storage.selected], input, bytes);
+  copy(storage.data[storage.selected], input, bytes);
   storage.position = bytes;
   if (storage.mutate_after_intent && storage.journal_writes == 1)
     storage.data[2][1024] ^= 1;
@@ -195,7 +207,7 @@ int32_t ax_sj_media_flush(void) {
   boundary();
   assert(!storage.file && !storage.dir);
   ++storage.media_flushes;
-  memcpy(storage.durable, storage.data, sizeof storage.data);
+  copy(storage.durable, storage.data, sizeof storage.data);
   return 0;
 }
 int32_t ax_sc_geometry(struct ax_stock_chain_geometry* out) {
@@ -266,19 +278,19 @@ static void seed(uint32_t pending, uint32_t removed) {
   assert(!ax_stock_continuity_acquire_power_live(&worker));
   journal = (struct ax_stock_journal){0};
   purge = (struct ax_stock_purge){0};
-  memset(&storage, 0, sizeof storage);
-  memset(manifest, 0, sizeof manifest);
-  memset(slots, 0, sizeof slots);
-  memset(links, 0, sizeof links);
-  memset(names, 0, sizeof names);
-  memset(mask, 0, sizeof mask);
-  memset(capsule, 0, sizeof capsule);
-  memset(&action, 0, sizeof action);
+  fill(&storage, 0, sizeof storage);
+  fill(manifest, 0, sizeof manifest);
+  fill(slots, 0, sizeof slots);
+  fill(links, 0, sizeof links);
+  fill(names, 0, sizeof names);
+  fill(mask, 0, sizeof mask);
+  fill(capsule, 0, sizeof capsule);
+  fill(&action, 0, sizeof action);
   assert(!ax_stock_journal_acquire(&journal, transaction));
   const char* raw_names[] = {"AXUR0   DAT", "AXUR1   DAT", "ASPEXUSBDAT", "USER    DAT"};
   for (uint32_t n = 0; n < 4; ++n) {
     storage.length[n] = n < 2 ? 512 : n == 2 ? 2300 : 48;
-    memcpy(storage.raw[n], raw_names[n], 11);
+    copy(storage.raw[n], raw_names[n], 11);
     storage.raw[n][11] = 0x20;
     storage.raw[n][26] = (uint8_t)(n == 3 ? 6 : n + 2);
     put(storage.raw[n] + 28, storage.length[n]);
@@ -292,7 +304,7 @@ static void seed(uint32_t pending, uint32_t removed) {
       names[n][i] = (uint8_t)actual_names[n][i];
     slots[n] = (struct ax_archive_v2_slot){
         .index = n + 2, .role = AX_ARCHIVE_V2_SFN, .token_low = 900, .token_high = (n + 2) * 32};
-    memcpy(slots[n].raw, storage.raw[n + 2], 32);
+    copy(slots[n].raw, storage.raw[n + 2], 32);
     links[n][0] = (struct ax_stock_chain_link){n ? 6 : 4, n ? AX_STOCK_CHAIN_EOF : 5};
     links[n][1] = (struct ax_stock_chain_link){5, AX_STOCK_CHAIN_EOF};
     manifest[n] = (struct ax_stock_inventory_member){.name = names[n],
@@ -306,14 +318,14 @@ static void seed(uint32_t pending, uint32_t removed) {
   }
   storage.fat[4] = 5;
   storage.fat[5] = storage.fat[6] = AX_STOCK_CHAIN_EOF;
-  memcpy(action.wire, "AXPURGE1", 8);
+  copy(action.wire, "AXPURGE1", 8);
   put(action.wire + 12, manifest[0].bytes);
   put(action.wire + 16, 2);
   put(action.wire + 20, 900);
   put(action.wire + 24, 64);
   put(action.wire + 28, 4);
-  memcpy(action.wire + 32, slots[0].raw, 32);
-  memcpy(action.wire + 64, manifest[0].content_sha256, 32);
+  copy(action.wire + 32, slots[0].raw, 32);
+  copy(action.wire + 64, manifest[0].content_sha256, 32);
   assert(!ax_stock_inventory_chain_digest(manifest, action.wire + 96));
   assert(!ax_stock_inventory_digest(manifest, 2, mask, action.wire + 128));
   mask[0] = 1;
@@ -329,20 +341,20 @@ static void seed(uint32_t pending, uint32_t removed) {
                                      .capture_sequence = 1,
                                      .boot_sequence = 1,
                                      .total = 1};
-  memcpy(record.transaction, transaction, 16);
+  copy(record.transaction, transaction, 16);
   for (uint32_t i = 0; i <= AX_REMOVAL_PREVIOUS_RECORD; ++i)
     if (i != AX_REMOVAL_EXPECTED_CAPSULE)
-      memset(record.hash[i], (int)i + 1, 32);
-  memcpy(record.hash[AX_REMOVAL_TERMINAL_INVENTORY], action.wire + 160, 32);
+      fill(record.hash[i], (int)i + 1, 32);
+  copy(record.hash[AX_REMOVAL_TERMINAL_INVENTORY], action.wire + 160, 32);
   assert(!ax_removal_encode(&record, storage.data[0]));
   static const uint8_t indexes[] = {0, 1, 3, 4, 5, 6, 10};
-  memcpy(capsule, "AXUPURG1", 8);
+  copy(capsule, "AXUPURG1", 8);
   put(capsule + 8, sizeof capsule);
   put(capsule + 12, 1);
-  memcpy(capsule + 16, transaction, 16);
+  copy(capsule + 16, transaction, 16);
   for (uint32_t i = 0; i < sizeof indexes; ++i)
-    memcpy(capsule + 32 + i * 32, record.hash[indexes[i]], 32);
-  memcpy(capsule + AX_REMOVAL_PURGE_CAPSULE_HEADER, action.wire, sizeof action.wire);
+    copy(capsule + 32 + i * 32, record.hash[indexes[i]], 32);
+  copy(capsule + AX_REMOVAL_PURGE_CAPSULE_HEADER, action.wire, sizeof action.wire);
   hash(capsule, sizeof capsule, record.hash[AX_REMOVAL_EXPECTED_CAPSULE]);
   record.phase = AX_REMOVAL_FINAL_PURGE_READY;
   ++record.generation;
@@ -351,7 +363,7 @@ static void seed(uint32_t pending, uint32_t removed) {
   if (pending) {
     record.phase = AX_REMOVAL_FINAL_PURGING;
     ++record.generation;
-    memcpy(record.hash[AX_REMOVAL_PENDING_ACTION], action_hash, 32);
+    copy(record.hash[AX_REMOVAL_PENDING_ACTION], action_hash, 32);
     ax_removal_digest(storage.data[1], record.hash[AX_REMOVAL_PREVIOUS_RECORD]);
     assert(!ax_removal_encode(&record, storage.data[0]));
   }
@@ -361,10 +373,10 @@ static void seed(uint32_t pending, uint32_t removed) {
   }
   assert(!ax_removal_inspect(&journal.journal, &expected));
   assert(expected.state == AX_REMOVAL_PAIR_CHAIN);
-  memset(mask, 0xa5, sizeof mask); /* Caller scratch is not removal authority. */
+  fill(mask, 0xa5, sizeof mask); /* Caller scratch is not removal authority. */
   assert(!ax_stock_purge_init(&purge, &journal, &fence, &worker, manifest, 2, mask, sizeof mask,
                               capsule, sizeof capsule));
-  memset(&output, 0xa5, sizeof output);
+  fill(&output, 0xa5, sizeof output);
   unchanged = output;
 }
 static void retained_failure(void) {
@@ -448,18 +460,18 @@ static void seed_terminal(void) {
   sealed.phase = AX_REMOVAL_TERMINAL_SEALED;
   assert(!ax_finalizer_admission_fixture(&admission_fixture, &sealed, capsule, sizeof capsule));
   assert(!ax_removal_encode(&sealed, storage.data[0]));
-  memcpy(storage.data[1], storage.data[0], 512);
-  memcpy(storage.durable, storage.data, sizeof storage.data);
-  memset(controls, 0, sizeof controls);
-  memset(control_slots, 0, sizeof control_slots);
-  memset(control_names, 0, sizeof control_names);
+  copy(storage.data[1], storage.data[0], 512);
+  copy(storage.durable, storage.data, sizeof storage.data);
+  fill(controls, 0, sizeof controls);
+  fill(control_slots, 0, sizeof control_slots);
+  fill(control_names, 0, sizeof control_names);
   for (uint32_t n = 0; n < 2; ++n) {
     const char* name = n ? "AXUR1.DAT" : "AXUR0.DAT";
     for (uint32_t i = 0; i < 9; ++i)
       control_names[n][i] = (uint8_t)name[i];
     control_slots[n] = (struct ax_archive_v2_slot){
         .index = n, .role = AX_ARCHIVE_V2_SFN, .token_low = 900, .token_high = n * 32};
-    memcpy(control_slots[n].raw, storage.raw[n], 32);
+    copy(control_slots[n].raw, storage.raw[n], 32);
     control_links[n] = (struct ax_stock_chain_link){n + 2, AX_STOCK_CHAIN_EOF};
     storage.fat[n + 2] = AX_STOCK_CHAIN_EOF;
     controls[n] = (struct ax_stock_inventory_member){.name = control_names[n],
@@ -494,22 +506,22 @@ static void continued_package(void) {
   uint32_t end = admission_fixture.admission.package_bytes;
   continuation_proof = admission_fixture.package + end;
   assert(end + 1024 <= sizeof admission_fixture.package);
-  memset(continuation_proof, 0, 1024);
-  memcpy(continuation_proof, "AXFCTL01", 8);
+  fill(continuation_proof, 0, 1024);
+  copy(continuation_proof, "AXFCTL01", 8);
   put(continuation_proof + 8, 1);
   put(continuation_proof + 12, 1024);
-  memcpy(continuation_proof + 16, transaction, 16);
-  memcpy(continuation_proof + 64, purge.terminal_sealed, 512);
+  copy(continuation_proof + 16, transaction, 16);
+  copy(continuation_proof + 64, purge.terminal_sealed, 512);
   hash(purge.terminal_sealed, 512, continuation_proof + 32);
   for (uint32_t i = 0; i < 2; ++i) {
     uint8_t* c = continuation_proof + 576u + 224u * i;
-    memcpy(c, control_names[i], 18);
+    copy(c, control_names[i], 18);
     put(c + 20, 512);
     put(c + 24, controls[i].slot_count);
     put(c + 28, 1);
-    memcpy(c + 32, controls[i].slots, controls[i].slot_count * sizeof(*controls[i].slots));
-    memcpy(c + 128, controls[i].links, 8);
-    memcpy(c + 136, controls[i].content_sha256, 32);
+    copy(c + 32, controls[i].slots, controls[i].slot_count * sizeof(*controls[i].slots));
+    copy(c + 128, controls[i].links, 8);
+    copy(c + 136, controls[i].content_sha256, 32);
   }
   put(admission_fixture.package + AX_FINALIZER_ADMISSION_MODE_OFFSET,
       AX_FINALIZER_ADMISSION_CONTINUE_MODE);

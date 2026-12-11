@@ -345,11 +345,11 @@ class StockProducerNativeARM(unittest.TestCase):
         self.assertLess(machine.call("ax_spf_capture"), 0)
         self.assertEqual(
             machine.reads,
-            Counter(dict.fromkeys((0x80000020, 0x80000170, 0x80000030, 0x80000040, 0x80000050), 16)),
+            Counter(
+                dict.fromkeys((0x80000020, 0x80000170, 0x80000030, 0x80000040, 0x80000050), 16)
+            ),
         )
-        self.assertEqual(
-            machine.uc.mem_read(OUTPUT + machine.fields["control"], 20), b"\xa7" * 20
-        )
+        self.assertEqual(machine.uc.mem_read(OUTPUT + machine.fields["control"], 20), b"\xa7" * 20)
         self.assertFalse(machine.enable_calls)
 
     def test_banked_fiq_stack_is_observed_without_changing_either_stack(self) -> None:

@@ -16,6 +16,7 @@ from tests.test_axrt import package
 from tests.test_distribution import executable
 from tests.test_native_licenses import native_fixture
 from tools.axrt import parse as parse_runtime
+from tools.bundle_platform import LICENSE_FILES, SDK_FILES
 from tools.json_data import decode_object, list_value
 from tools.release import Release, assemble, check_tag, expected_packages, verify_download
 
@@ -52,7 +53,17 @@ class ReleasePackages(unittest.TestCase):
             "includes_firmware": False,
             "includes_arm_toolchain": False,
         }
-        if kind == "platform":
+        if kind == "sdk":
+            prefix = "AspexSDK-" + self.release.version
+            members = dict.fromkeys((*SDK_FILES, *LICENSE_FILES), b"SDK source fixture\n")
+            members.update({"README.md": b"English guide", "README.zh-CN.md": b"Chinese guide"})
+            members["poetry.lock"] = (self.root / "poetry.lock").read_bytes()
+            record.update(
+                schema="aspex.sdk.source-kit.v1",
+                includes_toolchain_or_firmware=False,
+                packaging_executes_original_os=False,
+            )
+        elif kind == "platform":
             prefix = "Aspex-" + self.release.version
             record["includes_emulator"] = False
             runtime = bytes(package())
@@ -89,9 +100,15 @@ class ReleasePackages(unittest.TestCase):
                 }
             )
         record.update(overrides or {})
-        members["build.json"] = json.dumps(record).encode()
         members.update(extra or {})
-        if kind == "platform":
+        if kind == "sdk":
+            record["files"] = {
+                name: hashlib.sha256(data).hexdigest() for name, data in members.items()
+            }
+            members["sdk-source.json"] = json.dumps(record).encode()
+        else:
+            members["build.json"] = json.dumps(record).encode()
+        if kind in ("platform", "sdk"):
             members["SHA256SUMS"] = "".join(
                 f"{hashlib.sha256(contents).hexdigest()}  {relative}\n"
                 for relative, contents in sorted(members.items())
@@ -109,11 +126,11 @@ class ReleasePackages(unittest.TestCase):
         for line in (self.output / "SHA256SUMS").read_text().splitlines():
             digest, name = line.split("  ", 1)
             self.assertEqual(hashlib.sha256((self.output / name).read_bytes()).hexdigest(), digest)
-        self.assertEqual(len(list(self.output.iterdir())), 5)
+        self.assertEqual(len(list(self.output.iterdir())), 6)
         with self.assertRaises(FileExistsError):
             assemble(self.incoming, self.output, self.release, self.root)
 
-    def test_downloaded_assets_match_the_assembled_source_and_all_five_files(self) -> None:
+    def test_downloaded_assets_match_the_assembled_source_and_all_six_files(self) -> None:
         assemble(self.incoming, self.output, self.release, self.root)
         downloaded = self.root / "downloaded"
         shutil.copytree(self.output, downloaded)
@@ -121,7 +138,7 @@ class ReleasePackages(unittest.TestCase):
         self.assertEqual(result["commit"], self.release.commit)
         self.assertEqual(result["tag"], self.release.tag)
         self.assertIs(result["matches_assembled_release"], True)
-        self.assertEqual(len(list_value(result["assets"])), 5)
+        self.assertEqual(len(list_value(result["assets"])), 6)
         with self.assertRaisesRegex(ValueError, "separate directory"):
             verify_download(self.output, self.output)
 
@@ -155,7 +172,7 @@ class ReleasePackages(unittest.TestCase):
             path = downloaded / name
             original = path.read_bytes()
             path.unlink()
-            with self.subTest(missing=name), self.assertRaisesRegex(ValueError, "five final"):
+            with self.subTest(missing=name), self.assertRaisesRegex(ValueError, "six final"):
                 verify_download(downloaded, self.output)
             path.mkdir()
             with self.subTest(directory=name), self.assertRaisesRegex(ValueError, "regular files"):
@@ -163,7 +180,7 @@ class ReleasePackages(unittest.TestCase):
             path.rmdir()
             path.write_bytes(original)
         (downloaded / "unrequested.txt").write_text("extra asset")
-        with self.assertRaisesRegex(ValueError, "five final"):
+        with self.assertRaisesRegex(ValueError, "six final"):
             verify_download(downloaded, self.output)
 
     def test_release_assembly_runs_without_installed_build_dependencies(self) -> None:
@@ -235,6 +252,24 @@ assemble(Path(sys.argv[1]), Path(sys.argv[2]), Release(**json.loads(sys.argv[4])
                 with self.assertRaises(ValueError):
                     assemble(self.incoming, self.output, self.release, self.root)
                 self.assertFalse(self.output.exists())
+
+    def test_standalone_sdk_requires_the_same_clean_source_and_dependency_lock(self) -> None:
+        name = "aspex-sdk-2.1.1.zip"
+        cases: tuple[dict[str, object], ...] = (
+            {"version": "2.1.0"},
+            {"source": {"revision": "b" * 40, "worktree_clean": True}},
+            {"source": {"revision": self.release.commit, "worktree_clean": False}},
+            {"includes_toolchain_or_firmware": True},
+        )
+        for overrides in cases:
+            with self.subTest(overrides=overrides):
+                self.bundle(name, "sdk", overrides)
+                with self.assertRaises(ValueError):
+                    assemble(self.incoming, self.output, self.release, self.root)
+                self.assertFalse(self.output.exists())
+        self.bundle(name, "sdk", extra={"poetry.lock": b"different dependency lock"})
+        with self.assertRaisesRegex(ValueError, "dependency lock"):
+            assemble(self.incoming, self.output, self.release, self.root)
 
     def test_missing_license_and_wrong_platform_receipt_fail(self) -> None:
         name = "aspex-platform-2.1.1.zip"

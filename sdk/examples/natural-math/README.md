@@ -11,8 +11,9 @@ rectangular matrix, equations, indexed roots, Greek symbols, a complex value,
 a singleton vector, a single-row matrix and a heterogeneous list.
 Arrows move within and between fields. F2 wraps the current field in a root,
 F3 squares the current operand atomically, F4 undoes, F5 redoes, and F6/ON exits.
-Failed operations preserve the expression and show a status. The pane scrolls
-in both axes to the cursor. It is a template/navigation example; it does not
+Failed operations preserve the expression and show a status. A complete root
+that fits the pane stays visible; larger expressions scroll in both axes to the
+cursor. It is a template/navigation example; it does not
 assign letter keys or evaluate the displayed samples.
 
 From the extracted SDK root, install the [pinned build inputs](../../README.md#start-here)
@@ -34,6 +35,8 @@ atomic square/root undo and redo, and failure cleanup. A deliberately rejected
 allocation during an edit must leave the model unchanged; initialization and
 initial import failures must free allocations and restore the borrowed screen.
 Every captured math-pane pixel is checked against the application-owned raster.
+The verifier also bounds the complete root in the viewport whenever it fits;
+this rejects the older baseline-zero behavior that clipped a fraction numerator.
 
 The verifier also compiles `sdk/tests/math_linkage.cpp` as C++17 and links it
 against separately C-compiled `mathui` and `unicode` archives, without the
@@ -56,5 +59,17 @@ MIT 应用侧组件；后者只做编码转换，不自动赋予数学输入框�
 都会恢复借用的界面。检查点保留空字段，导出容量包含结尾 NUL，导入长度不含 NUL；
 完整契约见上面的数学指南。
 
-This example is source and executable integration guidance. Its pixels are
-application-owned; it is not a claim of original-OS visual acceptance.
+The corrected executable also passed a 63-step Rev 19148 original-OS model run
+with Core `0x30132`: all thirteen templates, field movement, root/square edits,
+undo/redo and return to Shell. Actual fraction, limit and rectangular-matrix
+frames retain the complete root. Dynamic API allocations peaked at 7,808 bytes
+and returned to zero; a read-only USB remount checked unchanged files and empty
+temporary storage, followed by full Core release, original Home/HID and normal
+OFF. See the [exact model evidence and limits](../../../docs/development/sdk-original-model-3.1.md).
+This verifies the application's own rendering on the model; it is not a claim
+of original-OS editor integration or physical-device acceptance.
+
+修正后的示例已在 Rev 19148 原厂模型完成十三模板、编辑、撤销／重做及退出续验；
+分式、极限和矩阵的完整根框已检查实际画面。动态分配全部释放，文件读回、临时目录
+清空、Core 释放、原厂 Home／HID／正常关机均通过。上述结果属于应用自行绘制的模型
+验证，不代表接入原厂编辑器或实体机验收。

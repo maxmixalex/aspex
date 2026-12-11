@@ -239,6 +239,9 @@ int cas_paged_determinant(void) {
     return 0;
   if (store || ram || report.retained)
     stop((char*)"paged matrix owner still active");
+  /* p1 remains the input root, and n/count/bytes are scalars. Retire completed
+   * expression temporaries before asking for the optional numeric workspace. */
+  gc();
   if (CAS_MATRIX_POLICY == 0)
     ram = static_cast<double*>(try_allocate(current, bytes));
   if (ram) {

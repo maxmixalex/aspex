@@ -219,6 +219,37 @@ def check_cases(binary: Path, output: Path) -> dict[str, Any]:
         ):
             raise ValueError("Failed compact session export changed its previous owner")
 
+    # A converted tensor may share immutable positive-zero atoms. Updating one
+    # cell must leave its neighbours and the original exact binding unchanged;
+    # existing binary64 negative zero must retain its session bit pattern.
+    for expression, answer, bindings in (
+        (
+            "a=(0,0,-0.0,0.0)\nb=float(a)\nb[1]=7\nb",
+            "(7,0,-0,0)\n",
+            ("a=quote((0,0,-0.0,0.0))", "b=quote((7,0.0,-0.0,0.0))"),
+        ),
+        (
+            "a=((0,0),(0,0))\nb=float(a)\nb[1,1]=1\nb",
+            "((1,0),(0,0))\n",
+            ("a=quote(((0,0),(0,0)))", "b=quote(((1,0.0),(0.0,0.0)))"),
+        ),
+        (
+            "float((0,-0.0,0,0.0))",
+            "(0,-0,0,0)\n",
+            ("last=quote((0.0,-0.0,0.0,0.0))",),
+        ),
+    ):
+        row = execute(binary, expression, enabled=1)
+        record(row)
+        if (
+            row["entry_result"]
+            or row["evaluation_status"]
+            or row["retained"]
+            or row["answer"] != answer
+            or not set(bindings) <= set(row["session"].splitlines())
+        ):
+            raise ValueError("Tensor zero sharing changed an independent value or binding")
+
     for expression, expected, paged in CASES:
         baseline = execute(binary, expression, enabled=False)
         record(baseline)

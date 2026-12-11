@@ -105,13 +105,21 @@ reference, and every handle/allocation is retired after explicit cleanup.
 I/O and ownership. Backing bytes use synthetic public service calls in this ARM
 fixture; original OS, FatFs and physical NAND do not execute here. The maintained
 SDK host/FatFs contracts separately cover those library/backend boundaries.
-Original-OS model and physical-device acceptance of this combined application
-remain separate work; older Memory Benchmark or overlay records do not cover it.
+The byte-identical application subsequently processed the full 65,535-value
+input on the Rev 19148 original-OS model with Core `0x30132`, ordinary files and
+real storage services. It returned the independently expected results in
+87.686858 seconds of modeled guest time. Both phases were erased/released,
+explicit cleanup retained no API owners, and cold continuation verified unchanged
+input, an empty temporary directory, full Core release, Home/HID and normal OFF.
+See the [exact model evidence and limits](../../../docs/development/sdk-original-model-3.1.md).
+This is not a physical-device timing or acceptance claim.
 
 中文版：本例把 CSV 导入与分析拆成两个依次卸载的代码阶段，主程序在阶段间保留
 128 KiB 逻辑 store，实际页框只有 1 KiB。第二阶段两次读取数据，计算数量、最小值、
 最大值、总和及严格高于精确均值的数量。构建后按上表复制 AXF、两份模块与输入文件；
 F6／ON 可取消，结果页返回后临时 store 清理。支持最多 65,535 个有符号 16 位整数，
 不改写输入、不保存结果文件。失败保留清理 owner，不能继续下一阶段或丢弃非空 owner。
-ARM checker 从独立 SDK 运行实际代码并核对独立宿主结果；这不等同于原厂模型或
-实体机通过，也不把显式缓存或 overlay 称为透明虚拟内存。
+ARM checker 从独立 SDK 运行实际代码并核对独立宿主结果。相同二进制已另行在
+Rev 19148 原厂模型处理最大输入，实际客体耗时 87.686858 秒，阶段和临时文件完成
+清理，冷启动续验通过原厂 Home／HID／正常关机。具体身份及边界见上面的证据链接；
+实体机尚未取得同项结果，显式缓存和 overlay 也不等于透明虚拟内存。

@@ -87,7 +87,9 @@ jobs:
       - name: Build independently and run Clang, Catalog and Bootstrap gates
         run: poetry run python tools/project.py cpp-check --out build/release
       - name: Package the verified platform and standalone SDK
-        run: poetry run python tools/bundle_platform.py --build-dir build/release --out dist/platform
+        run: |
+          poetry run python tools/bundle_platform.py --build-dir build/release --out dist/platform
+          poetry run python tools/bundle_platform.py --sdk-only --out dist/platform
       - name: Build and test the distributed Linux Manager
         run: poetry run python tools/bundle_manager.py --out dist/linux-manager
       - name: Transfer only final Linux and platform ZIPs
@@ -96,6 +98,7 @@ jobs:
           name: release-linux
           path: |
             dist/platform/aspex-platform-*.zip
+            dist/platform/aspex-sdk-*.zip
             dist/linux-manager/aspex-manager-*-linux-x86_64.zip
           if-no-files-found: error
           compression-level: 0
@@ -212,6 +215,7 @@ jobs:
           fi
           gh release create "$RELEASE_TAG" \
             "dist/release/aspex-platform-$RELEASE_VERSION.zip" \
+            "dist/release/aspex-sdk-$RELEASE_VERSION.zip" \
             "dist/release/aspex-manager-$RELEASE_VERSION-linux-x86_64.zip" \
             "dist/release/aspex-manager-$RELEASE_VERSION-windows-x86_64.zip" \
             dist/release/SHA256SUMS dist/release/release.json "${args[@]}"

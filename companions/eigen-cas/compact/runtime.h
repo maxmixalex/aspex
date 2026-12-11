@@ -3,6 +3,8 @@
 #define EIGEN_COMPACT_RUNTIME_H
 #include "aspex.h"
 int cas_runtime_begin(const struct ax_api*);
+/* Engine-only bounded allocation recovery. Never replays an expression. */
+int cas_runtime_begin_engine(const struct ax_api*);
 /* End only after all owned objects and borrowed callbacks have retired.
  * A nonzero return means allocator cleanup was required or failed. */
 unsigned cas_runtime_end(void);

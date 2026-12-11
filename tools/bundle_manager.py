@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from aspex_manager import VERSION
 from runtime.tools.axf import ARCH, FIELDS, HEADER, MAGIC, PLATFORM, checksum, encode_metadata
+from tools.bundle_platform import ARCHIVE_HOST_FILES
 from tools.json_data import decode_object, object_value
 from tools.native_licenses import collect as collect_native_licenses
 from tools.native_licenses import verify_archive_licenses
@@ -275,13 +276,15 @@ def verify_archive(archive: Path, target_os: str) -> dict[str, object]:
         # Frozen Python modules alone do not satisfy that on-disk contract.
         for relative in (
             "aspex_manager/app_transfer.py",
+            "aspex_manager/archive.py",
             "aspex_manager/protocol.py",
             "runtime/tools/axf.py",
             "emulator/app_restore.py",
+            *ARCHIVE_HOST_FILES,
         ):
             member = "AspexManager/_internal/" + relative
             if member not in names or bundle.read(member) != (ROOT / relative).read_bytes():
-                raise ValueError(f"Missing or changed App restore source: {relative}")
+                raise ValueError(f"Missing or changed maintained host source: {relative}")
         for item in bundle.infolist():
             path = Path(item.filename)
             if path.is_absolute() or ".." in path.parts or path.parts[0] != "AspexManager":
@@ -310,6 +313,7 @@ def verify_archive(archive: Path, target_os: str) -> dict[str, object]:
         "license_files": len([name for name in names if "/licenses/" in name]),
         "omits_emulator_tests": True,
         "app_restore_sources_verified": True,
+        "archive_sources_verified": True,
         "native_license_closure": native_licenses,
     }
 
@@ -358,7 +362,14 @@ def build(output: Path) -> Path:
     data: list[tuple[str, str]] = []
     # Model receipts hash maintained source files at runtime. Include those
     # small MIT sources as data, in addition to PyInstaller's executable code.
-    for directory in ("aspex_manager", "emulator", "firmware", "tools", "catalog/tools"):
+    for directory in (
+        "aspex_manager",
+        "emulator",
+        "firmware",
+        "tools",
+        "catalog/tools",
+        "migration",
+    ):
         for source in sorted((ROOT / directory).rglob("*")):
             if (
                 source.is_file()

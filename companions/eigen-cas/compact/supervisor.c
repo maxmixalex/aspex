@@ -254,8 +254,8 @@ int main(void) {
     if (view.math_checkpoint != checkpoint.data)
       request = AX_E_ABI;
     int32_t released = ax_overlay_unload(api, &module);
-    if (released != AX_OK || request < 0) {
-      result = released != AX_OK ? released : request;
+    if (released != AX_OK || module.allocation || request < 0) {
+      result = released != AX_OK ? released : module.allocation ? AX_E_RESOURCE : request;
       break;
     }
     if (request != CAS_UI_BINDING && cas_checkpoint_destroy(api, &binding) != AX_OK) {
