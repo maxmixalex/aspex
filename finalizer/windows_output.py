@@ -294,14 +294,18 @@ class _Job:
             raise OSError("Set finalizer job kill-on-close limit failed")
 
     def assign(self, pid: int) -> None:
-        process = self.open_process(0x101, 0, pid)  # SET_QUOTA | TERMINATE
+        # Assignment requires SET_QUOTA | TERMINATE; membership confirmation also
+        # requires QUERY_LIMITED_INFORMATION on this same retained handle.
+        process = self.open_process(0x1101, 0, pid)
         if process is None or process == INVALID_HANDLE:
             raise OSError(integer(self.error_code()), "Open gated finalizer worker failed")
         try:
             if not self.assign_process(self.handle, process):
                 raise OSError(integer(self.error_code()), "Assign finalizer worker to job failed")
             inside = U32()
-            if not self.is_in_job(process, self.handle, ctypes.byref(inside)) or inside.value != 1:
+            if not self.is_in_job(process, self.handle, ctypes.byref(inside)):
+                raise OSError(integer(self.error_code()), "Query finalizer worker job failed")
+            if inside.value != 1:
                 raise OSError("Finalizer worker job membership was not confirmed")
         finally:
             if not self.close_handle(process):

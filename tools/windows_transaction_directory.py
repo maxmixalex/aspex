@@ -5,7 +5,7 @@ its immutable byte store. Publication keeps the source file handle through a
 no-replace rename, flushes data and file metadata, then reopens and compares it.
 It does not pretend that FlushFileBuffers is a portable directory fsync.
 
-Native contracts: Microsoft NtCreateFile, FILE_RENAME_INFO, File Caching,
+Native contracts: Microsoft NtCreateFile, NtSetInformationFile, FILE_RENAME_INFORMATION, File Caching,
 MoveFileExW(MOVEFILE_WRITE_THROUGH), and GetSecurityInfo documentation. Actual
 Windows tests are required; a Linux fake cannot establish NTFS durability.
 """
@@ -169,7 +169,7 @@ class Native:
         self.writer = Api.function(kernel, "WriteFile", U32, [HANDLE, HANDLE, U32, HANDLE, HANDLE])
         self.flusher = Api.function(kernel, "FlushFileBuffers", U32, [HANDLE])
         self.setter = Api.function(
-            kernel, "SetFileInformationByHandle", U32, [HANDLE, U32, HANDLE, U32]
+            ntdll, "NtSetInformationFile", ctypes.c_int32, [HANDLE, HANDLE, HANDLE, U32, U32]
         )
         self.mover = Api.function(
             kernel, "MoveFileExW", U32, [ctypes.c_wchar_p, ctypes.c_wchar_p, U32]
@@ -538,14 +538,20 @@ class Native:
 
     def rename(self, handle: int, parent: int, name: str) -> None:
         raw = name.encode("utf-16-le")
-        buffer = ctypes.create_string_buffer(
-            max(ctypes.sizeof(RenameInfo), RenameInfo.name.offset + len(raw))
-        )
+        # NtSetInformationFile resolves this single component relative to the
+        # retained directory handle. Avoid the Win32 path conversion performed
+        # by SetFileInformationByHandle on supported Windows Server builds.
+        buffer = ctypes.create_string_buffer(ctypes.sizeof(RenameInfo) + len(raw))
         info = RenameInfo.from_buffer(buffer)
         info.replace, info.root, info.name_bytes = 0, parent, len(raw)
         ctypes.memmove(ctypes.addressof(buffer) + RenameInfo.name.offset, raw, len(raw))
-        if not self.setter(handle, 3, buffer, len(buffer)):
-            raise self.error("Publish journal generation without replacement")
+        status = IoStatus()
+        code = integer(self.setter(handle, ctypes.byref(status), buffer, len(buffer), 10))
+        if code != 0:
+            raise OSError(
+                integer(self.nt_error(code)),
+                f"Publish journal generation without replacement failed (NTSTATUS {code & 0xFFFFFFFF:08x})",
+            )
 
     def close(self, handle: int) -> None:
         if not self.close_handle(handle):

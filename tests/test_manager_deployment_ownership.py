@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Self
 from unittest.mock import Mock, patch
@@ -53,7 +54,7 @@ class DeploymentOwnerTests(unittest.TestCase):
 
         context = Context()
         trace = Mock()
-        retained: list[tuple[UnconfirmedWorkerExitError, object]] = []
+        retained: list[deployment.RetainedDeployment] = []
         with (
             tempfile.TemporaryDirectory() as temporary,
             patch("tools.windows_updater_worker._Job", return_value=context.job),
@@ -92,19 +93,24 @@ class DeploymentOwnerTests(unittest.TestCase):
                 self.assertIsInstance(caught.exception, UnconfirmedWorkerExitError)
                 self.assertEqual(closed, [])
                 self.assertEqual(len(retained), 1)
-                error, stack = retained[0]
-                self.assertIs(error.owner, worker)
+                item = retained[0]
+                self.assertIs(item.error.owner, worker)
                 self.assertFalse(worker._exit_confirmed)
                 self.assertFalse(context.process.closed)
-                # Test-only resolution of the fake process, after proving the
-                # production path kept every outer owner and produced no result.
-                context.process.stubborn = False
-                worker.close(1)
+                commands = list(context.parent.sent)
+                cancellations = context.process.calls.count("terminate")
+                with patch.object(deployment, "_RETAINED_DEPLOYMENTS", retained):
+                    self.assertFalse(deployment.confirm_retained_exit(item.error))
+                    self.assertEqual(closed, [])
+                    self.assertFalse(worker._exit_confirmed)
+                    # Actual process observation changes; time alone does not.
+                    context.process.alive = False
+                    context.process.exitcode = -9
+                    self.assertTrue(deployment.confirm_retained_exit(item.error))
                 self.assertTrue(worker._exit_confirmed)
-                from contextlib import ExitStack
-
-                assert isinstance(stack, ExitStack)
-                stack.close()
+                self.assertEqual(retained, [])
+                self.assertEqual(context.parent.sent, commands)
+                self.assertEqual(context.process.calls.count("terminate"), cancellations)
             else:
                 self.assertEqual(retained, [])
                 self.assertTrue(worker._exit_confirmed)
@@ -113,6 +119,28 @@ class DeploymentOwnerTests(unittest.TestCase):
     def test_still_live_writer_retains_backup_journal_and_trace(self) -> None:
         closed, _ = self.exercise(True)
         self.assertEqual(closed, ["trace", "journal", "backup"])
+
+    def test_failed_native_cleanup_is_retained_and_never_repeated(self) -> None:
+        worker = WindowsReadWorker.__new__(WindowsReadWorker)
+        error = UnconfirmedWorkerExitError(worker)
+        resources = (object(), object(), object())
+        stack = ExitStack()
+        cleanup = Mock(side_effect=OSError("uncertain native close"))
+        stack.callback(cleanup)
+        item = deployment.RetainedDeployment(error, stack, resources)
+        retained = [item]
+        with (
+            patch.object(worker, "confirm_exit", return_value=True),
+            patch.object(deployment, "_RETAINED_DEPLOYMENTS", retained),
+        ):
+            with self.assertRaisesRegex(OSError, "uncertain native close"):
+                deployment.confirm_retained_exit(error)
+            with self.assertRaisesRegex(OSError, "cleanup previously failed"):
+                deployment.confirm_retained_exit(error)
+        self.assertIs(item.resources, resources)
+        self.assertTrue(item.release_failed)
+        cleanup.assert_called_once()
+        self.assertEqual(retained, [item])
 
     def test_confirmed_terminated_writer_allows_outer_cleanup_after_failure(self) -> None:
         closed, _ = self.exercise(False)

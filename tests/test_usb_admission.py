@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 import struct
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -204,8 +205,21 @@ class USBAdmission(unittest.TestCase):
             )
 
     def test_binding_is_the_exact_existing_table_not_a_prefix(self) -> None:
-        source = (Path(__file__).resolve().parents[1] / "storage/src/usb_msc19148.c").read_text()
-        table = re.search(r"expected_table\[38\]\s*=\s*\{([^}]+)\}", source)
+        root = Path(__file__).resolve().parents[1]
+        source = (root / "storage/src/usb_msc19148.c").read_text()
+        declaration = re.search(r"static const ax_u32 expected_table\[38\]\s*=[^;]+;", source)
+        self.assertIsNotNone(declaration)
+        assert declaration is not None
+        expanded = subprocess.run(
+            ["cc", "-E", "-P", "-x", "c", "-Iservices/include", "-"],
+            input='#include "stock_profile.h"\n' + declaration[0],
+            cwd=root,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(expanded.returncode, 0, expanded.stderr)
+        table = re.search(r"expected_table\[38\]\s*=\s*\{([^}]+)\}", expanded.stdout)
         self.assertIsNotNone(table)
         assert table is not None
         words = tuple(int(word.strip(), 0) for word in table[1].split(",") if word.strip())

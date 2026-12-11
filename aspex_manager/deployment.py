@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
+from dataclasses import dataclass
 from pathlib import Path
 
 from aspex_manager.recovery import bounded_file
@@ -17,7 +18,36 @@ from tools.windows_transaction_directory import WindowsDirectory, require_window
 from tools.windows_updater import Endpoint
 from tools.windows_updater_worker import UnconfirmedWorkerExitError
 
-_RETAINED_DEPLOYMENTS: list[tuple[UnconfirmedWorkerExitError, ExitStack]] = []
+
+@dataclass
+class RetainedDeployment:
+    error: UnconfirmedWorkerExitError
+    stack: ExitStack
+    resources: tuple[object, ...]
+    release_failed: bool = False
+
+
+_RETAINED_DEPLOYMENTS: list[RetainedDeployment] = []
+
+
+def confirm_retained_exit(error: UnconfirmedWorkerExitError) -> bool:
+    """Called by the still-running operation thread; never retries device I/O."""
+    retained = next((item for item in _RETAINED_DEPLOYMENTS if item.error is error), None)
+    if retained is None:
+        raise OSError("The failed deployment owner is not retained")
+    if retained.release_failed:
+        raise OSError("Deployment cleanup previously failed; restart Manager after confirmed exit")
+    if not error.owner.confirm_exit():
+        return False
+    try:
+        retained.stack.close()
+    except BaseException:
+        # Keep the resource objects alive even after ExitStack has popped its
+        # callbacks. An uncertain native CloseHandle must never be repeated.
+        retained.release_failed = True
+        raise
+    _RETAINED_DEPLOYMENTS.remove(retained)
+    return True
 
 
 def run(
@@ -31,7 +61,9 @@ def run(
     job_sha256: str | None = None,
 ) -> dict[str, object]:
     if _RETAINED_DEPLOYMENTS:
-        raise OSError("A writer exit remains unconfirmed; close Manager before another operation")
+        raise OSError(
+            "A deployment owner is retained; wait for confirmed worker exit before another operation"
+        )
     document = decode_object(bounded_file(config, 65536))
     if document.get("schema") != "aspex.windows.deployment-input.v1":
         raise ValueError("Reviewed Windows input required")
@@ -74,10 +106,19 @@ def run(
                 )
                 result = deploy(endpoint, admission, journal, backup, trace)
         except UnconfirmedWorkerExitError as error:
-            # No callbacks run until this process exits. A still-live writer keeps its
-            # actual backup, immutable journal, trace directory and kill-on-close job.
-            _RETAINED_DEPLOYMENTS.append((error, owners.pop_all()))
+            # The operation thread retains every owner until it can observe
+            # the actual child exit; a timeout alone never releases these.
+            _RETAINED_DEPLOYMENTS.append(
+                RetainedDeployment(error, owners.pop_all(), (backup, directory, trace_owner))
+            )
             raise
         result["event_log"] = trace.seal()
+        result["transaction"] = {
+            "config": str(config.resolve()),
+            "backup": str(backup_path.resolve()),
+            "journal": str(journal_path.resolve()),
+            "job_sha256": str_value(result["job_sha256"]),
+        }
+        result["trace"] = str(trace_path.resolve())
         trace_owner.publish("result.json", canonical(result))
         return result

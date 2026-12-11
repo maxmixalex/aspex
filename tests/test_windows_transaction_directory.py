@@ -167,19 +167,33 @@ class DirectoryTests(unittest.TestCase):
 
     def test_native_rename_encodes_parent_handle_and_no_replace(self) -> None:
         native = Native.__new__(Native)
-        setter = Mock(return_value=1)
+        setter = Mock(return_value=0)
         with patch.object(native, "setter", setter, create=True):
             native.rename(123, 456, "state-00000001.json")
         setter.assert_called_once()
         assert setter.call_args is not None
-        handle, kind, buffer, size = setter.call_args.args
+        handle, _status, buffer, size, kind = setter.call_args.args
         info = RenameInfo.from_buffer(buffer)
-        self.assertEqual((handle, kind, info.replace, info.root), (123, 3, 0, 456))
+        self.assertEqual((handle, kind, info.replace, info.root), (123, 10, 0, 456))
         self.assertEqual(size, len(buffer))
         self.assertEqual(
             buffer.raw[RenameInfo.name.offset : RenameInfo.name.offset + info.name_bytes],
             "state-00000001.json".encode("utf-16-le"),
         )
+
+    def test_native_rename_failure_preserves_ntstatus_and_does_not_retry(self) -> None:
+        native = Native.__new__(Native)
+        setter = Mock(return_value=-1073741771)  # STATUS_OBJECT_NAME_COLLISION
+        translate = Mock(return_value=183)
+        with (
+            patch.object(native, "setter", setter, create=True),
+            patch.object(native, "nt_error", translate, create=True),
+            self.assertRaisesRegex(OSError, "NTSTATUS c0000035") as raised,
+        ):
+            native.rename(123, 456, "state-00000001.json")
+        self.assertEqual(raised.exception.errno, 183)
+        setter.assert_called_once()
+        translate.assert_called_once_with(-1073741771)
 
     def test_native_close_failure_is_distinguished_from_known_io_failure(self) -> None:
         native = Native.__new__(Native)

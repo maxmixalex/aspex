@@ -164,11 +164,29 @@ def check(output: Path, scenario: str, base: int) -> dict[str, object]:
     current, published = "", False
     entered: list[str] = []
     phase_polls: dict[str, int] = {}
+    phase_chunks: dict[str, int] = {}
+    bytes_since_poll: dict[str, int] = {}
+    maximum_poll_bytes: dict[str, int] = {}
+    cancelled_phase = ""
     phase_releases = close_attempts = peak = transferred_read = transferred_write = 0
     input_hash = hashlib.sha256(source).hexdigest()
 
     def u32(address: int) -> int:
         return int(struct.unpack("<I", machine.mem_read(address, 4))[0])
+
+    def work(count: int) -> None:
+        assert current in phase_polls, "first bounded chunk must follow a keyboard poll"
+        assert not cancelled_phase, "a cancelled phase must not process another chunk"
+        phase_chunks[current] = phase_chunks.get(current, 0) + 1
+        consumed = bytes_since_poll.get(current, 0) + count
+        bytes_since_poll[current] = consumed
+        maximum_poll_bytes[current] = max(maximum_poll_bytes.get(current, 0), consumed)
+        assert consumed <= (1024 if current == "import" else 4096)
+
+    def analysis_read(uc: Machine, address: int, size: int, user: object) -> None:
+        del address, size, user
+        assert current == "analyze"
+        work(uc.reg_read(UC_ARM_REG_R3))
 
     def entered_phase(uc: Machine, address: int, size: int, user: object) -> None:
         del size, user
@@ -184,6 +202,7 @@ def check(output: Path, scenario: str, base: int) -> dict[str, object]:
     def hook(uc: Machine, address: int, size: int, user: object) -> None:
         nonlocal next_handle, transient, current, published, phase_releases
         nonlocal close_attempts, peak, transferred_read, transferred_write
+        nonlocal cancelled_phase
         del size, user
         a, b, c, d = (
             uc.reg_read(reg) for reg in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)
@@ -192,12 +211,15 @@ def check(output: Path, scenario: str, base: int) -> dict[str, object]:
         if offset == 36:
             assert a == 0 and current in ("import", "analyze")
             phase_polls[current] = phase_polls.get(current, 0) + 1
+            bytes_since_poll[current] = 0
             cancel = (
                 scenario == "cancel_import" and current == "import" and phase_polls[current] == 40
             ) or (
                 scenario == "cancel_analyze" and current == "analyze" and phase_polls[current] == 3
             )
             result = 5 if cancel else 0xFFFFFFFF
+            if cancel:
+                cancelled_phase = current
         else:
             assert a == DATA
             if offset == 0x200:
@@ -218,6 +240,11 @@ def check(output: Path, scenario: str, base: int) -> dict[str, object]:
                 result = c
             elif offset in (76, 80):
                 path, position = handles[b]
+                assert not cancelled_phase, "cancellation must stop phase I/O before cleanup"
+                if path.endswith(".csv"):
+                    # Count requested input bytes, including short reads and EOF:
+                    # this proves the limit for full-size real-service transfers too.
+                    work(d)
                 blob = backing if path == "temporary" else files[path]
                 if offset == 80:
                     assert path == "temporary" and 0 < d <= 512 and position <= len(backing)
@@ -307,6 +334,9 @@ def check(output: Path, scenario: str, base: int) -> dict[str, object]:
         uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
 
     machine.hook_add(UC_HOOK_CODE, hook, begin=TRAPS, end=RETURN - 1)
+    machine.hook_add(
+        UC_HOOK_CODE, analysis_read, begin=symbols["read_records"], end=symbols["read_records"]
+    )
     assert {item["entry_offset"] for item in metadata.values()} == {0}
     machine.hook_add(UC_HOOK_CODE, entered_phase, begin=PHASE + 7, end=PHASE + 7)
 
@@ -337,6 +367,9 @@ def check(output: Path, scenario: str, base: int) -> dict[str, object]:
         "phase_free_retry": -7,
     }.get(scenario, 0)
     assert result == expected_status, (scenario, result, expected_status)
+    for phase, chunks in phase_chunks.items():
+        polls = phase_polls[phase]
+        assert polls == (chunks + 7) // 8 + (phase == cancelled_phase)
     assert all(path == "temporary" for path, _ in handles.values())
     stats = struct.unpack("<19I", machine.mem_read(owner + 220, 76))
     lines = [
@@ -381,6 +414,10 @@ def check(output: Path, scenario: str, base: int) -> dict[str, object]:
         "backing_read_bytes": transferred_read,
         "backing_write_bytes": transferred_write,
         "phase_release_attempts": phase_releases,
+        "phase_keyboard_polls": phase_polls,
+        "phase_work_chunks": phase_chunks,
+        "maximum_work_bytes_between_polls": maximum_poll_bytes,
+        "cancelled_phase": cancelled_phase or None,
         "store_close_attempts": close_attempts,
         "retained_allocations": 0,
         "retained_handles": 0,

@@ -18,12 +18,13 @@ from aspex_manager import VERSION
 from aspex_manager.__main__ import connect, probe
 from aspex_manager.archive import copy_archive, verify_archive
 from aspex_manager.backup import backup_device
+from aspex_manager.deployment import confirm_retained_exit
 from aspex_manager.deployment import run as run_deployment
 from aspex_manager.model import Model, ModelConfig
 from aspex_manager.operations import install_package, prepare_stream_packages
 from aspex_manager.packages import control_source, inspect
-from aspex_manager.recovery import prepare_continuation, verify_recovery
-from tools.json_data import object_value, str_value
+from aspex_manager.recovery import bounded_file, prepare_continuation, verify_recovery
+from tools.json_data import decode_object, object_value, str_value
 from tools.windows_updater_worker import UnconfirmedWorkerExitError
 
 LOGGER = logging.getLogger(__name__)
@@ -35,7 +36,9 @@ class Desktop:
         self.lock = threading.Lock()
         self.job: dict[str, object] = {"state": "idle", "message": "Ready"}
         self.worker: threading.Thread | None = None
+        self.worker_check = threading.Event()
         self.closing = False
+        self.deployment: dict[str, str] | None = None
         self.output = Path.home() / "Downloads" / "Aspex"
 
     def snapshot(self) -> dict[str, object]:
@@ -49,6 +52,7 @@ class Desktop:
             "running": running,
             "job": job,
             "output": str(self.output),
+            "deployment": self.deployment,
         }
 
     def progress(self, message: str) -> None:
@@ -56,6 +60,7 @@ class Desktop:
             self.job["message"] = message
 
     def destination(self, label: str) -> Path:
+        self.output.mkdir(parents=True, exist_ok=True)
         return self.output / (
             time.strftime("%Y%m%dT%H%M%S", time.gmtime()) + "-" + secrets.token_hex(3) + "-" + label
         )
@@ -66,6 +71,11 @@ class Desktop:
 
     def start(self, request: dict[str, object]) -> dict[str, object]:
         with self.lock:
+            if request.get("action") == "worker-check":
+                if not self.job.get("waiting_for_worker_exit"):
+                    raise RuntimeError("No pending worker exit to check")
+                self.worker_check.set()
+                return {"accepted": True}
             if self.closing:
                 raise RuntimeError("Aspex Manager is closing")
             if self.job["state"] == "running":
@@ -90,9 +100,52 @@ class Desktop:
                 if isinstance(error, UnconfirmedWorkerExitError):
                     self.closing = True
                     self.job["restart_required"] = True
+            if isinstance(error, UnconfirmedWorkerExitError):
+                self.wait_for_worker_exit(error)
         else:
             with self.lock:
                 self.job.update(state="completed", message="Completed", result=result)
+
+    def wait_for_worker_exit(self, error: UnconfirmedWorkerExitError) -> None:
+        # Stay on the exact operation thread that owns the native handles.
+        # The UI can request an immediate observation; automatic observations
+        # are bounded and never release a child gate or replay a device command.
+        with self.lock:
+            self.closing = True
+            self.job.update(
+                state="waiting",
+                restart_required=True,
+                waiting_for_worker_exit=True,
+                message="Waiting for the write worker to exit. Keep Manager and the calculator connected. Manager checks automatically; no device command is repeated.",
+            )
+        try:
+            while not confirm_retained_exit(error):
+                self.worker_check.wait(0.5)
+                self.worker_check.clear()
+        except Exception as cleanup_error:
+            LOGGER.exception("Retained deployment cleanup failed")
+            with self.lock:
+                self.job.update(
+                    state="failed",
+                    waiting_for_worker_exit=False,
+                    worker_exit_confirmed=error.owner._exit_confirmed,
+                    message=(
+                        "Worker exit was confirmed, but local cleanup failed. Preserve the files and close Manager before reopening the saved transaction."
+                        if error.owner._exit_confirmed
+                        else "Worker exit could not be observed. Keep Manager and the calculator connected and preserve the files. "
+                        + str(cleanup_error)
+                    ),
+                )
+            return
+        with self.lock:
+            self.closing = False
+            self.job.update(
+                state="failed",
+                restart_required=False,
+                waiting_for_worker_exit=False,
+                worker_exit_confirmed=True,
+                message="The write worker has exited and its handles have been released. The operation did not complete. You can resume the same saved transaction with its write admission, or close Manager; all evidence is retained.",
+            )
 
     def input(self, request: dict[str, object]) -> dict[str, bool]:
         # Hold the same lock used to reserve a background operation until this
@@ -106,7 +159,7 @@ class Desktop:
 
     def begin_close(self) -> None:
         with self.lock:
-            if self.job.get("restart_required"):
+            if self.job.get("restart_required") and not self.job.get("worker_exit_confirmed"):
                 raise RuntimeError(
                     "Writer exit is unconfirmed. Keep Manager and the device connected; "
                     "preserve the logs and confirm the worker has exited before recovery."
@@ -117,19 +170,95 @@ class Desktop:
 
     def perform(self, request: dict[str, object]) -> object:
         action = str_value(request["action"], "action")
+        if action == "updater-select":
+            if self.model is not None:
+                raise ValueError("The reviewed Windows updater cannot run in model mode")
+            saved = decode_object(bounded_file(Path(str_value(request["result"])), 1024 * 1024))
+            if saved.get("schema") not in {
+                "aspex.windows.deployment-prepared.v1",
+                "aspex.windows.deployment-complete.v1",
+            }:
+                raise ValueError("Select a saved Manager transaction result")
+            transaction = object_value(saved.get("transaction"))
+            selected = {
+                key: str_value(transaction[key])
+                for key in ("config", "backup", "journal", "job_sha256")
+            }
+            if selected["job_sha256"] != saved.get("job_sha256"):
+                raise ValueError("Saved transaction identity differs from its result")
+            # This restores a UI selection only. The native entry reopens the
+            # exact immutable journal and independently reviewed write admission.
+            self.deployment = selected
+            return {
+                "transaction": selected,
+                "device_writes_performed": False,
+                "next_step": "Saved transaction selected. Select its separate write admission, then choose Write or resume.",
+            }
         if action in ("updater-prepare", "updater-deploy"):
             if self.model is not None:
                 raise ValueError("The reviewed Windows updater cannot run in model mode")
             self.progress("Verifying the reviewed device, backup and immutable transaction")
-            return run_deployment(
-                Path(str_value(request["config"])),
+            # Preparation cannot issue write permission. Only the immutable job
+            # and its locations carry forward; Deploy still needs its separate
+            # independently reviewed admission and exact admission hash.
+            previous = self.deployment if action == "updater-deploy" else None
+
+            def selected_value(key: str) -> str:
+                value = request.get(key)
+                if value is not None and value != "":
+                    return str_value(value, key)
+                if previous is not None and key in previous:
+                    return previous[key]
+                raise ValueError("Select the " + key + " before continuing")
+
+            config = Path(selected_value("config"))
+            backup = Path(selected_value("backup"))
+            if action == "updater-prepare":
+                journal = (
+                    Path(str_value(request["journal"]))
+                    if request.get("journal")
+                    else self.destination("transaction")
+                )
+                job_hash = None
+            else:
+                journal = Path(selected_value("journal"))
+                job_hash = selected_value("job_sha256")
+            trace = (
+                Path(str_value(request["trace"]))
+                if request.get("trace")
+                else self.destination("trace")
+            )
+            result = run_deployment(
+                config,
                 Path(str_value(request["admission"])),
                 str_value(request["admission_sha256"]),
-                Path(str_value(request["backup"])),
-                Path(str_value(request["journal"])),
-                Path(str_value(request["trace"])),
-                job_sha256=str_value(request["job_sha256"]) if action == "updater-deploy" else None,
+                backup,
+                journal,
+                trace,
+                job_sha256=job_hash,
             )
+            digest = result.get("job_sha256")
+            if isinstance(digest, str):
+                self.deployment = {
+                    "config": str(config.resolve()),
+                    "backup": str(backup.resolve()),
+                    "journal": str(journal.resolve()),
+                    "job_sha256": digest,
+                }
+                result = {
+                    **result,
+                    "transaction": self.deployment,
+                    "trace": str(trace.resolve()),
+                    "next_step": (
+                        "The three system copies were read and the transaction was saved. "
+                        "Select the separate write admission for this exact transaction, "
+                        "then choose Write or resume. Manager has retained its paths and identity."
+                        if action == "updater-prepare"
+                        else "All three system copies were verified. Keep the backup and transaction "
+                        "until the calculator has restarted successfully."
+                    ),
+                }
+            return result
         if action in ("finalizer-verify", "finalizer-continue"):
             self.progress("Reopening the exact image, complete backup and both USB proof reads")
             image = Path(str_value(request["image"], "exact finalizer image directory"))

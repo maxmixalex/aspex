@@ -153,6 +153,25 @@ class SupervisorTests(unittest.TestCase):
             api.identity(1)
         self.context.process.stubborn = False
 
+    def test_late_exit_confirmation_never_repeats_cancellation_or_device_commands(self) -> None:
+        api = self.connect()
+        self.context.process.stubborn = True
+        self.context.parent.timeout = b"R"
+        with self.assertRaisesRegex(OSError, "has not exited"):
+            api.read(1, CDB, 8192)
+        commands = list(self.context.parent.sent)
+        cancellations = self.context.process.calls.count("terminate")
+        for _ in range(3):
+            self.assertFalse(api.confirm_exit())
+        self.context.process.alive = False
+        self.assertFalse(api.confirm_exit(), "Missing process exit code cannot confirm exit")
+        self.context.process.exitcode = -9
+        self.assertTrue(api.confirm_exit())
+        self.assertTrue(api._closed)
+        self.assertEqual(self.context.parent.sent, commands)
+        self.assertEqual(self.context.process.calls.count("terminate"), cancellations)
+        self.assertNotIn("updater-worker-closed", [r["kind"] for r in self.records()])
+
     def test_trace_failure_blocks_request_before_native_boundary(self) -> None:
         api = self.connect()
         before = list(self.context.parent.sent)

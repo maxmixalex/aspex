@@ -20,7 +20,14 @@ CHECKERS = (
     "check_eigensym_phase.py",
     "check_decimal.py",
 )
-DEPENDENCIES = ("check_engine.py", "check_phase.py", "check_capacity.py", "check_paged_math.py")
+DEPENDENCIES = (
+    "check_engine.py",
+    "check_phase.py",
+    "check_capacity.py",
+    "check_paged_math.py",
+    "native_phase_sampler.py",
+    "phase_sampler.c",
+)
 SDK_FILES = ("tools/axrt.py", "tools/arm_image.py", "sdk/overlay.ld")
 PROBE = """
 import json
@@ -30,10 +37,17 @@ sys.path[0] = sys.argv[1]
 import check_eigensym
 import check_engine
 import tools.axrt
+from check_phase import create_arm_machine
+from native_phase_sampler import NativePhaseSampler
+from unicorn import UC_ARCH_ARM, UC_MODE_ARM
+machine = create_arm_machine(UC_ARCH_ARM, UC_MODE_ARM)
+sampler = NativePhaseSampler(machine, 0x1000, 0x100, 1)
+sampler.close()
 print(json.dumps({
     "project": str(check_engine.PROJECT),
     "leaf_project": str(check_eigensym.PROJECT),
     "axrt": str(Path(tools.axrt.__file__).resolve()),
+    "sampler_source": str(Path(sys.argv[1]) / "phase_sampler.c"),
 }))
 """
 
@@ -100,6 +114,7 @@ class CompactCheckerPathsTests(unittest.TestCase):
                 "project": str(project.resolve()),
                 "leaf_project": str(project.resolve()),
                 "axrt": str((project / "tools/axrt.py").resolve()),
+                "sampler_source": str(compact / "phase_sampler.c"),
             },
         )
 

@@ -87,6 +87,12 @@ Manager 的 `updater-prepare` 与 `updater-deploy` 是实体更新器入口，�
 
 复用已经保留的原始备份。用户确认已有的 Rev17818 备份目录严格包含 `provenance.json`、`Rev17818.bin`、`original.sb`、`restore-proof.json` 四个文件。程序完整读取本地 BIN 并核对独立 SHA-256；来源记录如实保留“无采集日志、无独立双遍证据”，不会补造证明。原厂 SB 必须通过完整性和固件 profile 核验。恢复证明仍为 pending 时不能授权部署。仅供模型使用的 normalized NAND 不是实体恢复材料。
 
+双击 **AspexManager.exe**，在 **Reviewed Windows updater** 中选择审定的部署配置、读取准入文件及其独立保留的哈希、原始备份目录。事务目录和日志目录可以留空；点击 **Read system copies and prepare update** 后，Manager 会创建新目录并保留精确事务身份。准备阶段不会写入计算器。
+
+准备完成后，Manager 自动填入事务身份并清空读取准入。选择绑定该事务的独立写入准入，再点击 **Write or resume reviewed system update**；每次尝试都会创建新日志。日志目录中的 `result.json` 保留必要路径和事务身份。重新启动 Manager 后，用 **Reopen saved transaction** 选择这个结果文件即可恢复选择；它不会代替写入准入，也不会跳过日志和备份检查。
+
+要准备另一个事务，点击 **Prepare a new transaction** 清空旧事务的选择；旧文件仍保留。以下命令仅是可选等价入口：
+
 ```text
 AspexManager updater-prepare --config deployment.json --admission inspect-admission.json --admission-sha256 审定SHA --backup 原始备份目录 --journal 新事务目录 --trace 新日志目录
 AspexManager updater-deploy --config deployment.json --admission job-admission.json --admission-sha256 审定SHA --backup 原始备份目录 --journal 已保留事务目录 --trace 另一个新日志目录 --job-sha256 准备阶段给出的精确任务SHA
@@ -96,4 +102,4 @@ AspexManager updater-deploy --config deployment.json --admission job-admission.j
 
 中断后保留备份、事务目录和日志，先确认写入子进程已经结束，再使用同一任务 SHA 及新的日志目录继续。程序先检查 pending 范围，再决定是否重放完全相同的目标字节；不要删除日志或换入另一个镜像。
 
-如果仍无法确认写入子进程已退出，应停止后续操作，保持计算器连接和 Manager 程序运行。Manager 会保留备份和事务句柄，拒绝启动另一项操作。保留日志，确认写入子进程实际结束后才关闭 Manager 或继续事务。关闭浏览器标签页并不会停止 Manager 程序或其写入子进程。传输完成收据本身不等于原厂系统已成功重启。
+如果仍无法确认写入子进程已退出，应停止后续操作，保持计算器连接和 Manager 程序运行。Manager 会保留备份和事务句柄，拒绝启动另一项操作。Manager 会在原操作线程上自动检查子进程退出状态，也可点击 **Check worker exit now** 立即检查；检查不会重发设备命令或取消请求。只有实际观察到子进程退出后，才释放备份和事务句柄并重新允许继续事务或关闭。时间过去多久都不算退出证明。保留日志，等待界面明确显示退出和句柄释放完成。关闭浏览器标签页并不会停止 Manager 程序或其写入子进程。传输完成收据本身不等于原厂系统已成功重启。

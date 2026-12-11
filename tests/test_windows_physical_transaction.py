@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import struct
+import sys
 import tempfile
 import unittest
 from collections.abc import Iterator
@@ -16,6 +17,7 @@ from tools import model_deploy_journal as j
 from tools.usb_journal import EventJournal
 from tools.windows_deploy import Host
 from tools.windows_deploy_admission import Admission
+from tools.windows_transaction_directory import WindowsDirectory
 from tools.windows_updater import Endpoint, PassThrough
 from tools.windows_updater_transaction import IntentGuard, WriteIntent, write_packet, write_response
 
@@ -41,7 +43,8 @@ def fixture() -> Iterator[tuple[j.Journal, Media, bytes, bytes, Path]]:
         patch.object(j, "validate_target_proof"),
     ):
         path = Path(temporary)
-        with j.Directory(path / "journal", create=True) as directory:
+        directory_type = WindowsDirectory if sys.platform == "win32" else j.Directory
+        with directory_type(path / "journal", create=True) as directory:
             record = j.Journal.create(
                 directory, base, target, table, before, BINDINGS, BACKUP, PROOF, context="windows"
             )

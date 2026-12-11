@@ -140,6 +140,29 @@ class WindowsReadWorker:
         self._failed = True
         self._shutdown(False)
 
+    def confirm_exit(self) -> bool:
+        """Observe a faulted child without issuing another command or cancellation.
+
+        A delayed native teardown may finish after the original bounded abort.
+        Only the original owner may observe it and release the retained handles.
+        Elapsed time and a closed JobObject are never treated as proof of exit.
+        """
+        if threading.get_ident() != self._owner or not self._failed:
+            raise OSError("Only the faulted worker owner may confirm exit")
+        if self._closed:
+            return True
+        process = self._process
+        if not self._exit_confirmed:
+            if process is None or process.pid is None:
+                raise OSError("Spawned worker has no observable process identity")
+            if process.is_alive() or process.exitcode is None:
+                return False
+            self._exit_confirmed = True
+        # The child is now known to have exited. _shutdown cannot send device
+        # commands or terminate a live process on this path.
+        self._shutdown(False)
+        return True
+
     def _require(self, handle: int | None = None) -> None:
         if self._closed or self._failed or threading.get_ident() != self._owner:
             raise OSError("Updater worker is closed, faulted or has another owner")

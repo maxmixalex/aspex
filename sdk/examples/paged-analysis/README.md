@@ -102,6 +102,11 @@ checker asserts phase entry follows validation/publication, the input closes
 before analysis, only one phase allocation is live, its complete allocation is
 erased before release, the stack guard survives, results match the independent
 reference, and every handle/allocation is retired after explicit cleanup.
+It also counts actual keyboard calls and logical work chunks, requires a poll
+before the first chunk, checks the 1 KiB/4 KiB bounds even with short reads,
+and rejects further phase I/O after cancellation. The report retains each
+phase's poll count and maximum work between polls; these are work bounds,
+not a claim about elapsed cancellation latency on physical hardware.
 
 `arm-contract.json` binds the exact artifacts and records per-case allocations,
 I/O and ownership. Backing bytes use synthetic public service calls in this ARM

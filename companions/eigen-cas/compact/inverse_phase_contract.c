@@ -5,7 +5,12 @@
 #include "phase_contract.c"
 #include "inverse_cases.h"
 #include <stddef.h>
-_Static_assert(offsetof(struct cas_view, answer) == 16 + 4096, "observer answer offset");
+_Static_assert(CAS_PHASE_VERSION == 0x0001000au, "observer phase version");
+_Static_assert(offsetof(struct cas_view, expression) == 16, "observer source pointer offset");
+_Static_assert(offsetof(struct cas_view, expression_capacity) == 20,
+               "observer source extent offset");
+_Static_assert(offsetof(struct cas_view, answer) == 24, "observer answer offset");
+_Static_assert(sizeof(struct cas_view) == 6360, "observer view extent");
 _Static_assert(CAS_SESSION_BYTES == 4096, "observer session extent");
 _Static_assert(sizeof(struct block) == 16, "observer engine allocation offset");
 
@@ -38,8 +43,11 @@ static void inverse_fresh(void) {
   current_key = AX_KEY_NONE;
   inverse_cancel = inverse_cancel_poll = inverse_entries = 0;
   inverse_work_limit = 1000000;
-  view = (struct cas_view){
-      .magic = CAS_PHASE_MAGIC, .version = CAS_PHASE_VERSION, .bytes = sizeof(view)};
+  view = (struct cas_view){.magic = CAS_PHASE_MAGIC,
+                           .version = CAS_PHASE_VERSION,
+                           .bytes = sizeof(view),
+                           .expression = expression,
+                           .expression_capacity = sizeof(expression)};
   strcpy(session, "a=quote(7)\nD=quote(11)\nQ=quote(13)\nlast=quote(1/3)\n");
 }
 static ax_u32 inverse_key(ax_u32 wait) {

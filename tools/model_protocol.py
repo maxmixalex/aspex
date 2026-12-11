@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """QMP/RSP transport reused from the Aspex original-OS EmuGII runner."""
 
 from __future__ import annotations

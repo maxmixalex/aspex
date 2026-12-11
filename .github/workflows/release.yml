@@ -131,6 +131,9 @@ jobs:
     needs: identity
     runs-on: windows-2022
     timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

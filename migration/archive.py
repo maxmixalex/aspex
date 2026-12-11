@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import tempfile
 import zipfile
 from pathlib import Path
@@ -83,7 +84,7 @@ def write_archive(path: Path, plan: MigrationPlan, capture_receipt: dict[str, ob
         with staging.open("r+b") as stream:
             os.fsync(stream.fileno())
         os.link(staging, path)
-        if os.name == "posix":
+        if sys.platform != "win32" and os.name == "posix":
             directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
             try:
                 os.fsync(directory)

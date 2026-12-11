@@ -44,6 +44,7 @@ SYSTEM_LIBRARIES: dict[str, tuple[str, ...]] = {
     "libexpat.so.1": ("libexpat1",),
     "libmpdec.so.3": ("libmpdec3",),
     "libmpdec.so.4": ("libmpdec4",),
+    "libuuid.so.1": ("libuuid1",),
 }
 WHEELS = {"Pillow": "13.0.0", "cryptography": "50.0.0", "cffi": "2.1.1"}
 
@@ -172,6 +173,13 @@ def installed_package(source: Path, allowed: tuple[str, ...]) -> dict[str, str]:
     return dict(
         zip(("package", "version", "source_package", "source_version"), fields, strict=True)
     )
+
+
+def common_license_names(copyright_text: str) -> list[str]:
+    references = []
+    for reference in re.findall(r"/usr/share/common-licenses/([A-Za-z0-9.+{},-]+)", copyright_text):
+        references.extend(reference.rstrip(".").strip("{}").split(","))
+    return sorted(set(references))
 
 
 class Collector:
@@ -333,12 +341,7 @@ class Collector:
         directory = "licenses/system/" + package["package"]
         notices = [self.notice(document, directory + "/copyright")]
         copyright_text = document.read_text(encoding="utf-8")
-        references = []
-        for reference in re.findall(
-            r"/usr/share/common-licenses/([A-Za-z0-9.+{},-]+)", copyright_text
-        ):
-            references.extend(reference.rstrip(".").strip("{}").split(","))
-        for license_name in sorted(set(references)):
+        for license_name in common_license_names(copyright_text):
             original = Path("/usr/share/common-licenses") / license_name
             if not original.is_file():
                 raise FileNotFoundError(f"Package copyright refers to missing {original}")
@@ -590,12 +593,14 @@ def verify_archive_licenses(archive: zipfile.ZipFile) -> dict[str, object]:
                 )
                 if notice_hashes.get(wheel_license) != original["sha256"]:
                     raise ValueError("Native component is missing its original wheel license")
-        if (
-            kind == "dpkg"
-            and "licenses/system/" + str_value(origin["package"]) + "/copyright"
-            not in notice_hashes
-        ):
-            raise ValueError("Host package copyright is not included")
+        if kind == "dpkg":
+            copyright_name = "licenses/system/" + str_value(origin["package"]) + "/copyright"
+            if copyright_name not in notice_hashes:
+                raise ValueError("Host package copyright is not included")
+            copyright_text = archive.read(prefix + copyright_name).decode("utf-8")
+            for license_name in common_license_names(copyright_text):
+                if "licenses/system/common/" + license_name not in notice_hashes:
+                    raise ValueError("Host package is missing a referenced complete license")
         covered.add(name)
     actual: set[str] = set()
     for name in names:

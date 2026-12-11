@@ -6,7 +6,12 @@
 #include "phase_contract.c"
 #include "ode_cases.h"
 #include <stddef.h>
-_Static_assert(offsetof(struct cas_view, answer) == 16 + 4096, "observer answer offset");
+_Static_assert(CAS_PHASE_VERSION == 0x0001000au, "observer phase version");
+_Static_assert(offsetof(struct cas_view, expression) == 16, "observer source pointer offset");
+_Static_assert(offsetof(struct cas_view, expression_capacity) == 20,
+               "observer source extent offset");
+_Static_assert(offsetof(struct cas_view, answer) == 24, "observer answer offset");
+_Static_assert(sizeof(struct cas_view) == 6360, "observer view extent");
 _Static_assert(CAS_SESSION_BYTES == 4096, "observer session extent");
 _Static_assert(sizeof(arena) == 262144, "observer arena extent");
 _Static_assert(sizeof(struct block) == 16, "observer engine allocation offset");
@@ -40,8 +45,11 @@ static void ode_fresh(void) {
   current_key = AX_KEY_NONE;
   ode_cancel = ode_cancel_poll = ode_entries = ode_ready = 0;
   ode_work_limit = 1000000;
-  view = (struct cas_view){
-      .magic = CAS_PHASE_MAGIC, .version = CAS_PHASE_VERSION, .bytes = sizeof(view)};
+  view = (struct cas_view){.magic = CAS_PHASE_MAGIC,
+                           .version = CAS_PHASE_VERSION,
+                           .bytes = sizeof(view),
+                           .expression = expression,
+                           .expression_capacity = sizeof(expression)};
   strcpy(session, "a=quote(7)\nx=quote(11)\ny(t)=quote(t+2)\nD=quote(13)\nlast=quote(1/3)\n");
 }
 static ax_u32 ode_key(ax_u32 wait) {
@@ -55,7 +63,7 @@ static ax_u32 ode_key(ax_u32 wait) {
   return key;
 }
 static int ode_check(const char* expression, ax_u32 budget, ax_u32 expected, const char* answer,
-                         ax_u32 kind, ax_u32 index) {
+                     ax_u32 kind, ax_u32 index) {
   size_t bytes = strlen(expression);
   if (bytes >= CAS_EXPRESSION_BYTES)
     return 1;
@@ -81,9 +89,9 @@ static int ode_check(const char* expression, ax_u32 budget, ax_u32 expected, con
   ax_i32 returned = cas_evaluate_phase(&observed, &request);
   fixture_active_request = NULL;
   ode_record = (struct ode_record){
-      budget,        request.status,  request.peak_bytes,  fixture_peak,      request.polls,
-      fixture_calls, returned,        fixture_live,        fixture_file_open, kind,
-      index,         ode_entries, ode_cancel_poll, ode_work_limit};
+      budget,        request.status, request.peak_bytes, fixture_peak,      request.polls,
+      fixture_calls, returned,       fixture_live,       fixture_file_open, kind,
+      index,         ode_entries,    ode_cancel_poll,    ode_work_limit};
   ++ode_cases;
   ode_checkpoint();
   if (request.peak_bytes > budget || request.live_bytes || fixture_live || fixture_file_open)
@@ -99,19 +107,19 @@ static int ode_check(const char* expression, ax_u32 budget, ax_u32 expected, con
     return 6;
   return 0;
 }
-#define ODE_CHECK(expression, budget, status, answer, kind, index)                             \
+#define ODE_CHECK(expression, budget, status, answer, kind, index)                                 \
   do {                                                                                             \
-    int result = ode_check(expression, budget, status, answer, kind, index);                   \
+    int result = ode_check(expression, budget, status, answer, kind, index);                       \
     if (result) {                                                                                  \
-      ode_failure = result;                                                                    \
-      return (int)ode_cases;                                                                   \
+      ode_failure = result;                                                                        \
+      return (int)ode_cases;                                                                       \
     }                                                                                              \
   } while (0)
-#define ODE_RECOVER(budget)                                                                    \
+#define ODE_RECOVER(budget)                                                                        \
   do {                                                                                             \
-    fixture_fail_after_allocation = ode_cancel = 0;                                            \
-    ode_work_limit = 1000000;                                                                  \
-    ODE_CHECK("2+2", budget, EIGEN_OK, "4\n", 2, 0);                                           \
+    fixture_fail_after_allocation = ode_cancel = 0;                                                \
+    ode_work_limit = 1000000;                                                                      \
+    ODE_CHECK("2+2", budget, EIGEN_OK, "4\n", 2, 0);                                               \
   } while (0)
 
 int cas_ode_phase_entry(void) {
@@ -126,15 +134,16 @@ int cas_ode_phase_entry(void) {
     }
     ode_fresh();
     ode_cancel = 1;
-    ODE_CHECK("a=99\nr=dsolve(2*d(y(x),x)+3*y(x)-exp(x),y(x),x,K)", budget, EIGEN_CANCELLED, "cancelled", 4, 0);
+    ODE_CHECK("a=99\nr=dsolve(2*d(y(x),x)+3*y(x)-exp(x),y(x),x,K)", budget, EIGEN_CANCELLED,
+              "cancelled", 4, 0);
     if (!ode_entries || !ode_cancel_poll)
       return 200;
     ax_u32 work_limit = ode_cancel_poll - 1;
     ODE_RECOVER(budget);
     ode_fresh();
     ode_work_limit = work_limit;
-    ODE_CHECK("a=99\nr=dsolve(2*d(y(x),x)+3*y(x)-exp(x),y(x),x,K)", budget, EIGEN_LIMIT, "work limit reached", 5,
-                  0);
+    ODE_CHECK("a=99\nr=dsolve(2*d(y(x),x)+3*y(x)-exp(x),y(x),x,K)", budget, EIGEN_LIMIT,
+              "work limit reached", 5, 0);
     if (!ode_entries)
       return 201;
     ODE_RECOVER(budget);
