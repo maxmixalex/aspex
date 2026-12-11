@@ -653,7 +653,8 @@ A resident ARM application environment inside the original HP 39gII OS.
 - `apps/`: six ordinary AXFs: GraphPad, Hello World, Tally, Standard C,
   System Information and Bounded Benchmark. Copy them to `ASPEX:/Apps/` and RUN.
 - `bootstrap/`: permanent Aspex hooks, the single stock Aspex entry, Bootstrap
-  ABI 1.4 and an immutable recovery copy of the exact bundled Runtime.
+  versioned maintenance/Shell interfaces and an immutable recovery copy of the
+  exact bundled Runtime.
 - `Resources/sdk.txt`: unchanged input for Standard C's external-resource check;
   copy it to `ASPEX:/Resources/sdk.txt`.
 - `Resources/sdk-large.dat`: reproducible 1 MiB + 513 byte resource for streamed
@@ -734,8 +735,9 @@ verified original firmware supplied separately by its owner.
 ## Compatibility and evidence
 
 This candidate targets the maintained Rev 19148 ARM original-OS profile.
-Ordinary environment use requires Bootstrap ABI 1.3 and Runtime 3.0; startup
-archive diagnostics additionally require the bundled ABI 1.4. The public
+A legacy monolithic Runtime uses Bootstrap ABI1.3; startup archive diagnostics
+require ABI1.4 and split Core/Shell requires ABI1.5. Home input additionally
+requires the optional ABI1.6 tail. The Runtime floor remains 3.0.0. The public
 application API is ABI 1.8 with preserved earlier prefixes. Optional provider
 discovery does not guarantee a provider is present; see
 [SDK service discovery](SDK/sdk/native-services.md).
@@ -820,8 +822,9 @@ updater 传输、常驻证明输出和独立设备准入。不要手动删容器
 
 ## 兼容性与证据
 
-普通会话支持 Bootstrap ABI 1.3 前缀，启动归档需要包内 ABI 1.4；公共应用 API 为
-ABI 1.8 并保留早期前缀。可选服务须实际查询，不能从版本号推断存在，见
+旧单体 Runtime 使用 Bootstrap ABI1.3；启动归档需 ABI1.4，分离 Core/Shell 需
+ABI1.5，可选 Home 输入还需 ABI1.6 尾部。Runtime 最低仍为 3.0.0。公共应用 API 为
+ABI1.8 并保留早期前缀。可选服务须实际查询，不能从版本号推断存在，见
 [服务说明](SDK/sdk/native-services.md)与[中文 SDK 指南](SDK/sdk/README.zh-CN.md)。
 构建、原厂模型、USB 宿主和实体机结果分别记录；构建收据不代表 Rev 17818 原生安装
 或任意真机部署已通过。请按确切二进制查看当前验收记录，保留包内许可和摘要。

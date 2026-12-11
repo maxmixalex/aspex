@@ -7,7 +7,7 @@ ON/C in the Shell exits the session and returns to the original OS.
 
 ## Display and navigation
 
-The 256×127 managed display shows the title, available FAT space, `ASPEX:` path,
+The 256×127 managed display shows the selected header, the current volume path,
 Name/Type/Size columns, file icons, selected row, marks and scrollbar.
 Application metadata can provide the selected row's icon and a larger Details icon.
 
@@ -33,7 +33,7 @@ and newest modification time.
 |---|---|---|---|---|---|---|
 | 1 | OPEN / RUN / UPDATE | MARK | COPY | MOVE | MENU | `1/3 >` |
 | 2 | PASTE | RENAME | DELETE | MKDIR | TREE | `2/3 >` |
-| 3 | SORT | DETAIL | VIEW | DISK | SETUP | `3/3 >` |
+| 3 | SORT | INFO | VIEW | DISK | SETUP | `3/3 >` |
 
 MENU also exposes SETTINGS, REFRESH and EXIT, plus MARK ALL and CLEAR MARKS.
 SETUP opens [language, status and sorting preferences](settings.md). Marks belong
@@ -62,7 +62,7 @@ accessible FAT directory. A normal return closes application handles and frees
 application-owned allocations and image memory before the Shell resumes.
 The Shell shows launch errors or a nonzero application return value.
 
-DETAIL shows the actual file size, FAT modification time and available package
+INFO shows the actual file size, FAT modification time and available package
 name, version, icon and requirements. An AXF is not executed merely to inspect it.
 VIEW previews UTF-8 text with pixel-width wrapping when the native text provider
 is available. Missing glyphs and invalid/control bytes use `?`; tabs become
@@ -98,4 +98,4 @@ recovery Runtime independently of mutable Runtime banks.
 If preparation/migration fails, the Shell reports that originals remain and
 blocks RUN. File and disk tools stay available. Retry through DISK, or grow/create
 the volume successfully to trigger another attempt. See [deployment](../installation.md)
-and the [current acceptance record](../acceptance/3.0.0.md).
+and the [current acceptance index](../acceptance.md).

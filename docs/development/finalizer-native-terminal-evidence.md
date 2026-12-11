@@ -153,3 +153,45 @@ SB. For this transaction it is 3,194 sectors. The original bytes and the entire
 remaining `0xff` tail must be read back from all three system drives. A terminal
 receipt proves admission to that restoration; the separate actual transfer and
 pure-stock cold-boot results must establish completion.
+
+## Exact-stock restoration and cold use
+
+The normal terminal copy above was restored through the original ARM updater.
+All three system replicas independently read back the exact original SB and
+the complete erased tail across 3,194 sectors. Each replica required 202
+changed-sector writes. The source NAND remained unchanged and the updater
+closed with exit status zero. Its restored output hash was
+`5d3d370d746a0e7434d0b2ba2d9c0ea701f613393c35e4dfa6f19a91e178fb11`.
+
+Three subsequent cold boots used only that original firmware and its persisted
+successors. There was no Aspex entry, runtime, post-boot code patch or register
+rewrite. The original 15 Apps remained; the Aspex Catalog entry was absent.
+Home evaluated `2+3` to `5`; retained M1 and L9 displayed `[[1,2],[3,4]]` and
+`{2,4,8}`. Function displayed its retained `X*X` expression and parabola.
+
+The ordinary original USB protocol imported and independently read back this
+new Program before execution:
+
+```text
+EXPORT STOCK5()
+BEGIN
+RETURN 5;
+END;
+```
+
+The original Program runner displayed `5`, and a fresh cold boot retained the
+identical UTF-16 source and executed it again. A new Note containing
+`RESTORED123` also reopened across both later cold boots. Every boot ended
+through the ordinary original SAVE/OFF path, including successful filesystem
+and media flush returns, followed by process exit zero. The last stopped NAND
+hash was `2d20e6b5f2145b0d578ae077eb7b04dd4647a4f024832d11a52ce7d11ff2cc27`.
+
+These new Program/Note operations prove continued original-system usability;
+the separate byte and semantic comparisons above establish preservation of
+pre-existing user objects. An earlier incomplete hand-edited Program produced
+a syntax error and is retained as an unsuccessful intermediate action, not
+counted as a successful run.
+
+三副本原厂映像及其完整尾部已实际读回一致；随后纯原厂冷启动验证了应用列表、
+计算、矩阵与列表、函数绘图、原厂 USB、Program 执行、Note 持久化和正常关机。
+以上仍为 Rev 19148 原厂模型结果，不能替代 Rev 17818 实体机验收。

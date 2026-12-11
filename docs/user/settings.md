@@ -1,6 +1,6 @@
 # Settings and language
 
-Press F6 twice to reach softkey page **3/3**, then **Setup**, or use
+From softkey page **1/3**, press F6 twice to reach **3/3**, then **Setup**, or use
 **Menu → Settings**. Use Up/Down to select a
 row, then **Change**, Right or ENTER to choose its value. **Save** commits all
 three choices. **Back** or ON/C cancels the draft. **Revert** rereads saved
@@ -26,11 +26,11 @@ when they next open. The original OS setting is unchanged. Other applications
 may provide their own language choice.
 
 Native text uses glyphs already in the original firmware. No extracted font is
-included in the package. In this development branch, the provider requires an
-explicit experimental Runtime build; the default build uses the English ASCII
-fallback. If a saved Chinese preference cannot be displayed, it is retained and
-an English font-unavailable notice is shown. A later provider-enabled session
-can use the same saved preference.
+included in the package. Language rendering depends on the installed Runtime
+providing the original text service. If it is unavailable, Shell uses the English
+ASCII interface. A saved Chinese preference is retained and an English
+font-unavailable notice is shown; it applies again when a Runtime with that
+service is installed.
 
 With the provider available, filenames, application names and UTF-8 text previews
 use measured pixel widths and bounded ellipsis. Missing glyphs appear as `?`.
@@ -49,10 +49,10 @@ the Aspex disk file; adding the two ratios or capacities would double-count.
 
 A missing or invalid capacity reading is shown as unavailable or `?`. Battery,
 CPU and clock are selectable status modes; missing or invalid telemetry shows
-`--`. Battery displays a verified percentage when available, otherwise voltage
-in volts. CPU displays the configured frequency as `cfg …MHz`, not CPU load.
-Clock displays the provider's time as `HH:MM`. Availability depends on the
-current Runtime and its providers. The selected telemetry mode is previewed in
+`--`. The current native provider does not establish battery sample validity or
+a calendar epoch, so **Battery** and **Clock** remain unavailable. Raw RTC
+counters in System Information are diagnostics, not wall-clock time. **CPU**
+shows the configured frequency as `cfg …MHz` when available; it is not CPU load. The selected telemetry mode is previewed in
 Settings and refreshes at most once per second while the file browser is idle.
 For total, used and free values and the meaning of backups/reserve, see
 [files and storage](files.md).

@@ -63,7 +63,10 @@ def open_regular(path: Path, *, writable: bool = False) -> BinaryIO:
 
 def sync_directory(path: Path) -> None:
     if os.name == "posix":
-        descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        directory_flag = getattr(os, "O_DIRECTORY", None)
+        if directory_flag is None:
+            raise OSError("POSIX directory-open support is required for durable publication")
+        descriptor = os.open(path, os.O_RDONLY | int(directory_flag))
         try:
             os.fsync(descriptor)
         finally:

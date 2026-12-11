@@ -19,8 +19,8 @@ audited 3.1 runs separate.
 
 | Component | Requirement |
 |---|---|
-| Permanent Bootstrap | ABI 1.3, Runtime floor 3.0.0, immutable recovery payload |
-| Resident Runtime | 3.1 development candidate; ABI1.8 service discovery preserves older application prefixes |
+| Permanent Bootstrap | Legacy monolithic Runtime needs ABI1.3; startup archive needs ABI1.4; split Core/Shell needs ABI1.5; optional Home input needs ABI1.6. Runtime floor stays 3.0.0; recovery is immutable |
+| Resident Runtime | 3.1.50 (`0x00030132`) candidate; ABI1.8 service discovery preserves older application prefixes |
 | Six default application AXFs | Declared application ABI/core 1.7 |
 | Older AXFs | Earlier API prefixes remain; actual entry kind, capabilities, firmware and service semantics must still be checked |
 | Paths | `ASPEX:/`, `aspex:/` and absolute FAT paths; old `exchange:` and `workspace:` compatibility aliases |
@@ -51,7 +51,12 @@ revision information and follow [deployment](../installation.md).
 Historical results remain in [2.x acceptance](../history/2.x/README.md). Their versions,
 architecture and host/device scope are not automatically inherited by a new build.
 
-No current application service supplies background threads, CPU frequency control,
-RTC date/time, battery measurement or native original-math object access. Optional
-service discovery does not make a provider available. Full removal is a separate,
-uncompleted workflow; [backup and recovery](backup-recovery.md) describes usable paths.
+Optional, separately enabled providers now expose foreground-owned computation
+tasks, read-only hardware observations and copied original values/lazy-list
+streams. They retain their own thread, ownership and profile restrictions; see
+the [service contract](../../sdk/native-services.md). Provider discovery does not
+guarantee availability. CPU frequency control, verified battery measurement and
+calendar date/time remain unavailable. Complete removal and exact stock-image
+restoration have passed matched Rev19148 model runs; physical transport and
+device admission remain separate. [Backup and recovery](backup-recovery.md)
+describes the usable user paths and remaining boundary.

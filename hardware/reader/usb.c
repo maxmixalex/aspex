@@ -14,11 +14,55 @@
 #define USB_PRIME (ANR_USB + 0x1b0u)
 #define USB_FLUSH (ANR_USB + 0x1b4u)
 #define USB_COMPLETE (ANR_USB + 0x1bcu)
+#define USB_ACTIVE (ANR_USB + 0x1b8u)
 #define USB_ENDPOINT (ANR_USB + 0x1c0u)
 #define EP0_BOTH 0x00010001u
 enum stage { IDLE, DATA_IN, DATA_OUT, STATUS_IN, STATUS_OUT };
 /* pid.codes 1209:0001 is private-testing only, not a unique/product identity. */
-#if defined(ANR_WINDOWS_FEATURE_V2)
+#if defined(ASPEX_FINALIZER_OUTPUT)
+static const uint8_t device[] = {18, 1, 0, 2, 0, 0, 0, 64, 0x09, 0x12, 1, 0, 0, 3, 1, 2, 0, 1};
+static const uint8_t report[] = {0x06,
+                                 0x00,
+                                 0xff,
+                                 0x09,
+                                 1,
+                                 0xa1,
+                                 1,
+                                 0x15,
+                                 0,
+                                 0x26,
+                                 0xff,
+                                 0,
+                                 0x75,
+                                 8,
+                                 0x85,
+                                 1,
+                                 0x09,
+                                 1,
+                                 0x96,
+                                 ANR_RESPONSE_BYTES & 255u,
+                                 ANR_RESPONSE_BYTES >> 8,
+                                 0xb1,
+                                 2,
+                                 0x85,
+                                 2,
+                                 0x09,
+                                 2,
+                                 0x96,
+                                 ANR_RESPONSE_BYTES & 255u,
+                                 ANR_RESPONSE_BYTES >> 8,
+                                 0xb1,
+                                 2,
+                                 0x85,
+                                 3,
+                                 0x09,
+                                 3,
+                                 0x95,
+                                 1,
+                                 0x81,
+                                 2,
+                                 0xc0};
+#elif defined(ANR_WINDOWS_FEATURE_V2)
 static const uint8_t device[] = {18, 1, 0, 2, 0, 0, 0, 64, 0x09, 0x12, 1, 0, 0, 2, 1, 2, 0, 1};
 static const uint8_t report[] = {0x06, 0x00, 0xff, 0x09, 1, 0xa1, 1,    0x15, 0,    0x26, 0xff,
                                  0,    0x75, 8,    0x85, 1, 0x09, 1,    0x96, 0x60, 8,    0xb1,
@@ -50,6 +94,14 @@ static int fault(struct anr_usb* usb) {
   wr(usb, USB_COMMAND, rd(usb, USB_COMMAND) & ~1u);
   return -1;
 }
+#if defined(ASPEX_FINALIZER_OUTPUT)
+static int cache(struct anr_usb* usb, volatile void* data, uint32_t bytes, uint32_t operation) {
+  if (!usb->io->cache || usb->io->cache(usb->io->context, (void*)data, bytes, operation))
+    return fault(usb);
+  anr_barrier();
+  return 0;
+}
+#endif
 static int flush(struct anr_usb* usb) {
   wr(usb, USB_FLUSH, EP0_BOTH);
   if (anr_wait(usb->io, USB_FLUSH, EP0_BOTH, 0, 10000u) ||
@@ -87,6 +139,14 @@ static int submit(struct anr_usb* usb, unsigned direction, uint8_t* data, uint32
   usb->expected = bytes;
   usb->stage = (uint8_t)stage;
   usb->started = rd(usb, ANR_TIMER);
+#if defined(ASPEX_FINALIZER_OUTPUT)
+  /* Never clean QH's second line: hardware owns SETUP at +40/+44 even
+   * during a data submission. Descriptor and buffers have distinct lines. */
+  if ((bytes && cache(usb, data, (bytes + 31u) & ~31u, ANR_CACHE_CLEAN)) ||
+      cache(usb, usb->td[direction], 32, ANR_CACHE_CLEAN) ||
+      cache(usb, usb->qh[direction], 32, ANR_CACHE_CLEAN))
+    return -1;
+#endif
   anr_barrier();
   wr(usb, USB_PRIME, direction ? 1u << 16 : 1u);
   return 0;
@@ -109,7 +169,9 @@ static int string(struct anr_usb* usb, unsigned index, uint32_t length) {
     static const uint8_t language[] = {4, 3, 9, 4};
     return send(usb, language, sizeof(language), length);
   }
-#if defined(ANR_WINDOWS_FEATURE_V2)
+#if defined(ASPEX_FINALIZER_OUTPUT)
+  const char* value = index == 1 ? "Aspex" : "Finalizer proof output";
+#elif defined(ANR_WINDOWS_FEATURE_V2)
   const char* value = index == 1 ? "Aspex" : "SRAM NAND Reader v2";
 #else
   const char* value = index == 1 ? "Aspex" : "SRAM NAND Reader";
@@ -128,6 +190,10 @@ static int set_configuration(struct anr_usb* usb, uint32_t value) {
   usb->response_valid = 0;
   usb->qh[3][0] = (2u << 16) | (1u << 29);
   usb->qh[3][2] = 1;
+#if defined(ASPEX_FINALIZER_OUTPUT)
+  if (cache(usb, usb->qh[3], 32, ANR_CACHE_CLEAN))
+    return -1;
+#endif
   wr(usb, USB_ENDPOINT + 4u, (2u << 2) | (3u << 18) | (value ? 0x00c00000u : 0u));
   return status_in(usb);
 }
@@ -137,6 +203,9 @@ static int setup(struct anr_usb* usb, const uint8_t raw[8]) {
   uint32_t index = raw[4] | ((uint32_t)raw[5] << 8);
   uint32_t length = raw[6] | ((uint32_t)raw[7] << 8);
   usb->extra_zero = 0;
+#if defined(ASPEX_FINALIZER_OUTPUT)
+  usb->report_inflight = 0; /* A new SETUP cancels an unfinished response. */
+#endif
   wr(usb, USB_ENDPOINT, 0x00800080u); /* New setup releases control stalls. */
   if (type == 0x80 && request == 6) {
     if (value == 0x100 && !index)
@@ -185,12 +254,20 @@ static int setup(struct anr_usb* usb, const uint8_t raw[8]) {
     /* USB exposes no register/RAM address, SB command or generic NAND command. */
     if (type == 0x21 && request == 9 && value == 0x301 && length == ANR_USB_REQUEST_BYTES) {
       usb->response_valid = 0;
+#if defined(ASPEX_FINALIZER_OUTPUT)
+      usb->response_delivered = 0;
+#endif
       clear(usb->request, sizeof(usb->request));
       return submit(usb, 0, usb->request, ANR_USB_REQUEST_BYTES, DATA_OUT);
     }
     if (type == 0xa1 && request == 1 && value == 0x302 && length == ANR_USB_RESPONSE_BYTES &&
-        usb->response_valid)
+        usb->response_valid) {
+#if defined(ASPEX_FINALIZER_OUTPUT)
+      usb->report_inflight = 1;
+      usb->response_delivered = 0;
+#endif
       return submit(usb, 1, usb->response, ANR_USB_RESPONSE_BYTES, DATA_IN);
+    }
     if (type == 0xa1 && request == 1 && value == 0x103 && length == 2) {
       usb->control[0] = 3;
       usb->control[1] = usb->reader->stopped;
@@ -215,12 +292,21 @@ static int reset(struct anr_usb* usb) {
   if (flush(usb))
     return -1;
   for (unsigned endpoint = 0; endpoint < 10; ++endpoint)
+#if defined(ASPEX_FINALIZER_OUTPUT)
+    /* SETUP may arrive as soon as reset completes. Its second cache line
+     * belongs to hardware throughout the controller lifetime. */
+    for (unsigned i = 0; i < 8; ++i)
+#else
     for (unsigned i = 0; i < 16; ++i)
+#endif
       usb->qh[endpoint][i] = 0;
   usb->qh[0][0] = (64u << 16) | (1u << 29) | (1u << 15);
   usb->qh[1][0] = (64u << 16) | (1u << 29);
   usb->qh[0][2] = usb->qh[1][2] = 1;
   usb->configured = usb->response_valid = usb->extra_zero = 0;
+#if defined(ASPEX_FINALIZER_OUTPUT)
+  usb->report_inflight = usb->response_delivered = 0;
+#endif
   clear(usb->request, sizeof(usb->request));
   clear(usb->response, sizeof(usb->response));
   wr(usb, USB_ADDRESS, 0);
@@ -228,9 +314,18 @@ static int reset(struct anr_usb* usb) {
   wr(usb, USB_ENDPOINT, 0x00800080u);
   for (unsigned endpoint = 1; endpoint < 5; ++endpoint)
     wr(usb, USB_ENDPOINT + endpoint * 4u, (2u << 2) | (2u << 18));
+#if defined(ASPEX_FINALIZER_OUTPUT)
+  for (unsigned endpoint = 0; endpoint < 10; ++endpoint)
+    if (cache(usb, usb->qh[endpoint], 32, ANR_CACHE_CLEAN))
+      return -1;
+#endif
   return 0;
 }
 int anr_usb_init(struct anr_usb* usb, const struct anr_io* io, struct anr_reader* reader) {
+#if defined(ASPEX_FINALIZER_OUTPUT)
+  if (!usb || !io || !reader || !io->read || !io->write || !io->physical || !io->cache)
+    return -1;
+#endif
   usb->io = io;
   usb->reader = reader;
   uint32_t list = io->physical(io->context, (const void*)usb->qh, sizeof(usb->qh));
@@ -269,6 +364,10 @@ int anr_usb_poll(struct anr_usb* usb) {
     for (attempts = 0; attempts < 8; ++attempts) {
       wr(usb, USB_COMMAND, rd(usb, USB_COMMAND) | (1u << 13));
       anr_barrier();
+#if defined(ASPEX_FINALIZER_OUTPUT)
+      if (cache(usb, &usb->qh[0][8], 32, ANR_CACHE_INVALIDATE))
+        return -1;
+#endif
       for (unsigned i = 0; i < 8; ++i)
         raw[i] = (uint8_t)(usb->qh[0][10 + i / 4] >> ((i % 4) * 8));
       if (rd(usb, USB_COMMAND) & (1u << 13))
@@ -290,6 +389,10 @@ int anr_usb_poll(struct anr_usb* usb) {
     if (usb->stage == IDLE || !(complete & bit))
       return 0;
     anr_barrier();
+#if defined(ASPEX_FINALIZER_OUTPUT)
+    if (cache(usb, usb->td[direction], 32, ANR_CACHE_INVALIDATE))
+      return -1;
+#endif
     uint32_t token = usb->td[direction][1];
     if ((token & 0xe8u) || (token >> 16)) {
       usb->response_valid = 0;
@@ -297,6 +400,10 @@ int anr_usb_poll(struct anr_usb* usb) {
       return 0;
     }
     if (usb->stage == DATA_OUT) {
+#if defined(ASPEX_FINALIZER_OUTPUT)
+      if (cache(usb, usb->request, (ANR_USB_REQUEST_BYTES + 31u) & ~31u, ANR_CACHE_INVALIDATE))
+        return -1;
+#endif
       if (usb->expected != ANR_USB_REQUEST_BYTES || usb->request[0] != 1) {
         usb->response_valid = 0;
         stall(usb);
@@ -321,6 +428,12 @@ int anr_usb_poll(struct anr_usb* usb) {
       }
       return submit(usb, 0, usb->control, 0, STATUS_OUT);
     }
+#if defined(ASPEX_FINALIZER_OUTPUT)
+    if (usb->stage == STATUS_OUT && usb->report_inflight) {
+      usb->report_inflight = 0;
+      usb->response_delivered = 1;
+    }
+#endif
     usb->stage = IDLE;
   }
   if (usb->stage != IDLE && rd(usb, ANR_TIMER) - usb->started >= 2000000u) {
@@ -331,3 +444,17 @@ int anr_usb_poll(struct anr_usb* usb) {
   }
   return 0;
 }
+#if defined(ASPEX_FINALIZER_OUTPUT)
+int anr_usb_stop(struct anr_usb* usb) {
+  usb->reader->stopped = 1;
+  usb->response_valid = 0;
+  wr(usb, USB_INTERRUPT, 0);
+  wr(usb, USB_COMMAND, rd(usb, USB_COMMAND) & ~1u);
+  if (anr_wait(usb->io, USB_COMMAND, 1, 0, 10000u) || flush(usb) ||
+      anr_wait(usb->io, USB_ACTIVE, EP0_BOTH, 0, 10000u))
+    return -1;
+  wr(usb, USB_LIST, 0);
+  anr_barrier();
+  return 0;
+}
+#endif

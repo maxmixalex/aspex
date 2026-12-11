@@ -14,7 +14,53 @@ from pathlib import Path
 from unittest.mock import patch
 
 from migration.msc_archive import copy_backup, scan_tree, separate_destination, verify_backup
-from migration.msc_format import decode_begin, decode_complete, scan_native
+from migration.msc_format import decode_begin, decode_complete, scan_native, sync_directory
+
+
+class DirectorySyncTests(unittest.TestCase):
+    def test_posix_sync_retains_directory_flag_and_closes_on_failure(self) -> None:
+        directory = Path("backup")
+        for failure in (None, OSError("flush failed")):
+            with (
+                self.subTest(failure=failure),
+                patch("migration.msc_format.os.name", "posix"),
+                patch("migration.msc_format.os.O_DIRECTORY", 0x10000, create=True),
+                patch("migration.msc_format.os.O_RDONLY", 0),
+                patch("migration.msc_format.os.open", return_value=17) as opened,
+                patch("migration.msc_format.os.fsync", side_effect=failure) as synced,
+                patch("migration.msc_format.os.close") as closed,
+            ):
+                if failure is None:
+                    sync_directory(directory)
+                else:
+                    with self.assertRaisesRegex(OSError, "flush failed"):
+                        sync_directory(directory)
+                opened.assert_called_once_with(directory, 0x10000)
+                synced.assert_called_once_with(17)
+                closed.assert_called_once_with(17)
+
+    def test_missing_posix_directory_flag_fails_before_open(self) -> None:
+        directory = Path("backup")
+        with (
+            patch("migration.msc_format.os.name", "posix"),
+            patch("migration.msc_format.os.O_DIRECTORY", None, create=True),
+            patch("migration.msc_format.os.open") as opened,
+            self.assertRaisesRegex(OSError, "directory-open support"),
+        ):
+            sync_directory(directory)
+        opened.assert_not_called()
+
+    def test_windows_keeps_existing_no_directory_descriptor_behavior(self) -> None:
+        directory = Path("backup")
+        with (
+            patch("migration.msc_format.os.name", "nt"),
+            patch("migration.msc_format.os.O_DIRECTORY", None, create=True),
+            patch("migration.msc_format.os.open") as opened,
+            patch("migration.msc_format.os.fsync") as synced,
+        ):
+            sync_directory(directory)
+        opened.assert_not_called()
+        synced.assert_not_called()
 
 
 def context() -> bytes:

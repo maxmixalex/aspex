@@ -412,6 +412,10 @@ def main() -> int:
                 raise RuntimeError("Physical host model access unavailable")
             h.enumerate()
             h.scsi(bytes.fromhex("120000002400"), 36)
+            # Initial journal inventory is a full three-replica read too.
+            # Use the same bounded trace and transfer pacing as execution.
+            h.compact = True
+            h.delay = 0.001
             if directory is not None:
                 if journal is None:
                     if (

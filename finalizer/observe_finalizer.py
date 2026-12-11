@@ -52,6 +52,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     package_bytes = (args.image / "admission.bin").read_bytes()
     admission = parse(package_bytes)
     cut_controls = bool(getattr(args, "cut_before_second_control", False))
+    usb_output = bool(getattr(args, "usb_output", False))
+    require(not usb_output or not cut_controls, "USB output and interruption are separate runs")
     require(not cut_controls or admission.control_proof is not None, "Control cut needs mode1")
     require(
         image["schema"] == "aspex.finalizer.native-model-image.v2"
@@ -61,6 +63,10 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     )
     component = Path(image["component_directory"])
     build = json.loads((component / "build.json").read_text())
+    require(
+        not usb_output or build.get("native_terminal_output") is True,
+        "USB observation requires the separately built terminal output profile",
+    )
     require(
         digest(component / "build.json") == image["component_receipt_sha256"],
         "Resident build receipt changed",
@@ -100,6 +106,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         pass
 
     inputs: list[str] = []
+    output_active = False
 
     class RSP(ui.BootRSP):
         def __init__(self, p: int, out: Path) -> None:
@@ -148,10 +155,28 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                 if match:
                     address, count = (int(v, 16) for v in match.groups())
                     allowed = 0 < count <= 1024 and address + count <= 0x80000000
+                    if output_active and 0 < count <= 1024:
+                        allowed |= 0x80080000 <= address < address + count <= 0x80080900 or (
+                            count == 4
+                            and address
+                            in (
+                                0x80044000,
+                                0x800440B0,
+                                0x800440E0,
+                                0x80000020,
+                                0x80000170,
+                                0x80000030,
+                                0x80000040,
+                                0x80000050,
+                            )
+                        )
+                if output_active and body in {"Z2,800801b0,4", "z2,800801b0,4"}:
+                    allowed = True
                 require(allowed, "Unreviewed sealed RSP operation")
             return super().command(body)
 
         def run(self, seconds: float) -> RunStop:
+            nonlocal output_active
             while True:
                 stop = super().run(seconds)
                 pc = self.reg(15)
@@ -264,6 +289,24 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                             "fsynced_and_reopened": True,
                         }
                     require(tuple(inputs) == USB_INPUTS, "Initial disconnected USB inputs differ")
+                    if usb_output:
+                        from finalizer.model_output import collect
+
+                        output_active = True
+                        self.bp(self.park, False)
+                        self.park = 0
+                        require(panel is not None, "USB output lost its model owner")
+                        assert panel is not None
+                        report["usb_output"] = {}
+                        collect(
+                            self,
+                            panel.args.qtest_port,
+                            args.out,
+                            admission,
+                            self.base,
+                            sy,
+                            report["usb_output"],
+                        )
                     raise CompleteError
                 if pc == self.loader_park:
                     report["loader_failure"] = self.regs()
@@ -285,6 +328,39 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             return super().command(name, **arguments)
 
     def qtest(physical: linux_usb.PhysicalUSB, command: str) -> str:
+        if output_active:
+            if command.startswith("set_irq_in "):
+                require(
+                    command
+                    in {
+                        "set_irq_in /machine/soc/pinctrl pin 60 1",
+                        "set_irq_in /machine/soc/power vbus-present 0 1",
+                        "set_irq_in /machine/soc/usbphy host-connected 0 1",
+                    },
+                    "Unreviewed output cable input",
+                )
+            else:
+                match = re.fullmatch(
+                    r"(read|write) (0x[0-9a-f]+) (0x[0-9a-f]+)(?: 0x([0-9a-f]+))?", command
+                )
+                require(match is not None, "Unreviewed output physical transfer")
+                assert match is not None
+                operation, address_text, count_text, raw = match.groups()
+                address, count = int(address_text, 16), int(count_text, 16)
+                require(0 < count <= 32768, "Physical USB transfer extent")
+                if operation == "read":
+                    require(raw is None and address + count <= 0x80000, "Physical SRAM read only")
+                else:
+                    require(
+                        raw is not None
+                        and len(raw) == count * 2
+                        and (
+                            0x78000 <= address < address + count <= 0x80000
+                            or 0x80080800 <= address < address + count <= 0x8008081C
+                        ),
+                        "Write outside existing physical host staging interface",
+                    )
+            return old_qtest(physical, command)
         require(
             not physical.rsp.sealed and len(inputs) < 3 and command == USB_INPUTS[len(inputs)],
             "Unreviewed physical input after startup",
@@ -386,6 +462,7 @@ def main() -> None:
     parser.add_argument("--seconds", type=float, default=1200)
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--cut-before-second-control", action="store_true")
+    parser.add_argument("--usb-output", action="store_true")
     result = run(parser.parse_args())
     print(json.dumps({k: result.get(k) for k in ("status", "preflight_only", "error", "closed")}))
 

@@ -51,4 +51,11 @@ int32_t ax_stock_producer_release_readonly(struct ax_stock_producer_fence*,
                                            const struct ax_stock_journal*);
 int32_t ax_stock_producer_assess(const struct ax_stock_producer_fence*,
                                  const struct ax_stock_producer_snapshot*, uint32_t closed);
+#if defined(ASPEX_FINALIZER_OUTPUT)
+/* A distinct post-terminal output role. No FS/NAND operation may follow it.
+ * The deletion/readonly assessors retain their exact original USB/power gate. */
+int32_t ax_stock_producer_output_check(struct ax_stock_producer_fence*);
+int32_t ax_stock_producer_output_assess(const struct ax_stock_producer_fence*,
+                                        const struct ax_stock_producer_snapshot*);
+#endif
 #endif

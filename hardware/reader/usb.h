@@ -20,7 +20,14 @@ struct anr_usb {
   struct anr_reader* reader;
   uint32_t started, expected;
   uint8_t stage, configured, response_valid, extra_zero;
+#if defined(ASPEX_FINALIZER_OUTPUT)
+  uint8_t report_inflight, response_delivered;
+#endif
 };
 int anr_usb_init(struct anr_usb*, const struct anr_io*, struct anr_reader*);
 int anr_usb_poll(struct anr_usb*);
+#if defined(ASPEX_FINALIZER_OUTPUT)
+/* Retain the entire page on failure. No original OS restoration is attempted. */
+int anr_usb_stop(struct anr_usb*);
+#endif
 #endif

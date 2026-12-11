@@ -6,7 +6,7 @@ Runtime 在应用运行期间保持常驻；应用返回后恢复当前目录和
 
 ## 显示与按键
 
-屏幕显示标题、FAT 剩余空间、`ASPEX:` 路径、Name/Type/Size 列、图标、
+屏幕显示所选顶部信息、当前卷内路径、Name/Type/Size 列、图标、
 选中行、多选标记和滚动条。选中 AXF 可显示其实际元数据图标，详情显示更大缩略图。
 
 | 按键 | 操作 |
@@ -30,7 +30,7 @@ Runtime 在应用运行期间保持常驻；应用返回后恢复当前目录和
 |---|---|---|---|---|---|---|
 | 1 | OPEN / RUN / UPDATE | MARK | COPY | MOVE | MENU | `1/3 >` |
 | 2 | PASTE | RENAME | DELETE | MKDIR | TREE | `2/3 >` |
-| 3 | SORT | DETAIL | VIEW | DISK | SETUP | `3/3 >` |
+| 3 | SORT | INFO | VIEW | DISK | SETUP | `3/3 >` |
 
 MENU 还提供 SETTINGS、REFRESH、EXIT、MARK ALL 和 CLEAR MARKS。
 SETUP 打开[语言、状态栏及默认排序](settings.md)。中文界面显示对应译名。
@@ -54,7 +54,7 @@ RUN 直接验证并加载选中的 AXF，文件可位于任意可访问 FAT 目�
 返回时清理该应用的句柄、内存和代码映像，再恢复 Shell。
 加载失败或非零返回值会显示在界面上。
 
-DETAIL 显示实际文件大小、FAT 修改时间及可用的名称、版本、图标和兼容需求，
+INFO（详情）显示实际文件大小、FAT 修改时间及可用的名称、版本、图标和兼容需求，
 不会为了查看详情而执行 AXF。文字服务可用时，VIEW 按像素宽度换行预览 UTF-8；
 缺字和无效／控制字节显示 `?`，制表转换为空格，CR/LF 作为换行。英文回退界面
 对每个非 ASCII 标量只替换一次。长文件名和路径按宽度省略，不修改实际名称。
@@ -80,4 +80,4 @@ Bootstrap 另保留不可变恢复 Runtime。
 
 原生准备/迁移失败时，Shell 显示原文件保留，阻止 RUN，但继续开放文件和磁盘工具。
 可在 DISK 重试；成功新建/扩容也会自动重试。参见[部署](deployment.md)
-及 [3.0 验收记录](../acceptance/3.0.0.md)。
+及[当前验收索引](../acceptance.md)。

@@ -57,8 +57,9 @@ Copy-Item -LiteralPath (Join-Path $candidate 'build-receipt.json') -Destination 
 Copy-Item -LiteralPath (Join-Path $contracts 'aspex-reader-v2-offline-contracts.zip') -Destination $kit
 Copy-Item -LiteralPath (Join-Path $candidate 'aspex-reader-info-candidate.zip') -Destination $kit
 Manifest $kit
-# Exercise the shipped wrapper in Windows PowerShell 5.1, the user's host shell.
-& powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $kit 'Run-OfflineChecks.ps1')
+# Exercise the shipped .cmd on both paths. In particular pwsh -> cmd -> WinPS
+# inherits pwsh's module path unless the wrapper selects the WinPS modules.
+& $env:ComSpec /d /c ('call "' + (Join-Path $kit 'run-offline-checks.cmd') + '" <nul')
 if ($LASTEXITCODE -ne 0) { throw 'Packaged offline launcher failed' }
 $summary = Get-ChildItem -LiteralPath (Join-Path $kit 'offline-results') -Recurse -Filter 'run-summary.json' |
     ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json }

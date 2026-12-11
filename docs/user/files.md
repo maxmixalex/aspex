@@ -81,4 +81,4 @@ AXF changes do not use the Runtime update protocol.
 
 Old `exchange:` and `workspace:` SDK prefixes remain compatibility aliases.
 Historical `.axapp`, `.hpapp` and Program carrier tools are retained for migration
-and old-format analysis, not as the normal 3.0 distribution path.
+and old-format analysis, not as the normal 3.1 distribution path.

@@ -3,6 +3,9 @@
 #include "ax_stock_boot_quiet.h"
 #include "stock_fs_borrow_internal.h"
 #include "finalizer_recovery.h"
+#if defined(ASPEX_FINALIZER_OUTPUT)
+#include "ax_finalizer_output.h"
+#endif
 #ifndef AX_FINALIZER_MEMBER_CAPACITY
 #define AX_FINALIZER_MEMBER_CAPACITY 256u
 #endif
@@ -62,6 +65,17 @@ static int32_t quiet(struct ax_finalizer_state* s) {
     status = AX_REMOVAL_E_RECOVERY;
   return status;
 }
+#if defined(ASPEX_FINALIZER_OUTPUT)
+void ax_finalizer_export(const struct ax_finalizer_terminal_report* report) {
+  struct ax_finalizer_state* s = &ax_finalizer_state;
+  const uint8_t* proof = ax_finalizer_control_proof;
+  if (report != &ax_finalizer_terminal_report || report->status || quiet(s))
+    return;
+  if (report->stage == 9 && ax_finalizer_admission_control_proof(&s->admission, &proof))
+    return;
+  ax_finalizer_output_native(&s->admission, &s->producer, report, proof);
+}
+#endif
 /* Complete immutable post-Catalog manifest. Variable metadata remains inside
  * the package; only internal pointer views occupy mutable BSS. */
 static int32_t plan(struct ax_finalizer_state* s, const uint8_t* p, uint32_t n) {

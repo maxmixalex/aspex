@@ -56,6 +56,7 @@ from tests.test_finalizer_admission import compile_command as finalizer_admissio
 from tests.test_finalizer_content import compile_command as fence_content_compile_command
 from tests.test_finalizer_fence import compile_command as fence_compile_command
 from tests.test_finalizer_file_probe import compile_command as fence_file_compile_command
+from tests.test_finalizer_output import compile_command as finalizer_output_compile_command
 from tests.test_finalizer_probe import compile_command as fence_probe_compile_command
 from tests.test_finalizer_recovery import compile_command as finalizer_recovery_compile_command
 from tests.test_graphics_services import compile_command as graphics_compile_command
@@ -175,6 +176,7 @@ RECEIPTS = (
     "finalizer-stock-worker-chain/build.json",
     "finalizer-stock-continuity-chain/build.json",
     "finalizer-native/build.json",
+    "finalizer-native-output/build.json",
     "finalizer-native-loader/build.json",
     "finalizer-journal-loader/candidate.json",
     "optional-sdk/build.json",
@@ -523,6 +525,7 @@ def build(output: Path, env: dict[str, str]) -> None:
             ["--stock-chain", "--stock-boot-quiet", "--stock-worker-continuity"],
         ),
         ("native", ["--native-finalizer"]),
+        ("native-output", ["--native-finalizer", "--native-output"]),
     ):
         run(
             [
@@ -843,6 +846,7 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(capsule_channel_compile_command(output / "analysis-capsule-channel"))
     result.append(finalizer_admission_compile_command(output / "analysis-finalizer-admission"))
     result.append(finalizer_recovery_compile_command(output / "analysis-finalizer-recovery"))
+    result.append(finalizer_output_compile_command(output / "analysis-finalizer-output"))
     result.append(stock_chain_compile_command(output / "analysis-stock-chain"))
     result.append(stock_journal_compile_command(output / "analysis-stock-journal"))
     result.append(stock_inventory_compile_command(output / "analysis-stock-inventory"))

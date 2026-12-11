@@ -69,6 +69,11 @@ static struct session_fixture {
   char home_text[8], home_copy[8];
   const struct ax_boot_cold_context* cold;
 } fixture;
+static void fill_bytes(void* memory, unsigned char value, size_t bytes) {
+  unsigned char* destination = memory;
+  for (size_t i = 0; i < bytes; ++i)
+    destination[i] = value;
+}
 #if defined(ASPEX_SPLIT_SHELL)
 /* Model the target's code alignment even when x86 -O1 packs host functions. */
 static __attribute__((aligned(4))) ax_status
@@ -716,10 +721,8 @@ ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops)
       assert(ops->defer_launch(ops->context, path, snapshot, bytes) == AX_E_BUSY);
       fixture.handoff_fail = 0;
       /* Destroy bounded source arrays to prove the handoff owns copies. */
-      // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
-      memset(path, 'X', sizeof(path));
-      // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
-      memset(snapshot, 0, sizeof(snapshot));
+      fill_bytes(path, 'X', sizeof(path));
+      fill_bytes(snapshot, 0, sizeof(snapshot));
     } else if (fixture.runs == 2) {
       unsigned char expected[256];
       for (unsigned i = 0; i < sizeof(expected); ++i)
@@ -730,17 +733,17 @@ ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops)
       assert(!memcmp(ops->resume, expected, bytes));
       assert(ops->launch_status == AX_OK && ops->launch_result == 42);
       unsigned char snapshot[256];
-      memset(snapshot, 0x43, sizeof(snapshot));
+      fill_bytes(snapshot, 0x43, sizeof(snapshot));
       bytes = fixture.handoff_inline ? 111u : sizeof(snapshot);
       assert(ops->defer_launch(ops->context, "/Apps/Hello.axf", snapshot, bytes) == AX_OK);
       assert(fixture.handoff_live == (fixture.handoff_inline ? 0u : 2u));
       /* Preparing the next inline owner cannot overwrite the current borrow. */
       assert(!memcmp(ops->resume, expected, ops->resume_bytes));
-      memset(snapshot, 0, sizeof(snapshot));
+      fill_bytes(snapshot, 0, sizeof(snapshot));
       fixture.load_error = AXL_E_RESOURCE;
     } else {
       unsigned char expected[256];
-      memset(expected, 0x43, sizeof(expected));
+      fill_bytes(expected, 0x43, sizeof(expected));
       unsigned bytes = fixture.handoff_inline ? 111u : sizeof(expected);
       assert(fixture.runs == 3 && fixture.handoff_live == (fixture.handoff_inline ? 0u : 1u));
       assert(ops->resume_bytes == bytes && !memcmp(ops->resume, expected, bytes));

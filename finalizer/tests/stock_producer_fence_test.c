@@ -440,7 +440,46 @@ static void power_live_lifecycle(void) {
   assert(ax_stock_producer_acquire_power_live(&fence, &worker) == AX_REMOVAL_E_CONFLICT);
   assert(!writes && !suspends);
 }
+#if defined(ASPEX_FINALIZER_OUTPUT)
+static void output_power_profile(void) {
+  power_profile();
+  assert(!ax_stock_producer_acquire_power_live(&fence, &worker));
+  assert(!ax_stock_continuity_acquire_power_live(&worker));
+  current.raw[0] = 1u << 30;
+  assert(!ax_stock_producer_output_check(&fence));
+  current.protection_power[0] = 0x4157eu;
+  current.protection_power[1] = 0x8003801eu;
+  current.raw[0] |= 8;
+  assert(ax_stock_producer_assess(&fence, &current, 0) == AX_REMOVAL_E_CONFLICT);
+  assert(!ax_stock_producer_output_check(&fence));
+  uint32_t* rejected[] = {&current.protection_power[0],
+                          &current.protection_power[1],
+                          &current.protection_power[2],
+                          &current.priority[0],
+                          &current.protection_events[1],
+                          &current.protection_cpu[0],
+                          &current.usb[1],
+                          &current.irq_handlers[6]};
+  for (uint32_t i = 0; i < sizeof rejected / sizeof rejected[0]; ++i) {
+    *rejected[i] ^= 1;
+    assert(ax_stock_producer_output_assess(&fence, &current) < 0);
+    *rejected[i] ^= 1;
+  }
+  current.raw[0] &= ~8u;
+  assert(ax_stock_producer_output_assess(&fence, &current) < 0);
+  current.raw[0] |= 8;
+  current.debug = 0x08010004u;
+  current.vector = 3;
+  assert(ax_stock_producer_output_assess(&fence, &current) < 0);
+  current.vector = 28;
+  current.raw[0] |= 1u << 28;
+  assert(!ax_stock_producer_output_assess(&fence, &current));
+}
+#endif
 int main(void) {
+#if defined(ASPEX_FINALIZER_OUTPUT)
+  output_power_profile();
+#endif
   power_live_lifecycle();
   setup();
   acquire();

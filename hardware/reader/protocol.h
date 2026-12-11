@@ -20,7 +20,16 @@
 #define ANR_SPARE_BYTES 64u
 #define ANR_PAGE_BYTES (ANR_MAIN_BYTES + ANR_SPARE_BYTES)
 #define ANR_PAGE_COUNT 65536u
+#if defined(ASPEX_FINALIZER_OUTPUT)
+/* Separate read-only terminal transport. Never link protocol.c/gpmi.c with
+ * this profile; it uses no NAND geometry or NAND operation dispatcher. */
+#if ASPEX_FINALIZER_OUTPUT != 1 || !defined(ANR_WINDOWS_FEATURE_V2)
+#error Unsupported finalizer output transport profile
+#endif
+#define ANR_RESPONSE_BYTES (ANR_HEADER_BYTES + 1024u)
+#else
 #define ANR_RESPONSE_BYTES (ANR_HEADER_BYTES + ANR_PAGE_BYTES)
+#endif
 #define ANR_INFO_BYTES 64u
 
 enum anr_operation { ANR_INFO = 1, ANR_READ_PAGE = 2, ANR_STOP = 3 };
@@ -40,6 +49,12 @@ struct anr_backend {
   int (*read_page)(void* context, uint32_t page, uint8_t raw[ANR_PAGE_BYTES]);
 };
 
+#if defined(ASPEX_FINALIZER_OUTPUT)
+struct anr_reader {
+  void* context;
+  uint8_t stopped;
+};
+#else
 struct anr_reader {
   const struct anr_backend* backend;
   uint32_t pages_read;
@@ -48,6 +63,7 @@ struct anr_reader {
   uint8_t id[8];
   uint8_t build_id[16];
 };
+#endif
 
 uint32_t anr_crc32(const uint8_t* data, size_t bytes);
 void anr_reader_init(struct anr_reader* reader, const struct anr_backend* backend,

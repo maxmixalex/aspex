@@ -125,9 +125,12 @@ all stores before USB transfer or volume resize.
 The combined example executes both real phases and the paged core from its
 actual linked ARM application, including a 131,070-byte record set with a
 1 KiB cache. Its independent fixture measures simultaneous API allocations and
-checks result/cancellation/cleanup behavior. This is synthetic ARM acceptance;
-the combined example still needs original-OS model acceptance, and a new
-application must verify its own demand and failure paths.
+checks result/cancellation/cleanup behavior. Separately, the same executable and
+phases completed the maximum workload through the Rev19148 model's ordinary
+files and services in 87.686858 modeled guest seconds, with both phase owners and
+the temporary store released. The [matched original-OS record](../docs/development/sdk-original-model-3.1.md)
+includes the exact Core32 identity, file hashes and cold cleanup continuation.
+That result does not replace a new application's own demand and failure checks.
 
 ## What each evidence layer establishes
 
@@ -136,6 +139,7 @@ application must verify its own demand and failure paths.
 | `check_paged.py` | Production paged core with real host temporary files, 1,500 reference-checked cross-page operations, eviction, pins, allocation/I/O failures and cleanup; no Runtime adapter or ARM execution |
 | `check_pipeline_arm.py` | Exact built supervisor and both AXRT phases at two relocation bases with synthetic public services, including publication and cleanup failures; no original-OS model |
 | `check_analysis_arm.py` | Exact combined paged-store/phase application, independently computed CSV results, bounded simultaneous allocations, cancellation and cleanup retries, including the maximum record count; synthetic services, no original-OS model |
+| [Maximum paged-analysis original-OS run](../docs/development/sdk-original-model-3.1.md) | The matching 65,535-value workload, ordinary USB/file services, 1 KiB cache, sequential phase retirement, guest time and cold cleanup; no physical-device timing or transparent VM |
 | [Recorded Memory Benchmark](../docs/media/3.1-diagnostics/README.md#memory-benchmark) and [cold cleanup](../docs/acceptance/paged-memory-cold-3.1.md) | Identified historical original-OS model runs; cold cleanup verifies absence of those temporary backing files after normal OFF and restart |
 | [Fixed-image pager investigation](../docs/development/memory-paging-research.md#fixed-image-pager-ownership-and-reusable-boundaries) | Existing system-image page-in and bounded mapping/ownership analysis; no application-owned arbitrary-file mapper or verified writable page-out contract |
 
@@ -161,4 +165,7 @@ established that complete contract; it does not prove such a facility impossible
 
 现有 HVMI 证据确认系统映像分页及其所有权边界，尚未建立独立外部文件映射与可写
 透明换页的完整生命周期。组合 CSV 示例已通过实际 ARM 代码及合成公开服务的结果、
-同时驻留和失败清理检查；其原厂模型运行仍需单独验收，历史通过记录不覆盖新组合。
+同时驻留和失败清理检查；同一可执行文件及模块还已在 Core32／Rev19148 原厂模型完成
+65,535 个值的最大工作负载，实际客体耗时 87.686858 秒，并验证阶段释放、临时文件清理
+及后续冷启动。精确身份见[原厂模型记录](../docs/development/sdk-original-model-3.1.md)。
+这些结果不代表透明 VM、真机速度，也不自动覆盖新应用的所有失败路径。

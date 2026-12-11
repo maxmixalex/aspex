@@ -89,7 +89,22 @@ ax_runtime_dispatch:
 .global ax_finalizer_terminal_park
 .type ax_finalizer_terminal_park,%function
 ax_finalizer_terminal_park:
+#if defined(ASPEX_FINALIZER_OUTPUT)
+    bl ax_finalizer_export
+.Loutputpark:
+    ldr r4, =ax_finalizer_output_admitted
+    ldr r4, [r4]
+    cmp r4, #1
+    bne .Loutputhalt
+    bl ax_sbq_wait_one_tick
+    cmp r0, #0
+    bne .Loutputhalt
+    b .Loutputpark
+.Loutputhalt:
+    b .Loutputhalt
+#else
     b ax_finalizer_terminal_park
+#endif
 .size ax_finalizer_terminal_park, .-ax_finalizer_terminal_park
 #endif
 

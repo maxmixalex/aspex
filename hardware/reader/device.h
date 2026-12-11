@@ -9,9 +9,23 @@ struct anr_io {
   uint32_t (*read)(void*, uint32_t address);
   void (*write)(void*, uint32_t address, uint32_t value);
   uint32_t (*physical)(void*, const void* memory, uint32_t bytes);
+#if defined(ASPEX_FINALIZER_OUTPUT)
+  /* Only the MMU-on resident profile supplies cache maintenance. Regions
+   * are complete, exclusively owned 32-byte lines. The old SRAM reader has
+   * neither this field nor any added cache operation. */
+  int (*cache)(void*, void* memory, uint32_t bytes, uint32_t operation);
+#endif
 };
+#if defined(ASPEX_FINALIZER_OUTPUT)
+enum anr_cache_operation { ANR_CACHE_CLEAN = 1, ANR_CACHE_INVALIDATE = 2 };
+#endif
 static inline void anr_barrier(void) {
-#if defined(__arm__)
+#if defined(__thumb__) && defined(ASPEX_FINALIZER_OUTPUT)
+  /* ARM926 Thumb1 has no CP15 encoding. The resident boundary is ARM and
+   * enters through ordinary interworking; no processor-mode bit is changed. */
+  extern void ax_finalizer_output_barrier(void);
+  ax_finalizer_output_barrier();
+#elif defined(__arm__)
   uint32_t zero = 0;
   __asm__ volatile("mcr p15, 0, %0, c7, c10, 4" : : "r"(zero) : "memory");
 #else

@@ -141,6 +141,50 @@ paths and lock-held code cannot be moved there just because they are rarely used
 Changing the global device, upper bound or secondary lock bits during an app is
 not an implementation of that design.
 
+### Static-extension delivery constraints
+
+The existing build chain already places immutable Bootstrap code and its
+recovery image in this region; this is an implemented reuse path. The linker
+[`integration/layout.ld`](../../integration/layout.ld) starts at `0x6B85B0`,
+rejects nonempty `.data`/`.bss`, and ends at or below `0x700000`.
+[`firmware/build_image.py`](../../firmware/build_image.py) independently rejects
+writable or `SHT_NOBITS` allocated ELF sections and residual relocations. It
+preserves the original resource bytes and LOAD extents, updates both verified
+upper-bound literals, and requires exactly the original six coarse tables.
+This does not establish hardware write protection of every mapped address.
+
+The total extension budget is 293,456 bytes, including Bootstrap and its complete
+immutable recovery AXRT. As a concrete size check, the frozen Runtime31/r8 image
+`10187b67c2b9b183eb377bd375fa4cca63ee15dfab65b8a5b3e639a9d070ccd6`
+used 158,412 bytes: 13,352 code and 145,060 read-only data. Its end was
+`0x6DF07C`, rounded to `0x6E0000`, leaving 135,044 bytes and 32 whole pages before
+the existing ceiling. This is a historical matched capacity check, not the final
+Runtime32/release budget and not extra physical RAM. Rebuilding recovery changes
+the available amount; final packaging must recompute it from the actual ELF.
+
+A pure leaf can use caller-owned mutable state. For example, the existing
+Bootstrap SHA-256 code has immutable constants and receives its hash workspace
+from the foreground maintenance caller; `verify_helper` invokes it after each
+bounded stock read returns. The current SDK analyzer is not directly suitable:
+its 512-byte record buffer and 12-byte digit buffer are mutable statics. Moving
+it verbatim into HVMI fails the existing immutable-section gate. Moving only its
+code would require explicit caller-owned workspace and an exact, versioned
+Bootstrap/Runtime call boundary with no retained callbacks or locks.
+
+| Mechanism | Backing and address lifetime | Writable state and update boundary |
+| --- | --- | --- |
+| Existing HVMI extension | Fixed firmware section and fixed VA; original pager owns cache, faults and mappings for the system-image lifetime | Caller RAM only in the supported build; changing a leaf changes the installed system image and its recovery/compatibility contract |
+| SDK executable overlay | A pinned AXRT file is copied/relocated into one ordinary allocation; synchronous invoke ends before unload | BSS and phase workspace remain resident; ordinary file update with independently pinned identity, no implicit page-in |
+| SDK explicit paged store | Scope-owned temporary file and logical offsets; bounded cache views expire on unpin | Explicit dirty transfer through ordinary foreground file calls; no C-pointer fault handling or hardware page-out |
+
+Consequently the builder can support another immutable system leaf, but an
+ordinary independently updated AXF cannot adopt that lifetime merely by using
+its address. Every new caller must permit a NAND-dependent page fault, including
+on return from a callback; USB, interrupt and NAND-lock paths require resident
+code. A generic external-file mapper still needs the ownership chain below.
+These constraints establish the currently provable choices, not that other
+original mapping facilities are impossible.
+
 An independent external-code mapping has additional unresolved requirements:
 VA reservation, an owned backing descriptor, a fault-to-file-offset rule,
 relocation reproduction, executable-cache publication, writable-data handling,

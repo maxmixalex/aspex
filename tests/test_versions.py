@@ -14,8 +14,9 @@ class VersionIdentity(unittest.TestCase):
     def test_manager_matches_project_and_native_version_is_explicit(self) -> None:
         versions = project_versions(Path(__file__).resolve().parents[1])
         self.assertEqual(VERSION, versions.distribution)
-        self.assertEqual(versions.runtime, "3.0.0")
-        self.assertEqual(versions.runtime_module, 0x30000)
+        self.assertEqual(versions.distribution, "3.1.0")
+        self.assertEqual(versions.runtime, "3.1.50")
+        self.assertEqual(versions.runtime_module, 0x30132)
 
     def test_native_version_fields_never_truncate(self) -> None:
         self.assertEqual(module_version("65535.255.255"), 0xFFFFFFFF)

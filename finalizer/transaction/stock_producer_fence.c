@@ -97,7 +97,8 @@ static int32_t timers(const struct ax_stock_producer_fence* owner,
   return 0;
 }
 static int32_t interrupts(const struct ax_stock_producer_fence* owner,
-                          const struct ax_stock_producer_snapshot* s, uint32_t closed) {
+                          const struct ax_stock_producer_snapshot* s, uint32_t closed,
+                          uint32_t output) {
   /* The legacy model profile has no FIQ routes. The separate power-live
    * profile retains all four exact original routes and both delivery enables. */
   uint32_t invalid_control = owner->power_live
@@ -113,6 +114,9 @@ static int32_t interrupts(const struct ax_stock_producer_fence* owner,
   uint32_t deferred_timer = owner->power_live && owner->anchored &&
                             ((owner->owned[0] | (closed ? owner->restored[0] : 0u)) & timer_bit);
   uint32_t allowed_raw = 0x10202000u | (deferred_timer ? timer_bit : 0u);
+  /* Only the separate successful-terminal export caller supplies output=1.
+   * Physical VBUS source3 stays disabled and may be raw, never selected. */
+  allowed_raw |= output ? 8u : 0u;
   if (invalid_control || (owner->anchored && s->control != owner->anchor.control) ||
       (s->debug & 0xf06e0000u) || (s->raw[0] & ~allowed_raw) || s->raw[1])
     return AX_REMOVAL_E_CONFLICT;
@@ -157,7 +161,7 @@ static int32_t interrupts(const struct ax_stock_producer_fence* owner,
   return 0;
 }
 static int32_t protection(const struct ax_stock_producer_fence* owner,
-                          const struct ax_stock_producer_snapshot* s) {
+                          const struct ax_stock_producer_snapshot* s, uint32_t output) {
   if (!owner->power_live)
     return 0;
   static const uint32_t cpu[4] = {0x5307fu, 0x800c0000u, 1u, 0x7fcu};
@@ -167,9 +171,14 @@ static int32_t protection(const struct ax_stock_producer_fence* owner,
       0x246dcu,    0x24550u,    0u,          0x2eaa0u,    0x2ec7cu,    0u};
   static const uint32_t subscriptions[6] = {0x4160000u, 0x3ab27bu,  0x4170000u,
                                             0x3ab28fu,  0x4190000u, 0x3ab2bfu};
+  uint32_t power = s->protection_power[0] == 0x4156cu && s->protection_power[1] == 0x80004001u;
+  if (output) {
+    uint32_t connected =
+        s->protection_power[0] == 0x4157eu && s->protection_power[1] == 0x8003801eu;
+    power = (power && !(s->raw[0] & 8u)) || (connected && (s->raw[0] & 8u));
+  }
   if (!same(s->protection_cpu, cpu, 4) || !same(s->protection_vectors, vectors, 20) ||
-      s->protection_events[0] != 1 || !same(s->protection_events + 1, subscriptions, 6) ||
-      s->protection_power[0] != 0x4156cu || s->protection_power[1] != 0x80004001u ||
+      s->protection_events[0] != 1 || !same(s->protection_events + 1, subscriptions, 6) || !power ||
       s->protection_power[2] != 2)
     return AX_REMOVAL_E_CONFLICT;
   for (uint32_t i = 3; i < 20; ++i)
@@ -188,8 +197,8 @@ static int32_t protection(const struct ax_stock_producer_fence* owner,
     return AX_REMOVAL_E_CONFLICT;
   return 0;
 }
-static int32_t controllers(const struct ax_stock_producer_fence* owner,
-                           const struct ax_stock_producer_snapshot* s) {
+static int32_t other_controllers(const struct ax_stock_producer_fence* owner,
+                                 const struct ax_stock_producer_snapshot* s) {
   for (uint32_t c = 0; c < 2; ++c) {
     /* A frozen channel can retain a deferred completion after GPMI clears
      * BUSY. Admit only unfrozen normal state or the untouched reset state;
@@ -217,6 +226,15 @@ static int32_t controllers(const struct ax_stock_producer_fence* owner,
       return AX_REMOVAL_E_CONFLICT;
   if (s->dcp_csc & 1u)
     return AX_REMOVAL_E_CONFLICT;
+  if (owner->anchored && s->dcp_csc != owner->anchor.dcp_csc)
+    return AX_REMOVAL_E_CONFLICT;
+  return 0;
+}
+static int32_t controllers(const struct ax_stock_producer_fence* owner,
+                           const struct ax_stock_producer_snapshot* s) {
+  int32_t status = other_controllers(owner, s);
+  if (status)
+    return status;
   /* Exact stopped, never-bound original device-controller configuration. */
   for (uint32_t i = 0; i < 17; ++i)
     if (s->usb[i] != (i == 0 ? 0x80000u : i == 9 ? 0x800080u : 0u))
@@ -238,13 +256,34 @@ int32_t ax_stock_producer_assess(const struct ax_stock_producer_fence* owner,
   if (!status)
     status = timers(owner, s, closed);
   if (!status)
-    status = interrupts(owner, s, closed);
+    status = interrupts(owner, s, closed, 0);
   if (!status)
-    status = protection(owner, s);
+    status = protection(owner, s, 0);
   if (!status)
     status = controllers(owner, s);
   return status;
 }
+#if defined(ASPEX_FINALIZER_OUTPUT)
+int32_t ax_stock_producer_output_assess(const struct ax_stock_producer_fence* owner,
+                                        const struct ax_stock_producer_snapshot* s) {
+  if (!owner || !s || owner->power_live != 1)
+    return AX_REMOVAL_E_ARGUMENT;
+  int32_t status = workers(owner, s, 0);
+  if (!status)
+    status = timers(owner, s, 0);
+  if (!status)
+    status = interrupts(owner, s, 0, 1);
+  if (!status)
+    status = protection(owner, s, 1);
+  if (!status)
+    status = other_controllers(owner, s);
+  /* The new polled owner keeps hardware USB interrupts disabled. Its DMA
+   * page/list/EP0 register bounds are verified by the separate native owner. */
+  if (!status && s->usb[1])
+    status = AX_REMOVAL_E_CONFLICT;
+  return status;
+}
+#endif
 static int32_t fail(struct ax_stock_producer_fence* s, int32_t status) {
   if (!s->poisoned)
     s->first_status = status;
@@ -335,6 +374,27 @@ int32_t ax_stock_producer_check(struct ax_stock_producer_fence* s) {
   s->busy = 0;
   return 0;
 }
+#if defined(ASPEX_FINALIZER_OUTPUT)
+int32_t ax_stock_producer_output_check(struct ax_stock_producer_fence* s) {
+  uint32_t saved;
+  int32_t status = start(s, &saved);
+  if (status)
+    return status;
+  if (ax_spf_capture(&s->snapshot))
+    status = AX_REMOVAL_E_IO;
+  else {
+    ++s->sequence;
+    status = ax_stock_producer_output_assess(s, &s->snapshot);
+    if (!status)
+      s->delivered_seen |= delivered(&s->snapshot);
+  }
+  ax_swl_leave(saved);
+  if (status)
+    return fail(s, status);
+  s->busy = 0;
+  return 0;
+}
+#endif
 int32_t ax_stock_producer_release_readonly(struct ax_stock_producer_fence* s,
                                            const struct ax_stock_journal* journal) {
   uint32_t saved;

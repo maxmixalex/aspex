@@ -75,6 +75,12 @@ NATIVE_FINALIZER_SOURCES = (
     "finalizer/transaction/stock_purge.c",
     "finalizer/transaction/stock_purge_native.c",
 )
+NATIVE_OUTPUT_SOURCES = (
+    "finalizer/transaction/finalizer_output.c",
+    "finalizer/transaction/finalizer_output_native.c",
+    "hardware/reader/usb.c",
+    "hardware/reader/gpmi.c",  # only anr_wait survives section GC; NAND symbols are forbidden
+)
 FLAGS = (
     "-mcpu=arm926ej-s",
     "-marm",
@@ -129,7 +135,10 @@ def build(
     stock_power_live: bool = False,
     native_finalizer: bool = False,
     native_members: int = 256,
+    native_output: bool = False,
 ) -> dict[str, Any]:
+    if native_output and not native_finalizer:
+        raise ValueError("Read-only output requires the native terminal entry")
     if not 1 <= native_members <= 256 or (native_members != 256 and not native_finalizer):
         raise ValueError("Native member capacity requires a native finalizer and range 1..256")
     if native_finalizer:
@@ -168,6 +177,7 @@ def build(
         "stock_power_live_linked": stock_power_live,
         "stock_purge_adapter_linked": native_finalizer,
         "native_member_capacity": native_members if native_finalizer else None,
+        "native_terminal_output": native_output,
         "deployable_sb": False,
         "guest_executed": False,
         "physical_device_test": False,
@@ -199,6 +209,7 @@ def build(
             selected_sources = (
                 SOURCES
                 + (NATIVE_FINALIZER_SOURCES if native_finalizer else ())
+                + (NATIVE_OUTPUT_SOURCES if native_output else ())
                 + (
                     STOCK_CHAIN_SOURCES
                     if stock_chain
@@ -237,6 +248,20 @@ def build(
                 variant.append("-DASPEX_STOCK_PRODUCER_FENCE=1")
             if stock_power_live:
                 variant.append("-DASPEX_STOCK_POWER_LIVE=1")
+            if native_output:
+                variant.extend(
+                    [
+                        "-DASPEX_FINALIZER_OUTPUT=1",
+                        "-DANR_WINDOWS_FEATURE_V2=1",
+                        "-Ihardware/reader",
+                    ]
+                )
+            source_isa = {
+                source: "thumb"
+                if native_output and source.endswith(".c") and not source.endswith("_native.c")
+                else "arm"
+                for source in selected_sources
+            }
             for index, source in enumerate(selected_sources):
                 obj = output / f"part-{index}.o"
                 dep = obj.with_suffix(".d")
@@ -251,6 +276,7 @@ def build(
                     [
                         compiler,
                         *FLAGS,
+                        "-m" + source_isa[source],
                         *variant,
                         *INCLUDES,
                         "-c",
@@ -268,6 +294,7 @@ def build(
                     *objects,
                     "-nostdlib",
                     "-Wl,--emit-relocs,--build-id=none,--no-undefined,--gc-sections",
+                    *(["-Wl,-z,noexecstack"] if native_output else []),
                     *(
                         [
                             "-Wl,--undefined=ax_removal_owner_init,--undefined=ax_removal_owner_backend",
@@ -322,8 +349,15 @@ def build(
                 raise ValueError("Private transaction stack extent changed")
             if symbols["ax_purge_stack_top"] % 8 or symbols["ax_runtime_dispatch"]:
                 raise ValueError("Private stack/entry alignment changed")
-            image = read_arm_image(elf, entry_symbol="ax_runtime_dispatch")
-            metadata = pack(elf, output / "purge-core.axrt", 0xF1000001)
+            if native_output and any(name.startswith("anr_nand_") for name in symbols):
+                raise ValueError("NAND reader code cannot enter the terminal output image")
+            instruction_set = "arm-thumb-v5tej" if native_output else "arm"
+            image = read_arm_image(
+                elf, entry_symbol="ax_runtime_dispatch", instruction_set=instruction_set
+            )
+            metadata = pack(
+                elf, output / "purge-core.axrt", 0xF1000001, instruction_set=instruction_set
+            )
             if sources != {name: digest(ROOT / name) for name in sources}:
                 raise ValueError("Source changed while compiling the core")
             for name in sources:
@@ -347,6 +381,8 @@ def build(
                 data_bytes=image["data"],
                 bss_bytes=image["bss"],
                 relocation_kinds=image["relocation_kinds"],
+                instruction_set=instruction_set,
+                source_instruction_sets=source_isa,
                 sources=sources,
                 private_stack_bytes=16384,
                 stack_guards_bytes=32,
@@ -422,6 +458,7 @@ def main() -> int:
     )
     parser.add_argument("--native-finalizer", action="store_true")
     parser.add_argument("--native-members", type=int, default=256)
+    parser.add_argument("--native-output", action="store_true")
     args = parser.parse_args()
     result = build(
         args.output,
@@ -435,6 +472,7 @@ def main() -> int:
         stock_power_live=args.stock_power_live,
         native_finalizer=args.native_finalizer,
         native_members=args.native_members,
+        native_output=args.native_output,
     )
     print(json.dumps({key: result[key] for key in ("status", "axrt", "private_stack_bytes")}))
     return 0

@@ -7,6 +7,9 @@
 #include "eigensym_api.h"
 #include "aspex_system_information_service.h"
 #include "aspex_transient_service.h"
+extern "C" {
+#include "runtime.h"
+}
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
@@ -204,7 +207,13 @@ int eigen_read_rule(unsigned index, char* output, unsigned capacity) {
   assert(!std::ferror(file) && !std::fclose(file));
   return 0;
 }
-extern "C" int cas_runtime_begin(const struct ax_api*) {
+extern "C" int cas_runtime_begin_engine(const struct ax_api* api) {
+  /* This host backend uses libc allocations for Eigen, so it has no private
+   * arenas or scheduler lease. runtime_test.c covers the production arena
+   * allocator and its bounded pressure retry; this fixture covers engine and
+   * pager ownership with its separate injected provider. */
+  assert(api && api->mem_alloc == allocate && api->mem_free == release &&
+         api->query_service == query);
   assert(!runtime_active);
   runtime_active = 1;
   return AX_OK;
