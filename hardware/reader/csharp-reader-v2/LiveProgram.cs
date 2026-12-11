@@ -126,6 +126,8 @@ internal static class LiveProgram
                 record["attempt_scope"] = backup ? "read-only-two-pass-and-stop" : "info-and-stop-only";
                 record["backup_entry_available"] = backup;
                 record["maximum_nand_page_reads"] = backup ? 2 * Wire.Pages : 0;
+                record["total_attempt_deadline_ms"] =
+                    backup ? WorkerSupervisor.BackupTotalMilliseconds : 120000;
                 Console.WriteLine(Data.Serializer().Serialize(record));
                 return 0;
             }
@@ -267,7 +269,7 @@ internal static class LiveProgram
                                     Console.WriteLine(message);
                             }
                         },
-                        backup ? 7200000 : 120000);
+                        backup ? WorkerSupervisor.BackupTotalMilliseconds : 120000);
                 }
                 Console.WriteLine("Result / 结果: " + result["status"]);
                 code = 0;

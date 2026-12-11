@@ -19,7 +19,7 @@ from elftools.elf.elffile import ELFFile
 
 from finalizer.admission import original_layout
 from finalizer.admission import parse as parse_admission
-from finalizer.build_transaction_core import FLAGS, ROOT
+from finalizer.build_transaction_core import FINALIZER_MODEL_FLAGS, FLAGS, ROOT
 from finalizer.immutable_image import assemble
 from migration.removal_protocol import Binding
 from tools.axrt import RuntimeMetadata, parse
@@ -57,14 +57,51 @@ def package_header(meta: RuntimeMetadata, package_bytes: int, code_offset: int) 
     )
 
 
-def loader_flags(header_directory: Path, revision: int = 19148) -> list[str]:
+def validate_component_scope(
+    receipt: dict[str, Any], revision: int, model_only_finalizer: bool
+) -> None:
+    if revision == 19148:
+        if model_only_finalizer or receipt.get("native_admission") == "finalizer-model-only":
+            raise ValueError("Model-only finalizer scope is confined to Rev17818")
+        return
+    if (
+        revision != 17818
+        or not model_only_finalizer
+        or receipt.get("native_admission") != "finalizer-model-only"
+        or receipt.get("physical_device_admission") is not False
+    ):
+        raise ValueError("Rev17818 requires the separate model-only finalizer scope")
+    compiled = [cmd for cmd in receipt.get("commands", []) if isinstance(cmd, list) and "-c" in cmd]
+    forbidden = (
+        "-DASPEX_STOCK_MODEL_NATIVE=",
+        "-DASPEX_STOCK_MODEL_ROLE=",
+        "-DASPEX_STOCK_READONLY_MODEL=",
+        "-DASPEX_STOCK_CHAIN_TRIAL=",
+        "-DASPEX_STOCK_JOURNAL_TRIAL=",
+        "-DASPEX_STOCK_WORKER_LEASE=",
+    )
+    if not compiled or any(
+        not all(flag in cmd for flag in FINALIZER_MODEL_FLAGS)
+        or any(isinstance(arg, str) and arg.startswith(forbidden) for arg in cmd)
+        for cmd in compiled
+    ):
+        raise ValueError("Component compiler commands do not bind the finalizer model scope")
+
+
+def loader_flags(
+    header_directory: Path, revision: int = 19148, *, model_only_finalizer: bool = False
+) -> list[str]:
+    if model_only_finalizer and revision != 17818:
+        raise ValueError("Model-only finalizer scope is confined to Rev17818")
+    if revision != 19148 and not model_only_finalizer:
+        raise ValueError("Rev17818 loader requires the separate model-only finalizer scope")
     return [
         *FLAGS,
         "-I" + str(header_directory),
         "-Iservices/include",
         "-Ifinalizer/include",
         "-Imigration/include",
-        *([f"-DASPEX_STOCK_REVISION={revision}"] if revision != 19148 else []),
+        *(FINALIZER_MODEL_FLAGS if model_only_finalizer else []),
     ]
 
 
@@ -76,11 +113,13 @@ def build(
     compiler: str,
     *,
     revision: int = 19148,
+    model_only_finalizer: bool = False,
 ) -> dict[str, Any]:
     compiler = str(Path(shutil.which(compiler) or compiler).resolve(strict=True))
     prefix = compiler.removesuffix("gcc")
     component = component.resolve(strict=True)
     receipt = json.loads((component / "build.json").read_text())
+    validate_component_scope(receipt, revision, model_only_finalizer)
     if (
         receipt["status"] != "built-native-finalizer-component"
         or receipt["entry_target"] != "ax_finalizer_entry"
@@ -144,7 +183,7 @@ def build(
     commands = [
         [
             compiler,
-            *loader_flags(output, revision),
+            *loader_flags(output, revision, model_only_finalizer=model_only_finalizer),
             *SOURCES[:2],
             str(embedded),
             "-nostdlib",
@@ -209,6 +248,8 @@ def build(
         "elf_sha256": sha(elf),
         "commands": commands,
     }
+    if model_only_finalizer:
+        report.update(native_admission="finalizer-model-only", physical_device_admission=False)
     candidate, packed = assemble(original.read_bytes(), addon, revision=revision)
     target = output / f"aspex-finalizer-model-only-rev{revision}.sb"
     target.write_bytes(candidate)
@@ -225,9 +266,16 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--cc", default="arm-none-eabi-gcc")
     parser.add_argument("--revision", type=int, choices=(19148, 17818), default=19148)
+    parser.add_argument("--model-only-finalizer", action="store_true")
     args = parser.parse_args()
     report = build(
-        args.original, args.component, args.admission, args.output, args.cc, revision=args.revision
+        args.original,
+        args.component,
+        args.admission,
+        args.output,
+        args.cc,
+        revision=args.revision,
+        model_only_finalizer=args.model_only_finalizer,
     )
     print(
         json.dumps({key: report.get(key) for key in ("status", "candidate_sha256", "model_only")})

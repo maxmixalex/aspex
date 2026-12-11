@@ -33,7 +33,7 @@ build-backend = "poetry.core.masonry.api"
 package-mode = false
 
 [tool.aspex]
-runtime-version = "3.1.50"
+runtime-version = "3.1.51"
 
 [tool.poetry.group.bundle]
 optional = true

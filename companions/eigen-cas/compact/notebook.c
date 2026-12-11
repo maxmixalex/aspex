@@ -65,8 +65,19 @@ ax_status cas_notebook_open(struct cas_notebook* book, const struct ax_api* api)
   ax_status status = capacity(api, CAS_NOTEBOOK_LOGICAL_BYTES);
   if (status)
     return status;
-  const struct axp_config config = {sizeof(config), CAS_NOTEBOOK_LOGICAL_BYTES, 512, 1, 2048};
+  /* Keep an ordinary record per page plus its unpublished append slot in
+   * the UI's cache. Complete longer records retain the same paged capacity;
+   * the UI destroys this owner before the engine is loaded. */
+  struct axp_config config = {sizeof(config), CAS_NOTEBOOK_LOGICAL_BYTES, 512,
+                              CAS_NOTEBOOK_COUNT + 1u, 8192};
   status = axp_create(api, &config, &book->store);
+  if (status == AX_E_RESOURCE && !book->store) {
+    /* Only a fully rolled-back create may retry the original small cache.
+     * A retained cleanup owner or any other error must reach the caller. */
+    config.cache_pages = 1;
+    config.ram_limit_bytes = 2048;
+    status = axp_create(api, &config, &book->store);
+  }
   if (book->store)
     book->api = api;
   if (!status) {

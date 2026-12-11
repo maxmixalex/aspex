@@ -48,7 +48,7 @@ class QMP:
                     ) from error
                 time.sleep(0.05)
         self.socket.settimeout(10)
-        self.file = self.socket.makefile("rwb", buffering=0)
+        self.file = self.socket.makefile("rwb", buffering=8192)
         self.greeting = decode_object(self.file.readline(), "QMP greeting")
         self.events: list[dict[str, object]] = []
         self.shutdown_fragment: bytes | None = None
@@ -59,6 +59,7 @@ class QMP:
         if arguments:
             request["arguments"] = arguments
         self.file.write((json.dumps(request) + "\n").encode())
+        self.file.flush()
         while True:
             try:
                 raw = self.file.readline()

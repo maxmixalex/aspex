@@ -317,12 +317,15 @@ def execute(
         # Execute Core's real admission/busy lifecycle up to the opaque original
         # OS adapter. The migration algorithms themselves have a separate full
         # native-file/real-FatFs fault fixture through this same imports table.
-        environment, scope = DATA + 1024, DATA + 1280
+        environment, scope = DATA + 1024, DATA + 1536
         phase = base + shell_symbols["ax_native_environment_prepare"]
         gate = CORE + core_symbols["migrate_phase"]
-        uc.mem_write(
-            environment, struct.pack("<10I", scope, 0, 0, 0, 0, 0, 0, 0, base, image_bytes)
-        )
+        # Private runtime_session.c environment: fixed header and pending
+        # handoff, two inline 32-word snapshots, selector, then Shell range.
+        prefix_words = 8 + 2 * 32 + 1
+        shell_range_offset = prefix_words * 4
+        environment_words = [scope, *([0] * (prefix_words - 1)), base, image_bytes]
+        uc.mem_write(environment, struct.pack(f"<{len(environment_words)}I", *environment_words))
         prepared = 0
 
         def original_adapter(machine: ArmMachine, address: int, size: int, user: object) -> None:
@@ -351,7 +354,7 @@ def execute(
             uc.mem_write(environment + flag, bytes(4))
         assert invoke(gate, environment, phase) == -8 and prepared == 1
         assert bytes(uc.mem_read(environment + 8, 4)) == bytes(4)
-        uc.mem_write(environment + 32, bytes(8))
+        uc.mem_write(environment + shell_range_offset, bytes(8))
         assert invoke(gate, environment, phase) == -10 and prepared == 1
         invoke(CORE + core_symbols["ax_module_unload"], io, image)
         assert not owned and freed == 1 and bytes(uc.mem_read(image, 20)) == bytes(20)

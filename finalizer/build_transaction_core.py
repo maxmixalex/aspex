@@ -128,6 +128,17 @@ READONLY_MODEL_FLAGS = (
 )
 
 
+FINALIZER_MODEL_FLAGS = (
+    "-DASPEX_STOCK_REVISION=17818",
+    "-DASPEX_STOCK_FINALIZER_MODEL=1",
+    "-DASPEX_NATIVE_FINALIZER=1",
+    "-DASPEX_STOCK_BOOT_QUIET=1",
+    "-DASPEX_STOCK_WORKER_CONTINUITY=1",
+    "-DASPEX_STOCK_PRODUCER_FENCE=1",
+    "-DASPEX_STOCK_POWER_LIVE=1",
+)
+
+
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -147,15 +158,22 @@ def build(
     native_members: int = 256,
     native_output: bool = False,
     revision: int = 19148,
+    model_only_finalizer: bool = False,
 ) -> dict[str, Any]:
     image_layout(revision)
-    if revision != 19148 and not (
-        stock_chain
-        and stock_boot_quiet
-        and stock_worker_continuity
-        and stock_producer_fence
-        and stock_power_live
-        and not any((stock_journal, stock_worker_lease, native_finalizer, native_output))
+    if model_only_finalizer and (revision != 17818 or not native_finalizer):
+        raise ValueError("Model-only finalizer requires the explicit Rev17818 native entry")
+    if (
+        revision != 19148
+        and not model_only_finalizer
+        and not (
+            stock_chain
+            and stock_boot_quiet
+            and stock_worker_continuity
+            and stock_producer_fence
+            and stock_power_live
+            and not any((stock_journal, stock_worker_lease, native_finalizer, native_output))
+        )
     ):
         raise ValueError("Rev17818 is confined to the explicit read-only power-live model trial")
     if native_output and not native_finalizer:
@@ -204,7 +222,13 @@ def build(
         "guest_executed": False,
         "physical_device_test": False,
     }
-    if revision != 19148:
+    if model_only_finalizer:
+        report.update(
+            native_admission="finalizer-model-only",
+            physical_device_admission=False,
+            required_model_hardware={"chip_id": 0x37B00002, "nand_profile": "h27u1g8f2b-cs0"},
+        )
+    elif revision != 19148:
         report.update(
             native_admission="readonly-model-only",
             physical_identity_status="pending",
@@ -285,7 +309,9 @@ def build(
                         "-Ihardware/reader",
                     ]
                 )
-            if revision != 19148:
+            if model_only_finalizer:
+                variant.extend(FINALIZER_MODEL_FLAGS[:2])
+            elif revision != 19148:
                 variant = list(READONLY_MODEL_FLAGS)
             source_isa = {
                 source: "thumb"
@@ -505,6 +531,7 @@ def main() -> int:
         help="Bind original FIQ power handling and leave PMI runnable in the read-only trial",
     )
     parser.add_argument("--native-finalizer", action="store_true")
+    parser.add_argument("--model-only-finalizer", action="store_true")
     parser.add_argument("--native-members", type=int, default=256)
     parser.add_argument("--native-output", action="store_true")
     parser.add_argument("--revision", type=int, choices=(19148, 17818), default=19148)
@@ -520,6 +547,7 @@ def main() -> int:
         stock_producer_fence=args.stock_producer_fence,
         stock_power_live=args.stock_power_live,
         native_finalizer=args.native_finalizer,
+        model_only_finalizer=args.model_only_finalizer,
         native_members=args.native_members,
         native_output=args.native_output,
         revision=args.revision,

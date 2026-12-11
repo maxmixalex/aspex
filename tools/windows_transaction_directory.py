@@ -513,6 +513,17 @@ class Native:
             raise OSError("Journal file changed length while reading")
         return data.raw[:length]
 
+    def read_chunk(self, handle: int, length: int) -> bytes:
+        if type(length) is not int or not 0 < length <= 1024 * 1024:
+            raise ValueError("Bounded exact stream read required")
+        data = ctypes.create_string_buffer(length)
+        count = U32()
+        if not self.reader(handle, data, length, ctypes.byref(count), None):
+            raise self.error("Read retained backup chunk")
+        if count.value != length:
+            raise OSError("Retained backup changed length while reading")
+        return data.raw
+
     def write(self, handle: int, data: bytes) -> None:
         buffer = ctypes.create_string_buffer(data)
         count = U32()

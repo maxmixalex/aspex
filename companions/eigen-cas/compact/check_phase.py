@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import struct
 import time
 from collections.abc import Callable
@@ -15,6 +16,7 @@ from typing import Protocol, cast
 
 from elftools.elf.elffile import ELFFile
 from elftools.elf.sections import SymbolTableSection
+from native_phase_sampler import NativePhaseSampler
 from unicorn import UC_ARCH_ARM, UC_HOOK_BLOCK, UC_MODE_ARM
 from unicorn.arm_const import (
     UC_ARM_REG_CPSR,
@@ -66,7 +68,7 @@ def phase_view_addresses(machine: ArmMachine, address: int) -> tuple[int, int, i
     return source, capacity, address + 24
 
 
-def execute(output: Path, offset: int) -> dict[str, object]:
+def execute(output: Path, offset: int, *, python_sampler: bool = False) -> dict[str, object]:
     if offset < 0 or offset > 4096 or offset % 16:
         raise ValueError("Arena offset must be a multiple of 16 in [0, 4096]")
     path = output / "contract/phase-contract.elf"
@@ -134,13 +136,24 @@ def execute(output: Path, offset: int) -> dict[str, object]:
                 "return_pc": machine.reg_read(UC_ARM_REG_LR) & ~1,
             }
 
-    u.hook_add(UC_HOOK_BLOCK, block)
+    native = None
+    if python_sampler or os.name != "posix":
+        u.hook_add(UC_HOOK_BLOCK, block)
+    else:
+        native = NativePhaseSampler(u, initial_sp, symbols["cas_evaluate_phase"], CASE_COUNT + 12)
+    sampler_error = 0
     started = time.monotonic()
     error = None
     try:
         u.emu_start(symbols["cas_contract_entry"], stop, count=900000000)
     except UcError as exception:
         error = str(exception)
+    finally:
+        if native is not None:
+            try:
+                metrics, phase_metrics, sampler_error = native.snapshot()
+            finally:
+                native.close()
 
     def scalar(name: str) -> int:
         return int.from_bytes(u.mem_read(symbols[name], 4), "little")
@@ -198,6 +211,7 @@ def execute(output: Path, offset: int) -> dict[str, object]:
         and u.reg_read(UC_ARM_REG_PC) == stop
         and u.reg_read(UC_ARM_REG_SP) == initial_sp
         and error is None
+        and sampler_error == 0
         and cases == CASE_COUNT
         and live == 0
         and files == 0
@@ -213,6 +227,8 @@ def execute(output: Path, offset: int) -> dict[str, object]:
         "error": error,
         "pc": u.reg_read(UC_ARM_REG_PC),
         "arena_offset": offset,
+        "block_sampler": "native" if native is not None else "python",
+        "block_sampler_error": sampler_error,
         "elf_sha256": elf_hash,
         "arm926_instructions": True,
         "actual_axrt_loader": True,

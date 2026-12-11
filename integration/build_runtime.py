@@ -261,6 +261,7 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=ROOT / "build/runtime")
     parser.add_argument("--dist", type=Path, default=ROOT / "dist/runtime")
     parser.add_argument("--revision", type=int, choices=(19148, 17818), default=19148)
+    parser.add_argument("--model-only-native", action="store_true")
     parser.add_argument(
         "--version", type=lambda x: int(x, 0), default=project_versions(ROOT).runtime_module
     )
@@ -325,6 +326,8 @@ def main() -> None:
         "not a general original-service memory guarantee",
     )
     args = parser.parse_args()
+    if args.model_only_native and args.revision != 17818:
+        parser.error("--model-only-native is confined to Rev17818")
     if args.split_maintenance and not args.split_shell:
         parser.error("--split-maintenance requires --split-shell")
     sources = [*SOURCES]
@@ -391,6 +394,8 @@ def main() -> None:
         "-isystem",
         str(newlib_include),
     ]
+    if args.model_only_native:
+        flags += ["-DASPEX_STOCK_MODEL_NATIVE=1", "-DASPEX_STOCK_MODEL_ROLE=2"]
     if args.lto:
         flags.append("-flto")
     includes = [
@@ -686,6 +691,9 @@ def main() -> None:
             arm_boundary_sources=sorted(ARM_BOUNDARIES),
             experimental_memory_reserve_pages=2 if args.experimental_memory_reserve else 0,
         )
+        if args.model_only_native:
+            report["native_admission"] = "ordinary-model-only"
+            report["physical_device_admission"] = False
         (out / "build.json").write_text(json.dumps(report, indent=2) + "\n")
         print(
             json.dumps(

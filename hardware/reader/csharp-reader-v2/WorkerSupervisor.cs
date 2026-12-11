@@ -172,6 +172,13 @@ internal static class WorkerText
 }
 internal static class WorkerSupervisor
 {
+    // Fixed whole-attempt bound; per-command and no-progress limits stay unchanged.
+    internal const int BackupTotalMilliseconds = 4 * 60 * 60 * 1000;
+    internal static bool TotalBudgetAllowed(int milliseconds)
+    {
+        return milliseconds >= 100 && milliseconds <= BackupTotalMilliseconds;
+    }
+
     internal static Dictionary<string, object> Run(string executable, string arguments,
                                                    Dictionary<string, object> request,
                                                    TextWriter log, Func<bool> cancelled,
@@ -180,8 +187,7 @@ internal static class WorkerSupervisor
     {
         if (Environment.OSVersion.Platform != PlatformID.Win32NT)
             throw new PlatformNotSupportedException();
-        if (log == null || request == null || totalMilliseconds < 100 ||
-            totalMilliseconds > 7200000)
+        if (log == null || request == null || !TotalBudgetAllowed(totalMilliseconds))
             throw new ArgumentException("Bounded supervisor parameters required");
         if (cancelled != null && cancelled())
             throw new OperationCanceledException("Cancelled before worker start");

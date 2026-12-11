@@ -5,9 +5,42 @@
  * These are individually identified addresses, not a uniform relocation of
  * Rev19148. Thumb function pointers include bit 0. Original early Main has
  * been observed under an explicitly experimental model hardware identity.
- * Only the fixed read-only lifecycle trial is admitted below; physical and
- * mutating native entries remain blocked. Missing roles never inherit values. */
+ * Explicit model builds admit the fixed read-only lifecycle or ordinary
+ * Bootstrap/Runtime/archive roles. These flags confer no physical admission.
+ * A separately bound finalizer model still requires immutable native admission.
+ * Standalone journal trials remain blocked; missing roles never
+ * inherit values from another revision. */
 #if defined(ASPEX_STOCK_REVISION) && ASPEX_STOCK_REVISION == 17818
+#if defined(ASPEX_STOCK_FINALIZER_MODEL)
+#if ASPEX_STOCK_FINALIZER_MODEL != 1 || !defined(ASPEX_NATIVE_FINALIZER) ||                        \
+    ASPEX_NATIVE_FINALIZER != 1 || !defined(ASPEX_STOCK_BOOT_QUIET) ||                             \
+    ASPEX_STOCK_BOOT_QUIET != 1 || !defined(ASPEX_STOCK_WORKER_CONTINUITY) ||                      \
+    ASPEX_STOCK_WORKER_CONTINUITY != 1 || !defined(ASPEX_STOCK_PRODUCER_FENCE) ||                  \
+    ASPEX_STOCK_PRODUCER_FENCE != 1 || !defined(ASPEX_STOCK_POWER_LIVE) ||                         \
+    ASPEX_STOCK_POWER_LIVE != 1 || defined(ASPEX_STOCK_MODEL_NATIVE) ||                            \
+    defined(ASPEX_STOCK_MODEL_ROLE) || defined(ASPEX_STOCK_READONLY_MODEL) ||                      \
+    defined(ASPEX_STOCK_CHAIN_TRIAL) || defined(ASPEX_STOCK_JOURNAL_TRIAL) ||                      \
+    defined(ASPEX_STOCK_WORKER_LEASE)
+#error "Rev17818 finalizer model requires its independent complete power-live entry"
+#endif
+#elif defined(ASPEX_STOCK_MODEL_NATIVE)
+#if ASPEX_STOCK_MODEL_NATIVE != 1 || !defined(ASPEX_STOCK_MODEL_ROLE) ||                           \
+    ASPEX_STOCK_MODEL_ROLE < 1 || ASPEX_STOCK_MODEL_ROLE > 3 ||                                    \
+    defined(ASPEX_STOCK_READONLY_MODEL) || defined(ASPEX_STOCK_CHAIN_TRIAL) ||                     \
+    defined(ASPEX_STOCK_BOOT_QUIET) || defined(ASPEX_STOCK_WORKER_CONTINUITY) ||                   \
+    defined(ASPEX_STOCK_PRODUCER_FENCE) || defined(ASPEX_STOCK_POWER_LIVE) ||                      \
+    defined(ASPEX_NATIVE_FINALIZER) || defined(ASPEX_STOCK_JOURNAL_TRIAL) ||                       \
+    defined(ASPEX_STOCK_WORKER_LEASE)
+#error "Rev17818 ordinary model admission excludes maintenance trials and destructive finalizers"
+#endif
+#if ASPEX_STOCK_MODEL_ROLE == 2 && (!defined(ASPEX_CATALOG) || ASPEX_CATALOG != 1)
+#error "Rev17818 model Runtime requires its ordinary Catalog build"
+#endif
+#if ASPEX_STOCK_MODEL_ROLE == 3 &&                                                                 \
+    (!defined(AX_UNINSTALL_ARCHIVE_ONLY) || AX_UNINSTALL_ARCHIVE_ONLY != 1)
+#error "Rev17818 model helper is confined to archive-only operation"
+#endif
+#else
 #if !defined(ASPEX_STOCK_READONLY_MODEL) || ASPEX_STOCK_READONLY_MODEL != 1 ||                     \
     !defined(ASPEX_STOCK_CHAIN_TRIAL) || ASPEX_STOCK_CHAIN_TRIAL != 1 ||                           \
     !defined(ASPEX_STOCK_BOOT_QUIET) || ASPEX_STOCK_BOOT_QUIET != 1 ||                             \
@@ -17,6 +50,7 @@
     defined(ASPEX_NATIVE_FINALIZER) || defined(ASPEX_STOCK_JOURNAL_TRIAL) ||                       \
     defined(ASPEX_STOCK_WORKER_LEASE)
 #error "Rev17818 native execution is confined to the fixed read-only model lifecycle"
+#endif
 #endif
 #endif
 
@@ -197,5 +231,30 @@
 #define AX17818_POWER_SUBSCRIBER_419 0x003AB28Fu
 #define AX17818_POWER_EVENT_MUTEX_NAME 0x000ECEBCu
 #define AX17818_POWER_PENDING_MUTEX_NAME 0x000ECED0u
+
+/* Original MSC entry/return-bounded callbacks and exact initialized SCSI
+ * dispatch words. The native adapter still checks all live controller, task,
+ * endpoint, DMA and timer owners before publishing callbacks. */
+#define AX17818_DCACHE_CLEAN_INVALIDATE 0x00024348u
+#define AX17818_VIRTUAL_TO_PHYSICAL 0x00029F9Bu
+#define AX17818_TIMER_DEACTIVATE 0x000276E9u
+#define AX17818_TIMER_ACTIVATE 0x0002776Du
+#define AX17818_DPC_POST 0x00026EEFu
+#define AX17818_TASK_RELINQUISH 0x00028975u
+#define AX17818_USB_SEND_ASYNC 0x0002C6A9u
+#define AX17818_USB_RECEIVE_ASYNC 0x0002C6B1u
+#define AX17818_USB_LUN_ACCOUNT 0x0002E0FDu
+#define AX17818_USB_SHUTDOWN 0x00100387u
+#define AX17818_USB_MSC_COMPLETE_IN 0x003B372Du
+#define AX17818_USB_MSC_COMPLETE_OUT 0x003B36F9u
+#define AX17818_USB_MSC_CANCEL 0x003B69D1u
+#define AX17818_USB_INITIALIZE 0x003AB8ADu
+#define AX17818_USB_SCSI_BINDINGS                                                                  \
+  {0x0000002Au, 0x00105571u, 0x00000028u, 0x003B6853u, 0x00000012u, 0x003B71FDu, 0x00000025u,      \
+   0x003B6F05u, 0x00000023u, 0x003B6E31u, 0x000000A8u, 0x003B685Du, 0x00000088u, 0x003B6867u,      \
+   0x0000000Au, 0x00105567u, 0x000000AAu, 0x0010557Bu, 0x0000008Au, 0x00105585u, 0x00000003u,      \
+   0x003B6D81u, 0x00000000u, 0x003B6C81u, 0x0000001Au, 0x003B7031u, 0x0000005Au, 0x003B7103u,      \
+   0x0000001Bu, 0x003B6D09u, 0x0000001Eu, 0x003B700Du, 0x00000000u, 0x003B6C81u, 0x0000002Fu,      \
+   0x003B6C5Du, 0x00FFFFFFu, 0x00000000u}
 
 #endif

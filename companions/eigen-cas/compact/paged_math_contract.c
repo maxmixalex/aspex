@@ -11,6 +11,7 @@ enum {
   PG_CLOSE_ALWAYS,
   PG_FREE_ALWAYS,
   PG_CANCEL,
+  PG_ALLOCATE,
   PG_RAM_CANCEL
 };
 static unsigned pg_enabled, pg_fault, pg_owned, pg_stream, pg_position, pg_length;
@@ -26,6 +27,7 @@ struct paged_record {
 struct paged_record paged_records[32];
 char paged_answers[32][64];
 ax_u32 paged_cases;
+ax_u32 paged_allocation_refusals;
 __attribute__((noinline)) void paged_checkpoint(void) {
   __asm__ volatile("nop");
 }
@@ -34,6 +36,12 @@ static void* pg_allocate(void* context, ax_u32 bytes) {
    * allocations still use the real fixture allocator and loader unchanged. */
   if (bytes == pg_matrix_bytes && pg_enabled != 1)
     return NULL;
+  if (pg_fault == PG_ALLOCATE &&
+      (bytes == (pg_matrix_bytes == 4608 ? 1256u : 1232u) ||
+       bytes == (pg_matrix_bytes == 4608 ? 1448u : 1328u))) {
+    ++paged_allocation_refusals;
+    return NULL;
+  }
   if (pg_enabled == 3 && bytes == (pg_matrix_bytes == 4608 ? 1448u : 1328u))
     return NULL;
   last_allocation = allocate(context, bytes);
@@ -242,10 +250,12 @@ int cas_paged_entry(void) {
   CASE("det(float(2*unit(24)))", 32768, EIGEN_ERROR, "stack overflow", PG_NONE, 0);
   CASE("det(float(2*unit(24)))", 32768, EIGEN_OK, "16777216\n", PG_NONE, 2);
   CASE("det(float(2*unit(24)))", 49152, EIGEN_OK, "16777216\n", PG_NONE, 2);
-  /* Isolate the cache/metadata quota boundary after a constructible input.
-   * This fixture ceiling is not another product workspace selection. */
-  CASE("a=99\ndet(float(2*unit(24)))", 21000, EIGEN_OOM, "paged matrix allocation failed", PG_NONE,
-       2);
+  /* Refuse the optional row cache and mandatory store after a constructible
+   * input. The real memory optimization now fits the former quota boundary. */
+  CASE("a=99\ndet(float(2*unit(24)))", 21000, EIGEN_OOM, "paged matrix allocation failed",
+       PG_ALLOCATE, 2);
+  if (paged_allocation_refusals != 2)
+    return 98;
   CASE("a+1", 32768, EIGEN_OK, "8\n", PG_NONE, 1);
   CASE("a=99\ndet(float(2*unit(12)))", 32768, EIGEN_ERROR, "paged matrix write failed", PG_WRITE,
        2);

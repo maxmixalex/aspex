@@ -1,5 +1,6 @@
 import gzip
 import json
+import time
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -11,7 +12,7 @@ from tools.run_resources import check_reserve
 
 @contextmanager
 def wire_log(path: Path) -> Iterator[TextIO]:
-    with gzip.open(path, "wt") as stream:
+    with gzip.open(path, "wt", compresslevel=1, encoding="utf-8") as stream:
         yield stream
 
 
@@ -22,6 +23,8 @@ class ObservedRSP(RSP):
         self._streams = ExitStack()
         self.log = self._streams.enter_context(wire_log(out / "rsp-wire.jsonl.gz"))
         self.seq = 0
+        self._pending_log_bytes = 0
+        self._last_log_flush = time.monotonic()
         try:
             super().__init__(port)
         except BaseException:
@@ -35,8 +38,17 @@ class ObservedRSP(RSP):
         if self.seq % 4096 == 0:
             check_reserve(self.output_directory)
         self.seq += 1
-        self.log.write(json.dumps({"seq": self.seq, "direction": direction, "body": body}) + "\n")
-        self.log.flush()
+        line = json.dumps({"seq": self.seq, "direction": direction, "body": body}) + "\n"
+        self.log.write(line)
+        # Diagnostic wire records are appended once. Flush a bounded batch instead
+        # of forcing gzip and a host write for each debug packet. The independent
+        # USB write-intent journal keeps its own durable transaction boundaries.
+        self._pending_log_bytes += len(line.encode("utf-8"))
+        now = time.monotonic()
+        if self._pending_log_bytes >= 65536 or now - self._last_log_flush >= 0.25:
+            self.log.flush()
+            self._pending_log_bytes = 0
+            self._last_log_flush = now
 
     sealed = False
 

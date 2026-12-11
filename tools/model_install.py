@@ -47,10 +47,11 @@ def qemu_host_command(
     """Use the supplied Linux loader with its libc when a bundle provides it."""
     if library_path:
         library_path = library_path.resolve(strict=True)
-        loader = library_path / "ld-linux-x86-64.so.2"
-        if loader.is_file():
-            report["host_loader"] = {"path": str(loader), "sha256": digest(loader)}
-            return [str(loader), "--library-path", str(library_path), str(binary)]
+        for name in ("ld-linux-x86-64.so.2", "ld-musl-x86_64.so.1"):
+            loader = library_path / name
+            if loader.is_file():
+                report["host_loader"] = {"path": str(loader), "sha256": digest(loader)}
+                return [str(loader), "--library-path", str(library_path), str(binary)]
     return [str(binary)]
 
 
@@ -164,6 +165,16 @@ def main(
     parser.add_argument(
         "--library-path", type=Path, help="Optional directory containing EmuGII shared libraries"
     )
+    parser.add_argument(
+        "--nand-profile",
+        choices=("k9f1g08u0d-cs0", "h27u1g8f2b-cs0"),
+        default="k9f1g08u0d-cs0",
+    )
+    parser.add_argument(
+        "--chip-id",
+        type=lambda value: int(value, 0),
+        choices=(0x37B00000, 0x37B00001, 0x37B00002),
+    )
     parser.add_argument("--verify-only", action="store_true")
     args = parser.parse_args(argv)
     args.firmware = args.firmware.resolve(strict=True)
@@ -204,6 +215,7 @@ def main(
         "qemu_sha256": qemu_sha256,
         "qemu_model": identity["model_name"],
         "qemu_identity": identity,
+        "model_hardware": {"nand_profile": args.nand_profile, "chip_id": args.chip_id},
         "seed_sha256": source_sha,
         "host_budget": host_budget,
         "nand": nand_record,
@@ -247,7 +259,7 @@ def main(
         "-gdb",
         f"tcp:127.0.0.1:{gdb_port}",
         "-global",
-        "stmp3770-gpmi.nand-profile=k9f1g08u0d-cs0",
+        f"stmp3770-gpmi.nand-profile={args.nand_profile}",
         "-global",
         "stmp3770-lradc.battery-adc-code=2100",
         "-global",
@@ -257,6 +269,8 @@ def main(
         "-drive",
         f"file={nand},if=none,format=raw",
     ]
+    if args.chip_id is not None:
+        command.extend(["-global", f"stmp3770-digctl.chip-id={args.chip_id:#x}"])
     report["qemu_command"] = command
     save(out / "run.json", report)
     environment = os.environ.copy()

@@ -262,6 +262,7 @@ def paged_evidence(build: Path, receipt: dict[str, object]) -> dict[str, object]
         or evidence.get("completed_cases") != len(PAGED_CASES)
         or len(rows) != len(PAGED_CASES)
         or evidence.get("matrix_comparison") is not False
+        or evidence.get("allocation_failure_injections") != 2
         or evidence.get("matrix_policy") != object_value(receipt["profile"])["matrix_policy"]
         or evidence.get("return_value") != 0
         or evidence.get("error") is not None
@@ -300,7 +301,7 @@ def paged_evidence(build: Path, receipt: dict[str, object]) -> dict[str, object]
         )
         or any(
             int_value(rows[index][key])
-            for index in (19, 20, 21, 23)
+            for index in (19, 20, 21, 23, 24)
             for key in ("reads", "writes", "closes")
         )
         or rows[17].get("retained_file") != 1
@@ -311,7 +312,23 @@ def paged_evidence(build: Path, receipt: dict[str, object]) -> dict[str, object]
     return {key: value for key, value in evidence.items() if key != "host_seconds"}
 
 
+def build_options(receipt: dict[str, object]) -> list[str]:
+    revision = int_value(receipt.get("firmware_revision"))
+    jobs = int_value(receipt.get("jobs"))
+    policy = str_value(object_value(receipt.get("profile")).get("matrix_policy"))
+    if revision not in (17818, 19148):
+        raise ValueError("Unsupported CAS firmware revision")
+    if not 1 <= jobs <= 4:
+        raise ValueError("Unsupported CAS build job count")
+    if policy not in ("auto", "paged", "legacy-paged"):
+        raise ValueError("Unsupported CAS matrix policy")
+    return ["--revision", str(revision), "--jobs", str(jobs), "--matrix-policy", policy]
+
+
 def validate_binaries(build: Path, receipt: dict[str, object]) -> dict[str, bytes]:
+    revision = int_value(receipt.get("firmware_revision"))
+    if revision not in (17818, 19148):
+        raise ValueError("Unsupported CAS firmware revision")
     application = object_value(receipt["application"])
     axf = (build / "eigen-cas.axf").read_bytes()
     parsed = parse_application(axf)
@@ -354,6 +371,8 @@ def validate_binaries(build: Path, receipt: dict[str, object]) -> dict[str, byte
     for name, value in modules.items():
         metadata = object_value(value)
         parsed_module = parse_module(resources[name + ".axrt"])
+        if parsed_module.get("firmware_revision") != revision:
+            raise ValueError(f"Module firmware revision differs from the CAS build: {name}")
         if any(metadata.get(key) != item for key, item in parsed_module.items()):
             raise ValueError(f"Module differs from its build identity: {name}")
         if digest((build / name / (name + ".elf")).read_bytes()) != metadata.get("elf_sha256"):
@@ -487,7 +506,10 @@ def source_members(build: Path, receipt: dict[str, object]) -> dict[str, bytes]:
     members["receipts/special-contract.json"] = encoded(
         capacity_evidence(build, receipt, "special")
     )
-    members["README.md"] = SOURCE_README.encode()
+    members["README.md"] = SOURCE_README.replace(
+        "compact/build.py --output build/rebuilt",
+        "compact/build.py --output build/rebuilt " + " ".join(build_options(receipt)),
+    ).encode()
     members["SOURCE-MANIFEST.json"] = encoded(
         {name: digest(data) for name, data in sorted(members.items())}
     )
@@ -513,8 +535,7 @@ def rebuild_source(archive: bytes, receipt: dict[str, object], sysroot: Path) ->
                     str(restored / "compact/build.py"),
                     "--output",
                     str(build),
-                    "--jobs",
-                    str(int_value(receipt["jobs"])),
+                    *build_options(receipt),
                 ],
             ),
             *[
@@ -584,6 +605,7 @@ def rebuild_source(archive: bytes, receipt: dict[str, object], sysroot: Path) ->
             outputs[name] = result.stdout.strip() if name != "build" else "passed"
         rebuilt = load_object(build / "build.json")
         for key in (
+            "firmware_revision",
             "resources",
             "generated_engine_sources",
             "generated_port_files",
@@ -618,7 +640,8 @@ def bundle(build: Path, output: Path, sysroot: Path) -> dict[str, object]:
     application = object_value(receipt["application"])
     value = int_value(application["app_version"])
     version = f"{value >> 16}.{value >> 8 & 255}.{value & 255}"
-    stem = "eigen-cas-compact-" + version
+    revision = int_value(receipt["firmware_revision"])
+    stem = f"eigen-cas-compact-{version}-rev{revision}"
     source_name = stem + "-source.tar.gz"
     payload["source/" + source_name] = source
     payload["LICENSE-GPL-2.txt"] = (COMPANION / "eigenmath-port/LICENSE").read_bytes()
@@ -643,6 +666,7 @@ def bundle(build: Path, output: Path, sysroot: Path) -> dict[str, object]:
     manifest: dict[str, object] = {
         "schema": "aspex.eigen-cas.compact-distribution.v1",
         "version": version,
+        "firmware_revision": revision,
         "license": "GPL-2.0-or-later",
         "source_regeneration_verified": True,
         "isolated_binary_rebuild_verified": True,

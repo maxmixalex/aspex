@@ -71,8 +71,11 @@ EXCLUDED_MODULES = (
 )
 
 ENTRY_SOURCE = """import io
+import multiprocessing
 import json
 import sys
+
+multiprocessing.freeze_support()
 
 if sys.argv[1:] == ["--aspex-bundle-image-check"]:
     from PIL import Image
@@ -331,6 +334,15 @@ def verify_archive(archive: Path, target_os: str) -> dict[str, object]:
             "emulator/app_restore.py",
             *ARCHIVE_HOST_FILES,
             *RECOVERY_HOST_FILES,
+            "aspex_manager/deployment.py",
+            "tools/windows_deploy.py",
+            "tools/windows_deploy_admission.py",
+            "tools/windows_existing_backup.py",
+            "tools/windows_backup.py",
+            "tools/windows_updater_transaction.py",
+            "tools/windows_updater_worker.py",
+            "tools/windows_transaction_directory.py",
+            "tools/model_deploy_journal.py",
         ):
             member = "AspexManager/_internal/" + relative
             if member not in names or bundle.read(member) != (ROOT / relative).read_bytes():

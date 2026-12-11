@@ -111,8 +111,17 @@ def mode_dependencies(mode: str) -> list[Path]:
     )
 
 
-def compile_command(output: Path, mode: str, compiler: str, revision: int = 19148) -> list[str]:
+def compile_command(
+    output: Path,
+    mode: str,
+    compiler: str,
+    revision: int = 19148,
+    *,
+    model_only_native: bool = False,
+) -> list[str]:
     """Return the exact standalone helper command, also used by static checks."""
+    if model_only_native and (revision != 17818 or mode != "archive"):
+        raise ValueError("Ordinary model helper admission is confined to Rev17818 archive")
     if mode not in MODES:
         raise ValueError("Unknown migration mode")
     if revision not in (19148, 17818):
@@ -139,6 +148,11 @@ def compile_command(output: Path, mode: str, compiler: str, revision: int = 1914
         "-Wextra",
         "-Werror",
         f"-DASPEX_STOCK_REVISION={revision}",
+        *(
+            ["-DASPEX_STOCK_MODEL_NATIVE=1", "-DASPEX_STOCK_MODEL_ROLE=3"]
+            if model_only_native
+            else []
+        ),
         "-Imigration/include",
         "-Ibootstrap/include",
         "-Iruntime/include",
@@ -159,8 +173,15 @@ def compile_command(output: Path, mode: str, compiler: str, revision: int = 1914
 
 
 def build_helper(
-    output: Path, mode: str, compiler: str | None = None, *, revision: int = 19148
+    output: Path,
+    mode: str,
+    compiler: str | None = None,
+    *,
+    revision: int = 19148,
+    model_only_native: bool = False,
 ) -> dict[str, object]:
+    if model_only_native and (revision != 17818 or mode != "archive"):
+        raise ValueError("Ordinary model helper admission is confined to Rev17818 archive")
     if mode not in MODES:
         raise ValueError("Unknown migration mode")
     if revision not in (19148, 17818):
@@ -178,7 +199,7 @@ def build_helper(
         "archive-v3": "aspex-original-archive-v3",
     }[mode]
     elf, axf = output / (name + ".elf"), output / (name + ".axf")
-    command = compile_command(elf, mode, cc, revision)
+    command = compile_command(elf, mode, cc, revision, model_only_native=model_only_native)
     result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True, check=False)
     (output / "compile.log").write_text(result.stdout + result.stderr)
     if result.returncode:
@@ -266,5 +287,10 @@ def build_helper(
         },
         "package": package,
     }
+    if model_only_native:
+        report["native_admission"] = "ordinary-model-only"
+        report["physical_device_admission"] = False
+        report["commands"] = [command]
+        report["builder_sha256"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     (output / "build.json").write_text(json.dumps(report, indent=2) + "\n")
     return report

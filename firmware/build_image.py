@@ -18,6 +18,7 @@ from pathlib import Path
 from elftools.elf.elffile import ELFFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from bootstrap.build import verify_embedded_scope
 from catalog.tools.build_hooks import catalog_build_hooks, verify_catalog_profile
 from firmware.compatibility import check as check_compatibility
 from firmware.compatibility import load_profile
@@ -125,6 +126,7 @@ def build(
         addon = (build_dir / "addon.bin").read_bytes()
         assert addon and sha(addon) == manifest["binary_sha256"]
         assert sha((build_dir / "addon.elf").read_bytes()) == manifest["elf_sha256"]
+        report.update(verify_embedded_scope(build_dir, manifest, addon, revision))
         for rel, digest in object_value(manifest.get("sources", {}), "build sources").items():
             path = (source_root / rel).resolve()
             assert path.is_relative_to(source_root.resolve()), ("source outside project", rel)

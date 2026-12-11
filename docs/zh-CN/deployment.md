@@ -80,3 +80,20 @@ Bootstrap 变更仍是特定固件版本的系统部署。USB 身份匹配或原
 不能证明原生安装安全或兼容。Rev 17818、Rev 19148 真机原生部署都需要独立完成
 数据保全、安装和恢复验收。旧格式只读工具及历史 Program 工作流可供分析/迁移，
 不是 3.1 正常启动或更新路径。
+
+## 经审定的 Windows 更新事务
+
+Manager 的 `updater-prepare` 与 `updater-deploy` 是实体更新器入口，需要独立审定的配置和准入文件，绑定具体设备、物理端口、固件 profile、备份及目标字节。它们不会自行进入更新模式、复位计算器、擦除 NAND，或接受任意 SCSI 命令。实体安装仍须通过设备适配、原厂恢复证明及真实 Windows 传输验收。
+
+复用已经保留的原始备份。用户确认已有的 Rev17818 备份目录严格包含 `provenance.json`、`Rev17818.bin`、`original.sb`、`restore-proof.json` 四个文件。程序完整读取本地 BIN 并核对独立 SHA-256；来源记录如实保留“无采集日志、无独立双遍证据”，不会补造证明。原厂 SB 必须通过完整性和固件 profile 核验。恢复证明仍为 pending 时不能授权部署。仅供模型使用的 normalized NAND 不是实体恢复材料。
+
+```text
+AspexManager updater-prepare --config deployment.json --admission inspect-admission.json --admission-sha256 审定SHA --backup 原始备份目录 --journal 新事务目录 --trace 新日志目录
+AspexManager updater-deploy --config deployment.json --admission job-admission.json --admission-sha256 审定SHA --backup 原始备份目录 --journal 已保留事务目录 --trace 另一个新日志目录 --job-sha256 准备阶段给出的精确任务SHA
+```
+
+准备阶段只读取三个逻辑系统副本并保存精确原像，不会重新采集整片 NAND。进入原厂更新模式须遵循单独审定的流程；这里的准备命令仅发送主机读取请求。部署还需绑定该任务的单独准入；按次副本到主副本顺序写入由目标文件推导的有限范围，每次先持久化 pending 记录，再写入并完整读回。系统逻辑扇区为 2048 字节；原厂恢复证明必须覆盖三个精确逻辑盘上曾修改的最大范围，验证原厂 SB 后的全部 FF 填充。
+
+中断后保留备份、事务目录和日志，先确认写入子进程已经结束，再使用同一任务 SHA 及新的日志目录继续。程序先检查 pending 范围，再决定是否重放完全相同的目标字节；不要删除日志或换入另一个镜像。
+
+如果仍无法确认写入子进程已退出，应停止后续操作，保持计算器连接和 Manager 程序运行。Manager 会保留备份和事务句柄，拒绝启动另一项操作。保留日志，确认写入子进程实际结束后才关闭 Manager 或继续事务。关闭浏览器标签页并不会停止 Manager 程序或其写入子进程。传输完成收据本身不等于原厂系统已成功重启。

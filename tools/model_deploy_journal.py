@@ -1,7 +1,8 @@
-"""Private, append-only intent journal for model-only compatible SB updates.
+"""Append-only intent journal with separate model and admitted Windows contexts.
 
-The journal authorizes only one derived C123 extent at a time. It does not
-support exact-stock/Bootstrap removal, physical devices, or user-data recovery.
+A Windows record does not authorize transport by itself: the physical adapter
+requires an independent exact-device/job/backup admission. Both contexts derive
+only one C123 extent at a time and refuse exact-stock/Bootstrap removal.
 """
 
 from __future__ import annotations
@@ -17,10 +18,11 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import Protocol, Self
+from typing import Literal, Protocol, Self, TypedDict, cast
 
-from firmware.compatibility import FirmwareIdentity, load_profile
+from firmware.compatibility import FirmwareIdentity, load_profile, profile_path
 from firmware.delta_image import SECTOR_BYTES, plan, ranges
+from firmware.layout import image_layout
 from firmware.sb_gate import GateReport, inspect
 from tools.json_data import decode_object, int_value, object_value, str_value
 from tools.usb_updater import ScsiEvent
@@ -42,6 +44,15 @@ def canonical(value: object) -> bytes:
     ).encode()
 
 
+Context = Literal["model", "windows"]
+
+
+class NativeCompletion(TypedDict):
+    completion: Literal["windows-scsi-pass-through"]
+    transferred: int
+    status: int
+
+
 class Transport(Protocol):
     last_response: bytes
     log: dict[str, object]
@@ -55,7 +66,7 @@ class Transport(Protocol):
         data: bytes | None = None,
         timeout: float = 3,
         allow_failure: bool = False,
-    ) -> ScsiEvent: ...
+    ) -> ScsiEvent | NativeCompletion: ...
 
     def save(self, *, force: bool = False) -> None: ...
 
@@ -75,6 +86,9 @@ class Directory:
     Publication uses link(), not rename/replace: an existing generation can
     never be overwritten. Leftover temporary files grant no write permission.
     """
+
+    fd: int
+    lock: int
 
     def __init__(self, path: Path, *, create: bool) -> None:
         if sys.platform == "win32":
@@ -143,6 +157,8 @@ class Directory:
         return tuple(os.listdir(self.fd))  # noqa: PTH208 -- retained directory fd
 
     def read(self, name: str) -> bytes:
+        if sys.platform == "win32":
+            raise OSError("POSIX directory cannot be used on Windows")
         if not re.fullmatch(r"[a-z0-9.-]+", name):
             raise ValueError("Unsafe journal filename")
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self.fd)
@@ -164,6 +180,8 @@ class Directory:
             os.close(fd)
 
     def publish(self, name: str, data: bytes) -> None:
+        if sys.platform == "win32":
+            raise OSError("POSIX directory cannot be used on Windows")
         if not re.fullmatch(r"[a-z0-9.-]+", name) or len(data) > MAX_SPAN:
             raise ValueError("Unsafe journal publication")
         temporary = ".tmp-" + uuid.uuid4().hex
@@ -219,7 +237,12 @@ def validate_target_proof(target: bytes, identity: FirmwareIdentity, proof: Targ
         raise ValueError("Oversized target build receipts")
     image = decode_object(proof.image_receipt)
     bootstrap = decode_object(proof.bootstrap_receipt)
-    profile = load_profile()
+    revision = int_value(identity.get("revision"), "Firmware revision")
+    profile = load_profile(revision)
+    binding = image_layout(revision)
+    expected_profile_sha = sha(profile_path(revision).read_bytes())
+    if identity["profile_sha256"] != expected_profile_sha:
+        raise ValueError("Target firmware profile differs from its declared revision")
     variants = identity["verified_integration_variants"]
     expected_roles = {item["role"] for item in profile["integration_patches"]}
     if (
@@ -232,12 +255,15 @@ def validate_target_proof(target: bytes, identity: FirmwareIdentity, proof: Targ
     if (
         image.get("schema") != "aspex.runtime.stock-image.v1"
         or image.get("status") != "built-and-verified"
+        or image.get("stock_revision") != revision
         or image.get("candidate_sha256") != sha(target)
         or image.get("original_sha256") != profile["original_sb_sha256"]
         or image.get("build_receipt_sha256") != sha(proof.bootstrap_receipt)
         or image.get("candidate_compatibility") != identity
         or image.get("compatibility_profile_sha256") != identity["profile_sha256"]
         or bootstrap.get("schema") != "aspex.bootstrap.build.v1"
+        or bootstrap.get("stock_revision") != revision
+        or bootstrap.get("compatibility_profile_sha256") != expected_profile_sha
         or bootstrap.get("runtime_linked") is not False
         or bootstrap.get("applications_linked") != []
         or bootstrap.get("original_firmware_sha256") != profile["original_sb_sha256"]
@@ -273,10 +299,10 @@ def validate_target_proof(target: bytes, identity: FirmwareIdentity, proof: Targ
         ):
             raise ValueError("Bootstrap build source differs from its frozen receipt")
     size = int_value(bootstrap.get("binary_bytes"), "Bootstrap byte length")
-    end = BOOTSTRAP_VA + size
+    end = binding.addon_address + size
     if (
-        not BOOTSTRAP_VA < end <= MAX_PAGE_END
-        or image.get("appended_va") != BOOTSTRAP_VA
+        not binding.addon_address < end <= binding.maximum_page_end
+        or image.get("appended_va") != binding.addon_address
         or image.get("addon_bytes") != size
         or image.get("addon_end") != end
         or image.get("addon_sha256") != bootstrap.get("binary_sha256")
@@ -285,19 +311,19 @@ def validate_target_proof(target: bytes, identity: FirmwareIdentity, proof: Targ
     gate: GateReport = {}
     sections = inspect(target, gate)
     hvmi = sections["hvmi"]
-    addon = hvmi[BOOTSTRAP_VA - HVMI_BASE : end - HVMI_BASE]
+    addon = hvmi[binding.addon_address - binding.hvmi_base : end - binding.hvmi_base]
     if len(addon) != size or sha(addon) != bootstrap.get("binary_sha256"):
         raise ValueError("Target Bootstrap bytes differ from the retained build receipt")
     entries = object_value(bootstrap.get("entry_points"), "Bootstrap entry points")
     for name, va, prefix in (
-        ("aspex_identifier_entry", 0x12F418, bytes.fromhex("004b1847")),
-        ("aspex_rebind_entry", 0x12F446, bytes.fromhex("014b1847c046")),
+        ("aspex_identifier_entry", binding.identifier_entry, bytes.fromhex("004b1847")),
+        ("aspex_rebind_entry", binding.rebind_entry, bytes.fromhex("014b1847c046")),
     ):
         entry = int_value(entries.get(name), name)
-        if entry % 4 or not BOOTSTRAP_VA <= entry < end:
+        if entry % 4 or not binding.addon_address <= entry < end:
             raise ValueError("Bootstrap veneer does not name an in-range ARM entry")
         wanted = prefix + struct.pack("<I", entry)
-        if hvmi[va - HVMI_BASE : va - HVMI_BASE + len(wanted)] != wanted:
+        if hvmi[va - binding.hvmi_base : va - binding.hvmi_base + len(wanted)] != wanted:
             raise ValueError("Target does not contain the exact recognized Bootstrap veneers")
 
 
@@ -310,6 +336,7 @@ class BoundJob:
     target: bytes
     drives: dict[int, int]
     batches: tuple[Batch, ...]
+    context: Context = "model"
 
     @property
     def digest(self) -> str:
@@ -340,8 +367,26 @@ def bind_job(
     bindings: dict[str, str],
     seed: dict[str, str],
     proof: TargetProof,
+    *,
+    context: Context = "model",
 ) -> BoundJob:
     """Derive every range from immutable bytes; never accept a supplied plan."""
+    if context not in ("model", "windows"):
+        raise ValueError("Unknown journal backend context")
+    if (
+        context == "windows"
+        and not {
+            "device_instance_sha256",
+            "physical_port_sha256",
+            "storage_identity_sha256",
+            "backup_receipt_sha256",
+            "backup_raw_sha256",
+            "physical_profile_sha256",
+            "transport_source_sha256",
+        }
+        <= bindings.keys()
+    ):
+        raise ValueError("Incomplete Windows identity and backup bindings")
     proposed = plan(base, target)
     if proposed["target"]["exact_original_image"]:
         raise ValueError("Journal V1 refuses exact-stock targets and Bootstrap removal")
@@ -383,7 +428,7 @@ def bind_job(
             }
         )
     record = {
-        "schema": "aspex-model-sector-journal-v1",
+        "schema": f"aspex-{context}-sector-journal-v1",
         "base_sha256": sha(base),
         "target_sha256": sha(target),
         "span_bytes": span,
@@ -393,12 +438,16 @@ def bind_job(
         "batches": [batch.record() for batch in batches],
         "offline_plan": proposed,
         "bindings": bindings,
-        "initial_seed": seed,
+        ("initial_seed" if context == "model" else "initial_backup"): seed,
         "target_proof": proof.hashes(),
-        "physical_device_write": False,
+        "physical_device_write": context == "windows",
         "user_data_drive_writes": False,
     }
-    return BoundJob(canonical(record), table, before, desired, target, drives, tuple(batches))
+    if context == "windows":
+        record["requires_independent_physical_admission"] = True
+    return BoundJob(
+        canonical(record), table, before, desired, target, drives, tuple(batches), context
+    )
 
 
 @dataclass(frozen=True)
@@ -427,8 +476,10 @@ class Journal:
         bindings: dict[str, str],
         seed: dict[str, str],
         proof: TargetProof,
+        *,
+        context: Context = "model",
     ) -> Journal:
-        job = bind_job(base, target, table, before, bindings, seed, proof)
+        job = bind_job(base, target, table, before, bindings, seed, proof, context=context)
         result = cls(directory, job)
         directory.publish("base.bin", base)
         directory.publish("target.bin", target)
@@ -448,12 +499,14 @@ class Journal:
         target: bytes,
         bindings: dict[str, str],
         expected_sha256: str,
+        *,
+        context: Context = "model",
     ) -> Journal:
         data = directory.read("job.json")
         if not re.fullmatch(r"[0-9a-f]{64}", expected_sha256) or sha(data) != expected_sha256:
             raise ValueError("Journal job SHA256 differs from the explicit resume identity")
         document = decode_object(data)
-        seed_value = document.get("initial_seed")
+        seed_value = document.get("initial_seed" if context == "model" else "initial_backup")
         if not isinstance(seed_value, dict):
             raise TypeError("Invalid initial seed identity")
         seed = {str_value(k): str_value(v) for k, v in seed_value.items()}
@@ -465,7 +518,7 @@ class Journal:
             directory.read("target-image-receipt.json"),
             directory.read("target-bootstrap-receipt.json"),
         )
-        job = bind_job(base, target, table, before, bindings, seed, proof)
+        job = bind_job(base, target, table, before, bindings, seed, proof, context=context)
         if job.data != data:
             raise ValueError("Journal arithmetic, identities or replica preimages changed")
         result = cls(directory, job)
@@ -519,7 +572,7 @@ class Journal:
         else:
             raise ValueError("Invalid journal state transition")
         record = {
-            "schema": "aspex-model-sector-state-v1",
+            "schema": f"aspex-{self.job.context}-sector-state-v1",
             "generation": old.generation + 1,
             "job_sha256": self.job.digest,
             "previous_sha256": old.digest,
@@ -540,9 +593,20 @@ class Journal:
 
 def command(host: Transport, cdb: bytes, length: int, data: bytes | None = None) -> bytes:
     event = host.scsi(cdb, length, data=data)
-    csw = event.get("csw")
-    if csw is None or csw["residue"] != 0 or csw["status"] != 0:
-        raise RuntimeError("Incomplete original updater command")
+    if "completion" in event:
+        native = cast(NativeCompletion, event)
+        if (
+            native.get("completion") != "windows-scsi-pass-through"
+            or type(native.get("status")) is not int
+            or native["status"] != 0
+            or type(native.get("transferred")) is not int
+            or native["transferred"] != length
+        ):
+            raise RuntimeError("Incomplete Windows updater command")
+    else:
+        csw = event.get("csw")
+        if csw is None or csw["residue"] != 0 or csw["status"] != 0:
+            raise RuntimeError("Incomplete original updater command")
     if data is None and len(host.last_response) != length:
         raise RuntimeError("Incomplete original updater response")
     return host.last_response
@@ -618,34 +682,39 @@ def execute(host: Transport, journal: Journal) -> None:
     validate_media(job, journal.state, current)
     host.log["preflight_complete_before_writes"] = True
     writes = dict.fromkeys(TAGS, 0)
-    # Recheck completed tags after every restart before entering another tag.
+    # Reuse only complete reads in this invocation since the last actual C123.
+    # Any write invalidates every replica, including drives not written to.
+    # A restart always obtains a fresh inventory before this set is created.
+    verified = {tag for tag in TAGS if current[tag] == job.desired}
+
+    def verify_replica(tag: int, failure: str) -> bytes:
+        if tag not in verified:
+            got = read_extent(host, job.drives[tag], 0, len(job.desired) // SECTOR_BYTES)
+            if got != job.desired:
+                raise RuntimeError(failure)
+            verified.add(tag)
+        return job.desired
+
     previous_tag = None
     while journal.state.cursor < len(job.batches):
         cursor = journal.state.cursor
         batch = job.batches[cursor]
         if batch.tag != previous_tag:
             for tag in TAGS[: TAGS.index(batch.tag)]:
-                if (
-                    read_extent(host, job.drives[tag], 0, len(job.desired) // SECTOR_BYTES)
-                    != job.desired
-                ):
-                    raise RuntimeError("Completed replica changed before the next replica")
+                verify_replica(tag, "Completed replica changed before the next replica")
             previous_tag = batch.tag
         if not journal.state.pending:
             journal.append("intent")
         if repair_pending(host, job, batch):
+            verified.clear()
             writes[batch.tag] += batch.count
         journal.append("verified")
         next_cursor = journal.state.cursor
-        if (
-            next_cursor == len(job.batches) or job.batches[next_cursor].tag != batch.tag
-        ) and read_extent(host, batch.drive, 0, len(job.desired) // SECTOR_BYTES) != job.desired:
-            raise RuntimeError("Complete replica target readback failed")
+        if next_cursor == len(job.batches) or job.batches[next_cursor].tag != batch.tag:
+            verify_replica(batch.tag, "Complete replica target readback failed")
     transfers: list[dict[str, object]] = []
     for tag in TAGS:
-        got = read_extent(host, job.drives[tag], 0, len(job.desired) // SECTOR_BYTES)
-        if got != job.desired:
-            raise RuntimeError("Final complete target readback failed")
+        got = verify_replica(tag, "Final complete target readback failed")
         transfers.append(
             {
                 "tag": hex(tag),
@@ -660,6 +729,8 @@ def execute(host: Transport, journal: Journal) -> None:
     if not journal.state.complete:
         journal.append("complete")
     host.log["firmware_transfers"] = transfers
-    host.log["completed_operation"] = "model journal: three complete target spans read back"
+    host.log["completed_operation"] = (
+        f"{job.context} journal: three complete target spans read back"
+    )
     host.log["user_data_drive_writes"] = False
     host.save(force=True)

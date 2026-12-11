@@ -37,6 +37,7 @@ def main() -> int:
     )
     helper.add_argument("--cc")
     helper.add_argument("--revision", type=int, choices=(19148, 17818), default=19148)
+    helper.add_argument("--model-only-native", action="store_true")
     model = commands.add_parser(
         "model-helper",
         help="capture and gate an already launched helper through ordinary model keys",
@@ -105,7 +106,14 @@ def main() -> int:
 
         print(
             json.dumps(
-                build_helper(args.output, args.mode, args.cc, revision=args.revision), indent=2
+                build_helper(
+                    args.output,
+                    args.mode,
+                    args.cc,
+                    revision=args.revision,
+                    model_only_native=args.model_only_native,
+                ),
+                indent=2,
             )
         )
         return 0

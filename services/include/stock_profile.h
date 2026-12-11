@@ -8,6 +8,11 @@
 #define ASPEX_STOCK_REVISION 19148
 #endif
 
+#if (defined(ASPEX_STOCK_FINALIZER_MODEL) || defined(ASPEX_STOCK_MODEL_NATIVE)) &&                 \
+    ASPEX_STOCK_REVISION != 17818
+#error "Model-only native admission is only defined for Rev17818"
+#endif
+
 #if ASPEX_STOCK_REVISION == 19148
 #include "stock19148_profile.h"
 #define AX_STOCK(role) AX19148_##role

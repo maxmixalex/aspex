@@ -99,3 +99,20 @@ until their separate preservation, installation and recovery requirements pass.
 
 The read-only old-format tools and historical Program workflows remain useful
 for analysis and migration. They are not the normal 3.1 launch/update route.
+
+## Reviewed Windows updater transaction
+
+The Manager commands below are the physical updater entry points. They require an independently reviewed configuration and admission file for the exact device, physical port, firmware profile, backup and target bytes. They do not enter updater mode, reset the calculator, erase NAND, or accept arbitrary SCSI commands. Physical installation remains gated until the device profile, restoration proof and actual Windows transport have been accepted.
+
+Use the retained original backup. For a user-confirmed existing Rev17818 dump, the backup directory contains exactly `provenance.json`, `Rev17818.bin`, `original.sb` and `restore-proof.json`. The original BIN is checked in full against its independent SHA-256. This provenance records that an acquisition log and independent two-pass evidence are unavailable; it never invents them. The original SB must pass the complete firmware integrity/profile checks. A pending restoration proof cannot authorize deployment. Normalized NAND made for a model is not physical restoration material.
+
+```text
+AspexManager updater-prepare --config deployment.json --admission inspect-admission.json --admission-sha256 REVIEWED_SHA --backup ORIGINAL_BACKUP --journal NEW_TRANSACTION_DIR --trace NEW_TRACE_DIR
+AspexManager updater-deploy --config deployment.json --admission job-admission.json --admission-sha256 REVIEWED_SHA --backup ORIGINAL_BACKUP --journal RETAINED_TRANSACTION_DIR --trace ANOTHER_NEW_TRACE_DIR --job-sha256 EXACT_PREPARED_JOB_SHA
+```
+
+Preparation reads the three logical system copies and retains their exact preimages. It does not acquire another full NAND dump. Entering the original updater requires its own reviewed procedure; the preparation command uses host read requests only. Deployment requires a separate admission bound to the prepared job. It writes only derived system extents, secondary copies before the primary, with durable pending records and complete readback. The system sector size is 2048 bytes. Restoration evidence must cover the maximum modified span in all three exact logical drives, with the original SB followed by verified FF padding.
+
+Keep the original backup, transaction directory and trace. After an interruption, first confirm that the write worker has ended. Then reuse that transaction and job hash with a fresh trace directory; the worker reads and validates the pending extent before replaying exact target bytes. Never delete the pending record or substitute another image.
+
+If writer exit is unconfirmed, stop further operations and keep the calculator connected and the Manager process running. Manager retains the backup and transaction handles and refuses another operation. Preserve the logs; close Manager or resume only after the worker is confirmed to have ended. Closing the browser tab does not stop Manager or its worker. A completed transfer receipt does not itself prove a successful stock-system restart.

@@ -15,8 +15,9 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from firmware.compatibility import FirmwareIdentity, load_profile
+from firmware.compatibility import FirmwareIdentity, load_profile, profile_path
 from firmware.delta_image import SECTOR_BYTES, DeltaPlan
+from firmware.layout import image_layout
 from tools import model_deploy
 from tools import model_deploy_journal as journal
 from tools.usb_updater import ScsiEvent
@@ -187,6 +188,82 @@ class JournalTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     journal.execute(media, reload_record(record, base, target))
                 self.assertEqual(media.writes, [])
+
+    def test_completed_resume_reads_every_replica_once(self) -> None:
+        with fixture() as (_, record, media, base, target):
+            journal.execute(media, record)
+            media.events.clear()
+            with patch.object(journal, "read_extent", wraps=journal.read_extent) as reads:
+                journal.execute(media, reload_record(record, base, target))
+            self.assertEqual(
+                [(call.args[1], call.args[2], call.args[3]) for call in reads.call_args_list],
+                [(record.job.drives[tag], 0, 12) for tag in journal.TAGS],
+            )
+            self.assertTrue(all(event[0] == 0xC013 for event in media.events))
+
+    def test_two_verified_replicas_resume_without_duplicate_full_reads(self) -> None:
+        with fixture() as (_, record, media, base, target):
+            for batch in record.job.batches:
+                if batch.tag == 0x50:
+                    break
+                record.append("intent")
+                journal.repair_pending(media, record.job, batch)
+                record.append("verified")
+            media.events.clear()
+            loaded = reload_record(record, base, target)
+            with patch.object(journal, "read_extent", wraps=journal.read_extent) as reads:
+                journal.execute(media, loaded)
+            full_reads = [call.args[1] for call in reads.call_args_list if call.args[2:] == (0, 12)]
+            self.assertEqual(
+                full_reads,
+                [record.job.drives[tag] for tag in (*journal.TAGS, 0x50, 0x70, 0x60)],
+            )
+            self.assertTrue(loaded.state.complete)
+            last_write = max(i for i, event in enumerate(media.events) if event[0] == 0xC123)
+            for tag in journal.TAGS:
+                read_sectors = {
+                    sector
+                    for event in media.events[last_write + 1 :]
+                    if event[:2] == (0xC013, tag)
+                    for sector in range(event[2], event[2] + event[3])
+                }
+                self.assertEqual(read_sectors, set(range(12)))
+
+    def test_any_write_invalidates_other_replica_readbacks(self) -> None:
+        for writer, victim, failure in (
+            (0x60, 0x70, "Completed replica changed before the next replica"),
+            (0x50, 0x60, "Final complete target readback failed"),
+        ):
+            with self.subTest(writer=writer), fixture() as (_, record, media, _, _):
+                scsi = media.scsi
+                corrupted = False
+
+                def cross_drive_fault(
+                    cdb: bytes,
+                    length: int = 0,
+                    data: bytes | None = None,
+                    timeout: float = 3,
+                    allow_failure: bool = False,
+                    saved_scsi: Callable[..., ScsiEvent] = scsi,
+                    writer_drive: int = record.job.drives[writer],
+                    victim_tag: int = victim,
+                ) -> ScsiEvent:
+                    nonlocal corrupted
+                    event = saved_scsi(cdb, length, data, timeout, allow_failure)
+                    if data is not None and cdb[2] == writer_drive and not corrupted:
+                        media.media[victim_tag][19] ^= 1
+                        corrupted = True
+                    return event
+
+                with (
+                    patch.object(media, "scsi", cross_drive_fault),
+                    self.assertRaisesRegex(RuntimeError, failure),
+                ):
+                    journal.execute(media, record)
+                self.assertTrue(corrupted)
+                self.assertFalse(record.state.complete)
+                if writer == 0x60:
+                    self.assertTrue(all(batch.tag != 0x50 for batch in media.writes))
 
     def test_every_batch_interruption_resumes_only_durable_pending(self) -> None:
         with fixture() as (_, template, _, _, _):
@@ -579,7 +656,7 @@ class JournalTests(unittest.TestCase):
                 self.assertEqual((loaded.state.cursor, loaded.state.pending), (0, True))
                 self.assertEqual(media.writes, [record.job.batches[0]])
 
-    def test_no_change_job_still_requires_start_and_full_final_reads(self) -> None:
+    def test_no_change_job_requires_started_state_and_all_full_reads(self) -> None:
         base, _, table, _ = fixture_bytes()
         before = {tag: base.ljust(12 * SECTOR_BYTES, b"\xff") for tag in journal.TAGS}
         with (
@@ -736,16 +813,18 @@ class JournalTests(unittest.TestCase):
                 self.assertEqual(read_sectors, set(range(12)))
 
 
-def proof_fixture() -> tuple[bytes, FirmwareIdentity, journal.TargetProof, dict[str, bytes]]:
+def proof_fixture(
+    revision: int = 19148,
+) -> tuple[bytes, FirmwareIdentity, journal.TargetProof, dict[str, bytes]]:
     target = b"synthetic SB target, not an executable firmware image"
-    profile = load_profile()
+    profile = load_profile(revision)
+    binding = image_layout(revision)
     identity = cast(
         FirmwareIdentity,
         {
+            "revision": revision,
             "exact_original_image": False,
-            "profile_sha256": journal.sha(
-                (journal.ROOT / "firmware/profiles/rev19148.json").read_bytes()
-            ),
+            "profile_sha256": journal.sha(profile_path(revision).read_bytes()),
             "verified_integration_variants": [
                 {
                     "role": item["role"],
@@ -758,17 +837,17 @@ def proof_fixture() -> tuple[bytes, FirmwareIdentity, journal.TargetProof, dict[
         },
     )
     addon = bytes((i * 13 + 41) % 256 for i in range(256))
-    hvmi = bytearray(journal.BOOTSTRAP_VA - journal.HVMI_BASE) + bytearray(addon)
+    hvmi = bytearray(binding.addon_address - binding.hvmi_base) + bytearray(addon)
     entries = {
-        "aspex_identifier_entry": journal.BOOTSTRAP_VA,
-        "aspex_rebind_entry": journal.BOOTSTRAP_VA + 32,
+        "aspex_identifier_entry": binding.addon_address,
+        "aspex_rebind_entry": binding.addon_address + 32,
     }
     for name, va, prefix in (
-        ("aspex_identifier_entry", 0x12F418, bytes.fromhex("004b1847")),
-        ("aspex_rebind_entry", 0x12F446, bytes.fromhex("014b1847c046")),
+        ("aspex_identifier_entry", binding.identifier_entry, bytes.fromhex("004b1847")),
+        ("aspex_rebind_entry", binding.rebind_entry, bytes.fromhex("014b1847c046")),
     ):
         veneer = prefix + struct.pack("<I", entries[name])
-        hvmi[va - journal.HVMI_BASE : va - journal.HVMI_BASE + len(veneer)] = veneer
+        hvmi[va - binding.hvmi_base : va - binding.hvmi_base + len(veneer)] = veneer
     sources = {
         relative: journal.sha((journal.ROOT / relative).read_bytes())
         for relative in (
@@ -784,6 +863,8 @@ def proof_fixture() -> tuple[bytes, FirmwareIdentity, journal.TargetProof, dict[
     bootstrap = journal.canonical(
         {
             "schema": "aspex.bootstrap.build.v1",
+            "stock_revision": revision,
+            "compatibility_profile_sha256": identity["profile_sha256"],
             "runtime_linked": False,
             "applications_linked": [],
             "original_firmware_sha256": profile["original_sb_sha256"],
@@ -795,14 +876,15 @@ def proof_fixture() -> tuple[bytes, FirmwareIdentity, journal.TargetProof, dict[
     )
     image: dict[str, object] = {
         "schema": "aspex.runtime.stock-image.v1",
+        "stock_revision": revision,
         "status": "built-and-verified",
         "candidate_sha256": journal.sha(target),
         "original_sha256": profile["original_sb_sha256"],
         "build_receipt_sha256": journal.sha(bootstrap),
         "candidate_compatibility": identity,
         "compatibility_profile_sha256": identity["profile_sha256"],
-        "appended_va": journal.BOOTSTRAP_VA,
-        "addon_end": journal.BOOTSTRAP_VA + len(addon),
+        "appended_va": binding.addon_address,
+        "addon_end": binding.addon_address + len(addon),
         "addon_bytes": len(addon),
         "addon_sha256": journal.sha(addon),
     }
@@ -822,10 +904,36 @@ def proof_fixture() -> tuple[bytes, FirmwareIdentity, journal.TargetProof, dict[
 
 
 class TargetProofTests(unittest.TestCase):
+    def test_wrong_revision_or_profile_is_rejected_before_image_use(self) -> None:
+        for revision in (17818, 19148):
+            for field in ("image", "bootstrap", "profile"):
+                target, identity, proof, sections = proof_fixture(revision)
+                image = json.loads(proof.image_receipt)
+                bootstrap = json.loads(proof.bootstrap_receipt)
+                other = 17818 if revision == 19148 else 19148
+                if field == "image":
+                    image["stock_revision"] = other
+                elif field == "bootstrap":
+                    bootstrap["stock_revision"] = other
+                    image["build_receipt_sha256"] = journal.sha(journal.canonical(bootstrap))
+                else:
+                    identity["profile_sha256"] = "a" * 64
+                forged = journal.TargetProof(journal.canonical(image), journal.canonical(bootstrap))
+                with (
+                    self.subTest(revision=revision, field=field),
+                    patch.object(journal, "inspect", return_value=sections),
+                    self.assertRaises(ValueError),
+                ):
+                    journal.validate_target_proof(target, identity, forged)
+
     def test_recognized_receipts_match_actual_append_and_both_veneers(self) -> None:
-        target, identity, proof, sections = proof_fixture()
-        with patch.object(journal, "inspect", return_value=sections):
-            journal.validate_target_proof(target, identity, proof)
+        for revision in (17818, 19148):
+            target, identity, proof, sections = proof_fixture(revision)
+            with (
+                self.subTest(revision=revision),
+                patch.object(journal, "inspect", return_value=sections),
+            ):
+                journal.validate_target_proof(target, identity, proof)
 
     def test_stock_original_variant_unknown_family_and_mismatched_bytes_refuse(self) -> None:
         for change in (

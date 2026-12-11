@@ -18,11 +18,13 @@ from aspex_manager import VERSION
 from aspex_manager.__main__ import connect, probe
 from aspex_manager.archive import copy_archive, verify_archive
 from aspex_manager.backup import backup_device
+from aspex_manager.deployment import run as run_deployment
 from aspex_manager.model import Model, ModelConfig
 from aspex_manager.operations import install_package, prepare_stream_packages
 from aspex_manager.packages import control_source, inspect
 from aspex_manager.recovery import prepare_continuation, verify_recovery
 from tools.json_data import object_value, str_value
+from tools.windows_updater_worker import UnconfirmedWorkerExitError
 
 LOGGER = logging.getLogger(__name__)
 
@@ -85,6 +87,9 @@ class Desktop:
             LOGGER.exception("The desktop operation failed")
             with self.lock:
                 self.job.update(state="failed", message=str(error))
+                if isinstance(error, UnconfirmedWorkerExitError):
+                    self.closing = True
+                    self.job["restart_required"] = True
         else:
             with self.lock:
                 self.job.update(state="completed", message="Completed", result=result)
@@ -101,12 +106,30 @@ class Desktop:
 
     def begin_close(self) -> None:
         with self.lock:
+            if self.job.get("restart_required"):
+                raise RuntimeError(
+                    "Writer exit is unconfirmed. Keep Manager and the device connected; "
+                    "preserve the logs and confirm the worker has exited before recovery."
+                )
             if self.job["state"] == "running":
                 raise RuntimeError("Finish the current operation before closing Manager")
             self.closing = True
 
     def perform(self, request: dict[str, object]) -> object:
         action = str_value(request["action"], "action")
+        if action in ("updater-prepare", "updater-deploy"):
+            if self.model is not None:
+                raise ValueError("The reviewed Windows updater cannot run in model mode")
+            self.progress("Verifying the reviewed device, backup and immutable transaction")
+            return run_deployment(
+                Path(str_value(request["config"])),
+                Path(str_value(request["admission"])),
+                str_value(request["admission_sha256"]),
+                Path(str_value(request["backup"])),
+                Path(str_value(request["journal"])),
+                Path(str_value(request["trace"])),
+                job_sha256=str_value(request["job_sha256"]) if action == "updater-deploy" else None,
+            )
         if action in ("finalizer-verify", "finalizer-continue"):
             self.progress("Reopening the exact image, complete backup and both USB proof reads")
             image = Path(str_value(request["image"], "exact finalizer image directory"))

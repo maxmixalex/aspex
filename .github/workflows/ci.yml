@@ -139,6 +139,8 @@ jobs:
           poetry run python companions/eigen-cas/compact/check_supervisor.py build/ci-cas
       - name: Execute ARM926 phase contracts at distinct allocation bases
         run: |
+          poetry run clang-format --dry-run --Werror companions/eigen-cas/compact/phase_sampler.c
+          poetry run clang-tidy companions/eigen-cas/compact/phase_sampler.c -- -std=c11 "-I$(poetry run python -c 'from pathlib import Path; import unicorn; print(Path(unicorn.__file__).parent / "include")')"
           poetry run python companions/eigen-cas/compact/check_phase.py build/ci-cas
           poetry run python companions/eigen-cas/compact/check_phase.py build/ci-cas --offset 4096
           poetry run python companions/eigen-cas/compact/check_eigensym_phase.py build/ci-cas
@@ -198,10 +200,10 @@ jobs:
           poetry sync --with bundle
       - name: Check portable Manager and Windows HID layouts
         run: |
-          poetry run mypy --platform win32 aspex_manager tools/bundle_manager.py tools/windows_updater.py tools/windows_updater_worker.py tools/windows_transaction_directory.py finalizer/windows_output.py
+          poetry run mypy --platform win32 aspex_manager tools/bundle_manager.py tools/windows_updater.py tools/windows_updater_worker.py tools/windows_transaction_directory.py finalizer/windows_output.py tools/windows_deploy.py tools/windows_deploy_admission.py tools/windows_updater_transaction.py tools/windows_backup.py tools/windows_existing_backup.py
           poetry run python -m unittest discover -s tests -p test_manager.py -v
           poetry run python -m unittest discover -s tests -p test_windows_hid.py -v
-          poetry run python -m unittest tests.test_windows_updater tests.test_windows_updater_worker tests.test_windows_transaction_directory tests.test_finalizer_windows_output -v
+          poetry run python -m unittest tests.test_windows_updater tests.test_windows_updater_worker tests.test_windows_transaction_directory tests.test_finalizer_windows_output tests.test_windows_existing_backup tests.test_windows_physical_transaction tests.test_manager_deployment_ownership tests.test_manager_deployment_entry -v
           poetry run python -m unittest discover -s tests -p test_native_licenses.py -v
       - name: Build, check native license closure and smoke-test the standalone Manager
         run: poetry run python tools/bundle_manager.py --out dist/${{ matrix.platform }}-manager

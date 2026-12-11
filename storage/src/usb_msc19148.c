@@ -1,5 +1,6 @@
 #include "ax_usb_msc.h"
 #include "stock_memory.h"
+#include "stock_profile.h"
 #include "msc_stack.h"
 #if defined(ASPEX_MAINTENANCE_MODULE)
 #include "maintenance_imports.h"
@@ -84,11 +85,7 @@ ax_u32* ax_usb_scsi_stack;
 extern int ax_usb_scsi_entry(ax_u32, const ax_u8*);
 extern void ax_usb_completion_entry(ax_u32, ax_u32, ax_u32, ax_u32, const ax_u32*);
 
-static const ax_u32 expected_table[38] = {
-    0x2a, 0x105571, 0x28, 0x3b6883, 0x12, 0x3b722d, 0x25,       0x3b6f35, 0x23, 0x3b6e61,
-    0xa8, 0x3b688d, 0x88, 0x3b6897, 0x0a, 0x105567, 0xaa,       0x10557b, 0x8a, 0x105585,
-    0x03, 0x3b6db1, 0x00, 0x3b6cb1, 0x1a, 0x3b7061, 0x5a,       0x3b7133, 0x1b, 0x3b6d39,
-    0x1e, 0x3b703d, 0x00, 0x3b6cb1, 0x2f, 0x3b6c8d, 0x00ffffff, 0};
+static const ax_u32 expected_table[38] = AX_STOCK(USB_SCSI_BINDINGS);
 static const ax_u8 handled_commands[] = {0x00, 0x03, 0x12, 0x1a, 0x1b, 0x1e, 0x23, 0x25, 0x28,
                                          0x2a, 0x2f, 0x35, 0x5a, 0xa8, 0xaa, 0xc0, 0xc1};
 _Static_assert(sizeof handled_commands < 19, "original SCSI dispatch table capacity");
@@ -118,13 +115,13 @@ static int vbus_present(void) {
   return (read_word(USB_VBUS_STATUS) & 2u) != 0;
 }
 static ax_u32 enter_critical(void) {
-  ax_u32 saved = ((ax_u32 (*)(void))0x00027db0u)();
+  ax_u32 saved = ((ax_u32 (*)(void))AX_STOCK(CRITICAL_ENTER))();
   __asm__ volatile("" ::: "memory");
   return saved;
 }
 static void leave_critical(ax_u32 saved) {
   __asm__ volatile("" ::: "memory");
-  ((void (*)(ax_u32))0x00027dc0u)(saved);
+  ((void (*)(ax_u32))AX_STOCK(CRITICAL_LEAVE))(saved);
 }
 static int monitor_valid(void) {
   return read_word(USB_MONITOR) == 0x4154494du && read_word(USB_MONITOR + 12) == 100 &&
@@ -154,7 +151,7 @@ static ax_status pause_monitor_lease(ax_u32* paused) {
   if (!head && !*paused && !(paused == &usb.monitor_paused && quiet.owned && quiet.monitor_paused))
     return AX_EXCHANGE_E_BUSY; /* A foreign zero is not our pause receipt. */
   *paused = 1;
-  if (head && ((int (*)(void*))0x000276e9u)((void*)USB_MONITOR) != 0)
+  if (head && ((int (*)(void*))AX_STOCK(TIMER_DEACTIVATE))((void*)USB_MONITOR) != 0)
     return AX_EXCHANGE_E_BUSY;
   return read_word(USB_MONITOR + 32) ? AX_EXCHANGE_E_BUSY : AX_OK;
 }
@@ -165,7 +162,8 @@ static ax_status resume_monitor_lease(ax_u32* paused, ax_u32 was_active) {
     if (was_active) {
       result = monitor_valid() ? monitor_head_status(read_word(USB_MONITOR + 32)) : AX_E_FIRMWARE;
       if (result == AX_OK && !read_word(USB_MONITOR + 32)) {
-        if (((int (*)(void*))0x0002776du)((void*)USB_MONITOR) != 0 || !read_word(USB_MONITOR + 32))
+        if (((int (*)(void*))AX_STOCK(TIMER_ACTIVATE))((void*)USB_MONITOR) != 0 ||
+            !read_word(USB_MONITOR + 32))
           result = AX_E_FIRMWARE;
         else
           result = monitor_head_status(read_word(USB_MONITOR + 32));
@@ -229,7 +227,8 @@ static ax_status acquire_dma(void** owner, ax_u8** buffer, ax_u32* physical) {
     return AX_E_RESOURCE;
   ax_u32 alignment_offset = (0u - (ax_u32)*owner) & 4095u;
   *buffer = (ax_u8*)*owner + alignment_offset;
-  int (*translate)(const void*, ax_u32*) = (int (*)(const void*, ax_u32*))0x00029f9bu;
+  int (*translate)(const void*, ax_u32*) =
+      (int (*)(const void*, ax_u32*))AX_STOCK(VIRTUAL_TO_PHYSICAL);
   int valid = !translate(*buffer, physical) && !(*physical & 4095u);
   /* ARM926 also supports 1-KiB tiny pages. Check each possible mapping
    * boundary, not merely the first and final bytes of the 4-KiB window. */
@@ -267,12 +266,12 @@ static void release_scsi_stack(void) {
 }
 static void dma_clean(ax_u32 bytes) {
   __asm__ volatile("" ::: "memory");
-  ((void (*)(void*, ax_u32))0x000243ecu)(usb.dma_buffer, bytes);
+  ((void (*)(void*, ax_u32))AX_STOCK(DCACHE_CLEAN_DRAIN))(usb.dma_buffer, bytes);
   __asm__ volatile("" ::: "memory");
 }
 static void dma_clean_invalidate(ax_u32 bytes) {
   __asm__ volatile("" ::: "memory");
-  ((void (*)(void*, ax_u32))0x00024348u)(usb.dma_buffer, bytes);
+  ((void (*)(void*, ax_u32))AX_STOCK(DCACHE_CLEAN_INVALIDATE))(usb.dma_buffer, bytes);
   __asm__ volatile("" ::: "memory");
 }
 static ax_u32 big32(const ax_u8* bytes) {
@@ -325,10 +324,11 @@ void ax_usb_dma_complete(ax_u32 event, ax_u32 direction, ax_u32 physical, ax_u32
   ax_u32 dtd = USB_DMA_DESCRIPTORS + (usb.dma_endpoint * 2u + usb.dma_direction) * 32u;
   ax_u32 token = read_word(dtd + 4u);
   ax_u32 residual = (token >> 16) & 0x3fffu;
-  int owned = completion == usb.dma_completion && completion[0] == (1u << 23) &&
-              completion[1] == MSC_STATE && completion[2] == usb.dma_generation &&
-              completion[3] == (ax_u32)&usb.dma_done &&
-              (original == 0x003b375du || original == 0x003b3729u);
+  int owned =
+      completion == usb.dma_completion && completion[0] == (1u << 23) &&
+      completion[1] == MSC_STATE && completion[2] == usb.dma_generation &&
+      completion[3] == (ax_u32)&usb.dma_done &&
+      (original == AX_STOCK(USB_MSC_COMPLETE_IN) || original == AX_STOCK(USB_MSC_COMPLETE_OUT));
   int valid = usb.dma_hooked && usb.dma_armed && !usb.dma_seen && !usb.dma_done && !event &&
               direction == usb.dma_direction && physical == usb.dma_physical && owned &&
               residual <= usb.dma_expected && actual == usb.dma_expected - residual &&
@@ -357,7 +357,7 @@ void ax_usb_dma_complete(ax_u32 event, ax_u32 direction, ax_u32 physical, ax_u32
 }
 static int prepare_dma(ax_u32 bytes, ax_u32 direction) {
   ax_u32 endpoint = direction ? 3u : 4u;
-  ax_u32 original = direction ? 0x003b375du : 0x003b3729u;
+  ax_u32 original = direction ? AX_STOCK(USB_MSC_COMPLETE_IN) : AX_STOCK(USB_MSC_COMPLETE_OUT);
   ax_u32 slot = USB_COMPLETION_TABLE + endpoint * 4u;
   ax_u32 head = USB_DMA_QUEUE_HEADS + (endpoint * 2u + direction) * 4u;
   ax_u32 saved = enter_critical();
@@ -425,7 +425,7 @@ static int wait_dma(void) {
         return -1;
       }
     }
-    int result = ((int (*)(void*))0x003b6a01u)(state());
+    int result = ((int (*)(void*))AX_STOCK(USB_MSC_CANCEL))(state());
     if (result) {
       poison_dma();
       return result;
@@ -434,7 +434,7 @@ static int wait_dma(void) {
       poison_dma();
       return 11;
     }
-    result = ((int (*)(ax_u32))0x00027891u)(1);
+    result = ((int (*)(ax_u32))AX_STOCK(SLEEP_TICKS))(1);
     if (result) {
       poison_dma();
       return result;
@@ -471,7 +471,7 @@ static int send_bytes(ax_u32 available, ax_u32 allocation) {
     dma_clean(available);
     /* The original controller queue takes a physical bus address, not a
      * CPU pointer. The CPU-visible allocation remains usb.dma_buffer. */
-    int result = ((int (*)(ax_u32, ax_u32, ax_u32, void*, ax_u32))0x0002c6a9u)(
+    int result = ((int (*)(ax_u32, ax_u32, ax_u32, void*, ax_u32))AX_STOCK(USB_SEND_ASYNC))(
         state_word(2), usb.dma_physical, available, usb.dma_completion, 0);
     if (result) {
       poison_dma();
@@ -483,7 +483,7 @@ static int send_bytes(ax_u32 available, ax_u32 allocation) {
     if (result)
       return result;
   }
-  ((void (*)(void*))0x0002e0fdu)(current_lun());
+  ((void (*)(void*))AX_STOCK(USB_LUN_ACCOUNT))(current_lun());
   lun_word(0, available);
   lun_word(1, 0);
   return 0;
@@ -494,7 +494,7 @@ static int receive_bytes(ax_u32 length) {
   if (prepare_dma(length, 0))
     return -1;
   dma_clean_invalidate(length);
-  int result = ((int (*)(ax_u32, ax_u32, ax_u32, void*, ax_u32))0x0002c6b1u)(
+  int result = ((int (*)(ax_u32, ax_u32, ax_u32, void*, ax_u32))AX_STOCK(USB_RECEIVE_ASYNC))(
       state_word(3), usb.dma_physical, length, usb.dma_completion, 0);
   if (result) {
     poison_dma();
@@ -751,9 +751,9 @@ static ax_status quiet_handoff(int taking) {
   if (result != AX_OK)
     return result;
   if (taking && initialized)
-    ((int (*)(void))0x00100387u)();
+    ((int (*)(void))AX_STOCK(USB_SHUTDOWN))();
   else if (restart)
-    ((void (*)(void))0x003ab8ddu)();
+    ((void (*)(void))AX_STOCK(USB_INITIALIZE))();
   saved = enter_critical();
   if (taking && read_word(USB_PLATFORM) == DEFAULT_PLATFORM)
     write_byte(USB_INITIALIZED, 0);
@@ -799,7 +799,7 @@ static void worker_handoff(ax_u32 argument) {
   int initialized = read_byte(USB_INITIALIZED);
   leave_critical(saved);
   if (result == AX_OK && initialized)
-    ((int (*)(void))0x00100387u)();
+    ((int (*)(void))AX_STOCK(USB_SHUTDOWN))();
   if (result == AX_OK) {
     saved = enter_critical();
     if (read_word(USB_PLATFORM) == expected)
@@ -842,7 +842,7 @@ static void worker_handoff(ax_u32 argument) {
     leave_critical(saved);
   }
   if (result == AX_OK && usb.restart)
-    ((void (*)(void))0x003ab8ddu)();
+    ((void (*)(void))AX_STOCK(USB_INITIALIZE))();
   if (result == AX_OK && starting && !usb.restart) {
     ax_status resumed = resume_monitor();
     if (resumed != AX_OK)
@@ -857,11 +857,11 @@ static ax_status run_on_worker(ax_u32 action) {
   usb.worker_done = 0;
   /* Zero wait: a full original queue cannot block inside a critical section.
    * The call itself is outside our guard, and failure queued no callback. */
-  if (((int (*)(ax_u32, void (*)(ax_u32), ax_u32, ax_u32))0x00026eefu)(0, worker_handoff, 0, 0) !=
-      0)
+  if (((int (*)(ax_u32, void (*)(ax_u32), ax_u32, ax_u32))AX_STOCK(DPC_POST))(0, worker_handoff, 0,
+                                                                              0) != 0)
     return AX_EXCHANGE_E_BUSY;
   while (!usb.worker_done)
-    ((void (*)(void))0x00028975u)();
+    ((void (*)(void))AX_STOCK(TASK_RELINQUISH))();
   return usb.worker_result;
 }
 ax_status ax_usb_msc_quiet_begin(void) {
@@ -1017,7 +1017,7 @@ failed:
    * Undo a completed hot shutdown if no original transition took over. */
   if (!quiet.owned && usb.restart && read_word(USB_PLATFORM) == DEFAULT_PLATFORM &&
       !read_byte(USB_STOP_PENDING) && !read_byte(USB_INITIALIZED))
-    ((void (*)(void))0x003ab8ddu)();
+    ((void (*)(void))AX_STOCK(USB_INITIALIZE))();
   if (!quiet.owned)
     (void)resume_monitor();
   if (!usb.initial_dirty)

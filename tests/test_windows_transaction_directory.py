@@ -341,3 +341,21 @@ class NativeNTFSTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(sys.platform == "win32", "Requires actual Windows NTFS")
+class NativeChunkTests(unittest.TestCase):
+    def test_exact_stream_chunks_do_not_consume_the_next_byte(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            with WindowsDirectory(Path(temporary) / "chunks", create=True) as owner:
+                owner.publish("bytes.bin", b"0123456789")
+                api = owner._api
+                assert isinstance(api, Native)
+                handle = api.open_file(owner._check(), "bytes.bin", "read")
+                try:
+                    self.assertEqual(api.read_chunk(handle, 4), b"0123")
+                    self.assertEqual(api.read_chunk(handle, 6), b"456789")
+                    with self.assertRaises(OSError):
+                        api.read_chunk(handle, 1)
+                finally:
+                    api.close(handle)

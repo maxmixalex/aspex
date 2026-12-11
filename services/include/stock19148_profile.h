@@ -181,4 +181,27 @@
 #define AX19148_POWER_EVENT_MUTEX_NAME 0x000ECEB8u
 #define AX19148_POWER_PENDING_MUTEX_NAME 0x000ECECCu
 
+/* Original MSC entry/return-bounded callbacks and exact initialized SCSI
+ * dispatch words. The native adapter still checks all live controller, task,
+ * endpoint, DMA and timer owners before publishing callbacks. */
+#define AX19148_DCACHE_CLEAN_INVALIDATE 0x00024348u
+#define AX19148_VIRTUAL_TO_PHYSICAL 0x00029F9Bu
+#define AX19148_TIMER_DEACTIVATE 0x000276E9u
+#define AX19148_TIMER_ACTIVATE 0x0002776Du
+#define AX19148_DPC_POST 0x00026EEFu
+#define AX19148_TASK_RELINQUISH 0x00028975u
+#define AX19148_USB_SEND_ASYNC 0x0002C6A9u
+#define AX19148_USB_RECEIVE_ASYNC 0x0002C6B1u
+#define AX19148_USB_LUN_ACCOUNT 0x0002E0FDu
+#define AX19148_USB_SHUTDOWN 0x00100387u
+#define AX19148_USB_MSC_COMPLETE_IN 0x003B375Du
+#define AX19148_USB_MSC_COMPLETE_OUT 0x003B3729u
+#define AX19148_USB_MSC_CANCEL 0x003B6A01u
+#define AX19148_USB_INITIALIZE 0x003AB8DDu
+#define AX19148_USB_SCSI_BINDINGS                                                                  \
+  {0x2a, 0x105571, 0x28, 0x3b6883, 0x12, 0x3b722d, 0x25,       0x3b6f35, 0x23, 0x3b6e61,           \
+   0xa8, 0x3b688d, 0x88, 0x3b6897, 0x0a, 0x105567, 0xaa,       0x10557b, 0x8a, 0x105585,           \
+   0x03, 0x3b6db1, 0x00, 0x3b6cb1, 0x1a, 0x3b7061, 0x5a,       0x3b7133, 0x1b, 0x3b6d39,           \
+   0x1e, 0x3b703d, 0x00, 0x3b6cb1, 0x2f, 0x3b6c8d, 0x00ffffff, 0}
+
 #endif

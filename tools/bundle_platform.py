@@ -24,8 +24,6 @@ from urllib.parse import quote, unquote, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from apps.generate_resources import resource_bytes
-from firmware.compatibility import load_profile, profile_path
-from reproduce import native_profile_budget
 from runtime.tools.axf import parse as parse_application
 from sdk.build_libraries import HEADERS as LIBRARY_HEADERS
 from sdk.build_libraries import LIBRARIES
@@ -1098,6 +1096,9 @@ def collect(build_dir: Path, expected_runtime: str | None) -> tuple[str, dict[st
     module = artifact("runtime/aspex-runtime.axrt", "runtime/aspex-runtime.axrt", runtime["sha256"])
     parsed_runtime = release_runtime(module, module_version)
     if tuple(int(part) for part in version.split(".")) >= (3, 1, 0):
+        from firmware.compatibility import load_profile, profile_path
+        from reproduce import native_profile_budget
+
         revision = parsed_runtime["firmware_revision"]
         profile = load_profile(revision)
         if (

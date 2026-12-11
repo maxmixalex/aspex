@@ -84,6 +84,7 @@ from tests.test_shell_paging_arm import build_command as shell_paging_arm_compil
 from tests.test_shell_settings import compile_command as settings_compile_command
 from tests.test_stock_boot_quiet import compile_command as stock_boot_quiet_compile_command
 from tests.test_stock_chain import compile_command as stock_chain_compile_command
+from tests.test_stock_chain import compile_trial_command as stock_chain_trial_compile_command
 from tests.test_stock_file_proof import compile_command as stock_file_proof_compile_command
 from tests.test_stock_fs_borrow import compile_command as stock_fs_borrow_compile_command
 from tests.test_stock_inventory import compile_command as stock_inventory_compile_command
@@ -864,6 +865,7 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(finalizer_recovery_compile_command(output / "analysis-finalizer-recovery"))
     result.append(finalizer_output_compile_command(output / "analysis-finalizer-output"))
     result.append(stock_chain_compile_command(output / "analysis-stock-chain"))
+    result.append(stock_chain_trial_compile_command(output / "analysis-stock-chain-trial"))
     result.append(stock_journal_compile_command(output / "analysis-stock-journal"))
     result.append(stock_inventory_compile_command(output / "analysis-stock-inventory"))
     result.append(stock_purge_compile_command(output / "analysis-stock-purge"))

@@ -105,6 +105,17 @@ internal static partial class Contracts
     }
     private static void WorkflowContracts()
     {
+        Case(() =>
+             {
+                 Check(WorkerSupervisor.BackupTotalMilliseconds == 14400000,
+                       "backup has a fixed four-hour whole-attempt ceiling");
+                 foreach (int accepted in new int[] { 100, 120000, 7200000, 14400000 })
+                     Check(WorkerSupervisor.TotalBudgetAllowed(accepted),
+                           "bounded INFO and full-backup budgets are admitted");
+                 foreach (int refused in new int[] { Int32.MinValue, -1, 0, 99, 14400001, Int32.MaxValue })
+                     Check(!WorkerSupervisor.TotalBudgetAllowed(refused),
+                           "unbounded or below-minimum worker budgets are rejected");
+             });
         byte[] binary = Pattern(128), sb = SramImage.Encode(binary);
         var image = Image(sb, binary);
         var release =

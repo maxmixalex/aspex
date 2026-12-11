@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class BundleAPI(Protocol):
+    def build_options(self, receipt: dict[str, object]) -> list[str]: ...
     def source_member(self, members: dict[str, bytes], name: str, data: bytes) -> None: ...
     def pinned_files(self, root: Path, identities: object) -> dict[str, bytes]: ...
     def tar_bytes(self, members: dict[str, bytes]) -> bytes: ...
@@ -41,7 +42,7 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def build_fixture(root: Path) -> dict[str, object]:
+def build_fixture(root: Path, revision: int = 19148) -> dict[str, object]:
     axf, elf, rules = executable(), b"fixture ELF identity", b"generated rules"
     (root / "app").mkdir()
     (root / "app/eigen-cas.elf").write_bytes(elf)
@@ -85,7 +86,7 @@ def build_fixture(root: Path) -> dict[str, object]:
         "persistence",
         *("math-" + name for name in math_names),
     ):
-        data = bytes(package())
+        data = bytes(package(revision=revision))
         (root / "resources" / (name + ".axrt")).write_bytes(data)
         (root / name).mkdir()
         (root / name / (name + ".elf")).write_bytes(elf)
@@ -93,6 +94,7 @@ def build_fixture(root: Path) -> dict[str, object]:
         resources[name + ".axrt"] = sha(data)
     parsed = parse_application(axf)
     return {
+        "firmware_revision": revision,
         "application": {**parsed.metadata, "sha256": parsed.sha256, "elf_sha256": sha(elf)},
         "modules": modules,
         "resources": resources,
@@ -104,6 +106,53 @@ def build_fixture(root: Path) -> dict[str, object]:
 
 
 class CompactBundleTests(unittest.TestCase):
+    def test_source_rebuild_preserves_each_declared_profile(self) -> None:
+        for revision in (17818, 19148):
+            for policy in ("auto", "paged", "legacy-paged"):
+                receipt: dict[str, object] = {
+                    "firmware_revision": revision,
+                    "jobs": 2,
+                    "profile": {"matrix_policy": policy},
+                }
+                self.assertEqual(
+                    bundler.build_options(receipt),
+                    ["--revision", str(revision), "--jobs", "2", "--matrix-policy", policy],
+                )
+
+    def test_source_rebuild_rejects_unknown_profile(self) -> None:
+        for change in (
+            {"firmware_revision": 19147},
+            {"jobs": 0},
+            {"jobs": 5},
+            {"profile": {"matrix_policy": "implicit"}},
+        ):
+            receipt: dict[str, object] = {
+                "firmware_revision": 19148,
+                "jobs": 1,
+                "profile": {"matrix_policy": "auto"},
+                **change,
+            }
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                bundler.build_options(receipt)
+
+    def test_source_rebuild_rejects_missing_profile(self) -> None:
+        with self.assertRaises(TypeError):
+            bundler.build_options({})
+
+    def test_complete_rev17818_resources_are_accepted(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            receipt = build_fixture(root, 17818)
+            self.assertEqual(len(bundler.validate_binaries(root, receipt)), 30)
+
+    def test_self_consistent_modules_cannot_change_declared_revision(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            receipt = build_fixture(root, 17818)
+            receipt["firmware_revision"] = 19148
+            with self.assertRaisesRegex(ValueError, "firmware revision differs"):
+                bundler.validate_binaries(root, receipt)
+
     def test_public_include_fragment_retained_exactly(self) -> None:
         members: dict[str, bytes] = {}
         source = b"/* GPL include fragment */\nstatic int display_mode;\n"

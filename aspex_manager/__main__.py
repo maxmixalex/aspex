@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -107,6 +108,18 @@ def parser() -> argparse.ArgumentParser:
         recovery_parser.add_argument("--backup", type=Path, required=True)
         if name == "finalizer-continue":
             recovery_parser.add_argument("--out", type=Path, required=True)
+    for operation in ("updater-prepare", "updater-deploy"):
+        updater_parser = commands.add_parser(
+            operation, help="execute an independently reviewed physical updater transaction"
+        )
+        updater_parser.add_argument("--config", type=Path, required=True)
+        updater_parser.add_argument("--admission", type=Path, required=True)
+        updater_parser.add_argument("--admission-sha256", required=True)
+        updater_parser.add_argument("--backup", type=Path, required=True)
+        updater_parser.add_argument("--journal", type=Path, required=True)
+        updater_parser.add_argument("--trace", type=Path, required=True)
+        if operation == "updater-deploy":
+            updater_parser.add_argument("--job-sha256", required=True)
     restore_parser = commands.add_parser(
         "restore", help="restore selected Program sources from a backup"
     )
@@ -169,6 +182,25 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.model and args.command in ("probe", "backup", "restore"):
             raise ValueError("This command uses physical USB; omit --model or use the model UI")
+        if args.command in ("updater-prepare", "updater-deploy"):
+            if args.model:
+                raise ValueError(
+                    "The Windows updater requires the separately admitted physical device; omit --model"
+                )
+            from aspex_manager.deployment import run
+
+            print_json(
+                run(
+                    args.config,
+                    args.admission,
+                    args.admission_sha256,
+                    args.backup,
+                    args.journal,
+                    args.trace,
+                    job_sha256=getattr(args, "job_sha256", None),
+                )
+            )
+            return 0
         if args.command in ("finalizer-verify", "finalizer-continue"):
             from aspex_manager.recovery import prepare_continuation, verify_recovery
 
@@ -233,4 +265,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    multiprocessing.freeze_support()
     raise SystemExit(main())

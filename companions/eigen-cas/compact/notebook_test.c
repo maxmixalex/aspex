@@ -24,6 +24,9 @@ static unsigned live, peak, handles, open_calls, free_sectors = 4096;
 static unsigned dirty, host_owned, fail_alloc, fail_free, fail_close, absent;
 static unsigned write_calls, read_calls, fail_write, fail_read;
 static unsigned fail_persistent_close;
+static unsigned deny_preferred_cache, preferred_cache_bytes, preferred_denials, allocation_calls;
+static ax_i32 transient_error;
+static struct axp_stats preferred_stats, compact_stats;
 static const char* names[] = {"history2.0.cas", "history2.1.cas", "history.0.cas", "history.1.cas"};
 static ax_u32 ui_keys[2];
 static unsigned ui_key_count, ui_key_at, ui_epochs;
@@ -44,6 +47,11 @@ static ax_u32 key_wait(ax_u32 wait) {
 }
 static void* allocate(void* context, ax_u32 bytes) {
   assert(context == (void*)1);
+  ++allocation_calls;
+  if (deny_preferred_cache && bytes == preferred_cache_bytes) {
+    ++preferred_denials;
+    return NULL;
+  }
   if (fail_alloc) {
     --fail_alloc;
     return NULL;
@@ -78,6 +86,8 @@ static ax_status release(void* context, void* pointer) {
 }
 static ax_i32 open_file(void* context) {
   assert(context == (void*)1 && !temporary);
+  if (transient_error)
+    return transient_error;
   temporary = tmpfile();
   assert(temporary);
   ++handles;
@@ -372,7 +382,95 @@ static void typed_history_migration(void) {
   assert(!cas_notebook_close(&book) && !handles && !live);
   assert(!remove(names[0]) && !remove(names[3]));
 }
+static void cache_working_set(void) {
+  const struct axp_config config = {sizeof(config), CAS_NOTEBOOK_LOGICAL_BYTES, 512,
+                                    CAS_NOTEBOOK_COUNT + 1u, 8192};
+  assert(!axp_required_ram(&config, &preferred_cache_bytes));
+  assert(preferred_cache_bytes > 2048 && preferred_cache_bytes <= 8192);
+  for (unsigned small = 0; small < 2; ++small) {
+    deny_preferred_cache = small;
+    struct cas_notebook book = {0};
+    assert(!cas_notebook_open(&book, &api));
+    for (unsigned i = 0; i < CAS_NOTEBOOK_COUNT; ++i) {
+      memcpy(value.expression, "0+1", sizeof("0+1"));
+      value.expression[0] = (char)('0' + i);
+      memcpy(value.answer, "1\n", sizeof("1\n"));
+      value.answer[0] = (char)('1' + i);
+      memcpy(definitions, "last=quote(1)\n", sizeof("last=quote(1)\n"));
+      definitions[11] = (char)('1' + i);
+      assert(!cas_notebook_append(&book, &value, definitions));
+    }
+    assert(!cas_notebook_save(&book) && book.generation == 1);
+    assert(!cas_notebook_close(&book) && !handles && !live);
+    assert(!cas_notebook_load(&book, &api) && book.count == CAS_NOTEBOOK_COUNT);
+    strcpy(value.expression, "1+1");
+    strcpy(value.answer, "2\n");
+    strcpy(definitions, "last=quote(2)\n");
+    assert(!cas_notebook_append(&book, &value, definitions));
+    assert(!cas_notebook_save(&book) && book.generation == 2);
+    assert(!cas_notebook_history(&book, &recalled.command_history));
+    assert(recalled.command_history.count == CAS_NOTEBOOK_COUNT &&
+           !strcmp(recalled.command_history.entry[CAS_NOTEBOOK_COUNT - 1u], "1+1"));
+    assert(!cas_notebook_recall_at(&book, CAS_NOTEBOOK_COUNT - 1u, &recalled, restored, 1));
+    assert(!strcmp(recalled.expression, value.expression) &&
+           !strcmp(recalled.answer, value.answer) && !strcmp(restored, definitions));
+    struct axp_stats* stats = small ? &compact_stats : &preferred_stats;
+    stats->size = sizeof(*stats);
+    assert(!axp_get_stats(book.store, stats));
+    assert(stats->logical_bytes == CAS_NOTEBOOK_LOGICAL_BYTES && !stats->pinned_pages);
+    if (small) {
+      assert(stats->cache_pages == 1 && stats->allocated_ram_bytes <= 2048 && stats->page_reads &&
+             stats->page_writes);
+    } else {
+      assert(stats->cache_pages == CAS_NOTEBOOK_COUNT + 1u &&
+             stats->allocated_ram_bytes == preferred_cache_bytes && !stats->page_reads &&
+             stats->page_writes == CAS_NOTEBOOK_COUNT + 1u);
+      /* Preferred RAM is a cache, never a record-size limit. */
+      memset(value.expression, '7', CAS_EXPRESSION_BYTES - 1u);
+      value.expression[CAS_EXPRESSION_BYTES - 1u] = 0;
+      memset(value.answer, '8', sizeof(value.answer) - 1u);
+      value.answer[sizeof(value.answer) - 1u] = 0;
+      memset(definitions, 'v', sizeof(definitions) - 1u);
+      definitions[sizeof(definitions) - 1u] = 0;
+      assert(!cas_notebook_append(&book, &value, definitions));
+      assert(!cas_notebook_save(&book) && book.generation == 3);
+      assert(!cas_notebook_close(&book) && !handles && !live);
+      assert(!cas_notebook_load(&book, &api) && book.count == CAS_NOTEBOOK_COUNT);
+      assert(!cas_notebook_recall_at(&book, CAS_NOTEBOOK_COUNT - 1u, &recalled, restored, 1));
+      assert(!strcmp(recalled.expression, value.expression) &&
+             !strcmp(recalled.answer, value.answer) && !strcmp(restored, definitions));
+    }
+    assert(!cas_notebook_close(&book) && !handles && !live);
+    assert(!remove(names[0]) && !remove(names[1]));
+  }
+  deny_preferred_cache = 0;
+  struct cas_notebook book = {0};
+  fail_alloc = 1;
+  assert(!cas_notebook_open(&book, &api));
+  struct axp_stats stats = {.size = sizeof(stats)};
+  assert(!axp_get_stats(book.store, &stats) && stats.cache_pages == 1);
+  assert(!cas_notebook_close(&book) && !handles && !live);
+  fail_alloc = 2;
+  assert(cas_notebook_open(&book, &api) == AX_E_RESOURCE && !book.store && !book.api && !handles &&
+         !live);
+  unsigned calls = allocation_calls;
+  transient_error = AX_E_IO;
+  assert(cas_notebook_open(&book, &api) == AX_E_IO && !book.store && !book.api && !handles &&
+         !live && allocation_calls == calls + 1u);
+  calls = allocation_calls;
+  transient_error = AX_E_RESOURCE;
+  fail_free = 1;
+  assert(cas_notebook_open(&book, &api) == AX_E_RESOURCE && book.store && book.api == &api &&
+         !handles && live == preferred_cache_bytes && allocation_calls == calls + 1u);
+  transient_error = 0;
+  assert(!cas_notebook_close(&book) && !book.store && !book.api && !handles && !live);
+  /* Keep every existing long-record/fault position on the actual compact
+   * fallback; admission to the preferred cache is denied, not simulated. */
+  deny_preferred_cache = 1;
+  open_calls = 0;
+}
 int main(void) {
+  cache_working_set();
   struct cas_notebook book = {0};
   assert(!cas_notebook_close(&book));
   book.pending_release = &book;
@@ -550,13 +648,20 @@ int main(void) {
          "\"repeated_lifecycles\":16,\"ui_epochs_without_retained_owners\":9,"
          "\"failed_ui_cleanup_blocks_evaluation\":true,\"persistent_generation_crc_fallback\":true,"
          "\"typed_format_migration\":true,"
+         "\"preferred_cache_bytes\":%u,\"preferred_ram_bytes\":%u,"
+         "\"preferred_page_reads\":%u,\"preferred_page_writes\":%u,"
+         "\"compact_working_set_reads\":%u,\"compact_working_set_writes\":%u,"
+         "\"preferred_allocation_denials\":%u,"
          "\"cache_bytes\":%u,\"library_ram_bytes\":%u,\"logical_bytes\":%u,"
          "\"page_reads\":%u,\"page_writes\":%u,\"read_bytes\":%u,\"write_bytes\":%u,"
          "\"provider_peak_bytes\":%u,\"final_allocations_bytes\":%u,\"final_files\":%u,"
          "\"original_os_execution\":false,\"physical_hardware_execution\":false}\n",
-         appended, fault_cases, save_faults, stats.cache_bytes, stats.allocated_ram_bytes,
-         stats.logical_bytes, stats.page_reads, stats.page_writes, stats.read_bytes,
-         stats.write_bytes, peak, live, handles);
+         appended, fault_cases, save_faults, preferred_stats.cache_bytes,
+         preferred_stats.allocated_ram_bytes, preferred_stats.page_reads,
+         preferred_stats.page_writes, compact_stats.page_reads, compact_stats.page_writes,
+         preferred_denials, stats.cache_bytes, stats.allocated_ram_bytes, stats.logical_bytes,
+         stats.page_reads, stats.page_writes, stats.read_bytes, stats.write_bytes, peak, live,
+         handles);
 #else
   extern struct axp_stats cas_notebook_stats;
   extern unsigned cas_notebook_peak;

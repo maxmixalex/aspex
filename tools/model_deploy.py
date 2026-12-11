@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import NotRequired, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from firmware.compatibility import profile_path
 from firmware.delta_image import SECTOR_BYTES, DeltaPlan, SectorRange, plan, ranges
 from migration.receipt import validate_model_receipt
 from migration.terminal_receipt import SCHEMA as TERMINAL_SCHEMA
@@ -33,6 +34,7 @@ from tools.model_deploy_journal import (
     Directory,
     Journal,
     TargetProof,
+    canonical,
     execute,
     inventory,
     validate_target_proof,
@@ -295,7 +297,18 @@ def main() -> int:
         type=Path,
         help="Matching bootstrap/build.py build.json (create only)",
     )
+    parser.add_argument(
+        "--nand-profile",
+        choices=("k9f1g08u0d-cs0", "h27u1g8f2b-cs0"),
+        default="k9f1g08u0d-cs0",
+    )
+    parser.add_argument(
+        "--chip-id",
+        type=lambda value: int(value, 0),
+        choices=(0x37B00000, 0x37B00001, 0x37B00002),
+    )
     args = parser.parse_args()
+    hardware = {"nand_profile": args.nand_profile, "chip_id": args.chip_id}
     journal_path = args.journal_create or args.journal_resume
     if bool(args.journal_resume) != bool(args.journal_sha256):
         parser.error("--journal-resume requires --journal-sha256, which is only valid with resume")
@@ -370,14 +383,18 @@ def main() -> int:
         ROOT / "firmware/compatibility.py",
         ROOT / "firmware/host_load.py",
         ROOT / "firmware/sb_gate.py",
-        ROOT / "firmware/profiles/rev19148.json",
+        profile_path(proposed["target"]["revision"]),
         ROOT / "firmware/updater_metadata.json",
         ROOT / "emulator/sources.lock.json",
     ]
 
     def current_bindings() -> dict[str, str]:
         result = {str(path.relative_to(ROOT)): digest(path) for path in source_paths}
-        result.update(updater=digest(args.updater), model=digest(args.binary))
+        result.update(
+            updater=digest(args.updater),
+            model=digest(args.binary),
+            model_hardware=sha(canonical(hardware)),
+        )
         if args.binary_receipt:
             result["model_receipt"] = digest(args.binary_receipt)
         return result
@@ -400,6 +417,7 @@ def main() -> int:
                     current_bindings() != bindings
                     or report["updater_sha256"] != bindings["updater"]
                     or report["qemu_sha256"] != bindings["model"]
+                    or report.get("model_hardware") != hardware
                     or report["candidate_sha256"] != sha(target)
                     or digest(args.base) != sha(base)
                 ):
@@ -473,6 +491,9 @@ def main() -> int:
         "--out",
         str(args.out),
     ]
+    argv.extend(["--nand-profile", args.nand_profile])
+    if args.chip_id is not None:
+        argv.extend(["--chip-id", hex(args.chip_id)])
     for flag in ("binary_receipt", "library_path"):
         value = getattr(args, flag)
         if value:
@@ -482,6 +503,7 @@ def main() -> int:
         "offline_plan": proposed,
         "original_data_volume_formatted": False,
         "physical_device_write": False,
+        "model_hardware": hardware,
         "sources": {
             str(path.relative_to(ROOT)): digest(path)
             for path in [
@@ -492,7 +514,7 @@ def main() -> int:
                 ROOT / "catalog/tools/build_hooks.py",
                 ROOT / "firmware/compatibility.py",
                 ROOT / "firmware/host_load.py",
-                ROOT / "firmware/profiles/rev19148.json",
+                profile_path(proposed["target"]["revision"]),
             ]
         },
     }

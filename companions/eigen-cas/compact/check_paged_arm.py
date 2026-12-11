@@ -66,7 +66,7 @@ CASES = (
     (6, "cancelled", 32768, False),
     (0, "8\n", 32768, False),
     (1, "paged matrix cleanup failed", 32768, False),
-    (0, "16777216\n", 21500, True),
+    (0, "16777216\n", 21500, False),
     (0, "16777216\n", 32768, True),
 )
 
@@ -191,7 +191,7 @@ def execute(build: Path, output: Path, comparison: bool = False) -> dict[str, An
             raise RuntimeError("Ordinary evaluation failed to release its owner")
         if (
             not comparison
-            and count in (20, 21, 22, 24)
+            and count in (20, 21, 22, 24, 25)
             and (row["reads"] or row["writes"] or row["closes"])
         ):
             raise RuntimeError("Resident matrix unexpectedly used a transient file")
@@ -226,6 +226,7 @@ def execute(build: Path, output: Path, comparison: bool = False) -> dict[str, An
         and first >= 32
         and not scalar("fixture_live")
         and not scalar("fixture_file_open")
+        and scalar("paged_allocation_refusals") == (0 if comparison else 2)
     )
     report = {
         "status": "PASS" if passed else "FAIL",
@@ -249,6 +250,7 @@ def execute(build: Path, output: Path, comparison: bool = False) -> dict[str, An
         "file_handles_live_at_return": scalar("fixture_file_open"),
         "runner_sha256": sha(Path(__file__)),
         "completed_cases": len(records),
+        "allocation_failure_injections": scalar("paged_allocation_refusals"),
         "matrix_policy": policy,
         "matrix_comparison": comparison,
         "cases": records,

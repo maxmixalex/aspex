@@ -31,7 +31,6 @@ from aspex_manager.windows import (
     integer,
     native_loader,
 )
-from firmware.sb_gate import inspect
 from tools.json_data import load_object
 from tools.usb_journal import EventJournal
 
@@ -595,6 +594,8 @@ class WindowsReadOnly:
         """Read each expected SB span and its FF sector padding, never write it."""
         # Validate the supplied reference before any device command. This gate
         # checks the existing model SB format/key only, not physical acceptance.
+        from firmware.sb_gate import inspect
+
         inspect(expected, {})
         records: list[dict[str, object]] = []
         try:
@@ -633,6 +634,8 @@ class WindowsReadOnly:
 
 
 def readback_plan(metadata: Metadata, expected: bytes) -> dict[str, object]:
+    from firmware.sb_gate import inspect
+
     gate: dict[str, object] = {}
     inspect(expected, gate)
     systems = metadata.systems()

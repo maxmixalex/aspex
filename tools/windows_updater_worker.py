@@ -10,6 +10,7 @@ from __future__ import annotations
 import multiprocessing
 import struct
 import threading
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import asdict
 from multiprocessing.process import BaseProcess
@@ -21,6 +22,14 @@ from tools.windows_updater import MAX_TRANSFER, Endpoint, StorageApi, read_comma
 MAX_IDENTITY = 2 * 65536 + 12 + 8 + 16
 DEADLINE_MS = 15000  # SPT requests themselves retain their existing 10-second timeout.
 HANDLE_TOKEN = 1  # Not a native handle; the parent cannot name a different device.
+
+
+class UnconfirmedWorkerExitError(OSError):
+    """Keep outer backup/journal owners while this child may still perform I/O."""
+
+    def __init__(self, owner: WindowsReadWorker) -> None:
+        self.owner = owner
+        super().__init__("Worker has not exited; all deployment owners are retained")
 
 
 def _worker(pipe: _Pipe, endpoint: Endpoint) -> None:
@@ -91,6 +100,7 @@ class WindowsReadWorker:
         self._failed = False
         self._closed = False
         self._opened = False
+        self._exit_confirmed = True
         self._process: BaseProcess | None = None
         self._pipe: _Pipe | None = None
         self._job = _Job()
@@ -99,8 +109,10 @@ class WindowsReadWorker:
             context = multiprocessing.get_context("spawn")
             parent, child = context.Pipe(duplex=True)
             self._pipe = parent
-            process = context.Process(target=_worker, args=(child, endpoint), daemon=True)
+            target, arguments = self._process_spec(child)
+            process = context.Process(target=target, args=arguments, daemon=True)
             self._process = process
+            self._exit_confirmed = False
             process.start()
             child.close()
             if process.pid is None:
@@ -111,11 +123,22 @@ class WindowsReadWorker:
             )
             self._exchange(b"G", 0)
         except BaseException:
-            if child is not None:
-                child.close()
             self._failed = True
-            self._shutdown(False)
+            try:
+                if child is not None:
+                    child.close()
+            finally:
+                self._shutdown(False)
             raise
+
+    def _process_spec(self, child: _Pipe) -> tuple[Callable[..., None], tuple[object, ...]]:
+        return _worker, (child, self._endpoint)
+
+    def abort(self) -> None:
+        if threading.get_ident() != self._owner:
+            raise OSError("Only the worker owner may abort")
+        self._failed = True
+        self._shutdown(False)
 
     def _require(self, handle: int | None = None) -> None:
         if self._closed or self._failed or threading.get_ident() != self._owner:
@@ -198,10 +221,13 @@ class WindowsReadWorker:
                     process.join(1)
                 if process.is_alive():
                     raise OSError("Updater worker has not exited; retain owner and partial trace")
+                self._exit_confirmed = True
                 if graceful and process.exitcode != 0:
                     raise OSError(f"Updater worker exit {process.exitcode}; no success receipt")
                 process.close()
                 self._process = None
+            if not self._exit_confirmed:
+                raise OSError("Spawned worker has no confirmed termination")
             if self._pipe is not None:
                 self._pipe.close()
                 self._pipe = None
@@ -211,8 +237,10 @@ class WindowsReadWorker:
                 self._journal.append(
                     "transactions", [{"kind": "updater-worker-closed", "exit_code": 0}]
                 )
-        except BaseException:
+        except BaseException as error:
             self._failed = True
+            if not self._exit_confirmed:
+                raise UnconfirmedWorkerExitError(self) from error
             raise
 
     def endpoints(self) -> tuple[Endpoint, ...]:

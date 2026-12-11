@@ -19,7 +19,6 @@ from typing import Protocol
 from finalizer.admission import Admission, validate_control_proof
 from migration.msc_format import sync_directory
 from migration.removal_protocol import Binding
-from migration.terminal_receipt import terminal_frame
 from tools.json_data import list_value, load_object, object_value, str_value
 
 MAGIC = 0x314F4641
@@ -122,6 +121,8 @@ def read_evidence(
     proof = session.exchange(2, 1)
     if sha(report) != info[112:144].hex() or sha(proof) != info[144:176].hex():
         raise ValueError("Actual terminal payload differs from the device INFO hashes")
+    from migration.terminal_receipt import terminal_frame
+
     _, facts = terminal_frame(report, admission, precontrol=admission.control_proof is None)
     validate_control_proof(proof, admission.ready_record)
     if proof[64:576] != report[256:768]:

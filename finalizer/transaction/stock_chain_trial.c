@@ -149,12 +149,20 @@ int32_t ax_stock_chain_trial(void) {
       recorded(4, 0);
       continue;
     }
-    if (s->raw[11] & 0x18u) {
+    if (s->raw[11] & 0x08u) {
       status = AX_REMOVAL_E_CONFLICT;
       break;
     }
     uint32_t cluster = (uint32_t)s->raw[26] | (uint32_t)s->raw[27] << 8 |
                        (uint32_t)s->raw[20] << 16 | (uint32_t)s->raw[21] << 24;
+    uint32_t directory = s->raw[11] & 0x10u;
+    /* A directory's zero size does not mean an empty allocation chain. This
+     * read-only root census records its raw identity and complete own chain;
+     * it neither traverses children nor grants removal/inventory admission. */
+    if (directory && (!cluster || word(s->raw + 28))) {
+      status = AX_REMOVAL_E_CONFLICT;
+      break;
+    }
     status = ax_stock_chain_collect(&s->chain, cluster, word(s->raw + 28),
                                     ax_stock_chain_trial_links, TRIAL_LINKS);
 #ifdef ASPEX_STOCK_PRODUCER_FENCE
@@ -165,7 +173,8 @@ int32_t ax_stock_chain_trial(void) {
     s->count = s->chain.count;
     if (recorded(4, status))
       break;
-    ++s->files;
+    if (!directory)
+      ++s->files;
   }
   if (s->index == 65536u && !status)
     status = AX_REMOVAL_E_RANGE;

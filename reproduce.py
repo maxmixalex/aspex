@@ -166,6 +166,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stock", type=Path, help="Exact original firmware.sb for --revision")
     parser.add_argument("--revision", type=int, choices=(19148, 17818), default=19148)
+    parser.add_argument("--model-only-native", action="store_true")
     parser.add_argument(
         "--out", type=Path, required=True, help="New directory for all build artifacts and logs"
     )
@@ -182,6 +183,8 @@ def main() -> int:
     )
     args = parser.parse_args()
     native = args.profile == "native-qualification"
+    if args.model_only_native and (args.revision != 17818 or not native):
+        parser.error("--model-only-native requires Rev17818 and --profile native-qualification")
     if native and (
         args.runtime_version is None or not 0x30100 <= args.runtime_version <= 0xFFFFFFFF
     ):
@@ -220,6 +223,10 @@ def main() -> int:
         "physical_device_write": False,
         "build_profile": args.profile,
     }
+    model_arguments = ("--model-only-native",) if args.model_only_native else ()
+    if args.model_only_native:
+        receipt["native_admission"] = "ordinary-model-only"
+        receipt["physical_device_admission"] = False
     environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", LC_ALL="C")
 
     def save() -> None:
@@ -264,6 +271,7 @@ def main() -> int:
             out / "runtime",
             "--revision",
             str(args.revision),
+            *model_arguments,
             *(
                 (*NATIVE_RUNTIME_ARGUMENTS, "--version", hex(args.runtime_version))
                 if native
@@ -271,6 +279,8 @@ def main() -> int:
             ),
         )
         core = load_object(out / "runtime-build/build.json")
+        if args.model_only_native and core.get("native_admission") != "ordinary-model-only":
+            raise ValueError("Runtime lost its model-only build scope")
         if core.get("firmware_revision") != args.revision:
             raise ValueError("Runtime build receipt has a different firmware revision")
         if native:
@@ -288,11 +298,19 @@ def main() -> int:
             out / "bootstrap",
             "--recovery-runtime",
             out / "runtime/aspex-runtime.axrt",
+            *(
+                ("--recovery-runtime-build", out / "runtime-build/build.json")
+                if args.model_only_native
+                else ()
+            ),
             "--revision",
             str(args.revision),
+            *model_arguments,
             *(("--experimental-home-input",) if native else ()),
         )
         bootstrap = load_object(out / "bootstrap/build.json")
+        if args.model_only_native and bootstrap.get("native_admission") != "ordinary-model-only":
+            raise ValueError("Bootstrap lost its model-only build scope")
         if (
             bootstrap.get("stock_revision") != args.revision
             or bootstrap.get("original_firmware_sha256") != profile["original_sb_sha256"]
@@ -322,9 +340,15 @@ def main() -> int:
                 out / "archive-helper",
                 "--revision",
                 str(args.revision),
+                *model_arguments,
             ],
         )
         archive_helper = load_object(out / "archive-helper/build.json")
+        if (
+            args.model_only_native
+            and archive_helper.get("native_admission") != "ordinary-model-only"
+        ):
+            raise ValueError("Archive helper lost its model-only build scope")
         if archive_helper.get("firmware_revision") != args.revision:
             raise ValueError("Archive helper build receipt has a different firmware revision")
         receipt["archive_helper"] = {

@@ -2,7 +2,8 @@
 
 import json
 import unittest
-from unittest.mock import MagicMock
+from typing import cast
+from unittest.mock import MagicMock, call, patch
 
 from tools.model_protocol import QMP
 
@@ -37,3 +38,23 @@ class QMPShutdown(unittest.TestCase):
         self.assertEqual(qmp.events, [{"event": "SHUTDOWN"}])
         self.assertIsNone(qmp.shutdown_fragment)
         self.assertIsNone(self.transport(b"").command("quit"))
+
+
+class QMPBuffering(unittest.TestCase):
+    def test_command_is_flushed_before_waiting_for_reply(self) -> None:
+        qmp = QMPShutdown().transport(b'{"return": {"status": "running"}}\n')
+        self.assertEqual(qmp.command("query-status"), {"status": "running"})
+        cast(MagicMock, qmp.file).assert_has_calls(
+            [call.write(b'{"execute": "query-status"}\n'), call.flush(), call.readline()]
+        )
+
+    def test_handshake_uses_buffered_socket_and_flushes_capabilities(self) -> None:
+        sock = MagicMock()
+        sock.makefile.return_value.readline.side_effect = [b'{"QMP": {}}\n', b'{"return": {}}\n']
+        with patch("tools.model_protocol.socket.socket", return_value=sock):
+            qmp = QMP(1234, MagicMock())
+        sock.makefile.assert_called_once_with("rwb", buffering=8192)
+        self.assertEqual(qmp.greeting, {"QMP": {}})
+        sock.makefile.return_value.assert_has_calls(
+            [call.write(b'{"execute": "qmp_capabilities"}\n'), call.flush(), call.readline()]
+        )
