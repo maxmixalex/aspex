@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import struct
+import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -11,7 +13,7 @@ from unittest.mock import patch
 
 from finalizer.admission import Admission
 from migration.removal_protocol import ZERO, Binding, Phase, Record, encode
-from migration.terminal_receipt import terminal_frame
+from migration.terminal_receipt import terminal_frame, verify_semantic_header
 from tools.axrt import RuntimeMetadata
 from tools.model_deploy import validate_removal_inputs
 
@@ -51,6 +53,60 @@ def frame_fixture() -> tuple[bytes, Admission]:
 
 
 class TerminalReceiptTests(unittest.TestCase):
+    def test_semantic_header_requires_unchanged_external_report_and_source_bytes(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aspex-semantic-bind-") as temporary:
+            root = Path(temporary)
+            (root / "native").mkdir()
+            paths = {
+                "backup_receipt": root / "receipt.json",
+                "backup_native_manifest": root / "native/manifest.jsonl",
+                "post_capture": root / "capture.json",
+                "post_independent_audit": root / "audit.json",
+                "catalog_mutation": root / "catalog.json",
+            }
+            for name, path in paths.items():
+                path.write_text(name + "\n")
+            report = {
+                "schema": "aspex.finalizer.archived-native-save-comparison.v1",
+                "verified": True,
+                "semantic": {
+                    "verified": True,
+                    "canonical_entry_absent": True,
+                    "retained_names_exact": True,
+                    "all_nonsettings_contents_and_attributes_exact": True,
+                    "all_retained_attributes_exact": True,
+                    "settings": {"verified": True},
+                },
+                "source_files": {
+                    name: {
+                        "path": str(path),
+                        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                    }
+                    for name, path in paths.items()
+                },
+            }
+            path = root / "semantic.json"
+            path.write_text(json.dumps(report))
+            fields = {
+                "schema": "aspex.finalizer.semantic-header.v1",
+                "full_report_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                "backup_receipt_sha256": hashlib.sha256(
+                    paths["backup_receipt"].read_bytes()
+                ).hexdigest(),
+                "f5_capture_manifest_sha256": hashlib.sha256(
+                    paths["post_capture"].read_bytes()
+                ).hexdigest(),
+            }
+            header = (json.dumps(fields, sort_keys=True, separators=(",", ":")) + "\n").encode()
+            verify_semantic_header(path, header, root)
+            with self.assertRaises(ValueError):
+                verify_semantic_header(path, header.replace(b"\n", b""), root)
+            with self.assertRaises(ValueError):
+                verify_semantic_header(path, header, root / "different-backup")
+            paths["post_capture"].write_text("changed after the reviewed comparison\n")
+            with self.assertRaisesRegex(ValueError, "source changed"):
+                verify_semantic_header(path, header, root)
+
     def test_complete_typed_zero_frame_is_decoded_without_granting_restore(self) -> None:
         raw, admission = frame_fixture()
         record, facts = terminal_frame(raw, admission)

@@ -1,0 +1,353 @@
+"""Observe the two immutable model finalizer stages without guest writes.
+
+Only passive hardware stops, actual reads and ordinary resumes are used after
+SB boot. A successful stage7 control proof is fsynced and reopened outside the
+NAND before this process closes the model without SAVE. Stage9 is separately
+admitted by the immutable continuation package and stock-restoration receipt.
+"""
+
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import json
+import os
+import re
+import struct
+from contextlib import ExitStack
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+from emulator import linux_usb, ui
+from finalizer.admission import parse, relocated_image, validate_control_proof
+from finalizer.observe_journal_trial import seed_identity
+from finalizer.profile import ENTRY
+from migration.msc_archive import verify_backup
+from migration.msc_format import sync_directory
+from migration.removal_protocol import Binding
+from migration.terminal_receipt import symbols_and_image, terminal_frame, verify_native_wire
+from tools.model_checkpoint import digest
+from tools.model_identity import check_model
+from tools.model_protocol import QMP as PROTOCOL_QMP
+from tools.model_protocol import RunStop, port
+from tools.run_resources import atomic_json
+
+USB_INPUTS = (
+    "set_irq_in /machine/soc/pinctrl pin 60 1",
+    "set_irq_in /machine/soc/usbphy host-connected 0 0",
+    "set_irq_in /machine/soc/power vbus-present 0 0",
+)
+
+
+def require(value: bool, message: str) -> None:
+    if not value:
+        raise ValueError(message)
+
+
+def run(args: argparse.Namespace) -> dict[str, Any]:
+    image = json.loads((args.image / "candidate.json").read_text())
+    candidate = args.image / "aspex-finalizer-model-only-rev19148.sb"
+    package_bytes = (args.image / "admission.bin").read_bytes()
+    admission = parse(package_bytes)
+    require(
+        image["schema"] == "aspex.finalizer.native-model-image.v2"
+        and image["candidate_sha256"] == digest(candidate)
+        and image["admission_sha256"] == admission.sha256,
+        "Immutable candidate identity changed",
+    )
+    component = Path(image["component_directory"])
+    build = json.loads((component / "build.json").read_text())
+    require(
+        digest(component / "build.json") == image["component_receipt_sha256"],
+        "Resident build receipt changed",
+    )
+    for name, expected in build["sources"].items():
+        require(
+            digest(component / "source-snapshot" / name) == expected,
+            "Frozen component source changed",
+        )
+    sy = symbols_and_image(component / "purge-core.elf", admission)
+    model = check_model(args.binary, args.binary_receipt, require_usb_inputs=True)
+    seed = seed_identity(args.seed, args.installation_report, digest(candidate))
+    backup = verify_backup(args.backup)
+    require(
+        digest(args.backup / "receipt.json")
+        == admission.ready_record.hashes[Binding.BACKUP_RECEIPT].hex(),
+        "Actual reopened external backup receipt differs",
+    )
+    report: dict[str, Any] = {
+        "schema": "aspex.finalizer.native-terminal.v2",
+        "candidate_sha256": digest(candidate),
+        "seed_sha256": seed["raw_sha256"],
+        "qemu_sha256": digest(args.binary),
+        "admission_sha256": admission.sha256,
+        "model_identity": model,
+        "backup_verification": backup,
+        "preflight_only": not args.execute,
+    }
+    if not args.execute:
+        return report
+
+    class CompleteError(Exception):
+        pass
+
+    inputs: list[str] = []
+
+    class RSP(ui.BootRSP):
+        def __init__(self, p: int, out: Path) -> None:
+            super().__init__(p, out)
+            self.base = 0
+            self.ready = image["symbols"]["ax_finalizer_loaded"] & ~1
+            self.loader_park = image["symbols"]["ax_finalizer_loader_park"] & ~1
+            self.park = 0
+            self.bp(ENTRY)
+            self.bp(self.ready)
+            self.bp(self.loader_park)
+
+        def pool(self) -> dict[str, Any]:
+            pointer = self.word(0x57D8)
+            require(0x1000 <= pointer <= 0x80000 - 28 and pointer % 4 == 0, "Pool pointer")
+            raw = self.read(pointer, 28)
+            bits = self.read(0x1D1C4, 16)
+            highest, free, unlocked = struct.unpack_from("<3H", raw, 16)
+            require(
+                struct.unpack_from("<2I", raw) == (0x1D1B4, 0x1D1C4)
+                and highest == 74
+                and max(free, unlocked) <= 75
+                and sum(bool(int.from_bytes(bits, "little") & (1 << i)) for i in range(75))
+                + unlocked
+                == 75,
+                "Original physical pool identity/count changed",
+            )
+            return {
+                "pointer": pointer,
+                "descriptor_hex": raw.hex(),
+                "locked_bitmap_hex": bits.hex(),
+                "not_locked": unlocked,
+                "free": free,
+                "wire_seq": self.seq,
+            }
+
+        def command(self, body: str) -> str:
+            if self.sealed:
+                allowed = (
+                    body in {"?", "g", "c", "s"}
+                    or re.fullmatch(r"p[0-9a-f]+|[Zz]1,[0-9a-f]+,2", body) is not None
+                )
+                match = re.fullmatch(r"m([0-9a-f]+),([0-9a-f]+)", body)
+                if match:
+                    address, count = (int(v, 16) for v in match.groups())
+                    allowed = 0 < count <= 1024 and address + count <= 0x80000000
+                require(allowed, "Unreviewed sealed RSP operation")
+            return super().command(body)
+
+        def run(self, seconds: float) -> RunStop:
+            while True:
+                stop = super().run(seconds)
+                pc = self.reg(15)
+                if pc == ENTRY:
+                    require("entry" not in report, "Native entry was reached twice")
+                    self.sealed = True
+                    report["entry"] = self.regs()
+                    report["entry_seq"] = self.seq
+                    require(report["entry"]["cpsr"] & 255 == 0x13, "Entry is not unmasked Main")
+                    report["early_pool"] = self.pool()
+                    self.bp(ENTRY, False)
+                    continue
+                if pc == self.ready:
+                    require("entry" in report and not self.base, "Unexpected loader boundary")
+                    registers = self.regs()
+                    self.base = registers["r0"]
+                    report["resident_pool"] = self.pool()
+                    require(report["resident_pool"]["not_locked"] >= 7, "Original reserve lost")
+                    expected = relocated_image(admission, self.base)
+                    require(
+                        registers["r1"] == image["resident_bytes"]
+                        and registers["r2"]
+                        == self.base + admission.code["image_bytes"] + admission.code["bss_bytes"]
+                        and registers["r3"] == len(package_bytes),
+                        "Actual resident owner extent differs",
+                    )
+                    require(
+                        self.read(self.base, len(expected)) == expected, "Relocated code differs"
+                    )
+                    report["resident"] = {"base": self.base, "wire_seq": self.seq}
+                    actual = self.read(registers["r2"], len(package_bytes))
+                    report["package_memory"] = {
+                        "address": registers["r2"],
+                        "wire_seq": self.seq,
+                        "raw_hex": actual.hex(),
+                    }
+                    require(actual == package_bytes, "Actual immutable evidence differs")
+                    self.park = self.base + sy["ax_finalizer_terminal_park"]
+                    self.bp(self.park)
+                    self.bp(self.ready, False)
+                    continue
+                if self.park and pc == self.park:
+                    report["park"] = self.regs()
+                    report["park_seq"] = self.seq
+                    address = self.base + sy["ax_finalizer_terminal_report"]
+                    raw = self.read(address, 1024)
+                    report["terminal"] = {
+                        "address": address,
+                        "wire_seq": self.seq,
+                        "raw_hex": raw.hex(),
+                    }
+                    terminal_frame(raw, admission, precontrol=admission.control_proof is None)
+                    guards = {}
+                    for side in ("low", "high"):
+                        value = self.read(self.base + sy["ax_purge_stack_guard_" + side], 16)
+                        guards[side] = self.seq
+                        require(
+                            value == bytes.fromhex("53505841") * 4, "Resident stack guard changed"
+                        )
+                    report["stack_guard_sequences"] = guards
+                    if admission.control_proof is None:
+                        address = self.base + sy["ax_finalizer_control_proof"]
+                        proof = self.read(address, 1024)
+                        report["control_proof_memory"] = {
+                            "address": address,
+                            "wire_seq": self.seq,
+                            "raw_hex": proof.hex(),
+                        }
+                        validate_control_proof(proof, admission.ready_record)
+                        target = args.out / "control-proof.bin"
+                        with target.open("xb") as stream:
+                            require(
+                                stream.write(proof) == len(proof),
+                                "Short external control-proof write",
+                            )
+                            stream.flush()
+                            os.fsync(stream.fileno())
+                        sync_directory(args.out)
+                        with target.open("rb") as stream:
+                            require(
+                                stream.read() == proof, "Reopened external control proof differs"
+                            )
+                        report["external_control_proof"] = {
+                            "path": str(target),
+                            "sha256": digest(target),
+                            "fsynced_and_reopened": True,
+                        }
+                    require(tuple(inputs) == USB_INPUTS, "Initial disconnected USB inputs differ")
+                    raise CompleteError
+                if pc == self.loader_park:
+                    report["loader_failure"] = self.regs()
+                    raise ValueError("Immutable loader rejected the resident allocation")
+                return stop
+
+    old_qtest = linux_usb.PhysicalUSB.qtest
+
+    class QMP(PROTOCOL_QMP):
+        def command(self, name: str, **arguments: object) -> object:
+            require(
+                name in {"qmp_capabilities", "cont", "query-status", "screendump", "quit"},
+                "Unreviewed QMP input",
+            )
+            require(
+                not arguments or (name == "screendump" and set(arguments) == {"filename"}),
+                "Unreviewed QMP arguments",
+            )
+            return super().command(name, **arguments)
+
+    def qtest(physical: linux_usb.PhysicalUSB, command: str) -> str:
+        require(
+            not physical.rsp.sealed and len(inputs) < 3 and command == USB_INPUTS[len(inputs)],
+            "Unreviewed physical input after startup",
+        )
+        inputs.append(command)
+        return old_qtest(physical, command)
+
+    changes = ExitStack()
+    changes.enter_context(patch.object(ui, "BootRSP", RSP))
+    changes.enter_context(patch.object(ui, "QMP", QMP))
+    changes.enter_context(patch.object(linux_usb.PhysicalUSB, "qtest", qtest))
+    panel = None
+    try:
+        panel = ui.Panel(
+            ui.PanelArguments(
+                binary=args.binary,
+                candidate=candidate,
+                seed=args.seed,
+                out=args.out,
+                library_path=args.libraries,
+                port=0,
+                boot_seconds=args.seconds,
+                hold_ms=30,
+                release_ms=30,
+                qtest_port=port(),
+            )
+        )
+        panel.boot()
+        raise ValueError("Native finalizer did not reach its terminal park")
+    except CompleteError:
+        report["status"] = "native-stage-closed"
+    except BaseException as error:
+        report["status"] = "failed"
+        report["error"] = repr(error)
+        raise
+    finally:
+        if panel:
+            panel.close()
+            report["panel"] = panel.report
+            report["closed"] = {
+                "process_exit": panel.report.get("exit_code"),
+                "normal_save": False,
+                "nand_sha256": panel.report.get("final_nand_sha256"),
+                "bytes": panel.report.get("nand_bytes"),
+            }
+        changes.close()
+        if args.out.exists():
+            wire = args.out / "rsp-wire.jsonl.gz"
+            if wire.exists():
+                h = hashlib.sha256()
+                count = 0
+                with gzip.open(wire, "rb") as stream:
+                    for line in stream:
+                        h.update(line)
+                        count += 1
+                report["wire_sha256"] = h.hexdigest()
+                report["wire_records"] = count
+            (args.out / "observer-source.py").write_bytes(Path(__file__).read_bytes())
+            atomic_json(args.out / "report.json", report)
+    require(
+        panel is not None
+        and panel.report["closed"] is True
+        and panel.report["exit_code"] == 0
+        and panel.report["seed_unchanged"] is True,
+        "Model did not close with its seed intact",
+    )
+    report["independent_wire"] = verify_native_wire(
+        report,
+        admission,
+        component / "purge-core.elf",
+        args.out / "rsp-wire.jsonl.gz",
+        precontrol=admission.control_proof is None,
+    )
+    atomic_json(args.out / "report.json", report)
+    return report
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in (
+        "image",
+        "seed",
+        "installation-report",
+        "binary",
+        "binary-receipt",
+        "libraries",
+        "backup",
+        "out",
+    ):
+        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--seconds", type=float, default=1200)
+    parser.add_argument("--execute", action="store_true")
+    result = run(parser.parse_args())
+    print(json.dumps({k: result.get(k) for k in ("status", "preflight_only", "error", "closed")}))
+
+
+if __name__ == "__main__":
+    main()

@@ -60,7 +60,7 @@ static struct session_fixture {
   struct ax_display_restore* pending_restore;
   int text_available;
   unsigned handoff_allocations, handoff_releases, handoff_live;
-  int handoff_fail, shell_active;
+  int handoff_fail, handoff_inline, shell_active;
   unsigned modules_live, modules_loaded, modules_unloaded;
   ax_u32 expected_language;
   int home_mode, home_capability, home_capture_error, home_parent_error, home_sync_error;
@@ -380,7 +380,8 @@ int32_t ax_platform_load(void* context, const char* path, const struct ax_api* a
   assert(context == fixture.parent && fixture.parent && api == &ax_services);
   assert(!image->allocation && !fixture.live);
   if (fixture.scenario == DEFERRED)
-    assert(!fixture.shell_active && !fixture.modules_live && fixture.handoff_live == 1);
+    assert(!fixture.shell_active && !fixture.modules_live &&
+           fixture.handoff_live == (fixture.handoff_inline ? 0u : 1u));
   int ordinary = !strcmp(path, "/Apps/Hello.axf");
   int diagnostic = !strcmp(path, "/Apps/Diagnostics.axf");
   assert(ordinary || diagnostic || !strcmp(path, "/Apps/Maintenance.axf"));
@@ -697,7 +698,12 @@ ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops)
         return AX_SHELL_LAUNCH;
       }
       char path[] = "/Apps/Hello.axf";
-      unsigned snapshot[] = {0x1234, 0x5678};
+      unsigned char snapshot[256];
+      for (unsigned i = 0; i < sizeof(snapshot); ++i)
+        snapshot[i] = (unsigned char)(i * 7u + 3u);
+      /* Exactly 128 combined bytes exercises the inline boundary; the same
+       * scenario also retains the unbounded existing dynamic fallback. */
+      unsigned bytes = fixture.handoff_inline ? 112u : sizeof(snapshot);
       assert(ops->defer_launch(NULL, path, snapshot, sizeof(snapshot)) == AX_E_ARGUMENT);
       assert(ops->defer_launch(ops->context, path, snapshot, 0) == AX_E_ARGUMENT);
       assert(ops->defer_launch(ops->context, path, snapshot, UINT32_MAX) == AX_E_ARGUMENT);
@@ -705,28 +711,39 @@ ax_status ax_shell_run(const struct ax_api* api, const struct ax_shell_ops* ops)
       assert(ops->defer_launch(ops->context, path, snapshot, sizeof(snapshot)) == AX_E_RESOURCE);
       assert(!fixture.handoff_live);
       fixture.handoff_fail = 0;
-      assert(ops->defer_launch(ops->context, path, snapshot, sizeof(snapshot)) == AX_OK);
-      assert(ops->defer_launch(ops->context, path, snapshot, sizeof(snapshot)) == AX_E_BUSY);
+      fixture.handoff_fail = fixture.handoff_inline; /* Small state needs no heap. */
+      assert(ops->defer_launch(ops->context, path, snapshot, bytes) == AX_OK);
+      assert(ops->defer_launch(ops->context, path, snapshot, bytes) == AX_E_BUSY);
+      fixture.handoff_fail = 0;
       /* Destroy bounded source arrays to prove the handoff owns copies. */
       // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
       memset(path, 'X', sizeof(path));
       // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
       memset(snapshot, 0, sizeof(snapshot));
     } else if (fixture.runs == 2) {
-      const unsigned expected[] = {0x1234, 0x5678};
-      assert(ops->resume_bytes == sizeof(expected) && fixture.handoff_live == 1);
-      assert(!memcmp(ops->resume, expected, sizeof(expected)));
+      unsigned char expected[256];
+      for (unsigned i = 0; i < sizeof(expected); ++i)
+        expected[i] = (unsigned char)(i * 7u + 3u);
+      unsigned bytes = fixture.handoff_inline ? 112u : sizeof(expected);
+      assert(ops->resume_bytes == bytes &&
+             fixture.handoff_live == (fixture.handoff_inline ? 0u : 1u));
+      assert(!memcmp(ops->resume, expected, bytes));
       assert(ops->launch_status == AX_OK && ops->launch_result == 42);
-      unsigned snapshot = 0x4321;
-      assert(ops->defer_launch(ops->context, "/Apps/Hello.axf", &snapshot, sizeof(snapshot)) ==
-             AX_OK);
-      assert(fixture.handoff_live == 2); /* Current borrow and next copied owner. */
+      unsigned char snapshot[256];
+      memset(snapshot, 0x43, sizeof(snapshot));
+      bytes = fixture.handoff_inline ? 111u : sizeof(snapshot);
+      assert(ops->defer_launch(ops->context, "/Apps/Hello.axf", snapshot, bytes) == AX_OK);
+      assert(fixture.handoff_live == (fixture.handoff_inline ? 0u : 2u));
+      /* Preparing the next inline owner cannot overwrite the current borrow. */
+      assert(!memcmp(ops->resume, expected, ops->resume_bytes));
+      memset(snapshot, 0, sizeof(snapshot));
       fixture.load_error = AXL_E_RESOURCE;
     } else {
-      const unsigned expected = 0x4321;
-      assert(fixture.runs == 3 && fixture.handoff_live == 1);
-      assert(ops->resume_bytes == sizeof(expected) &&
-             !memcmp(ops->resume, &expected, sizeof(expected)));
+      unsigned char expected[256];
+      memset(expected, 0x43, sizeof(expected));
+      unsigned bytes = fixture.handoff_inline ? 111u : sizeof(expected);
+      assert(fixture.runs == 3 && fixture.handoff_live == (fixture.handoff_inline ? 0u : 1u));
+      assert(ops->resume_bytes == bytes && !memcmp(ops->resume, expected, bytes));
       assert(ops->launch_status == AX_E_RESOURCE && ops->launch_result == 0);
       fixture.shell_active = 0;
       return AX_OK;
@@ -806,14 +823,18 @@ int main(void) {
 #endif
   boot.bytes = sizeof(boot);
   boot.abi_version = AX_BOOT_ABI;
-  for (unsigned scenario = DEFERRED; scenario <= DEFERRED_ABANDON; ++scenario) {
-    fixture = (struct session_fixture){.scenario = (enum scenario)scenario};
+  for (unsigned variant = 0; variant < 6; ++variant) {
+    unsigned scenario = DEFERRED + variant % 3u;
+    fixture = (struct session_fixture){.scenario = (enum scenario)scenario,
+                                       .handoff_inline = variant >= 3};
     ax_status expected = scenario == DEFERRED_ORPHAN    ? AX_E_ARGUMENT
                          : scenario == DEFERRED_ABANDON ? AX_E_IO
                                                         : AX_OK;
     assert((int32_t)ax_runtime_dispatch(&boot, &request) == expected);
     assert(fixture.runs == (scenario == DEFERRED ? 3u : 1u));
     assert(!fixture.handoff_live && fixture.handoff_allocations == fixture.handoff_releases);
+    if (fixture.handoff_inline)
+      assert(!fixture.handoff_allocations && !fixture.handoff_releases);
     assert(!fixture.live && fixture.loaded == fixture.unloaded);
     assert(fixture.invoked == (scenario == DEFERRED ? 1u : 0u));
     assert(fixture.begins == fixture.ends && fixture.syncs == 1);

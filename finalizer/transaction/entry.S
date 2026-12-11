@@ -33,7 +33,9 @@ ax_runtime_dispatch:
     str r8, [r7, #4]
     str r8, [r7, #8]
     str r8, [r7, #12]
-#if defined(ASPEX_STOCK_CHAIN_TRIAL)
+#if defined(ASPEX_NATIVE_FINALIZER)
+    bl ax_finalizer_entry
+#elif defined(ASPEX_STOCK_CHAIN_TRIAL)
     bl ax_stock_chain_trial
 #elif defined(ASPEX_STOCK_JOURNAL_TRIAL)
     bl ax_stock_journal_trial
@@ -56,11 +58,21 @@ ax_runtime_dispatch:
     bne .Lguard
     subs r9, r9, #1
     bne .Lhigh
+#if defined(ASPEX_NATIVE_FINALIZER)
+    b .Lfinalizerpark
+#endif
     cmp r0, #0
     streq r0, [r6]
     b .Lreturn
 .Lguard:
     mvn r0, #7
+#if defined(ASPEX_NATIVE_FINALIZER)
+.Lfinalizerpark:
+    mov r1, r0
+    ldr r0, =ax_finalizer_terminal_report
+    str r1, [r0, #20]
+    b ax_finalizer_terminal_park
+#endif
     b .Lreturn
 .Lbusy:
     mvn r0, #9
@@ -70,6 +82,16 @@ ax_runtime_dispatch:
     bx lr
 .size ax_runtime_dispatch, .-ax_runtime_dispatch
 .ltorg
+
+#if defined(ASPEX_NATIVE_FINALIZER)
+.section .text.ax_finalizer_terminal_park,"ax",%progbits
+.align 2
+.global ax_finalizer_terminal_park
+.type ax_finalizer_terminal_park,%function
+ax_finalizer_terminal_park:
+    b ax_finalizer_terminal_park
+.size ax_finalizer_terminal_park, .-ax_finalizer_terminal_park
+#endif
 
 .section .bss.ax_purge_owner,"aw",%nobits
 .align 3

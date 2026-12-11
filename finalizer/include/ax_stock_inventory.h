@@ -6,6 +6,9 @@
 /* Resident decoded manifest. These are internal pointers, never a wire layout.
  * The enclosing finalizer owns and freezes all pointed-to bytes before taking
  * its filesystem lease. Members are ordered by their original SFN slot.
+ * For the narrowly validated opaque U+FFFF LFN case, name is its exact safe
+ * SFN alias used only for read-only open. The entire original opaque LFN chain
+ * stays in slots and in the inventory digest; it is never normalized or lost.
  * slots contains the SFN followed by its nearest-first LFNs, not the mutable
  * outer boundary belonging to the preceding directory entry. All original
  * chain links, including EOC, are retained for recovery after unlink.
@@ -49,8 +52,10 @@ int32_t ax_stock_inventory_digest(const struct ax_stock_inventory_member*, uint3
 int32_t ax_stock_inventory_verify(struct ax_stock_inventory*,
                                   const struct ax_stock_inventory_member*, uint32_t count,
                                   const uint8_t* absent, uint8_t output[32]);
-/* Resident terminal cleanup only: controls is 0..2, derived from fresh exact
- * SEALED-control proofs under the SAME outer owner. It is not host input, an
+/* Resident controls census only: controls is 0..2, derived from fresh exact
+ * SEALED-control proofs under the SAME outer owner. The one-control initial
+ * recovery entry also uses one after proving exact generation-one slot zero
+ * and an absent peer under that owner. It is not host input, an
  * authorization flag, or evidence that control files were safely removed.
  * The normal resource verifier above always includes two healthy controls.
  * This entry changes only the independently established live-control census;

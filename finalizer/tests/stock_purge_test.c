@@ -611,7 +611,50 @@ static void terminal_controls(void) {
   assert(ax_stock_purge_resume_controls(&purge, &admission_fixture.admission));
   assert(!storage.control_unlinks);
 }
+static void checkpoint_verification(void) {
+  for (uint32_t pending = 0; pending < 2; ++pending)
+    for (uint32_t removed = 0; removed <= pending; ++removed) {
+      seed(pending, removed);
+      struct ax_removal_snapshot saved = expected;
+      assert(!ax_stock_purge_verify_checkpoint(&purge, &expected));
+      assert(!memcmp(&expected, &saved, sizeof saved) && !storage.unlinks &&
+             !storage.journal_writes && !purge.active && !purge.busy && !purge.engine.lease_owned &&
+             journal.lease_owned && storage.fs);
+      assert(!ax_stock_purge_step(&purge, &expected, &action, &output));
+      uint32_t writes = storage.journal_writes, unlinks = storage.unlinks;
+      assert(!ax_stock_purge_verify_checkpoint(&purge, &output));
+      assert(storage.journal_writes == writes && storage.unlinks == unlinks && !purge.active &&
+             journal.lease_owned);
+    }
+  for (uint32_t cluster = 4; cluster <= 5; ++cluster) {
+    seed(0, 0);
+    assert(!ax_stock_purge_step(&purge, &expected, &action, &output));
+    storage.fat[cluster] = AX_STOCK_CHAIN_EOF;
+    uint32_t writes = storage.journal_writes, unlinks = storage.unlinks;
+    assert(ax_stock_purge_verify_checkpoint(&purge, &output));
+    assert(purge.poisoned && journal.lease_owned && storage.journal_writes == writes &&
+           storage.unlinks == unlinks);
+  }
+  seed(0, 1);
+  assert(ax_stock_purge_verify_checkpoint(&purge, &expected));
+  assert(!storage.unlinks && !storage.journal_writes && journal.lease_owned);
+  seed(0, 0);
+  uint32_t calls = storage.calls;
+  assert(ax_stock_purge_verify_checkpoint(&purge, &purge.observed) == AX_REMOVAL_E_ARGUMENT);
+  assert(storage.calls == calls && !purge.poisoned);
+  expected.slot[0].wire[100] ^= 1;
+  assert(ax_stock_purge_verify_checkpoint(&purge, &expected) == AX_REMOVAL_E_STALE);
+  assert(!storage.unlinks && !storage.journal_writes && journal.lease_owned);
+  seed(0, 0);
+  storage.fail_resource_open = 1;
+  assert(ax_stock_purge_verify_checkpoint(&purge, &expected));
+  assert(purge.inventory.child.unknown_open_owner && storage.file && journal.lease_owned);
+  calls = storage.calls;
+  assert(ax_stock_purge_verify_checkpoint(&purge, &expected) == AX_REMOVAL_E_RECOVERY);
+  assert(storage.calls == calls);
+}
 int main(void) {
+  checkpoint_verification();
   terminal_controls();
   successful_actions();
   wrapper_boundaries();

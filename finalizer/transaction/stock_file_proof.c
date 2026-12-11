@@ -1,3 +1,4 @@
+#include "stock_name_opaque.h"
 #include "ax_stock_file_proof.h"
 #include "stock_fs_borrow_internal.h"
 #include "stock_journal_native.h"
@@ -179,9 +180,11 @@ static int32_t resolve(struct ax_stock_file_reader* r, const struct ax_archive_v
    * the selected ordinary file may be opened. Checksum covers the unchanged SFN. */
   copy(r->raw_a, sfn->raw, 32);
   r->raw_a[11] &= (uint8_t)~0x18u;
-  if (!safe || ax_archive_v2_classify(r->raw_a, nearest, count, &r->derived) ||
-      r->derived.chain_status == AX_ARCHIVE_V2_UNRESOLVED_LFN)
+  if (!safe || ax_archive_v2_classify(r->raw_a, nearest, count, &r->derived))
     return fail(r, AX_REMOVAL_E_CONFLICT);
+  if (r->derived.chain_status == AX_ARCHIVE_V2_UNRESOLVED_LFN)
+    return ax_stock_opaque_sfn_only(&r->derived, nearest, count) ? 0
+                                                                 : fail(r, AX_REMOVAL_E_CONFLICT);
   if (!count)
     return 0;
   for (uint32_t i = 0; i < AX_SJ_NAME_UNITS; ++i)
@@ -364,8 +367,9 @@ int32_t ax_stock_file_scan_exact(struct ax_stock_file_reader* r, const uint16_t*
       ++r->observed_nonfiles;
     else
       ++r->observed_files;
-    const uint8_t* formal = count ? r->derived.long_name : r->derived.alias_name;
-    uint32_t length = count ? r->derived.long_bytes : r->derived.alias_bytes;
+    uint32_t long_name = count && r->derived.chain_status == AX_ARCHIVE_V2_VALID_LFN;
+    const uint8_t* formal = long_name ? r->derived.long_name : r->derived.alias_name;
+    uint32_t length = long_name ? r->derived.long_bytes : r->derived.alias_bytes;
     uint32_t matched = name_match(formal, length, r);
     if (matched || name_match(r->derived.alias_name, r->derived.alias_bytes, r)) {
       if (matched != 2 || r->slot_count || (current.raw[11] & 0xd8u)) {

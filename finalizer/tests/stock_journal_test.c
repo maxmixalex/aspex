@@ -391,6 +391,36 @@ static void normal_lifecycle(void) {
   assert(pair.state == AX_REMOVAL_PAIR_CHAIN && pair.selected == 0);
   assert(ax_stock_journal_release(&restart) == 0);
 }
+static void initial_single_continuation(void) {
+  for (uint32_t bad = 0; bad < 3; ++bad) {
+    reset();
+    struct ax_stock_journal adapter = {0};
+    struct ax_removal_snapshot pair;
+    created(&adapter, &pair);
+    assert(!ax_stock_journal_release(&adapter));
+    disk.present[1] = disk.durable_present[1] = 0;
+    disk.size[1] = disk.durable_size[1] = 0;
+    if (bad == 2) {
+      disk.present[1] = disk.durable_present[1] = 1;
+      disk.size[1] = disk.durable_size[1] = 23;
+    }
+    adapter = (struct ax_stock_journal){0};
+    acquire(&adapter);
+    assert(!ax_removal_inspect(&adapter.journal, &pair));
+    struct ax_removal_record first = initial();
+    if (bad == 1)
+      first.hash[AX_REMOVAL_ACTIVE_IDENTITY][0] ^= 1;
+    uint32_t writes = disk.write_calls;
+    int32_t status = ax_removal_finish_initial(&adapter.journal, &pair, &first, &pair);
+    if (!bad) {
+      assert(!status && pair.state == AX_REMOVAL_PAIR_CHAIN && pair.selected == 1);
+      assert(disk.write_calls == writes + 1);
+      assert(word(disk.durable[0] + 16) == 1 && word(disk.durable[1] + 16) == 2);
+    } else
+      assert(status && disk.write_calls == writes);
+    assert(!ax_stock_journal_release(&adapter));
+  }
+}
 static void acquisition_and_start_failures(void) {
   for (uint32_t i = 0; i < 2; ++i) {
     reset();
@@ -547,6 +577,38 @@ static void original_long_name_semantics(void) {
     reject_more(&adapter);
   }
 }
+static void unrelated_opaque_name(void) {
+  for (uint32_t bad = 0; bad < 6; ++bad) {
+    reset();
+    disk.canonical = 0;
+    extra_long_name(14);
+    disk.extra[1][1] = disk.extra[1][2] = 0xff;
+    if (bad == 1)
+      disk.extra[0][13] ^= 1;
+    if (bad == 2)
+      disk.extra[1][3] = '/';
+    if (bad == 3)
+      disk.extra[0][1] = '.';
+    if (bad == 4)
+      disk.extra[0][5] = 0;
+    if (bad == 5) {
+      bytes_copy(disk.extra[2], 32, "AXUR0   DAT", sizeof "AXUR0   DAT", 11);
+      disk.extra[0][13] = disk.extra[1][13] = ax_archive_v2_lfn_checksum(disk.extra[2]);
+    }
+    struct ax_stock_journal adapter = {0};
+    struct ax_removal_snapshot pair;
+    acquire(&adapter);
+    int32_t status = ax_removal_inspect(&adapter.journal, &pair);
+    assert(disk.calls[NAME] == 0 && disk.calls[OPEN] == 0 && disk.write_calls == 0);
+    if (!bad) {
+      assert(!status && pair.state == AX_REMOVAL_PAIR_EMPTY);
+      assert(ax_stock_journal_release(&adapter) == 0);
+    } else {
+      assert(status);
+      reject_more(&adapter);
+    }
+  }
+}
 static void update_faults_and_transaction_conflict(void) {
   const enum fault faults[] = {OPEN, HANDLE, READ, WRITE_SHORT, FILE_CLOSE, SEEK, CACHE, MEDIA};
   for (uint32_t i = 0; i < sizeof faults / sizeof faults[0] + 1u; ++i) {
@@ -626,9 +688,11 @@ static void every_native_boundary_failure(void) {
 }
 int main(void) {
   normal_lifecycle();
+  initial_single_continuation();
   acquisition_and_start_failures();
   namespace_conflicts();
   original_long_name_semantics();
+  unrelated_opaque_name();
   update_faults_and_transaction_conflict();
   torn_restart_never_restarts_job();
   every_native_boundary_failure();

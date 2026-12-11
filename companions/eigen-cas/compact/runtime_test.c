@@ -106,6 +106,20 @@ int main(void) {
   component_free(zero);
   assert(live == 0);
 
+  /* The numeric working set must share one public allocation even when
+   * earlier UI owners have left holes in separate original small pools. */
+  before = calls;
+  unsigned char* first = component_malloc(1536);
+  unsigned char* second = component_malloc(1536);
+  assert(first && second && calls == before + 1 && live == 4000);
+  fill(first, 1536, 0x46);
+  fill(second, 1536, 0x97);
+  component_free(first);
+  verify(second, 1536, 0x97);
+  assert(live == 4000);
+  component_free(second);
+  assert(live == 0);
+
   /* Adjacent holes coalesce and realloc grows into a free neighbour without
    * asking the original allocator for another overlapping allocation. */
   unsigned char* a = component_malloc(96);

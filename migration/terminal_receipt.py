@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import json
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -278,9 +279,69 @@ class EvidenceFiles:
     precontrol_native_report: Path
     precontrol_wire: Path
     precontrol_stopped_nand: Path
+    continuation_source_nand: Path
+    semantic_report: Path
 
     def items(self) -> tuple[tuple[str, Path], ...]:
         return tuple((name, getattr(self, name)) for name in self.__dataclass_fields__)
+
+
+def semantic_source_paths(report: dict[str, object]) -> dict[str, Path]:
+    rows = object_value(report["source_files"])
+    require(
+        set(rows)
+        == {
+            "backup_receipt",
+            "backup_native_manifest",
+            "post_capture",
+            "post_independent_audit",
+            "catalog_mutation",
+        },
+        "The semantic comparison lacks its complete actual source set",
+    )
+    return {name: Path(str_value(object_value(row)["path"])) for name, row in rows.items()}
+
+
+def verify_semantic_header(report_path: Path, header: bytes, backup: Path) -> None:
+    report = load_object(report_path)
+    semantic = object_value(report["semantic"])
+    require(
+        report.get("schema") == "aspex.finalizer.archived-native-save-comparison.v1"
+        and report.get("verified") is True
+        and semantic.get("verified") is True
+        and semantic.get("canonical_entry_absent") is True
+        and semantic.get("retained_names_exact") is True
+        and semantic.get("all_nonsettings_contents_and_attributes_exact") is True
+        and semantic.get("all_retained_attributes_exact") is True
+        and object_value(semantic["settings"]).get("verified") is True,
+        "The actual archived/native SAVE comparison did not preserve the retained data",
+    )
+    paths = semantic_source_paths(report)
+    require(
+        paths["backup_receipt"].resolve() == (backup / "receipt.json").resolve()
+        and paths["backup_native_manifest"].resolve()
+        == (backup / "native/manifest.jsonl").resolve(),
+        "The semantic comparison refers to another external backup",
+    )
+    sources = object_value(report["source_files"])
+    for name, path in paths.items():
+        require(
+            path.is_absolute()
+            and path.is_file()
+            and not path.is_symlink()
+            and digest(path) == object_value(sources[name])["sha256"],
+            "An actual semantic-comparison source changed: " + name,
+        )
+    expected = {
+        "schema": "aspex.finalizer.semantic-header.v1",
+        "full_report_sha256": digest(report_path),
+        "backup_receipt_sha256": digest(paths["backup_receipt"]),
+        "f5_capture_manifest_sha256": digest(paths["post_capture"]),
+    }
+    require(
+        header == (json.dumps(expected, sort_keys=True, separators=(",", ":")) + "\n").encode(),
+        "Admission does not bind the complete actual semantic report and capture",
+    )
 
 
 def _check_install(
@@ -337,6 +398,7 @@ def create_model_receipt(
     files: EvidenceFiles, *, stopped_nand: Path, base_image: Path, target_image: Path
 ) -> dict[str, object]:
     inputs = [path for name, path in files.items() if name != "backup_directory"]
+    inputs.extend(semantic_source_paths(load_object(files.semantic_report)).values())
     inputs.extend((stopped_nand, base_image, target_image))
     for path in inputs:
         require(path.is_file() and not path.is_symlink(), "Evidence must be a regular file")
@@ -386,6 +448,9 @@ def create_model_receipt(
     require(source_hash == admission.source_nand_sha256, "Original admitted model NAND changed")
     backup_hash = admission.ready_record.hashes[Binding.BACKUP_RECEIPT].hex()
     backup = verify_backup(files.backup_directory, backup_hash)
+    verify_semantic_header(
+        files.semantic_report, admission.segments[Binding.SEMANTIC_HEADER], files.backup_directory
+    )
     require(
         (files.backup_directory / "receipt.json").read_bytes()
         == admission.segments[Binding.BACKUP_RECEIPT],
@@ -409,6 +474,11 @@ def create_model_receipt(
         model_hash=model_hash,
     )
     precontrol_nand_hash = _closed_medium(precontrol_report, files.precontrol_stopped_nand)
+    # A cold retry may start after a control unlink or a partial stock-image
+    # transfer. The exact installed continuation and its fresh native inventory
+    # proof remain mandatory; the original precontrol capture is not replaced.
+    with source_stream(files.continuation_source_nand) as stream:
+        _, continuation_source_hash = stream_copy(stream)
     report = load_object(files.native_report)
     facts = verify_native_wire(report, admission, files.component_elf, files.wire)
     require(
@@ -421,7 +491,7 @@ def create_model_receipt(
     _check_install(
         files.installation_report,
         report,
-        source_hash=precontrol_nand_hash,
+        source_hash=continuation_source_hash,
         image_hash=base_hash,
         model_hash=model_hash,
     )
@@ -450,6 +520,8 @@ def create_model_receipt(
         "admission_sha256": admission.sha256,
         "precontrol_admission_sha256": precontrol.sha256,
         "precontrol_stopped_nand_sha256": precontrol_nand_hash,
+        "continuation_source_nand_sha256": continuation_source_hash,
+        "continuation_revalidated_by_native_full_inventory": True,
         "control_proof_sha256": hashlib.sha256(proof).hexdigest(),
         "backup_receipt_sha256": backup["receipt_sha256"],
         "stopped_nand_sha256": nand_hash,

@@ -220,6 +220,44 @@ int32_t ax_removal_start(struct ax_removal_journal* journal,
   journal->busy = 0;
   return result;
 }
+int32_t ax_removal_finish_initial(struct ax_removal_journal* journal,
+                                  const struct ax_removal_snapshot* expected,
+                                  const struct ax_removal_record* initial,
+                                  struct ax_removal_snapshot* out) {
+  if (!expected || !initial || !out)
+    return AX_REMOVAL_E_ARGUMENT;
+  struct ax_removal_snapshot pair = *expected;
+  struct ax_removal_record record = *initial;
+  uint8_t wire[512];
+  int32_t result = ax_removal_encode(&record, wire);
+  if (result)
+    return result;
+  if (record.generation != 1 || record.phase != AX_REMOVAL_PREPARING || record.status ||
+      pair.state != AX_REMOVAL_PAIR_SINGLE || pair.selected != 0 ||
+      pair.slot[0].state != AX_REMOVAL_SLOT_VALID || pair.slot[0].bytes != 512 ||
+      pair.slot[0].trailing || pair.slot[1].state != AX_REMOVAL_SLOT_ABSENT || pair.slot[1].bytes ||
+      pair.slot[1].trailing || !zero(pair.slot[1].wire, 512) || !same(pair.slot[0].wire, wire, 512))
+    return AX_REMOVAL_E_RECOVERY;
+  struct ax_removal_backend io;
+  result = enter(journal, &io);
+  if (result)
+    return result;
+  struct ax_removal_snapshot actual;
+  result = load(&io, &actual);
+  if (!result && !same_pair(&pair, &actual))
+    result = AX_REMOVAL_E_STALE;
+  if (!result) {
+    ax_removal_digest(wire, record.hash[AX_REMOVAL_PREVIOUS_RECORD]);
+    record.generation = 2;
+    result = ax_removal_encode(&record, wire);
+  }
+  if (!result)
+    result = store(&io, &actual, 1, wire);
+  if (!result)
+    *out = actual;
+  journal->busy = 0;
+  return result;
+}
 int32_t ax_removal_publish(struct ax_removal_journal* journal,
                            const struct ax_removal_snapshot* expected,
                            const struct ax_removal_record* next,

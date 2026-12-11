@@ -1,0 +1,215 @@
+"""Build a model-only resident finalizer from separately bound code and evidence.
+
+This builder validates bytes, source closure and the immutable loader. It does
+not invent backup durability, user authorization or a successful model run.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import shutil
+import struct
+import subprocess
+from pathlib import Path
+from typing import Any
+
+from elftools.elf.elffile import ELFFile
+
+from finalizer.admission import parse as parse_admission
+from finalizer.build_transaction_core import FLAGS, ROOT
+from finalizer.immutable_image import assemble
+from finalizer.profile import ENTRY
+from migration.removal_protocol import Binding
+from tools.axrt import RuntimeMetadata, parse
+
+SOURCES = (
+    "finalizer/transaction/finalizer_boot.S",
+    "finalizer/transaction/finalizer_boot.c",
+    "finalizer/journal_layout.ld",
+    "finalizer/build_finalizer.py",
+    "finalizer/admission.py",
+    "finalizer/immutable_image.py",
+    "finalizer/profile.py",
+    "services/include/stock19148_profile.h",
+    "firmware/build_image.py",
+    "firmware/compatibility.py",
+    "firmware/host_load.py",
+    "firmware/sb_gate.py",
+    "firmware/profiles/rev19148.json",
+)
+
+
+def sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def package_header(meta: RuntimeMetadata, package_bytes: int, code_offset: int) -> str:
+    return (
+        f"#define AX_FINALIZER_IMAGE_BYTES {meta['image_bytes']}u\n"
+        f"#define AX_FINALIZER_BSS_BYTES {meta['bss_bytes']}u\n"
+        f"#define AX_FINALIZER_RELOCATIONS {meta['reloc_count']}u\n"
+        f"#define AX_FINALIZER_PACKAGE_BYTES {package_bytes}u\n"
+        f"#define AX_FINALIZER_CODE_OFFSET {code_offset}u\n"
+    )
+
+
+def loader_flags(header_directory: Path) -> list[str]:
+    return [
+        *FLAGS,
+        "-I" + str(header_directory),
+        "-Iservices/include",
+        "-Ifinalizer/include",
+        "-Imigration/include",
+    ]
+
+
+def build(
+    original: Path,
+    component: Path,
+    admission: Path,
+    output: Path,
+    compiler: str,
+) -> dict[str, Any]:
+    compiler = str(Path(shutil.which(compiler) or compiler).resolve(strict=True))
+    prefix = compiler.removesuffix("gcc")
+    component = component.resolve(strict=True)
+    receipt = json.loads((component / "build.json").read_text())
+    if (
+        receipt["status"] != "built-native-finalizer-component"
+        or receipt["entry_target"] != "ax_finalizer_entry"
+        or not receipt["stock_purge_adapter_linked"]
+        or not receipt["stock_power_live_linked"]
+        or receipt["deployable_sb"]
+    ):
+        raise ValueError("Expected the fixed resident native finalizer component")
+    for name, expected in receipt["sources"].items():
+        if sha(component / "source-snapshot" / name) != expected or sha(ROOT / name) != expected:
+            raise ValueError("Component source changed: " + name)
+    if sha(component / "purge-core.elf") != receipt["elf_sha256"]:
+        raise ValueError("Component ELF changed")
+    blob = component / "purge-core.axrt"
+    meta = parse(blob.read_bytes())
+    if meta != receipt["axrt"] or meta["entry_offset"]:
+        raise ValueError("Component bytes changed")
+    package_bytes = admission.resolve(strict=True).read_bytes()
+    package = parse_admission(package_bytes)
+    if package.segments[Binding.FINALIZER_IMAGE] != blob.read_bytes():
+        raise ValueError("Admission executable differs from this component")
+    capacity = receipt["native_member_capacity"]
+    member_count = struct.unpack_from("<I", package.segments[Binding.PLAN], 16)[0]
+    if not isinstance(capacity, int) or not 1 <= member_count <= capacity <= 256:
+        raise ValueError("Complete manifest exceeds the compiled native member capacity")
+    code_offset = struct.unpack_from("<I", package_bytes, 640 + 8 * 5)[0]
+    output = output.resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    frozen = {name: sha(ROOT / name) for name in SOURCES}
+    for name in frozen:
+        target = output / "source-snapshot" / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((ROOT / name).read_bytes())
+    package_path = output / "admission.bin"
+    package_path.write_bytes(package_bytes)
+    (output / "finalizer_package.h").write_text(
+        package_header(meta, len(package_bytes), code_offset)
+    )
+    embedded = output / "embedded.S"
+    embedded.write_text(
+        '.section .rodata.ax_finalizer_package,"a",%progbits\n.balign 8\n'
+        ".global ax_finalizer_package\nax_finalizer_package:\n.incbin "
+        + json.dumps(str(package_path))
+        + '\n.section .note.GNU-stack,"",%progbits\n'
+    )
+    elf = output / "addon.elf"
+    binary = output / "addon.bin"
+    commands = [
+        [
+            compiler,
+            *loader_flags(output),
+            *SOURCES[:2],
+            str(embedded),
+            "-nostdlib",
+            "-Wl,--fatal-warnings,--build-id=none,--no-undefined,--gc-sections",
+            "-Wl,-T,finalizer/journal_layout.ld",
+            "-Wl,-Map," + str(output / "addon.map"),
+            "-o",
+            str(elf),
+        ],
+        [prefix + "objcopy", "-O", "binary", str(elf), str(binary)],
+        [prefix + "nm", "-n", str(elf)],
+    ]
+    outputs = []
+    for command in commands:
+        result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True, check=False)
+        outputs.append(result.stdout + result.stderr)
+        (output / "build.log").write_text("\n".join(outputs))
+        if result.returncode:
+            raise RuntimeError("Journal loader build failed: " + result.stderr)
+    (output / "symbols.txt").write_text(outputs[-1])
+    symbols = {
+        parts[2]: int(parts[0], 16)
+        for line in outputs[-1].splitlines()
+        if len(parts := line.split()) == 3
+    }
+    addon = binary.read_bytes()
+    with elf.open("rb") as stream:
+        linked = ELFFile(stream)
+        if linked.header["e_entry"] != ENTRY or symbols["ax_fence_entry"] != ENTRY:
+            raise ValueError("Journal boot entry changed")
+        for section in linked.iter_sections():
+            if section["sh_flags"] & 2 and section["sh_size"]:
+                start, size = section["sh_addr"], section["sh_size"]
+                if (
+                    section["sh_flags"] & 1
+                    or section["sh_type"] == "SHT_NOBITS"
+                    or not ENTRY <= start < start + size <= ENTRY + len(addon)
+                    or addon[start - ENTRY : start - ENTRY + size] != section.data()
+                ):
+                    raise ValueError("Mutable or noncontiguous immutable loader")
+    if frozen != {name: sha(ROOT / name) for name in frozen}:
+        raise ValueError("Image source changed during build")
+    report = {
+        "schema": "aspex.finalizer.native-model-image.v2",
+        "status": "built-and-verified",
+        "stage": "terminal-controls" if package.control_proof else "resource-purge-and-seal",
+        "model_only": True,
+        "normal_restore_reachable": False,
+        "deployable_sb": True,
+        "admission_sha256": package.sha256,
+        "admission_bytes": len(package_bytes),
+        "native_member_capacity": capacity,
+        "member_count": member_count,
+        "resident_bytes": meta["image_bytes"] + meta["bss_bytes"] + ((len(package_bytes) + 7) & ~7),
+        "component_directory": str(component),
+        "component_receipt_sha256": sha(component / "build.json"),
+        "component": meta,
+        "sources": frozen,
+        "symbols": symbols,
+        "elf_sha256": sha(elf),
+        "commands": commands,
+    }
+    candidate, packed = assemble(original.read_bytes(), addon)
+    target = output / "aspex-finalizer-model-only-rev19148.sb"
+    target.write_bytes(candidate)
+    report.update(candidate_path=str(target), **packed)
+    (output / "candidate.json").write_text(json.dumps(report, indent=2) + "\n")
+    return report
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--original", type=Path, required=True)
+    parser.add_argument("--admission", type=Path, required=True)
+    parser.add_argument("--component", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--cc", default="arm-none-eabi-gcc")
+    args = parser.parse_args()
+    report = build(args.original, args.component, args.admission, args.output, args.cc)
+    print(
+        json.dumps({key: report.get(key) for key in ("status", "candidate_sha256", "model_only")})
+    )
+
+
+if __name__ == "__main__":
+    main()

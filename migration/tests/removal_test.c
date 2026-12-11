@@ -262,10 +262,16 @@ static void faults(void) {
 
   /* Every callback cut in start/publication/mirror/inspection, including close
    * and post-sync read. No error may clobber the caller's previous snapshot. */
-  for (uint32_t operation = 0; operation < 4; ++operation) {
+  for (uint32_t operation = 0; operation < 5; ++operation) {
     uint32_t events = 0;
     for (uint32_t failure = 0; failure <= events; ++failure) {
-      if (operation)
+      if (operation == 4) {
+        reset(&b);
+        assert(!ax_removal_encode(&records[0], b.cache[0]));
+        b.length[0] = 512;
+        assert(!io_sync(&b));
+        b.event = b.syncs = 0;
+      } else if (operation)
         seed(&b, operation == 2 ? record_count - 2u : 0u, operation == 2 ? record_count - 1u : 1u);
       else
         reset(&b);
@@ -276,7 +282,8 @@ static void faults(void) {
       output.state = 0xcafe;
       b.event = 0;
       b.fail_at = failure;
-      int32_t result = operation == 3   ? ax_removal_inspect(&j, &output)
+      int32_t result = operation == 4   ? ax_removal_finish_initial(&j, &pair, &records[0], &output)
+                       : operation == 3 ? ax_removal_inspect(&j, &output)
                        : operation == 2 ? ax_removal_mirror_terminal(&j, &pair, &output)
                        : operation == 1 ? ax_removal_publish(&j, &pair, &records[2], 0, &output)
                                         : ax_removal_start(&j, &records[0], &output);
@@ -287,7 +294,9 @@ static void faults(void) {
         assert(result && output.state == 0xcafe && !j.busy);
       }
       closed(&b);
-      if (operation)
+      if (operation == 4)
+        assert(equal(b.durable[0], pair.slot[0].wire, 512));
+      else if (operation)
         assert(equal(b.durable[1], pair.slot[1].wire, 512));
       /* Independent restart sees only durable media, never readable cache. */
       struct backend cold = b;
@@ -373,6 +382,7 @@ static void faults(void) {
                           : kind == 3 ? AX_REMOVAL_PAIR_SINGLE
                                       : AX_REMOVAL_PAIR_CONFLICT));
     assert(ax_removal_start(&j, &records[0], &pair) == AX_REMOVAL_E_RECOVERY);
+    assert(ax_removal_finish_initial(&j, &pair, &records[0], &pair) != 0 && b.writes == 0);
     assert(ax_removal_publish(&j, &pair, &records[2], 0, &pair) != 0 && b.writes == 0);
     closed(&b);
   }

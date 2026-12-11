@@ -9,6 +9,33 @@ static void words(uint32_t* out, uint32_t address, uint32_t count) {
   for (uint32_t i = 0; i < count; ++i)
     out[i] = word(address + i * 4u);
 }
+static int32_t interrupts(struct ax_stock_producer_snapshot* s) {
+  static const uint32_t addresses[5] = {0x80000020u, 0x80000170u, 0x80000030u, 0x80000040u,
+                                        0x80000050u};
+  /* CPU masks do not stop ICOLL or its input timers. A tick can arrive
+   * between DEBUG and STAT, producing an idle/pending pair that never
+   * existed in the controller. Require two equal non-acknowledging samples;
+   * do not clear requests, change delivery enables or relax assessment. */
+  for (uint32_t attempt = 0; attempt < 8; ++attempt) {
+    uint32_t first[5], second[5], equal = 1;
+    for (uint32_t i = 0; i < 5; ++i)
+      first[i] = word(addresses[i]);
+    for (uint32_t i = 0; i < 5; ++i) {
+      second[i] = word(addresses[i]);
+      if (first[i] != second[i])
+        equal = 0;
+    }
+    if (equal) {
+      s->control = second[0];
+      s->debug = second[1];
+      s->vector = second[2];
+      s->raw[0] = second[3];
+      s->raw[1] = second[4];
+      return 0;
+    }
+  }
+  return -1;
+}
 /* The caller has already masked both IRQ and FIQ through the original
  * critical-section API. Only r0-r2 are used while the FIQ bank is selected;
  * no stack access or banked r8-r14 value escapes that mode. */
@@ -27,12 +54,9 @@ int32_t ax_spf_capture(struct ax_stock_producer_snapshot* s) {
   /* A partial mask cannot make the temporary FIQ-bank read atomic. */
   if (!s || (cpsr & 255u) != 0xd3u || ax_swc_capture(&s->workers))
     return -1;
-  s->control = word(0x80000020u);
   /* STAT is observational. Reading VECTOR would acknowledge an interrupt. */
-  s->debug = word(0x80000170u);
-  s->vector = word(0x80000030u);
-  s->raw[0] = word(0x80000040u);
-  s->raw[1] = word(0x80000050u);
+  if (interrupts(s))
+    return -1;
   for (uint32_t i = 0; i < 16; ++i)
     s->priority[i] = word(0x80000060u + i * 16u);
   words(s->irq_flags, 0x1c3bcu, 16);

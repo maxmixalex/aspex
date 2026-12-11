@@ -1,3 +1,4 @@
+#include "stock_name_opaque.h"
 #include "ax_stock_journal.h"
 #include "ax_archive_v2.h"
 #include "ax_stock_fs_borrow.h"
@@ -93,10 +94,15 @@ static int resolved_name(int32_t handle, uint32_t index, const uint8_t raw[32],
   for (uint32_t i = 0; i < count; ++i)
     nearest[i] = lfn[count - 1u - i];
   struct ax_archive_v2_names derived;
-  if (ax_archive_v2_classify(raw, nearest, count, &derived) ||
-      derived.chain_status == AX_ARCHIVE_V2_UNRESOLVED_LFN)
+  if (ax_archive_v2_classify(raw, nearest, count, &derived))
     return 0;
-  if (!count) {
+  uint32_t opaque = derived.chain_status == AX_ARCHIVE_V2_UNRESOLVED_LFN;
+  /* An unrelated opaque LFN can only be traversed under its exact safe SFN.
+   * No opaque chain is ever admitted as a mutable AXUR control identity. */
+  if (opaque && (!boundary_safe || !ax_stock_opaque_sfn_only(&derived, nearest, count) ||
+                 raw_name(raw, 0) || raw_name(raw, 1)))
+    return 0;
+  if (!count || opaque) {
     for (uint32_t i = 0; i < derived.alias_bytes / 2u; ++i)
       name[i] = (uint16_t)derived.alias_name[i * 2u] | (uint16_t)derived.alias_name[i * 2u + 1u]
                                                            << 8;

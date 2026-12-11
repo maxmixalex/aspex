@@ -169,6 +169,7 @@ class ProducerMachine:
             raise AssertionError("Unexpected producer snapshot geometry")
         self.expected: dict[str, bytes] = {}
         self.reads: Counter[int] = Counter()
+        self.before_read: Callable[[ArmEngine, int, int], None] | None = None
         self.addresses = capture_addresses()
         self.allowed = {address for values in self.addresses.values() for address in values}
         for name, values in self.addresses.items():
@@ -211,11 +212,13 @@ class ProducerMachine:
     def read_hook(
         self, uc: ArmEngine, access: int, address: int, size: int, value: int, user: object
     ) -> None:
-        del uc, access, value, user
+        del access, value, user
         if address in self.allowed:
             if size != 4:
                 raise AssertionError("Original producer word was not read completely")
             self.reads[address] += 1
+            if self.before_read is not None:
+                self.before_read(uc, address, self.reads[address])
         elif address < 0x30000 or address >= 0x80000000:
             raise AssertionError(f"Unapproved resident/MMIO read {address:#x}")
 
@@ -276,7 +279,9 @@ class StockProducerNativeARM(unittest.TestCase):
             self.assertEqual(
                 machine.uc.mem_read(OUTPUT + machine.fields[name], len(expected)), expected, name
             )
-        self.assertEqual(machine.reads, Counter(dict.fromkeys(machine.allowed, 1)))
+        expected_reads = Counter(dict.fromkeys(machine.allowed, 1))
+        expected_reads.update((0x80000020, 0x80000170, 0x80000030, 0x80000040, 0x80000050))
+        self.assertEqual(machine.reads, expected_reads)
         self.assertIn(0x1BDC8, machine.reads)
         self.assertNotIn(0x80000000, machine.reads)
         self.assertNotIn(0x800300B0, machine.reads)
@@ -302,6 +307,50 @@ class StockProducerNativeARM(unittest.TestCase):
                 self.assertFalse(machine.reads)
                 self.assertFalse(machine.enable_calls)
                 self.assertEqual(machine.uc.mem_read(OUTPUT, machine.size), b"\xa7" * machine.size)
+
+    def test_tick_arriving_between_debug_and_stat_requires_a_fresh_equal_pair(self) -> None:
+        machine = ProducerMachine(self.image)
+        for address, value in ((0x80000170, 0), (0x80000030, 0), (0x80000040, 0x40000000)):
+            machine.uc.mem_write(address, struct.pack("<I", value))
+
+        def arrive(uc: ArmEngine, address: int, count: int) -> None:
+            if address == 0x80000030 and count == 1:
+                for target, value in (
+                    (0x80000170, 0x08810004),
+                    (0x80000030, 28),
+                    (0x80000040, 0x50000000),
+                ):
+                    uc.mem_write(target, struct.pack("<I", value))
+
+        machine.before_read = arrive
+        self.assertEqual(machine.call("ax_spf_capture"), 0)
+        for name, value in (("debug", 0x08810004), ("vector", 28), ("raw", 0x50000000)):
+            self.assertEqual(
+                struct.unpack("<I", machine.uc.mem_read(OUTPUT + machine.fields[name], 4))[0],
+                value,
+            )
+        for address in (0x80000020, 0x80000170, 0x80000030, 0x80000040, 0x80000050):
+            self.assertEqual(machine.reads[address], 4)
+        self.assertFalse(machine.enable_calls)
+        self.assertNotIn(0x80000000, machine.reads)
+
+    def test_continuously_changing_controller_refuses_with_bounded_reads(self) -> None:
+        machine = ProducerMachine(self.image)
+
+        def change(uc: ArmEngine, address: int, count: int) -> None:
+            if address == 0x80000170:
+                uc.mem_write(address, struct.pack("<I", 0 if count & 1 else 0x08810004))
+
+        machine.before_read = change
+        self.assertLess(machine.call("ax_spf_capture"), 0)
+        self.assertEqual(
+            machine.reads,
+            Counter(dict.fromkeys((0x80000020, 0x80000170, 0x80000030, 0x80000040, 0x80000050), 16)),
+        )
+        self.assertEqual(
+            machine.uc.mem_read(OUTPUT + machine.fields["control"], 20), b"\xa7" * 20
+        )
+        self.assertFalse(machine.enable_calls)
 
     def test_banked_fiq_stack_is_observed_without_changing_either_stack(self) -> None:
         machine = ProducerMachine(self.image)

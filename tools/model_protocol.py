@@ -51,6 +51,7 @@ class QMP:
         self.file = self.socket.makefile("rwb", buffering=0)
         self.greeting = decode_object(self.file.readline(), "QMP greeting")
         self.events: list[dict[str, object]] = []
+        self.shutdown_fragment: bytes | None = None
         self.command("qmp_capabilities")
 
     def command(self, name: str, **arguments: object) -> object:
@@ -69,6 +70,12 @@ class QMP:
                 if name == "quit":
                     return None
                 raise RuntimeError("QMP disconnected")
+            if name == "quit" and not raw.endswith(b"\n"):
+                # readline returns an unterminated final fragment only at EOF.
+                # QEMU may close during SHUTDOWN emission after saving NAND.
+                # Keep those bytes as evidence; callers still require exit 0.
+                self.shutdown_fragment = raw
+                return None
             reply = decode_object(raw, "QMP reply")
             if "event" in reply:
                 self.events.append(reply)

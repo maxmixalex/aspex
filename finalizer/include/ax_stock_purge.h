@@ -67,6 +67,15 @@ int32_t ax_stock_purge_init(struct ax_stock_purge*, struct ax_stock_journal*,
  * Failure leaves output unchanged and never retries an uncertain operation. */
 int32_t ax_stock_purge_step(struct ax_stock_purge*, const struct ax_removal_snapshot*,
                             const struct ax_removal_purge_action*, struct ax_removal_snapshot*);
+/* Read-only cold checkpoint verification for a fresh actual READY/PURGING
+ * pair. Fresh complete native inspection before and after inventory must
+ * match the expected snapshot;
+ * completed actions must be absent with every old cluster FREE. A pending
+ * current action may be present or absent only with its exact durable digest.
+ * No unlink or journal publication occurs. Success ends only logical active;
+ * failure retains the outer owner and cannot be retried on this instance. */
+int32_t ax_stock_purge_verify_checkpoint(struct ax_stock_purge*,
+                                         const struct ax_removal_snapshot* expected);
 /* Stage one proves the actual identical SEALED pair and full retained inventory,
  * then retains all owners without deleting either control. The caller exports
  * exact captured metadata and parks. External fsync/reopen/wire verification

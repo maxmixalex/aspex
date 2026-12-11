@@ -467,6 +467,59 @@ int32_t ax_stock_purge_step(struct ax_stock_purge* s, const struct ax_removal_sn
   return ax_removal_purge_step(&s->engine, expected, action, output);
 }
 
+int32_t ax_stock_purge_verify_checkpoint(struct ax_stock_purge* s,
+                                         const struct ax_removal_snapshot* expected) {
+  if (!s || !expected || s->initialized != 1 || !binding_lengths(s) ||
+      protected_overlap(s, expected, sizeof(*expected)))
+    return AX_REMOVAL_E_ARGUMENT;
+  if (s->busy || s->engine.busy)
+    return AX_REMOVAL_E_BUSY;
+  if (s->poisoned || s->active || s->engine.poisoned || s->engine.lease_owned ||
+      s->terminal_started || s->epoch == UINT32_MAX)
+    return AX_REMOVAL_E_RECOVERY;
+  s->active = s->busy = 1;
+  ++s->epoch;
+  s->proof_sequence = 0;
+  int32_t status = inspect(s);
+  if (!status && (!same(expected, &s->observed, sizeof(*expected)) ||
+                  !same(s->parent->transaction, s->record.transaction, 16)))
+    status = AX_REMOVAL_E_STALE;
+  if (!status) {
+    s->entry = s->record;
+    status = bind_manifest(s);
+  }
+  if (!status && !s->inventory.initialized)
+    status = ax_stock_inventory_init(&s->inventory, s->parent);
+  if (!status && s->record.cursor < s->record.total) {
+    /* Reuse the same complete pending-action proof as the native unlink gate,
+     * without acquiring the generic mutation engine's logical lease. */
+    struct ax_removal_purge_proof proof;
+    const struct ax_removal_purge_action* action =
+        (const struct ax_removal_purge_action*)(s->engine.capsule +
+                                                AX_REMOVAL_PURGE_CAPSULE_HEADER +
+                                                s->record.cursor * AX_REMOVAL_PURGE_BYTES);
+    s->busy = 0;
+    status = prove(s, action, &proof);
+    s->busy = 1;
+  } else if (!status) {
+    uint8_t digest[32];
+    /* bind_manifest derived exactly all completed actions, including original
+     * chains of now absent resources; caller scratch never grants absence. */
+    status =
+        ax_stock_inventory_verify(&s->inventory, s->members, s->member_count, s->absent, digest);
+    if (!status && !same(digest, s->record.hash[AX_REMOVAL_TERMINAL_INVENTORY], 32))
+      status = AX_REMOVAL_E_CONFLICT;
+  }
+  if (!status)
+    status = inspect(s);
+  if (!status && !same(expected, &s->observed, sizeof(*expected)))
+    status = AX_REMOVAL_E_STALE;
+  if (status)
+    return fail(s, status);
+  s->active = s->busy = 0;
+  return 0;
+}
+
 static void hash_word(struct ax_sha256* hash, uint32_t value) {
   uint8_t bytes[4];
   for (uint32_t i = 0; i < 4; ++i)

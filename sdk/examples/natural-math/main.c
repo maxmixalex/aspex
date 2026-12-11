@@ -72,6 +72,13 @@ int main(void) {
     rc = axme_scroll(&editor, 240, 72);
     if (rc)
       break;
+    /* The editor follows the caret. A complete expression that fits the pane
+     * should remain visible even when its numerator is above baseline zero. */
+    const struct axm_box* root = &editor.boxes[editor.tree.root];
+    if (root->width <= 236)
+      editor.scroll_x = -2;
+    if (root->ascent + root->descent <= 68)
+      editor.scroll_y = -root->ascent - 2;
     struct axm_painter painter = {NULL, text, line};
     rc = axme_render(&editor, -editor.scroll_x, -editor.scroll_y, &painter);
     if (rc)

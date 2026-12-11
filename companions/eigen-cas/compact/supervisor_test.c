@@ -90,6 +90,9 @@ ax_status ax_overlay_load(const struct ax_api* api, const char* path,
   if (!strcmp(path, cas_ui_asset.path)) {
     module_live = 1;
     out->entry = (uintptr_t)test_ui;
+  } else if (!strcmp(path, cas_persistence_asset.path)) {
+    module_live = 3;
+    out->entry = (uintptr_t)cas_persistence_entry;
   } else {
     assert(!strcmp(path, cas_engine_asset.path));
     module_live = 2;
@@ -100,16 +103,23 @@ ax_status ax_overlay_load(const struct ax_api* api, const char* path,
 ax_status ax_overlay_unload(const struct ax_api* api, struct ax_overlay* module) {
   assert(api == &test_api && module && module_live);
   ++unloaded;
+  unsigned retiring = module_live;
   module_live = 0;
   module->entry = 0;
+  if (scenario == 8 && retiring == 3) {
+    module->allocation = &token; /* Core cleanup retains bytes, never executable callbacks. */
+    return AX_E_RESOURCE;
+  }
   return AX_OK;
 }
 int __wrap_session_load(char* data, size_t bytes, uint32_t* saved_generation) {
-  assert(data == definitions.data && bytes == CAS_SESSION_BYTES && saved_generation == &generation);
+  assert(data == definitions.data && bytes == CAS_SESSION_BYTES &&
+         saved_generation == &persistence_state.generation);
   return 0;
 }
 int __wrap_session_save(const char* data, uint32_t* saved_generation) {
-  assert(!module_live && data == definitions.data && saved_generation == &generation);
+  assert(module_live == 3 && data == definitions.data &&
+         saved_generation == &persistence_state.generation);
   assert(strstr(data, "a=7\n") && strstr(data, "#W:32768\n") && !home_text);
   ++saves;
   if (saves == 1)
@@ -118,7 +128,7 @@ int __wrap_session_save(const char* data, uint32_t* saved_generation) {
   return 0;
 }
 int __wrap_cas_draft_stage(const struct cas_view* state, uint32_t target) {
-  assert(state == &view && target == generation + 1u && !module_live);
+  assert(state == &view && target == persistence_state.generation + 1u && module_live == 3);
   return 0;
 }
 int __wrap_cas_draft_load(struct cas_view* state, uint32_t target) {
@@ -129,6 +139,14 @@ int __wrap_cas_draft_load(struct cas_view* state, uint32_t target) {
 }
 const struct ax_api* aspex_api(void) {
   return &test_api;
+}
+int cas_runtime_begin(const struct ax_api* api) {
+  assert(api == &test_api && module_live == 3);
+  return 0;
+}
+unsigned cas_runtime_end(void) {
+  assert(module_live == 3);
+  return 0;
 }
 void cas_runtime_result_home(const char* text) {
   assert(!module_live && loaded == unloaded && saves == 2 && text == view.answer);
@@ -150,10 +168,10 @@ static ax_u32 wait_key(ax_u32 timeout) {
   return AX_KEY_NONE;
 }
 int main(void) {
-  for (scenario = 0; scenario != 8; ++scenario) {
+  for (scenario = 0; scenario != 9; ++scenario) {
     view = (struct cas_view){0};
     assert(!definitions.data);
-    generation = steps = saves = module_live = loaded = unloaded = redrawn = 0;
+    persistence_state.generation = steps = saves = module_live = loaded = unloaded = redrawn = 0;
     home_text = NULL;
     checkpoint_allocations = checkpoint_releases = 0;
     checkpoint_retained = NULL;
@@ -167,11 +185,16 @@ int main(void) {
     int result = application_main();
     assert(!checkpoint.data && !view.math_checkpoint && !expression.data && !definitions.data &&
            !view.expression && !definitions.data);
+    if (scenario == 8) {
+      assert(result == AX_E_RESOURCE && !steps && loaded == 1 && unloaded == 1 && !redrawn &&
+             !home_text && !saves && !checkpoint_live);
+      continue;
+    }
     if (scenario == 7) {
       assert(checkpoint_retained && checkpoint_live == 1);
       free(checkpoint_retained); /* Core's final scope cleanup, never the supervisor retry. */
       --checkpoint_live;
-      assert(result == AX_E_RESOURCE && steps == 1 && loaded == 1 && unloaded == 1 &&
+      assert(result == AX_E_RESOURCE && steps == 1 && loaded == 2 && unloaded == 2 &&
              redrawn == 1 && !home_text && !saves && checkpoint_releases == 4);
       continue;
     }
@@ -182,17 +205,17 @@ int main(void) {
       continue;
     }
     if (scenario == 6) {
-      assert(result == AX_E_RESOURCE && steps == 1 && loaded == 2 && unloaded == 2 &&
+      assert(result == AX_E_RESOURCE && steps == 1 && loaded == 3 && unloaded == 3 &&
              redrawn == 1 && !home_text && !saves && checkpoint_allocations == 10);
       continue;
     }
     if (scenario == 4) {
-      assert(result == AX_E_RESOURCE && steps == 1 && loaded == 2 && unloaded == loaded &&
+      assert(result == AX_E_RESOURCE && steps == 1 && loaded == 3 && unloaded == loaded &&
              redrawn == 1 && !home_text && !saves);
       continue; /* No UI phase, save or Home callback follows retained Core ownership. */
     }
     assert(result == 0);
-    assert(steps == 3 && loaded == 4 && unloaded == loaded && redrawn == 1);
+    assert(steps == 3 && loaded == (scenario ? 5u : 7u) && unloaded == loaded && redrawn == 1);
     assert(scenario ? !home_text : home_text == view.answer);
     assert(saves == (scenario ? 0u : 2u));
   }

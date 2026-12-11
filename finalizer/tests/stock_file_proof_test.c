@@ -514,7 +514,76 @@ static void callback_faults(void) {
     }
   }
 }
+static void opaque_names(void) {
+  for (uint32_t kind = 0; kind < 12; ++kind) {
+    struct ax_stock_journal p = {0};
+    struct ax_stock_fs_borrow b = {0};
+    struct ax_stock_file_reader r = {0};
+    struct ax_stock_file_digest result;
+    setup(&p, &b, &r, 17, 14);
+    if (kind != 6)
+      long_name_unit(1, 0xffffu);
+    uint16_t opaque[256];
+    copy(opaque, disk.name, sizeof opaque);
+    if (kind == 1)
+      disk.slots[1][13] ^= 1; /* Wrong checksum. */
+    if (kind == 2)
+      disk.slots[1][0] ^= 1; /* Wrong ordinal. */
+    if (kind == 3)
+      disk.slots[1][5] = disk.slots[1][6] = 0; /* Bad post-zero padding. */
+    if (kind == 4)
+      long_name_unit(3, '/');
+    if (kind == 10) {
+      long_name_unit(12, 0);
+      long_name_unit(13, 0xffffu);
+      disk.slots[1][3] = disk.slots[1][4] = 0xff; /* Redundant second LFN. */
+    }
+    if (kind == 11)
+      long_name_unit(13, '.');
+    /* The fixture's original open accepts only this exact SFN. The raw long
+     * name remains unchanged and is never passed to its name resolver. */
+    static const uint16_t alias[] = {'T', 'A', 'R', 'G', 'E', 'T', '.', 'D', 'A', 'T', 0};
+    copy(disk.name, alias, sizeof alias);
+    disk.units = 10;
+    if (kind == 5)
+      disk.name[0] = 't';
+    const uint16_t missing[] = {'M', 'I', 'S', 'S', 'I', 'N', 'G', 0};
+    const uint16_t* query = kind == 7 ? opaque : kind == 9 ? missing : disk.name;
+    uint32_t units = kind == 7 ? 14 : kind == 9 ? 7 : disk.units;
+    int32_t status = ax_stock_file_scan_exact(&r, query, units);
+    if ((kind >= 1 && kind <= 7) || kind >= 10) {
+      assert(status < 0 && !disk.calls[OPEN]);
+      assert(ax_stock_file_reader_end(&r) < 0 || kind == 7);
+      continue;
+    }
+    assert(!status && !disk.calls[NAME]);
+    if (kind == 9) {
+      assert(r.phase == AX_STOCK_FILE_ABSENT && !disk.calls[OPEN]);
+      assert(!ax_stock_file_reader_end(&r));
+      assert(!ax_stock_fs_borrow_end(&b));
+      assert(!ax_stock_journal_release(&p));
+      continue;
+    }
+    assert(r.phase == AX_STOCK_FILE_PRESENT && r.slot_count == 4);
+    assert(!different(r.slots[1].raw, disk.slots[2], 32));
+    assert(!different(r.slots[2].raw, disk.slots[1], 32));
+    assert(!ax_stock_file_open_bound(&r));
+    if (kind == 8)
+      disk.slots[1][7] ^= 1;
+    status = ax_stock_file_read_digest(&r, &result);
+    if (kind == 8) {
+      assert(status < 0);
+      retained(&p, &b);
+      continue;
+    }
+    assert(!status && result.bytes == 17 && disk.calls[OPEN] == 1 && !disk.calls[NAME]);
+    assert(!ax_stock_file_reader_end(&r));
+    assert(!ax_stock_fs_borrow_end(&b));
+    assert(!ax_stock_journal_release(&p));
+  }
+}
 int main(void) {
+  opaque_names();
   successes();
   absence_and_abort();
   unicode_and_owned_scope();

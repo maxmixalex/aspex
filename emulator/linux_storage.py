@@ -391,7 +391,7 @@ def accept(
             return report
         guest.command("mkdir -p /mnt/aspex/Inbox", timeout)
         copied = {}
-        for name, digest in expected.items():
+        for name, expected_digest in expected.items():
             source = shlex.quote("/tmp/" + name)
             target = shlex.quote("/mnt/aspex/Inbox/" + name)
             url = shlex.quote(f"http://10.0.2.2:{payload_server.server_address[1]}/{quote(name)}")
@@ -402,7 +402,7 @@ def accept(
                 guest.command(f"cp {source} {target} && sync", timeout)
                 elapsed = time.monotonic() - started
             result = guest.command(f"sha256sum {target}", timeout)
-            if digest not in result:
+            if expected_digest not in result:
                 raise RuntimeError(f"Linux USB readback checksum differs: {name}: {result}")
             copied[name] = {
                 "readback": result,
@@ -431,9 +431,9 @@ def accept(
         guest.command("sync; umount /mnt/aspex; mount -t vfat -o utf8 /dev/sda /mnt/aspex", timeout)
         remounted: dict[str, str] = {}
         report["remounted_checksums"] = remounted
-        for name, digest in expected.items():
+        for name, expected_digest in expected.items():
             result = guest.command("sha256sum " + shlex.quote("/mnt/aspex/Inbox/" + name), timeout)
-            if digest not in result:
+            if expected_digest not in result:
                 raise RuntimeError("Remounted kernel FAT checksum differs: " + name)
             remounted[name] = result
         guest.command("sync; umount /mnt/aspex", timeout)

@@ -38,11 +38,22 @@ struct environment {
   uint32_t diagnostic_armed;
   uint32_t ui_language;
   struct shell_handoff pending;
+  /* Two alternated copies let the current Shell borrow remain immutable while
+   * it prepares the next launch. Larger snapshots retain the same heap path;
+   * this is no cap on directory depth, marks, clipboard or resume contents. */
+  uint32_t handoff_inline[2][32];
+  uint32_t handoff_next;
 #if defined(ASPEX_SPLIT_SHELL)
   const uint8_t* shell_base;
   uint32_t shell_bytes;
 #endif
 };
+static void release_handoff(struct environment* environment, struct shell_handoff* handoff) {
+  if (handoff->allocation != environment->handoff_inline[0] &&
+      handoff->allocation != environment->handoff_inline[1])
+    ax_stock_release(handoff->allocation);
+  *handoff = (struct shell_handoff){0};
+}
 /* A busy cleanup still owns the invocation's scope, API, stack and image.
  * Keep this complete call frame alive while the original scheduler drains its
  * owners. A timeout cannot prove quiescence and must never authorize unload. */
@@ -156,15 +167,21 @@ static ax_status defer_launch(void* context, const char* path, const void* snaps
       return AX_E_RESOURCE;
     ++path_bytes;
   }
-  uint8_t* copy = ax_stock_allocate(bytes + path_bytes);
+  uint32_t total = bytes + path_bytes;
+  uint8_t* copy;
+  if (total <= sizeof(environment->handoff_inline[0])) {
+    copy = (uint8_t*)environment->handoff_inline[environment->handoff_next];
+    environment->handoff_next ^= 1u;
+  } else
+    copy = ax_stock_allocate(total);
   if (!copy)
     return AX_E_RESOURCE;
   for (uint32_t i = 0; i < bytes; ++i)
     copy[i] = ((const uint8_t*)snapshot)[i];
   for (uint32_t i = 0; i < path_bytes; ++i)
     copy[bytes + i] = (uint8_t)path[i];
-  /* The Shell's temporary snapshot and path can now be released. This raw
-   * allocation belongs to the resident frame, not either service scope. */
+  /* The Shell's temporary snapshot and path can now be released. The copy
+   * belongs to the resident frame, not either service scope. */
   environment->pending = (struct shell_handoff){copy, (const char*)copy + bytes, bytes};
   return AX_OK;
 }
@@ -454,7 +471,7 @@ static __attribute__((noinline)) uintptr_t environment_session(const struct ax_b
     status = run_shell(boot, &api, &operations);
     /* Every Shell stack frame and heap owner has retired before an AXF load.
      * A prior immutable snapshot is borrowed only by the completed call. */
-    ax_stock_release(resume.allocation);
+    release_handoff(&environment, &resume);
     operations.resume = 0;
     operations.resume_bytes = 0;
     if (status != AX_SHELL_LAUNCH)
@@ -468,7 +485,7 @@ static __attribute__((noinline)) uintptr_t environment_session(const struct ax_b
     operations.launch_status = launch(&environment, resume.path, &operations.launch_result);
 #if defined(ASPEX_EXPERIMENTAL_HOME_INPUT)
     if (operations.launch_status == AX_BOOT_HOME_INPUT_READY) {
-      ax_stock_release(resume.allocation);
+      release_handoff(&environment, &resume);
       status = AX_BOOT_HOME_INPUT_READY;
       break;
     }
@@ -478,7 +495,7 @@ static __attribute__((noinline)) uintptr_t environment_session(const struct ax_b
   }
   /* A failed or interrupted Shell call cannot leak a queued launch or cause
    * it to execute without the explicit, completed handoff status. */
-  ax_stock_release(environment.pending.allocation);
+  release_handoff(&environment, &environment.pending);
   environment.pending = (struct shell_handoff){0};
   environment.running = 1;
   ax_status cleaned = finish_scope(&scope, 0);

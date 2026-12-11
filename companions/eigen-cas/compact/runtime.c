@@ -17,9 +17,11 @@ static int last_errno;
  * These private arenas have no fixed reservation or replacement heap quota:
  * eigen_malloc still charges its real 32 KiB budget, and every arena belongs
  * to the application's public allocator until its last object is released.
- * Leave headroom below 2 KiB for the public scope and original allocator;
- * this is a request size, never a claim about available physical pages. */
-#define ARENA_REQUEST_BYTES 1984u
+ * The 4000-byte request plus the 16-byte scope owner and 24-byte original
+ * small-pool header stays below one 4096-byte page. Two half-page requests
+ * can land in separate original pools after the editing/persistence phases.
+ * This remains a request size, never a claim about available physical pages. */
+#define ARENA_REQUEST_BYTES 4000u
 #define MALLOC_ALIGNMENT _Alignof(max_align_t)
 struct arena {
   struct arena* next;

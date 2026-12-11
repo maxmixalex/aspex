@@ -23,6 +23,7 @@ from typing import Literal, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from finalizer.build_finalizer import loader_flags, package_header
 from hardware.reader.check_protocol import compile_command as reader_compile_command
 from hardware.reader.check_target import compile_command as reader_target_compile_command
 from migration.build_helper import compile_command as helper_compile_command
@@ -51,10 +52,12 @@ from tests.test_capsule_channel import compile_command as capsule_channel_compil
 from tests.test_catalog_control import compile_command
 from tests.test_diagnostic_apps import compile_command as diagnostic_compile_command
 from tests.test_display_services_arm import build_command as display_arm_compile_command
+from tests.test_finalizer_admission import compile_command as finalizer_admission_compile_command
 from tests.test_finalizer_content import compile_command as fence_content_compile_command
 from tests.test_finalizer_fence import compile_command as fence_compile_command
 from tests.test_finalizer_file_probe import compile_command as fence_file_compile_command
 from tests.test_finalizer_probe import compile_command as fence_probe_compile_command
+from tests.test_finalizer_recovery import compile_command as finalizer_recovery_compile_command
 from tests.test_graphics_services import compile_command as graphics_compile_command
 from tests.test_graphpad_objects import compile_command as graphpad_objects_compile_command
 from tests.test_home_input import compile_command as home_input_compile_command
@@ -82,6 +85,7 @@ from tests.test_stock_boot_quiet import compile_command as stock_boot_quiet_comp
 from tests.test_stock_chain import compile_command as stock_chain_compile_command
 from tests.test_stock_file_proof import compile_command as stock_file_proof_compile_command
 from tests.test_stock_fs_borrow import compile_command as stock_fs_borrow_compile_command
+from tests.test_stock_inventory import compile_command as stock_inventory_compile_command
 from tests.test_stock_journal import compile_command as stock_journal_compile_command
 from tests.test_stock_journal_native_arm import (
     compile_command as stock_journal_native_arm_compile_command,
@@ -90,6 +94,7 @@ from tests.test_stock_producer_fence import compile_command as stock_producer_co
 from tests.test_stock_producer_native_arm import (
     compile_command as stock_producer_arm_compile_command,
 )
+from tests.test_stock_purge import compile_command as stock_purge_compile_command
 from tests.test_stock_worker_continuity import (
     compile_command as stock_worker_continuity_compile_command,
 )
@@ -99,6 +104,7 @@ from tests.test_text_services import compile_command as text_services_compile_co
 from tests.test_text_services_arm import build_command as text_arm_compile_command
 from tests.test_threads import compile_command as threads_compile_command
 from tests.test_usb_transfer_ui import compile_command as usb_transfer_compile_command
+from tools.axrt import parse as parse_module
 from tools.json_data import list_value, load_object, object_value, str_value
 from tools.render_shell_fixture import compile_command as shell_renderer_compile_command
 
@@ -168,6 +174,8 @@ RECEIPTS = (
     "finalizer-stock-quiet-chain/build.json",
     "finalizer-stock-worker-chain/build.json",
     "finalizer-stock-continuity-chain/build.json",
+    "finalizer-native/build.json",
+    "finalizer-native-loader/build.json",
     "finalizer-journal-loader/candidate.json",
     "optional-sdk/build.json",
     "optional-example/build-report.json",
@@ -375,6 +383,48 @@ def optional_example_command(
     ]
 
 
+def compile_finalizer_loader(output: Path, env: dict[str, str]) -> None:
+    """Compile the real immutable loader without private evidence or firmware.
+
+    The header uses the actual native component's extents, with that AXRT as a
+    compile-only package. There is deliberately no link, executable, admission
+    or SB: this object exists solely to cover the loader in the existing C gate.
+    """
+    component = output / "finalizer-native"
+    receipt = load_object(component / "build.json")
+    blob = (component / "purge-core.axrt").read_bytes()
+    meta = parse_module(blob)
+    if receipt.get("status") != "built-native-finalizer-component" or meta != receipt["axrt"]:
+        raise ValueError("Finalizer analysis requires the successfully built native component")
+    directory = output / "finalizer-native-loader"
+    directory.mkdir()
+    header = package_header(meta, len(blob), 0)
+    (directory / "finalizer_package.h").write_text(header, encoding="utf-8")
+    command = [
+        env.get("CROSS_COMPILE", "arm-none-eabi-") + "gcc",
+        *loader_flags(directory),
+        "-c",
+        "finalizer/transaction/finalizer_boot.c",
+        "-o",
+        str(directory / "finalizer_boot.o"),
+    ]
+    run(command, env)
+    (directory / "build.json").write_text(
+        json.dumps(
+            {
+                "commands": [command],
+                "analysis_only": True,
+                "deployable_sb": False,
+                "component_sha256": meta["sha256"],
+                "header_sha256": hashlib.sha256(header.encode()).hexdigest(),
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
 def build(output: Path, env: dict[str, str]) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     run(["make", "build", f"OUT={output}", f"PYTHON={sys.executable}"], env)
@@ -472,6 +522,7 @@ def build(output: Path, env: dict[str, str]) -> None:
             "stock-continuity-chain",
             ["--stock-chain", "--stock-boot-quiet", "--stock-worker-continuity"],
         ),
+        ("native", ["--native-finalizer"]),
     ):
         run(
             [
@@ -486,6 +537,7 @@ def build(output: Path, env: dict[str, str]) -> None:
             ],
             env,
         )
+    compile_finalizer_loader(output, env)
     run(
         [
             sys.executable,
@@ -789,8 +841,12 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(removal_owner_compile_command(output / "analysis-removal-owner"))
     result.append(removal_purge_compile_command(output / "analysis-removal-purge"))
     result.append(capsule_channel_compile_command(output / "analysis-capsule-channel"))
+    result.append(finalizer_admission_compile_command(output / "analysis-finalizer-admission"))
+    result.append(finalizer_recovery_compile_command(output / "analysis-finalizer-recovery"))
     result.append(stock_chain_compile_command(output / "analysis-stock-chain"))
     result.append(stock_journal_compile_command(output / "analysis-stock-journal"))
+    result.append(stock_inventory_compile_command(output / "analysis-stock-inventory"))
+    result.append(stock_purge_compile_command(output / "analysis-stock-purge"))
     result.append(stock_fs_borrow_compile_command(output / "analysis-stock-fs-borrow"))
     result.append(stock_file_proof_compile_command(output / "analysis-stock-file-proof"))
     result.append(stock_boot_quiet_compile_command(output / "analysis-stock-boot-quiet"))

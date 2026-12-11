@@ -19,6 +19,8 @@ int cas_decimal_phase_entry(void) {
       view.magic = CAS_PHASE_MAGIC;
       view.version = CAS_PHASE_VERSION;
       view.bytes = sizeof(view);
+      view.expression = expression;
+      view.expression_capacity = sizeof(expression);
       session[0] = 0;
       for (decimal_replay = 0; decimal_replay < 2; ++decimal_replay) {
         const char* expression = decimal_replay ? "last" : decimal_cases[decimal_index].text;

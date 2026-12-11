@@ -62,6 +62,14 @@ int32_t ax_removal_inspect(struct ax_removal_journal*, struct ax_removal_snapsho
  * requires separately reviewed recovery; start will never overwrite it. */
 int32_t ax_removal_start(struct ax_removal_journal*, const struct ax_removal_record*,
                          struct ax_removal_snapshot*);
+/* Narrow interrupted-start continuation only: the exact generation-one initial
+ * record must be the sole valid slot zero, with slot one freshly absent. The
+ * trusted native caller must first prove its entire retained inventory and
+ * immutable admission. This function reopens/syncs both slots, compares the
+ * complete expected snapshot, and creates only generation two in absent slot
+ * one. It never repairs corrupt bytes or overwrites an existing peer. */
+int32_t ax_removal_finish_initial(struct ax_removal_journal*, const struct ax_removal_snapshot*,
+                                  const struct ax_removal_record*, struct ax_removal_snapshot*);
 /* Requires a fresh healthy pair exactly equal to expected. Copies all caller
  * input before callbacks. New records must satisfy the pure transition rules
  * and supplied trusted-verifier evidence. Backend failure leaves the previous

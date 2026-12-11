@@ -326,7 +326,7 @@ def validate_binaries(build: Path, receipt: dict[str, object]) -> dict[str, byte
     # The checked operation ABI defines the entire required numeric leaf set.
     # A mutually edited receipt and file directory cannot silently omit a leaf.
     header = (HERE / "math_ops.h").read_bytes()
-    if digest(header) != object_value(receipt["companion_sources"])["compact/math_ops.h"]:
+    if digest(header) != object_value(receipt["companion_sources"]).get("compact/math_ops.h"):
         raise ValueError("Math operation ABI differs from the built source")
     match = re.search(r"enum cas_math_operation\s*\{([^}]+)\};", header.decode())
     if match is None:
@@ -340,13 +340,12 @@ def validate_binaries(build: Path, receipt: dict[str, object]) -> dict[str, byte
         if operation is None:
             raise ValueError("Unsupported numeric operation ABI entry")
         leaves.append("math-" + operation[1].lower())
-    for name in ("phase.h", "eigensym_api.h", "nroots_api.h"):
-        if (
-            digest((HERE / name).read_bytes())
-            != object_value(receipt["companion_sources"])["compact/" + name]
+    for name in ("phase.h", "eigensym_api.h", "nroots_api.h", "persistence.h"):
+        if digest((HERE / name).read_bytes()) != object_value(receipt["companion_sources"]).get(
+            "compact/" + name
         ):
             raise ValueError("Numeric matrix host ABI differs from the built source")
-    required_modules = {"engine", "ui", "eigensym", "nroots", *leaves}
+    required_modules = {"engine", "ui", "eigensym", "nroots", "persistence", *leaves}
     expected = {name + ".axrt" for name in required_modules} | {"integral-rules.bin"}
     if not leaves or set(resources) != expected or set(modules) != required_modules:
         raise ValueError("The complete matched CAS resource set is required")

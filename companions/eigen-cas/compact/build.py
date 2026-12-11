@@ -318,6 +318,22 @@ modules["nroots"] = link_module(
     "int32_t ax_runtime_dispatch(struct cas_nroots_request* r) { return cas_nroots_entry(r); }",
 )
 
+# Session and draft code is needed only before editing and after a save request.
+persistence_sources = [
+    HERE / "persistence.c",
+    HERE / "session.c",
+    HERE / "runtime.c",
+    HERE / "format.c",
+    PORT / "history.c",
+]
+persistence_objects = [compile_source(p, OUT / "persistence") for p in persistence_sources]
+modules["persistence"] = link_module(
+    "persistence",
+    persistence_objects,
+    '#include "persistence.h"',
+    "int32_t ax_runtime_dispatch(const struct ax_api* a,struct cas_view* v,char* d,struct cas_persistence* s) { return cas_persistence_entry(a,v,d,s); }",
+)
+
 ui = HERE / "ui.c"
 if ui.exists():
     sources = [
@@ -383,6 +399,7 @@ header = [
     "static const struct cas_asset cas_engine_asset = " + asset("engine") + ";",
     "static const struct cas_asset cas_eigensym_asset = " + asset("eigensym") + ";",
     "static const struct cas_asset cas_nroots_asset = " + asset("nroots") + ";",
+    "static const struct cas_asset cas_persistence_asset = " + asset("persistence") + ";",
     "static const struct cas_asset cas_math_assets[] = {"
     + ",".join(asset("math-" + n) for n in math_names)
     + "};",
@@ -470,11 +487,8 @@ if contract.exists():
 if "ui" in modules:
     sources = [
         HERE / "supervisor.c",
-        HERE / "session.c",
         HERE / "checkpoint.c",
         HERE / "runtime.c",
-        HERE / "format.c",
-        PORT / "history.c",
         PROJECT / "sdk/src/ax_overlay.c",
     ]
     objects = [

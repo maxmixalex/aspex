@@ -87,23 +87,28 @@ internal static partial class Contracts
              });
         Case(() =>
              {
-                 var clock = new FixtureClock();
-                 var text = new StringWriter();
-                 using (var display = new LiveProgress(text, clock, false, false))
+                 foreach (string newline in new[] { "\n", "\r\n" })
                  {
-                     display.Observe(Data.Map("event", "reader-info-accepted"));
-                     for (uint page = 1; page <= 10000; ++page)
+                     var clock = new FixtureClock();
+                     var text = new StringWriter { NewLine = newline };
+                     using (var display = new LiveProgress(text, clock, false, false))
                      {
-                         clock.Now = page;
-                         display.Observe(Data.Map("event", "page", "pass", 1, "completed", page));
-                         display.Tick();
+                         display.Observe(Data.Map("event", "reader-info-accepted"));
+                         for (uint page = 1; page <= 10000; ++page)
+                         {
+                             clock.Now = page;
+                             display.Observe(Data.Map("event", "page", "pass", 1, "completed", page));
+                             display.Tick();
+                         }
+                         string value = text.ToString();
+                         string withoutLines = value.Replace(newline, "");
+                         Check(Occurrences(value, '\n') == 2 &&
+                                   withoutLines.IndexOfAny(new[] { '\r', '\n' }) < 0,
+                               "redirected console output is sparse and has no cursor controls");
                      }
-                     Check(Occurrences(text.ToString(), '\r') == 0 &&
-                               Occurrences(text.ToString(), '\n') == 2,
-                           "redirected console output is sparse and has no cursor controls");
+                     Check(text.ToString().Contains("10000/65536"),
+                           "redirected final snapshot is retained");
                  }
-                 Check(text.ToString().Contains("10000/65536"),
-                       "redirected final snapshot is retained");
              });
         Case(() =>
              {

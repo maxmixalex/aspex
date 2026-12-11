@@ -98,16 +98,25 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        id: arm_inputs
         with:
           name: reader-v2-arm-contracts
           path: arm-contracts
       - name: Pin .NET Framework 4.5.2 reference assemblies
+        id: framework
         shell: pwsh
         run: ./hardware/reader/csharp-reader-v2/prepare-framework-references.ps1
+      - name: Independently check Windows 5.1 launcher success and exit-7 failure
+        if: always() && steps.framework.outcome == 'success'
+        shell: pwsh
+        run: ./hardware/reader/csharp-reader-v2/build-offline-ci.ps1 -LauncherFixtureOnly
       - name: Compile offline Framework executable and run contracts
+        id: contracts
+        if: always() && steps.framework.outcome == 'success' && steps.arm_inputs.outcome == 'success'
         shell: pwsh
         run: ./hardware/reader/csharp-reader-v2/build-ci.ps1 -ArmContracts ./arm-contracts
       - name: Retain offline EXE and exact receipts; no SRAM payload
+        if: always() && steps.contracts.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: reader-v2-windows-offline-contracts
@@ -121,9 +130,12 @@ jobs:
           retention-days: 7
 
       - name: Build pinned SRAM candidate without opening a device
+        id: candidate
+        if: always() && steps.framework.outcome == 'success' && steps.arm_inputs.outcome == 'success'
         shell: pwsh
         run: ./hardware/reader/csharp-reader-v2/build-live-ci.ps1 -ArmContracts ./arm-contracts
       - name: Retain review candidate and exact receipts; no physical acceptance claim
+        if: always() && steps.candidate.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: reader-v2-windows-review-candidate
@@ -136,9 +148,12 @@ jobs:
           retention-days: 7
 
       - name: Package and check Windows 5.1 offline launcher exit codes
+        id: offline_kit
+        if: always() && steps.contracts.outcome == 'success' && steps.candidate.outcome == 'success'
         shell: pwsh
         run: ./hardware/reader/csharp-reader-v2/build-offline-ci.ps1
       - name: Retain ready-to-run offline compatibility kit
+        if: always() && steps.offline_kit.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: reader-v2-windows-offline-checks
@@ -176,5 +191,9 @@ jobs:
             dist/windows-reader-offline-checks/launcher-success/**
             dist/windows-reader-offline-checks/launcher-failure-fixture/offline-results/**
             dist/windows-reader-offline-checks/launcher-failure-fixture/offline-kit.json
+            dist/windows-reader-launcher-fixture/launcher-success/**
+            dist/windows-reader-launcher-fixture/launcher-failure-fixture/offline-results/**
+            dist/windows-reader-launcher-fixture/launcher-failure-fixture/offline-kit.json
+            dist/windows-reader-launcher-fixture/fixture-inputs/validation/*.json
           if-no-files-found: ignore
           retention-days: 7

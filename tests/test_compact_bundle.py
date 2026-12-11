@@ -77,7 +77,14 @@ def build_fixture(root: Path) -> dict[str, object]:
         "yn",
         "tgamma",
     )
-    for name in ("engine", "ui", "eigensym", *("math-" + name for name in math_names)):
+    for name in (
+        "engine",
+        "ui",
+        "eigensym",
+        "nroots",
+        "persistence",
+        *("math-" + name for name in math_names),
+    ):
         data = bytes(package())
         (root / "resources" / (name + ".axrt")).write_bytes(data)
         (root / name).mkdir()
@@ -91,7 +98,7 @@ def build_fixture(root: Path) -> dict[str, object]:
         "resources": resources,
         "companion_sources": {
             "compact/" + name: sha((ROOT / "companions/eigen-cas/compact" / name).read_bytes())
-            for name in ("math_ops.h", "phase.h", "eigensym_api.h")
+            for name in ("math_ops.h", "phase.h", "eigensym_api.h", "nroots_api.h", "persistence.h")
         },
     }
 
@@ -153,7 +160,7 @@ class CompactBundleTests(unittest.TestCase):
             root = Path(temporary)
             receipt = build_fixture(root)
             payload = bundler.validate_binaries(root, receipt)
-            self.assertEqual(len(payload), 28)
+            self.assertEqual(len(payload), 30)
             self.assertIn("Apps/eigen-cas.axf", payload)
             path = root / "resources/engine.axrt"
             path.write_bytes(path.read_bytes()[:-1] + b"\xff")
@@ -186,14 +193,23 @@ class CompactBundleTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "ELF differs"):
                 bundler.validate_binaries(root, receipt)
 
-    def test_eigensym_cannot_be_omitted_with_an_edited_receipt(self) -> None:
+    def test_required_overlay_cannot_be_omitted_with_an_edited_receipt(self) -> None:
+        for name in ("eigensym", "nroots", "persistence"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                receipt = build_fixture(root)
+                cast(dict[str, object], receipt["resources"]).pop(name + ".axrt")
+                cast(dict[str, object], receipt["modules"]).pop(name)
+                (root / "resources" / (name + ".axrt")).unlink()
+                with self.assertRaisesRegex(ValueError, "complete matched"):
+                    bundler.validate_binaries(root, receipt)
+
+    def test_missing_source_abi_identity_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             receipt = build_fixture(root)
-            cast(dict[str, object], receipt["resources"]).pop("eigensym.axrt")
-            cast(dict[str, object], receipt["modules"]).pop("eigensym")
-            (root / "resources/eigensym.axrt").unlink()
-            with self.assertRaisesRegex(ValueError, "complete matched"):
+            cast(dict[str, object], receipt["companion_sources"]).pop("compact/nroots_api.h")
+            with self.assertRaisesRegex(ValueError, "ABI differs"):
                 bundler.validate_binaries(root, receipt)
 
 

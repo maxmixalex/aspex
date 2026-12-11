@@ -290,6 +290,8 @@ def main(
                 raise RuntimeError("Three system-drive replicas were not verified")
             report["status"] = "verified" if args.verify_only else "installed-and-readback-verified"
             qmp.command("quit")
+            if qmp.shutdown_fragment is not None:
+                report["qmp_shutdown_fragment_hex"] = qmp.shutdown_fragment.hex()
             process.wait(timeout=10)
     except (
         OSError,

@@ -3,6 +3,9 @@
 
 extern void ax_runtime_dispatch(void);
 extern uint8_t ax_stock_component_last[];
+#ifdef ASPEX_NATIVE_FINALIZER
+extern uint32_t ax_finalizer_resident_end;
+#endif
 static uint32_t word(uint32_t address) {
   // NOLINTNEXTLINE(clang-analyzer-core.FixedAddressDereference,performance-no-int-to-ptr)
   return *(volatile const uint32_t*)(uintptr_t)address;
@@ -63,6 +66,14 @@ int32_t ax_swc_capture(struct ax_stock_continuity_snapshot* s) {
    * end is computed after relocation, never an out-of-range ABS32 addend. */
   __asm__ volatile("" : "+r"(last));
   s->arena[1] = (uint32_t)last + 1u;
+#ifdef ASPEX_NATIVE_FINALIZER
+  /* The same ordinary allocator owner also retains immutable evidence after
+   * the linked BSS. Entry validates that exact adjacent package before this
+   * capture, and every cache/worker check excludes the complete live owner. */
+  if (ax_finalizer_resident_end <= s->arena[1] || ax_finalizer_resident_end > 0x80000u)
+    return -1;
+  s->arena[1] = ax_finalizer_resident_end;
+#endif
   s->fs_pointer = word(0x1f878u);
   words(s->fs_mutex, 0x1f84cu, 4);
   words(s->nand_mutex, 0x22050u, 4);

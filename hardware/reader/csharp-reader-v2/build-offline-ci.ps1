@@ -1,8 +1,11 @@
-param([string]$OutputRoot = '')
+param([string]$OutputRoot = '', [switch]$LauncherFixtureOnly)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
-if (!$OutputRoot) { $OutputRoot = Join-Path $repo 'dist/windows-reader-offline-checks' }
+if (!$OutputRoot) {
+    $folder = if ($LauncherFixtureOnly) { 'dist/windows-reader-launcher-fixture' } else { 'dist/windows-reader-offline-checks' }
+    $OutputRoot = Join-Path $repo $folder
+}
 if (Test-Path -LiteralPath $OutputRoot) { throw 'Use a fresh offline output directory' }
 $kit = Join-Path $OutputRoot 'aspex-windows-offline-checks'
 New-Item -ItemType Directory -Path $kit | Out-Null
@@ -12,8 +15,33 @@ function Hash([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA25
 function Manifest([string]$Directory) {
     $hashes = @{}
     Get-ChildItem -LiteralPath $Directory -File | Where-Object { $_.Name -ne 'offline-kit.json' } | ForEach-Object { $hashes[$_.Name] = Hash $_.FullName }
-    @{schema='aspex.reader.offline-windows-kit.v2';public_source_commit=$env:GITHUB_SHA;windows_ci_run=$env:GITHUB_RUN_ID;sha256=$hashes} |
+    @{schema='aspex.reader.offline-windows-kit.v2';launcher_fixture_only=[bool]$LauncherFixtureOnly;public_source_commit=$env:GITHUB_SHA;windows_ci_run=$env:GITHUB_RUN_ID;sha256=$hashes} |
         ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $Directory 'offline-kit.json') -Encoding utf8
+}
+if ($LauncherFixtureOnly) {
+    # Independent host-shell contract: these are explicitly labeled fixtures,
+    # not Reader builds or evidence of Reader/ARM/device acceptance.
+    $contracts = Join-Path $OutputRoot 'fixture-inputs/contracts'
+    $candidate = Join-Path $OutputRoot 'fixture-inputs/candidate'
+    $contractKit = Join-Path $contracts 'aspex-reader-v2-offline-contracts'
+    $candidateKit = Join-Path $candidate 'aspex-reader-info-candidate'
+    $fixtureEvidence = Join-Path $OutputRoot 'fixture-inputs/validation'
+    New-Item -ItemType Directory -Path $contractKit,$candidateKit,$fixtureEvidence | Out-Null
+    $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    $framework = & (Join-Path $PSScriptRoot 'framework-references.ps1') -Compiler $compiler -Evidence $fixtureEvidence
+    $reply = @{fixture_only=$true;status='passed';native_device_calls=0;physical_device_acceptance=$false;arm_vectors=18;synthetic_rom_vectors=5;attempt_scope='info-and-stop-only';backup_entry_available=$false;maximum_nand_page_reads=0} | ConvertTo-Json -Compress
+    $fixtureSource = Join-Path $OutputRoot 'fixture-child.cs'
+    [IO.File]::WriteAllText($fixtureSource, ('class LauncherFixture { static int Main() { System.Console.WriteLine(@"' + $reply.Replace('"','""') + '"); return 0; } }'), [Text.ASCIIEncoding]::new())
+    foreach ($pair in @(@($contractKit,'Aspex.ReaderV2.Contracts.exe'),@($candidateKit,'Aspex.ReaderInfo.Candidate.exe'))) {
+        $fixtureArgs = @('/nologo','/noconfig','/target:exe',('/out:' + (Join-Path $pair[0] $pair[1]))) + $framework.arguments + @($fixtureSource)
+        & $compiler @fixtureArgs
+        if ($LASTEXITCODE -ne 0) { throw 'Could not compile independent launcher fixture' }
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Aspex.ReaderV2.Contracts.exe.config') -Destination (Join-Path $pair[0] ($pair[1]+'.config'))
+    }
+    foreach ($name in @('arm-vectors.json','rom-vectors.json')) { [IO.File]::WriteAllText((Join-Path $contractKit $name), '{"fixture_only":true}', [Text.ASCIIEncoding]::new()) }
+    foreach ($directory in @($contracts,$candidate)) { @{schema='aspex.reader.launcher-fixture-build.v1';fixture_only=$true;framework=$framework;source_sha256=(Hash $fixtureSource);native_device_calls=0} | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $directory 'build-receipt.json') -Encoding utf8 }
+    Compress-Archive -LiteralPath $contractKit -DestinationPath (Join-Path $contracts 'aspex-reader-v2-offline-contracts.zip')
+    Compress-Archive -LiteralPath $candidateKit -DestinationPath (Join-Path $candidate 'aspex-reader-info-candidate.zip')
 }
 foreach ($name in @('Aspex.ReaderV2.Contracts.exe','Aspex.ReaderV2.Contracts.exe.config','arm-vectors.json','rom-vectors.json')) {
     Copy-Item -LiteralPath (Join-Path $contracts ('aspex-reader-v2-offline-contracts/' + $name)) -Destination $kit
@@ -73,6 +101,10 @@ if ($failed.files_verified -ne $true -or $failed.error) { throw ('Failure fixtur
 if ($failed.status -ne 'failed' -or $failed.tests.Count -ne 4 -or
     $failed.tests[0].exit_code -ne 7 -or $failed.tests[1].exit_code -ne 7 -or
     $failed.tests[2].exit_code -ne 0 -or $failed.tests[3].exit_code -ne 0) { throw 'Offline launcher lost native failure exit codes' }
+if ($LauncherFixtureOnly) {
+    Write-Host 'Independent Windows launcher fixtures passed: child 7,7,0,0; wrapper 1.'
+    return
+}
 $zip = Join-Path $OutputRoot 'aspex-windows-offline-checks.zip'
 Compress-Archive -LiteralPath $kit -DestinationPath $zip -CompressionLevel Optimal
 [IO.File]::WriteAllText(($zip + '.sha256'), ((Hash $zip) + '  aspex-windows-offline-checks.zip' + "`n"), [Text.ASCIIEncoding]::new())

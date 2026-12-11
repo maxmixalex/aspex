@@ -60,6 +60,21 @@ STOCK_PRODUCER_FENCE_SOURCES = (
     "finalizer/transaction/stock_producer_fence.c",
     "finalizer/transaction/stock_producer_native.c",
 )
+NATIVE_FINALIZER_SOURCES = (
+    "migration/src/archive_v2.c",
+    "finalizer/transaction/finalizer_admission.c",
+    "finalizer/transaction/finalizer_entry.c",
+    "finalizer/transaction/finalizer_recovery.c",
+    "finalizer/transaction/stock_journal.c",
+    "finalizer/transaction/stock_journal_native.c",
+    "finalizer/transaction/stock_fs_borrow.c",
+    "finalizer/transaction/stock_file_proof.c",
+    "finalizer/transaction/stock_chain.c",
+    "finalizer/transaction/stock_chain_native.c",
+    "finalizer/transaction/stock_inventory.c",
+    "finalizer/transaction/stock_purge.c",
+    "finalizer/transaction/stock_purge_native.c",
+)
 FLAGS = (
     "-mcpu=arm926ej-s",
     "-marm",
@@ -112,10 +127,18 @@ def build(
     stock_worker_continuity: bool = False,
     stock_producer_fence: bool = False,
     stock_power_live: bool = False,
+    native_finalizer: bool = False,
+    native_members: int = 256,
 ) -> dict[str, Any]:
+    if not 1 <= native_members <= 256 or (native_members != 256 and not native_finalizer):
+        raise ValueError("Native member capacity requires a native finalizer and range 1..256")
+    if native_finalizer:
+        if any((stock_journal, stock_chain, stock_worker_lease)):
+            raise ValueError("Native finalizer is a separate immutable entry")
+        stock_boot_quiet = stock_worker_continuity = stock_producer_fence = stock_power_live = True
     if stock_journal and stock_chain:
         raise ValueError("Select exactly one immutable trial entry")
-    if stock_boot_quiet and not stock_chain:
+    if stock_boot_quiet and not (stock_chain or native_finalizer):
         raise ValueError("Boot-quiet prerequisite is confined to the read-only chain trial")
     if stock_worker_lease and not stock_boot_quiet:
         raise ValueError("Original worker lease requires the boot-quiet chain prerequisite")
@@ -135,15 +158,16 @@ def build(
     report: dict[str, Any] = {
         "schema": "aspex.finalizer.resident-purge-core-build.v1",
         "status": "started",
-        "firmware_adapter_linked": stock_journal or stock_chain,
-        "stock_journal_adapter_linked": stock_journal or stock_chain,
-        "stock_chain_adapter_linked": stock_chain,
+        "firmware_adapter_linked": stock_journal or stock_chain or native_finalizer,
+        "stock_journal_adapter_linked": stock_journal or stock_chain or native_finalizer,
+        "stock_chain_adapter_linked": stock_chain or native_finalizer,
         "stock_boot_quiet_prerequisite_linked": stock_boot_quiet,
         "stock_worker_lease_linked": stock_worker_lease,
         "stock_worker_continuity_linked": stock_worker_continuity,
         "stock_producer_fence_linked": stock_producer_fence,
         "stock_power_live_linked": stock_power_live,
-        "stock_purge_adapter_linked": False,
+        "stock_purge_adapter_linked": native_finalizer,
+        "native_member_capacity": native_members if native_finalizer else None,
         "deployable_sb": False,
         "guest_executed": False,
         "physical_device_test": False,
@@ -174,6 +198,7 @@ def build(
             objects = []
             selected_sources = (
                 SOURCES
+                + (NATIVE_FINALIZER_SOURCES if native_finalizer else ())
                 + (
                     STOCK_CHAIN_SOURCES
                     if stock_chain
@@ -199,6 +224,9 @@ def build(
                 if stock_journal
                 else []
             )
+            if native_finalizer:
+                variant.append("-DASPEX_NATIVE_FINALIZER=1")
+                variant.append(f"-DAX_FINALIZER_MEMBER_CAPACITY={native_members}")
             if stock_boot_quiet:
                 variant.append("-DASPEX_STOCK_BOOT_QUIET=1")
             if stock_worker_lease:
@@ -240,9 +268,15 @@ def build(
                     *objects,
                     "-nostdlib",
                     "-Wl,--emit-relocs,--build-id=none,--no-undefined,--gc-sections",
-                    "-Wl,--undefined=ax_removal_owner_init,--undefined=ax_removal_owner_backend",
-                    "-Wl,--undefined=ax_removal_owner_quiescent,--undefined=ax_removal_start",
-                    "-Wl,--undefined=ax_removal_mirror_terminal",
+                    *(
+                        [
+                            "-Wl,--undefined=ax_removal_owner_init,--undefined=ax_removal_owner_backend",
+                            "-Wl,--undefined=ax_removal_owner_quiescent,--undefined=ax_removal_start",
+                            "-Wl,--undefined=ax_removal_mirror_terminal",
+                        ]
+                        if not native_finalizer
+                        else []
+                    ),
                     *(
                         [
                             "-Wl,--undefined=ax_stock_journal_" + name
@@ -251,19 +285,24 @@ def build(
                         if stock_journal or stock_chain
                         else []
                     ),
-                    *[
-                        "-Wl,--undefined=ax_capsule_channel_" + name
-                        for name in (
-                            "init",
-                            "begin",
-                            "read",
-                            "write",
-                            "sync",
-                            "eject",
-                            "detached",
-                            "accept",
-                        )
-                    ],
+                    *(
+                        [
+                            "-Wl,--undefined=ax_capsule_channel_" + name
+                            for name in (
+                                "init",
+                                "begin",
+                                "read",
+                                "write",
+                                "sync",
+                                "eject",
+                                "detached",
+                                "accept",
+                            )
+                        ]
+                        if not native_finalizer
+                        else []
+                    ),
+                    *(["-lgcc"] if native_finalizer else []),
                     "-Wl,-T,integration/module.ld",
                     "-Wl,-Map," + str(output / "purge-core.map"),
                     "-o",
@@ -295,7 +334,9 @@ def build(
                 raise ValueError("Source changed while freezing the build")
             usage = {p.name: p.read_text() for p in sorted(output.glob("*.su"))}
             report.update(
-                status="built-stock-chain-component"
+                status="built-native-finalizer-component"
+                if native_finalizer
+                else "built-stock-chain-component"
                 if stock_chain
                 else "built-stock-journal-component"
                 if stock_journal
@@ -313,9 +354,11 @@ def build(
                 original_fs_stack_bound_verified=False,
                 all_callback_residency_verified=False,
                 capsule_and_adapter_memory_included=False,
-                ram_channel_code_linked=True,
+                ram_channel_code_linked=not native_finalizer,
                 ram_channel_owner_storage_included=False,
-                entry_target="ax_stock_chain_trial"
+                entry_target="ax_finalizer_entry"
+                if native_finalizer
+                else "ax_stock_chain_trial"
                 if stock_chain
                 else "ax_stock_journal_trial"
                 if stock_journal
@@ -377,6 +420,8 @@ def main() -> int:
         action="store_true",
         help="Bind original FIQ power handling and leave PMI runnable in the read-only trial",
     )
+    parser.add_argument("--native-finalizer", action="store_true")
+    parser.add_argument("--native-members", type=int, default=256)
     args = parser.parse_args()
     result = build(
         args.output,
@@ -388,6 +433,8 @@ def main() -> int:
         stock_worker_continuity=args.stock_worker_continuity,
         stock_producer_fence=args.stock_producer_fence,
         stock_power_live=args.stock_power_live,
+        native_finalizer=args.native_finalizer,
+        native_members=args.native_members,
     )
     print(json.dumps({key: result[key] for key in ("status", "axrt", "private_stack_bytes")}))
     return 0

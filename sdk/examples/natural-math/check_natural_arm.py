@@ -149,6 +149,7 @@ def example(axf: Path, elf_path: Path, scenario: str, base: int) -> dict[str, ob
     allocations: dict[int, int] = {}
     free: list[tuple[int, int]] = [(HEAP, 32768)]
     editor = peak = calls = key_index = redraws = presents = node_bytes = 0
+    viewport_checks = 0
     borrowed = failed = False
     injected_at = (
         int(scenario[-1])
@@ -199,9 +200,30 @@ def example(axf: Path, elf_path: Path, scenario: str, base: int) -> dict[str, ob
             failed, \
             free, \
             node_bytes
+        nonlocal viewport_checks
         del size, user
         if address == symbols["axme_render"]:
             editor = machine.reg_read(UC_ARM_REG_R0)
+            # ARM's public tree occupies 16 bytes; each public box is eleven
+            # int32_t fields. Confirm the allocation before reading root bounds.
+            capacity, used, root = struct.unpack("<3H", machine.mem_read(editor + 4, 6))
+            boxes = u32(editor + 16)
+            assert root < used <= capacity and allocations.get(boxes) == capacity * 44
+            width, ascent, descent = struct.unpack("<3i", machine.mem_read(boxes + root * 44, 12))
+            x, baseline = (
+                struct.unpack("<i", words(machine.reg_read(register)))[0]
+                for register in (UC_ARM_REG_R1, UC_ARM_REG_R2)
+            )
+            if width <= 236:
+                assert x >= 0 and x + width <= 240, "Fitting expression clipped horizontally"
+            if ascent + descent <= 68:
+                assert baseline - ascent >= 0 and baseline + descent <= 72, (
+                    "Fitting expression clipped vertically",
+                    ascent,
+                    descent,
+                    baseline,
+                )
+            viewport_checks += 1
             return
         if address == symbols["axme_load"]:
             pointer, length = machine.reg_read(UC_ARM_REG_R1), machine.reg_read(UC_ARM_REG_R2)
@@ -352,6 +374,7 @@ def example(axf: Path, elf_path: Path, scenario: str, base: int) -> dict[str, ob
         "peak_heap_bytes": peak,
         "allocation_calls": calls,
         "node_bytes": node_bytes,
+        "viewport_checks": viewport_checks,
         "outstanding_allocations": 0,
         "managed_redraws": redraws,
         "image_bss_bytes": extent,

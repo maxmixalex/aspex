@@ -14,6 +14,16 @@ string, function pointer or module-owned buffer survives unloading its module.
 The supervisor owns final stock-UI restoration; intermediate redraws present
 the application surface without restoring the stock UI.
 
+Session and editor-draft loading and saving run in a separate synchronous
+`persistence.axrt` phase. The supervisor lends the complete source, definitions,
+checkpoint and view only for that call, then unloads the phase before editing
+or calculation. Only the scalar session generation stays in the supervisor;
+legacy selection and matching draft validation complete within one load call.
+The existing dual-slot records, failure receipts, history and workspace limits
+are unchanged. A retained module allocation after unload is terminal and goes
+to Core scope cleanup. This removes cold persistence code from the resident
+application without reducing the 4096-byte answer or the 16 KiB stack.
+
 The engine keeps exact rational and arbitrary-precision integer arithmetic,
 expansion, supported factorization/simplification, differentiation, supported
 integration, polynomial roots, matrices and binary64 numerics. `dsolve(F,y(x),x[,C])`

@@ -230,7 +230,7 @@ def arm(build: Path, fixtures: list[dict[str, Any]]) -> dict[str, Any]:
     subprocess.run(link_command, check=True)
     probe = output / "layout.cpp"
     probe.write_text(
-        '#include "defs.h"\n#include <stddef.h>\nextern "C" const unsigned decimal_layout[] = {LAST,offsetof(U,u.d),offsetof(U,k),DOUBLE};\n'
+        '#include "defs.h"\n#include <stddef.h>\nextern "C" const unsigned decimal_layout[] = {LAST,offsetof(U,u.d),offsetof(U,k),DOUBLE,sizeof(U),offsetof(U,symbol_binding)};\n'
     )
     original_cpp = next(c for c in commands if any(x.endswith("/src/bignum.cpp") for x in c))
     probe_command = [
@@ -253,7 +253,7 @@ def arm(build: Path, fixtures: list[dict[str, Any]]) -> dict[str, Any]:
         assert matches
         symbol = matches[0]
         data = elf.get_section(symbol["st_shndx"]).data()
-        layout = struct.unpack_from("<4I", data, symbol["st_value"])
+        layout = struct.unpack_from("<6I", data, symbol["st_value"])
     machine = create_arm_machine(UC_ARCH_ARM, UC_MODE_ARM)
     machine.ctl_set_cpu_model(UC_CPU_ARM_926)
     with elf_path.open("rb") as stream:
@@ -287,7 +287,8 @@ def arm(build: Path, fixtures: list[dict[str, Any]]) -> dict[str, Any]:
         nonlocal observed
         del cpu, address, size, opaque
         pointer = int.from_bytes(
-            machine.mem_read(base + engine["binding"] + 4 * layout[0], 4), "little"
+            machine.mem_read(base + engine["symtab"] + layout[4] * layout[0] + layout[5], 4),
+            "little",
         )
         if machine.mem_read(pointer + layout[2], 1)[0] != layout[3]:
             raise ValueError("Decimal LAST was not a binary64 atom")

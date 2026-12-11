@@ -3,6 +3,7 @@
 #include "workspace.h"
 #include "aspex_sdk.h"
 #include "draft.h"
+#include "persistence.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -47,6 +48,17 @@ static const struct ax_api api = {.file_open_named = open_named,
                                   .file_close = close_file};
 const struct ax_api* aspex_api(void) {
   return &api;
+}
+static unsigned phase_started, phase_ended, phase_cleanup_failure;
+int cas_runtime_begin(const struct ax_api* candidate) {
+  assert(candidate == &api && !opened);
+  ++phase_started;
+  return 0;
+}
+unsigned cas_runtime_end(void) {
+  assert(!opened);
+  ++phase_ended;
+  return phase_cleanup_failure;
 }
 static void draft_transport(void) {
   static struct cas_view original, recovered;
@@ -233,6 +245,77 @@ static void session_migration(void) {
   puts("typed sessions: old-reader isolation, read-only migration, matching drafts, failed save "
        "and unknown-version fallback PASS");
 }
+static void persistence_phase(void) {
+  const char* files[] = {"session2.0.cas", "session2.1.cas", "session.0.cas", "session.1.cas",
+                         "editor2.0.cas",  "editor2.1.cas",  "editor.0.cas",  "editor.1.cas"};
+  for (unsigned i = 0; i < sizeof(files) / sizeof(*files); ++i)
+    (void)remove(files[i]);
+  static char source[CAS_EXPRESSION_BYTES], checkpoint[CAS_MATH_CHECKPOINT_BYTES];
+  static char definitions[CAS_SESSION_BYTES];
+  struct cas_view view = {.magic = CAS_PHASE_MAGIC,
+                          .version = CAS_PHASE_VERSION,
+                          .bytes = sizeof(view),
+                          .initialized = 1,
+                          .expression = source,
+                          .expression_capacity = sizeof(source),
+                          .math_checkpoint = checkpoint,
+                          .heap_budget = CAS_ENGINE_HEAP_BUDGET};
+  struct cas_persistence state = {CAS_PHASE_VERSION, sizeof(state), sizeof(definitions), 0,
+                                  CAS_PERSIST_LOAD};
+  assert(cas_persistence_entry(&api, &view, definitions, &state) == 0);
+  assert(!state.generation && !definitions[0] && !strcmp(source, "1/3+1/6") && view.natural);
+  strcpy(definitions, "a=quote(7)\n");
+  strcpy(source, "a+");
+  strcpy(checkpoint, "incomplete serialized editor");
+  view.math_checkpoint_bytes = (uint32_t)strlen(checkpoint);
+  view.cursor = 2;
+  view.heap_budget = CAS_ENGINE_HEAP_LARGE;
+  strcpy(view.answer, "7\n");
+  view.result_valid = 1;
+  history_push(&view.command_history, "a");
+  state.operation = CAS_PERSIST_SAVE;
+  assert(cas_persistence_entry(&api, &view, definitions, &state) == 0);
+  assert(state.generation == 1 && !view.save_failed && !strcmp(definitions, "a=quote(7)\n"));
+  strcpy(source, "discard");
+  memset(&view.command_history, 0, sizeof(view.command_history));
+  state.operation = CAS_PERSIST_LOAD;
+  assert(cas_persistence_entry(&api, &view, definitions, &state) == 0);
+  assert(state.generation == 1 && !strcmp(definitions, "a=quote(7)\n") && !strcmp(source, "a+") &&
+         !strcmp(checkpoint, "incomplete serialized editor") &&
+         view.math_checkpoint_bytes == strlen(checkpoint) && view.cursor == 2 &&
+         view.heap_budget == CAS_ENGINE_HEAP_LARGE && view.command_history.count == 1);
+  strcpy(definitions, "a=quote(9)\n");
+  state.operation = CAS_PERSIST_SAVE;
+  failed_write = 1;
+  assert(cas_persistence_entry(&api, &view, definitions, &state) == 1);
+  assert(state.generation == 1 && view.save_failed && !strcmp(definitions, "a=quote(9)\n"));
+  failed_write = 0;
+  state.operation = CAS_PERSIST_LOAD;
+  assert(cas_persistence_entry(&api, &view, definitions, &state) == 0);
+  assert(state.generation == 1 && !strcmp(definitions, "a=quote(7)\n"));
+  /* Engine exit can save a compact source with no logical natural checkpoint. */
+  strcpy(source, "7");
+  view.expression_capacity = 2;
+  view.natural = view.math_checkpoint_bytes = 0;
+  view.math_checkpoint = NULL;
+  view.cursor = 1;
+  state.operation = CAS_PERSIST_SAVE;
+  assert(cas_persistence_entry(&api, &view, definitions, &state) == 0 && state.generation == 2);
+  unsigned before = phase_started;
+  state.bytes = 0;
+  assert(cas_persistence_entry(&api, &view, definitions, &state) == AX_E_ABI &&
+         phase_started == before);
+  state.bytes = sizeof(state);
+  state.generation = UINT32_MAX;
+  assert(cas_persistence_entry(&api, &view, definitions, &state) == 1 &&
+         state.generation == UINT32_MAX);
+  phase_cleanup_failure = 1;
+  assert(cas_persistence_entry(&api, &view, definitions, &state) == AX_E_RESOURCE);
+  phase_cleanup_failure = 0;
+  assert(phase_started == phase_ended && !opened);
+  puts("persistence phase: real short I/O, draft/history/workspace roundtrip, failed-save "
+       "preservation, compact exit, generation and cleanup guards PASS");
+}
 int main(void) {
   draft_transport();
   char data[4096];
@@ -312,5 +395,6 @@ int main(void) {
   puts("workspace: CRC persistence, legacy default, malformed/duplicate records, bounded append "
        "PASS");
   session_migration();
+  persistence_phase();
   return 0;
 }

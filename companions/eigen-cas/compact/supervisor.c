@@ -7,11 +7,9 @@
 #include "eigensym_api.h"
 #include "nroots_api.h"
 #include "assets.h"
-#include "format.h"
 #include "home.h"
 #include "runtime.h"
-#include "session.h"
-#include "draft.h"
+#include "persistence.h"
 #include "checkpoint.h"
 #include "aspex_sdk.h"
 #include <string.h>
@@ -176,7 +174,8 @@ int32_t cas_evaluate_phase(const struct ax_api* api, struct cas_evaluation* eval
 }
 #ifndef CAS_CONTRACT
 static struct cas_view view;
-static uint32_t generation;
+static struct cas_persistence persistence_state = {CAS_PHASE_VERSION, sizeof(persistence_state),
+                                                   CAS_SESSION_BYTES, 0, CAS_PERSIST_LOAD};
 static struct cas_checkpoint checkpoint, expression, definitions;
 static int32_t resize_text(const struct ax_api* api, int editing) {
   ax_u32 used = expression.data ? (ax_u32)strlen(expression.data) : 0;
@@ -190,49 +189,28 @@ static int32_t resize_text(const struct ax_api* api, int editing) {
   status = cas_checkpoint_resize(api, &definitions, used, editing ? CAS_SESSION_BYTES : used + 1u);
   return status;
 }
-static int save(const struct ax_api* api) {
-  size_t definition_bytes = strlen(definitions.data);
-  int failed =
-      cas_checkpoint_resize(api, &definitions, (ax_u32)definition_bytes, CAS_SESSION_BYTES);
-  /* A failed release is terminal; the caller must return to Core cleanup. */
-  if (failed) {
-    view.save_failed = 1;
-    return failed;
+static int persist(const struct ax_api* api, uint32_t operation) {
+  struct ax_overlay module = {0};
+  persistence_state.operation = operation;
+  persistence_state.capacity = definitions.capacity;
+  int32_t status =
+      ax_overlay_load(api, cas_persistence_asset.path, &cas_persistence_asset.identity, &module);
+  if (status == AX_OK) {
+    // The cold phase borrows complete text/checkpoint owners only until return.
+    // NOLINTNEXTLINE(performance-no-int-to-ptr)
+    status = ((cas_persistence_fn)module.entry)(api, &view, definitions.data, &persistence_state);
   }
-  failed = cas_workspace_append(definitions.data, definitions.capacity, view.heap_budget);
-  int omitted =
-      failed ? 0 : history_append(&view.command_history, definitions.data, definitions.capacity);
-  if (!failed)
-    failed = generation == UINT32_MAX ? -1 : cas_draft_stage(&view, generation + 1u);
-  if (!failed)
-    failed = session_save(definitions.data, &generation);
-  definitions.data[definition_bytes] = 0;
-  eigen_snprintf(view.message, sizeof(view.message),
-                 failed                  ? "Save failed; F6 again exits unsaved"
-                 : view.notebook_pending ? "Session saved; result history unavailable"
-                 : omitted               ? "Session saved; history did not fit"
-                                         : "Session and history saved");
-  view.save_failed = failed != 0;
-  return failed != 0;
+  int32_t released = ax_overlay_unload(api, &module);
+  return released == AX_OK && !module.allocation ? status : AX_E_RESOURCE;
 }
-static void editor_defaults(void) {
-  uint32_t budget = view.heap_budget;
-  /* Preserve the restored command history and the supervisor's checkpoint
-   * owner, while resetting every editor/result flag, including future tail
-   * fields. These are bounded regions of the same complete view object. */
-  memset(&view.cursor, 0,
-         offsetof(struct cas_view, command_history) - offsetof(struct cas_view, cursor));
-  memset(&view.math_checkpoint_bytes, 0,
-         sizeof(view) - offsetof(struct cas_view, math_checkpoint_bytes));
-  view.heap_budget = budget;
-  strcpy(view.expression, "1/3+1/6");
-  strcpy(view.answer, "Try 1/3+1/6, factor(x^4-1), d(x^3,x)");
-  view.cursor = 7;
-  view.matrix_rows = view.matrix_columns = 2;
-  view.result_selection = view.input_selection = 0xffffu;
-  view.natural = 1;
-  view.math_checkpoint[0] = 0;
-  view.error_offset = UINT32_MAX;
+static int save(const struct ax_api* api) {
+  size_t used = strlen(definitions.data);
+  int32_t status = cas_checkpoint_resize(api, &definitions, (ax_u32)used, CAS_SESSION_BYTES);
+  if (status != AX_OK) {
+    view.save_failed = 1;
+    return status;
+  }
+  return persist(api, CAS_PERSIST_SAVE);
 }
 
 int main(void) {
@@ -253,42 +231,9 @@ int main(void) {
   view.bytes = sizeof(view);
   view.initialized = 1;
   view.heap_budget = CAS_ENGINE_HEAP_BUDGET;
-  editor_defaults();
-  int restored = session_load(definitions.data, definitions.capacity, &generation);
-  int draft = 0;
-  if (restored > 0) {
-    view.heap_budget = cas_workspace_restore(definitions.data);
-    history_restore(&view.command_history, definitions.data);
-    /* Strip only our appended history comment lines; engine replay needs the
-     * definitions, and repeated Save must not grow duplicate history. */
-    char* read = definitions.data;
-    char* write = definitions.data;
-    while (*read) {
-      char* end = strchr(read, '\n');
-      if (!end)
-        end = read + strlen(read);
-      else
-        ++end;
-      if (strncmp(read, "#H:", 3)) {
-        size_t n = (size_t)(end - read);
-        // Both ranges are within the same terminated definitions.data buffer; write <= read.
-        // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
-        memmove(write, read, n);
-        write += n;
-      }
-      read = end;
-    }
-    *write = 0;
-    draft = cas_draft_load(&view, generation);
-    if (draft < 0)
-      editor_defaults();
-  }
-  eigen_snprintf(view.message, sizeof(view.message),
-                 draft < 0      ? "Session restored; draft unavailable"
-                 : draft > 0    ? "Session and editor restored"
-                 : restored > 0 ? "Session restored"
-                 : restored < 0 ? "Session read failed"
-                                : "ON clears input; F4 opens tools");
+  result = persist(api, CAS_PERSIST_LOAD);
+  if (result != AX_OK)
+    goto cleanup;
   for (;;) {
     result = resize_text(api, 1);
     if (result != AX_OK)
@@ -334,8 +279,7 @@ int main(void) {
           binding.capacity = CAS_ANSWER_BYTES;
         if (!binding.data) {
           view.binding_status = AX_E_RESOURCE;
-          eigen_snprintf(view.message, sizeof(view.message),
-                         "Value preview unavailable; value kept");
+          strcpy(view.message, "Value preview unavailable; value kept");
           continue;
         }
       }
@@ -391,7 +335,7 @@ int main(void) {
     } else if (request == CAS_UI_SEND_HOME) {
       size_t length = view.result_valid ? cas_home_length(view.answer) : 0;
       if (!(api->capabilities & AX_CAP_HOME_INPUT) || !length) {
-        eigen_snprintf(view.message, sizeof(view.message), "Result cannot be sent to Home");
+        strcpy(view.message, "Result cannot be sent to Home");
       } else {
         int saved = save(api);
         if (saved < 0) {

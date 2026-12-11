@@ -41,6 +41,7 @@ def main() -> None:
         command.extend(
             [
                 str(HERE / "format.c"),
+                str(HERE / "persistence.c"),
                 str(HERE / "session.c"),
                 str(HERE / "checkpoint.c"),
                 str(HERE.parent / "eigenmath-port/history.c"),

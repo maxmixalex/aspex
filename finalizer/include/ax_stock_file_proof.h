@@ -40,7 +40,10 @@ struct ax_stock_file_reader {
  * the parent's mutex, write, seek, sync, creation or removal is performed. */
 int32_t ax_stock_file_reader_init(struct ax_stock_file_reader*, struct ax_stock_fs_borrow*);
 /* Copy one exact UTF16 component and fully observe raw directory EOF. Reject
- * duplicate exact names, ASCII case/alias collisions and malformed LFN chains. PRESENT retains its
+ * duplicate exact names, ASCII case/alias collisions and malformed LFN chains.
+ * A structurally exact opaque U+FFFF LFN is preserved and may be read only by
+ * its safe SFN; the original long-name API is never claimed for that case.
+ * PRESENT retains its
  * directory for open binding; ABSENT closes the directory and is only an exact-name observation,
  * never mutation authority or a claim about native Unicode case-folding behavior. */
 int32_t ax_stock_file_scan_exact(struct ax_stock_file_reader*, const uint16_t*, uint32_t units);
