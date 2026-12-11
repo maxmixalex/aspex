@@ -254,13 +254,15 @@ static int32_t walk(struct ax_stock_chain* chain, struct ax_stock_producer_fence
                     struct ax_stock_chain_link* links, uint32_t capacity, uint32_t first,
                     uint32_t parent, uint32_t length, uint32_t depth) {
   struct ax_stock_tree_trial_state* s = &ax_stock_tree_trial_state;
-  if (depth > 4)
+  if (depth > 4 || first < 2)
     return AX_REMOVAL_E_RANGE;
   s->depth = depth;
   int32_t directory = -1;
   int32_t status = enter(fence, first, parent, &directory);
   if (status)
     return status;
+  if (directory < 2 || directory >= 8)
+    return AX_REMOVAL_E_CONFLICT;
   status = ax_stock_chain_collect(chain, first, 0, links, capacity);
   s->count = chain->count;
   if (record(3, status))
@@ -312,6 +314,8 @@ static int32_t walk(struct ax_stock_chain* chain, struct ax_stock_producer_fence
       status = enter(fence, first, parent, &directory);
       if (status)
         return status;
+      if (directory < 2 || directory >= 8)
+        return AX_REMOVAL_E_CONFLICT;
     } else {
       status = ax_stock_chain_collect(chain, child, word(s->raw + 28), links, capacity);
       s->count = chain->count;

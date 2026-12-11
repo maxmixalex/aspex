@@ -80,10 +80,13 @@ def walk_tree(root: Path) -> Iterator[tuple[str, Path, os.stat_result]]:
             if folded in seen:
                 raise ValueError("Case-ambiguous FAT tree paths")
             seen.add(folded)
-            info = entry.stat(follow_symlinks=False)
+            path = directory / entry.name
+            # Windows DirEntry.stat() caches FindFirstFile metadata with zero
+            # st_dev/st_ino/st_nlink. A fresh lstat supplies the real identity
+            # needed for both open-handle comparisons in copy_file().
+            info = path.lstat()
             if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
                 raise ValueError("A mounted FAT backup cannot follow symlinks or special files")
-            path = directory / entry.name
             count += 1
             yield relative, path, info
             if stat.S_ISDIR(info.st_mode):

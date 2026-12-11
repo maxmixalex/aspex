@@ -1,35 +1,789 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Aspex Manager</title>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aspex Manager</title>
 <style>
-:root{color-scheme:light;--ink:#102538;--muted:#506373;--line:#d6e0e6;--blue:#146d96;--pale:#eef6f9}*{box-sizing:border-box}body{margin:0;background:#f5f7f8;color:var(--ink);font:16px/1.5 system-ui,sans-serif}header{background:#102c40;color:white;padding:25px max(24px,calc((100vw - 1200px)/2));display:flex;justify-content:space-between;align-items:center}header strong{font-size:28px;letter-spacing:-1px}header small{display:block;color:#b8d8e6}main{max-width:1200px;margin:30px auto;padding:0 24px;display:grid;grid-template-columns:minmax(300px,1fr) minmax(350px,1fr);gap:24px}h1{font-size:29px;line-height:1.2;margin:0 0 12px}h2{font-size:19px;margin:0 0 14px}p{margin:0 0 16px}section{background:white;border:1px solid var(--line);border-radius:14px;padding:24px;margin-bottom:20px}.muted{color:var(--muted)}.tag{display:inline-block;border:1px solid #587c90;border-radius:20px;padding:4px 12px;font-size:13px}.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}button,.link{font:inherit;border:1px solid var(--line);background:white;border-radius:7px;color:var(--ink);padding:9px 15px;cursor:pointer}button.primary{background:var(--blue);color:white;border-color:var(--blue)}button:disabled{opacity:.5;cursor:wait}input[type=file]{display:block;width:100%;margin:14px 0}select,input[type=number],input[type=text]{padding:8px;border:1px solid var(--line);border-radius:6px;font:inherit;max-width:100%}label.path{display:block;margin:10px 0}label.path input{display:block;width:100%;margin-top:4px}#package-info{display:none;background:var(--pale);padding:14px;border-radius:8px;margin-bottom:16px}#package-info strong{display:block}#status{border-left:4px solid var(--blue);padding-left:14px;margin-top:16px;overflow-wrap:anywhere}#details{font:12px/1.4 ui-monospace,monospace;white-space:pre-wrap;max-height:250px;overflow:auto}.notice{font-size:14px;background:#fff7e6;border:1px solid #ecd6aa;border-radius:8px;padding:12px}#panel-wrap{text-align:center;background:#e8edef;padding:12px;border-radius:12px}#panel{display:none;width:auto;max-width:100%;height:auto;max-height:790px;image-rendering:pixelated;cursor:pointer}#empty-panel{padding:50px 10px;color:var(--muted)}.keys{justify-content:center;margin-top:12px}.keys button{min-width:45px}.small{font-size:13px}footer{color:var(--muted);font-size:13px;max-width:1200px;margin:0 auto 30px;padding:0 24px}details{margin-top:14px}summary{cursor:pointer}.model-only{display:none}body.model .model-only{display:block}body.model .physical-only{display:none}@media(max-width:780px){main{grid-template-columns:1fr}header{padding:18px 24px}#panel{max-height:680px}}
-</style></head><body><header><div><strong>Aspex</strong><small>Native applications for HP 39gII</small></div><div class="row"><span class="tag" id="mode">Manager __ASPEX_VERSION__</span><button id="close-manager" onclick="closeManager()">Close Manager</button></div></header>
-<main><div><section id="inspection-panel" style="display:none"><h1>Read-only updater inspection · 原厂 updater 只读检查</h1><p>The reviewed launcher has selected the original backup and physical USB port. Keep Manager open and the calculator connected while it saves all three actual system images.</p><p>已审核的启动器已选定原始备份和 USB 端口。检查期间请保持 Manager 运行和计算器连接。三份实际系统映像及身份信息会自动保存，不需要输入路径或校验码。</p><button id="inspection-start" class="primary" onclick="action('updater-inspect')">Read and save system images · 读取并保存系统映像</button><p class="small muted">Use this only with the original updater already running under the reviewed entry procedure. Host read requests do not establish that updater initialization leaves NAND unchanged. A finished read is not proof of safe disconnection; keep the calculator connected for the reviewed return procedure. / 仅在已按审定流程运行原厂 updater 后使用。主机只读不代表 updater 初始化不改动 NAND。读取完成不等于可以安全拔线；请保持连接，等待审定的返回流程。</p></section><section><h1>Your calculator, more possibilities.</h1><p class="muted">Install independent native apps, keep your data, and launch apps from the original Apps Catalog.</p><div class="row"><button class="primary" onclick="action('probe')">Read calculator information</button><button class="model-only" onclick="action('boot')">Start emulator</button></div><p class="notice physical-only" style="margin-top:16px">Hardware preview: original USB reading and object backup are available for Rev 17818. Native installation uses the reviewed Windows updater below and requires separate acceptance for the exact device and firmware. Model results do not authorize a physical installation.</p><p class="notice model-only" style="margin-top:16px">EmuGII runs the original Rev 19148 OS. This is an emulator environment, not a physical-device acceptance test.</p></section>
-<section><h2>Install an app or Runtime</h2><p class="muted">Choose a complete <strong>.axapp</strong> App, an independent <strong>.axf</strong> executable, or an <strong>.axrt</strong> Runtime.</p><input id="package" type="file" accept=".axapp,.axf,.axrt" onchange="choosePackage()"><div id="package-info"></div><div class="row"><button id="install" class="primary" disabled onclick="sendPackage('install')">Install selected package</button><button id="prepare" disabled onclick="sendPackage('prepare')">Prepare installation files</button></div><p class="small muted" style="margin-top:12px">A complete App is received as a new named workspace; use START in Apps to install its code. Existing names are refused by this host operation. On the calculator, Files can import or update complete Apps from the exchange volume. AXF and Runtime emulator installations use bounded Program transfers. Save your current work before importing.</p></section>
-<section class="physical-only"><h2>Back up original objects</h2><p class="muted">Save Programs, Notes and variables exposed by the original USB directory to a portable <strong>.axb</strong> archive.</p><button onclick="action('backup')">Create a new backup</button><p class="small muted" style="margin-top:12px">This object backup does not include all App workspaces, Aspex private files or calculator settings. Keep application backups separately.</p></section>
-<section><h2>Saved original files and shared-volume backup</h2><p class="muted">The archive helper is accepted on the maintained Rev 19148 model; physical use requires its own accepted native profile. Run the helper, finish normal OFF, choose EXPORT at startup, and enter USB mode. Copy the completed capture and FAT tree to a new folder on another drive.</p><label class="path">Mounted calculator volume<input id="archive-mount" type="text" placeholder="E:\ or /media/calculator"></label><label class="path">Exact capture directory<input id="archive-capture" type="text" placeholder="System/Maintenance/EXACT-CAPTURE-NAME"></label><label class="path">New external backup directory<input id="archive-output" type="text" placeholder="C:\Backups\new-backup or /home/me/Backups/new-backup"></label><button onclick="copyArchive()">Copy and check complete archive</button><label class="path">Receipt SHA-256 reported by Copy<input id="archive-hash" type="text" spellcheck="false" maxlength="64"></label><button onclick="verifyArchive()">Verify independent backup readback</button><p class="small muted" style="margin-top:12px">Use the same backup directory for Verify. Every payload is reopened against the exact receipt hash. Keep that hash outside the calculator and safely eject after verification. This operation does not flash firmware or authorize deletion. Rev 17818 uses the separate original-object backup above.</p></section>
-<section class="physical-only"><h2>Continue removal over USB</h2><p class="muted">Open the independently reviewed kit for this calculator and its complete backup. The private kit launcher can fill these selections. Once its separately admitted finalizer is running, Manager saves and verifies two complete USB proof reads before stopping the connection.</p><label class="path">Reviewed read-kit file<input id="lifecycle-kit" type="text"></label><label class="path">Complete independent backup directory<input id="lifecycle-backup" type="text"></label><details><summary>Independent review reference</summary><label class="path">Read-kit SHA-256 supplied by the independent review<input id="lifecycle-digest" type="text" maxlength="64" spellcheck="false"></label></details><div class="row" style="margin-top:12px"><button class="updater-action" onclick="lifecycle('lifecycle-select')">Check selected kit and backup</button><button class="updater-action" onclick="lifecycle('lifecycle-collect')">Collect USB proof</button></div><label class="path">Saved USB proof (filled after collection, or reopen its directory)<input id="lifecycle-proof" type="text"></label><button class="updater-action" onclick="lifecycle('lifecycle-verify')">Verify saved USB proof</button><button class="updater-action" onclick="lifecycle('lifecycle-continue')">Prepare cleanup continuation</button><p class="small muted" style="margin-top:12px">A model-only kit is refused before USB opens. Proof collection cannot install or start a finalizer, write firmware, or authorize factory restoration. The continuation retains the exact original evidence; its immutable image needs a separate reviewed update. After STOP, Manager reports the saved files; physical detachment or safe ejection is not inferred from a USB reply.</p></section>
-<section><h2>Verify saved removal proof</h2><p class="muted">Reopen a completed USB proof together with its exact finalizer image and independent backup. A sealed first-stage proof can produce the immutable continuation package used by the existing image builder.</p><label class="path">Finalizer image directory<input id="recovery-image" type="text" placeholder="Directory containing candidate.json, admission.bin and the reviewed SB"></label><label class="path">Image SHA-256 from the image review<input id="recovery-hash" type="text" spellcheck="false" maxlength="64"></label><label class="path">Saved USB output directory<input id="recovery-usb" type="text" placeholder="Directory containing receipt.json and the seven-frame USB record"></label><label class="path">Existing independent backup directory<input id="recovery-backup" type="text"></label><button onclick="recovery('finalizer-verify')">Verify image, backup and USB proof</button><label class="path">New continuation package file<input id="recovery-output" type="text" placeholder="C:\Backups\continuation.bin"></label><button onclick="recovery('finalizer-continue')">Prepare continuation package</button><p class="small muted" style="margin-top:12px">These actions use saved files and preserve the original evidence. They do not connect to USB or write calculator firmware. A continuation package requires the image builder and a separately admitted physical profile before installation. Physical restoration remains unavailable while that admission is incomplete; Rev 17818 has no accepted physical finalizer profile.</p></section>
-<section><h2>Reviewed Windows updater</h2><p class="muted">Prepare reads the three original system copies and creates a new immutable job. Deploy writes that exact reviewed system update after its separate admission. Manager remembers the prepared transaction for writing or resuming; select its separate write admission after preparation. Use the original-system backup directory named in the admission; neither action acquires a new NAND dump. Entering the original updater requires its own reviewed procedure.</p><label class="path">Saved transaction result (to reopen an interrupted update)<input id="updater-result" type="text" placeholder="Select the saved trace folder’s result.json"></label><button class="updater-action" onclick="action('updater-select',{result:$('updater-result').value})">Reopen saved transaction</button><button class="updater-action" onclick="newTransaction()">Prepare a new transaction</button><label class="path">Reviewed deployment configuration<input id="updater-config" type="text"></label><label class="path">Admission file<input id="updater-admission" type="text"></label><label class="path">Admission SHA-256 from the independent review<input id="updater-admission-hash" type="text" maxlength="64" spellcheck="false"></label><label class="path">Reviewed original-system backup directory<input id="updater-backup" type="text"></label><label class="path">Transaction directory (optional for a new preparation)<input id="updater-journal" type="text" placeholder="Manager creates and retains this automatically"></label><label class="path">New trace directory (optional)<input id="updater-trace" type="text" placeholder="Manager creates a fresh trace for every attempt"></label><button class="updater-action" onclick="updater('updater-prepare')">Read system copies and prepare update</button><label class="path">Prepared transaction identity (filled automatically)<input id="updater-job-hash" type="text" maxlength="64" spellcheck="false"></label><button class="updater-action" onclick="updater('updater-deploy')">Write or resume reviewed system update</button><details><summary>Restore original factory firmware</summary><p class="small muted">Select the reviewed terminal read kit, complete user archive and saved terminal USB proof above. Use the restoration configuration and the retained original-system backup in this panel. Prepare reads the system copies; writing requires its separate restore-stock admission. An interrupted restoration resumes the same immutable transaction.</p><div class="row"><button class="updater-action" onclick="updater('restoration-prepare')">Prepare stock restoration</button><button class="updater-action" onclick="updater('restoration-deploy')">Write or resume stock restoration</button></div></details><p class="small muted">Keep the backup and transaction directory until the calculator has restarted successfully. An interrupted operation retains its exact pending extent. If the write worker has not been confirmed to exit, stop further operations, keep the calculator connected and Manager running, and preserve the logs. Close or resume only after the worker is confirmed to have ended. Closing this browser tab does not stop Manager or its worker. Physical installation still requires an accepted device profile and reviewed restoration proof.</p></section>
-<section><h2>Manage an installation</h2><div class="row"><select id="operation"><option value="runtime-status">Runtime status</option><option value="runtime-disable">Disable Runtime, retain recovery banks</option><option value="runtime-rollback">Restore previous compatible Runtime</option><option value="runtime-remove">Remove Runtime files</option><option value="app-disable">Disable application</option><option value="app-enable">Enable application</option><option value="app-remove">Uninstall application</option></select><input id="app-id" type="number" min="1" placeholder="Application ID"></div><button id="manage-button" style="margin-top:12px" onclick="manage()">Prepare management Program</button><p class="small muted model-only" style="margin-top:12px">The emulator executes the selected operation and saves the original OS state. Reinstall the AXRT package to enable a disabled or removed Runtime.</p><p class="small muted" style="margin-top:12px">Removing the Runtime retains the permanent Bootstrap and user data. It does not restore unmodified factory firmware.</p></section></div>
-<div><section><h2>Operation status</h2><div id="status">Ready</div><button id="worker-check" style="display:none;margin-top:12px" onclick="action('worker-check')">Check worker exit now</button><details><summary>Details and saved files</summary><pre id="details"></pre></details></section><section class="model-only"><h2>Original calculator interface</h2><div id="panel-wrap"><div id="empty-panel">Start the emulator to display its live screen.</div><img id="panel" alt="Live EmuGII original HP 39gII front panel" onclick="panelClick(event)"></div><div class="row keys"><button onclick="button('apps')">Apps</button><button onclick="button('home')">Home</button><button onclick="key('esc')">ON/C</button><button onclick="key('ret')">Enter</button><button onclick="key('up')">↑</button><button onclick="key('left')">←</button><button onclick="key('down')">↓</button><button onclick="key('right')">→</button></div><div class="row keys"><button onclick="key('f1')">F1</button><button onclick="key('f2')">F2</button><button onclick="key('f3')">F3</button><button onclick="key('f4')">F4</button><button onclick="key('f5')">F5</button><button onclick="key('f6')">F6</button></div><div class="row" style="margin-top:18px"><button onclick="action('restart')">Save OS state and restart</button><button onclick="action('power-off')">Power off</button></div><p class="small muted" style="margin-top:12px">Save your drawing inside the app first. Power off uses the original OS save sequence before closing the environment.</p></section><section><h2>After installation</h2><p>Open <strong>Aspex</strong> from Apps or press <strong>ALPHA + APPS</strong>. In the Shell, open an <strong>.axf</strong> from Files to run it. Complete <strong>.axapp</strong> workspaces retain their own original Apps entries.</p><p class="muted">Use each app's Save and Exit controls. Exiting returns to the original calculator OS.</p><a href="https://github.com/maxmixalex/aspex/tree/main/docs/user" target="_blank" rel="noreferrer">Open the user guide →</a></section></div></main><footer>Aspex is an independent open-source project. HP firmware is not included in the public software package.</footer>
+:root{color-scheme:light;--ink:#17343c;--muted:#5b7178;--accent:#087a70;--accent-light:#e6f5ef;--line:#dce6e5;--canvas:#f3f6f5;--white:#fff;--warn:#805524;--warn-bg:#fff6e7;--danger:#a63737;--radius:16px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--canvas);color:var(--ink);font:15px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+button,input,select{font:inherit}
+button{cursor:pointer}
+button:disabled{cursor:default;opacity:.5}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #40a59c;outline-offset:3px}
+[hidden]{display:none!important}
+.loading .ordinary-only,.loading .inspection-only{display:none!important}
+.skip-link{position:absolute;left:12px;top:-70px;z-index:5;padding:10px;background:white}
+.skip-link:focus{top:10px}
+header{height:90px;background:var(--white);border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:16px 36px;gap:20px}
+.brand{display:flex;align-items:center;gap:13px}
+.brand-mark{width:42px;height:42px;border-radius:12px;background:var(--ink);color:#fff;display:grid;place-items:center;font-size:26px;font-weight:650}
+.brand strong{font-size:23px;letter-spacing:-.6px}
+.brand small{display:block;font-size:12px;color:var(--muted);letter-spacing:.5px}
+.header-tools{display:flex;gap:12px;align-items:center}
+.language-control{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted)}
+.language-control select{border:1px solid var(--line);border-radius:8px;background:white;padding:7px 9px;color:var(--ink)}
+.mode-tag{font-size:12px;padding:5px 10px;border-radius:20px;background:var(--canvas);color:var(--muted)}
+.layout{max-width:1440px;margin:auto;padding:32px 28px;display:grid;grid-template-columns:190px minmax(0,1fr) 310px;gap:28px;align-items:start}
+nav{position:sticky;top:28px}
+nav p{margin:4px 12px 15px;font-size:11px;letter-spacing:1.5px;color:var(--muted);font-weight:650;text-transform:uppercase}
+.nav-link{width:100%;display:flex;gap:11px;align-items:center;border:0;background:transparent;padding:12px;border-radius:11px;margin-bottom:5px;color:var(--muted);text-align:left;font-size:14px}
+.nav-link[aria-current=page]{background:#dfeee8;color:#075f56;font-weight:650}
+.nav-index{font-variant-numeric:tabular-nums;font-size:11px;opacity:.65;min-width:18px}
+.nav-foot{margin:24px 12px;font-size:12px;color:var(--muted);border-top:1px solid var(--line);padding-top:18px}
+.workspace{min-width:0}
+.view{min-width:0}
+.eyebrow{color:var(--accent);font-size:11px;letter-spacing:1.6px;font-weight:750;text-transform:uppercase;margin:0 0 8px}
+h1{font-size:30px;letter-spacing:-.9px;line-height:1.25;margin:0 0 14px}
+h2{font-size:17px;letter-spacing:-.25px;margin:0 0 12px;line-height:1.4}
+h3{font-size:14px;margin:0 0 8px}
+.lede{font-size:14px;margin-bottom:25px;max-width:650px}
+.muted,.lede{color:var(--muted)}
+p{margin:0 0 14px}
+.card{background:var(--white);border:1px solid var(--line);border-radius:var(--radius);padding:23px;margin:0 0 18px;min-width:0}
+.card p:last-child{margin-bottom:0}
+.hero-card{background:#eaf4ef;border-color:#cddfd5}
+.card p{font-size:13px}
+.notice{background:var(--warn-bg);color:var(--warn);border-radius:10px;padding:13px 15px;font-size:12px!important;line-height:1.65;margin-top:16px}
+.note{font-size:12px!important;color:var(--muted);margin-top:12px}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:9px}
+.button,button:not(.nav-link){border:1px solid #cddbd8;border-radius:9px;padding:9px 13px;background:white;color:var(--ink);font-weight:550;font-size:13px}
+.primary{background:var(--accent)!important;border-color:var(--accent)!important;color:white!important}
+.quiet{background:transparent!important}
+.block-button{width:100%;margin-top:7px}
+.badge{display:inline-flex;font-size:10px;text-transform:uppercase;letter-spacing:.8px;color:var(--accent);border:1px solid #bfd8cd;border-radius:20px;padding:3px 8px;margin-bottom:14px}
+.steps{display:grid;gap:16px;margin:16px 0}
+.step{display:flex;gap:12px;align-items:flex-start}
+.step-number{background:var(--accent-light);color:var(--accent);width:26px;height:26px;flex:none;border-radius:50%;text-align:center;line-height:26px;font-size:12px;font-weight:700}
+.step-content{flex:1;min-width:0}
+.step-content p{margin:4px 0 9px;font-size:12px}
+.advanced{border-top:1px solid var(--line);margin-top:18px;padding-top:14px}
+.advanced summary{cursor:pointer;color:var(--muted);font-size:12px;font-weight:600}
+.detail-body{padding-top:16px}
+.field{display:block;font-size:12px;color:var(--muted);margin:0 0 13px}
+.field>span{display:block;margin-bottom:5px}
+.field input,.field select{width:100%;border:1px solid #ccdad7;border-radius:8px;background:#fbfcfc;color:var(--ink);padding:9px 11px;font-size:13px;min-width:0}
+.field input:focus{background:white}
+input[type=file]{width:100%;background:#f7faf8;border:1px dashed #b5cfc2;border-radius:12px;padding:18px;margin:5px 0 18px;font-size:13px}
+input::file-selector-button{font:inherit;background:#e2eee8;border:0;border-radius:6px;padding:8px 11px;color:var(--ink);margin-right:12px;cursor:pointer}
+.package-picker{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:#f7faf8;border:1px dashed #b5cfc2;border-radius:12px;padding:18px;margin:5px 0 18px}
+.package-picker span{font-size:12px;color:var(--muted);overflow-wrap:anywhere;max-width:100%}
+.selection{font-size:12px!important;border-left:3px solid #c5dbd0;padding-left:10px;color:var(--muted);overflow-wrap:anywhere}
+#package-info{background:var(--accent-light);border-radius:10px;padding:12px;margin-bottom:16px;font-size:12px}
+#package-info strong{display:block;font-size:14px}
+.status-panel{position:sticky;top:28px;background:var(--white);border:1px solid var(--line);border-radius:var(--radius);padding:22px;min-width:0}
+.status-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:18px}
+.status-top h2{margin:0;font-size:14px}
+.status-pill{font-size:11px;border-radius:20px;background:#edf2ef;color:var(--muted);padding:3px 9px;white-space:nowrap}
+.status-pill[data-state=running]{background:#e0f2ec;color:var(--accent)}
+.status-pill[data-state=waiting]{background:var(--warn-bg);color:var(--warn)}
+.status-pill[data-state=failed]{background:#fbeaea;color:var(--danger)}
+#current-task{font-size:14px;margin:0 0 7px;font-weight:650}
+#status{font-size:12px;line-height:1.75;color:var(--muted);overflow-wrap:anywhere;min-height:44px}
+.progress-track{height:4px;background:#e8efeb;border-radius:8px;margin:17px 0;overflow:hidden}
+.progress-track>span{display:block;width:38%;height:100%;background:var(--accent);animation:progress 1.7s ease-in-out infinite}
+.status-panel[data-state=waiting] .progress-track>span{background:#ac7734;animation-duration:3s}
+@keyframes progress{0%{transform:translateX(-110%)}
+100%{transform:translateX(370%)}
+}
+.saved-results{margin-top:22px;border-top:1px solid var(--line);padding-top:18px}
+.saved-file{background:#f6f9f7;border-radius:9px;padding:11px;margin-top:9px}
+.saved-file-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:5px;font-size:11px;font-weight:600}
+.saved-file button{font-size:10px;padding:3px 7px}
+.saved-file code{display:block;font-size:10px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap;color:var(--muted)}
+#copy-feedback{font-size:11px;color:var(--accent);min-height:18px}
+.empty-result{font-size:11px;color:var(--muted)}
+#details{font:10px/1.65 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto;background:#f7f9f8;padding:12px;border-radius:8px}
+#worker-check{margin-top:14px;width:100%}
+.help-link{color:var(--accent);font-size:12px;text-underline-offset:3px}
+.model-only{display:none}
+body.model .model-only{display:block}
+body.model .physical-only{display:none}
+#panel-wrap{text-align:center;background:#edf2ef;padding:12px;border-radius:10px}
+#panel{display:none;max-width:100%;max-height:620px;image-rendering:pixelated;cursor:pointer}
+#empty-panel{padding:45px 12px;font-size:13px;color:var(--muted)}
+.keys{justify-content:center;margin-top:10px}
+.keys button{min-width:36px;padding:6px 9px}
+.app-selection{display:grid;grid-template-columns:1fr;gap:8px}
+.inspection-only{display:none}
+body.inspection-mode .ordinary-only{display:none!important}
+body.inspection-mode .inspection-only{display:block}
+body.inspection-mode .layout{grid-template-columns:minmax(0,680px) 330px;max-width:1120px;padding-top:42px}
+body.inspection-mode .workspace{grid-column:1}
+footer{max-width:1384px;margin:0 auto;padding:0 28px 28px;font-size:11px;color:var(--muted)}
+@media(prefers-reduced-motion:reduce){.progress-track>span{animation:none;width:100%;opacity:.5}
+}
+@media(max-width:1150px){.layout{grid-template-columns:155px minmax(0,1fr);gap:22px}
+.status-panel{grid-column:2;position:static}
+.workspace{grid-column:2;grid-row:1}
+nav{grid-row:1 / span 2}
+.header-tools{gap:7px}
+.mode-tag{display:none}
+body.inspection-mode .layout{grid-template-columns:minmax(0,1fr) 300px}
+body.inspection-mode .status-panel{grid-column:2;grid-row:1;position:sticky}
+}
+@media(max-width:760px){header{height:auto;padding:16px 18px;align-items:flex-start;gap:10px}
+.brand strong{font-size:20px}
+.brand small{font-size:10px}
+.brand-mark{width:36px;height:36px;font-size:22px}
+.header-tools{flex-wrap:wrap;justify-content:flex-end;max-width:52%}
+.language-control>span{display:none}
+#close-manager{font-size:11px;padding:7px 9px}
+.language-control select{font-size:11px;padding:6px 7px}
+.layout,body.inspection-mode .layout{display:flex;flex-direction:column;padding:19px 16px;gap:18px}
+nav{position:static;width:100%;display:flex;overflow-x:auto;gap:6px;padding:3px 0 8px}
+nav>p,.nav-foot,.nav-index{display:none}
+.nav-link{width:auto;flex:none;padding:9px 12px;font-size:12px;white-space:nowrap;margin:0}
+.workspace,.status-panel{width:100%;position:static!important}
+h1{font-size:26px}
+.lede{margin-bottom:19px}
+.card{padding:19px;border-radius:13px}
+.status-panel{padding:19px}
+.inspection-mode .status-panel{order:2}
+footer{padding:0 18px 22px}
+.row>button{max-width:100%;white-space:normal}
+.field input{font-size:16px}
+.keys button{font-size:12px}
+}
+
+</style>
+</head>
+<body>
+<a data-en="Skip to current task" data-zh="跳到当前任务" class="skip-link" href="#workspace">跳到当前任务</a>
+<header>
+<div class="brand">
+<div class="brand-mark" aria-hidden="true">A</div>
+<div>
+<strong>Aspex</strong>
+<small data-en="HP 39gII · MANAGER" data-zh="HP 39gII · 管理器" >HP 39gII · 管理器</small>
+</div>
+</div>
+<div class="header-tools">
+<span class="mode-tag" id="mode">Manager __ASPEX_VERSION__</span>
+<label class="language-control" for="language">
+<span data-en="Language" data-zh="语言" >语言</span>
+<select id="language" onchange="setLanguage(this.value)">
+<option value="zh">简体中文</option>
+<option value="en">English</option>
+</select>
+</label>
+<button data-en="Close Manager" data-zh="关闭 Manager" type="button" onclick="closeManager()" id="close-manager" class="quiet">关闭 Manager</button>
+</div>
+</header>
+<main class="layout">
+<nav id="workspace-nav" class="ordinary-only" aria-label="Workspace">
+<p data-en="Workspace" data-zh="工作区" >工作区</p>
+<button type="button" class="nav-link" data-view="connection" aria-controls="view-connection" onclick="navigate('connection',true)" aria-current="page">
+<span class="nav-index" aria-hidden="true">01</span>
+<span data-en="Connection" data-zh="连接" >连接</span>
+</button>
+<button type="button" class="nav-link" data-view="apps" aria-controls="view-apps" onclick="navigate('apps',true)">
+<span class="nav-index" aria-hidden="true">02</span>
+<span data-en="Apps" data-zh="应用" >应用</span>
+</button>
+<button type="button" class="nav-link" data-view="backup" aria-controls="view-backup" onclick="navigate('backup',true)">
+<span class="nav-index" aria-hidden="true">03</span>
+<span data-en="Backup" data-zh="备份" >备份</span>
+</button>
+<button type="button" class="nav-link" data-view="updates" aria-controls="view-updates" onclick="navigate('updates',true)">
+<span class="nav-index" aria-hidden="true">04</span>
+<span data-en="Install &amp; update" data-zh="安装更新" >安装更新</span>
+</button>
+<button type="button" class="nav-link" data-view="recovery" aria-controls="view-recovery" onclick="navigate('recovery',true)">
+<span class="nav-index" aria-hidden="true">05</span>
+<span data-en="Uninstall &amp; restore" data-zh="卸载恢复" >卸载恢复</span>
+</button>
+<div class="nav-foot">
+<p data-en="Your files stay on this PC. Device actions retain their existing review requirements." data-zh="文件保存在这台电脑上。设备操作仍需满足各自的审核条件。" class="muted">文件保存在这台电脑上。设备操作仍需满足各自的审核条件。</p>
+</div>
+</nav>
+<div id="workspace" class="workspace" tabindex="-1">
+<div id="inspection-panel" class="inspection-only">
+<p data-en="SELECTED TASK" data-zh="已选任务" class="eyebrow">已选任务</p>
+<h1 data-en="Inspect the original updater" data-zh="原厂 updater 只读检查" tabindex="-1">原厂 updater 只读检查</h1>
+<p data-en="The reviewed launcher has selected the original backup and physical USB port. No paths or checksums need to be entered." data-zh="审核后的启动器已选好原始备份与物理 USB 端口，无需输入路径或校验码。" class="lede">审核后的启动器已选好原始备份与物理 USB 端口，无需输入路径或校验码。</p>
+<section class="card hero-card">
+<h2 data-en="Read and preserve the evidence" data-zh="读取并保留检查资料" >读取并保留检查资料</h2>
+<span data-en="HOST READS ONLY" data-zh="主机只读" class="badge">主机只读</span>
+<p data-en="Keep Manager open and the calculator connected while all three actual system images are saved. Each copy is checked separately; differences are preserved for review." data-zh="检查时请保持 Manager 运行、计算器连接。三份实际系统映像会分别保存与校验；发现差异也会保留供审核。" class="muted">检查时请保持 Manager 运行、计算器连接。三份实际系统映像会分别保存与校验；发现差异也会保留供审核。</p>
+<button data-en="Read and save system images" data-zh="读取并保存系统映像" type="button" onclick="action(&#x27;updater-inspect&#x27;)" id="inspection-start" class="primary block-button" disabled>读取并保存系统映像</button>
+<p data-en="Use this only with the original updater already running under the reviewed entry procedure. Reading does not start or exit the updater." data-zh="仅在已按审定流程运行原厂 updater 后使用。读取操作不会启动或退出 updater。" class="note">仅在已按审定流程运行原厂 updater 后使用。读取操作不会启动或退出 updater。</p>
+</section>
+<section class="card" >
+<h2 data-en="Keep the calculator connected" data-zh="请保持计算器连接" >请保持计算器连接</h2>
+<p data-en="Host read requests do not establish that updater initialization leaves NAND unchanged. A finished read does not establish normal restart or safe disconnection. Keep the saved files and follow the separately reviewed return procedure." data-zh="主机只读不代表 updater 初始化不会改动 NAND。读取完成也不代表已经正常重启或可以安全拔线。请保留检查文件，按照单独审定的返回流程继续。" class="notice">主机只读不代表 updater 初始化不会改动 NAND。读取完成也不代表已经正常重启或可以安全拔线。请保留检查文件，按照单独审定的返回流程继续。</p>
+</section>
+</div>
+<div id="view-connection" class="view ordinary-only">
+<p data-en="YOUR DEVICE" data-zh="你的设备" class="eyebrow">你的设备</p>
+<h1 data-en="Connect your calculator" data-zh="连接计算器" tabindex="-1">连接计算器</h1>
+<p data-en="Read the original calculator information and choose the task you need." data-zh="先读取原厂计算器信息，再选择需要完成的任务。" class="lede">先读取原厂计算器信息，再选择需要完成的任务。</p>
+<section class="card hero-card">
+<h2 data-en="Original USB connection" data-zh="原厂 USB 连接" >原厂 USB 连接</h2>
+<p data-en="Use the original USB connection to read the device identity and object directory. Manager saves operation results on this PC." data-zh="通过原厂 USB 连接读取设备身份和对象目录。操作结果保存在这台电脑上。" class="muted">通过原厂 USB 连接读取设备身份和对象目录。操作结果保存在这台电脑上。</p>
+<div class="row">
+<button data-en="Read calculator information" data-zh="读取计算器信息" type="button" onclick="action(&#x27;probe&#x27;)" class="primary task-action">读取计算器信息</button>
+<button data-en="Start emulator" data-zh="启动模拟器" type="button" onclick="action(&#x27;boot&#x27;)" class="model-only task-action">启动模拟器</button>
+</div>
+<p data-en="Hardware preview: original USB reading and object backup are available for Rev17818. Physical native installation requires independent acceptance for the exact device and firmware." data-zh="真机预览：Rev17818 可使用原厂 USB 读取与对象备份。实体原生安装仍需对具体设备和固件完成独立验收。" class="notice physical-only">真机预览：Rev17818 可使用原厂 USB 读取与对象备份。实体原生安装仍需对具体设备和固件完成独立验收。</p>
+<p data-en="This emulator uses the original OS in EmuGII. Model results do not authorize a physical installation." data-zh="模拟器在 EmuGII 中运行原厂系统。模型结果不授予实体安装权限。" class="notice model-only">模拟器在 EmuGII 中运行原厂系统。模型结果不授予实体安装权限。</p>
+</section>
+<section class="card" >
+<h2 data-en="Choose a task" data-zh="选择任务" >选择任务</h2>
+<p data-en="Manage application packages, preserve your files, or continue a reviewed installation or recovery. Advanced evidence is available within each task." data-zh="可以管理应用包、备份文件，或继续已审定的安装和恢复。每个任务的高级详情中保留独立证据。" class="muted">可以管理应用包、备份文件，或继续已审定的安装和恢复。每个任务的高级详情中保留独立证据。</p>
+<div class="row">
+<button data-en="Manage apps" data-zh="管理应用" type="button" onclick="navigate(&#x27;apps&#x27;,true)" >管理应用</button>
+<button data-en="Back up files" data-zh="备份文件" type="button" onclick="navigate(&#x27;backup&#x27;,true)" >备份文件</button>
+</div>
+</section>
+<section class="card model-only">
+<h2 data-en="Original calculator interface" data-zh="原厂计算器界面" >原厂计算器界面</h2>
+<div id="panel-wrap">
+<div data-en="Start the emulator to display its live screen." data-zh="启动模拟器后显示实时画面。" id="empty-panel">启动模拟器后显示实时画面。</div>
+<img id="panel" alt="Live EmuGII original HP 39gII front panel" onclick="panelClick(event)">
+</div>
+<div class="row keys">
+<button data-en="Apps" data-zh="应用" type="button" onclick="button(&#x27;apps&#x27;)" >应用</button>
+<button data-en="Home" data-zh="主页" type="button" onclick="button(&#x27;home&#x27;)" >主页</button>
+<button data-en="ON/C" data-zh="ON/C" type="button" onclick="key(&#x27;esc&#x27;)" >ON/C</button>
+<button data-en="Enter" data-zh="确认" type="button" onclick="key(&#x27;ret&#x27;)" >确认</button>
+<button data-en="↑" data-zh="↑" type="button" onclick="key(&#x27;up&#x27;)" >↑</button>
+<button data-en="←" data-zh="←" type="button" onclick="key(&#x27;left&#x27;)" >←</button>
+<button data-en="↓" data-zh="↓" type="button" onclick="key(&#x27;down&#x27;)" >↓</button>
+<button data-en="→" data-zh="→" type="button" onclick="key(&#x27;right&#x27;)" >→</button>
+</div>
+<div class="row keys">
+<button data-en="F1" data-zh="F1" type="button" onclick="key(&#x27;f1&#x27;)" >F1</button>
+<button data-en="F2" data-zh="F2" type="button" onclick="key(&#x27;f2&#x27;)" >F2</button>
+<button data-en="F3" data-zh="F3" type="button" onclick="key(&#x27;f3&#x27;)" >F3</button>
+<button data-en="F4" data-zh="F4" type="button" onclick="key(&#x27;f4&#x27;)" >F4</button>
+<button data-en="F5" data-zh="F5" type="button" onclick="key(&#x27;f5&#x27;)" >F5</button>
+<button data-en="F6" data-zh="F6" type="button" onclick="key(&#x27;f6&#x27;)" >F6</button>
+</div>
+<div class="row">
+<button data-en="Save and restart" data-zh="保存并重启" type="button" onclick="action(&#x27;restart&#x27;)" class="task-action">保存并重启</button>
+<button data-en="Power off" data-zh="关机" type="button" onclick="action(&#x27;power-off&#x27;)" class="task-action">关机</button>
+</div>
+<p data-en="Save in the app first. Power off uses the original OS save sequence before closing the emulator." data-zh="请先在应用内保存。关机操作先执行原厂系统保存流程，再关闭模拟器。" class="note">请先在应用内保存。关机操作先执行原厂系统保存流程，再关闭模拟器。</p>
+</section>
+</div>
+<div id="view-apps" class="view ordinary-only" hidden>
+<p data-en="APPLICATIONS" data-zh="应用" class="eyebrow">应用</p>
+<h1 data-en="Apps and Runtime packages" data-zh="应用与 Runtime 安装包" tabindex="-1">应用与 Runtime 安装包</h1>
+<p data-en="Check a package before using it, and retain your work before importing." data-zh="使用前先检查安装包，导入前保存当前工作。" class="lede">使用前先检查安装包，导入前保存当前工作。</p>
+<section class="card" >
+<h2 data-en="Choose a package" data-zh="选择安装包" >选择安装包</h2>
+<p data-en="Supported package types: complete .axapp Apps, independent .axf executables and .axrt Runtime packages." data-zh="支持完整 .axapp 应用、独立 .axf 可执行文件和 .axrt Runtime 安装包。" class="muted">支持完整 .axapp 应用、独立 .axf 可执行文件和 .axrt Runtime 安装包。</p>
+<label data-en="Package file" data-zh="安装包文件" for="package" class="field">安装包文件</label>
+<input id="package" type="file" accept=".axapp,.axf,.axrt" onchange="choosePackage()" hidden>
+<div class="package-picker">
+<button type="button" onclick="$('package').click()" data-en="Choose a package file" data-zh="选择安装包文件">选择安装包文件</button>
+<span id="package-name" data-en="No file selected" data-zh="尚未选择文件">尚未选择文件</span>
+</div>
+<div id="package-info" hidden>
+</div>
+<div class="row">
+<button data-en="Install selected package" data-zh="安装所选安装包" type="button" onclick="sendPackage(&#x27;install&#x27;)" id="install" class="primary" disabled>安装所选安装包</button>
+<button data-en="Prepare installation files" data-zh="准备安装文件" type="button" onclick="sendPackage(&#x27;prepare&#x27;)" id="prepare" disabled>准备安装文件</button>
+</div>
+<p data-en="Direct installation here is enabled in the configured model. Physical installation remains subject to the reviewed device workflow. Preparing files does not install them on the calculator." data-zh="此处的直接安装在已配置的模型中启用。实体安装仍须遵循审定的设备流程；准备文件不会将其安装到计算器。" class="notice physical-only">此处的直接安装在已配置的模型中启用。实体安装仍须遵循审定的设备流程；准备文件不会将其安装到计算器。</p>
+<details class="advanced">
+<summary data-en="Package behavior and support" data-zh="安装包行为与支持范围" >安装包行为与支持范围</summary>
+<div class="detail-body">
+<p data-en="A complete App is received as a new original workspace; choose START in Apps to install its code. Existing names are refused by this host operation. Files on the calculator can import or update complete Apps from the exchange volume. AXF and Runtime model installation uses bounded Program transfers." data-zh="完整应用作为新的原厂工作区接收，需在 Apps 中选择 START 安装代码。此主机操作拒绝覆盖已有名称。计算器上的 Files 可从交换卷导入或更新完整应用。AXF 与 Runtime 的模型安装使用有限长度的 Program 传输。" class="muted">完整应用作为新的原厂工作区接收，需在 Apps 中选择 START 安装代码。此主机操作拒绝覆盖已有名称。计算器上的 Files 可从交换卷导入或更新完整应用。AXF 与 Runtime 的模型安装使用有限长度的 Program 传输。</p>
+</div>
+</details>
+</section>
+<section class="card" >
+<h2 data-en="Use installed apps" data-zh="使用已安装的应用" >使用已安装的应用</h2>
+<p data-en="In a supported installation, open Aspex from Apps or press ALPHA + APPS. Shell → Files opens .axf executables. Complete .axapp workspaces keep their own original Apps entries." data-zh="在已支持的安装环境中，从 Apps 打开 Aspex，或按 ALPHA + APPS。在 Shell 的 Files 中打开 .axf 程序；完整 .axapp 工作区保留各自的原厂 Apps 入口。" class="muted">在已支持的安装环境中，从 Apps 打开 Aspex，或按 ALPHA + APPS。在 Shell 的 Files 中打开 .axf 程序；完整 .axapp 工作区保留各自的原厂 Apps 入口。</p>
+<p data-en="Use each app’s Save and Exit controls. Exiting returns to the original calculator OS." data-zh="使用应用自身的保存与退出功能，退出后返回原厂计算器系统。" class="muted">使用应用自身的保存与退出功能，退出后返回原厂计算器系统。</p>
+<a data-en="Open the user guide →" data-zh="打开使用指南 →" class="help-link" href="https://github.com/maxmixalex/aspex/tree/main/docs/user" target="_blank" rel="noreferrer">打开使用指南 →</a>
+</section>
+</div>
+<div id="view-backup" class="view ordinary-only" hidden>
+<p data-en="PRESERVE YOUR FILES" data-zh="保留你的文件" class="eyebrow">保留你的文件</p>
+<h1 data-en="Backup and verification" data-zh="备份与验证" tabindex="-1">备份与验证</h1>
+<p data-en="Choose the backup that matches your data. Keep independent copies before maintenance." data-zh="按数据范围选择备份方式；维护前保留独立副本。" class="lede">按数据范围选择备份方式；维护前保留独立副本。</p>
+<section class="card physical-only">
+<h2 data-en="Back up original objects" data-zh="备份原厂对象" >备份原厂对象</h2>
+<p data-en="Save Programs, Notes and variables exposed by the original USB directory into a portable .axb archive." data-zh="将原厂 USB 目录公开的程序、笔记和变量保存为可携带的 .axb 归档。" class="muted">将原厂 USB 目录公开的程序、笔记和变量保存为可携带的 .axb 归档。</p>
+<button data-en="Create a new backup" data-zh="创建新备份" type="button" onclick="action(&#x27;backup&#x27;)" class="primary task-action">创建新备份</button>
+<p data-en="This object backup does not cover every App workspace, Aspex private file or calculator setting. Keep application backups separately." data-zh="对象备份不涵盖所有 App 工作区、Aspex 私有文件或计算器设置。请另外保留应用备份。" class="note">对象备份不涵盖所有 App 工作区、Aspex 私有文件或计算器设置。请另外保留应用备份。</p>
+</section>
+<section class="card" >
+<h2 data-en="Complete original-file and shared-volume archive" data-zh="完整原厂文件与共享卷归档" >完整原厂文件与共享卷归档</h2>
+<p data-en="Use the completed capture from a separately accepted archive helper. Finish the reviewed save and export sequence before copying to another drive." data-zh="使用经过独立验收的归档助手所完成的采集。先完成审定的保存与导出流程，再复制到另一块磁盘。" class="muted">使用经过独立验收的归档助手所完成的采集。先完成审定的保存与导出流程，再复制到另一块磁盘。</p>
+<p data-en="Copy preserves the files; Verify independently reopens every payload against the exact receipt. Neither action authorizes deletion or firmware writes." data-zh="复制会保留文件；验证会按精确收据独立重读全部数据。这两项操作都不授予删除或固件写入权限。" class="muted">复制会保留文件；验证会按精确收据独立重读全部数据。这两项操作都不授予删除或固件写入权限。</p>
+<details class="advanced" id="archive-settings">
+<summary data-en="Backup locations and independent receipt" data-zh="备份位置与独立收据" >备份位置与独立收据</summary>
+<div class="detail-body">
+<label class="field" for="archive-mount">
+<span data-en="Mounted calculator volume" data-zh="已挂载的计算器卷" >已挂载的计算器卷</span>
+<input id="archive-mount" type="text" spellcheck="false" placeholder="E:\ or /media/calculator" >
+</label>
+<label class="field" for="archive-capture">
+<span data-en="Exact completed capture directory" data-zh="已完成的精确采集目录" >已完成的精确采集目录</span>
+<input id="archive-capture" type="text" spellcheck="false" placeholder="System/Maintenance/EXACT-CAPTURE-NAME" >
+</label>
+<label class="field" for="archive-output">
+<span data-en="New independent backup directory" data-zh="新的独立备份目录" >新的独立备份目录</span>
+<input id="archive-output" type="text" spellcheck="false" placeholder="C:\Backups\new-backup" >
+</label>
+<label class="field" for="archive-hash">
+<span data-en="Receipt SHA-256 reported by Copy" data-zh="复制结果中的收据 SHA-256" >复制结果中的收据 SHA-256</span>
+<input id="archive-hash" type="text" spellcheck="false" placeholder="" maxlength="64">
+</label>
+</div>
+</details>
+<div class="row">
+<button data-en="Copy and check complete archive" data-zh="复制并检查完整归档" type="button" onclick="copyArchive()" class="primary task-action">复制并检查完整归档</button>
+<button data-en="Verify saved backup" data-zh="验证已保存的备份" type="button" onclick="verifyArchive()" class="task-action">验证已保存的备份</button>
+</div>
+<p data-en="Physical use requires its accepted native profile. A successful PC copy does not prove that the calculator has safely left USB mode." data-zh="实体使用需要通过验收的原生 profile。电脑端复制成功不代表计算器已安全退出 USB 模式。" class="notice">实体使用需要通过验收的原生 profile。电脑端复制成功不代表计算器已安全退出 USB 模式。</p>
+</section>
+</div>
+<div id="view-updates" class="view ordinary-only" hidden>
+<p data-en="REVIEWED MAINTENANCE" data-zh="已审定的维护" class="eyebrow">已审定的维护</p>
+<h1 data-en="Install or update firmware" data-zh="安装或更新固件" tabindex="-1">安装或更新固件</h1>
+<p data-en="Continue only with the exact reviewed device, images, backup and independent admission." data-zh="仅使用与审定设备、映像、备份及独立准入完全匹配的资料继续。" class="lede">仅使用与审定设备、映像、备份及独立准入完全匹配的资料继续。</p>
+<section class="card" >
+<h2 data-en="A prepared transaction stays with its evidence" data-zh="事务与对应证据一起保留" >事务与对应证据一起保留</h2>
+<p data-en="Preparation reads the three system copies and saves an immutable transaction. Writing or resuming requires its separate write admission. Manager remembers the prepared paths and identity." data-zh="准备阶段读取三份系统副本，保存不可变事务。写入或继续需要该事务单独的写入准入。Manager 会记住准备后的路径和身份。" class="muted">准备阶段读取三份系统副本，保存不可变事务。写入或继续需要该事务单独的写入准入。Manager 会记住准备后的路径和身份。</p>
+<p data-en="No reviewed transaction is selected." data-zh="尚未选择审定事务。" id="updater-selection" class="selection">尚未选择审定事务。</p>
+<details class="advanced" id="updater-settings">
+<summary data-en="Reviewed inputs and saved transaction" data-zh="审定输入与已保存的事务" >审定输入与已保存的事务</summary>
+<div class="detail-body">
+<label class="field" for="updater-config">
+<span data-en="Reviewed deployment configuration" data-zh="审定的部署配置" >审定的部署配置</span>
+<input id="updater-config" type="text" spellcheck="false" placeholder="" >
+</label>
+<label class="field" for="updater-admission">
+<span data-en="Independent admission file" data-zh="独立准入文件" >独立准入文件</span>
+<input id="updater-admission" type="text" spellcheck="false" placeholder="" >
+</label>
+<label class="field" for="updater-admission-hash">
+<span data-en="Admission SHA-256 from independent review" data-zh="独立审核给出的准入 SHA-256" >独立审核给出的准入 SHA-256</span>
+<input id="updater-admission-hash" type="text" spellcheck="false" placeholder="" maxlength="64">
+</label>
+<label class="field" for="updater-backup">
+<span data-en="Retained original-system backup directory" data-zh="保留的原始系统备份目录" >保留的原始系统备份目录</span>
+<input id="updater-backup" type="text" spellcheck="false" placeholder="" >
+</label>
+<label class="field" for="updater-journal">
+<span data-en="Transaction directory (optional for new preparation)" data-zh="事务目录（新准备时可留空）" >事务目录（新准备时可留空）</span>
+<input id="updater-journal" type="text" spellcheck="false" placeholder="" >
+</label>
+<label class="field" for="updater-trace">
+<span data-en="New trace directory (optional)" data-zh="新的日志目录（可留空）" >新的日志目录（可留空）</span>
+<input id="updater-trace" type="text" spellcheck="false" placeholder="" >
+</label>
+<label class="field" for="updater-job-hash">
+<span data-en="Prepared transaction identity (filled automatically)" data-zh="准备后的事务身份（自动填入）" >准备后的事务身份（自动填入）</span>
+<input id="updater-job-hash" type="text" spellcheck="false" placeholder="" maxlength="64">
+</label>
+<label class="field" for="updater-result">
+<span data-en="Saved result to reopen an interrupted transaction" data-zh="用于重新打开中断事务的结果文件" >用于重新打开中断事务的结果文件</span>
+<input id="updater-result" type="text" spellcheck="false" placeholder="result.json" >
+</label>
+<div class="row">
+<button data-en="Reopen saved transaction" data-zh="重新打开已保存的事务" type="button" onclick="action(&#x27;updater-select&#x27;,{result:$(&#x27;updater-result&#x27;).value}
+)" class="updater-action">重新打开已保存的事务</button>
+<button data-en="Prepare a new transaction" data-zh="准备新事务" type="button" onclick="newTransaction()" class="updater-action">准备新事务</button>
+</div>
+</div>
+</details>
+<div class="steps">
+<div class="step">
+<span class="step-number">1</span>
+<div class="step-content">
+<h3 data-en="Read and prepare" data-zh="读取并准备" >读取并准备</h3>
+<p data-en="Create a fresh transaction using its reviewed read admission." data-zh="使用审定的读取准入创建新事务。" class="muted">使用审定的读取准入创建新事务。</p>
+<button data-en="Read system copies and prepare update" data-zh="读取系统副本并准备更新" type="button" onclick="updater(&#x27;updater-prepare&#x27;)" class="primary updater-action">读取系统副本并准备更新</button>
+</div>
+</div>
+<div class="step">
+<span class="step-number">2</span>
+<div class="step-content">
+<h3 data-en="Write or resume" data-zh="写入或继续" >写入或继续</h3>
+<p data-en="After preparation, select the separate write admission for that exact transaction." data-zh="准备完成后，选择绑定该精确事务的独立写入准入。" class="muted">准备完成后，选择绑定该精确事务的独立写入准入。</p>
+<button data-en="Write or resume reviewed update" data-zh="写入或继续已审定更新" type="button" onclick="updater(&#x27;updater-deploy&#x27;)" class="updater-action">写入或继续已审定更新</button>
+</div>
+</div>
+</div>
+<p data-en="Physical acceptance is still required. These actions do not enter the original updater or acquire a new NAND dump. Keep all backups and the transaction until the reviewed return to stock is confirmed." data-zh="实体操作仍须满足验收要求。这些操作不会自行进入原厂 updater，也不会重新采集 NAND。请保留全部备份和事务，直到审定的返回原厂流程得到确认。" class="notice">实体操作仍须满足验收要求。这些操作不会自行进入原厂 updater，也不会重新采集 NAND。请保留全部备份和事务，直到审定的返回原厂流程得到确认。</p>
+</section>
+</div>
+<div id="view-recovery" class="view ordinary-only" hidden>
+<p data-en="REMOVAL AND RECOVERY" data-zh="卸载与恢复" class="eyebrow">卸载与恢复</p>
+<h1 data-en="Uninstall or return to stock" data-zh="卸载或恢复原厂" tabindex="-1">卸载或恢复原厂</h1>
+<p data-en="Keep the complete backup and existing operation. Removal, terminal proof and stock restoration are separate steps." data-zh="保留完整备份和已有操作记录。卸载、终态证明与恢复原厂是独立步骤。" class="lede">保留完整备份和已有操作记录。卸载、终态证明与恢复原厂是独立步骤。</p>
+<section class="card" >
+<h2 data-en="Application and Runtime controls" data-zh="应用与 Runtime 管理" >应用与 Runtime 管理</h2>
+<label class="field" for="operation">
+<span data-en="Management operation" data-zh="管理操作" >管理操作</span>
+<select id="operation">
+<option data-en="Runtime status" data-zh="Runtime 状态" value="runtime-status">Runtime 状态</option>
+<option data-en="Disable Runtime; retain recovery banks" data-zh="停用 Runtime，保留恢复副本" value="runtime-disable">停用 Runtime，保留恢复副本</option>
+<option data-en="Restore previous compatible Runtime" data-zh="恢复上一个兼容 Runtime" value="runtime-rollback">恢复上一个兼容 Runtime</option>
+<option data-en="Remove Runtime files" data-zh="移除 Runtime 文件" value="runtime-remove">移除 Runtime 文件</option>
+<option data-en="Disable application" data-zh="停用应用" value="app-disable">停用应用</option>
+<option data-en="Enable application" data-zh="启用应用" value="app-enable">启用应用</option>
+<option data-en="Uninstall application" data-zh="卸载应用" value="app-remove">卸载应用</option>
+</select>
+</label>
+<details class="advanced">
+<summary data-en="Application selection" data-zh="应用选择" >应用选择</summary>
+<div class="detail-body">
+<label class="field" for="app-id">
+<span data-en="Application ID (for app operations)" data-zh="应用 ID（用于应用操作）" >应用 ID（用于应用操作）</span>
+<input id="app-id" type="number" min="1">
+</label>
+</div>
+</details>
+<button data-en="Prepare management Program" data-zh="准备管理程序" type="button" onclick="manage()" id="manage-button" class="task-action">准备管理程序</button>
+<p data-en="On physical devices this prepares a Program; it does not execute the management operation. The configured model executes it and saves the original OS state." data-zh="实体设备上此操作只准备 Program，不会执行管理命令。已配置的模型会执行命令并保存原厂系统状态。" class="muted">实体设备上此操作只准备 Program，不会执行管理命令。已配置的模型会执行命令并保存原厂系统状态。</p>
+<p data-en="Removing Runtime retains the permanent Bootstrap and user data. It does not restore unmodified factory firmware." data-zh="移除 Runtime 会保留永久 Bootstrap 和用户数据，不等于恢复未经修改的原厂固件。" class="notice">移除 Runtime 会保留永久 Bootstrap 和用户数据，不等于恢复未经修改的原厂固件。</p>
+</section>
+<section class="card physical-only">
+<h2 data-en="Continue the two-stage cleanup" data-zh="继续两阶段清理" >继续两阶段清理</h2>
+<p data-en="The private kit launcher can preselect this calculator’s reviewed kit and complete archive. Its separately admitted finalizer must already be running before USB proof collection." data-zh="私有启动器可预选此计算器的审定读取包和完整归档。采集 USB 证明前，需已运行单独准入的 finalizer。" class="muted">私有启动器可预选此计算器的审定读取包和完整归档。采集 USB 证明前，需已运行单独准入的 finalizer。</p>
+<p data-en="No reviewed read kit is selected." data-zh="尚未选择审定读取包。" id="lifecycle-selection" class="selection">尚未选择审定读取包。</p>
+<details class="advanced" id="lifecycle-settings">
+<summary data-en="Read kit, archive and saved proof" data-zh="读取包、归档与已保存的证明" >读取包、归档与已保存的证明</summary>
+<div class="detail-body">
+<label class="field" for="lifecycle-kit">
+<span data-en="Reviewed read-kit file" data-zh="审定的读取包文件" >审定的读取包文件</span>
+<input id="lifecycle-kit" type="text" spellcheck="false" placeholder="" >
+</label>
+<label class="field" for="lifecycle-backup">
+<span data-en="Complete independent user archive" data-zh="完整独立用户归档" >完整独立用户归档</span>
+<input id="lifecycle-backup" type="text" spellcheck="false" placeholder="" >
+</label>
+<label class="field" for="lifecycle-digest">
+<span data-en="Read-kit SHA-256 from independent review" data-zh="独立审核给出的读取包 SHA-256" >独立审核给出的读取包 SHA-256</span>
+<input id="lifecycle-digest" type="text" spellcheck="false" placeholder="" maxlength="64">
+</label>
+<label class="field" for="lifecycle-proof">
+<span data-en="Saved USB proof (filled after collection)" data-zh="已保存的 USB 证明（采集后自动填入）" >已保存的 USB 证明（采集后自动填入）</span>
+<input id="lifecycle-proof" type="text" spellcheck="false" placeholder="" >
+</label>
+</div>
+</details>
+<div class="row">
+<button data-en="Check kit and backup" data-zh="检查读取包与备份" type="button" onclick="lifecycle(&#x27;lifecycle-select&#x27;)" class="updater-action">检查读取包与备份</button>
+<button data-en="Collect USB proof" data-zh="采集 USB 证明" type="button" onclick="lifecycle(&#x27;lifecycle-collect&#x27;)" class="primary updater-action">采集 USB 证明</button>
+<button data-en="Verify saved proof" data-zh="验证已保存的证明" type="button" onclick="lifecycle(&#x27;lifecycle-verify&#x27;)" class="updater-action">验证已保存的证明</button>
+<button data-en="Prepare cleanup continuation" data-zh="准备清理继续包" type="button" onclick="lifecycle(&#x27;lifecycle-continue&#x27;)" class="updater-action">准备清理继续包</button>
+</div>
+<p data-en="Collection saves and verifies both complete USB proof reads. Continuation preserves the exact evidence and still needs a separately reviewed update. It cannot launch a finalizer or grant restoration permission." data-zh="采集会保存并验证两遍完整 USB 证明。继续包保留精确证据，仍需单独审定的更新。它不会启动 finalizer，也不授予恢复原厂权限。" class="note">采集会保存并验证两遍完整 USB 证明。继续包保留精确证据，仍需单独审定的更新。它不会启动 finalizer，也不授予恢复原厂权限。</p>
+</section>
+<section class="card" >
+<h2 data-en="Restore original factory firmware" data-zh="恢复原厂固件" >恢复原厂固件</h2>
+<p data-en="Select the reviewed terminal read kit, complete user archive and saved terminal USB proof. Stock restoration also uses the reviewed transaction inputs and retained original-system backup." data-zh="选择审定的终态读取包、完整用户归档和已保存的终态 USB 证明。恢复还会使用审定事务输入及保留的原始系统备份。" class="muted">选择审定的终态读取包、完整用户归档和已保存的终态 USB 证明。恢复还会使用审定事务输入及保留的原始系统备份。</p>
+<button data-en="Review shared transaction inputs" data-zh="查看共用事务输入" type="button" onclick="navigate(&#x27;updates&#x27;,true);$(&#x27;updater-settings&#x27;).open=true" class="quiet">查看共用事务输入</button>
+<div class="row" style="margin-top:14px">
+<button data-en="Prepare stock restoration" data-zh="准备原厂恢复" type="button" onclick="updater(&#x27;restoration-prepare&#x27;)" class="updater-action">准备原厂恢复</button>
+<button data-en="Write or resume stock restoration" data-zh="写入或继续原厂恢复" type="button" onclick="updater(&#x27;restoration-deploy&#x27;)" class="updater-action">写入或继续原厂恢复</button>
+</div>
+<p data-en="The exact original SB, terminal proof, complete archive and historical restore span are rechecked. Writing requires a separate restore-stock admission for the prepared job. Model-only evidence cannot authorize this physical operation." data-zh="会重新检查精确原厂 SB、终态证明、完整归档和历史恢复范围。写入需要针对准备后事务的独立 restore-stock 准入。仅有模型证据不能授权此实体操作。" class="notice">会重新检查精确原厂 SB、终态证明、完整归档和历史恢复范围。写入需要针对准备后事务的独立 restore-stock 准入。仅有模型证据不能授权此实体操作。</p>
+</section>
+<section class="card" >
+<h2 data-en="Saved evidence tools" data-zh="已保存证据工具" >已保存证据工具</h2>
+<details class="advanced" id="recovery-settings">
+<summary data-en="Advanced offline verification and continuation" data-zh="高级离线验证与继续操作" >高级离线验证与继续操作</summary>
+<div class="detail-body">
+<label class="field" for="recovery-image">
+<span data-en="Exact finalizer image directory" data-zh="精确 finalizer 映像目录" >精确 finalizer 映像目录</span>
+<input id="recovery-image" type="text" spellcheck="false" placeholder="" >
+</label>
+<label class="field" for="recovery-hash">
+<span data-en="Image SHA-256 from independent review" data-zh="独立审核给出的映像 SHA-256" >独立审核给出的映像 SHA-256</span>
+<input id="recovery-hash" type="text" spellcheck="false" placeholder="" maxlength="64">
+</label>
+<label class="field" for="recovery-usb">
+<span data-en="Saved USB output directory" data-zh="已保存的 USB 输出目录" >已保存的 USB 输出目录</span>
+<input id="recovery-usb" type="text" spellcheck="false" placeholder="" >
+</label>
+<label class="field" for="recovery-backup">
+<span data-en="Complete independent backup directory" data-zh="完整独立备份目录" >完整独立备份目录</span>
+<input id="recovery-backup" type="text" spellcheck="false" placeholder="" >
+</label>
+<label class="field" for="recovery-output">
+<span data-en="New continuation package file" data-zh="新的继续包文件" >新的继续包文件</span>
+<input id="recovery-output" type="text" spellcheck="false" placeholder="C:\Backups\continuation.bin" >
+</label>
+<div class="row">
+<button data-en="Verify image, backup and proof" data-zh="验证映像、备份与证明" type="button" onclick="recovery(&#x27;finalizer-verify&#x27;)" class="task-action">验证映像、备份与证明</button>
+<button data-en="Prepare continuation package" data-zh="准备继续包" type="button" onclick="recovery(&#x27;finalizer-continue&#x27;)" class="task-action">准备继续包</button>
+</div>
+<p data-en="These offline tools use saved files. They do not connect to USB, write firmware or establish physical acceptance." data-zh="这些离线工具只使用已保存的文件，不连接 USB、不写入固件，也不建立实体验收。" class="note">这些离线工具只使用已保存的文件，不连接 USB、不写入固件，也不建立实体验收。</p>
+</div>
+</details>
+</section>
+</div>
+</div>
+<aside class="status-panel" id="status-panel" data-state="idle">
+<div class="status-top">
+<h2 data-en="Operation status" data-zh="操作状态" >操作状态</h2>
+<span id="status-pill" class="status-pill" data-state="idle">
+</span>
+</div>
+<p id="current-task">
+</p>
+<div id="status" role="status" aria-live="polite" aria-atomic="true">
+</div>
+<div id="progress-track" class="progress-track" role="progressbar" hidden>
+<span>
+</span>
+</div>
+<button data-en="Check worker exit now" data-zh="立即检查后台进程退出状态" type="button" onclick="action(&#x27;worker-check&#x27;)" id="worker-check" hidden>立即检查后台进程退出状态</button>
+<div class="saved-results">
+<h3 data-en="Saved results" data-zh="已保存的结果" >已保存的结果</h3>
+<p data-en="Output folders and files will appear here." data-zh="输出文件和目录将在这里显示。" id="empty-results" class="empty-result">输出文件和目录将在这里显示。</p>
+<div id="saved-files">
+</div>
+<div id="copy-feedback" role="status" aria-live="polite">
+</div>
+</div>
+<details class="advanced" id="technical-details">
+<summary data-en="Technical details and original messages" data-zh="技术详情与原始消息" >技术详情与原始消息</summary>
+<div class="detail-body">
+<pre id="details" tabindex="0">
+</pre>
+</div>
+</details>
+</aside>
+</main>
+<footer>
+<span data-en="Aspex is an independent open-source project. HP firmware is not included in the public package." data-zh="Aspex 是独立开源项目，公开软件包不包含 HP 固件。" >Aspex 是独立开源项目，公开软件包不包含 HP 固件。</span>
+</footer>
 <script>
-const token='__ASPEX_TOKEN__';let packageData=null,model=false,lastJob='',busy=false,kitPrefilled=false;
+const token='__ASPEX_TOKEN__';
 const $=id=>document.getElementById(id);
-async function post(path,data){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Aspex-Token':token},body:JSON.stringify(data)});const body=await r.json();if(!r.ok)throw Error(body.error||'Operation failed');return body}
-async function action(name,extra={}){try{await post('/api/action',{action:name,...extra});await poll()}catch(e){$('status').textContent=e.message}}
-async function choosePackage(){const file=$('package').files[0];if(!file)return;const reader=new FileReader();reader.onload=()=>{packageData=reader.result.split(',')[1];$('install').disabled=!model;$('prepare').disabled=false;action('inspect',{data:packageData})};reader.readAsDataURL(file)}
+let packageData=null,model=false,lastJob='',busy=false,kitPrefilled=false;
+let currentView='connection',inspectionMode=false,lastState=null,localMessage=null,polling=false,lastFilesSignature='';
+let language='en';
+try{language=localStorage.getItem('aspex-manager-language')||(navigator.language.toLowerCase().startsWith('zh')?'zh':'en')}catch{language=navigator.language.toLowerCase().startsWith('zh')?'zh':'en'}
+if(!['en','zh'].includes(language))language='en';
+const choose=(en,zh)=>language==='zh'?zh:en;
+const TASKS={
+  'probe':['Read calculator information','读取计算器信息'],'boot':['Start emulator','启动模拟器'],
+  'inspect':['Check package','检查安装包'],'prepare':['Prepare installation files','准备安装文件'],
+  'install':['Install package','安装安装包'],'backup':['Back up original objects','备份原厂对象'],
+  'archive-copy':['Copy complete archive','复制完整归档'],'archive-verify':['Verify saved archive','验证已保存归档'],
+  'lifecycle-select':['Check read kit and backup','检查读取包与备份'],'lifecycle-collect':['Collect USB proof','采集 USB 证明'],
+  'lifecycle-verify':['Verify saved USB proof','验证已保存的 USB 证明'],'lifecycle-continue':['Prepare cleanup continuation','准备清理继续包'],
+  'finalizer-verify':['Verify saved removal evidence','验证已保存的卸载证据'],'finalizer-continue':['Prepare continuation package','准备继续包'],
+  'updater-prepare':['Read and prepare update','读取并准备更新'],'updater-deploy':['Write or resume update','写入或继续更新'],
+  'updater-select':['Reopen saved transaction','重新打开已保存事务'],'updater-inspect':['Inspect original updater','检查原厂 updater'],
+  'restoration-prepare':['Prepare stock restoration','准备原厂恢复'],'restoration-deploy':['Write or resume stock restoration','写入或继续原厂恢复'],
+  'manage':['Manage application or Runtime','管理应用或 Runtime'],'power-off':['Save and power off','保存并关机'],
+  'restart':['Save and restart','保存并重启'],'worker-check':['Observe USB worker exit','观察 USB 进程退出']
+};
+const PHASES={
+  'probe':'正在读取原厂计算器身份和对象目录。','boot':'正在启动原厂系统模型。',
+  'inspect':'正在检查安装包格式和内容。','prepare':'正在生成有限长度的安装文件。',
+  'install':'正在执行已有安装流程。请保存当前工作并等待操作完成。','backup':'正在读取原厂对象并保存独立备份。',
+  'archive-copy':'正在复制完整归档并核对采集内容。','archive-verify':'正在刷新并独立重读全部备份数据。',
+  'lifecycle-select':'正在核对审定读取包、实际嵌入映像和完整备份。','lifecycle-collect':'正在采集并验证两遍 USB 证明。请保持连接。',
+  'lifecycle-verify':'正在重新核对保存的 USB 证明、映像与完整备份。','lifecycle-continue':'正在用精确原始证据准备继续包。',
+  'finalizer-verify':'正在重新核对映像、备份与保存的 USB 证明。','finalizer-continue':'正在准备不可变继续包。',
+  'updater-prepare':'正在核对设备、备份并读取系统副本，以保存不可变事务。',
+  'updater-deploy':'正在按独立准入写入或继续事务，并核对读回。请保持连接。',
+  'updater-select':'正在重新打开已保存的事务选择；写入权限仍会单独验证。',
+  'updater-inspect':'正在核对完整原始备份，并保存三份实际系统映像。请保持连接。',
+  'restoration-prepare':'正在核对终态证明、完整归档和精确原厂目标，并准备恢复事务。',
+  'restoration-deploy':'正在按独立恢复准入执行原厂恢复事务。请保持连接。',
+  'manage':'正在执行所选管理流程。实体模式只准备管理程序。',
+  'power-off':'正在等待原厂系统保存工作区并关机。','restart':'正在保存原厂系统状态并重启。'
+};
+const MESSAGE_RULES=[
+  ['Verifying the reviewed read kit','正在核对审定读取包、实际嵌入映像和完整备份。'],
+  ['Verifying the reviewed device','正在核对审定设备、备份和不可变事务。'],
+  ['Reopening the exact image','正在重新打开精确映像、完整备份和两遍 USB 证明。'],
+  ['Copying the saved original files','正在复制原厂文件与 FAT 目录树，并核对两遍采集。'],
+  ['Flushing and independently reopening','正在刷新并独立重读所有备份数据。'],
+  ['Reading the original calculator identity','正在读取原厂计算器身份和对象目录。'],
+  ['Starting the original calculator OS','正在启动原厂计算器系统。'],
+  ['Waiting for the original OS to save','正在等待原厂系统保存工作区。'],
+  ['Saved transaction selected.','已选中保存的事务。请选择该事务独立的写入准入，再执行写入或继续。'],
+  ['The three system copies were read','已读取三份系统副本并保存事务。请选择该精确事务独立的写入准入，再执行写入或继续。'],
+  ['All three system copies were verified.','三份系统副本的读回已核对。请保留备份与事务，直到独立确认原厂启动和安全返回。'],
+  ['Management source prepared.','管理程序已生成，尚未在实体设备执行。实体原生操作仍需单独通过验收的 Bootstrap 环境。'],
+  ['Reviewed read kit and complete backup verified.','审定读取包与完整备份已核对。需先运行单独准入的 finalizer，才能采集 USB 证明。']
+];
+function errorWords(message){
+  const rules=[
+    [/unconfirmed|not exited|unknown close|retained.*owner|retain owner/i,'USB worker exit or handle release is unconfirmed. Keep Manager running and the calculator connected; preserve the trace and do not retry.','后台进程退出或句柄释放尚未确认。请保持 Manager 运行和设备连接，保留日志；不要重试。'],
+    [/already started|no.*retry/i,'This inspection was already started. Preserve its evidence for review; the task will not be repeated automatically.','本次检查已启动过。请保留已有结果供审核，界面不会重复发送操作。'],
+    [/review|admission|permit|model.only|profile|receipt|provenance|digest|SHA|sha256|differs|mismatch|changed|backup|truncated/i,'The reviewed inputs, device identity, image or backup did not pass verification. Preserve the files for review before continuing. Original diagnostics are in Technical details.','审核资料、设备身份、映像或备份未通过核对。操作已停止；请保留文件供审核，不要替换设备或继续写入。原始原因见技术详情。'],
+    [/exactly one|endpoint|port|connect|device|storage/i,'The unique reviewed device could not be identified, or its identity changed. Preserve the result; do not switch ports or retry to bypass the check.','未找到唯一且符合审定条件的设备，或设备身份发生变化。操作已停止，请保留结果，不要换端口或重试来绕过检查。'],
+    [/directory|file|path|NTFS|disk|permission|access|space|collision/i,'The selected local file or directory could not be used. Preserve existing output and check the path, permissions and free space. Original diagnostics are in Technical details.','所选文件或本地目录无法使用。请保留已有输出，检查路径、权限及可用空间；原始原因见技术详情。'],
+    [/timeout|deadline|native|response|transfer/i,'The USB or background operation did not complete as expected. Preserve the trace and wait for confirmed worker exit before considering another action.','USB 或后台操作未按预期完成。请保留日志，等待后台进程退出状态确认；不要自动重试。'],
+    [/model|emulator|supported|unsupported|requires|unavailable/i,'This operation is unavailable for the current mode or inputs. Review its support limits and selected evidence in Technical details.','当前模式或资料不支持此操作。请核对任务支持范围与审定输入，详见技术详情。'],
+    [/finish|current operation|wait|running/i,'Wait for the current operation to finish. Keep Manager running and the calculator connected until worker exit is confirmed.','请先等待当前操作完成。后台进程未确认退出时，不要关闭 Manager 或断开设备。']
+  ];
+  const row=rules.find(([pattern])=>pattern.test(message));
+  return row?row.slice(1):['The operation did not complete. Preserve saved files and inspect the original message in Technical details. Do not disconnect or retry while device state is unconfirmed.','操作未完成。请保留已保存的文件，展开技术详情查看原始原因。设备状态尚未确认时，请勿拔线或重试。'];
+}
+function showError(message){const words=errorWords(message);setLocalMessage(words[0],words[1],message)}
+function explain(message,state,action){
+  if(typeof message!=='string')message='';
+  if(state==='failed')return choose(...errorWords(message));
+  if(message.includes(' / ')&&/[\u3400-\u9fff]/.test(message))return language==='zh'?message.split(' / ').slice(-1)[0]:message.split(' / ')[0];
+  if(language==='en')return message||choose('Ready','就绪');
+  if(message==='Ready')return '请选择左侧任务。操作结果会保存在这台电脑上。';
+  if(message==='Completed')return '操作已结束。请查看保存的结果和对应下一步说明。';
+  for(const [prefix,translated]of MESSAGE_RULES)if(message.startsWith(prefix))return translated;
+  if(state==='running')return PHASES[action]||'正在执行所选任务，请等待操作结果。';
+  if(state==='completed')return completedMessage(action);
+  return '请查看当前任务与保存结果；完整原始消息位于技术详情。';
+}
+function completedMessage(action){
+  if(action==='updater-inspect')return choose('Host reading has finished. Keep the calculator connected and preserve all files for the separately reviewed return procedure. This does not establish safe disconnection.','主机读取已结束。请保持计算器连接并保留全部文件，等待单独审定的返回流程；这不代表可以安全拔线。');
+  if(action==='updater-prepare'||action==='restoration-prepare')return choose('The prepared transaction is retained. Select its separate write admission before writing or resuming.','准备后的事务已保留。写入或继续前，请选择该事务单独的写入准入。');
+  if(action==='updater-deploy'||action==='restoration-deploy')return choose('The transaction operation has finished. Retain the backups and journal; normal stock restart and safe disconnection require separate confirmation.','事务操作已结束。请保留备份与日志；原厂正常重启与安全断开仍须单独确认。');
+  if(action==='lifecycle-collect')return choose('USB evidence has been saved. Verify the saved proof before preparing continuation. A USB reply does not establish safe physical disconnection.','USB 证据已保存。准备继续操作前请验证已保存证明；USB 回复本身不证明可以安全断开。');
+  if(action==='lifecycle-continue'||action==='finalizer-continue')return choose('The continuation package is prepared. It preserves the original evidence and still requires a separately reviewed image and installation.','继续包已准备，原始证据仍被保留。它仍需单独审定的映像与安装流程。');
+  if(action==='backup'||action==='archive-copy'||action==='archive-verify')return choose('The backup operation has finished. Keep the saved files and review the backup scope before maintenance.','备份操作已结束。请保留已保存的文件，并在维护前核对备份涵盖的范围。');
+  if(action==='prepare'||action==='manage')return choose('The operation has finished. In physical mode, prepared files have not been executed on the calculator.','操作已结束。在实体模式下，准备好的文件尚未在计算器上执行。');
+  return choose('Operation finished. Review the saved result and the task’s support limits.','操作已结束。请查看保存结果与当前任务的支持范围。');
+}
+function setLanguage(value){
+  language=['en','zh'].includes(value)?value:'en';
+  try{localStorage.setItem('aspex-manager-language',language)}catch{}
+  document.documentElement.lang=language==='zh'?'zh-CN':'en';$('language').value=language;$('copy-feedback').textContent='';
+  document.querySelectorAll('[data-en][data-zh]').forEach(node=>node.textContent=node.dataset[language]);
+  $('workspace-nav').setAttribute('aria-label',choose('Workspace','工作区'));
+  if(lastState)renderState(lastState);else{$('status-pill').textContent=choose('Connecting','连接中');$('current-task').textContent=choose('Connecting to Manager','正在连接 Manager');$('status').textContent=choose('Loading the selected task.','正在加载已选任务。')}
+}
+function navigate(view,focus=false){
+  if(inspectionMode)return;
+  if(!['connection','apps','backup','updates','recovery'].includes(view))return;
+  currentView=view;
+  document.querySelectorAll('.view').forEach(node=>node.hidden=node.id!=='view-'+view);
+  document.querySelectorAll('.nav-link').forEach(node=>{if(node.dataset.view===view)node.setAttribute('aria-current','page');else node.removeAttribute('aria-current')});
+  if(focus)$('view-'+view).querySelector('h1').focus();
+}
+function setLocalMessage(en,zh,original=''){
+  localMessage={en,zh,original};
+  $('status').textContent=localMessage[language];
+  if(original)$('details').textContent=JSON.stringify({...(lastState?.job||{}),local_error:original},null,2);
+}
+async function post(path,data){
+  const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Aspex-Token':token},body:JSON.stringify(data)});
+  const body=await r.json();if(!r.ok)throw Error(body.error||'Operation failed');return body;
+}
+async function action(name,extra={}){
+  if(inspectionMode&&!['updater-inspect','worker-check'].includes(name))return;
+  localMessage=null;
+  try{await post('/api/action',{action:name,...extra});await poll()}catch(e){showError(e.message)}
+  if(innerWidth<=760)$('status-panel').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});
+}
+async function choosePackage(){
+  const file=$('package').files[0];if(!file)return;$('package-name').textContent=file.name;$('package-name').removeAttribute('data-en');$('package-name').removeAttribute('data-zh');
+  const reader=new FileReader();reader.onload=()=>{packageData=reader.result.split(',')[1];$('install').disabled=!model||busy;$('prepare').disabled=busy;action('inspect',{data:packageData})};
+  reader.onerror=()=>setLocalMessage('The selected package could not be read.','无法读取所选安装包。');reader.readAsDataURL(file);
+}
 function sendPackage(kind){if(packageData)action(kind,{data:packageData})}
 function copyArchive(){action('archive-copy',{mount:$('archive-mount').value,capture:$('archive-capture').value,output:$('archive-output').value})}
 function verifyArchive(){action('archive-verify',{backup:$('archive-output').value,receipt_sha256:$('archive-hash').value})}
 function recovery(actionName){action(actionName,{image:$('recovery-image').value,image_sha256:$('recovery-hash').value,usb_output:$('recovery-usb').value,backup:$('recovery-backup').value,output:$('recovery-output').value})}
 function lifecycle(actionName){action(actionName,{kit:$('lifecycle-kit').value,kit_sha256:$('lifecycle-digest').value,backup:$('lifecycle-backup').value,usb_output:$('lifecycle-proof').value})}
-function newTransaction(){['updater-journal','updater-job-hash','updater-trace','updater-result','updater-admission','updater-admission-hash'].forEach(id=>$(id).value='');$('status').textContent='Select the reviewed read admission, then prepare the new transaction. Existing transaction files are retained.'}
+function newTransaction(){['updater-journal','updater-job-hash','updater-trace','updater-result','updater-admission','updater-admission-hash'].forEach(id=>$(id).value='');setLocalMessage('Select the reviewed read admission, then prepare a new transaction. Existing transaction files are retained.','请选择审定的读取准入，再准备新事务。已有事务文件仍会保留。');renderSelections()}
 function updater(actionName){action(actionName,{config:$('updater-config').value,admission:$('updater-admission').value,admission_sha256:$('updater-admission-hash').value,backup:$('updater-backup').value,journal:$('updater-journal').value,trace:$('updater-trace').value,job_sha256:$('updater-job-hash').value,kit:$('lifecycle-kit').value,kit_sha256:$('lifecycle-digest').value,user_archive:$('lifecycle-backup').value,usb_output:$('lifecycle-proof').value})}
 function manage(){const operation=$('operation').value;const raw=$('app-id').value;action('manage',{operation,app_id:operation.startsWith('app-')&&raw?Number(raw):null})}
-async function input(data){try{await post('/api/input',data)}catch(e){$('status').textContent=e.message}}
+async function input(data){try{await post('/api/input',data)}catch(e){showError(e.message)}}
 function key(k){if(!busy)input({kind:'key',key:k})}function button(name){if(!busy)input({kind:'button',name})}
 function panelClick(e){if(busy)return;const image=e.currentTarget,r=image.getBoundingClientRect();input({kind:'click',x:Math.floor((e.clientX-r.left)*image.naturalWidth/r.width),y:Math.floor((e.clientY-r.top)*image.naturalHeight/r.height)})}
-async function poll(){try{const s=await(await fetch('/api/state')).json();model=s.mode==='emulator';if(s.read_kit&&!kitPrefilled){$('lifecycle-kit').value=s.read_kit.kit;$('lifecycle-digest').value=s.read_kit.kit_sha256;$('lifecycle-backup').value=s.read_kit.backup;if(s.read_kit.usb_output)$('lifecycle-proof').value=s.read_kit.usb_output;kitPrefilled=true;}document.body.classList.toggle('model',model);$('mode').textContent=model?'Emulator · Rev 19148':'Windows USB · Hardware preview';busy=s.job.state==='running';$('inspection-panel').style.display=s.inspection_selected?'block':'none';$('inspection-start').disabled=!s.inspection_available||busy||Boolean(s.job.restart_required);$('close-manager').disabled=Boolean(s.job.restart_required&&!s.job.worker_exit_confirmed);$('worker-check').style.display=s.job.waiting_for_worker_exit?'inline-block':'none';document.querySelectorAll('.updater-action').forEach(b=>b.disabled=model||busy||Boolean(s.job.restart_required));$('manage-button').textContent=model?'Run management operation':'Prepare management Program';$('manage-button').disabled=busy;$('install').disabled=!model||!packageData||busy;$('status').textContent=s.job.message;const signature=JSON.stringify(s.job);if(signature!==lastJob){lastJob=signature;$('details').textContent=JSON.stringify(s.job,null,2);const v=s.job.result;if(v&&s.job.action==='inspect'){const box=$('package-info');box.style.display='block';box.replaceChildren();const title=document.createElement('strong');title.textContent=v.name;const p=document.createElement('span');p.textContent=`${v.kind} · v${v.version>>>16}.${(v.version>>>8)&255}.${v.version&255}${v.app_id===null?"":" · ID "+v.app_id} · ${(v.bytes/1024).toFixed(1)} KiB · ${v.description}`;box.append(title,p)}if(v&&v.transaction){$('updater-config').value=v.transaction.config;$('updater-backup').value=v.transaction.backup;$('updater-journal').value=v.transaction.journal;$('updater-job-hash').value=v.transaction.job_sha256;$('updater-trace').value='';if(v.trace)$('updater-result').value=v.trace+'/result.json';if(s.job.action==='updater-prepare'||s.job.action==='restoration-prepare'||s.job.action==='updater-select'){$('updater-admission').value='';$('updater-admission-hash').value='';}}if(v&&v.restoration){$('lifecycle-kit').value=v.restoration.kit;$('lifecycle-digest').value=v.restoration.kit_sha256;$('lifecycle-backup').value=v.restoration.backup;$('lifecycle-proof').value=v.restoration.usb_output;}if(v&&v.restoration_config&&!$('updater-config').value)$('updater-config').value=v.restoration_config;if(v&&s.job.action==='lifecycle-collect'&&v.usb_output)$('lifecycle-proof').value=v.usb_output;if(v&&v.next_step)$('status').textContent=v.next_step;}if(model){const r=await fetch('/frame.png?t='+Date.now());if(r.status===200){const image=$('panel'),url=URL.createObjectURL(await r.blob());const old=image.src;image.src=url;image.style.display='inline-block';$('empty-panel').style.display='none';if(old.startsWith('blob:'))URL.revokeObjectURL(old)}}}catch(e){$('status').textContent='Manager connection unavailable: '+e.message}}
-async function closeManager(){try{await post('/api/quit',{});$('status').textContent='Manager is closing. You can close this tab.';clearInterval(pollTimer)}catch(e){$('status').textContent=e.message}}
+function applyResult(s){
+  const v=s.job.result;if(!v)return;
+  if(s.job.action==='inspect'){
+    const box=$('package-info');box.hidden=false;box.replaceChildren();
+    const title=document.createElement('strong');title.textContent=v.name;
+    const description=document.createElement('span');description.textContent=`${v.kind} · v${v.version>>>16}.${(v.version>>>8)&255}.${v.version&255}${v.app_id===null?'':' · ID '+v.app_id} · ${(v.bytes/1024).toFixed(1)} KiB · ${v.description}`;box.append(title,description);
+  }
+  if(v.transaction){
+    $('updater-config').value=v.transaction.config;$('updater-backup').value=v.transaction.backup;$('updater-journal').value=v.transaction.journal;$('updater-job-hash').value=v.transaction.job_sha256;$('updater-trace').value='';
+    if(v.trace)$('updater-result').value=v.trace+'/result.json';
+    if(['updater-prepare','restoration-prepare','updater-select'].includes(s.job.action)){$('updater-admission').value='';$('updater-admission-hash').value=''}
+  }
+  if(v.restoration){$('lifecycle-kit').value=v.restoration.kit;$('lifecycle-digest').value=v.restoration.kit_sha256;$('lifecycle-backup').value=v.restoration.backup;$('lifecycle-proof').value=v.restoration.usb_output}
+  if(v.restoration_config&&!$('updater-config').value)$('updater-config').value=v.restoration_config;
+  if(s.job.action==='lifecycle-collect'&&v.usb_output)$('lifecycle-proof').value=v.usb_output;
+}
+function renderSelections(){
+  $('updater-selection').textContent=$('updater-job-hash').value?choose('A prepared transaction is selected. Its paths and identity are retained.','已选中准备后的事务，路径和身份已保留。'):$('updater-config').value?choose('A configuration is selected. Independent admission is checked before any device action.','已选中配置；设备操作前仍会检查独立准入。'):choose('No reviewed transaction is selected. Open reviewed inputs below.','尚未选择审定事务，请展开下方审定输入。');
+  $('lifecycle-selection').textContent=$('lifecycle-kit').value?choose('A read kit is selected. Its image, review and complete backup will be verified.','已选中读取包；将核对其映像、审核记录与完整备份。'):choose('No reviewed read kit is selected. Open read-kit details below.','尚未选择审定读取包，请展开下方读取包详情。');
+}
+function savedPaths(job){
+  const result=[];const seen=new Set();
+  const add=(key,value)=>{if(typeof value==='string'&&value&&!seen.has(value)){seen.add(value);result.push([key,value])}};
+  Object.entries(job.saved_files||{}).forEach(([key,value])=>add(key,value));
+  const v=job.result||{};
+  for(const key of ['output','path','trace','usb_output','receipt','source','backup','archive','continuation'])add(key,v[key]);
+  if(v.transaction){add('journal',v.transaction.journal);add('backup',v.transaction.backup)}
+  if(v.restoration)add('usb_output',v.restoration.usb_output);
+  return result;
+}
+const FILE_LABELS={output:['Output folder','输出目录'],path:['Saved file','已保存文件'],trace:['Operation trace','操作日志'],usb_output:['USB proof','USB 证明'],receipt:['Receipt','收据'],source:['Prepared source','准备的源文件'],backup:['Retained backup','保留的备份'],archive:['Archive','归档'],continuation:['Continuation package','继续包'],journal:['Transaction folder','事务目录']};
+async function copyPath(value){
+  try{
+    if(navigator.clipboard&&window.isSecureContext)await navigator.clipboard.writeText(value);
+    else{const field=document.createElement('textarea');field.value=value;field.style.position='fixed';field.style.opacity='0';field.setAttribute('aria-hidden','true');document.body.append(field);field.select();const copied=document.execCommand('copy');field.remove();if(!copied)throw Error('Copy unavailable')}
+    $('copy-feedback').textContent=choose('Path copied.','路径已复制。');
+  }catch{$('copy-feedback').textContent=choose('Select the displayed path and copy it manually.','请选择显示的路径并手动复制。')}
+}
+function renderFiles(job){
+  const files=savedPaths(job),signature=JSON.stringify([language,files]);if(signature===lastFilesSignature)return;lastFilesSignature=signature;const host=$('saved-files');host.replaceChildren();$('empty-results').hidden=files.length>0;
+  files.forEach(([key,path])=>{const card=document.createElement('div');card.className='saved-file';const top=document.createElement('div');top.className='saved-file-top';const label=document.createElement('span');label.textContent=choose(...(FILE_LABELS[key]||['Saved output','已保存输出']));const copy=document.createElement('button');copy.type='button';copy.textContent=choose('Copy path','复制路径');copy.setAttribute('aria-label',choose('Copy ','复制')+label.textContent);copy.onclick=()=>copyPath(path);const value=document.createElement('code');value.textContent=path;top.append(label,copy);card.append(top,value);host.append(card)});
+}
+function renderState(s){
+  const job=s.job;model=s.mode==='emulator';inspectionMode=Boolean(s.inspection_selected);
+  document.body.classList.remove('loading');document.body.classList.toggle('model',model);document.body.classList.toggle('inspection-mode',inspectionMode);
+  $('mode').textContent=model?choose('Model environment','模型环境'):inspectionMode?choose('Selected read-only task','已选只读任务'):choose('Windows USB · Preview','Windows USB · 预览');
+  busy=job.state==='running';const blocked=Boolean(job.restart_required);
+  $('inspection-start').disabled=!s.inspection_available||busy||blocked;
+  $('close-manager').disabled=busy||Boolean(job.restart_required&&!job.worker_exit_confirmed);
+  $('worker-check').hidden=!job.waiting_for_worker_exit;
+  document.querySelectorAll('.updater-action').forEach(b=>b.disabled=model||busy||blocked||inspectionMode);
+  document.querySelectorAll('.task-action').forEach(b=>b.disabled=busy||blocked||inspectionMode);
+  $('manage-button').textContent=model?choose('Run management operation','执行管理操作'):choose('Prepare management Program','准备管理程序');
+  $('install').disabled=!model||!packageData||busy||blocked||inspectionMode;$('prepare').disabled=!packageData||busy||blocked||inspectionMode;
+  const labels={idle:['Ready','就绪'],running:['In progress','进行中'],waiting:['Waiting','等待中'],completed:['Finished','已结束'],failed:['Stopped','已停止']};
+  const phase=job.waiting_for_worker_exit?'waiting':job.state;
+  $('status-pill').textContent=choose(...(labels[phase]||labels.idle));$('status-pill').dataset.state=phase;$('status-panel').dataset.state=phase;
+  $('current-task').textContent=job.action?choose(...(TASKS[job.action]||['Current operation','当前操作'])):inspectionMode?choose('Original updater inspection','原厂 updater 检查'):choose('Choose a task','请选择任务');
+  let message;
+  if(job.waiting_for_worker_exit)message=choose('Waiting for actual USB worker exit. Keep Manager running and the calculator connected. Observation is automatic; no device command is repeated.','正在等待 USB 后台进程实际退出。请保持 Manager 运行和计算器连接。状态会自动检查，不会重复发送设备命令。');
+  else if(job.worker_exit_confirmed&&job.state==='failed')message=job.restart_required?choose('Worker exit is confirmed, but local cleanup failed. Preserve the files and close Manager before reopening the saved operation.','后台进程已确认退出，但本地清理失败。请保留文件，关闭 Manager 后再重新打开已保存操作。'):choose('The USB worker has exited and its handles were released. The operation did not complete. Preserve the files before reopening the same operation or closing Manager.','USB 后台进程已退出并释放句柄。本次操作未完成；重新打开同一操作或关闭 Manager 前，请保留文件。');
+  else if(job.state==='completed'&&job.action==='updater-inspect')message=completedMessage(job.action)+(job.result?.complete===false?choose(' Some copies could not be fully captured; review the saved headers and trace.',' 部分副本未能完整采集，请审核已保存的头部和日志。'):'');
+  else message=explain(job.result?.next_step||job.message,job.state,job.action);
+  const visibleMessage=localMessage?localMessage[language]:message;if($('status').textContent!==visibleMessage)$('status').textContent=visibleMessage;
+  $('progress-track').hidden=!['running','waiting'].includes(phase);$('progress-track').setAttribute('aria-label',choose('Operation in progress; no numeric progress is reported.','操作进行中；后台未提供百分比进度。'));
+  renderSelections();renderFiles(job);
+}
+async function poll(){
+  if(polling)return;polling=true;
+  try{
+    const response=await fetch('/api/state');if(!response.ok)throw Error('Manager state unavailable');const s=await response.json();
+    if(s.read_kit&&!kitPrefilled){$('lifecycle-kit').value=s.read_kit.kit;$('lifecycle-digest').value=s.read_kit.kit_sha256;$('lifecycle-backup').value=s.read_kit.backup;if(s.read_kit.usb_output)$('lifecycle-proof').value=s.read_kit.usb_output;kitPrefilled=true}
+    const signature=JSON.stringify(s.job);if(signature!==lastJob){lastJob=signature;localMessage=null;$('details').textContent=JSON.stringify(s.job,null,2);applyResult(s)}
+    lastState=s;renderState(s);
+    if(model){const r=await fetch('/frame.png?t='+Date.now());if(r.status===200){const image=$('panel'),url=URL.createObjectURL(await r.blob());const old=image.src;image.src=url;image.style.display='inline-block';$('empty-panel').style.display='none';if(old.startsWith('blob:'))URL.revokeObjectURL(old)}}
+  }catch(e){setLocalMessage('Connection to Manager is unavailable. An operation may still be running; keep Manager and the calculator connected.','无法连接 Manager，已有操作可能仍在运行。请保持 Manager 和计算器连接。',e.message);document.querySelectorAll('.task-action,.updater-action,#inspection-start,#install,#prepare').forEach(b=>b.disabled=true)}
+  finally{polling=false}
+}
+async function closeManager(){
+  try{await post('/api/quit',{});setLocalMessage('Manager is closing. You can close this browser tab. This does not establish that the calculator is safe to disconnect.','Manager 正在关闭，可以关闭此浏览器标签页。这不代表计算器可以安全断开。');clearInterval(pollTimer);$('close-manager').disabled=true}
+  catch(e){showError(e.message)}
+}
+document.querySelectorAll('#updater-settings input,#lifecycle-settings input').forEach(field=>field.addEventListener('input',renderSelections));
+$('workspace-nav').addEventListener('keydown',event=>{const buttons=[...document.querySelectorAll('.nav-link')],index=buttons.indexOf(document.activeElement);if(index<0)return;let next;if(['ArrowDown','ArrowRight'].includes(event.key))next=(index+1)%buttons.length;else if(['ArrowUp','ArrowLeft'].includes(event.key))next=(index+buttons.length-1)%buttons.length;else if(event.key==='Home')next=0;else if(event.key==='End')next=buttons.length-1;else return;event.preventDefault();buttons[next].focus()});
+document.body.classList.add('loading');setLanguage(language);navigate(currentView);
 const pollTimer=setInterval(poll,700);poll();
-</script></body></html>
+
+</script>
+</body></html>

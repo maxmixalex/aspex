@@ -6,18 +6,62 @@ import errno
 import hashlib
 import io
 import json
+import os
 import struct
 import tempfile
 import unittest
 import zlib
+from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from migration.msc_archive import copy_backup, scan_tree, separate_destination, verify_backup
+from migration.msc_archive import (
+    copy_backup,
+    copy_file,
+    file_identity,
+    scan_tree,
+    separate_destination,
+    verify_backup,
+    walk_tree,
+)
 from migration.msc_format import decode_begin, decode_complete, scan_native, sync_directory
 
 
 class DirectorySyncTests(unittest.TestCase):
+    def test_windows_cached_directory_metadata_does_not_replace_real_file_identity(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "payload.dat"
+            source.write_bytes(b"retained payload")
+            actual = source.stat()
+            cached = SimpleNamespace(
+                st_mode=actual.st_mode,
+                st_dev=0,
+                st_ino=0,
+                st_nlink=0,
+                st_size=actual.st_size,
+                st_mtime_ns=actual.st_mtime_ns,
+            )
+            entry = SimpleNamespace(name=source.name, stat=lambda **_: cached)
+            with patch("migration.msc_archive.os.scandir", return_value=nullcontext([entry])):
+                rows = list(walk_tree(root))
+            self.assertEqual(len(rows), 1)
+            _, path, expected = rows[0]
+            self.assertEqual(file_identity(expected), file_identity(actual))
+            self.assertEqual(
+                copy_file(path, None, expected),
+                (len(b"retained payload"), hashlib.sha256(b"retained payload").hexdigest()),
+            )
+            # An equal-size replacement with the same mtime must still fail
+            # the retained device/inode identity check after enumeration.
+            source.rename(root / "previous.dat")
+            source.write_bytes(b"different bytes!")
+            self.assertEqual(source.stat().st_size, actual.st_size)
+            os.utime(source, ns=(actual.st_atime_ns, actual.st_mtime_ns))
+            with self.assertRaisesRegex(ValueError, "after directory enumeration"):
+                copy_file(source, None, expected)
+
     def test_posix_sync_retains_directory_flag_and_closes_on_failure(self) -> None:
         directory = Path("backup")
         for failure in (None, OSError("flush failed")):

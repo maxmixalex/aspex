@@ -240,7 +240,7 @@ class ManagerRestorationTests(unittest.TestCase):
             return_value={"job_sha256": "1" * 64, "next_step": "Prepared stock restoration"},
         ) as run:
             desktop.perform(request)
-            self.assertEqual(run.call_args.args[3], self.original)
+            self.assertEqual(run.call_args.args[3].resolve(), self.original.resolve())
             self.assertEqual(run.call_args.kwargs["user_archive"], self.root / "archive")
             self.assertIsNone(run.call_args.kwargs["job_sha256"])
         request["action"] = "restoration-deploy"
@@ -252,7 +252,7 @@ class ManagerRestorationTests(unittest.TestCase):
         ) as run:
             desktop.perform(request)
             self.assertEqual(run.call_args.kwargs["job_sha256"], "1" * 64)
-            self.assertEqual(run.call_args.args[3], self.original)
+            self.assertEqual(run.call_args.args[3].resolve(), self.original.resolve())
 
 
 if __name__ == "__main__":

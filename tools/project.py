@@ -43,9 +43,11 @@ from tests.test_archive_binding import (
     shared_compile_command as archive_binding_shared_compile_command,
 )
 from tests.test_archive_binding_arm import compile_command as archive_binding_arm_compile_command
+from tests.test_archive_directory import compile_command as archive_directory_compile_command
 from tests.test_archive_fs_owner import compile_command as archive_fs_owner_compile_command
 from tests.test_archive_fs_owner_arm import compile_command as archive_fs_owner_arm_compile_command
 from tests.test_archive_sink import archive_compile_command
+from tests.test_archive_tree import compile_command as archive_tree_compile_command
 from tests.test_archive_ui_arm import compile_command as archive_ui_arm_compile_command
 from tests.test_archive_usb_ui import archive_ui_compile_command
 from tests.test_capsule_channel import compile_command as capsule_channel_compile_command
@@ -97,6 +99,11 @@ from tests.test_stock_producer_native_arm import (
     compile_command as stock_producer_arm_compile_command,
 )
 from tests.test_stock_purge import compile_command as stock_purge_compile_command
+from tests.test_stock_tree import compile_command as stock_tree_compile_command
+from tests.test_stock_tree_trial import compile_command as stock_tree_trial_compile_command
+from tests.test_stock_tree_trial import (
+    compile_object_commands as stock_tree_trial_object_commands,
+)
 from tests.test_stock_worker_continuity import (
     compile_command as stock_worker_continuity_compile_command,
 )
@@ -875,10 +882,15 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(stock_worker_lease_compile_command(output / "analysis-stock-worker-lease"))
     result.append(stock_worker_continuity_compile_command(output / "analysis-stock-continuity"))
     result.append(stock_producer_compile_command(output / "analysis-stock-producer"))
+    result.append(stock_tree_compile_command(output / "analysis-stock-tree"))
+    result.append(stock_tree_trial_compile_command(output / "analysis-stock-tree-trial"))
+    result.extend(stock_tree_trial_object_commands(output / "analysis-stock-tree-trial"))
     result.append(platform_compile_command(output / "analysis-platform"))
     result.append(archive_compile_command(output / "analysis-archive"))
     result.append(archive_ui_compile_command(output / "analysis-archive-usb-ui"))
     result.append(archive_binding_compile_command(output / "analysis-archive-binding"))
+    result.append(archive_directory_compile_command(output / "analysis-archive-directory"))
+    result.append(archive_tree_compile_command(output / "analysis-archive-tree"))
     result.append(archive_fs_owner_compile_command(output / "analysis-archive-fs-owner"))
     result.append(archive_binding_shared_compile_command(output / "analysis-archive-binding.so"))
     result.append(archive_v2_compile_command(output / "analysis-archive-v2-codec"))

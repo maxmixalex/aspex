@@ -24,6 +24,7 @@ from emulator.linux_storage import accept
 from emulator.prepare_linux_host import digest
 from emulator.ui import BootRSP
 from emulator.usb_transport import HidHost
+from tools.axrt import parse as parse_runtime
 from tools.model_protocol import RunStop, port
 from tools.usb_updater import Host
 
@@ -160,6 +161,7 @@ def enter_storage(model: Model, out: Path, workspace: str, enter_key: str = "f1"
     """Ordinary Catalog selection and key entry, followed by a physical cable."""
     qtest_port = port()
     model.boot(qtest_port=qtest_port)
+    revision = parse_runtime(model.config.runtime.read_bytes())["firmware_revision"]
     panel = model.panel
     assert panel is not None and panel.rsp is not None
     physical = PhysicalUSB(panel.rsp, qtest_port)
@@ -168,7 +170,7 @@ def enter_storage(model: Model, out: Path, workspace: str, enter_key: str = "f1"
     panel.action({"kind": "button", "name": "apps"})
     for _ in range(100):
         panel.rsp.wait_running(0.001)
-        snapshot = CatalogObserver.read_catalog(panel.rsp, include_ui=True)
+        snapshot = CatalogObserver.read_catalog(panel.rsp, include_ui=True, revision=revision)
         if not snapshot["ui"]["is_apps_catalog"]:
             # The ordinary Apps key is asynchronous. Do not interpret another
             # view's widget as a Catalog selection while its event is pending.

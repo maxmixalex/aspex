@@ -138,9 +138,13 @@ def tree_frame(
 
 
 def fixture(
-    revision: int = 17818, payload: bytes = b"desktop", file_name: bytes = b"DESKTOP.INI"
+    revision: int = 17818,
+    payload: bytes = b"desktop",
+    file_name: bytes = b"DESKTOP.INI",
+    *,
+    backing_bytes: int = 69632,
 ) -> list[bytes]:
-    active = make_identity(0, 0, b"ASPEXUSB.DAT", 69632, 100, None)
+    active = make_identity(0, 0, b"ASPEXUSB.DAT", backing_bytes, 100, None)
     directory = make_identity(1, 1, b"SUBDIR", 0, 100, active[112:144], directory=True, cluster=111)
     file = make_identity(2, 2, file_name, len(payload), 200, dot(1, 0), cluster=112)
     empty = make_identity(3, 3, b"EMPTY", 0, 200, file[112:144], directory=True, cluster=222)
@@ -179,9 +183,11 @@ def fixture(
 
     rows += raw_frames(15, 0, root_slots)
     rows += [
-        tree_frame(9, 0, active, total=69632, attributes=0x20),
-        tree_frame(8, 0, total=69632, attributes=0x20),
-        tree_frame(11, 0, seal_record(active, b"", excluded=True), total=69632, attributes=0x20),
+        tree_frame(9, 0, active, total=backing_bytes, attributes=0x20),
+        tree_frame(8, 0, total=backing_bytes, attributes=0x20),
+        tree_frame(
+            11, 0, seal_record(active, b"", excluded=True), total=backing_bytes, attributes=0x20
+        ),
         tree_frame(9, 1, directory, total=0, attributes=0x10),
         tree_frame(14, 2, child, attributes=1),
     ]

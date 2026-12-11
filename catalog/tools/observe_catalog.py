@@ -60,6 +60,7 @@ STORAGE_FUNCTIONS = {
     0x107780: "storage_mapper_flush",
 }
 STORAGE_HELPERS = ("bootstrap_storage_sync", "ax_stock_storage_sync")
+CATALOG_NAME_PROVIDERS = {17818: 0x14130B, 19148: 0x14132B}
 
 
 def load_runtime(binary: str | Path, build_dir: str | Path) -> RuntimeInput:
@@ -445,7 +446,11 @@ class CatalogObserver(Observer):
         return self.read_catalog(self.r, include_ui)
 
     @staticmethod
-    def read_catalog(r: ObserverRSP, include_ui: bool = False) -> CatalogSnapshot:
+    def read_catalog(
+        r: ObserverRSP, include_ui: bool = False, *, revision: int = 19148
+    ) -> CatalogSnapshot:
+        if revision not in CATALOG_NAME_PROVIDERS:
+            raise ValueError("Unsupported original Apps view revision")
         m = r.word(0x91A4)
         count = r.word(m + 0x370)
         array = r.word(m + 0x1C)
@@ -488,9 +493,10 @@ class CatalogObserver(Observer):
             if widget:
                 provider = r.word(widget + 0xC0)
                 state["name_provider"] = provider
-                # Original initializer 1413C6 installs name provider 14132B.
-                # Interpret selection only after recognizing that exact view.
-                if provider == 0x14132B:
+                # Independently decoded original initializers install 14130B
+                # (Rev17818) and 14132B (Rev19148). Interpret a selection only
+                # after recognizing the selected revision's exact view.
+                if provider == CATALOG_NAME_PROVIDERS[revision]:
                     mode = r.word(m + 0x374)
                     selected = r.word(widget + 0x64)
                     if mode not in (0, 1, 2) or selected >= count:

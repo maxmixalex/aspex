@@ -169,7 +169,7 @@ static int32_t run(int failure) {
   struct ax_stock_producer_fence fence = {0};
   struct ax_stock_chain_link links[8];
   uint8_t root[32];
-  entry(root, "RECYCLER   ", 0x17, 2, 0);
+  entry(root, "RECYCLER   ", 0x17, failure >= 18 ? (uint32_t)(failure - 18) : 2, 0);
   chain.geometry.sector_bytes = 512;
   chain.geometry.cluster_sectors = 8;
   fault = failure;
@@ -205,6 +205,8 @@ int main(void) {
   assert(run(15) != 0 && !opens && !closes);
   assert(run(16) != 0 && closes == 1 && ax_stock_tree_trial_state.file_live);
   assert(run(17) != 0 && closes == 1 && ax_stock_tree_trial_state.file_live);
+  assert(run(18) != 0 && !directory_opens && !reads && !guards);
+  assert(run(19) != 0 && !directory_opens && !reads && !guards);
   puts("PASS bounded directory tree ownership, content and fail-closed paths");
   return 0;
 }

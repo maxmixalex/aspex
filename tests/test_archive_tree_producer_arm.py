@@ -10,12 +10,13 @@ import tempfile
 import unittest
 import zlib
 from pathlib import Path
+from typing import ClassVar
 from unittest import mock
 
 from catalog.tests.check_alias_sync import REGS, create_arm_machine
 from migration.build_helper import ROOT, build_helper
 from migration.msc_format import decode_complete, scan_native
-from migration.msc_v2_records import decode_identity, u32
+from migration.msc_v2_records import Identity, decode_identity, u32
 from migration.tests import check_helper as original
 from migration.tests.check_helper import CODE, CONTEXT, OUTPUT, SINK_EMIT, SINK_FINISH, words
 from tests.test_archive_bound_producer_arm import GIVE, MAIN, TABLE, TAKE, BoundMachine
@@ -28,8 +29,16 @@ CWD = 0x3B0E88
 
 
 class TreeMachine(BoundMachine):
-    def __init__(self, *args: object, **kwargs: object) -> None:
-        super().__init__(*args, **kwargs)
+    def __init__(
+        self,
+        payload: bytes,
+        helper_symbols: dict[str, int],
+        provider: bytes,
+        provider_symbols: dict[str, int],
+        artifact: bytes,
+        fault: str,
+    ) -> None:
+        super().__init__(payload, helper_symbols, provider, provider_symbols, artifact, fault)
         header = bytearray(self.header)
         header[:8] = b"AXMSCAP4"
         struct.pack_into("<I", header, 8, 4)
@@ -40,12 +49,12 @@ class TreeMachine(BoundMachine):
         self.uc.mem_write(OUTPUT + 0x8600, self.header)
         self.uc.mem_write(CONTEXT + 8, words(4))
         self.cwd = 0
-        self.directories = {}
-        self.members = {}
-        self.contents = {}
-        stack = []
+        self.directories: dict[int, dict[int, bytes]] = {}
+        self.members: dict[int, list[Identity]] = {}
+        self.contents: dict[tuple[int, str], bytes] = {}
+        stack: list[tuple[int, str]] = []
         self.paths = {"A:/": 0}
-        pending = None
+        pending: Identity | None = None
         for row in fixture(revision=19148):
             kind, data = u32(row, 4), row[560:]
             if kind == 14:
@@ -72,13 +81,13 @@ class TreeMachine(BoundMachine):
                     self.contents[(stack[-1][0], item.alias_name.decode("utf-16le"))] = b"desktop"
             elif kind == 17:
                 stack.pop()
-        self.dir_handles = {}
-        self.file_handles = {}
+        self.dir_handles: dict[int, list[int]] = {}
+        self.file_handles: dict[int, tuple[bytes, int]] = {}
         self.handle_records = [bytearray(44) for _ in range(8)]
         self.handle_records[0][0] = 1
         self.handle_records[0][2] = 0x13
         self.flush_handles()
-        self.close_log = []
+        self.close_log: list[tuple[int, bool]] = []
 
     def flush_handles(self) -> None:
         self.uc.mem_write(TABLE, b"".join(bytes(x) for x in self.handle_records))
@@ -167,7 +176,7 @@ class TreeMachine(BoundMachine):
                 if item.alias_name.decode("utf-16le") == name
             )
             descriptor = self.available()
-            self.file_handles[descriptor] = [self.contents[(self.cwd, name)], 0]
+            self.file_handles[descriptor] = (self.contents[(self.cwd, name)], 0)
             self.handles[descriptor] = (name, 0)
             handle = self.handle_records[descriptor]
             location = item.slots[1] if self.cwd else item.slots[0]
@@ -190,7 +199,7 @@ class TreeMachine(BoundMachine):
             data = content[at : at + c]
             if data:
                 self.uc.mem_write(b, data)
-            self.file_handles[a][1] += len(data)
+            self.file_handles[a] = (content, at + len(data))
             self.return_value(len(data))
             return
         if address == CLOSE:
@@ -214,17 +223,25 @@ class TreeMachine(BoundMachine):
             assert self.depth() == 0
         super().hook(uc, address, size, user)
 
-    def scan(self) -> dict[str, object]:
+    def scan(self, destination: Path | None = None) -> dict[str, object]:
         assert self.frames == self.native_frames
         stream, end = finish(self.frames, u32(self.frames[-1], 8), self.header)
         complete = bytearray(end)
         complete[:8] = b"AXMSEND4"
         struct.pack_into("<I", complete, 8, 4)
         struct.pack_into("<I", complete, 92, zlib.crc32(complete[:92]))
-        return scan_native(io.BytesIO(stream), decode_complete(bytes(complete)))
+        return scan_native(
+            io.BytesIO(stream), decode_complete(bytes(complete)), destination=destination
+        )
 
 
 class ArchiveTreeProducerARM(unittest.TestCase):
+    payload: ClassVar[bytes]
+    sy: ClassVar[dict[str, int]]
+    artifact: ClassVar[bytes]
+    provider: ClassVar[bytes]
+    provider_sy: ClassVar[dict[str, int]]
+
     @classmethod
     def setUpClass(cls) -> None:
         compiler = shutil.which("arm-none-eabi-gcc")
