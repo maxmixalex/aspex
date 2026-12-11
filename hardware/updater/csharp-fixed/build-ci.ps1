@@ -32,8 +32,8 @@ foreach ($platform in @('x86','x64','anycpu')) {
     $argsCommon = @('/nologo','/noconfig','/target:exe',"/platform:$platform",'/codepage:65001','/langversion:5',
         '/optimize+','/warnaserror+','/main:Aspex.FixedUpdater.FixedUpdaterProgram',"/win32manifest:$kit/app.manifest")
     $argsCommon += $framework.arguments
-    $argsCommon += @($sources | ForEach-Object { Join-Path $kit ([IO.Path]::GetFileName($_)) })
-    $argsLive = $argsCommon + @("/out:$target")
+    $sourceArguments = @($sources | ForEach-Object { Join-Path $kit ([IO.Path]::GetFileName($_)) })
+    $argsLive = $argsCommon + @("/out:$target") + $sourceArguments
     $commands.Add(@{ executable=$compiler; arguments=$argsLive })
     & $compiler @argsLive
     if ($LASTEXITCODE -ne 0) { throw "Fixed loader compile failed: $platform" }
@@ -44,7 +44,7 @@ foreach ($platform in @('x86','x64','anycpu')) {
     & $target --arbitrary-image 2>$null
     if ($LASTEXITCODE -ne 2) { throw 'Production loader accepted an override' }
     $fixture = Join-Path $evidence "Offline-$platform.exe"
-    $argsFixture = $argsCommon + @('/define:ASPEX_FIXED_UPDATER_OFFLINE',"/out:$fixture")
+    $argsFixture = $argsCommon + @('/define:ASPEX_FIXED_UPDATER_OFFLINE',"/out:$fixture") + $sourceArguments
     $commands.Add(@{ executable=$compiler; arguments=$argsFixture })
     & $compiler @argsFixture
     if ($LASTEXITCODE -ne 0) { throw "Offline fixture compile failed: $platform" }
