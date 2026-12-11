@@ -69,6 +69,27 @@ def parser() -> argparse.ArgumentParser:
     argument_parser.add_argument(
         "--no-browser", action="store_true", help="print the local UI address"
     )
+    argument_parser.add_argument(
+        "--read-kit", type=Path, help="independently reviewed physical proof-read kit"
+    )
+    argument_parser.add_argument(
+        "--read-kit-sha256", help="independent review digest supplied by the private kit launcher"
+    )
+    argument_parser.add_argument(
+        "--read-kit-backup", type=Path, help="complete backup bound by the read kit"
+    )
+    argument_parser.add_argument(
+        "--inspection-kit", type=Path, help="reviewed read-only original-updater inspection permit"
+    )
+    argument_parser.add_argument(
+        "--inspection-kit-sha256",
+        help="independent inspection digest supplied by the private launcher",
+    )
+    argument_parser.add_argument(
+        "--inspection-backup",
+        type=Path,
+        help="retained original raw NAND and original.sb directory",
+    )
     commands = argument_parser.add_subparsers(dest="command")
     inspect_parser = commands.add_parser(
         "inspect", help="validate an AXF, AXRT or complete AXAPP distribution"
@@ -155,7 +176,28 @@ def main(argv: list[str] | None = None) -> int:
         if args.command is None:
             from aspex_manager.web import serve
 
-            return serve(args.model, open_browser=not args.no_browser)
+            selected = (args.read_kit, args.read_kit_sha256, args.read_kit_backup)
+            inspection = (args.inspection_kit, args.inspection_kit_sha256, args.inspection_backup)
+            if any(value is not None for value in inspection) and not all(
+                value is not None for value in inspection
+            ):
+                raise ValueError(
+                    "The inspection launcher must bind its permit, independent digest and retained original backup"
+                )
+            if any(value is not None for value in selected) and not all(
+                value is not None for value in selected
+            ):
+                raise ValueError(
+                    "The read kit launcher must bind its kit, independent review digest and complete backup"
+                )
+            if args.model and (args.read_kit or args.inspection_kit):
+                raise ValueError("A physical read kit cannot be opened in model mode")
+            return serve(
+                args.model,
+                open_browser=not args.no_browser,
+                read_kit=selected if args.read_kit else None,
+                inspection_kit=inspection if args.inspection_kit else None,
+            )
         if args.command == "send-app" and not args.model:
             raise ValueError(
                 "send-app currently requires --model; Files imports complete Apps on the calculator"

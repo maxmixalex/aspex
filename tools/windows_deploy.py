@@ -1,4 +1,4 @@
-"""Reviewed Windows prepare/execute/resume; no ROM entry, reset, erase or stock removal."""
+"""Reviewed Windows prepare/execute/resume with separate terminal restoration proof."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Protocol
 
 from firmware.delta_image import SECTOR_BYTES, plan
-from tools.json_data import decode_object, object_value, str_value
+from tools.json_data import decode_object, int_value, object_value, str_value
 from tools.model_deploy_journal import (
     MAX_SPAN,
     Journal,
@@ -30,6 +30,48 @@ from tools.windows_updater_worker import WindowsReadWorker
 class TransactionApi(ReadApi, Protocol):
     def write_current(self, handle: int) -> None: ...
     def synchronize(self, handle: int) -> None: ...
+
+
+class RestoreArchive(Protocol):
+    def verify(self, expected_sha256: str) -> dict[str, object]: ...
+    def check(self) -> None: ...
+
+
+def restoration_guard(
+    backup: BackupOwner,
+    archive: RestoreArchive | None,
+    restored: dict[str, object] | None,
+    bindings: dict[str, str],
+    *,
+    expected_span_bytes: int | None = None,
+) -> Callable[[], None]:
+    """A complete retained user archive is mandatory for exact-stock writes."""
+    if restored is None:
+        if archive is not None:
+            raise ValueError("A removal archive is only used by exact-stock restoration")
+        return backup.check
+    if archive is None:
+        raise ValueError("Stock restoration requires a retained complete user archive")
+    if expected_span_bytes is None or restored.get("span_bytes") != expected_span_bytes:
+        raise ValueError("Stock restoration must cover the complete independently verified span")
+    for key in (
+        "terminal_evidence_sha256",
+        "terminal_admission_sha256",
+        "terminal_usb_receipt_sha256",
+        "user_archive_receipt_sha256",
+    ):
+        if restored.get(key) != bindings.get(key):
+            raise ValueError("Restoration proof differs from the independent physical admission")
+    expected = str_value(restored["user_archive_receipt_sha256"])
+    if archive.verify(expected).get("receipt_sha256") != expected:
+        raise ValueError("The retained user archive differs from the terminal transaction")
+
+    def check() -> None:
+        backup.check()
+        archive.check()
+
+    check()
+    return check
 
 
 class Host:
@@ -149,6 +191,8 @@ def prepare(
     backup: BackupOwner,
     directory: JournalDirectory,
     trace: EventJournal,
+    *,
+    restore_archive: RestoreArchive | None = None,
 ) -> dict[str, object]:
     selected = admission.inspect(endpoint, bindings)
     if selected["operation"] != "inspect-system-replicas" or "job_sha256" in selected:
@@ -156,16 +200,32 @@ def prepare(
     if sha(base) != bindings["base_sha256"] or sha(target) != bindings["target_sha256"]:
         raise ValueError("Image identity differs")
     proposed = plan(base, target)
-    validate_target_proof(target, proposed["target"], proof)
+    restored_span = validate_target_proof(
+        target, proposed["target"], proof, base=base, context="windows"
+    )
     if proposed["target"]["revision"] != selected["revision"]:
         raise ValueError("Revision differs")
-    span = ((max(len(base), len(target)) + SECTOR_BYTES - 1) // SECTOR_BYTES) * SECTOR_BYTES
+    span = (
+        restored_span
+        or ((max(len(base), len(target)) + SECTOR_BYTES - 1) // SECTOR_BYTES) * SECTOR_BYTES
+    )
     if not 0 < span <= MAX_SPAN:
         raise ValueError("Unsupported system span")
     saved = _backup(backup, selected, bindings)
+    check = restoration_guard(
+        backup,
+        restore_archive,
+        decode_object(proof.image_receipt) if restored_span is not None else None,
+        bindings,
+        expected_span_bytes=(
+            int_value(saved.get("restore_span_bytes", selected.get("restore_span_bytes")))
+            if restored_span is not None
+            else None
+        ),
+    )
     worker = WindowsReadWorker(endpoint, trace)
     try:
-        host = Host(endpoint, worker, bindings, backup.check, trace)
+        host = Host(endpoint, worker, bindings, check, trace)
     except BaseException:
         worker.abort()
         raise
@@ -189,7 +249,7 @@ def prepare(
         host.finish()
     finally:
         host.close()
-    backup.check()
+    check()
     result = {
         "schema": "aspex.windows.deployment-prepared.v1",
         "job_sha256": journal.job.digest,
@@ -209,16 +269,29 @@ def deploy(
     journal: Journal,
     backup: BackupOwner,
     trace: EventJournal,
+    *,
+    restore_archive: RestoreArchive | None = None,
 ) -> dict[str, object]:
     admission.deployment(endpoint, journal.job)
     document = decode_object(journal.job.data)
     bindings = {key: str_value(value) for key, value in object_value(document["bindings"]).items()}
     selected = admission.inspect(endpoint, bindings)
     saved = _backup(backup, selected, bindings)
+    check = restoration_guard(
+        backup,
+        restore_archive,
+        object_value(document["stock_restoration"]) if "stock_restoration" in document else None,
+        bindings,
+        expected_span_bytes=(
+            int_value(saved.get("restore_span_bytes", selected.get("restore_span_bytes")))
+            if "stock_restoration" in document
+            else None
+        ),
+    )
     bind_restore_to_job(saved, journal.job.table, len(journal.job.desired))
     worker = WindowsTransactionWorker(endpoint, trace, admission, journal)
     try:
-        host = Host(endpoint, worker, bindings, backup.check, trace, journal, worker)
+        host = Host(endpoint, worker, bindings, check, trace, journal, worker)
     except BaseException:
         worker.abort()
         raise
@@ -227,7 +300,7 @@ def deploy(
         host.finish()
     finally:
         host.close()
-    backup.check()
+    check()
     result = {
         "schema": "aspex.windows.deployment-complete.v1",
         "job_sha256": journal.job.digest,

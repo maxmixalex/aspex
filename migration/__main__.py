@@ -32,7 +32,15 @@ def main() -> int:
     helper.add_argument("--output", type=Path, required=True)
     helper.add_argument(
         "--mode",
-        choices=("uninstall", "legacy", "archive", "archive-v2", "archive-v2-ui"),
+        choices=(
+            "uninstall",
+            "legacy",
+            "archive",
+            "archive-v2",
+            "archive-v2-ui",
+            "archive-v3",
+            "archive-v4",
+        ),
         required=True,
     )
     helper.add_argument("--cc")

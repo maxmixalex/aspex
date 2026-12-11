@@ -1,4 +1,5 @@
 #include "ax_archive_binding.h"
+#include "ax_archive_tree.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -147,8 +148,60 @@ static void valid_and_adversarial(void) {
       rejected(&s);
     }
 }
+static void child_previous_slot(void) {
+  struct ax_archive_binding_snapshot s = fixture(0, 1), decoded = {0};
+  s.directory = 3;
+  s.descriptor = 4;
+  s.address = s.table + 4 * 44;
+  s.slot.index = 128;
+  s.slot.token_low = 0x900;
+  s.slot.token_high = 0;
+  struct ax_archive_v2_slot slots[2] = {
+      s.slot, {.index = 127, .role = 3, .token_low = 0x300, .token_high = 0x7e0}};
+  slots[1].raw[0] = 0xe5;
+  uint8_t entry[40] = {0x20};
+  put32(entry + 4, 1);
+  put32(entry + 12, 129);
+  copy(entry + 16, "EXAMPLE.DAT", 11);
+  put32(entry + 32, s.slot.token_low);
+  put32(entry + 36, s.slot.token_high);
+  assert(!ax_archive_v2_identity_encode(7, entry, slots, 2, 2, identity, sizeof identity,
+                                        &identity_bytes));
+  struct ax_archive_v2_identity id;
+  struct ax_archive_binding_join joined;
+  assert(!ax_archive_binding_join_identity(identity, identity_bytes, &id, &joined));
+  struct ax_archive_v2_open open = {.alias_attempted = 1, .alias_result = 4, .selected_kind = 2};
+  assert(!ax_archive_v2_open_encode(&id, &open, opened, sizeof opened, &open_bytes));
+  assert(!ax_archive_binding_join_open(opened, open_bytes, &id, &joined));
+  put32(s.handle + 28, slots[1].token_low);
+  put32(s.handle + 32, slots[1].token_high);
+  struct ax_archive_tree_scope scope = {.id = 1, .depth = 1, .first_cluster = 111, .descriptor = 3};
+  uint32_t written;
+  assert(!ax_archive_tree_binding_encode(identity, identity_bytes, opened, open_bytes, &s, &scope,
+                                         encoded, sizeof encoded, &written));
+  assert(written == 224 && !memcmp(encoded, "AXHNDL02", 8));
+  assert(!ax_archive_tree_binding_decode_joined(encoded, written, &id, &joined, &scope, &decoded));
+  assert(!memcmp(&decoded, &s, sizeof s));
+  assert(ax_archive_binding_decode_joined(encoded, written, &id, &joined, 3, &decoded));
+  assert(ax_archive_binding_encode(identity, identity_bytes, opened, open_bytes, &s, encoded,
+                                   sizeof encoded, &written));
+  /* Neither the same SFN token nor numerical subtraction may replace the
+   * observed preceding slot on a discontiguous directory-chain boundary. */
+  for (uint32_t guessed = 0; guessed < 2; ++guessed) {
+    put32(s.handle + 28, guessed ? 0x8ff : 0x900);
+    put32(s.handle + 32, guessed ? 0x7e0 : 0);
+    assert(ax_archive_tree_binding_encode(identity, identity_bytes, opened, open_bytes, &s, &scope,
+                                          encoded, sizeof encoded, &written));
+  }
+  put32(s.handle + 28, slots[1].token_low);
+  put32(s.handle + 32, slots[1].token_high);
+  scope.first_cluster = 0;
+  assert(ax_archive_tree_binding_encode(identity, identity_bytes, opened, open_bytes, &s, &scope,
+                                        encoded, sizeof encoded, &written));
+}
 int main(void) {
   valid_and_adversarial();
+  child_previous_slot();
   puts("Original read-only handle binding rejects redirected and stale identities");
   return 0;
 }

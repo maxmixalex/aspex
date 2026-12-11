@@ -44,6 +44,8 @@ def archive_compile_command(binary: Path) -> list[str]:
         [
             "services/src/archive.c",
             "services/src/archive_v2.c",
+            "services/src/archive_tree.c",
+            "migration/src/archive_tree.c",
             "migration/src/archive_v2.c",
             "migration/src/archive_binding.c",
             "services/src/resources.c",
@@ -184,6 +186,66 @@ class NativeArchiveSink(unittest.TestCase):
             for index, frames in enumerate(variants):
                 with self.subTest(variant=index):
                     run(frames, reject=True)
+
+    def test_v4_nested_directory_archive_survives_real_fat_readback(self) -> None:
+        from tests.test_msc_v4 import fixture
+
+        with tempfile.TemporaryDirectory(prefix="aspex-archive-v4-sink-") as temporary:
+            root = Path(temporary)
+            executable = root / "sink"
+            subprocess.run(archive_compile_command(executable), check=True, capture_output=True)
+            rows = fixture(revision=19148, backing_bytes=4096 + 8192 * 512)
+            for name, frames, mode in (
+                ("complete", rows, "--v4"),
+                ("unfinished", rows[:-1], "--v4-incomplete"),
+            ):
+                case = root / name
+                case.mkdir()
+                source = case / "frames"
+                source.write_bytes(
+                    b"".join(
+                        item[:36] + struct.pack("<I", sequence) + item[40:]
+                        for sequence, item in enumerate(frames[2:], 2)
+                    )
+                )
+                stream, complete = case / "native.axs", case / "complete.axc"
+                old_stream, old_complete = case / "old.axs", case / "old.axc"
+                checked = subprocess.run(
+                    [
+                        str(executable),
+                        mode,
+                        str(source),
+                        str(stream),
+                        str(complete),
+                        str(old_stream),
+                        str(old_complete),
+                    ],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    env=dict(
+                        os.environ, ASAN_OPTIONS="detect_leaks=0", UBSAN_OPTIONS="halt_on_error=1"
+                    ),
+                )
+                self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+                self.assertEqual(
+                    hashlib.sha256(old_stream.read_bytes()).hexdigest(), LEGACY_STREAM_SHA256
+                )
+                self.assertEqual(
+                    hashlib.sha256(old_complete.read_bytes()).hexdigest(), LEGACY_COMPLETE_SHA256
+                )
+                if mode != "--v4":
+                    self.assertFalse(complete.exists())
+                    continue
+                report = scan_native(
+                    io.BytesIO(stream.read_bytes()),
+                    decode_complete(complete.read_bytes()),
+                    destination=case / "readback",
+                )
+                self.assertEqual(report["schema"], "aspex.msc-native-summary.v4")
+                self.assertTrue(report["raw_directory_end_proven"])
+                self.assertFalse(report["deletion_authorized"])
+                self.assertEqual((case / "readback/00000002.dat").read_bytes(), b"desktop")
 
     def test_v3_fatfs_seals_bound_records_and_preserves_old_archive_on_rejection(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aspex-archive-v3-sink-") as temporary:

@@ -343,7 +343,30 @@ class SupervisorTests(unittest.TestCase):
         with self.assertRaises(OSError):
             output.set_report(3, 1, request(1))
         self.assertEqual(len(self.context.parent.sent), count)
-        self.context.process.stubborn = False
+        self.context.process.alive = False
+        self.context.process.exitcode = -9
+        self.assertTrue(output.confirm_exit())
+
+    def test_late_exit_checks_do_not_repeat_cancellation_or_any_feature(self) -> None:
+        output = self.connect()
+        self.context.process.stubborn = True
+        self.context.parent.timeout = b"G"
+        with self.assertRaisesRegex(OSError, "has not exited"):
+            OutputSession(output).exchange(3)
+        commands = list(self.context.parent.sent)
+        cancellations = self.context.process.calls.count("terminate")
+        for _ in range(3):
+            self.assertFalse(output.confirm_exit())
+            with self.assertRaisesRegex(OSError, "has not exited"):
+                output.close()
+        self.context.process.alive = False
+        self.assertFalse(output.confirm_exit())
+        self.context.process.exitcode = -9
+        self.assertTrue(output.confirm_exit())
+        self.assertTrue(output._closed)
+        self.assertEqual(commands, self.context.parent.sent)
+        self.assertEqual(cancellations, self.context.process.calls.count("terminate"))
+        self.assertNotIn("finalizer-worker-closed", [row["kind"] for row in self.records()])
 
     def test_io_trace_failure_blocks_next_native_request(self) -> None:
         output = self.connect()

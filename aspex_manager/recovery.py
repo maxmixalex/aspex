@@ -11,10 +11,9 @@ import json
 import re
 from pathlib import Path
 
-from finalizer.admission import MAX_PACKAGE, Admission, parse
+from finalizer.admission import MAX_PACKAGE, Admission, original_layout, parse
 from finalizer.continue_finalizer import prepare_usb
 from finalizer.output_host import verify_output
-from finalizer.profile import BASE, ENTRY
 from firmware.sb_gate import inspect
 from migration.msc_archive import verify_backup
 from migration.removal_protocol import Binding
@@ -33,20 +32,27 @@ def bounded_file(path: Path, maximum: int) -> bytes:
     return data
 
 
-def exact_image(directory: Path, expected_sha256: str) -> Admission:
+def exact_image(
+    directory: Path, expected_sha256: str, *, image_name: str = IMAGE_NAME, physical: bool = False
+) -> Admission:
     """Bind the actual embedded admission to the independently selected SB."""
     if re.fullmatch(r"[0-9a-f]{64}", expected_sha256) is None:
         raise ValueError("Enter the exact lowercase image SHA-256 from the image review")
-    raw = bounded_file(directory / IMAGE_NAME, 16 * 1024 * 1024)
+    if Path(image_name).name != image_name or any(c in image_name for c in "\\:/"):
+        raise ValueError("The exact image must be a direct kit member")
+    raw = bounded_file(directory / image_name, 16 * 1024 * 1024)
     if hashlib.sha256(raw).hexdigest() != expected_sha256:
         raise ValueError("Finalizer image differs from the selected image SHA-256")
     candidate = object_value(json.loads(bounded_file(directory / "candidate.json", 1024 * 1024)))
     package = bounded_file(directory / "admission.bin", MAX_PACKAGE)
     admission = parse(package)
+    expected_schema = (
+        "aspex.finalizer.native-image.v1" if physical else "aspex.finalizer.native-model-image.v2"
+    )
     if (
-        candidate.get("schema") != "aspex.finalizer.native-model-image.v2"
+        candidate.get("schema") != expected_schema
         or candidate.get("status") != "built-and-verified"
-        or candidate.get("model_only") is not True
+        or candidate.get("model_only") is not (not physical)
         or candidate.get("candidate_sha256") != expected_sha256
         or candidate.get("admission_sha256") != admission.sha256
         or candidate.get("admission_bytes") != len(package)
@@ -59,12 +65,13 @@ def exact_image(directory: Path, expected_sha256: str) -> Admission:
     except (AssertionError, IndexError, KeyError) as error:
         raise ValueError("The selected SB failed its immutable image integrity check") from error
     count = int_value(candidate.get("addon_bytes"))
-    start = ENTRY - BASE
+    layout = original_layout(admission)
+    start = layout.addon_address - layout.hvmi_base
     if not 0 < count <= len(hvmi) - start:
         raise ValueError("Finalizer immutable addon extent differs")
     addon = hvmi[start : start + count]
     symbols = object_value(candidate.get("symbols"))
-    offset = int_value(symbols.get("ax_finalizer_package")) - ENTRY
+    offset = int_value(symbols.get("ax_finalizer_package")) - layout.addon_address
     if (
         hashlib.sha256(addon).hexdigest() != str_value(candidate.get("addon_sha256"))
         or not 0 <= offset <= len(addon) - len(package)

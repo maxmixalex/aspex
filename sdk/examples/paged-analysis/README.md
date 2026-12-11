@@ -123,6 +123,12 @@ input, an empty temporary directory, full Core release, Home/HID and normal OFF.
 See the [exact model evidence and limits](../../../docs/development/sdk-original-model-3.1.md).
 That timing identifies the earlier build; it does not measure the revised
 polling interval or represent physical-device timing or acceptance.
+The current supervisor also completed the maximum input on Core `0x30133`:
+395 import polls and 64 analysis polls, 115.257928 seconds for the complete
+analysis operation, zero retained API owners after explicit cleanup, and a
+successful return to Shell. The outer observer's stale launch counter prevented
+the later lifecycle checks, so this is a completed application prefix. The
+different Core and starting state prevent a timing comparison with Core32.
 
 中文版：本例把 CSV 导入与分析拆成两个依次卸载的代码阶段，主程序在阶段间保留
 128 KiB 逻辑 store，实际页框只有 1 KiB。第二阶段两次读取数据，计算数量、最小值、
@@ -132,5 +138,8 @@ F6／ON 可取消，结果页返回后临时 store 清理。支持最多 65,535 
 ARM checker 从独立 SDK 运行实际代码并核对独立宿主结果。此前每个数据块都检查按键的
 版本已另行在 Rev 19148 原厂模型处理最大输入，实际客体耗时 87.686858 秒，阶段和临时文件完成
 清理，冷启动续验通过原厂 Home／HID／正常关机。具体身份及边界见上面的证据链接；
-该耗时不代表本次按键检查合并后的版本或实体机成绩。显式缓存和 overlay
+该耗时不代表本次按键检查合并后的版本或实体机成绩。本次版本已在 Core33 完成同一最大输入，
+导入与分析分别检查按键 395 和 64 次，完整分析耗时 115.257928 秒，清理后无残留 API owner，
+并正常返回 Shell；后续观察器因启动次数条件过时而停止，不能据此前缀宣称完整关机通过。
+两次 Core 与初始状态不同，不能直接比较耗时。显式缓存和 overlay
 也不等于透明虚拟内存。

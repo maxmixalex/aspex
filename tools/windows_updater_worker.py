@@ -7,7 +7,9 @@ kill-on-close implementation are shared with the finalizer read-only host.
 
 from __future__ import annotations
 
+import json
 import multiprocessing
+import re
 import struct
 import threading
 from collections.abc import Callable
@@ -15,6 +17,7 @@ from contextlib import suppress
 from dataclasses import asdict
 from multiprocessing.process import BaseProcess
 
+from finalizer.windows_output import UnconfirmedWorkerExitError as UnconfirmedWorkerExitError  # noqa: PLC0414
 from finalizer.windows_output import _Job, _Pipe
 from tools.usb_journal import EventJournal
 from tools.windows_updater import MAX_TRANSFER, Endpoint, StorageApi, read_command, sha
@@ -24,15 +27,7 @@ DEADLINE_MS = 15000  # SPT requests themselves retain their existing 10-second t
 HANDLE_TOKEN = 1  # Not a native handle; the parent cannot name a different device.
 
 
-class UnconfirmedWorkerExitError(OSError):
-    """Keep outer backup/journal owners while this child may still perform I/O."""
-
-    def __init__(self, owner: WindowsReadWorker) -> None:
-        self.owner = owner
-        super().__init__("Worker has not exited; all deployment owners are retained")
-
-
-def _worker(pipe: _Pipe, endpoint: Endpoint) -> None:
+def _worker(pipe: _Pipe, endpoint: Endpoint | None, discover_port: str | None = None) -> None:
     api: StorageApi | None = None
     handle: int | None = None
     identity: bytes | None = None
@@ -42,7 +37,17 @@ def _worker(pipe: _Pipe, endpoint: Endpoint) -> None:
         if pipe.recv_bytes(1) != b"G":
             raise OSError("Updater worker was not released by its owner")
         api = StorageApi()
-        pipe.send_bytes(b"0")
+        if endpoint is None:
+            if discover_port is None or not re.fullmatch(r"[0-9a-f]{64}", discover_port):
+                raise ValueError("An independently pinned physical port is required")
+            devices = api.endpoints()
+            if len(devices) != 1 or devices[0].port_sha256 != discover_port:
+                raise OSError("Exactly one original updater at the reviewed port is required")
+            endpoint = devices[0]
+            endpoint.validate()
+            pipe.send_bytes(b"0" + json.dumps(asdict(endpoint)).encode("utf-8"))
+        else:
+            pipe.send_bytes(b"0")
         while True:
             message = pipe.recv_bytes(21)
             if message == b"C":
@@ -92,15 +97,24 @@ class WindowsReadWorker:
     and preserves its trace. No successful close or read receipt follows it.
     """
 
-    def __init__(self, endpoint: Endpoint, journal: EventJournal) -> None:
-        endpoint.validate()
+    def __init__(
+        self, endpoint: Endpoint | None, journal: EventJournal, *, discover_port: str | None = None
+    ) -> None:
+        if endpoint is not None:
+            endpoint.validate()
+            if discover_port is not None:
+                raise ValueError("Select an exact endpoint or a reviewed discovery port")
+        elif discover_port is None or not re.fullmatch(r"[0-9a-f]{64}", discover_port):
+            raise ValueError("An independently pinned physical port is required")
         self._endpoint = endpoint
+        self._discover_port = discover_port
         self._journal = journal
         self._owner = threading.get_ident()
         self._failed = False
         self._closed = False
         self._opened = False
         self._exit_confirmed = True
+        self._shutdown_started = False
         self._process: BaseProcess | None = None
         self._pipe: _Pipe | None = None
         self._job = _Job()
@@ -119,20 +133,46 @@ class WindowsReadWorker:
                 raise OSError("Updater worker has no process identity")
             self._job.assign(process.pid)
             self._journal.append(
-                "transactions", [{"kind": "updater-worker-assigned", "endpoint": asdict(endpoint)}]
+                "transactions",
+                [
+                    {
+                        "kind": "updater-worker-assigned",
+                        "endpoint": asdict(endpoint) if endpoint else None,
+                        "discovery_port_sha256": discover_port,
+                    }
+                ],
             )
-            self._exchange(b"G", 0)
-        except BaseException:
+            response = self._exchange(b"G", 0 if endpoint else None)
+            if endpoint is None:
+                value = json.loads(response)
+                if (
+                    not isinstance(value, dict)
+                    or set(value) != {"path", "instance_sha256", "port_sha256"}
+                    or not all(isinstance(v, str) for v in value.values())
+                ):
+                    raise ValueError("Malformed discovered updater endpoint")
+                self._endpoint = Endpoint(**value)
+                self._endpoint.validate()
+                if self._endpoint.port_sha256 != discover_port:
+                    raise ValueError("Discovered updater differs from the reviewed port")
+                self._journal.append(
+                    "transactions",
+                    [{"kind": "updater-endpoint-discovered", "endpoint": asdict(self._endpoint)}],
+                )
+        except BaseException as error:
             self._failed = True
             try:
                 if child is not None:
                     child.close()
             finally:
-                self._shutdown(False)
+                if not isinstance(error, UnconfirmedWorkerExitError):
+                    self._shutdown(False)
             raise
 
     def _process_spec(self, child: _Pipe) -> tuple[Callable[..., None], tuple[object, ...]]:
-        return _worker, (child, self._endpoint)
+        return _worker, (
+            (child, self._endpoint) if self._endpoint else (child, None, self._discover_port)
+        )
 
     def abort(self) -> None:
         if threading.get_ident() != self._owner:
@@ -235,6 +275,9 @@ class WindowsReadWorker:
             return
         process = self._process
         try:
+            if self._shutdown_started and not self._exit_confirmed:
+                raise UnconfirmedWorkerExitError(self)
+            self._shutdown_started = True
             if process is not None and process.pid is not None:
                 if not graceful and process.is_alive():
                     process.terminate()
@@ -242,7 +285,7 @@ class WindowsReadWorker:
                 if process.is_alive():
                     self._job.close()
                     process.join(1)
-                if process.is_alive():
+                if process.is_alive() or process.exitcode is None:
                     raise OSError("Updater worker has not exited; retain owner and partial trace")
                 self._exit_confirmed = True
                 if graceful and process.exitcode != 0:
@@ -268,6 +311,7 @@ class WindowsReadWorker:
 
     def endpoints(self) -> tuple[Endpoint, ...]:
         self._exchange(b"E", 0)
+        assert self._endpoint is not None
         return (self._endpoint,)
 
     def open(self, endpoint: Endpoint) -> int:

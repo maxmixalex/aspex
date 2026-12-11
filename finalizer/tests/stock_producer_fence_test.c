@@ -11,7 +11,7 @@ static struct ax_stock_worker_continuity worker;
 static struct ax_stock_producer_fence fence;
 static struct ax_stock_journal journal;
 static uint32_t locked, captures, writes, suspends, resumes, waits, drain_after;
-static uint32_t fail_enter, fail_capture, fail_write, latched_after_write;
+static uint32_t fail_enter, fail_capture, fail_write, latched_after_write, timer_after_write;
 static uint32_t source_log[128], value_log[128];
 static const uint32_t enabled[] = {0, 3, 45, 46, 63};
 
@@ -88,7 +88,7 @@ static void setup(void) {
   current.usb[9] = 0x800080u;
   current.usb[17] = 0x200020u;
   locked = captures = writes = suspends = resumes = waits = drain_after = 0;
-  fail_enter = fail_capture = fail_write = latched_after_write = 0;
+  fail_enter = fail_capture = fail_write = latched_after_write = timer_after_write = 0;
 }
 static void retired_last_slot(void) {
   struct ax_stock_continuity_snapshot* w = &current.workers;
@@ -144,6 +144,13 @@ int32_t ax_spf_enable(uint32_t source, uint32_t value) {
   value_log[writes++] = value;
   uint32_t before = priority_value(source);
   priority(source, (before & ~4u) | (value ? 4u : 0u));
+  if (writes == timer_after_write) {
+    current.raw[0] |= 1u << 30;
+    if (priority_value(30) & 4u) {
+      current.debug = 0x08010004u;
+      current.vector = 30;
+    }
+  }
   if (source == 30 && value && (current.raw[0] & (1u << 30))) {
     current.debug = 0x08010004u;
     current.vector = 30;
@@ -415,6 +422,21 @@ static void power_live_lifecycle(void) {
       assert(priority_value(i) == 5);
     assert(waits == (deferred ? 2u : 0u));
   }
+  power_profile();
+  timer_after_write = 1;
+  assert(!ax_stock_producer_acquire_power_live(&fence, &worker));
+  assert(source_log[0] == 30 && !value_log[0] && writes == 6);
+  assert((fence.owned[0] & (1u << 30)) && current.raw[0] == (1u << 30));
+  assert(!current.debug && !current.vector && priority_value(30) == 3);
+  for (uint32_t i = 0; i < 5; ++i)
+    assert(source_log[i + 1u] == enabled[i] && !value_log[i + 1u]);
+  assert(!suspends && !resumes);
+  power_profile();
+  current.raw[0] = 1u << 30;
+  current.debug = 0x08010004u;
+  current.vector = 30;
+  assert(ax_stock_producer_acquire_power_live(&fence, &worker) == AX_REMOVAL_E_CONFLICT);
+  assert(!writes && !suspends && !resumes && !fence.owned[0] && !fence.owned[1]);
   power_profile();
   current.raw[0] = 1u << 30;
   assert(ax_stock_producer_acquire_power_live(&fence, &worker) == AX_REMOVAL_E_CONFLICT);

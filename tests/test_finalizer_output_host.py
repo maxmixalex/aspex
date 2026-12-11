@@ -17,8 +17,10 @@ from finalizer.output_host import (
     MAGIC,
     OutputSession,
     read_output,
+    read_owned_output,
     verify_info,
     verify_output,
+    verify_owned_output,
 )
 from tests.test_finalizer_output import export_fixture
 
@@ -123,6 +125,63 @@ class FinalizerOutputHost(unittest.TestCase):
             (output / "feature-wire.json").write_text(json.dumps(trace))
             with self.assertRaisesRegex(ValueError, "identity"):
                 verify_output(output, self.admission)
+
+    def test_owned_store_reopens_all_payloads_before_stop_and_ignores_only_lock(self) -> None:
+        device = self.device()
+        files: dict[str, bytes] = {".lock": b""}
+        published: list[tuple[str, int]] = []
+
+        class Store:
+            def names(self) -> tuple[str, ...]:
+                return tuple(files)
+
+            def read(self, name: str) -> bytes:
+                return files[name]
+
+            def publish(self, name: str, data: bytes) -> None:
+                if name in files:
+                    raise ValueError("No replacement")
+                published.append((name, device.calls))
+                files[name] = data
+
+            def close(self) -> None:
+                pass
+
+        store = Store()
+        receipt = read_owned_output(device, self.admission, store)
+        self.assertEqual(receipt, verify_owned_output(store, self.admission))
+        self.assertEqual(
+            published[:3], [("info.bin", 6), ("terminal.bin", 6), ("control-proof.bin", 6)]
+        )
+        self.assertEqual(published[3:], [("feature-wire.json", 7), ("receipt.json", 7)])
+        files["unexpected.bin"] = b""
+        with self.assertRaisesRegex(ValueError, "Unexpected"):
+            verify_owned_output(store, self.admission)
+
+    def test_owned_publication_failure_never_sends_stop_or_success_receipt(self) -> None:
+        device = self.device()
+        files: dict[str, bytes] = {".lock": b""}
+
+        class Store:
+            def names(self) -> tuple[str, ...]:
+                return tuple(files)
+
+            def read(self, name: str) -> bytes:
+                return files[name]
+
+            def publish(self, name: str, data: bytes) -> None:
+                if name == "terminal.bin":
+                    raise OSError("disk full")
+                files[name] = data
+
+            def close(self) -> None:
+                pass
+
+        with self.assertRaisesRegex(OSError, "disk full"):
+            read_owned_output(device, self.admission, Store())
+        self.assertEqual(device.calls, 6)
+        self.assertIn("feature-wire.json", files)
+        self.assertNotIn("receipt.json", files)
 
     def test_changed_second_read_keeps_partial_wire_without_receipt(self) -> None:
         with tempfile.TemporaryDirectory() as root:

@@ -331,8 +331,11 @@ static ax_status replay_frames(const char* input) {
       assert(fread(frame.data, 1, frame.bytes, source) == frame.bytes);
     unsigned before = write_calls;
     status = diagnostic.emit(diagnostic.context, &frame);
-    if (status == AX_E_TYPE)
-      assert(write_calls == before); /* Validation rejects before any FAT write. */
+    if (status == AX_E_TYPE) {
+      fprintf(stderr, "Rejected frame %u kind %u index %u\n", frame.sequence, frame.type,
+              frame.index);
+      assert(write_calls == before);
+    } /* Validation rejects before any FAT write. */
   }
   assert(!ferror(source) && !fclose(source));
   return status;
@@ -396,6 +399,12 @@ static void same_file_identity(const char* path, const struct file_identity* exp
 }
 static int replay_v3(char** arguments) {
   const char* mode = arguments[1];
+  int tree = !strncmp(mode, "--v4", 4);
+  if (tree)
+    mode = !strcmp(mode, "--v4")              ? "--v3"
+           : !strcmp(mode, "--v4-reject")     ? "--v3-reject"
+           : !strcmp(mode, "--v4-incomplete") ? "--v3-incomplete"
+                                              : "invalid";
   int reject = !strcmp(mode, "--v3-reject"), incomplete = !strcmp(mode, "--v3-incomplete"),
       cancel = !strcmp(mode, "--v3-cancel"), abandon = !strcmp(mode, "--v3-abandon");
   assert(!strcmp(mode, "--v3") || reject || incomplete || cancel || abandon);
@@ -414,13 +423,14 @@ static int replay_v3(char** arguments) {
   opened = transfers = view_draws = quiet_begins = quiet_ends = 0;
   ax_resource_scope_begin(&scope, AX_BOOT_MAINTENANCE_APP_ID, &resources);
   scope.paths = &ax_exchange_resources;
-  cold.helper_version = 0x30003u;
+  cold.helper_version = tree ? 0x30004u : 0x30003u;
   cold.nonce[0] = 2;
   assert(ax_platform_archive_context(&scope, &cold, &diagnostic) == AX_OK);
-  assert(diagnostic.bytes == sizeof(diagnostic) && diagnostic.format == 3 &&
+  assert(diagnostic.bytes == sizeof(diagnostic) && diagnostic.format == (tree ? 4u : 3u) &&
          diagnostic.transfer_view);
   start();
-  assert(begin->format == 3 && !memcmp(begin->magic, "AXMSCAP3", 8));
+  assert(begin->format == (tree ? 4u : 3u) &&
+         !memcmp(begin->magic, tree ? "AXMSCAP4" : "AXMSCAP3", 8));
   ax_status status = replay_frames(arguments[2]);
   ax_status expected = reject ? AX_E_TYPE : cancel ? AX_E_CANCELLED : AX_E_IO;
   const struct ax_storage_presenter presenter = {sizeof(presenter), &view_draws, presented};
@@ -507,7 +517,7 @@ int main(int argc, char** argv) {
   assert(!unavailable.context && !opened && !mounted);
   fail_allocate = 0;
   unsigned owned = live;
-  cold.helper_version = 0x30004u;
+  cold.helper_version = 0x30005u;
   assert(ax_platform_archive_context(&scope, &cold, &unavailable) == AX_E_ABI);
   assert(!unavailable.context && !opened && !mounted && live == owned && !quiet_begins);
   cold.helper_version = 0x30000u;

@@ -228,7 +228,10 @@ def verify_existing_content(
     ):
         raise ValueError("Original SB gate did not validate exact stock image")
     proof = restore_proof(restore_raw, str_value(provenance["restore_proof_sha256"]), provenance)
-    if admission["operation"] == "install-or-update" and proof["status"] != "verified":
+    if (
+        admission["operation"] in ("install-or-update", "restore-stock")
+        and proof["status"] != "verified"
+    ):
         raise ValueError("Original-SB restoration evidence is still pending")
     if proof["status"] == "verified":
         padded = hashlib.sha256(original)

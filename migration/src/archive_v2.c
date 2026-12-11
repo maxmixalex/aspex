@@ -73,10 +73,14 @@ uint8_t ax_archive_v2_lfn_checksum(const uint8_t raw_sfn[32]) {
     result = (((result & 1u) << 7) + (result >> 1) + raw_sfn[i]) & 255u;
   return (uint8_t)result;
 }
-int32_t ax_archive_v2_alias(const uint8_t raw[32], uint8_t alias[30], uint32_t* bytes) {
+static int32_t alias_kind(const uint8_t raw[32], uint8_t alias[30], uint32_t* bytes,
+                          uint32_t directory) {
   if (!raw || !alias || !bytes)
     return AX_ARCHIVE_V2_E_ARGUMENT;
-  if (!raw[0] || raw[0] == 0xe5u || (raw[11] & 0x18u))
+  if (!raw[0] || raw[0] == 0xe5u || (raw[11] & 0x08u) || !!(raw[11] & 0x10u) != directory ||
+      (directory &&
+       ((raw[11] & 0xc0u) || get32(raw + 28) || ((get16(raw + 20) << 16) | get16(raw + 26)) < 2u ||
+        ((get16(raw + 20) << 16) | get16(raw + 26)) >= 0x0ffffff0u)))
     return AX_ARCHIVE_V2_E_FORMAT;
   uint32_t base = 8, extension = 3;
   while (base && raw[base - 1] == ' ')
@@ -110,14 +114,17 @@ int32_t ax_archive_v2_alias(const uint8_t raw[32], uint8_t alias[30], uint32_t* 
   *bytes = used;
   return AX_ARCHIVE_V2_OK;
 }
+int32_t ax_archive_v2_alias(const uint8_t raw[32], uint8_t alias[30], uint32_t* bytes) {
+  return alias_kind(raw, alias, bytes, 0);
+}
 static void unresolved(struct ax_archive_v2_names* names, uint32_t reason) {
   names->chain_status = AX_ARCHIVE_V2_UNRESOLVED_LFN;
   names->reason = reason;
   names->long_bytes = 0;
   zero(names->long_name, sizeof names->long_name);
 }
-int32_t ax_archive_v2_classify(const uint8_t sfn[32], const uint8_t* const* lfn, uint32_t count,
-                               struct ax_archive_v2_names* output) {
+static int32_t classify_kind(const uint8_t sfn[32], const uint8_t* const* lfn, uint32_t count,
+                             struct ax_archive_v2_names* output, uint32_t directory) {
   if (!sfn || !output || (count && !lfn))
     return AX_ARCHIVE_V2_E_ARGUMENT;
   if (count > AX_ARCHIVE_V2_MAX_LFN_SLOTS)
@@ -127,7 +134,7 @@ int32_t ax_archive_v2_classify(const uint8_t sfn[32], const uint8_t* const* lfn,
       return AX_ARCHIVE_V2_E_ARGUMENT;
   struct ax_archive_v2_names names;
   zero(&names, sizeof names);
-  int32_t status = ax_archive_v2_alias(sfn, names.alias_name, &names.alias_bytes);
+  int32_t status = alias_kind(sfn, names.alias_name, &names.alias_bytes, directory);
   if (status)
     return status;
   names.chain_status = AX_ARCHIVE_V2_SFN_ONLY;
@@ -183,8 +190,16 @@ int32_t ax_archive_v2_classify(const uint8_t sfn[32], const uint8_t* const* lfn,
   copy(output, &names, sizeof names);
   return AX_ARCHIVE_V2_OK;
 }
-int32_t ax_archive_v2_identity_decode(const void* data, uint32_t bytes,
-                                      struct ax_archive_v2_identity* output) {
+int32_t ax_archive_v2_classify(const uint8_t sfn[32], const uint8_t* const* lfn, uint32_t count,
+                               struct ax_archive_v2_names* output) {
+  return classify_kind(sfn, lfn, count, output, 0);
+}
+int32_t ax_archive_directory_classify(const uint8_t sfn[32], const uint8_t* const* lfn,
+                                      uint32_t count, struct ax_archive_v2_names* output) {
+  return classify_kind(sfn, lfn, count, output, 1);
+}
+static int32_t identity_decode_kind(const void* data, uint32_t bytes,
+                                    struct ax_archive_v2_identity* output, uint32_t directory) {
   if (!data || !output)
     return AX_ARCHIVE_V2_E_ARGUMENT;
   if (bytes < 144u || bytes > AX_ARCHIVE_V2_MAX_IDENTITY)
@@ -230,7 +245,7 @@ int32_t ax_archive_v2_identity_decode(const void* data, uint32_t bytes,
     lfn[i] = record + 16;
   }
   struct ax_archive_v2_names names;
-  int32_t status = ax_archive_v2_classify(raw, lfn, lfn_count, &names);
+  int32_t status = classify_kind(raw, lfn, lfn_count, &names, directory);
   if (status)
     return status;
   uint8_t alias[16];
@@ -259,6 +274,14 @@ int32_t ax_archive_v2_identity_decode(const void* data, uint32_t bytes,
   copy(result.alias_name, names.alias_name, sizeof result.alias_name);
   copy(output, &result, sizeof result);
   return AX_ARCHIVE_V2_OK;
+}
+int32_t ax_archive_v2_identity_decode(const void* data, uint32_t bytes,
+                                      struct ax_archive_v2_identity* output) {
+  return identity_decode_kind(data, bytes, output, 0);
+}
+int32_t ax_archive_directory_identity_decode(const void* data, uint32_t bytes,
+                                             struct ax_archive_v2_identity* output) {
+  return identity_decode_kind(data, bytes, output, 1);
 }
 /* Dependent records take a previously decoded identity. Check every bound again
  * before using its owned arrays, without pretending to recreate its raw proof. */
@@ -395,10 +418,10 @@ static int32_t publish(void* output, const uint8_t* scratch, uint32_t bytes, uin
   *written = bytes;
   return AX_ARCHIVE_V2_OK;
 }
-int32_t ax_archive_v2_identity_encode(uint32_t ordinal, const uint8_t entry[40],
-                                      const struct ax_archive_v2_slot* slots, uint32_t count,
-                                      uint32_t boundary, void* output, uint32_t capacity,
-                                      uint32_t* written) {
+static int32_t identity_encode_kind(uint32_t ordinal, const uint8_t entry[40],
+                                    const struct ax_archive_v2_slot* slots, uint32_t count,
+                                    uint32_t boundary, void* output, uint32_t capacity,
+                                    uint32_t* written, uint32_t directory) {
   int32_t status = encode_arguments(output, capacity, written, 0);
   if (status)
     return status;
@@ -423,7 +446,7 @@ int32_t ax_archive_v2_identity_encode(uint32_t ordinal, const uint8_t entry[40],
   for (uint32_t i = 0; i < lfn_count; ++i)
     lfn[i] = slots[i + 1u].raw;
   struct ax_archive_v2_names names;
-  status = ax_archive_v2_classify(slots[0].raw, lfn, lfn_count, &names);
+  status = classify_kind(slots[0].raw, lfn, lfn_count, &names, directory);
   if (status)
     return status;
   uint8_t scratch[AX_ARCHIVE_V2_MAX_IDENTITY];
@@ -448,8 +471,20 @@ int32_t ax_archive_v2_identity_encode(uint32_t ordinal, const uint8_t entry[40],
     copy(p + 16, slots[i].raw, 32);
   }
   struct ax_archive_v2_identity checked;
-  status = ax_archive_v2_identity_decode(scratch, bytes, &checked);
+  status = identity_decode_kind(scratch, bytes, &checked, directory);
   return publish(output, scratch, bytes, written, status);
+}
+int32_t ax_archive_v2_identity_encode(uint32_t ordinal, const uint8_t entry[40],
+                                      const struct ax_archive_v2_slot* slots, uint32_t count,
+                                      uint32_t boundary, void* output, uint32_t capacity,
+                                      uint32_t* written) {
+  return identity_encode_kind(ordinal, entry, slots, count, boundary, output, capacity, written, 0);
+}
+int32_t ax_archive_directory_identity_encode(uint32_t ordinal, const uint8_t entry[40],
+                                             const struct ax_archive_v2_slot* slots, uint32_t count,
+                                             uint32_t boundary, void* output, uint32_t capacity,
+                                             uint32_t* written) {
+  return identity_encode_kind(ordinal, entry, slots, count, boundary, output, capacity, written, 1);
 }
 int32_t ax_archive_v2_open_encode(const struct ax_archive_v2_identity* id,
                                   const struct ax_archive_v2_open* observed, void* output,

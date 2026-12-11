@@ -14,16 +14,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from aspex_manager import VERSION
+from aspex_manager import VERSION, inspection, lifecycle
 from aspex_manager.__main__ import connect, probe
 from aspex_manager.archive import copy_archive, verify_archive
 from aspex_manager.backup import backup_device
-from aspex_manager.deployment import confirm_retained_exit
 from aspex_manager.deployment import run as run_deployment
 from aspex_manager.model import Model, ModelConfig
 from aspex_manager.operations import install_package, prepare_stream_packages
+from aspex_manager.ownership import confirm_retained_exit
 from aspex_manager.packages import control_source, inspect
 from aspex_manager.recovery import bounded_file, prepare_continuation, verify_recovery
+from aspex_manager.restoration import run as run_restoration
 from tools.json_data import decode_object, object_value, str_value
 from tools.windows_updater_worker import UnconfirmedWorkerExitError
 
@@ -31,7 +32,12 @@ LOGGER = logging.getLogger(__name__)
 
 
 class Desktop:
-    def __init__(self, model_path: Path | None) -> None:
+    def __init__(
+        self,
+        model_path: Path | None,
+        read_kit: tuple[Path, str, Path] | None = None,
+        inspection_kit: tuple[Path, str, Path] | None = None,
+    ) -> None:
         self.model = Model(ModelConfig.load(model_path)) if model_path else None
         self.lock = threading.Lock()
         self.job: dict[str, object] = {"state": "idle", "message": "Ready"}
@@ -39,7 +45,14 @@ class Desktop:
         self.worker_check = threading.Event()
         self.closing = False
         self.deployment: dict[str, str] | None = None
+        self.read_kit = (
+            {"kit": str(read_kit[0]), "kit_sha256": read_kit[1], "backup": str(read_kit[2])}
+            if read_kit
+            else None
+        )
         self.output = Path.home() / "Downloads" / "Aspex"
+        self.inspection_kit = inspection_kit
+        self.inspection_started = False
 
     def snapshot(self) -> dict[str, object]:
         with self.lock:
@@ -53,6 +66,9 @@ class Desktop:
             "job": job,
             "output": str(self.output),
             "deployment": self.deployment,
+            "read_kit": self.read_kit,
+            "inspection_available": self.inspection_kit is not None and not self.inspection_started,
+            "inspection_selected": self.inspection_kit is not None,
         }
 
     def progress(self, message: str) -> None:
@@ -116,7 +132,7 @@ class Desktop:
                 state="waiting",
                 restart_required=True,
                 waiting_for_worker_exit=True,
-                message="Waiting for the write worker to exit. Keep Manager and the calculator connected. Manager checks automatically; no device command is repeated.",
+                message="Waiting for the USB worker to exit. Keep Manager and the calculator connected. Manager checks automatically; no device command is repeated.",
             )
         try:
             while not confirm_retained_exit(error):
@@ -144,7 +160,7 @@ class Desktop:
                 restart_required=False,
                 waiting_for_worker_exit=False,
                 worker_exit_confirmed=True,
-                message="The write worker has exited and its handles have been released. The operation did not complete. You can resume the same saved transaction with its write admission, or close Manager; all evidence is retained.",
+                message="The USB worker has exited and its handles have been released. The operation did not complete. Preserve the evidence and reopen the same operation before continuing, or close Manager.",
             )
 
     def input(self, request: dict[str, object]) -> dict[str, bool]:
@@ -170,6 +186,84 @@ class Desktop:
 
     def perform(self, request: dict[str, object]) -> object:
         action = str_value(request["action"], "action")
+        if action == "updater-inspect":
+            if self.model is not None or self.inspection_kit is None:
+                raise ValueError(
+                    "Open the independently reviewed inspection launcher in physical mode"
+                )
+            if self.inspection_started:
+                raise ValueError(
+                    "This inspection was already started. Preserve its saved evidence for review; no automatic retry is available"
+                )
+            path, inspection_digest, backup = self.inspection_kit
+            inspection.load_selection(path, inspection_digest)
+            output, trace = (
+                self.destination("updater-inspection"),
+                self.destination("inspection-trace"),
+            )
+            self.inspection_started = True
+            with self.lock:
+                self.job["saved_files"] = {"output": str(output), "trace": str(trace)}
+            self.progress(
+                "Checking the retained original backup, then reading the three actual system images / 正在核对原始备份并只读检查三份系统映像"
+            )
+            return inspection.run(path, inspection_digest, backup, output, trace)
+        if action in (
+            "lifecycle-select",
+            "lifecycle-collect",
+            "lifecycle-continue",
+            "lifecycle-verify",
+        ):
+            if self.model is not None:
+                raise ValueError("Physical USB proof collection cannot run in model mode")
+            values = dict(self.read_kit or {})
+            for key in ("kit", "kit_sha256", "backup", "usb_output"):
+                if request.get(key):
+                    values[key] = str_value(request[key])
+            if not all(values.get(key) for key in ("kit", "kit_sha256", "backup")):
+                raise ValueError(
+                    "Select the independently reviewed read kit and complete backup before USB proof collection"
+                )
+            path, reviewed_digest, backup = (
+                Path(values["kit"]),
+                values["kit_sha256"],
+                Path(values["backup"]),
+            )
+            self.progress("Verifying the reviewed read kit, embedded image and complete backup")
+            if action == "lifecycle-select":
+                result = lifecycle.describe(lifecycle.load_kit(path, reviewed_digest), backup)
+            elif action == "lifecycle-collect":
+                proof_output, proof_trace = (
+                    self.destination("usb-proof"),
+                    self.destination("proof-trace"),
+                )
+                with self.lock:
+                    self.job["saved_files"] = {
+                        "usb_output": str(proof_output),
+                        "trace": str(proof_trace),
+                    }
+                result = lifecycle.collect(path, reviewed_digest, backup, proof_output, proof_trace)
+                values["usb_output"] = str_value(result["usb_output"])
+            else:
+                if not values.get("usb_output"):
+                    raise ValueError(
+                        "Collect or reopen the exact first-stage USB proof before continuing"
+                    )
+                if action == "lifecycle-verify":
+                    result = lifecycle.verify_saved(
+                        path, reviewed_digest, backup, Path(values["usb_output"])
+                    )
+                    self.read_kit = values
+                    return result
+                result = lifecycle.continue_cleanup(
+                    path,
+                    reviewed_digest,
+                    backup,
+                    Path(values["usb_output"]),
+                    self.destination("continuation").with_suffix(".bin"),
+                )
+            self.read_kit = values
+            return result
         if action == "updater-select":
             if self.model is not None:
                 raise ValueError("The reviewed Windows updater cannot run in model mode")
@@ -189,19 +283,33 @@ class Desktop:
             # This restores a UI selection only. The native entry reopens the
             # exact immutable journal and independently reviewed write admission.
             self.deployment = selected
+            if saved.get("restoration") is not None:
+                restored = object_value(saved["restoration"])
+                self.read_kit = {
+                    key: str_value(restored[key])
+                    for key in ("kit", "kit_sha256", "backup", "usb_output")
+                }
             return {
                 "transaction": selected,
+                **({"restoration": self.read_kit} if saved.get("restoration") is not None else {}),
                 "device_writes_performed": False,
                 "next_step": "Saved transaction selected. Select its separate write admission, then choose Write or resume.",
             }
-        if action in ("updater-prepare", "updater-deploy"):
+        if action in (
+            "updater-prepare",
+            "updater-deploy",
+            "restoration-prepare",
+            "restoration-deploy",
+        ):
             if self.model is not None:
                 raise ValueError("The reviewed Windows updater cannot run in model mode")
             self.progress("Verifying the reviewed device, backup and immutable transaction")
             # Preparation cannot issue write permission. Only the immutable job
             # and its locations carry forward; Deploy still needs its separate
             # independently reviewed admission and exact admission hash.
-            previous = self.deployment if action == "updater-deploy" else None
+            preparing = action.endswith("-prepare")
+            restoring = action.startswith("restoration-")
+            previous = self.deployment if not preparing else None
 
             def selected_value(key: str) -> str:
                 value = request.get(key)
@@ -213,7 +321,7 @@ class Desktop:
 
             config = Path(selected_value("config"))
             backup = Path(selected_value("backup"))
-            if action == "updater-prepare":
+            if preparing:
                 journal = (
                     Path(str_value(request["journal"]))
                     if request.get("journal")
@@ -228,15 +336,43 @@ class Desktop:
                 if request.get("trace")
                 else self.destination("trace")
             )
-            result = run_deployment(
-                config,
-                Path(str_value(request["admission"])),
-                str_value(request["admission_sha256"]),
-                backup,
-                journal,
-                trace,
-                job_sha256=job_hash,
-            )
+            if restoring:
+                read_kit = dict(self.read_kit or {})
+                for key in ("kit", "kit_sha256", "usb_output"):
+                    if request.get(key):
+                        read_kit[key] = str_value(request[key])
+                if request.get("user_archive"):
+                    read_kit["backup"] = str_value(request["user_archive"])
+                if not all(
+                    read_kit.get(key) for key in ("kit", "kit_sha256", "backup", "usb_output")
+                ):
+                    raise ValueError(
+                        "Select the reviewed terminal read kit, complete user archive and stage-nine USB proof before stock restoration"
+                    )
+                result = run_restoration(
+                    config,
+                    Path(str_value(request["admission"])),
+                    str_value(request["admission_sha256"]),
+                    backup,
+                    journal,
+                    trace,
+                    job_sha256=job_hash,
+                    kit_path=Path(read_kit["kit"]),
+                    kit_sha256=read_kit["kit_sha256"],
+                    user_archive=Path(read_kit["backup"]),
+                    usb_output=Path(read_kit["usb_output"]),
+                )
+                self.read_kit = read_kit
+            else:
+                result = run_deployment(
+                    config,
+                    Path(str_value(request["admission"])),
+                    str_value(request["admission_sha256"]),
+                    backup,
+                    journal,
+                    trace,
+                    job_sha256=job_hash,
+                )
             digest = result.get("job_sha256")
             if isinstance(digest, str):
                 self.deployment = {
@@ -249,11 +385,13 @@ class Desktop:
                     **result,
                     "transaction": self.deployment,
                     "trace": str(trace.resolve()),
-                    "next_step": (
+                    "next_step": result["next_step"]
+                    if restoring
+                    else (
                         "The three system copies were read and the transaction was saved. "
                         "Select the separate write admission for this exact transaction, "
                         "then choose Write or resume. Manager has retained its paths and identity."
-                        if action == "updater-prepare"
+                        if preparing
                         else "All three system copies were verified. Keep the backup and transaction "
                         "until the calculator has restarted successfully."
                     ),
@@ -448,8 +586,14 @@ def make_server(desktop: Desktop, port: int = 0) -> ThreadingHTTPServer:
     return ThreadingHTTPServer(("127.0.0.1", port), Handler)
 
 
-def serve(model: Path | None = None, *, open_browser: bool = True) -> int:
-    desktop = Desktop(model)
+def serve(
+    model: Path | None = None,
+    *,
+    open_browser: bool = True,
+    read_kit: tuple[Path, str, Path] | None = None,
+    inspection_kit: tuple[Path, str, Path] | None = None,
+) -> int:
+    desktop = Desktop(model, read_kit, inspection_kit)
     server = make_server(desktop)
     address = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"Aspex Manager: {address}", flush=True)

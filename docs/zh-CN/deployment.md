@@ -87,6 +87,10 @@ Manager 的 `updater-prepare` 与 `updater-deploy` 是实体更新器入口，�
 
 复用已经保留的原始备份。用户确认已有的 Rev17818 备份目录严格包含 `provenance.json`、`Rev17818.bin`、`original.sb`、`restore-proof.json` 四个文件。程序完整读取本地 BIN 并核对独立 SHA-256；来源记录如实保留“无采集日志、无独立双遍证据”，不会补造证明。原厂 SB 必须通过完整性和固件 profile 核验。恢复证明仍为 pending 时不能授权部署。仅供模型使用的 normalized NAND 不是实体恢复材料。
 
+首次检查已经运行的原厂 updater 时，使用独立审定的私有启动器，点击 **读取并保存系统映像**。启动器已填入检查许可、独立摘要和原始备份，不需要手输路径或哈希。Manager 先核对完整 raw NAND 备份和精确原厂 SB，再在审定的物理端口发现唯一原厂 updater；不会把 ROM Reader 的身份当作 updater 身份。
+
+检查会自动保存实际 endpoint、storage identity 原始字节、逻辑盘表，以及三份实际 SB 和完整扇区读回，并分别运行 SB 完整性和固件 profile 校验。三份内容不同也会完整保留，交由独立审核，不自动修复或授予写入许可。传输或设备身份错误会立即停止，不自动重试。请保留界面显示的输出和日志目录；不要为补偿检查失败而重新获取全 NAND。后台 USB 进程尚未确认退出时，请保持 Manager 运行。
+
 双击 **AspexManager.exe**，在 **Reviewed Windows updater** 中选择审定的部署配置、读取准入文件及其独立保留的哈希、原始备份目录。事务目录和日志目录可以留空；点击 **Read system copies and prepare update** 后，Manager 会创建新目录并保留精确事务身份。准备阶段不会写入计算器。
 
 准备完成后，Manager 自动填入事务身份并清空读取准入。选择绑定该事务的独立写入准入，再点击 **Write or resume reviewed system update**；每次尝试都会创建新日志。日志目录中的 `result.json` 保留必要路径和事务身份。重新启动 Manager 后，用 **Reopen saved transaction** 选择这个结果文件即可恢复选择；它不会代替写入准入，也不会跳过日志和备份检查。
@@ -103,3 +107,19 @@ AspexManager updater-deploy --config deployment.json --admission job-admission.j
 中断后保留备份、事务目录和日志，先确认写入子进程已经结束，再使用同一任务 SHA 及新的日志目录继续。程序先检查 pending 范围，再决定是否重放完全相同的目标字节；不要删除日志或换入另一个镜像。
 
 如果仍无法确认写入子进程已退出，应停止后续操作，保持计算器连接和 Manager 程序运行。Manager 会保留备份和事务句柄，拒绝启动另一项操作。Manager 会在原操作线程上自动检查子进程退出状态，也可点击 **Check worker exit now** 立即检查；检查不会重发设备命令或取消请求。只有实际观察到子进程退出后，才释放备份和事务句柄并重新允许继续事务或关闭。时间过去多久都不算退出证明。保留日志，等待界面明确显示退出和句柄释放完成。关闭浏览器标签页并不会停止 Manager 程序或其写入子进程。传输完成收据本身不等于原厂系统已成功重启。
+
+### 实体清理证明与继续操作
+
+Windows Manager 的 **Continue removal over USB** 接受独立审定的实体读取包及其绑定的完整外部备份。私有测试包的启动器可以一次性填入读取包、独立审查哈希和备份目录；界面从包中取得镜像、准入及 profile 等内部身份，用户不必逐项输入。当前仅供模型使用的 finalizer 镜像会在打开 USB 前被拒绝。读取准入只授权已经运行的 finalizer 导出证明，不会自行安装、启动或写入固件，也不要求在首次实体测试前声称已有实体验收。
+
+先点击 **Check selected kit and backup**。在另行准入的 finalizer 已运行时，点击 **Collect USB proof**；Manager 完整读取两遍 INFO、终端报告和控制证明，通过保留的 NTFS 目录发布并重新打开每个文件，然后发送 STOP。只有原生句柄关闭且子进程实际成功退出后，才写入完整收据。STOP 回复不能替代物理断开或安全弹出证明。
+
+证明目录会自动填入。**Verify saved USB proof** 重新核验全部文件及七次 USB 交换，**Prepare cleanup continuation** 将原准入和精确控制证明封装为不可变继续包。重启 Manager 后可以重新选择相同审定包并填写已保存的证明目录。终态不能再生成继续包；继续镜像的安装和精确原厂恢复仍由各自独立审定的更新事务授权。若 USB 子进程未确认退出，Manager 同样保留原操作线程、日志和输出目录，自动观察退出且不重发命令。
+
+### 在 Manager 中恢复原厂固件
+
+两个清理阶段结束后，用终态读取包和完整用户归档执行 **Verify saved USB proof**。在 **Reviewed Windows updater → Restore original factory firmware** 中选择恢复配置、独立审定的读取准入和保留的原始系统备份，再点击 **Prepare stock restoration**。读取包可通过直接子文件 `restoration_config` 自动填入恢复配置；此字段只恢复选择，不产生写入权限。
+
+Manager 重新验证终态镜像实际嵌入的准入、两遍 USB 证明和完整用户归档；目标必须逐字节等于保留的原厂 SB，历史最大镜像范围必须等于原始备份恢复证明中的范围。准备后的不可变事务包含这整个历史范围及原厂镜像之后需要恢复为擦除态的尾部。选择绑定该事务的独立 `restore-stock` 写入准入后，点击 **Write or resume stock restoration**。
+
+用户归档与原始系统备份分别保留。用户归档先完成刷盘和独立验证，再通过 Windows 原生句柄保持根清单及每个 `fat`/`native` 文件，禁止共享写入和替换，并在句柄保护下重新验证全部内容。每条更新器命令都检查两个备份所有者；子进程退出不明确时，原操作线程继续持有归档、原始备份、事务和日志。重新打开已保存事务时会恢复相应选择，但仍完整执行准入和证据检查。系统副本读回完成不能代替真实原厂启动或安全弹出证明。

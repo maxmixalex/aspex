@@ -24,3 +24,56 @@ The format-three producer takes the original filesystem mutex before a read-only
 The C and independent Python consumers require kind 13 immediately after every nonexcluded OPEN. Their bounded join owns the identity fingerprint and open-record hash rather than retaining pointers into the producer's reusable frame. A rejected binding leaves the writer unchanged; successful binding clears the pending join, and stream completion requires matching open and bound counts. This extends the optional maintenance writer by 108 bytes; the general Core does not gain the codec.
 
 Host checks cover redirected descriptors, equal-size alternate slots, drive/token disagreement, changed raw bytes, writable modes, nonzero initial positions, relocated tables, recursive/foreign filesystem owners, malformed records and unchanged outputs on failure. The C codec runs with AddressSanitizer and UndefinedBehaviorSanitizer, and an independent Python fixture round-trips through the C implementation. ARM926EJ-S tests execute the native sampler, native owner and the whole compiled format-three helper with controlled original filesystem and USB boundaries. The producer test covers a complete three-file stream, five ordinary rejection paths and three ownership-uncertainty paths. It verifies exact release/close ordering, independent format-three replay and the retained-owner park. These tests run no original OS or device; the newly combined helper still requires its own original-model execution, USB readback and normal-exit evidence.
+
+
+## Format-four child directory binding
+
+Root files continue to use `AXHNDL01`, including root files in a format-four
+stream. A nonroot file uses `AXHNDL02`, version 2, with the same 224-byte layout.
+The new marker describes a specific original read-only opener behavior; it is
+not a fallback when a version-one binding fails.
+
+The original successful nonroot lookup seeks to `SFN index * 32`. The read-only
+opener then seeks backwards by one 32-byte directory entry before the handle
+conversion copies the directory cursor sector and offset into handle words
+`+28` and `+32`. Root lookup follows a separate path and retains the existing
+SFN-token check. This was checked in the original code windows below; the
+private images and executable bytes are not distributed with the repository.
+
+| Revision | Code window | Virtual address | Length | SHA-256 |
+| --- | --- | --- | --- | --- |
+| 17818 | Directory lookup | `0x108a00` | `0x350` | `1b4557ec9f5bbec06750ac0143e85d4fef02bf02edbecf642316d8aa10a363ea` |
+| 17818 | File open | `0x3b0990` | `0x200` | `cc75359a805029dafbcfd165db03a3f12626cd925977343e21f8027a06c29642` |
+| 17818 | Handle conversion | `0x3b116c` | `0xc4` | `092ddd54e1b35fd4ba3910c3731ab9cf1ee37cf9f52fac0ab055cbaf5f5dae9d` |
+| 19148 | Directory lookup | `0x108a00` | `0x350` | `a7016848e6cff91c8e3fcf0ab0a8fd8434163531bbf085f8e9fe9b0080609efd` |
+| 19148 | File open | `0x3b09c0` | `0x200` | `71559996e4dfa136e789d17396b4f68991f10b9827ccce27f6129a394463e6fc` |
+| 19148 | Handle conversion | `0x3b119c` | `0xc4` | `976e381cca3971ee590e7b7c905767348219bfcb1d7d157a0529b03d4e4b817d` |
+
+The Rev17818 windows are bound to original SB SHA-256
+`a4173914004ca01b8104bda81a83042d4a3e4f8b036bc9384e23e040763bd934`.
+The Rev19148 windows were read from unchanged original sections in the retained
+integrated SB SHA-256
+`b0a55896af6352840d4e6e49217dcd7b7314461e378ec069227317f3e053417b`.
+The nonroot backwards seek and conversion calls occur at
+`0x3b0b16..0x3b0b32` and `0x3b0b46..0x3b0b62`, respectively.
+
+A child binding requires a nonroot format-four scope, its actual directory
+descriptor, and the immediately preceding raw slot carried by the identity.
+The identity already contains this nearest slot, so no extra wire frame is
+introduced. Its index must be `SFN index - 1`. The independent host consumer
+also joins its raw bytes and complete sector/offset/drive token to the same
+complete census. The bounded native sink checks scope/order/counts and the
+before/after census hashes; it does not retain a full raw-slot map. Host
+verification remains required before an archive can support later migration
+or removal admission. Neither producer nor consumer derives the preceding
+token by numerical subtraction. All checks of the
+current SFN, identity and open hashes, file cluster, size, read-only mode,
+initial position and filesystem owner remain in force. Root and format-three
+consumers reject version two. Child format-four consumers reject version one.
+
+The boundary tests use noncontiguous sector tokens and reject both the current
+SFN token and a guessed previous-sector token. The model-only subtree trial
+also rereads the previous slot with complementary buffer fills before opening
+the file and exposes it for an independent same-census join. Its trial output
+is a read-only subtree observation, not a complete archive or physical-device
+admission.

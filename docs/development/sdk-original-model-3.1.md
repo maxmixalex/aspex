@@ -57,6 +57,46 @@ bytes, file handles, blocks, directories, threads, mutexes or cleanup errors.
 | `analyze.axrt` | `0241adb1a96649878ceceb00c21dde26640fc99fcb7d32c9d9fc8800e69fec79` |
 | Completed-call trace | `03d2be1530ba41e7d308358e160dd3c0dab8e73ed0bf97586f7a6d55d1695ed7` |
 
+## Bounded polling on Core33
+
+The current supervisor groups eight work chunks between keyboard polls. Its
+maximum-input run used Core `0x30133`, SHA-256
+`aa828d3575393a13b73089a38492fc5e5e4cb61dd358a1838d9559badbb8c8f3`,
+and the same 403,762-byte CSV identified above. The independently checked
+results were unchanged. The phase resources are byte-identical to the table
+above; the current supervisor AXF is
+`6596077f1f7efe218c03b98e0ac40ab560f4ebdf5d4251d79c9c48a32e839f20`.
+
+| Completed operation | Modeled guest time | Actual `key_wait(0)` calls |
+|---|---:|---:|
+| Import phase | 111.205547 s | 395 |
+| Analysis phase | 3.077606 s | 64 |
+| Whole analysis operation, including phase transitions | 115.257928 s | — |
+| Explicit cleanup | 0.757637 s | — |
+
+Every phase keyboard call has a corresponding original keyboard-service call.
+The completed phase boundaries and returns belong to the same foreground
+thread. The dynamic owner count at import entry was 3,847 bytes and at analysis
+entry was 3,767 bytes. Explicit cleanup returned zero and left zero owned bytes,
+files, blocks, directories, threads, mutexes and cleanup errors. The independent
+application invocation and outer Shell launch both returned zero, and the trace
+subsequently reached Shell's keyboard loop.
+
+The overall observer run remains incomplete: its cold one-launch command plan
+mistakenly waited for three completed launches. That counter mismatch occurred
+after the successful application return; it is not a guest file-open deadlock.
+The completed-call trace has uncompressed SHA-256
+`66754be59719ff7414f3fb6f24e82b452dbe4f9daf0500f122766cd0ea234891`.
+It proves this completed application prefix, not subsequent Core release or
+normal OFF. The earlier Core32 result used a different Runtime and starting
+state, so these timings do not establish a before/after speedup.
+
+The current standalone ARM contract separately checks cancellation in both
+phases, a poll before work starts, at most 1,024 requested CSV bytes or 4,096
+logical analysis bytes between polls, no phase I/O after cancellation, and
+complete owner cleanup. These are work bounds, not measured physical-device
+cancellation latency.
+
 ## Natural mathematical UI
 
 Visual inspection found that the Natural Math example could clip the numerator

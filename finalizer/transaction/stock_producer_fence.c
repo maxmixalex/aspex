@@ -360,7 +360,11 @@ static int32_t acquire(struct ax_stock_producer_fence* s,
     s->anchor = s->snapshot;
     s->anchored = 1;
   }
-  for (uint32_t i = 0; i < 64 && !status; ++i) {
+  for (uint32_t step = 0; step < 64 && !status; ++step) {
+    /* The power-live LCD timer keeps advancing while CPU IRQ delivery is
+     * masked. Disable its source before spending time sampling other owned
+     * sources. An already latched vector still fails the unchanged checks. */
+    uint32_t i = power_live ? (step == 0 ? 30u : step <= 30u ? step - 1u : step) : step;
     /* FIQ sources 32..35 are left completely untouched, including their
      * ordinary priority bytes. Routing itself is held in ICOLL_CTRL. */
     if (essential(i) || (power_live && i >= 32 && i <= 35) || !(byte(s->anchor.priority, i) & 4u))

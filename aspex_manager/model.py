@@ -9,6 +9,7 @@ import time
 from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from aspex_manager.control import prepare_control
@@ -197,12 +198,14 @@ class Model:
             rsp.wait_running(0.001)
             gate: dict[str, object] = {}
             sections = inspect(self.config.firmware.read_bytes(), gate)
-            panel.report["shutdown_profile"] = save_profile.verify(rsp, sections)
+            revision = save_profile.select_revision(sections)
+            selected = save_profile.binding(revision)
+            panel.report["shutdown_profile"] = save_profile.verify(rsp, sections, revision=revision)
             observer = StreamObserver(rsp, panel.out, {}, [])
             observer.begin_persistence(
-                save_profile.FUNCTIONS,
-                save_profile.CHECKPOINTS,
-                entry_guard=save_profile.live_entry_guard,
+                selected.functions,
+                selected.checkpoints,
+                entry_guard=partial(save_profile.live_entry_guard, revision=revision),
             )
             try:
                 for key in ("shift", "esc"):
@@ -241,7 +244,7 @@ class Model:
                 deadline = time.monotonic() + 180
                 while True:
                     state = observer.persistence_status()
-                    assessment = save_profile.assess(state)
+                    assessment = save_profile.assess(state, revision=revision)
                     panel.report["original_save"] = state
                     panel.report["original_save_assessment"] = assessment
                     if assessment["completed"]:

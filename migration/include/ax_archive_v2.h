@@ -79,6 +79,17 @@ int32_t ax_archive_v2_alias(const uint8_t raw_sfn[32], uint8_t alias[30], uint32
 int32_t ax_archive_v2_classify(const uint8_t raw_sfn[32], const uint8_t* const* lfn, uint32_t count,
                                struct ax_archive_v2_names*);
 int32_t ax_archive_v2_identity_decode(const void*, uint32_t, struct ax_archive_v2_identity*);
+/* Explicit directory metadata only: size zero, a nonzero data cluster and
+ * directory attribute are required. The regular-file decoders and OPEN/SEAL
+ * still reject it. This does not prove a child handle, its parent, FAT chain,
+ * enumeration completeness, or permission to remove a directory. */
+int32_t ax_archive_directory_classify(const uint8_t[32], const uint8_t* const*, uint32_t,
+                                      struct ax_archive_v2_names*);
+int32_t ax_archive_directory_identity_decode(const void*, uint32_t, struct ax_archive_v2_identity*);
+int32_t ax_archive_directory_identity_encode(uint32_t ordinal, const uint8_t entry[40],
+                                             const struct ax_archive_v2_slot*, uint32_t slot_count,
+                                             uint32_t boundary_kind, void*, uint32_t capacity,
+                                             uint32_t* written);
 int32_t ax_archive_v2_open_decode(const void*, uint32_t, const struct ax_archive_v2_identity*,
                                   struct ax_archive_v2_open*);
 int32_t ax_archive_v2_scope_decode(const void*, uint32_t, struct ax_archive_v2_scope*);

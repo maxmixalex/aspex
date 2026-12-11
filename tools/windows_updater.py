@@ -16,6 +16,7 @@ import re
 import struct
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Protocol
@@ -471,9 +472,17 @@ class WindowsReadOnly:
     """
 
     def __init__(
-        self, endpoint: Endpoint, journal: EventJournal, api: ReadApi | None = None
+        self,
+        endpoint: Endpoint,
+        journal: EventJournal,
+        api: ReadApi | None = None,
+        *,
+        owner_check: Callable[[], None] | None = None,
     ) -> None:
         endpoint.validate()
+        self._owner_check = owner_check
+        if owner_check is not None:
+            owner_check()
         self._journal = journal
         if api is None:
             from tools.windows_updater_worker import WindowsReadWorker
@@ -518,6 +527,8 @@ class WindowsReadOnly:
     def _read(self, cdb: bytes, length: int) -> bytes:
         try:
             read_command(cdb, length)
+            if self._owner_check is not None:
+                self._owner_check()
             self._check()
             assert self._handle is not None
             request: dict[str, object] = {

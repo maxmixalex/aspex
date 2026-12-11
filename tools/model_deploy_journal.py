@@ -2,7 +2,8 @@
 
 A Windows record does not authorize transport by itself: the physical adapter
 requires an independent exact-device/job/backup admission. Both contexts derive
-only one C123 extent at a time and refuse exact-stock/Bootstrap removal.
+only one C123 extent at a time. Exact-stock removal additionally requires the
+complete immutable terminal USB proof; a normal Bootstrap receipt cannot do it.
 """
 
 from __future__ import annotations
@@ -219,6 +220,9 @@ class Batch:
 
 @dataclass(frozen=True)
 class TargetProof:
+    # For a normal installation these are the image and Bootstrap receipts.
+    # For exact-stock restoration they hold the derived target receipt and
+    # complete terminal evidence; their fixed journal names remain compatible.
     image_receipt: bytes
     bootstrap_receipt: bytes
 
@@ -229,10 +233,29 @@ class TargetProof:
         }
 
 
-def validate_target_proof(target: bytes, identity: FirmwareIdentity, proof: TargetProof) -> None:
+def validate_target_proof(
+    target: bytes,
+    identity: FirmwareIdentity,
+    proof: TargetProof,
+    *,
+    base: bytes | None = None,
+    context: Context = "model",
+) -> int | None:
     """Recognize the retained Bootstrap build family, not arbitrary code semantics."""
     if identity["exact_original_image"]:
-        raise ValueError("Journal V1 refuses exact-stock targets and Bootstrap removal")
+        from tools.stock_restore import validate
+
+        if base is None:
+            raise ValueError("Exact-stock restoration requires its immutable terminal image")
+        restored = validate(
+            base, target, proof.image_receipt, proof.bootstrap_receipt, context=context
+        )
+        if (
+            restored["revision"] != identity["revision"]
+            or restored["profile_sha256"] != identity["profile_sha256"]
+        ):
+            raise ValueError("Stock-restoration firmware binding differs")
+        return int_value(restored["span_bytes"])
     if max(len(proof.image_receipt), len(proof.bootstrap_receipt)) > MAX_SPAN:
         raise ValueError("Oversized target build receipts")
     image = decode_object(proof.image_receipt)
@@ -325,6 +348,7 @@ def validate_target_proof(target: bytes, identity: FirmwareIdentity, proof: Targ
         wanted = prefix + struct.pack("<I", entry)
         if hvmi[va - binding.hvmi_base : va - binding.hvmi_base + len(wanted)] != wanted:
             raise ValueError("Target does not contain the exact recognized Bootstrap veneers")
+    return None
 
 
 @dataclass(frozen=True)
@@ -389,11 +413,19 @@ def bind_job(
         raise ValueError("Incomplete Windows identity and backup bindings")
     proposed = plan(base, target)
     if proposed["target"]["exact_original_image"]:
-        raise ValueError("Journal V1 refuses exact-stock targets and Bootstrap removal")
-    validate_target_proof(target, proposed["target"], proof)
+        from tools.stock_restore import PROOF_SCHEMA
+
+        if decode_object(proof.image_receipt).get("schema") != PROOF_SCHEMA:
+            raise ValueError("Exact-stock targets require the separate terminal restoration proof")
+    restored_span = validate_target_proof(
+        target, proposed["target"], proof, base=base, context=context
+    )
     if base[20:28] != target[20:28] or base[32:96] != target[32:96]:
         raise ValueError("Different SB header policy")
-    span = ((max(len(base), len(target)) + SECTOR_BYTES - 1) // SECTOR_BYTES) * SECTOR_BYTES
+    span = (
+        restored_span
+        or ((max(len(base), len(target)) + SECTOR_BYTES - 1) // SECTOR_BYTES) * SECTOR_BYTES
+    )
     if not 0 < span <= MAX_SPAN:
         raise ValueError("Journal V1 supports system spans up to 32 MiB")
     for group in (bindings, seed):
@@ -445,6 +477,8 @@ def bind_job(
     }
     if context == "windows":
         record["requires_independent_physical_admission"] = True
+    if restored_span is not None:
+        record["stock_restoration"] = decode_object(proof.image_receipt)
     return BoundJob(
         canonical(record), table, before, desired, target, drives, tuple(batches), context
     )

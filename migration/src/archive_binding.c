@@ -1,4 +1,5 @@
 #include "ax_archive_binding.h"
+#include "ax_archive_tree.h"
 #include "aspex_boot.h"
 #include "ax_sha256.h"
 #if defined(ASPEX_MAINTENANCE_MODULE)
@@ -51,7 +52,8 @@ static int identity_digest(const struct ax_archive_v2_identity* id, uint8_t outp
   return 1;
 }
 static int32_t assess_fields(const struct ax_archive_v2_identity* id, const uint8_t raw_sfn[32],
-                             int32_t selected, const struct ax_archive_binding_snapshot* s) {
+                             int32_t selected, const struct ax_archive_binding_snapshot* s,
+                             const uint32_t* previous) {
   /* Pin the original resident pool before computing a descriptor address. */
   if (s->descriptor < 0 || s->directory < 0 || s->descriptor == s->directory ||
       s->descriptor != selected || s->count != AX_ARCHIVE_BINDING_HANDLES ||
@@ -69,8 +71,9 @@ static int32_t assess_fields(const struct ax_archive_v2_identity* id, const uint
                      (uint32_t)s->slot.raw[20] << 16 | (uint32_t)s->slot.raw[21] << 24;
   if (h[0] != 1 || (h[1] & 128u) || h[2] != 1 || get32(h + 4) != cluster ||
       get32(h + 12) != cluster || get32(h + 8) || get32(h + 20) ||
-      get32(h + 28) != s->slot.token_low || get32(h + 32) >= 4096u ||
-      (((uint32_t)h[1] << 12) | get32(h + 32)) != s->slot.token_high || get32(h + 40) != id->size)
+      get32(h + 28) != (previous ? previous[0] : s->slot.token_low) || get32(h + 32) >= 4096u ||
+      (((uint32_t)h[1] << 12) | get32(h + 32)) != (previous ? previous[1] : s->slot.token_high) ||
+      get32(h + 40) != id->size)
     return AX_ARCHIVE_V2_E_BINDING;
   return 0;
 }
@@ -86,7 +89,7 @@ static int32_t assess(const void* identity, uint32_t identity_bytes, const void*
   if (status)
     return status;
   int32_t selected = observed.selected_kind == 1 ? observed.long_result : observed.alias_result;
-  return assess_fields(id, (const uint8_t*)identity + 112u, selected, s);
+  return assess_fields(id, (const uint8_t*)identity + 112u, selected, s, 0);
 }
 
 int32_t ax_archive_binding_join_identity(const void* data, uint32_t bytes,
@@ -102,6 +105,11 @@ int32_t ax_archive_binding_join_identity(const void* data, uint32_t bytes,
   copy(joined.raw_sfn, (const uint8_t*)data + 112u, 32);
   if (!identity_digest(&id, joined.identity_fingerprint))
     return AX_ARCHIVE_V2_E_FORMAT;
+  if (id.sfn_slot && id.slot_count > 1) {
+    joined.previous[0] = get32((const uint8_t*)data + 152);
+    joined.previous[1] = get32((const uint8_t*)data + 156);
+    joined.previous_index = get32((const uint8_t*)data + 144);
+  }
   joined.stage = 1;
   copy(identity, &id, sizeof id);
   copy(output, &joined, sizeof joined);
@@ -131,24 +139,43 @@ int32_t ax_archive_binding_join_open(const void* data, uint32_t bytes,
   copy(joined, &next, sizeof next);
   return 0;
 }
-int32_t ax_archive_binding_encode(const void* identity, uint32_t identity_bytes, const void* open,
-                                  uint32_t open_bytes, const struct ax_archive_binding_snapshot* s,
-                                  void* output, uint32_t capacity, uint32_t* written) {
+static int32_t encode(const void* identity, uint32_t identity_bytes, const void* open,
+                      uint32_t open_bytes, const struct ax_archive_binding_snapshot* s,
+                      void* output, uint32_t capacity, uint32_t* written,
+                      const struct ax_archive_tree_scope* scope) {
   if (!written)
     return AX_ARCHIVE_V2_E_ARGUMENT;
   *written = 0;
-  if (!output)
+  if (!output || !identity || !open || !s)
     return AX_ARCHIVE_V2_E_ARGUMENT;
   if (capacity < AX_ARCHIVE_BINDING_BYTES)
     return AX_ARCHIVE_V2_E_RANGE;
   struct ax_archive_v2_identity id;
-  int32_t status = assess(identity, identity_bytes, open, open_bytes, s, &id);
+  int32_t status;
+  if (scope) {
+    struct ax_archive_binding_join joined;
+    struct ax_archive_v2_open observed;
+    status = ax_archive_binding_join_identity(identity, identity_bytes, &id, &joined);
+    if (!status)
+      status = ax_archive_v2_open_decode(open, open_bytes, &id, &observed);
+    if (!status &&
+        (scope->first_cluster < 2 || !scope->depth || !scope->id ||
+         scope->descriptor != s->directory || scope->descriptor < 2 || s->descriptor < 2 ||
+         id.sfn_slot < 2 || id.slot_count < 2 || joined.previous_index != id.sfn_slot - 1))
+      status = AX_ARCHIVE_V2_E_BINDING;
+    if (!status)
+      status =
+          assess_fields(&id, (const uint8_t*)identity + 112,
+                        observed.selected_kind == 1 ? observed.long_result : observed.alias_result,
+                        s, joined.previous);
+  } else
+    status = assess(identity, identity_bytes, open, open_bytes, s, &id);
   if (status)
     return status;
   uint8_t data[AX_ARCHIVE_BINDING_BYTES] = {0};
-  copy(data, "AXHNDL01", 8);
+  copy(data, scope ? "AXHNDL02" : "AXHNDL01", 8);
   const uint32_t fields[] = {sizeof data,
-                             1,
+                             scope ? 2u : 1u,
                              AX_BOOT_REVISION,
                              id.ordinal,
                              (uint32_t)s->directory,
@@ -175,15 +202,16 @@ int32_t ax_archive_binding_encode(const void* identity, uint32_t identity_bytes,
   return 0;
 }
 static int32_t decode_snapshot(const void* data, uint32_t bytes, int32_t directory,
-                               struct ax_archive_binding_snapshot* output) {
+                               struct ax_archive_binding_snapshot* output, uint32_t version) {
   if (!data || !output)
     return AX_ARCHIVE_V2_E_ARGUMENT;
   if (bytes != AX_ARCHIVE_BINDING_BYTES)
     return AX_ARCHIVE_V2_E_RANGE;
   const uint8_t* p = data;
-  if (!same(p, "AXHNDL01", 8) || get32(p + 8) != bytes || get32(p + 12) != 1 ||
-      get32(p + 16) != AX_BOOT_REVISION || directory < 0 || get32(p + 24) != (uint32_t)directory ||
-      get32(p + 28) > 0x7fffffffu || get32(p + 76) || get32(p + 156))
+  if (!same(p, version == 2 ? "AXHNDL02" : "AXHNDL01", 8) || get32(p + 8) != bytes ||
+      get32(p + 12) != version || get32(p + 16) != AX_BOOT_REVISION || directory < 0 ||
+      get32(p + 24) != (uint32_t)directory || get32(p + 28) > 0x7fffffffu || get32(p + 76) ||
+      get32(p + 156))
     return AX_ARCHIVE_V2_E_FORMAT;
   struct ax_archive_binding_snapshot s = {.directory = directory,
                                           .descriptor = (int32_t)get32(p + 28),
@@ -210,7 +238,7 @@ int32_t ax_archive_binding_decode(const void* data, uint32_t bytes, const void* 
   if (!identity || !open || !output)
     return AX_ARCHIVE_V2_E_ARGUMENT;
   struct ax_archive_binding_snapshot s;
-  int32_t status = decode_snapshot(data, bytes, directory, &s);
+  int32_t status = decode_snapshot(data, bytes, directory, &s, 1);
   if (status)
     return status;
   const uint8_t* p = data;
@@ -237,11 +265,55 @@ int32_t ax_archive_binding_decode_joined(const void* data, uint32_t bytes,
   if (joined->stage != 2 || !same_identity(id, joined))
     return AX_ARCHIVE_V2_E_BINDING;
   struct ax_archive_binding_snapshot s;
-  int32_t status = decode_snapshot(data, bytes, directory, &s);
+  int32_t status = decode_snapshot(data, bytes, directory, &s, 1);
   if (status)
     return status;
   const uint8_t* p = data;
-  status = assess_fields(id, joined->raw_sfn, joined->selected, &s);
+  status = assess_fields(id, joined->raw_sfn, joined->selected, &s, 0);
+  if (!status && (get32(p + 20) != id->ordinal || !same(p + 160, id->sha256, 32) ||
+                  !same(p + 192, joined->open_sha256, 32)))
+    status = AX_ARCHIVE_V2_E_BINDING;
+  if (!status)
+    copy(output, &s, sizeof s);
+  return status;
+}
+
+int32_t ax_archive_binding_encode(const void* identity, uint32_t identity_bytes, const void* open,
+                                  uint32_t open_bytes, const struct ax_archive_binding_snapshot* s,
+                                  void* output, uint32_t capacity, uint32_t* written) {
+  return encode(identity, identity_bytes, open, open_bytes, s, output, capacity, written, 0);
+}
+int32_t ax_archive_tree_binding_encode(const void* identity, uint32_t identity_bytes,
+                                       const void* open, uint32_t open_bytes,
+                                       const struct ax_archive_binding_snapshot* s,
+                                       const struct ax_archive_tree_scope* scope, void* output,
+                                       uint32_t capacity, uint32_t* written) {
+  if (!scope) {
+    if (written)
+      *written = 0;
+    return AX_ARCHIVE_V2_E_ARGUMENT;
+  }
+  return encode(identity, identity_bytes, open, open_bytes, s, output, capacity, written, scope);
+}
+int32_t ax_archive_tree_binding_decode_joined(const void* data, uint32_t bytes,
+                                              const struct ax_archive_v2_identity* id,
+                                              const struct ax_archive_binding_join* joined,
+                                              const struct ax_archive_tree_scope* scope,
+                                              struct ax_archive_binding_snapshot* output) {
+  if (!id || !joined || !scope || !output)
+    return AX_ARCHIVE_V2_E_ARGUMENT;
+  if (joined->stage != 2 || !same_identity(id, joined) || !scope->id || !scope->depth ||
+      scope->first_cluster < 2 || scope->descriptor < 2 || id->sfn_slot < 2 || id->slot_count < 2 ||
+      joined->previous_index != id->sfn_slot - 1)
+    return AX_ARCHIVE_V2_E_BINDING;
+  struct ax_archive_binding_snapshot s;
+  int32_t status = decode_snapshot(data, bytes, scope->descriptor, &s, 2);
+  if (status)
+    return status;
+  if (s.descriptor < 2)
+    return AX_ARCHIVE_V2_E_BINDING;
+  const uint8_t* p = data;
+  status = assess_fields(id, joined->raw_sfn, joined->selected, &s, joined->previous);
   if (!status && (get32(p + 20) != id->ordinal || !same(p + 160, id->sha256, 32) ||
                   !same(p + 192, joined->open_sha256, 32)))
     status = AX_ARCHIVE_V2_E_BINDING;

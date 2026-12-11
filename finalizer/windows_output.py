@@ -36,6 +36,20 @@ from tools.usb_journal import EventJournal
 from tools.windows_updater import Endpoint, StorageApi, port_key, sha
 
 
+class WorkerOwner(Protocol):
+    _exit_confirmed: bool
+
+    def confirm_exit(self) -> bool: ...
+
+
+class UnconfirmedWorkerExitError(OSError):
+    """Retain the original operation thread and all owners until actual exit."""
+
+    def __init__(self, owner: WorkerOwner) -> None:
+        self.owner = owner
+        super().__init__("Worker has not exited; all operation owners are retained")
+
+
 class _Pipe(Protocol):
     def send_bytes(self, data: bytes) -> None: ...
     def recv_bytes(self, maxlength: int) -> bytes: ...
@@ -383,6 +397,8 @@ class WindowsFeatures:
         self._sequence = 0
         self._failed = False
         self._closed = False
+        self._exit_confirmed = True
+        self._shutdown_started = False
         self._job = _Job()
         self._process: BaseProcess | None = None
         self._pipe: _Pipe | None = None
@@ -393,6 +409,7 @@ class WindowsFeatures:
             self._pipe = parent
             process = context.Process(target=_worker, args=(child, endpoint), daemon=True)
             self._process, self._pipe = process, parent
+            self._exit_confirmed = False
             process.start()
             child.close()
             if process.pid is None:
@@ -403,12 +420,29 @@ class WindowsFeatures:
                 [{"kind": "finalizer-worker-assigned", "endpoint": asdict(endpoint)}],
             )
             self._exchange(b"O", 0, 10000)
-        except BaseException:
+        except BaseException as error:
             if child is not None:
                 child.close()
             self._failed = True
-            self._shutdown(False)
+            if not isinstance(error, UnconfirmedWorkerExitError):
+                self._shutdown(False)
             raise
+
+    def confirm_exit(self) -> bool:
+        """Observe actual child exit on its owner thread, without another USB command."""
+        if threading.get_ident() != self._owner or not self._failed:
+            raise OSError("Only the faulted finalizer owner may confirm exit")
+        if self._closed:
+            return True
+        process = self._process
+        if not self._exit_confirmed:
+            if process is None or process.pid is None:
+                raise OSError("Spawned finalizer has no observable process identity")
+            if process.is_alive() or process.exitcode is None:
+                return False
+            self._exit_confirmed = True
+        self._shutdown(False)
+        return True
 
     def _require(self) -> None:
         if self._closed or self._failed or threading.get_ident() != self._owner:
@@ -483,6 +517,9 @@ class WindowsFeatures:
             return
         process = self._process
         try:
+            if self._shutdown_started and not self._exit_confirmed:
+                raise UnconfirmedWorkerExitError(self)
+            self._shutdown_started = True
             if process is not None and process.pid is not None:
                 if not graceful and process.is_alive():
                     process.terminate()
@@ -490,10 +527,11 @@ class WindowsFeatures:
                 if process.is_alive():
                     self._job.close()  # Kernel owns cancellation and buffer teardown.
                     process.join(1)
-                if process.is_alive():
+                if process.is_alive() or process.exitcode is None:
                     raise OSError(
                         "Finalizer worker has not exited; retain owner and partial evidence"
                     )
+                self._exit_confirmed = True
                 if graceful and process.exitcode != 0:
                     raise OSError(f"Finalizer worker exit {process.exitcode}; no success receipt")
                 if graceful:
@@ -501,12 +539,18 @@ class WindowsFeatures:
                         "transactions", [{"kind": "finalizer-worker-closed", "exit_code": 0}]
                     )
                 process.close()
+                self._process = None
+            if not self._exit_confirmed:
+                raise OSError("Spawned finalizer has no confirmed termination")
             if self._pipe is not None:
                 self._pipe.close()
+                self._pipe = None
             self._job.close()
             self._closed = True
-        except BaseException:
+        except BaseException as error:
             self._failed = True
+            if not self._exit_confirmed:
+                raise UnconfirmedWorkerExitError(self) from error
             raise
 
     def set_report(self, kind: int, ident: int, data: bytes, timeout_ms: int = 2000) -> int:

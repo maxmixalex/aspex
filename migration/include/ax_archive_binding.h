@@ -29,6 +29,7 @@ struct ax_archive_binding_join {
   uint8_t raw_sfn[32], identity_fingerprint[32], open_sha256[32];
   int32_t selected;
   uint32_t stage;
+  uint32_t previous_index, previous[2];
 };
 int32_t ax_archive_binding_join_identity(const void*, uint32_t bytes,
                                          struct ax_archive_v2_identity*,
@@ -61,4 +62,17 @@ int32_t ax_archive_binding_encode(const void* identity, uint32_t identity_bytes,
 int32_t ax_archive_binding_decode(const void*, uint32_t bytes, const void* identity,
                                   uint32_t identity_bytes, const void* open, uint32_t open_bytes,
                                   int32_t directory, struct ax_archive_binding_snapshot*);
+/* v4 child scopes bind the original read-only opener's previous-slot cursor.
+ * The scope and identity (including that actual prior raw slot) are mandatory;
+ * root/v3 APIs above retain exact SFN-token equality. No arithmetic token offset. */
+struct ax_archive_tree_scope;
+int32_t ax_archive_tree_binding_encode(const void*, uint32_t, const void*, uint32_t,
+                                       const struct ax_archive_binding_snapshot*,
+                                       const struct ax_archive_tree_scope*, void*, uint32_t,
+                                       uint32_t*);
+int32_t ax_archive_tree_binding_decode_joined(const void*, uint32_t,
+                                              const struct ax_archive_v2_identity*,
+                                              const struct ax_archive_binding_join*,
+                                              const struct ax_archive_tree_scope*,
+                                              struct ax_archive_binding_snapshot*);
 #endif

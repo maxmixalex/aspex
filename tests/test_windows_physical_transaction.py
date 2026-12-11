@@ -10,12 +10,12 @@ import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tests.test_model_deploy_journal import PROOF, Media, fixture_bytes, synthetic_plan
 from tools import model_deploy_journal as j
 from tools.usb_journal import EventJournal
-from tools.windows_deploy import Host
+from tools.windows_deploy import Host, restoration_guard
 from tools.windows_deploy_admission import Admission
 from tools.windows_transaction_directory import WindowsDirectory
 from tools.windows_updater import Endpoint, PassThrough
@@ -40,7 +40,7 @@ def fixture() -> Iterator[tuple[j.Journal, Media, bytes, bytes, Path]]:
     with (
         tempfile.TemporaryDirectory() as temporary,
         patch.object(j, "plan", synthetic_plan),
-        patch.object(j, "validate_target_proof"),
+        patch.object(j, "validate_target_proof", return_value=None),
     ):
         path = Path(temporary)
         directory_type = WindowsDirectory if sys.platform == "win32" else j.Directory
@@ -98,6 +98,37 @@ class NativeBoundary:
 
 
 class PhysicalTransactionTests(unittest.TestCase):
+    def test_stock_restore_requires_bound_retained_user_archive_before_transport(self) -> None:
+        fields = (
+            "terminal_evidence_sha256",
+            "terminal_admission_sha256",
+            "terminal_usb_receipt_sha256",
+            "user_archive_receipt_sha256",
+        )
+        bindings = dict.fromkeys(fields, "a" * 64)
+        restored: dict[str, object] = dict(bindings)
+        restored["span_bytes"] = 16384
+        backup, archive = Mock(), Mock()
+        with self.assertRaisesRegex(ValueError, "retained complete"):
+            restoration_guard(backup, None, restored, bindings)
+        archive.verify.return_value = {"receipt_sha256": "b" * 64}
+        with self.assertRaisesRegex(ValueError, "retained user archive"):
+            restoration_guard(backup, archive, restored, bindings, expected_span_bytes=16384)
+        archive.verify.return_value = {"receipt_sha256": "a" * 64}
+        for shorter in (None, 8192):
+            with self.assertRaisesRegex(ValueError, "complete independently verified span"):
+                restoration_guard(backup, archive, restored, bindings, expected_span_bytes=shorter)
+        guard = restoration_guard(backup, archive, restored, bindings, expected_span_bytes=16384)
+        archive.check.side_effect = OSError("Archive identity changed")
+        with fixture() as (record, media, _, _, path):
+            api = NativeBoundary(record, media)
+            (path / "trace").mkdir()
+            with self.assertRaisesRegex(OSError, "Archive identity changed"):
+                Host(ENDPOINT, api, BINDINGS, guard, EventJournal(path / "trace"), record, api)
+            self.assertFalse(media.writes)
+            self.assertFalse(media.events)
+        backup.check.assert_called()
+
     def host(self, record: j.Journal, media: Media, path: Path) -> tuple[Host, NativeBoundary]:
         api = NativeBoundary(record, media)
         (path / "trace").mkdir()

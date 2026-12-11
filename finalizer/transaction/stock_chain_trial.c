@@ -12,6 +12,10 @@
 #include "ax_stock_producer_fence.h"
 #endif
 #include "stock_journal_native.h"
+#ifdef ASPEX_STOCK_TREE_TRIAL
+int32_t ax_stock_tree_trial(struct ax_stock_chain*, struct ax_stock_producer_fence*,
+                            struct ax_stock_chain_link*, uint32_t, const uint8_t[32]);
+#endif
 
 /* Natural early-F read-only allocation census. No journal record is created
  * and no data/metadata mutation callback is reachable. The frozen complete
@@ -173,6 +177,14 @@ int32_t ax_stock_chain_trial(void) {
     s->count = s->chain.count;
     if (recorded(4, status))
       break;
+#ifdef ASPEX_STOCK_TREE_TRIAL
+    if (directory) {
+      status = ax_stock_tree_trial(&s->chain, &ax_stock_chain_producer_fence,
+                                   ax_stock_chain_trial_links, TRIAL_LINKS, s->raw);
+      if (status)
+        break;
+    }
+#endif
     if (!directory)
       ++s->files;
   }

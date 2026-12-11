@@ -6,6 +6,48 @@ backend, with an **offline-only command line**. It does not launch the updater,
 install a driver, write a system copy, reset the device, or authorize a physical
 session. The existing model/GDB host remains a separate transport.
 
+The Manager now has a separate, independently reviewed inspection launcher for
+an **already-running** original updater. It verifies retained original raw NAND
+and the exact stock SB, discovers the unique updater at the reviewed physical
+port, and saves each actual system SB independently. It does not substitute the
+ROM Reader's `066f:3770` identity for an updater `066f:37ff` identity. Its new
+endpoint and storage identity are observations, not invented prior backup
+provenance or a write admission.
+
+## Windows entry, completion and return limits
+
+The [official Connectivity Kit help, pages 16–18](https://renkinnabe.secret.jp/wp-content/uploads/2020/12/Connkit_Help_ENU.pdf)
+documents the manufacturer's complete update workflow: disconnect calculator
+USB, start Firmware Updater on the PC, turn the calculator off, hold **ON** while
+reconnecting USB, and release ON once the application shows **Initializing**.
+The guide's **Ready** state precedes **Start**, which begins erase/write/verify.
+This is documentation of that workflow, not a verified physical Rev17818
+read-only entry procedure. The ROM Reader's battery-free ON/C route is a
+different mode and supplies no updater entry or exit evidence.
+
+| Situation | Established behavior and next step |
+| --- | --- |
+| Before inspection | Use the private inspection launcher only after the separately reviewed entry procedure. Manager cannot load or start the updater. |
+| Wrong or ambiguous device/port, changed identity, transfer failure | Stop the host operation and preserve its output and trace. Do not switch ports, format, replace drivers, or repeat acquisition to bypass the result. |
+| USB worker exit remains unconfirmed | Keep Manager running and the calculator connected while the owning thread observes actual process exit. No command or cancellation is repeated. |
+| Host reading completed and worker closed | Files are available for review. This establishes neither updater exit, normal stock restart, nor safe USB disconnection. Follow the separately reviewed return procedure. |
+
+The manufacturer's help states that disconnecting is safe after the **complete
+update** has succeeded and its application closes. It does not specify a safe
+pre-Start or post-inspection exit. The normal-OS ON+F3 reset described in the
+User Guide must not be repurposed as an updater exit. Clearing memory, choosing
+Format Data Area, pressing Start, or removing power is not an established
+recovery shortcut for this inspection. Current physical Reader INFO/STOP
+receipts do not close this updater-specific return requirement.
+
+Host data-in requests also do not prove zero NAND modification. Original-updater
+initialization/media maintenance issued program/erase operations in the existing
+model evidence. The later Rev17818 comparison replayed an identical original SB
+write sequence and matched the non-system differences; it does not establish a
+pure-read entry/exit or a physical stock restart. The Manager result therefore
+separates zero **host media-write commands** from the still-unproven initialization,
+exit and safe-disconnection facts.
+
 The distinction matters: the original updater has already performed NAND
 program/erase operations during startup in a model run before the host sent a
 media-write command. See [physical readiness](readiness.md) and the

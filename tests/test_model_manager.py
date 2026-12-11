@@ -145,6 +145,7 @@ class ModelManagerBoundaries(unittest.TestCase):
             with (
                 patch.object(model, "panel", panel),
                 patch("aspex_manager.model.inspect", return_value={}),
+                patch("aspex_manager.model.save_profile.select_revision", return_value=19148),
                 patch("aspex_manager.model.save_profile.verify", return_value={}),
                 patch("aspex_manager.model.StreamObserver", return_value=observer),
                 patch(
@@ -175,6 +176,7 @@ class ModelManagerBoundaries(unittest.TestCase):
             with (
                 patch.object(model, "panel", panel),
                 patch("aspex_manager.model.inspect", return_value={}),
+                patch("aspex_manager.model.save_profile.select_revision", return_value=19148),
                 patch("aspex_manager.model.save_profile.verify", return_value={}),
                 patch("aspex_manager.model.StreamObserver", return_value=observer),
                 patch.object(model.config, "save") as publish,

@@ -151,7 +151,9 @@ class SupervisorTests(unittest.TestCase):
         self.assertFalse(self.context.process.closed)
         with self.assertRaises(OSError):
             api.identity(1)
-        self.context.process.stubborn = False
+        self.context.process.alive = False
+        self.context.process.exitcode = -9
+        self.assertTrue(api.confirm_exit())
 
     def test_late_exit_confirmation_never_repeats_cancellation_or_device_commands(self) -> None:
         api = self.connect()

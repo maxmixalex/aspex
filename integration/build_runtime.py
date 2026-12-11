@@ -63,6 +63,8 @@ SOURCES = [
     "services/src/maintenance.c",
     "services/src/archive.c",
     "services/src/archive_v2.c",
+    "services/src/archive_tree.c",
+    "migration/src/archive_tree.c",
     "migration/src/archive_v2.c",
     "migration/src/archive_binding.c",
     "bootstrap/src/sha256.c",
@@ -92,6 +94,8 @@ MIGRATION_SHELL_SOURCES = {
 MAINTENANCE_SOURCES = {
     "services/src/archive.c",
     "services/src/archive_v2.c",
+    "services/src/archive_tree.c",
+    "migration/src/archive_tree.c",
     "migration/src/archive_v2.c",
     "migration/src/archive_binding.c",
     "storage/src/usb_msc19148.c",

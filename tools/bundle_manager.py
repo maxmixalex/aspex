@@ -31,6 +31,8 @@ from pathlib import Path, PureWindowsPath
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from aspex_manager import VERSION
+from aspex_manager.inspection import SOURCE_FILES as INSPECTION_SOURCE_FILES
+from aspex_manager.inspection import source_identity as inspection_source_identity
 from runtime.tools.axf import ARCH, FIELDS, HEADER, MAGIC, PLATFORM, checksum, encode_metadata
 from tools.bundle_platform import ARCHIVE_HOST_FILES
 from tools.json_data import decode_object, object_value
@@ -38,10 +40,18 @@ from tools.native_licenses import collect as collect_native_licenses
 from tools.native_licenses import verify_archive_licenses
 from tools.release import source_identity
 from tools.windows_bundle import build_environment, spec_source
+from tools.windows_deploy_admission import SOURCE_FILES as UPDATER_SOURCE_FILES
+from tools.windows_deploy_admission import source_identity as updater_source_identity
 
 ROOT = Path(__file__).resolve().parents[1]
 RECOVERY_HOST_FILES = (
+    "aspex_manager/inspection.py",
+    "aspex_manager/ownership.py",
+    "tools/windows_updater_inspection.py",
     "aspex_manager/recovery.py",
+    "aspex_manager/lifecycle.py",
+    "aspex_manager/restoration.py",
+    "tools/windows_archive.py",
     "finalizer/admission.py",
     "finalizer/continue_finalizer.py",
     "finalizer/output_host.py",
@@ -52,6 +62,7 @@ RECOVERY_HOST_FILES = (
     "finalizer/name_evidence.py",
     "migration/terminal_receipt.py",
     "firmware/sb_gate.py",
+    "tools/stock_restore.py",
 )
 EXCLUDED_MODULES = (
     "pytest",
@@ -93,6 +104,10 @@ elif sys.argv[1:] == ["--aspex-bundle-recovery-check"]:
     from aspex_manager.recovery import exact_image
     from finalizer.admission import parse
     from firmware.sb_gate import aes
+    from firmware.compatibility import profile_path
+    from aspex_manager.inspection import source_identity as inspection_source_identity
+    from tools.windows_deploy_admission import source_identity as updater_source_identity
+    import hashlib
     try:
         exact_image(Path("must-not-be-opened"), "invalid")
     except ValueError:
@@ -107,7 +122,10 @@ elif sys.argv[1:] == ["--aspex-bundle-recovery-check"]:
         raise RuntimeError("Empty immutable admission was accepted")
     assert aes(bytes(16), bytes(16), bytes(16), True).hex() == "66e94bd4ef8a2c3b884cfa59ca342b2e"
     print(json.dumps({"recovery_imports": True, "invalid_inputs_refused": True,
-                      "sb_crypto": True, "usb_executed": False}))
+                      "sb_crypto": True, "usb_executed": False,
+                      "inspection_source_sha256": inspection_source_identity(),
+                      "updater_source_sha256": updater_source_identity(),
+                      "physical_profiles": {str(revision): hashlib.sha256(profile_path(revision).read_bytes()).hexdigest() for revision in (17818, 19148)}}))
 else:
     from aspex_manager.__main__ import main
     raise SystemExit(main())
@@ -146,6 +164,12 @@ def smoke(executable: Path) -> dict[str, object]:
         "invalid_inputs_refused": True,
         "sb_crypto": True,
         "usb_executed": False,
+        "inspection_source_sha256": inspection_source_identity(),
+        "updater_source_sha256": updater_source_identity(),
+        "physical_profiles": {
+            str(revision): digest(ROOT / "firmware" / "profiles" / f"rev{revision}.json")
+            for revision in (17818, 19148)
+        },
     }:
         raise RuntimeError("The frozen recovery evidence path failed")
     process = subprocess.Popen(
@@ -314,6 +338,35 @@ def copy_licenses(destination: Path) -> dict[str, str]:
     return versions
 
 
+def maintained_source_files() -> tuple[str, ...]:
+    """Raw files read by frozen receipt/permit verification must accompany its code."""
+    return tuple(
+        sorted(
+            {
+                *INSPECTION_SOURCE_FILES,
+                *UPDATER_SOURCE_FILES,
+                *ARCHIVE_HOST_FILES,
+                *RECOVERY_HOST_FILES,
+                "aspex_manager/app_transfer.py",
+                "aspex_manager/archive.py",
+                "aspex_manager/protocol.py",
+                "runtime/tools/axf.py",
+                "emulator/app_restore.py",
+                "firmware/profiles/rev17818.json",
+                "firmware/profiles/rev19148.json",
+            }
+        )
+    )
+
+
+def verify_maintained_sources(bundle: zipfile.ZipFile) -> None:
+    names = set(bundle.namelist())
+    for relative in maintained_source_files():
+        member = "AspexManager/_internal/" + relative
+        if member not in names or bundle.read(member) != (ROOT / relative).read_bytes():
+            raise ValueError(f"Missing or changed maintained host source: {relative}")
+
+
 def verify_archive(archive: Path, target_os: str) -> dict[str, object]:
     """Start the distributed files after extraction into a separate directory."""
     with (
@@ -326,27 +379,7 @@ def verify_archive(archive: Path, target_os: str) -> dict[str, object]:
         native_licenses = verify_archive_licenses(bundle)
         # App restore records these exact sources before starting the model.
         # Frozen Python modules alone do not satisfy that on-disk contract.
-        for relative in (
-            "aspex_manager/app_transfer.py",
-            "aspex_manager/archive.py",
-            "aspex_manager/protocol.py",
-            "runtime/tools/axf.py",
-            "emulator/app_restore.py",
-            *ARCHIVE_HOST_FILES,
-            *RECOVERY_HOST_FILES,
-            "aspex_manager/deployment.py",
-            "tools/windows_deploy.py",
-            "tools/windows_deploy_admission.py",
-            "tools/windows_existing_backup.py",
-            "tools/windows_backup.py",
-            "tools/windows_updater_transaction.py",
-            "tools/windows_updater_worker.py",
-            "tools/windows_transaction_directory.py",
-            "tools/model_deploy_journal.py",
-        ):
-            member = "AspexManager/_internal/" + relative
-            if member not in names or bundle.read(member) != (ROOT / relative).read_bytes():
-                raise ValueError(f"Missing or changed maintained host source: {relative}")
+        verify_maintained_sources(bundle)
         for item in bundle.infolist():
             path = Path(item.filename)
             if path.is_absolute() or ".." in path.parts or path.parts[0] != "AspexManager":

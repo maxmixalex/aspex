@@ -13,13 +13,15 @@ import json
 import os
 import struct
 import zlib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
 
 from finalizer.admission import Admission, validate_control_proof
 from migration.msc_format import sync_directory
 from migration.removal_protocol import Binding
-from tools.json_data import list_value, load_object, object_value, str_value
+from tools.json_data import decode_object, list_value, object_value, str_value
+from tools.model_deploy_journal import JournalDirectory
 
 MAGIC = 0x314F4641
 FEATURE_BYTES = 1057
@@ -210,15 +212,16 @@ def read_output(transport: Features, admission: Admission, output: Path) -> dict
     return verify_output(output, admission)
 
 
-def verify_output(output: Path, admission: Admission) -> dict[str, object]:
+def verify_bytes(
+    read: Callable[[str], bytes], names: set[str], admission: Admission
+) -> dict[str, object]:
     """Reopen payloads and independently replay all seven exact feature exchanges."""
     sizes = {"info.bin": 192, "terminal.bin": 1024, "control-proof.bin": 1024}
-    if {p.name for p in output.iterdir()} != {*sizes, "feature-wire.json", "receipt.json"}:
+    if names != {*sizes, "feature-wire.json", "receipt.json"}:
         raise ValueError("Unexpected terminal evidence directory members")
-    wire_path = output / "feature-wire.json"
-    if wire_path.is_symlink() or wire_path.stat().st_size > 65536:
+    wire = read("feature-wire.json")
+    if len(wire) > 65536:
         raise ValueError("Invalid terminal feature wire file")
-    wire = wire_path.read_bytes()
     rows = [object_value(item) for item in list_value(json.loads(wire))]
     if len(rows) != 7:
         raise ValueError("Incomplete terminal feature exchange log")
@@ -246,18 +249,67 @@ def verify_output(output: Path, admission: Admission) -> dict[str, object]:
     files, facts = read_evidence(session, admission)
     session.exchange(3)
     for name, data in files.items():
+        if read(name) != data:
+            raise ValueError("External evidence differs from both actual USB reads")
+    expected = receipt_for(admission, files, facts, wire)
+    raw = read("receipt.json")
+    if len(raw) > 16384 or decode_object(raw) != expected or read("feature-wire.json") != wire:
+        raise ValueError("Terminal receipt or feature wire changed")
+    return expected
+
+
+def verify_output(output: Path, admission: Admission) -> dict[str, object]:
+    def read(name: str) -> bytes:
         path = output / name
-        if path.is_symlink() or path.stat().st_size != sizes[name]:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
             raise ValueError("Invalid terminal evidence file")
         with path.open("r+b") as stream:
             os.fsync(stream.fileno())
-        if path.read_bytes() != data:
-            raise ValueError("External evidence differs from both actual USB reads")
+            data = stream.read(65537)
+        if len(data) > 65536:
+            raise ValueError("Terminal evidence file changed extent")
+        return data
+
+    result = verify_bytes(read, {p.name for p in output.iterdir()}, admission)
     sync_directory(output)
-    expected = receipt_for(admission, files, facts, wire)
-    receipt_path = output / "receipt.json"
-    if receipt_path.is_symlink() or receipt_path.stat().st_size > 16384:
-        raise ValueError("Invalid terminal receipt file")
-    if load_object(receipt_path) != expected or wire_path.read_bytes() != wire:
-        raise ValueError("Terminal receipt or feature wire changed")
-    return expected
+    return result
+
+
+def verify_owned_output(directory: JournalDirectory, admission: Admission) -> dict[str, object]:
+    return verify_bytes(directory.read, set(directory.names()) - {".lock"}, admission)
+
+
+def read_owned_output(
+    transport: Features, admission: Admission, directory: JournalDirectory
+) -> dict[str, object]:
+    """Use the existing retained native immutable store for Windows publication.
+
+    Its publish method flushes, renames without replacement and reopens each
+    exact file identity before returning. STOP follows all payload publication.
+    The parent retains this owner if native worker exit is not yet confirmed.
+    """
+    if set(directory.names()) - {".lock"}:
+        raise ValueError("A new empty terminal evidence directory is required")
+    session = OutputSession(transport)
+    failure: BaseException | None = None
+    try:
+        files, facts = read_evidence(session, admission)
+        for name, data in files.items():
+            directory.publish(name, data)
+        if any(directory.read(name) != data for name, data in files.items()):
+            raise ValueError("Reopened terminal evidence differs")
+        session.exchange(3)
+    except BaseException as error:
+        failure = error
+        raise
+    finally:
+        wire = (json.dumps(session.trace, sort_keys=True, separators=(",", ":")) + "\n").encode()
+        try:
+            directory.publish("feature-wire.json", wire)
+        except BaseException as publication_error:
+            if failure is not None:
+                raise failure from publication_error
+            raise
+    receipt = receipt_for(admission, files, facts, wire)
+    directory.publish("receipt.json", (json.dumps(receipt, sort_keys=True) + "\n").encode())
+    return verify_owned_output(directory, admission)

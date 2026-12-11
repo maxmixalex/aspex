@@ -44,6 +44,12 @@ STOCK_CHAIN_SOURCES = (
     "finalizer/transaction/stock_chain_native.c",
     "finalizer/transaction/stock_chain_trial.c",
 )
+STOCK_TREE_SOURCES = (
+    "finalizer/transaction/stock_tree_trial.c",
+    "migration/src/archive_directory.c",
+    "migration/src/archive_directory_native.c",
+    "migration/src/archive_fs_owner_native.c",
+)
 STOCK_BOOT_QUIET_SOURCES = (
     "finalizer/transaction/stock_boot_quiet.c",
     "finalizer/transaction/stock_boot_quiet_native.c",
@@ -149,6 +155,7 @@ def build(
     *,
     stock_journal: bool = False,
     stock_chain: bool = False,
+    stock_tree: bool = False,
     stock_boot_quiet: bool = False,
     stock_worker_lease: bool = False,
     stock_worker_continuity: bool = False,
@@ -161,6 +168,27 @@ def build(
     model_only_finalizer: bool = False,
 ) -> dict[str, Any]:
     image_layout(revision)
+    if stock_tree and not (
+        revision == 17818
+        and stock_chain
+        and stock_boot_quiet
+        and stock_worker_continuity
+        and stock_producer_fence
+        and stock_power_live
+        and not any(
+            (
+                stock_journal,
+                stock_worker_lease,
+                native_finalizer,
+                native_output,
+                model_only_finalizer,
+            )
+        )
+    ):
+        raise ValueError(
+            "Directory observations require the complete Rev17818 read-only model scope"
+        )
+
     if model_only_finalizer and (revision != 17818 or not native_finalizer):
         raise ValueError("Model-only finalizer requires the explicit Rev17818 native entry")
     if (
@@ -235,6 +263,15 @@ def build(
             required_experimental_model={"chip_id": 0x37B00001, "nand_profile": "h27u1g8f2b-cs0"},
         )
 
+    if stock_tree:
+        report.pop("required_experimental_model", None)
+        report.update(
+            stock_tree_readonly_trial=True,
+            physical_device_admission=False,
+            physical_identity_status="model-parameters-required",
+            required_model_hardware={"chip_id": 0x37B00002, "nand_profile": "h27u1g8f2b-cs0"},
+        )
+
     def save() -> None:
         (output / "build.json").write_text(json.dumps(report, indent=2) + "\n")
 
@@ -269,6 +306,7 @@ def build(
                     if stock_journal
                     else ()
                 )
+                + (STOCK_TREE_SOURCES if stock_tree else ())
                 + (STOCK_BOOT_QUIET_SOURCES if stock_boot_quiet else ())
                 + (STOCK_WORKER_LEASE_SOURCES if stock_worker_lease else ())
                 + (STOCK_WORKER_CONTINUITY_SOURCES if stock_worker_continuity else ())
@@ -313,6 +351,8 @@ def build(
                 variant.extend(FINALIZER_MODEL_FLAGS[:2])
             elif revision != 19148:
                 variant = list(READONLY_MODEL_FLAGS)
+            if stock_tree:
+                variant.append("-DASPEX_STOCK_TREE_TRIAL=1")
             source_isa = {
                 source: "thumb"
                 if native_output and source.endswith(".c") and not source.endswith("_native.c")
@@ -530,6 +570,11 @@ def main() -> int:
         action="store_true",
         help="Bind original FIQ power handling and leave PMI runnable in the read-only trial",
     )
+    parser.add_argument(
+        "--stock-tree",
+        action="store_true",
+        help="Read-only bounded original subtree observation under the full model lease",
+    )
     parser.add_argument("--native-finalizer", action="store_true")
     parser.add_argument("--model-only-finalizer", action="store_true")
     parser.add_argument("--native-members", type=int, default=256)
@@ -541,6 +586,7 @@ def main() -> int:
         args.cc,
         stock_journal=args.stock_journal,
         stock_chain=args.stock_chain,
+        stock_tree=args.stock_tree,
         stock_boot_quiet=args.stock_boot_quiet,
         stock_worker_lease=args.stock_worker_lease,
         stock_worker_continuity=args.stock_worker_continuity,

@@ -133,7 +133,7 @@ def fixture() -> Iterator[tuple[Path, journal.Journal, Media, bytes, bytes]]:
     with (
         tempfile.TemporaryDirectory() as temporary,
         patch.object(journal, "plan", synthetic_plan),
-        patch.object(journal, "validate_target_proof"),
+        patch.object(journal, "validate_target_proof", return_value=None),
     ):
         path = Path(temporary) / "journal"
         with journal.Directory(path, create=True) as directory:
@@ -662,7 +662,7 @@ class JournalTests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as temporary,
             patch.object(journal, "plan", synthetic_plan),
-            patch.object(journal, "validate_target_proof"),
+            patch.object(journal, "validate_target_proof", return_value=None),
         ):
             with journal.Directory(Path(temporary) / "journal", create=True) as directory:
                 record = journal.Journal.create(

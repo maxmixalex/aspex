@@ -26,6 +26,7 @@ import time
 import traceback
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import TypedDict
 
@@ -713,7 +714,8 @@ def main(argv: list[str] | None = None, *, progress: Callable[[str], None] | Non
             host.observe_dispatch = args.observe_dispatch
             host.compact = True
             if imports or args.restore_app:
-                report["save_profile"] = save_profile.verify(rsp, sections)
+                save_revision = save_profile.select_revision(sections)
+                report["save_profile"] = save_profile.verify(rsp, sections, revision=save_revision)
                 observer = StreamObserver(
                     rsp,
                     out,
@@ -1302,10 +1304,11 @@ def main(argv: list[str] | None = None, *, progress: Callable[[str], None] | Non
                 assert observer is not None
                 publish_progress("Saving the original calculator workspace")
                 report["after_unplug_wait"] = wait_virtual(2000000)
+                save_binding = save_profile.binding(save_revision)
                 observer.begin_persistence(
-                    save_profile.FUNCTIONS,
-                    save_profile.CHECKPOINTS,
-                    entry_guard=save_profile.live_entry_guard,
+                    save_binding.functions,
+                    save_binding.checkpoints,
+                    entry_guard=partial(save_profile.live_entry_guard, revision=save_revision),
                 )
                 observing = True
                 # Use the original Home view so a lingering Catalog/view
@@ -1321,7 +1324,7 @@ def main(argv: list[str] | None = None, *, progress: Callable[[str], None] | Non
                 deadline = time.monotonic() + args.save_timeout
                 while True:
                     original_save = observer.persistence_status()
-                    save_assessment = save_profile.assess(original_save)
+                    save_assessment = save_profile.assess(original_save, revision=save_revision)
                     report["original_save"] = original_save
                     report["original_save_assessment"] = save_assessment
                     if save_assessment["completed"]:

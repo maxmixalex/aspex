@@ -314,7 +314,7 @@ class DirectoryTests(unittest.TestCase):
         base, target, table, before = fixture_bytes()
         with (
             patch.object(journal, "plan", synthetic_plan),
-            patch.object(journal, "validate_target_proof"),
+            patch.object(journal, "validate_target_proof", return_value=None),
         ):
             with WindowsDirectory(Path(r"C:\journal"), create=True, api=api) as directory:
                 original = journal.Journal.create(

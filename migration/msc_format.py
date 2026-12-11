@@ -140,7 +140,7 @@ def decode_begin(data: bytes) -> Begin:
     name_bytes = fields[12]
     version = fields[0]
     if (
-        version not in (1, 2, 3)
+        version not in (1, 2, 3, 4)
         or data[:8] != b"AXMSCAP" + bytes((48 + version,))
         or fields[:5] != (version, 256, 560, 4096, 1)
         or fields[5] not in SUPPORTED_REVISIONS
@@ -173,6 +173,7 @@ def decode_begin(data: bytes) -> Begin:
             1: (0x30000,),
             2: (0x30001, 0x30002),
             3: (0x30003,),
+            4: (0x30004,),
         }[version]
     ):
         raise ValueError("Archive disk and helper versions must be an exact supported pair")
@@ -208,9 +209,9 @@ def decode_complete(data: bytes) -> Complete:
         raise ValueError("Missing or truncated MSC completion record")
     fields = struct.unpack_from("<6I", data, 8)
     version = fields[0]
-    minimum_frames = 4 if version == 1 else 7
+    minimum_frames = {1: 4, 2: 7, 3: 7, 4: 11}.get(version, 7)
     if (
-        version not in (1, 2, 3)
+        version not in (1, 2, 3, 4)
         or data[:8] != b"AXMSEND" + bytes((48 + version,))
         or fields[:2] != (version, 96)
         or not BEGIN_BYTES + minimum_frames * FRAME_BYTES <= fields[2] <= MAX_BYTES
@@ -274,7 +275,7 @@ def scan_native(
     A completion record is only producer evidence. The complete stream and all
     created payloads are independently hashed; no mutable authorization results.
     """
-    if complete.format in (2, 3):
+    if complete.format in (2, 3, 4):
         from migration.msc_v2 import scan_native_v2
 
         return scan_native_v2(

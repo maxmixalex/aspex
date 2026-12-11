@@ -14,7 +14,21 @@ from tools.windows_updater import Endpoint
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_FILES = (
+    "aspex_manager/ownership.py",
     "aspex_manager/deployment.py",
+    "aspex_manager/restoration.py",
+    "tools/windows_archive.py",
+    "migration/msc_archive.py",
+    "migration/msc_format.py",
+    "migration/msc_v2.py",
+    "migration/msc_v2_records.py",
+    "migration/msc_handle_binding.py",
+    "migration/msc_tree_records.py",
+    "migration/msc_tree_stream.py",
+    "aspex_manager/lifecycle.py",
+    "aspex_manager/recovery.py",
+    "finalizer/output_host.py",
+    "finalizer/continue_finalizer.py",
     "aspex_manager/__main__.py",
     "tools/windows_deploy_admission.py",
     "tools/windows_deploy.py",
@@ -25,6 +39,7 @@ SOURCE_FILES = (
     "tools/windows_updater_transaction.py",
     "tools/windows_transaction_directory.py",
     "tools/model_deploy_journal.py",
+    "tools/stock_restore.py",
     "tools/usb_journal.py",
     "tools/json_data.py",
     "finalizer/windows_output.py",
@@ -54,7 +69,8 @@ class Admission:
         supplied = object_value(document.get("bindings"))
         if (
             document.get("schema") != "aspex.windows.physical-updater-admission.v1"
-            or document.get("operation") not in ("inspect-system-replicas", "install-or-update")
+            or document.get("operation")
+            not in ("inspect-system-replicas", "install-or-update", "restore-stock")
             or supplied != bindings
             or bindings.get("device_instance_sha256") != endpoint.instance_sha256
             or bindings.get("physical_port_sha256") != endpoint.port_sha256
@@ -111,7 +127,8 @@ class Admission:
         document = self.inspect(endpoint, bindings)
         if (
             job.context != "windows"
-            or document.get("operation") != "install-or-update"
+            or document.get("operation")
+            != ("restore-stock" if "stock_restoration" in record else "install-or-update")
             or document.get("job_sha256") != job.digest
             or record.get("base_sha256") != bindings["base_sha256"]
             or record.get("target_sha256") != bindings["target_sha256"]
@@ -123,3 +140,23 @@ class Admission:
             or record.get("batches") != [batch.record() for batch in job.batches]
         ):
             raise ValueError("Admission does not select this exact immutable Windows job")
+        if "stock_restoration" in record:
+            restored = object_value(record["stock_restoration"])
+            if (
+                restored.get("context") != "windows"
+                or restored.get("base_sha256") != bindings["base_sha256"]
+                or restored.get("target_sha256") != bindings["target_sha256"]
+                or restored.get("span_bytes") != len(job.desired)
+                or restored.get("revision") != document["revision"]
+                or restored.get("profile_sha256") != bindings["physical_profile_sha256"]
+                or any(
+                    restored.get(key) != bindings.get(key)
+                    for key in (
+                        "terminal_evidence_sha256",
+                        "terminal_admission_sha256",
+                        "terminal_usb_receipt_sha256",
+                        "user_archive_receipt_sha256",
+                    )
+                )
+            ):
+                raise ValueError("Physical restoration admission lacks its exact terminal proof")

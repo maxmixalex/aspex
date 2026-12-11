@@ -10,7 +10,7 @@ audited 3.1 runs separate.
 |---|---|
 | Maintained EmuGII, Rev 19148 ARM original OS | Native development target; integration acceptance is tracked per operation and exact build |
 | Physical HP 39gII, Rev 19148 | Native Bootstrap installation, persistent storage and recovery are not yet accepted |
-| Physical HP 39gII, Rev 17818 | No accepted native 3.1 profile or deployment; historical original-HID read/backup evidence does not establish native support |
+| Physical HP 39gII, Rev 17818 | Original ARM image recovered and validated; revision-specific full Core33/Shell/Bootstrap/CAS build and ARM module contracts pass. Physical native installation, applications and recovery still require acceptance |
 | Other original firmware revisions | Require their own validated address/structure profile |
 | HP Windows Virtual Calculator | A different x86 implementation, not the native ARM target |
 | Other calculator models | Unsupported |
@@ -20,7 +20,7 @@ audited 3.1 runs separate.
 | Component | Requirement |
 |---|---|
 | Permanent Bootstrap | Legacy monolithic Runtime needs ABI1.3; startup archive needs ABI1.4; split Core/Shell needs ABI1.5; optional Home input needs ABI1.6. Runtime floor stays 3.0.0; recovery is immutable |
-| Resident Runtime | 3.1.50 (`0x00030132`) candidate; ABI1.8 service discovery preserves older application prefixes |
+| Resident Runtime | 3.1.51 (`0x00030133`) candidate; ABI1.8 service discovery preserves older application prefixes |
 | Six default application AXFs | Declared application ABI/core 1.7 |
 | Older AXFs | Earlier API prefixes remain; actual entry kind, capabilities, firmware and service semantics must still be checked |
 | Paths | `ASPEX:/`, `aspex:/` and absolute FAT paths; old `exchange:` and `workspace:` compatibility aliases |

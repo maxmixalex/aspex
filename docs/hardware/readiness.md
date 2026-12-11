@@ -10,7 +10,7 @@ in the project: an emulator build is not a verified hardware installer.
 | Target | What is established | What is still needed |
 | --- | --- | --- |
 | Rev 19148, 30 October 2013, ARM | The complete original image is pinned; Bootstrap, AXRT, AXF, Catalog and persistent files have model acceptance. | Physical boot/update acceptance, storage layout, cache behavior, durability and recovery. |
-| Rev 17818, 4 September 2012, ARM | A physical device reports `Ver 04/Sep/2012 Rev 17818 80MHz`; the captured original USB transport and new Windows read-only HID probe pass. | A verified ARM image, an address profile, native execution and recovery acceptance. |
+| Rev 17818, 4 September 2012, ARM | Physical Windows SRAM INFO/STOP, Hynix NAND identity and a retained 132 MiB raw dump; the second extracted original SB passes its complete integrity and revision profile. The revision-specific Core33, Bootstrap, Shell and CAS build. | Matched full native model execution, original-updater Windows acceptance, physical installation and recovery. |
 | 31 January 2012 ARM sample | The existing sample has a distinct pinned identity. | Its numeric revision is unconfirmed; it cannot stand in for Rev 17818. |
 | Windows Virtual Calculator | Useful for studying PC software and file formats. | It is x86 software, not a calculator ARM image or hardware compatibility test. |
 
@@ -73,7 +73,40 @@ still present after unplugging USB and reinstalling the batteries. The
 scope: descriptor enumeration and an owner-observed return, without ROM
 download, NAND readback, independent data hashes or physical Aspex execution.
 
-## Rev 17818 or official Rev 19148?
+## Current Rev 17818 acquisition and model status
+
+The owner's retained `Aspex-Rev17818-DeviceBackup-20261211.zip` supplies the
+original ARM image. Its raw pages use four groups of 512 data bytes followed by
+9 ECC bytes, then 19 auxiliary bytes and 9 ECC bytes. They must not be decoded
+as a contiguous 2048-byte main area followed by 64 spare bytes. Correct decoding
+recovers the second system copy without guessing or repairing data bits. Its SB
+SHA-256 is `a4173914004ca01b8104bda81a83042d4a3e4f8b036bc9384e23e040763bd934`;
+the complete SB gate and [Rev17818 profile](../../firmware/profiles/rev17818.json)
+accept it. Original firmware and NAND remain private inputs.
+
+The physical INFO capture identifies NAND `adf1001dadf1001d` and chip ID
+`0x37b00002`. Its OTP shadow bank was closed: returned zero values do not reveal
+the device's OTP policy. The original raw acquisition log is unavailable, so
+the existing backup is not described as independently matched two-pass
+acquisition. The Manager preserves that provenance explicitly instead of
+requiring another full dump merely to fill a record.
+
+The corrected model's original boot-information search covers 256 pages; the
+earlier 128-page model identity was incompatible with this image. An unchanged
+original-updater control reproduces the observed file-system sector history
+maintenance: outside the three system-image ranges, the closed candidate and
+control media match, including spare data. This closes that particular model
+NAND difference; it does not establish physical updater entry or exit behavior.
+
+The complete Core33 configuration builds for this firmware with a 15-page Core,
+separate Shell and maintenance module, immutable recovery Runtime, and the
+promised optional services. The paired Core/Shell ARM module contracts pass.
+These build and boundary results are distinct from executing applications under
+the original OS and from physical-device acceptance. The current Windows
+updater must still acquire its own `066f:37ff` identity and logical-system
+readback; the accepted ROM Reader `066f:3770` identity cannot substitute for it.
+
+## Earlier firmware acquisition leads
 
 The maintained [dependency manifest](../../firmware/inputs.lock.json) identifies
 HP's November 2013 Connectivity Kit and its Rev 19148 ARM image. The original
@@ -81,8 +114,8 @@ manufacturer download is
 [HP_Connectivity_Kit_2013_11_11.exe](https://ftp.hp.com/pub/calculators/39gII/HP_Connectivity_Kit_2013_11_11.exe).
 Extraction and inspection on the PC do not require updating a calculator.
 
-The historical September 2012 package remains an acquisition lead, not an
-available dependency. An archived distributor page identified Kit 2012.9.4
+Before the retained device dump was decoded, the historical September 2012
+package was only an acquisition lead. An archived distributor page identified Kit 2012.9.4
 build 18543 and Rev 17818; its old download URL has not yielded a verified ARM
 image. The owner's original product CD could not be inspected because no optical
 drive was available; it supplies no verified firmware input at present. An
@@ -102,22 +135,14 @@ the companion updater is also identical. No executable was run, and this
 archive supplies no Rev 17818 ARM image. Keeping the observed checksum avoids
 mistaking another download location for a newly recovered older revision.
 
-The latest acquisition pass still has no complete ARM image that can be
-identified as Rev 17818 and assigned a verified checksum. HP calculator
-developer Tim Wessman's
+HP calculator developer Tim Wessman's
 [28 November 2013 explanation](https://www.omnimaga.org/hp-calculator-programming-and-support/new-hp-39gii-connectivity-kit-%28nov-2013%29)
-confirms that the 39gII firmware was bundled inside Connectivity Kit, rather
-than offered as a separate firmware download. That makes an original older Kit
-or installed copy a useful source, but does not identify the firmware in an
-unexamined installer. Historical Kit build numbers and the calculator revision
-must be recorded separately.
-
-Updating the only Rev 17818 unit would remove a useful compatibility reference.
-It also lacks a verified route back to its current image. The practical next
-step is [read-only collection and object backup](first-device-check.md), while
-Rev 19148 remains the integration target. Direct Rev 17818 support and an
-official update are both possible future paths; neither currently establishes
-a data-preserving physical Aspex installation.
+explains that the 39gII firmware was bundled inside Connectivity Kit, rather
+than offered as a separate firmware download. An original older Kit or installed
+copy can still provide an independent source, but a historical package filename
+does not identify its firmware. Kit build numbers and calculator revisions must
+be recorded separately. There is no need to replace the owner's Rev17818
+firmware with Rev19148 to continue the revision-specific native adaptation.
 
 ## Update and recovery boundaries
 

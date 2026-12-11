@@ -189,6 +189,8 @@ ARCHIVE_HOST_FILES = (
     "migration/msc_v2.py",
     "migration/msc_v2_records.py",
     "migration/msc_handle_binding.py",
+    "migration/msc_tree_records.py",
+    "migration/msc_tree_stream.py",
     "migration/msc_tree.py",
     "migration/removal_protocol.py",
     "migration/journal_inspect.py",

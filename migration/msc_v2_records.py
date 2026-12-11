@@ -39,9 +39,26 @@ def component(raw: bytes) -> bool:
     )
 
 
-def short_alias(raw: bytes) -> bytes:
+def short_alias(raw: bytes, *, directory: bool = False) -> bytes:
     """Derive the reviewed original SFN projection, preserving its raw input."""
-    if len(raw) != 32 or raw[0] in (0, 0xE5) or raw[11] & 0x18:
+    if (
+        len(raw) != 32
+        or raw[0] in (0, 0xE5)
+        or raw[11] & 0x08
+        or bool(raw[11] & 0x10) != directory
+        or (
+            directory
+            and (
+                raw[11] & 0xC0
+                or u32(raw, 28)
+                or (
+                    int.from_bytes(raw[20:22], "little") << 16
+                    | int.from_bytes(raw[26:28], "little")
+                )
+                not in range(2, 0x0FFFFFF0)
+            )
+        )
+    ):
         raise ValueError("Raw SFN is not an active ordinary file")
     base = raw[:8].rstrip(b" ")
     extension = raw[8:11].rstrip(b" ")
@@ -166,7 +183,7 @@ class Identity:
         }
 
 
-def decode_identity(data: bytes) -> Identity:
+def decode_identity(data: bytes, *, directory: bool = False) -> Identity:
     if len(data) < 144 or len(data) > 1152 or (len(data) - 96) % 48:
         raise ValueError("Invalid raw identity extent")
     ordinal, scope, sfn_slot, count, flags, declared_chain = struct.unpack_from("<6I", data, 8)
@@ -222,7 +239,7 @@ def decode_identity(data: bytes) -> Identity:
         raise ValueError("Unknown raw identity boundary kind")
     if any(slot.raw[11] != 15 for slot in lfn):
         raise ValueError("LFN slot role differs from its raw attribute")
-    alias = short_alias(first.raw)
+    alias = short_alias(first.raw, directory=directory)
     dotted = bytes(alias[::2])
     if entry[16:32] != dotted.ljust(16, b"\0"):
         raise ValueError("Reported short alias differs from the raw SFN projection")

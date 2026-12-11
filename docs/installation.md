@@ -102,6 +102,23 @@ for analysis and migration. They are not the normal 3.1 launch/update route.
 
 ## Reviewed Windows updater transaction
 
+For the first independently authorized inspection of an already-running original
+updater, open the reviewed private launcher and choose **Read and save system
+images**. The launcher supplies its inspection permit, independent digest and
+retained original backup; no path or hash entry is needed. Manager verifies the
+complete retained raw NAND and exact original SB before USB, then discovers the
+unique original updater at the reviewed physical port. The ROM Reader identity
+is not substituted for the updater identity.
+
+The inspection saves the actual endpoint, storage identity bytes, logical table,
+and all three actual SB files with their complete sector readbacks. Each image
+has its own SB integrity and firmware-profile result. Different copies remain
+saved for independent review and grant no write permission. A transfer or device
+identity error stops the operation without retry. Preserve the automatically
+named output and trace directories shown by Manager; do not start another NAND
+acquisition to compensate for an inspection failure. Keep Manager open while it
+waits for any delayed USB worker exit.
+
 The Manager commands below are the physical updater entry points. They require an independently reviewed configuration and admission file for the exact device, physical port, firmware profile, backup and target bytes. They do not enter updater mode, reset the calculator, erase NAND, or accept arbitrary SCSI commands. Physical installation remains gated until the device profile, restoration proof and actual Windows transport have been accepted.
 
 Use the retained original backup. For a user-confirmed existing Rev17818 dump, the backup directory contains exactly `provenance.json`, `Rev17818.bin`, `original.sb` and `restore-proof.json`. The original BIN is checked in full against its independent SHA-256. This provenance records that an acquisition log and independent two-pass evidence are unavailable; it never invents them. The original SB must pass the complete firmware integrity/profile checks. A pending restoration proof cannot authorize deployment. Normalized NAND made for a model is not physical restoration material.
@@ -122,3 +139,23 @@ Preparation reads the three logical system copies and retains their exact preima
 Keep the original backup, transaction directory and trace. After an interruption, first confirm that the write worker has ended. Then reuse that transaction and job hash with a fresh trace directory; the worker reads and validates the pending extent before replaying exact target bytes. Never delete the pending record or substitute another image.
 
 If writer exit is unconfirmed, stop further operations and keep the calculator connected and the Manager process running. Manager retains the backup and transaction handles and refuses another operation. Manager keeps the original operation thread alive and observes the child automatically; **Check worker exit now** requests an immediate observation. These checks never repeat a device command or cancellation. Only an observed process exit releases the backup and transaction handles and enables resume or quit. Elapsed time is not exit evidence. Preserve the logs and wait for the explicit exit-and-release status. Closing the browser tab does not stop Manager or its worker. A completed transfer receipt does not itself prove a successful stock-system restart.
+
+### Reviewed finalizer proof and cleanup continuation
+
+The Windows Manager's **Continue removal over USB** panel accepts an independently reviewed physical read kit and the complete external backup bound into its exact finalizer image. A private test kit launcher may supply the kit, its independent review digest and backup selection when starting Manager; the user can then use the panel without entering implementation hashes or running scripts. The current model-only finalizer images are rejected before USB opens. Selecting a read kit does not start its finalizer or authorize installing it.
+
+Use **Check selected kit and backup**, then **Collect USB proof** only when the separately admitted finalizer is already running. Manager verifies the actual SB integrity and embedded admission, exact revision/profile/source and backup identities, and the pinned Windows HID device and physical port. It reads INFO, terminal report and control proof twice, publishes and independently reopens each payload through the retained NTFS store, then sends STOP. A complete receipt is written only after the native USB handle has closed and its worker has exited successfully. STOP does not itself establish physical detachment or safe ejection.
+
+The saved proof directory is filled automatically. **Verify saved USB proof** reopens its complete wire transcript and all three payloads, and **Prepare cleanup continuation** packs the unchanged first-stage admission with the exact exported control proof. After restarting Manager, reopen the same independently reviewed kit and enter the saved proof directory. A terminal proof cannot create another continuation. Keep the backup, immutable image, proof and continuation together; continuation installation and exact factory-image restoration use their separately reviewed updater transactions. Manager does not infer write permission from a proof receipt.
+
+For maintainers assembling the private pre-release kit, the independently hashed permit has schema `aspex.windows.finalizer-read-permit.v1`, operation `collect-terminal-proof`, `predeployment_authorized: true`, `model_only: false`, and `firmware_writes_permitted: false`. It names a direct child `image_directory`, a direct `image_name`, `revision`, and the existing Windows `endpoint` object (`path`, `instance_sha256`, `port_sha256`). Its `bindings` contain `candidate_sha256`, `candidate_receipt_sha256`, `admission_sha256`, `backup_receipt_sha256`, `physical_profile_sha256`, and `transport_source_sha256` from the maintained updater source-identity function. The image receipt must be the separately qualified `aspex.finalizer.native-image.v1` with `model_only: false`; changing metadata cannot substitute for the exact embedded admission check or independent kit review. Predeployment authorization is distinct from physical acceptance, which can only follow actual device execution. No per-device digest or private firmware is bundled into the public Manager.
+
+### Stock restoration in Manager
+
+After both cleanup stages, use **Verify saved USB proof** with the terminal read kit and the complete user archive. In **Reviewed Windows updater → Restore original factory firmware**, select the restoration configuration, its independently reviewed read admission, and the retained original-system backup. The read kit may name a direct-child `restoration_config` to prefill the configuration selection; it grants no write permission.
+
+Choose **Prepare stock restoration**. Manager independently reopens the terminal image and admission, both USB proof reads, and the complete user archive. It checks that the target is byte-for-byte the retained original SB and that the configured historical image extent equals the independently verified original-backup recovery proof. The immutable journal includes that complete historical span, including the erased tail beyond the original image.
+
+After preparation, select the separate `restore-stock` admission bound to that exact job and choose **Write or resume stock restoration**. The original-system backup and complete user archive remain distinct inputs. Before USB opens, Manager flushes and independently verifies the user archive, opens every root manifest and indexed `fat`/`native` payload with retained no-write-sharing handles, then replays read-only archive validation under those handles. Every updater command rechecks both backup owners. An unconfirmed child exit retains the archive, original backup, journal and trace on the same operation thread.
+
+The saved transaction result also retains the reviewed read-kit, archive and USB-proof selections. **Reopen saved transaction** restores these selections after restarting Manager, while all identity, proof and admission checks run again before resume. Successful system-copy readback does not establish that the original OS restarted or the calculator was safely ejected; keep the backups and journal through the independently observed stock restart.
