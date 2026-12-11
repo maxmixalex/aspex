@@ -104,7 +104,7 @@ separate original-firmware restoration gate.
 These Manager actions operate on saved files. They do not start an updater,
 connect to a running finalizer or install firmware. Actual physical activation
 and restoration still require a separately accepted device/firmware profile
-and complete backup admission. Rev17818 has no supported finalizer profile.
+and complete backup admission. Rev17818 physical finalizer admission remains pending.
 [The complete native USB model result](../development/finalizer-output-model-evidence.md)
 records the two stages and the Manager check using their actual exported files.
 

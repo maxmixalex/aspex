@@ -6,18 +6,24 @@
 | 目标或操作 | 当前范围 |
 |---|---|
 | 维护版 EmuGII + 原厂 Rev 19148 ARM OS | 原生开发目标；按具体操作和精确构建验收 |
+| 维护版 EmuGII + 原厂 Rev 17818 ARM OS | 历史 `0x30135` 候选已完成普通更新、Hello／Files、返回原厂 Home／HID 与正常 OFF；原厂 updater 的 C031 返回另有精确媒体模型检查 |
 | Rev 19148 真机 | 原生 Bootstrap 安装、持久化和恢复尚未验收 |
-| Rev 17818 真机 | 已从现有备份取得并验证原厂 ARM 镜像；对应完整 Core33、Shell、Bootstrap、CAS 构建及 ARM 模块合同通过。实体原生安装、应用及恢复仍待验收 |
+| Rev 17818 真机 | 已取得并验证原厂 ARM 镜像，已有 Windows SRAM INFO／STOP 和保留的原始备份。实体 updater 读回／返回、原生安装及恢复仍待验收 |
 | 其他固件版本 | 需要独立校验地址、结构和运行配置 |
 | HP Windows Virtual Calculator | 不同的 x86 实现，不是此 ARM 原生目标 |
 | 其他计算器型号 | 不支持 |
+
+`0x30135` 的普通使用记录与 `0x30136` 的归档记录只适用于各自历史候选，不能代替
+当前 `0x30137` 组合的验收。原厂 updater 模型检查还包含同一闭合 NAND 的独立冷启动，
+以及保留 139 个原始文件的独立内容比对；它不证明真机重启，也不授权安装。
+详见[当前硬件状态](../hardware/readiness.md#current-rev-17818-acquisition-and-model-status)。
 
 ## 组件要求
 
 | 组件 | 要求 |
 |---|---|
 | 永久 Bootstrap | 旧单体 Runtime 需 ABI1.3；启动归档需 ABI1.4；分离 Core/Shell 需 ABI1.5；可选 Home 输入需 ABI1.6。Runtime 最低仍为 3.0.0，恢复载荷不可变 |
-| 常驻 Runtime | 3.1.52（`0x00030134`）组合候选；ABI1.8 服务查询保留旧应用前缀 |
+| 常驻 Runtime | 3.1.55（`0x00030137`）组合候选；ABI1.8 服务查询保留旧应用前缀 |
 | 当前六个默认应用 AXF | 声明应用 ABI/core 1.7 |
 | 旧 AXF | 保留早期 API 前缀，但仍须检查入口类型、能力、固件和实际服务语义 |
 | 文件路径 | `ASPEX:/`、`aspex:/`、绝对 FAT 路径；旧前缀保留兼容别名 |
@@ -38,7 +44,7 @@ PPL 载体属于历史分发机制，不是运行 AXF 的前提。Runtime 更新
 主机 FatFs 测试验证文件语义；USB/IP 模型运行使用原厂 ARM OS、模型控制器与
 真实主机 USB 栈。两者都不等于真机控制器时序或断电安全证明。
 
-构建锁定 Rev 19148 原厂固件身份。USB 产品 ID、电脑 Connectivity Kit 版本或
+构建锁定所选 Rev 19148 或 Rev 17818 原厂固件身份。USB 产品 ID、电脑 Connectivity Kit 版本或
 updater 文件名不能代替受支持的 ARM 固件配置。部署见[专门说明](deployment.md)。
 历史 [2.x 记录](../history/2.x/README.md)只在其原始版本、架构和模型/设备范围内成立。
 

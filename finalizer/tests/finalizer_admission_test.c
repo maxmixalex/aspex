@@ -55,12 +55,12 @@ static int rejected_without_output(void) {
   CHECK(ax_finalizer_admission_digest(&witness.admission, result));
   for (uint32_t i = 0; i < sizeof result; ++i)
     CHECK(result[i] == 0x91);
-  const uint8_t* segment = (const uint8_t*)(uintptr_t)0x1234;
+  const uint8_t* segment = result;
   uint32_t bytes = 0x5678;
   CHECK(ax_finalizer_admission_segment(&witness.admission, AX_REMOVAL_PLAN, &segment, &bytes));
-  CHECK(segment == (const uint8_t*)(uintptr_t)0x1234 && bytes == 0x5678);
+  CHECK(segment == result && bytes == 0x5678);
   CHECK(ax_finalizer_admission_control_proof(&witness.admission, &segment));
-  CHECK(segment == (const uint8_t*)(uintptr_t)0x1234);
+  CHECK(segment == result);
   return 0;
 }
 /* Dimension-only budget fixture: the verifier never reads mutable BSS.
@@ -178,10 +178,13 @@ int ax_finalizer_witness_test(void) {
   a->stored_package_bytes = saved + 4;
   CHECK(!rejected_without_output());
   a->stored_package_bytes = saved;
-  const uint8_t* live = a->live_image;
-  a->live_image = (const uint8_t*)(uintptr_t)0xfffffff8u;
+  /* A genuine pointer plus an invalid extent exercises overflow rejection
+   * without manufacturing an implementation-defined pointer value. */
+  CHECK(ax_finalizer_admission_overlap(a, witness.live, SIZE_MAX));
+  uint32_t live_bytes = a->live_bytes;
+  a->live_bytes = UINT32_MAX;
   CHECK(!rejected_without_output());
-  a->live_image = live;
+  a->live_bytes = live_bytes;
   CHECK(!ax_finalizer_admission_digest(a, digest));
   CHECK(!compare(digest, expected, 32));
 

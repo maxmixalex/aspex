@@ -43,6 +43,9 @@ from tests.test_archive_binding import (
     shared_compile_command as archive_binding_shared_compile_command,
 )
 from tests.test_archive_binding_arm import compile_command as archive_binding_arm_compile_command
+from tests.test_archive_cache_native_arm import (
+    compile_command as archive_cache_native_compile_command,
+)
 from tests.test_archive_cache_read import compile_command as archive_cache_read_compile_command
 from tests.test_archive_directory import compile_command as archive_directory_compile_command
 from tests.test_archive_fs_owner import compile_command as archive_fs_owner_compile_command
@@ -986,6 +989,12 @@ def recorded_commands(output: Path) -> list[list[str]]:
     result.append(
         archive_binding_arm_compile_command(output / "analysis-archive-binding.elf", compiler)
     )
+    for revision in (17818, 19148):
+        result.append(
+            archive_cache_native_compile_command(
+                output / f"analysis-archive-cache-native-{revision}.elf", compiler, revision
+            )
+        )
     result.append(
         archive_ui_arm_compile_command(output / "analysis-archive-ui-provider.elf", compiler)
     )

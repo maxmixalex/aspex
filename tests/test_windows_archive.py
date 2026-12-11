@@ -164,6 +164,81 @@ class ArchiveOwnerTests(unittest.TestCase):
                 with self.assertRaises(OSError):
                     owner.check()
 
+    def test_large_archive_read_checks_do_not_rescan_but_completion_detects_new_members(
+        self,
+    ) -> None:
+        api = Files()
+        root = api.open_root("C:\\")
+        backup = api.open_directory(root, "backup")
+        native = api.open_directory(backup, "native")
+        for index in range(1, 513):
+            api.close(api.open_file(native, f"{index:08x}.dat", "create"))
+        for handle in (native, backup, root):
+            api.close(handle)
+        with (
+            ArchiveOwner(Path(r"C:\backup"), api=api) as owner,
+            patch("tools.windows_archive.verify_backup", return_value={"receipt": api.receipt}),
+            patch("tools.windows_archive.verify_components"),
+        ):
+            owner.verify(api.digest)
+            with (
+                patch.object(api, "identity", wraps=api.identity) as identity,
+                patch.object(api, "names", wraps=api.names) as names,
+            ):
+                for _ in range(4096):
+                    owner.check_retained()
+                identity.assert_not_called()
+                names.assert_not_called()
+                owner.check()
+                assert owner.retained is not None
+                self.assertEqual(identity.call_count, len(owner.retained.handles))
+                self.assertEqual(names.call_count, 3)
+            parent = next(node.index for node in api.nodes.values() if node.name == "native")
+            # NTFS permits additions to a held directory, so full boundary
+            # enumeration remains necessary even with all existing files held.
+            api.entries[parent, "unexpected.dat"] = parent
+            owner.check_retained()
+            with self.assertRaisesRegex(OSError, "members changed"):
+                owner.check()
+            with self.assertRaises(OSError):
+                owner.check_retained()
+
+    def test_retained_read_check_rejects_every_unavailable_owner_state(self) -> None:
+        api = Files()
+        with (
+            ArchiveOwner(Path(r"C:\backup"), api=api) as owner,
+            patch("tools.windows_archive.verify_backup", return_value={"receipt": api.receipt}),
+            patch("tools.windows_archive.verify_components"),
+        ):
+            with self.assertRaises(OSError):
+                owner.check_retained()
+            owner.verify(api.digest)
+            held = owner.retained
+            assert held is not None
+            cases: tuple[tuple[object, str, object], ...] = (
+                (owner, "verified", False),
+                (owner, "started", False),
+                (owner, "failed", True),
+                (owner, "owner", -1),
+                (owner, "retained", None),
+                (owner, "members", {}),
+                (held, "failed", True),
+                (held, "close_failed", True),
+                (held, "owner", -1),
+                (held, "handles", []),
+                (held, "files", {}),
+            )
+            for target, field, value in cases:
+                with (
+                    self.subTest(target=type(target).__name__, field=field),
+                    patch.object(target, field, value),
+                    self.assertRaises(OSError),
+                ):
+                    owner.check_retained()
+            owner.check_retained()
+        with self.assertRaises(OSError):
+            owner.check_retained()
+
     def test_uncertain_close_keeps_owner_and_never_repeats_native_close(self) -> None:
         api = Files()
         owner = ArchiveOwner(Path(r"C:\backup"), api=api)
@@ -185,6 +260,8 @@ class ArchiveOwnerTests(unittest.TestCase):
             owner.close()
         self.assertEqual(len(api.closes), count)
         self.assertIsNotNone(owner.retained)
+        with self.assertRaises(OSError):
+            owner.check_retained()
 
     @unittest.skipUnless(sys.platform == "win32", "Actual NTFS sharing is checked on Windows")
     def test_real_ntfs_archive_blocks_write_and_replacement_until_release(self) -> None:

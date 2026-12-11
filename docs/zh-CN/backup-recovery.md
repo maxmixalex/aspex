@@ -83,7 +83,7 @@ AspexManager finalizer-continue --image /reviewed/image --image-sha256 REVIEWED-
 
 这些 Manager 操作只处理已保存文件，不启动 updater、不连接正在运行的 finalizer，
 也不安装固件。实体激活和还原仍需另外通过实际设备／固件配置和完整备份准入。
-Rev17818 目前没有受支持的 finalizer 配置。
+Rev17818 实体机的 finalizer 准入仍待完成。
 [原生 USB 模型验收记录](../development/finalizer-output-model-evidence.md)保留双阶段
 实际结果，以及 Manager 使用其真实导出文件完成核对和续接的证据。
 

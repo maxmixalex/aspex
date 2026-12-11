@@ -79,10 +79,11 @@ python companions/eigen-cas/compact/matrix_profile.py build/matrix-auto --out bu
 python companions/eigen-cas/compact/check_paged_arm.py build/matrix-auto --comparison --out build/matrix-auto/arm-comparison
 ```
 
-Run the final two commands for each policy. Original-OS timing remains pending
-for these exact artifacts. Its separate run plan must bind the same healthy
-seed, Core/helper, actual allocator pools, complete phase layouts, guest timer,
-software I/O calls and returned bytes, cancellation, result and normal release.
-The earlier 180.775/181.483-second evidence in `cas-product-evidence.md` remains
-historical evidence for its own artifact identity. Host execution times and
-synthetic ARM timing do not replace the new original-OS comparison.
+Run the final two commands for each policy. Later actual original-OS policy
+measurements, including the exact Core and independently frozen artifacts,
+are in [CAS product evidence](cas-product-evidence.md#three-policy-24--24-matrix-measurements).
+Those guest-counter observations distinguish calculation completion from
+the separately closed recovery tail and do not claim a cross-host wall-time
+speedup. The earlier 180.775/181.483-second evidence remains historical for
+its own artifact identity. Host execution times and synthetic ARM timing do
+not replace the original-OS measurements.

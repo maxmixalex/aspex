@@ -9,18 +9,26 @@ audited 3.1 runs separate.
 | Target or operation | Current scope |
 |---|---|
 | Maintained EmuGII, Rev 19148 ARM original OS | Native development target; integration acceptance is tracked per operation and exact build |
+| Maintained EmuGII, Rev 17818 ARM original OS | Historical `0x30135` ordinary update, Hello/Files, original Home/HID and normal OFF completed; original-updater C031 return has a separate exact-media model check |
 | Physical HP 39gII, Rev 19148 | Native Bootstrap installation, persistent storage and recovery are not yet accepted |
-| Physical HP 39gII, Rev 17818 | Original ARM image recovered and validated; revision-specific full Core33/Shell/Bootstrap/CAS build and ARM module contracts pass. Physical native installation, applications and recovery still require acceptance |
+| Physical HP 39gII, Rev 17818 | Original ARM image recovered and validated; Windows SRAM INFO/STOP and retained backup are available. Physical original-updater read/return, native installation and recovery still require acceptance |
 | Other original firmware revisions | Require their own validated address/structure profile |
 | HP Windows Virtual Calculator | A different x86 implementation, not the native ARM target |
 | Other calculator models | Unsupported |
+
+The `0x30135` ordinary-use and `0x30136` archive records apply to those exact
+historical candidates. They do not certify the current `0x30137` combination.
+The original-updater model check also includes a separate cold boot of its
+closed NAND and an independent comparison preserving 139 original files; it
+does not establish a physical restart or authorize installation. See
+[current hardware readiness](../hardware/readiness.md#current-rev-17818-acquisition-and-model-status).
 
 ## Component requirements
 
 | Component | Requirement |
 |---|---|
 | Permanent Bootstrap | Legacy monolithic Runtime needs ABI1.3; startup archive needs ABI1.4; split Core/Shell needs ABI1.5; optional Home input needs ABI1.6. Runtime floor stays 3.0.0; recovery is immutable |
-| Resident Runtime | 3.1.52 (`0x00030134`) integration candidate; ABI1.8 service discovery preserves older application prefixes |
+| Resident Runtime | 3.1.55 (`0x00030137`) integration candidate; ABI1.8 service discovery preserves older application prefixes |
 | Six default application AXFs | Declared application ABI/core 1.7 |
 | Older AXFs | Earlier API prefixes remain; actual entry kind, capabilities, firmware and service semantics must still be checked |
 | Paths | `ASPEX:/`, `aspex:/` and absolute FAT paths; old `exchange:` and `workspace:` compatibility aliases |
@@ -43,8 +51,8 @@ Host FatFs tests verify file semantics. USB/IP/model runs execute the original
 ARM OS with a modeled controller and a real host USB stack. Neither measures
 physical controller timing or proves power-loss safety on the calculator.
 
-The Rev 19148 original firmware identity is locked by the build. A USB product
-ID, computer-side Connectivity Kit version or an updater filename does not
+The selected Rev 19148 or Rev 17818 original firmware identity is locked by the
+build. A USB product ID, computer-side Connectivity Kit version or an updater filename does not
 identify the calculator's supported ARM profile. Preserve the complete original
 revision information and follow [deployment](../installation.md).
 

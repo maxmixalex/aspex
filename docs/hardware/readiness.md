@@ -1,8 +1,9 @@
 # Hardware readiness
 
-Aspex runs in the original Rev 19148 ARM operating system under the maintained
-EmuGII model. A physical HP 39gII has not yet passed installation, recovery and
-persistence acceptance. This distinction applies to every download and command
+Aspex has executed under the original Rev 19148 and Rev 17818 ARM operating
+systems in the maintained EmuGII model, with acceptance tied to each exact
+candidate and operation. A physical HP 39gII has not yet passed installation,
+recovery and persistence acceptance. This distinction applies to every download and command
 in the project: an emulator build is not a verified hardware installer.
 
 ## Supported identities
@@ -10,7 +11,7 @@ in the project: an emulator build is not a verified hardware installer.
 | Target | What is established | What is still needed |
 | --- | --- | --- |
 | Rev 19148, 30 October 2013, ARM | The complete original image is pinned; Bootstrap, AXRT, AXF, Catalog and persistent files have model acceptance. | Physical boot/update acceptance, storage layout, cache behavior, durability and recovery. |
-| Rev 17818, 4 September 2012, ARM | Physical Windows SRAM INFO/STOP, Hynix NAND identity and a retained 132 MiB raw dump; the second extracted original SB passes its complete integrity and revision profile. The revision-specific Core33, Bootstrap, Shell and CAS build. | Matched full native model execution, original-updater Windows acceptance, physical installation and recovery. |
+| Rev 17818, 4 September 2012, ARM | Physical Windows SRAM INFO/STOP and retained original NAND; validated original SB. The historical `0x30135` model candidate completed ordinary Runtime update, Hello/Files, return to original Home/HID and normal OFF. The fixed original updater's C031 exit also has separate model evidence. | Acceptance of the current `0x30137` combination, physical original-updater entry/read/return, native installation and recovery. |
 | 31 January 2012 ARM sample | The existing sample has a distinct pinned identity. | Its numeric revision is unconfirmed; it cannot stand in for Rev 17818. |
 | Windows Virtual Calculator | Useful for studying PC software and file formats. | It is x86 software, not a calculator ARM image or hardware compatibility test. |
 
@@ -19,7 +20,8 @@ in the model and the captured physical Rev 17818 device report `03f0:d507` and
 `bcdDevice=0001`; the latter is not the firmware revision.
 Keep the calculator's displayed date/revision with any device capture. Build
 tools must still verify the complete firmware SHA-256 and the selected immutable
-regions in [the firmware profile](../../firmware/profiles/rev19148.json).
+regions in the matching [Rev19148](../../firmware/profiles/rev19148.json) or
+[Rev17818 firmware profile](../../firmware/profiles/rev17818.json).
 
 ## First physical observations
 
@@ -98,13 +100,20 @@ maintenance: outside the three system-image ranges, the closed candidate and
 control media match, including spare data. This closes that particular model
 NAND difference; it does not establish physical updater entry or exit behavior.
 
-The complete Core33 configuration builds for this firmware with a 15-page Core,
-separate Shell and maintenance module, immutable recovery Runtime, and the
-promised optional services. The paired Core/Shell ARM module contracts pass.
-These build and boundary results are distinct from executing applications under
-the original OS and from physical-device acceptance. The current Windows
-updater must still acquire its own `066f:37ff` identity and logical-system
-readback; the accepted ROM Reader `066f:3770` identity cannot substitute for it.
+The revision-specific model has now gone beyond build and ARM module contracts.
+The ordinary `0x30135` Runtime candidate completed an ordinary update, Hello and
+Files use, return to the original Home screen, original HID communication and
+the original SAVE/OFF path. Its Core remains within 15 pages, with separate
+Shell and maintenance modules. These results and the separate `0x30136` archive
+work belong to their recorded binaries; they do not certify the current
+3.1.55 (`0x30137`) integration candidate or a physical installation.
+
+The Windows inspection package now has a fixed original SRAM loader and a
+supervised backend for the updater's own `066f:37ff` interface. Its exact
+device/port and retained-backup checks precede system-image reads. The accepted
+ROM Reader `066f:3770` identity cannot substitute for that updater identity.
+Actual physical entry, readback and return are still awaiting their own result;
+passing Windows process and file-ownership tests does not establish them.
 
 ## Earlier firmware acquisition leads
 
@@ -115,15 +124,12 @@ manufacturer download is
 Extraction and inspection on the PC do not require updating a calculator.
 
 Before the retained device dump was decoded, the historical September 2012
-package was only an acquisition lead. An archived distributor page identified Kit 2012.9.4
-build 18543 and Rev 17818; its old download URL has not yielded a verified ARM
-image. The owner's original product CD could not be inspected because no optical
-drive was available; it supplies no verified firmware input at present. An
-existing local Connectivity Kit installation or an archived
-installer may contain the missing image. Inspect copies, record their
-provenance and hashes, and verify the ARM revision
-before adding a profile. A date in a filename, an x86 executable's version and
-another 2012 ARM sample are insufficient.
+package was only an acquisition lead. An archived distributor page identified
+Kit 2012.9.4 build 18543 and Rev 17818, but neither its old download URL nor the
+unread product CD supplied the verified image used here. The retained device
+backup has since closed that input gap. Another Kit copy would be an independent
+source, not a prerequisite for continuing this adaptation. A filename date or
+an x86 executable's version still cannot identify an ARM firmware image.
 
 A further static acquisition on 6 December 2026 downloaded
 [`hp39gii_updater_files.zip`](https://my.qzxx.com/2022/hp39gii_updater_files.zip)
@@ -167,9 +173,9 @@ The guide does not define a pre-Start exit procedure or promise that initializat
 leaves NAND untouched. Its separate formatting option is not a guarantee that
 an ordinary update preserves every object across firmware revisions. The
 [User Guide, page 315](https://hpcc.org/calculators/hp39gii/HP_39gII_User_Guide_EN_NW249-90001_Edition_2.pdf)
-documents a normal-OS reset with ON+F3; that must not be presented as a verified
-updater exit. Until entry and exit have been checked, updater enumeration remains
-a research proposal rather than an accepted read-only user procedure.
+documents a normal-OS reset with ON+F3; that must not be presented as an updater
+exit. The fixed C031 path below supplies separate model evidence for the original
+updater's exit mechanism; physical return still requires observation on the unit.
 
 Offline inspection of the pinned 176,992-byte `updater.sb` confirms that its
 LOAD/FILL commands target SRAM below `0x4498c`. The stream calls initialization
@@ -178,8 +184,25 @@ running the original updater from RAM. It does not prove that the executed
 initialization, media discovery or exit code leaves NAND unchanged. The model's
 successful C005/C012/C013 logical-drive reads establish the read protocol;
 they do not establish that the entire physical entry/read/exit procedure is
-read-only. The current host tools use a model/GDB transport, not a physical
-acquisition backend.
+read-only. Model/GDB tests and the native Windows inspection backend remain
+separate evidence paths.
+
+The Rev17818 C031 model run observed the exact zero-length IN command, a complete
+successful status reply, original flush/shutdown returns and the reset request.
+The model did not itself complete a ROM reboot after that request. A separate
+cold process booted the same closed NAND to original Home and completed normal
+OFF. An independent comparison of that exact successor retained the original
+directory records, live chains, names and all 139 file contents.
+This closes the tested model entry/exit and user-file preservation scope; it is
+not physical reboot, whole-filesystem health or installation acceptance.
+
+The reviewed Windows procedure loads only the fixed original updater, reads
+the three logical system images with C005/C012/C013, and then sends one C031
+request. The Manager reports command acceptance separately from the user's
+observation of original Home. It does not authorize C1 firmware writes, retry an
+uncertain return, or replace the retained raw backup with logical system images.
+Use the exact independently reviewed package; see the
+[inspection steps](../maintenance/README.md#preselected-windows-maintenance-entry).
 
 An isolated Rev 19148 model run also demonstrates why that distinction matters:
 before its host completed the three-copy base preflight or sent any C1 media
@@ -194,14 +217,13 @@ writes.
 The official Windows updater also contains HID and Player Recovery transport
 paths and embedded legacy 32-bit/64-bit recovery drivers. Their INF files list
 `066f:3410`, `066f:3500` and `066f:3600`; these are package support entries, not
-observed identities of this calculator. Neither the physical recovery driver
-binding nor the transition to the updater's MSC interface has been measured.
-An ordinary-OS HID result therefore does not justify a driver installation or
-an updater-mode request. Before offering system-copy acquisition, verify the
-startup/exit media effects and exact exit mechanism, then bind a separate
-physical reader to the observed interface with only C005/C012/C013 media
-operations. Preserve logical-system reads separately from any claim of a full
-NAND backup, which also needs the appropriate data and raw-media metadata.
+observed identities of this calculator. The physical recovery-driver binding
+and updater-interface transition still need their own observations; an
+ordinary-OS HID result cannot authorize a driver installation. The reviewed
+inspection package uses the fixed loader, actual updater identity and exact
+port binding rather than selecting one of those legacy drivers from its INF.
+Logical-system reads remain separate from a full NAND backup, which also
+contains user data and raw-media metadata.
 
 HP calculator developer Tim Wessman's
 [12 March 2013 support reply](https://h30434.www3.hp.com/t5/Tablets-and-Mobile-Devices-Archive-Read-Only/HP-39gII-first-impressions/m-p/5071796/highlight/true)
@@ -215,7 +237,7 @@ policy and recovery. The project's SB gate verifies dictionary authentication,
 SHA-1, command checksums and LOAD CRCs under the model's all-zero reset-key
 configuration. Actual calculator OTP contents and modified-image acceptance
 remain unmeasured. No fuse changes or bypass of a physical boot restriction are
-part of the test plan. See [the existing compatibility analysis](../compatibility.md#boot-container-and-rom-policy).
+part of the test plan. See [the existing compatibility analysis](../compatibility.md#what-the-chip-documentation-establishes).
 
 Before the first system write, device evidence must establish:
 

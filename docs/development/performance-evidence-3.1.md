@@ -1,5 +1,15 @@
 # Performance observations and acceptance scope
 
+This page retains the earlier Benchmark and drawing measurements. For later
+actual matrix-policy timings and Core33 CAS behavior, use
+[CAS product evidence](cas-product-evidence.md). The current maximum-input
+SDK measurement is in [the large-application run](sdk-original-model-3.1.md).
+The historical Core-size target below is not the current fifteen-page target.
+
+本页保留较早的 Benchmark 与绘图测量。较新的实际矩阵策略耗时和 Core33 CAS 行为见
+[CAS 记录](cas-product-evidence.md)，最大数据量 SDK 实测见
+[大型应用记录](sdk-original-model-3.1.md)。下文的历史 Core 体积目标不是当前的 15 页目标。
+
 The available measurements answer two separate questions: what one bounded
 Benchmark invocation displayed while running under the original OS model, and
 how many ARM instructions the optional software renderer executes for one fill.
@@ -76,10 +86,10 @@ establish that the old monolithic CAS fits the original OS, or transfer earlier
 Packed Graphics LCD acceptance to a newly linked application. The linked review
 records clipped/inset cases, guards, source-level checks and reproduction commands.
 
-## New Core and application candidates
+## Historical Core and application candidates
 
-The new **23-page Core target is pending original-OS acceptance** in this evidence
-set. At 4 KiB per page, that component's page budget is 94,208 bytes. A build
+The **23-page Core target was pending original-OS acceptance** in this earlier
+evidence set. At 4 KiB per page, that component's page budget was 94,208 bytes. A build
 fitting that budget does not measure total free RAM, minimum process footprint,
 peak application memory, fragmentation or response time. Shell, application
 images, stacks, file state and original-OS resources still contribute to the
@@ -131,7 +141,7 @@ User controls: [diagnostics](../user/diagnostics.md). Developer counter contract
 这些是函数级指令数，不等于整应用加速比、显示响应时间、原有单体 CAS 可装入原厂
 系统，或新链接应用的实际 LCD 已验收。
 
-本证据集中的新 **23 页 Core 目标仍待原厂系统验收**。按每页 4 KiB，该组件的页预算
+这份历史证据集中的 **23 页 Core 目标当时仍待原厂系统验收**。按每页 4 KiB，该组件的页预算
 为 94,208 字节；构建装入此预算不表示整个进程峰值、剩余 RAM、碎片状态或响应时间
 已经改善到某个数值。Shell、应用、栈、文件状态和原厂资源仍有独立占用。下一次验收必须
 绑定最终 Core、Shell、应用、覆盖模块及资源哈希，观察应用进出、Shell 卸载／恢复、

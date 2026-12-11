@@ -142,6 +142,34 @@ def parser() -> argparse.ArgumentParser:
     )
     archive_verify.add_argument("backup", type=Path)
     archive_verify.add_argument("--receipt-sha256", required=True)
+    catalog_preparation = commands.add_parser(
+        "catalog-preparation", help="check saved Catalog dependencies in a complete v4 backup"
+    )
+    catalog_preparation.add_argument("backup", type=Path)
+    catalog_preparation.add_argument("--receipt-sha256", required=True)
+    native_backup = commands.add_parser(
+        "original-data-backup",
+        help="capture the original logical data volume under a separate reviewed permit",
+    )
+    native_backup.add_argument("--permit", type=Path, required=True)
+    native_backup.add_argument("--permit-sha256", required=True)
+    native_backup.add_argument("--original-backup", type=Path, required=True)
+    native_backup.add_argument("--archive", type=Path, required=True)
+    native_backup.add_argument("--out", type=Path, required=True)
+    native_backup.add_argument("--trace", type=Path, required=True)
+    native_backup.add_argument("--loader-receipt", type=Path, required=True)
+    native_backup.add_argument("--loader-log", type=Path, required=True)
+    cleanup = native_backup.add_argument_group(
+        "optional local uninstall preparation (all four required)"
+    )
+    cleanup.add_argument("--installed-image", type=Path)
+    cleanup.add_argument("--finalizer-program", dest="cleanup_program", type=Path)
+    cleanup.add_argument("--finalizer-review-sha256", dest="cleanup_review_sha256")
+    cleanup.add_argument(
+        "--all-aspex-resources",
+        action="store_true",
+        help="select all exactly proved Aspex resources; create files only, never execute removal",
+    )
     for name, help_text in (
         ("finalizer-verify", "verify saved USB terminal proof against its exact image and backup"),
         ("finalizer-continue", "prepare an immutable continuation package from verified USB proof"),
@@ -286,6 +314,43 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.model and args.command in ("probe", "backup", "restore"):
             raise ValueError("This command uses physical USB; omit --model or use the model UI")
+        if args.command == "original-data-backup":
+            if args.model:
+                raise ValueError("The reviewed Windows data-backup command cannot use model mode")
+            cleanup_fields = (
+                args.installed_image is not None,
+                args.cleanup_program is not None,
+                args.cleanup_review_sha256 is not None,
+                args.all_aspex_resources,
+            )
+            if any(cleanup_fields) and not all(cleanup_fields):
+                raise ValueError("Supply all four cleanup preparation options together")
+            from aspex_manager.inspection import MAX_LOADER_LOG
+            from aspex_manager.original_data_backup import run as capture_original_data
+            from aspex_manager.original_data_backup import wait_for_retained_exit
+            from aspex_manager.recovery import bounded_file
+            from finalizer.windows_output import UnconfirmedWorkerExitError
+
+            try:
+                result = capture_original_data(
+                    args.permit,
+                    args.permit_sha256,
+                    args.original_backup,
+                    args.archive,
+                    args.out,
+                    args.trace,
+                    loader_receipt=bounded_file(args.loader_receipt, 65536),
+                    loader_log=bounded_file(args.loader_log, MAX_LOADER_LOG),
+                    installed_image=args.installed_image,
+                    finalizer_program=args.cleanup_program,
+                    finalizer_review_sha256=args.cleanup_review_sha256,
+                    all_aspex_resources=args.all_aspex_resources,
+                )
+            except UnconfirmedWorkerExitError as error:
+                wait_for_retained_exit(error)
+                raise
+            print_json(result)
+            return 0
         if args.command in ("updater-prepare", "updater-deploy"):
             if args.model:
                 raise ValueError(
@@ -326,6 +391,10 @@ def main(argv: list[str] | None = None) -> int:
             from aspex_manager.archive import verify_archive
 
             print_json(verify_archive(args.backup, args.receipt_sha256))
+        elif args.command == "catalog-preparation":
+            from aspex_manager.catalog_preparation import prepare_catalog
+
+            print_json(prepare_catalog(args.backup, args.receipt_sha256))
         elif args.command == "probe":
             print_json(probe(), args.out)
         elif args.command == "inspect":

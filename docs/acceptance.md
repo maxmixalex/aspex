@@ -9,7 +9,32 @@ release. Exact hashes and limitations travel with each record.
 某个操作、某个构建通过，不能外推为所有源码版本或整版发布通过。请连同记录中的精确
 哈希和边界一起阅读。
 
-## Recorded 3.1 original-OS runs / 已记录的 3.1 原厂系统运行
+## Current closure records / 当前交付验收入口
+
+The later records below supersede earlier *pending* statements only for their
+explicitly identified builds. They retain failed test plans and completed
+recovery tails separately. A final combined candidate and physical-device
+deployment still need their own acceptance.
+
+以下较新记录仅更新各自明确构建的待验收状态；失败的测试流程与成功的恢复尾段分别保留。
+最终组合候选与实体机部署仍需完成对应验收。
+
+| Area / 范围 | Completed observation / 已完成观测 | Record / 记录 |
+|---|---|---|
+| CAS and natural input / CAS 与自然输入 | Core33: decimal logarithm, exact/approximate fractions, history, ODE/eigensystem/special functions, saved draft, Ans, Chinese UI and normal OFF / 对数、分数切换、历史、高级数学、草稿、Ans、中文及正常关机 | [Exact combinations and limits](development/cas-product-evidence.md) |
+| Matrix policies / 矩阵策略 | Actual 24 × 24 RAM, optimized paged and legacy paged computation, guest timing, memory and I/O / 三策略实际计算、Guest 时间、内存及读写 | [Three-policy measurements](development/cas-product-evidence.md#three-policy-24--24-matrix-measurements) |
+| Large SDK application / 大型 SDK 应用 | 65,535-record input, 128 KiB logical store, successive code modules, USB readback, cleanup and OFF / 最大输入、分页数据、连续覆盖模块、USB 读回及退出 | [Core33 SDK run](development/sdk-original-model-3.1.md) |
+| Original C workers / 原厂 C 任务 | Concurrent original tasks, isolated newlib state, real OOM, retirement and normal OFF / 并发任务、独立 C 库状态、分配失败、任务回收及关机 | [Exact worker evidence](development/c-workers-original-evidence.md) |
+
+Current model and physical Rev17818 boundaries are recorded in
+[hardware readiness](hardware/readiness.md). The records do not require
+mechanically repeating the old 104-launch sequence: final acceptance must cover
+the actual changed binaries, shared state and product lifecycle.
+
+Rev17818 当前模型与实体边界见[硬件状态](hardware/readiness.md)。最终验收覆盖实际变更的
+二进制、共享状态与产品生命周期，不要求机械重复旧版 104 次启动流程。
+
+## Earlier 3.1 original-OS runs / 较早的 3.1 原厂系统运行
 
 These records execute the original Rev19148 ARM OS in the maintained EmuGII
 model. Selected source screenshots, compact audit summaries and presentation
@@ -64,27 +89,28 @@ examples without requiring C++ inputs for those C builds.
 RAII、OOM 合同与独立 SDK 解压构建。SDK 闭包检查覆盖六个默认 C 应用、四个可选库及
 可选库／分页示例；这些普通 C 构建不依赖 C++ 输入。
 
-Service discovery being present does not establish provider availability. The
-current profile has no background threads, CPU-frequency control, wall-clock or
-battery provider, or native original-math object service. The explicit paged
-library is not transparent `malloc`/`new`, an MMU replacement or process isolation.
-See the [SDK](../sdk/README.md) and [中文 SDK](../sdk/README.zh-CN.md).
+Service discovery being present does not establish provider availability. Use
+the selected build's declared providers and the [SDK](../sdk/README.md), including
+its owned computation-task and copied original-object contracts. The explicit
+paged library is not transparent `malloc`/`new`, an MMU replacement or process
+isolation; [the original pager investigation](development/memory-paging-research.md)
+records the supported alternative and the unresolved transparent-paging boundary.
 
-查询接口存在不表示服务可用。当前没有后台线程、CPU 调频、日历时钟／电量提供程序或
-原厂数学对象服务。显式分页不是透明 `malloc`／`new`、新 MMU 或进程隔离。
+查询接口存在不表示服务可用。请以所选构建声明的提供程序及[中文 SDK](../sdk/README.zh-CN.md)
+中的计算任务、原厂对象复制契约为准。显式分页不是透明 `malloc`／`new`、新 MMU 或进程隔离；
+[原厂分页调查](development/memory-paging-research.md)保留实际替代机制及透明分页的未闭合边界。
 
 ## Boundaries still requiring separate evidence / 仍需单独验收的边界
 
-The linked 3.1 records do not establish the final candidate's long 104-launch /
-52-Standard-C sequence, all typed original-user-object retention, complete uninstall/pure-stock
-restoration, large CAS execution, or physical Rev17818/Rev19148 deployment and
-recovery. No UI prototype, host decoder, archive receipt or diagnostic entry is
+The linked records do not by themselves establish the final combined candidate,
+all typed original-user-object retention, complete uninstall/pure-stock
+restoration on both supported revisions, or physical deployment and recovery.
+No UI prototype, host decoder, archive receipt or diagnostic entry is
 counted as an implemented full-removal operation. Use the working
 [backup/recovery steps](user/backup-recovery.md) within their stated scope.
 
-上面的 3.1 记录尚不能证明最终候选的 104 次启动／52 次 Standard C 长序列、全部类型
-原厂对象保持、完整卸载与纯原厂恢复、大型 CAS
-实际运行，或 Rev17818／Rev19148 实体机部署及恢复。界面、宿主解码器、归档回执和诊断
+上述记录不能直接证明最终组合候选、全部类型原厂对象保持、两个受支持版本的完整卸载与
+纯原厂恢复，或实体机部署及恢复。界面、宿主解码器、归档回执和诊断
 入口均不视为完整卸载实现。现有可执行操作见[备份恢复指南](zh-CN/backup-recovery.md)。
 
 The Settings cold/update, temporary-paging cleanup, 104-launch and two C++ launch records

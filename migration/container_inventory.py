@@ -17,6 +17,7 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
+from migration.msc_format import sync_directory
 from migration.msc_tree import folded_name, path_bytes
 from migration.msc_v2_records import SFN_ONLY, VALID_LFN, derive_lfn, short_alias
 
@@ -349,12 +350,7 @@ def write_export(path: Path, inventory: Inventory) -> dict[str, object]:
         with temporary.open("r+b") as stream:
             os.fsync(stream.fileno())
         os.link(temporary, path)
-        if os.name == "posix":
-            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
+        sync_directory(path.parent)
         return {
             **verified,
             "archive_bytes": path.stat().st_size,

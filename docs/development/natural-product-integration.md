@@ -63,10 +63,11 @@ diagnostic of the previous 100-million limit showed forward progress at
 check 21 with zero faults, then completion of check 26 before 120 million.
 This instruction allowance is not a calculator performance measurement.
 
-These are component and ABI results. The new combined CAS has not yet passed
-original-OS key/LCD acceptance or physical-device acceptance. Actual final
-candidate screenshots and continuous operation evidence must be collected
-from the same frozen build before claiming product completion.
+These are component and ABI results. Later original-OS key/LCD, saved-draft,
+exact/approximate and Chinese-interface observations are recorded in
+[CAS product evidence](cas-product-evidence.md), with each exact combination
+and failed test plan retained separately. Physical-device and final combined
+candidate acceptance remain separate; the component checks alone prove neither.
 
 ## Unified input and result layout
 

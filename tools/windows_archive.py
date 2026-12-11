@@ -58,6 +58,31 @@ class ArchiveOwner:
             raise OSError("The complete archive has not been independently verified")
         self._check()
 
+    def check_retained(self) -> None:
+        """Check held state in constant time during a read-only device stream.
+
+        Verified file handles deny write/delete sharing, and retained ancestor
+        handles deny replacement. This does not enumerate new directory members:
+        callers must still use check() at stream and publication boundaries.
+        Existing write/restoration callers continue to use the full check().
+        """
+        held = self.retained
+        thread = threading.get_ident()
+        if (
+            not self.verified
+            or not self.started
+            or self.failed
+            or thread != self.owner
+            or held is None
+            or held.failed
+            or held.close_failed
+            or thread != held.owner
+            or not held.handles
+            or not held.files
+            or len(self.members) != 3
+        ):
+            raise OSError("The verified archive's original retained ownership is unavailable")
+
     def verify(self, expected_sha256: str) -> dict[str, object]:
         if self.started or self.failed or threading.get_ident() != self.owner:
             raise OSError("Archive verification is already attempted, closed or not owned")

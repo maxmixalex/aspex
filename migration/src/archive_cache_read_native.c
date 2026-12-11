@@ -52,7 +52,9 @@ int32_t ax_archive_cache_native_state(struct ax_archive_cache_state* s) {
     return AX_ARCHIVE_V2_E_BINDING;
   s->fat_active = byte(s->fat_pointer + 68u);
   s->fat_kind = byte(s->fat_pointer + 44u);
-  s->fat_sector = byte(s->fat_pointer + 10u) | byte(s->fat_pointer + 11u) << 8;
+  /* Original FAT resolver 0x108834 reads the reserved-sector base with
+   * LDRH [table, #6] in both profiles; bytes 10..11 are padding. */
+  s->fat_sector = byte(s->fat_pointer + 6u) | byte(s->fat_pointer + 7u) << 8;
   s->cluster_sectors = byte(s->fat_pointer + 4u);
   s->total_sectors = word(s->fat_pointer + 16u);
   s->data_sector = word(s->fat_pointer + 40u);

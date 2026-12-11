@@ -15,6 +15,7 @@ from pathlib import Path
 
 from migration.archive import read_archive
 from migration.maintenance import MAINTENANCE_NAMES, inspect_maintenance_files
+from migration.msc_format import sync_directory
 from migration.plan import stock_revision, verified_stock_profile
 from migration.receipt import create_model_receipt, digest, validate_model_receipt
 from migration.typed import PLATFORM_APP_NAME, is_platform_entry
@@ -207,12 +208,7 @@ def write_json_new(path: Path, value: dict[str, object]) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         os.link(staging, path)
-        if os.name == "posix":
-            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
+        sync_directory(path.parent)
     finally:
         staging.unlink(missing_ok=True)
 

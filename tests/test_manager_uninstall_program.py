@@ -42,6 +42,7 @@ def package(revision: int) -> tuple[dict[str, bytes], dict[str, Any], str]:
         "stock_purge_adapter_linked": True,
         "stock_power_live_linked": True,
         "native_terminal_output": True,
+        "data_bytes": 0,
         "deployable_sb": False,
         "native_member_capacity": 16,
         "elf_sha256": sha(component_elf),
