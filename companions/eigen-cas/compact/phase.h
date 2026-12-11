@@ -8,6 +8,10 @@
 #include <stdint.h>
 #define CAS_PHASE_MAGIC 0x31504345u
 #define CAS_PHASE_VERSION 0x0001000au
+/* Private host result: no leaf entry ran, its image allocation failed, its
+ * file closed successfully and no module owner remains. Never use this for
+ * a generic resource error or a failure after leaf invocation. */
+#define CAS_LEAF_ALLOCATION_FAILED (-100)
 /* Input and result reuse share the engine's complete source extent. This
  * application limit is independent of the original Home editor contract. */
 #define CAS_EXPRESSION_BYTES 4096u

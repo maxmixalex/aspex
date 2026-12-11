@@ -1,7 +1,8 @@
 #ifndef ASPEX_NATIVE_CORE_API_H
 #define ASPEX_NATIVE_CORE_API_H
-/* Rev19148 integrated Core: synchronous ARM EABI, little-endian, 32-bit
- * pointers. This is a compatibility contract in one address space. */
+/* Integrated Core: synchronous ARM EABI, little-endian, 32-bit pointers.
+ * A native build targets one exact original firmware address space. SDK
+ * applications negotiate with the supplied API's firmware_revision. */
 typedef unsigned int ax_u32;
 typedef signed int ax_i32;
 typedef unsigned short ax_u16;
@@ -19,6 +20,17 @@ typedef ax_i32 ax_status;
 #define AX_API_V1_8_BYTES 136u
 #define AX_API_MAGIC 0x31505841u
 #define AX_REV19148 19148u
+#define AX_REV17818 17818u
+#ifndef ASPEX_STOCK_REVISION
+#define ASPEX_STOCK_REVISION 19148
+#endif
+#if ASPEX_STOCK_REVISION == 19148
+#define AX_TARGET_REVISION AX_REV19148
+#elif ASPEX_STOCK_REVISION == 17818
+#define AX_TARGET_REVISION AX_REV17818
+#else
+#error "Unsupported original firmware revision"
+#endif
 #define AX_OK 0
 #define AX_E_ARGUMENT (-1)
 #define AX_E_ABI (-2)

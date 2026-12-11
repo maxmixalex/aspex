@@ -33,9 +33,9 @@ static void setup(void) {
   allocations = releases = publishes = fail_allocate = 0;
   // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memset(bytes, 0, sizeof(bytes));
-  const struct axrt_header header = {AXRT_MAGIC,  AXRT_FORMAT, 64, AX_REV19148, 0x30123,
-                                     IMAGE_BYTES, 8,           0,  2,           sizeof(bytes),
-                                     0,           0,           {0}};
+  const struct axrt_header header = {
+      AXRT_MAGIC, AXRT_FORMAT, 64, AX_TARGET_REVISION, 0x30123, IMAGE_BYTES, 8, 0, 2, sizeof(bytes),
+      0,          0,           {0}};
   // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(bytes, &header, sizeof(header));
   uint32_t directory[] = {0xea000007,
@@ -86,6 +86,11 @@ static const struct axl_io io = {
     .user = &parent, .allocate = allocate, .release = release, .publish = publish};
 int main(void) {
   struct ax_module_resource resource = {0};
+  setup();
+  axl_w32(bytes + 12, AX_TARGET_REVISION == AX_REV19148 ? AX_REV17818 : AX_REV19148);
+  seal();
+  assert(ax_module_resource_open(&parent, &resource) == AXL_E_FORMAT && !resource.parent &&
+         !allocations && !publishes);
   setup();
   assert(ax_module_resource_open(&parent, &resource) == AXL_OK);
   uint32_t total_reads = calls;

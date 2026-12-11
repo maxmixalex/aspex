@@ -32,7 +32,7 @@ static int32_t load(const struct axl_io* io, const struct ax_boot_module_source*
   if (source->read(source->context, 0, &header, sizeof(header)) != sizeof(header))
     return AXL_E_IO;
   if (header.magic != AXRT_MAGIC || header.format != AXRT_FORMAT ||
-      header.header_bytes != AXRT_HEADER_BYTES || header.firmware_revision != AX_REV19148 ||
+      header.header_bytes != AXRT_HEADER_BYTES || header.firmware_revision != AX_TARGET_REVISION ||
       header.module_version != source->version || header.crc32 != source->crc32 ||
       header.file_bytes != source->bytes || header.flags || header.reserved[0] ||
       header.reserved[1] || header.reserved[2] || header.reserved[3] || header.image_bytes < 4 ||

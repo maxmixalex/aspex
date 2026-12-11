@@ -3,7 +3,7 @@
 #include "stock_storage.h"
 #include "stock_value.h"
 #include "ax_catalog.h"
-#include "stock19148_profile.h"
+#include "stock_profile.h"
 #if defined(ASPEX_EXPERIMENTAL_HOME_INPUT)
 #include "home_input.h"
 #endif
@@ -63,19 +63,19 @@ static int32_t open_file(uint32_t file, int write) {
   do {
     name[i] = (uint8_t)names[file][i];
   } while (name[i++] && i < 16);
-  return ((int32_t (*)(const uint16_t*, const char*))0x3B0945u)(name, write ? "w" : "r");
+  return ((int32_t (*)(const uint16_t*, const char*))AX_STOCK(FILE_OPEN))(name, write ? "w" : "r");
 }
 static int32_t read_file(int32_t h, void* p, uint32_t n) {
-  return ((int32_t (*)(int32_t, void*, uint32_t))0x29001u)(h, p, n);
+  return ((int32_t (*)(int32_t, void*, uint32_t))AX_STOCK(FILE_READ))(h, p, n);
 }
 static int32_t write_file(int32_t h, const void* p, uint32_t n) {
-  return ((int32_t (*)(int32_t, const void*, uint32_t))0x28F77u)(h, p, n);
+  return ((int32_t (*)(int32_t, const void*, uint32_t))AX_STOCK(FILE_WRITE))(h, p, n);
 }
 static int32_t close_file(int32_t h) {
-  return ((int32_t (*)(int32_t))0x28F59u)(h);
+  return ((int32_t (*)(int32_t))AX_STOCK(FILE_CLOSE))(h);
 }
 static int32_t seek_file(int32_t h, uint32_t offset) {
-  return ((int32_t (*)(int32_t, int32_t, uint32_t))AX19148_FILE_SEEK)(h, (int32_t)offset, 0);
+  return ((int32_t (*)(int32_t, int32_t, uint32_t))AX_STOCK(FILE_SEEK))(h, (int32_t)offset, 0);
 }
 static int32_t replace(uint32_t file, const void* p, uint32_t n) {
   int32_t h = open_file(file, 1);
@@ -846,8 +846,8 @@ __attribute__((noinline)) uintptr_t ax_boot_dispatch(const struct ax_boot_reques
   uintptr_t result = 0;
   int32_t status = dispatch(request, 0, &result);
   if (status)
-    return request->op == AX_BOOT_COMMAND ? 0x3E0134u : (uintptr_t)status;
-  return request->op == AX_BOOT_COMMAND && !result ? 0x3E0134u : result;
+    return request->op == AX_BOOT_COMMAND ? AX_STOCK(OBJECT_ERROR) : (uintptr_t)status;
+  return request->op == AX_BOOT_COMMAND && !result ? AX_STOCK(OBJECT_ERROR) : result;
 }
 int32_t ax_boot_dispatch_maintenance(const struct ax_boot_cold_context* context, int32_t* out) {
   if (!context || !out || context->magic != AX_BOOT_COLD_CONTEXT_MAGIC ||

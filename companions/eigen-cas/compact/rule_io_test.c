@@ -117,6 +117,13 @@ ax_status ax_overlay_unload(const struct ax_api* api, struct ax_overlay* module)
   *module = (struct ax_overlay){0};
   return AX_OK;
 }
+ax_status ax_overlay_load_detailed(const struct ax_api* api, const char* path,
+                                   const struct ax_overlay_identity* identity,
+                                   struct ax_overlay* module, ax_u32* allocation_failed) {
+  assert(allocation_failed);
+  *allocation_failed = 0;
+  return ax_overlay_load(api, path, identity, module);
+}
 static const struct ax_path_api paths = {.size = sizeof(paths), .open = test_open};
 static const struct ax_api api = {.context = data,
                                   .paths = &paths,

@@ -146,10 +146,14 @@ def source_compiler_flags(
     return result
 
 
-def maintenance_resource_source(package: Path, version: int) -> str:
+def maintenance_resource_source(package: Path, version: int, revision: int = 19148) -> str:
     """Wrap one independently linked AXRT as opaque Shell rodata, never code."""
     metadata = parse(package.read_bytes())
-    if metadata["format"] != 1 or metadata["module_version"] != version:
+    if (
+        metadata["format"] != 1
+        or metadata["module_version"] != version
+        or metadata["firmware_revision"] != revision
+    ):
         raise ValueError("maintenance resource identity")
     return f""".syntax unified
 .arm
@@ -190,6 +194,7 @@ def verify_shell_resource(elf: Path, shell: bytes, package: bytes) -> dict[str, 
         or (magic, size, abi, version, count, crc, reserved)
         != (0x31524D41, 32, 2, resource["module_version"], len(package), resource["crc32"], 0)
         or version != metadata["module_version"]
+        or resource["firmware_revision"] != metadata["firmware_revision"]
         or prefix < 40
         or prefix % 8
         or prefix + count > image
@@ -255,6 +260,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "build/runtime")
     parser.add_argument("--dist", type=Path, default=ROOT / "dist/runtime")
+    parser.add_argument("--revision", type=int, choices=(19148, 17818), default=19148)
     parser.add_argument(
         "--version", type=lambda x: int(x, 0), default=project_versions(ROOT).runtime_module
     )
@@ -379,6 +385,9 @@ def main() -> None:
         "-Wextra",
         "-Werror",
         "-DASPEX_CATALOG=1",
+        f"-DASPEX_STOCK_REVISION={args.revision}",
+        "-include",
+        str(ROOT / "services/include/stock_profile.h"),
         "-isystem",
         str(newlib_include),
     ]
@@ -415,6 +424,7 @@ def main() -> None:
         flags += ["-DASPEX_SPLIT_MAINTENANCE=1", f"-DASPEX_MAINTENANCE_VERSION={args.version}"]
     tracked = {
         *sources,
+        f"firmware/profiles/rev{args.revision}.json",
         "integration/module.ld",
         "integration/build_runtime.py",
         "tools/axrt.py",
@@ -548,13 +558,14 @@ def main() -> None:
                 maintenance_package,
                 args.version,
                 instruction_set=args.instruction_set,
+                revision=args.revision,
             )
             (out / "maintenance-symbols.txt").write_text(
                 run([args.toolchain_prefix + "nm", "-n", maintenance_elf])
             )
             resource_source = out / "shell-resource.S"
             resource_source.write_text(
-                maintenance_resource_source(maintenance_package, args.version)
+                maintenance_resource_source(maintenance_package, args.version, args.revision)
             )
             resource_object = out / "shell-resource.o"
             run(
@@ -584,7 +595,13 @@ def main() -> None:
                 + ([resource_object] if resource_object else []),
             )
             shell_package = out / "aspex-shell.axrt"
-            pack(shell_elf, shell_package, args.version, instruction_set=args.instruction_set)
+            pack(
+                shell_elf,
+                shell_package,
+                args.version,
+                instruction_set=args.instruction_set,
+                revision=args.revision,
+            )
             (out / "shell-symbols.txt").write_text(
                 run([args.toolchain_prefix + "nm", "-n", shell_elf])
             )
@@ -613,6 +630,7 @@ def main() -> None:
                 args.version,
                 instruction_set=args.instruction_set,
                 shell=shell_data,
+                revision=args.revision,
             )
         )
         if any(
@@ -624,6 +642,7 @@ def main() -> None:
             )
         report.update(
             schema="aspex.runtime.module-build.v1",
+            firmware_profile_sha256=source_hashes[f"firmware/profiles/rev{args.revision}.json"],
             compiler=run([cc, "--version"]).splitlines()[0],
             compiler_sha256=hashlib.sha256(Path(cc).read_bytes()).hexdigest(),
             newlib_archive_sha256=hashlib.sha256(newlib_library.read_bytes()).hexdigest(),

@@ -1,3 +1,4 @@
+#include "stock_profile.h"
 #include "internal.h"
 #include "aspex_boot.h"
 
@@ -11,5 +12,5 @@ uintptr_t ax_runtime_dispatch(const struct ax_boot_api* boot,
 }
 
 void ax_runtime_dispose_object(void* object) {
-  ((void (*)(void*))0x135DA5u)(object);
+  ((void (*)(void*))AX_STOCK(OBJECT_DISPOSE))(object);
 }

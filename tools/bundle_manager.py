@@ -40,6 +40,19 @@ from tools.release import source_identity
 from tools.windows_bundle import build_environment, spec_source
 
 ROOT = Path(__file__).resolve().parents[1]
+RECOVERY_HOST_FILES = (
+    "aspex_manager/recovery.py",
+    "finalizer/admission.py",
+    "finalizer/continue_finalizer.py",
+    "finalizer/output_host.py",
+    "finalizer/profile.py",
+    "finalizer/immutable_image.py",
+    "finalizer/verify_capture.py",
+    "finalizer/event_codec.py",
+    "finalizer/name_evidence.py",
+    "migration/terminal_receipt.py",
+    "firmware/sb_gate.py",
+)
 EXCLUDED_MODULES = (
     "pytest",
     "unicorn",
@@ -72,6 +85,26 @@ if sys.argv[1:] == ["--aspex-bundle-image-check"]:
         assert restored.getpixel((0, 0)) == (255, 0, 0)
         assert restored.getpixel((511, 255)) == (0, 0, 255)
     print(json.dumps({"ppm_to_png": True, "nearest_pixels_preserved": True}))
+elif sys.argv[1:] == ["--aspex-bundle-recovery-check"]:
+    from pathlib import Path
+    from aspex_manager.recovery import exact_image
+    from finalizer.admission import parse
+    from firmware.sb_gate import aes
+    try:
+        exact_image(Path("must-not-be-opened"), "invalid")
+    except ValueError:
+        pass
+    else:
+        raise RuntimeError("Invalid image identity was accepted")
+    try:
+        parse(b"")
+    except ValueError:
+        pass
+    else:
+        raise RuntimeError("Empty immutable admission was accepted")
+    assert aes(bytes(16), bytes(16), bytes(16), True).hex() == "66e94bd4ef8a2c3b884cfa59ca342b2e"
+    print(json.dumps({"recovery_imports": True, "invalid_inputs_refused": True,
+                      "sb_crypto": True, "usb_executed": False}))
 else:
     from aspex_manager.__main__ import main
     raise SystemExit(main())
@@ -97,6 +130,21 @@ def smoke(executable: Path) -> dict[str, object]:
     )
     if image_check != {"ppm_to_png": True, "nearest_pixels_preserved": True}:
         raise RuntimeError("The frozen LCD PPM/PNG path failed")
+    recovery_check = decode_object(
+        subprocess.check_output(
+            [str(executable), "--aspex-bundle-recovery-check"],
+            cwd=executable.parent,
+            timeout=30,
+        ),
+        "frozen recovery imports check",
+    )
+    if recovery_check != {
+        "recovery_imports": True,
+        "invalid_inputs_refused": True,
+        "sb_crypto": True,
+        "usb_executed": False,
+    }:
+        raise RuntimeError("The frozen recovery evidence path failed")
     process = subprocess.Popen(
         [str(executable), "--no-browser"],
         stdin=subprocess.DEVNULL,
@@ -167,6 +215,7 @@ def smoke(executable: Path) -> dict[str, object]:
         "clean_shutdown": True,
         "synthetic_axf_inspection": True,
         "lcd_ppm_png": True,
+        "recovery_evidence_imports": True,
         "usb_executed": False,
         "native_application_executed": False,
     }
@@ -281,6 +330,7 @@ def verify_archive(archive: Path, target_os: str) -> dict[str, object]:
             "runtime/tools/axf.py",
             "emulator/app_restore.py",
             *ARCHIVE_HOST_FILES,
+            *RECOVERY_HOST_FILES,
         ):
             member = "AspexManager/_internal/" + relative
             if member not in names or bundle.read(member) != (ROOT / relative).read_bytes():
@@ -314,6 +364,7 @@ def verify_archive(archive: Path, target_os: str) -> dict[str, object]:
         "omits_emulator_tests": True,
         "app_restore_sources_verified": True,
         "archive_sources_verified": True,
+        "recovery_sources_verified": True,
         "native_license_closure": native_licenses,
     }
 
@@ -369,6 +420,7 @@ def build(output: Path) -> Path:
         "tools",
         "catalog/tools",
         "migration",
+        "finalizer",
     ):
         for source in sorted((ROOT / directory).rglob("*")):
             if (
@@ -426,6 +478,12 @@ def build(output: Path) -> Path:
         "Use Close Manager in that window to end the application.\n\n"
         "Python and host dependencies are included. No ARM compiler is required.\n"
         "Physical native deployment remains unaccepted; the original USB read/backup flow is separate.\n"
+        "Verify saved removal proof reopens the exact image, complete backup and saved USB evidence.\n"
+        "finalizer-verify checks those files; finalizer-continue prepares a new immutable package.\n"
+        "These actions do not open USB or install firmware. Physical device admission remains required.\n"
+        "核对已保存的卸载证明：重新读取精确镜像、完整备份及 USB 证明。\n"
+        "finalizer-verify 核对文件；finalizer-continue 生成新的不可变续接包，不连接 USB 或刷固件。\n"
+        "实体设备准入仍是安装和恢复的前提。\n"
         "No HP firmware, NAND image, emulator binary or ARM toolchain is included.\n\n"
         "User guide: https://github.com/maxmixalex/aspex/tree/main/docs/user\n"
         "Chinese guide: https://github.com/maxmixalex/aspex/tree/main/docs/zh-CN\n"

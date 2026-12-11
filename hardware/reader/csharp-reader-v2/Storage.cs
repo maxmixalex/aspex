@@ -108,7 +108,7 @@ internal static class FileAcquisition
             Acquisition.CheckCancelled(cancelled);
             File.Move(firstPart, Path.Combine(directory, "pass1.raw"));
             File.Move(secondPart, Path.Combine(directory, "pass2.raw"));
-            receipt["schema"] = "aspex.reader-v2.saved-two-pass.v1";
+            receipt["schema"] = "aspex.reader-v2.saved-two-pass.v2";
             receipt["status"] = "saved-two-pass-content-match";
             receipt["files"] = new string[] { "pass1.raw", "pass2.raw" };
             receipt["files_read_back_verified"] = true;

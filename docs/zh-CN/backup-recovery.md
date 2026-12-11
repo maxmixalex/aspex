@@ -29,8 +29,7 @@ Bootstrap，也不是刷固件。
 完成**普通 OFF 保存**；下一次启动选择 **EXPORT**，记录精确捕获目录名，再进入 USB。
 
 打包后的 Manager 提供 **Saved original files and shared-volume backup** 入口，
-填写同样的挂载目录、捕获
-目录及新输出目录。对应命令为：
+填写同样的挂载目录、捕获目录及新输出目录。对应命令为：
 
 ```sh
 AspexManager archive-copy --mount /mounted/calculator \
@@ -61,6 +60,33 @@ python -S -m migration.msc_archive verify /external/new-backup \
 授权转换或删除原厂文件。Rev17818 原厂计算器的 Windows 用户另用范围更窄的
 [只读 USB 对象备份](windows-readonly.md)。
 
+## 核对已保存的卸载证明并生成续接包
+
+Manager 的 **Verify saved removal proof** 区域连接已有的双阶段卸载证明流程。
+填写经过审核的精确 finalizer 镜像目录、独立保存的镜像 SHA-256、已保存的 USB 输出
+目录及完整外部备份。镜像目录必须保留 `candidate.json`、`admission.bin` 和审核过的
+SB；USB 输出目录必须完整保留证明读取器生成的五个文件。
+
+```sh
+AspexManager finalizer-verify --image /reviewed/image --image-sha256 REVIEWED-SB-SHA256 \
+  --usb-output /saved/usb-output --backup /external/verified-backup
+AspexManager finalizer-continue --image /reviewed/image --image-sha256 REVIEWED-SB-SHA256 \
+  --usb-output /saved/usb-output --backup /external/verified-backup \
+  --out /external/new-continuation.bin
+```
+
+核对会重新打开实际镜像及嵌入的准入包、全部备份内容和两遍 USB 读回记录。第一阶段
+成功显示 `sealed-before-control-removal`；只有该阶段可以生成新的续接包。输出是
+交给既有镜像构建器的不可变包，不是可刷入的 SB 固件；已有输出文件会被拒绝覆盖。
+最终阶段核对成功显示 `controls-removed`，并提示保留证据，供独立的原厂固件还原
+门禁继续检查。
+
+这些 Manager 操作只处理已保存文件，不启动 updater、不连接正在运行的 finalizer，
+也不安装固件。实体激活和还原仍需另外通过实际设备／固件配置和完整备份准入。
+Rev17818 目前没有受支持的 finalizer 配置。
+[原生 USB 模型验收记录](../development/finalizer-output-model-evidence.md)保留双阶段
+实际结果，以及 Manager 使用其真实导出文件完成核对和续接的证据。
+
 ## 恢复边界
 
 | 情况 | 可执行的下一步 |
@@ -69,7 +95,7 @@ python -S -m migration.msc_archive verify /external/new-backup \
 | 准备／迁移失败 | 保留原件并阻止运行；检查磁盘和空间，解决前置问题后重试数据迁移 |
 | 卷缺失但仍有迁移／退役记录 | 保留记录，恢复已有卷；不能用创建空盘替代 |
 | USB 中断或脏卷 | 保留证据，按存储流程检查／修复；不要仅为消除错误而格式化 |
-| 完整卸载／纯原厂固件 | 双阶段原生卸载和精确原厂还原已在 Rev 19148 模型通过。当前 Manager 提供归档复制／核对；实体卸载另需支持的 updater 传输、常驻证明输出与设备准入 |
+| 完整卸载／纯原厂固件 | 双阶段原生卸载和精确原厂还原已在 Rev 19148 模型通过。Manager 提供归档复制／核对、已保存 USB 证明核对及续接包生成；实体卸载另需支持的 updater 传输和实际设备准入 |
 
 [原生卸载证据](../development/finalizer-native-terminal-evidence.md)绑定外部备份、不可变
 阶段、终态控制文件与中断恢复；只读归档 helper 本身仍不是卸载器。

@@ -1,3 +1,4 @@
+#include "stock_profile.h"
 #include "ax_catalog.h"
 #include "aspex_boot.h"
 
@@ -58,10 +59,10 @@ static int new_name_available(const uint16_t* name) {
   static const uint32_t kinds[] = {2, 7, 8};
   for (uint32_t index = 0; index < 3; ++index) {
     int32_t handle = -1;
-    int opened = ((int (*)(uint32_t, const uint16_t*, int32_t*, int))0x165711u)(kinds[index], name,
-                                                                                &handle, 0);
+    int opened = ((int (*)(uint32_t, const uint16_t*, int32_t*, int))AX_STOCK(TYPED_FILE_OPEN))(
+        kinds[index], name, &handle, 0);
     if (opened) {
-      ((int32_t (*)(int32_t))0x28F59u)(handle);
+      ((int32_t (*)(int32_t))AX_STOCK(FILE_CLOSE))(handle);
       return 0;
     }
     if ((uint32_t)handle != 0xF030500Cu)
@@ -97,7 +98,7 @@ int ax_catalog_receive(void* context, const uint8_t* message, const void* payloa
   if (!manager)
     return rejected("App manager unavailable.", 0);
   struct ax_stock_app* existing =
-      ((struct ax_stock_app * (*)(void*, const uint16_t*))0x10B64Fu)(manager, name);
+      ((struct ax_stock_app * (*)(void*, const uint16_t*)) AX_STOCK(APP_FIND))(manager, name);
   uint32_t native = little_endian(typed) == AX_CATALOG_TYPE;
   if (!native) {
     if (existing && existing->meta.type == AX_CATALOG_TYPE)
@@ -129,7 +130,7 @@ int ax_catalog_receive(void* context, const uint8_t* message, const void* payloa
   ax_catalog_invalidate_view();
   void* surface = ax_catalog_stock_surface();
   if (surface)
-    ((void (*)(void*, int))0x1A7163u)(surface, 0);
+    ((void (*)(void*, int))AX_STOCK(REDRAW))(surface, 0);
   return 1;
 }
 
@@ -143,7 +144,7 @@ void ax_catalog_send(const uint16_t* name, uint32_t kind, uintptr_t context, uin
     return;
   }
   struct ax_stock_app* app =
-      ((struct ax_stock_app * (*)(void*, const uint16_t*))0x10B64Fu)(manager, name);
+      ((struct ax_stock_app * (*)(void*, const uint16_t*)) AX_STOCK(APP_FIND))(manager, name);
   if (!app || app->meta.type != AX_CATALOG_TYPE) {
     ax_catalog_original_send(name, kind, context, flags);
     return;
@@ -157,11 +158,11 @@ void ax_catalog_send(const uint16_t* name, uint32_t kind, uintptr_t context, uin
   int32_t bytes = (int32_t)ax_boot_catalog_export(app, body->app_id, &message);
   if (bytes <= 0 || !message) {
     if (message)
-      ((void (*)(void*))0xEF3FBu)(message);
+      ((void (*)(void*))AX_STOCK(RELEASE))(message);
     ax_catalog_message("App sharing needs a compatible Aspex Runtime.", bytes);
     return;
   }
-  ((void (*)(const void*, uint32_t, uintptr_t, uint32_t))0x13B6A7u)(message, (uint32_t)bytes,
-                                                                    context, flags & 255u);
-  ((void (*)(void*))0xEF3FBu)(message);
+  ((void (*)(const void*, uint32_t, uintptr_t, uint32_t))AX_STOCK(UI_MESSAGE))(
+      message, (uint32_t)bytes, context, flags & 255u);
+  ((void (*)(void*))AX_STOCK(RELEASE))(message);
 }

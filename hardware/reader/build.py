@@ -24,7 +24,11 @@ INPUTS = (*SOURCES, *(HERE / name for name in ("device.h", "usb.h", "protocol.h"
 
 
 def compile_command(
-    output: Path, compiler: str, generated: Path, windows_feature_v2: bool = False
+    output: Path,
+    compiler: str,
+    generated: Path,
+    windows_feature_v2: bool = False,
+    boot_config_info: bool = False,
 ) -> list[str]:
     """One production command, reused by C analysis coverage."""
     return [
@@ -50,6 +54,7 @@ def compile_command(
         "-Wextra",
         "-Werror",
         *(["-DANR_WINDOWS_FEATURE_V2=1"] if windows_feature_v2 else []),
+        *(["-DANR_BOOT_CONFIG_INFO=1"] if boot_config_info else []),
         "-I" + str(generated),
         *map(str, SOURCES),
         "-nostdlib",
@@ -62,8 +67,13 @@ def compile_command(
 
 
 def build(
-    output: Path, compiler: str | None = None, windows_feature_v2: bool = False
+    output: Path,
+    compiler: str | None = None,
+    windows_feature_v2: bool = False,
+    boot_config_info: bool = False,
 ) -> dict[str, object]:
+    if boot_config_info and not windows_feature_v2:
+        raise ValueError("Fixed boot INFO requires the Windows feature-v2 profile")
     cc = compiler or shutil.which(os.environ.get("CROSS_COMPILE", "arm-none-eabi-") + "gcc")
     if not cc:
         raise FileNotFoundError("Select the pinned ARM GCC toolchain with --compiler")
@@ -72,12 +82,14 @@ def build(
     identity = (
         {"sources": hashes, "profile": "windows-feature-v2"} if windows_feature_v2 else hashes
     )
+    if boot_config_info:
+        identity = {"sources": hashes, "profile": "windows-feature-v2-boot-info-only"}
     build_id = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).digest()[:16]
     (output / "reader_build_id.h").write_text(
         "#define ANR_BUILD_ID {" + ",".join(str(v) for v in build_id) + "}\n"
     )
     elf = output / "aspex-nand-reader.elf"
-    args = compile_command(elf, cc, output, windows_feature_v2)
+    args = compile_command(elf, cc, output, windows_feature_v2, boot_config_info)
     result = subprocess.run(args, cwd=ROOT, text=True, capture_output=True, check=False)
     (output / "compile.log").write_text(result.stdout + result.stderr)
     if result.returncode:
@@ -114,6 +126,9 @@ def build(
         "feature_command_bytes": 2145 if windows_feature_v2 else 33,
         "feature_response_bytes": 2145,
         "build_id": build_id.hex(),
+        "info_bytes": 76 if boot_config_info else 64,
+        "boot_config_info_only": boot_config_info,
+        "fixed_read_registers": [0x8002C000, 0x8002C1B0, 0x8001C310] if boot_config_info else [],
         "source_sha256": hashes,
         "load_address": START,
         "entry": START,
@@ -129,7 +144,8 @@ def build(
         "elf_sha256": hashlib.sha256(elf.read_bytes()).hexdigest(),
         "commands": [args],
         "handoff_preconditions": ["MMU disabled", "data cache disabled", "entry in ARM state"],
-        "nand_commands": ["RESET(ff)", "READ_ID(90)", "READ(00,30)"],
+        "nand_commands": ["RESET(ff)", "READ_ID(90)"]
+        + ([] if boot_config_info else ["READ(00,30)"]),
     }
     validate(image, record)
     (output / "aspex-nand-reader.bin").write_bytes(payload)
@@ -143,8 +159,16 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--compiler")
     parser.add_argument("--windows-feature-v2", action="store_true")
+    parser.add_argument("--boot-config-info", action="store_true")
     options = parser.parse_args()
-    print(json.dumps(build(options.out, options.compiler, options.windows_feature_v2), indent=2))
+    print(
+        json.dumps(
+            build(
+                options.out, options.compiler, options.windows_feature_v2, options.boot_config_info
+            ),
+            indent=2,
+        )
+    )
 
 
 if __name__ == "__main__":

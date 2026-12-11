@@ -10,7 +10,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def compile_command(
-    output: Path, *, example: bool = False, loader: bool = False, enabled: bool = False
+    output: Path,
+    *,
+    example: bool = False,
+    loader: bool = False,
+    enabled: bool = False,
+    revision: int = 19148,
 ) -> list[str]:
     sources = (
         [
@@ -30,6 +35,7 @@ def compile_command(
     return [
         os.environ.get("CC", "cc"),
         "-std=c11",
+        f"-DASPEX_STOCK_REVISION={revision}",
         "-Wall",
         "-Wextra",
         "-Werror",
@@ -60,23 +66,24 @@ def compile_command(
 
 class HomeInput(unittest.TestCase):
     def test_loader_result_is_optional_and_preserves_return_guards(self) -> None:
-        for enabled in (False, True):
-            with (
-                self.subTest(enabled=enabled),
-                tempfile.TemporaryDirectory(prefix="aspex-home-result-") as folder,
-            ):
-                binary = Path(folder) / "home-result"
-                subprocess.run(
-                    compile_command(binary, loader=True, enabled=enabled),
-                    check=True,
-                    capture_output=True,
-                )
-                subprocess.run(
-                    [str(binary)],
-                    check=True,
-                    capture_output=True,
-                    env=dict(os.environ, ASAN_OPTIONS="detect_leaks=0"),
-                )
+        for revision in (19148, 17818):
+            for enabled in (False, True):
+                with (
+                    self.subTest(enabled=enabled, revision=revision),
+                    tempfile.TemporaryDirectory(prefix="aspex-home-result-") as folder,
+                ):
+                    binary = Path(folder) / "home-result"
+                    subprocess.run(
+                        compile_command(binary, loader=True, enabled=enabled, revision=revision),
+                        check=True,
+                        capture_output=True,
+                    )
+                    subprocess.run(
+                        [str(binary)],
+                        check=True,
+                        capture_output=True,
+                        env=dict(os.environ, ASAN_OPTIONS="detect_leaks=0"),
+                    )
 
     def test_bounded_copy_cancel_and_revalidation(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aspex-home-input-") as folder:

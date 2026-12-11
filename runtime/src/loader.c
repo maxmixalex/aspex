@@ -55,7 +55,7 @@ static int32_t header(const uint8_t* b, const struct ax_api* api, struct axl_hea
       ((h->abi & 65535u) >= 6u && api->size < AX_API_V1_6_BYTES) ||
       ((h->abi & 65535u) >= 8u && api->size < AX_API_V1_8_BYTES))
     return AXL_E_ABI;
-  if (api->firmware_revision != AX_REV19148)
+  if (api->firmware_revision != AX_TARGET_REVISION)
     return AXL_E_PLATFORM;
   if (h->caps & ~api->capabilities)
     return AXL_E_CAP;
@@ -486,8 +486,12 @@ int32_t axl_invoke(struct axl_image* im, const struct ax_api* api, const struct 
     return AXL_E_ARGUMENT;
   if (!guards(im))
     return AXL_E_RETURN;
+  /* The API supplied at invocation must belong to this compiled Core even
+   * when an image was previously loaded with a different API object. */
+  if (api->firmware_revision != AX_TARGET_REVISION)
+    return AXL_E_PLATFORM;
   if (!api->negotiate ||
-      api->negotiate(im->h.abi >> 16, im->h.abi & 65535u, AX_REV19148, im->h.caps) != AX_OK)
+      api->negotiate(im->h.abi >> 16, im->h.abi & 65535u, AX_TARGET_REVISION, im->h.caps) != AX_OK)
     return AXL_E_ABI;
   axl_zero(trace, sizeof(*trace));
   axl_zero(out, sizeof(*out));

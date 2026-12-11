@@ -1,3 +1,4 @@
+#include "stock_assembly_profile.h"
 .syntax unified
 .cpu arm926ej-s
 .thumb
@@ -45,10 +46,10 @@ ax_boot_startup_entry:
     movs r3, #1
     lsls r3, r3, #31
     orrs r4, r3
-    ldr r3, =0x13B231
+    ldr r3, =AX_ASM_STARTUP_SKIP_DISPATCH
     bx r3
 .Lordinary_dispatch_done:
-    ldr r3, =0x13B217
+    ldr r3, =AX_ASM_STARTUP_DISPATCH_DONE
     bx r3
 .size ax_boot_startup_entry, .-ax_boot_startup_entry
 .ltorg
@@ -82,16 +83,16 @@ ax_boot_startup_ready_entry:
     mov lr, r3
 .Lreplay_key_wait:
     movs r0, #0
-    ldr r3, =0x13A7BF
+    ldr r3, =AX_ASM_KEY_WAIT
     blx r3
-    ldr r3, =0x13B265
+    ldr r3, =AX_ASM_STARTUP_KEY_RETURN
     mov lr, r3
     cmp r0, #46
     beq .Lstock_escape
-    ldr r3, =0x13B269
+    ldr r3, =AX_ASM_STARTUP_KEY_CONTINUE
     bx r3
 .Lstock_escape:
-    ldr r3, =0x13B26F
+    ldr r3, =AX_ASM_STARTUP_ESCAPE
     bx r3
 .size ax_boot_startup_ready_entry, .-ax_boot_startup_ready_entry
 .ltorg

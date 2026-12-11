@@ -145,6 +145,27 @@ internal sealed class Session : IDisposable
                     { "transport_version", identity.TransportVersion }, { "identity_accepted", false }
                 });
             identity.Require(buildId);
+#if READER_BOOT_CONFIG
+            if (identity.PagesRead != 0)
+                throw new IOException("Boot configuration INFO requires pages_read=0");
+            if (observed != null)
+                observed(new Dictionary<string, object> {
+                    { "event", "reader-boot-config" }, { "identity_accepted", true },
+                    { "ocotp_ctrl_address", "0x8002c000" },
+                    { "ocotp_ctrl_hex", identity.OcotpControl.ToString("x8") },
+                    { "ocotp_shadow_address", "0x8002c1b0" },
+                    { "ocotp_shadow_hex", identity.OcotpShadow.ToString("x8") },
+                    { "chipid_address", "0x8001c310" },
+                    { "chipid_hex", identity.ChipId.ToString("x8") },
+                    { "chipid_low_byte", identity.ChipId & 255u },
+                    { "ocotp_rd_bank_open", (identity.OcotpControl & 0x1000u) != 0 },
+                    { "ocotp_shadow_read", (identity.OcotpControl & 0x1100u) == 0x1000u },
+                    { "ocotp_shadow_interpretable", (identity.OcotpControl & 0x1100u) == 0x1000u },
+                    { "ocotp_boot_search_nibble", (identity.OcotpControl & 0x1100u) == 0x1000u
+                        ? (object)((identity.OcotpShadow >> 8) & 15u) : null },
+                    { "ocotp_bank_opened_by_reader", false }, { "pages_read", 0 }
+                });
+#endif
             identified = true;
             return identity;
         }
@@ -185,7 +206,7 @@ internal sealed class PassDigest
 {
     internal uint StartPage, PageCount;
     internal long Bytes;
-    internal string RawSha256, MainSha256, SpareSha256;
+    internal string RawSha256, PrefixSha256, SuffixSha256;
     internal List<string> BlockSha256 = new List<string>();
     internal Dictionary<string, object> Record()
     {
@@ -193,15 +214,15 @@ internal sealed class PassDigest
                                                 { "page_count", PageCount },
                                                 { "raw_bytes", Bytes },
                                                 { "raw_sha256", RawSha256 },
-                                                { "main_sha256", MainSha256 },
-                                                { "spare_sha256", SpareSha256 },
+                                                { "raw_prefix_2048_sha256", PrefixSha256 },
+                                                { "raw_suffix_64_sha256", SuffixSha256 },
                                                 { "chunks_64_pages_sha256", BlockSha256 } };
     }
     internal bool Same(PassDigest other)
     {
         if (StartPage != other.StartPage || PageCount != other.PageCount || Bytes != other.Bytes ||
-            RawSha256 != other.RawSha256 || MainSha256 != other.MainSha256 ||
-            SpareSha256 != other.SpareSha256 || BlockSha256.Count != other.BlockSha256.Count)
+            RawSha256 != other.RawSha256 || PrefixSha256 != other.PrefixSha256 ||
+            SuffixSha256 != other.SuffixSha256 || BlockSha256.Count != other.BlockSha256.Count)
             return false;
         for (int i = 0; i < BlockSha256.Count; ++i)
             if (BlockSha256[i] != other.BlockSha256[i])
@@ -229,8 +250,8 @@ internal static class Acquisition
                                    Func<bool> cancelled, Action<uint> progress)
     {
         PassDigest digest = new PassDigest { StartPage = first, PageCount = count };
-        using (SHA256 raw = SHA256.Create()) using (SHA256 main = SHA256.Create()) using (
-            SHA256 spare = SHA256.Create()) using (SHA256 block = SHA256.Create())
+        using (SHA256 raw = SHA256.Create()) using (SHA256 prefix = SHA256.Create()) using (
+            SHA256 suffix = SHA256.Create()) using (SHA256 block = SHA256.Create())
         {
             for (uint i = 0; i < count; ++i)
             {
@@ -239,8 +260,9 @@ internal static class Acquisition
                 // Hash our owned response before handing it to an output
                 // implementation; a stream cannot change the receipt digest.
                 Add(raw, page, 0, page.Length);
-                Add(main, page, 0, 2048);
-                Add(spare, page, 2048, 64);
+                // Physical offsets only: raw ECC layout is not decoded here.
+                Add(prefix, page, 0, 2048);
+                Add(suffix, page, 2048, 64);
                 Add(block, page, 0, page.Length);
                 output.Write(page, 0, page.Length);
                 digest.Bytes += page.Length;
@@ -255,8 +277,8 @@ internal static class Acquisition
             CheckCancelled(cancelled);
             output.Flush();
             digest.RawSha256 = Finish(raw);
-            digest.MainSha256 = Finish(main);
-            digest.SpareSha256 = Finish(spare);
+            digest.PrefixSha256 = Finish(prefix);
+            digest.SuffixSha256 = Finish(suffix);
         }
         return digest;
     }
@@ -292,8 +314,14 @@ internal static class Acquisition
             CheckCancelled(cancelled);
             session.Stop();
             CheckCancelled(cancelled);
-            return new Dictionary<string, object> { { "schema", "aspex.reader-v2.two-pass.v1" },
+            return new Dictionary<string, object> { { "schema", "aspex.reader-v2.two-pass.v2" },
                                                     { "status", "two-pass-content-match" },
+                                                    { "format",
+                                                      "physical NAND serial order, 2112 unmodified bytes per page" },
+                                                    { "logical_page_decoded", false },
+                                                    { "digest_slices",
+                                                      "per-page raw offsets [0,2048) and [2048,2112), " +
+                                                          "not decoded main/OOB" },
                                                     { "complete_raw_nand",
                                                       first == 0 && count == Wire.Pages },
                                                     { "nand_id", identity.NandId },

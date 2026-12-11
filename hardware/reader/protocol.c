@@ -66,6 +66,11 @@ static int identify(struct anr_reader* reader, uint8_t* payload) {
   put32(payload + 52, ANR_RESPONSE_BYTES + 1u); /* fixed feature length incl. ID */
   put32(payload + 56, 2);                       /* symmetric zero-padded command transport */
 #endif
+#if defined(ANR_BOOT_CONFIG_INFO)
+  put32(payload + 64, reader->boot_ocotp_ctrl);
+  put32(payload + 68, reader->boot_ocotp_shadow);
+  put32(payload + 72, reader->boot_chipid);
+#endif
   return ANR_OK;
 }
 
@@ -98,6 +103,10 @@ int anr_handle(struct anr_reader* reader, const uint8_t* request, size_t bytes,
       payload_bytes = ANR_INFO_BYTES;
     break;
   case ANR_READ_PAGE:
+#if defined(ANR_BOOT_CONFIG_INFO)
+    status = ANR_BAD_OPERATION;
+    break;
+#else
     if (page >= ANR_PAGE_COUNT || get32(request + 16) || get32(request + 20) != ANR_PAGE_BYTES) {
       status = ANR_RANGE;
       break;
@@ -115,6 +124,7 @@ int anr_handle(struct anr_reader* reader, const uint8_t* request, size_t bytes,
     payload_bytes = ANR_PAGE_BYTES;
     status = ANR_OK;
     break;
+#endif
   case ANR_STOP:
     if (page || get32(request + 16) || get32(request + 20)) {
       status = ANR_RANGE;

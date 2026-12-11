@@ -88,7 +88,9 @@ static int32_t load_leaf(struct phase_io* io, const struct cas_asset* asset,
   int32_t closed = close_rules(io);
   if (closed != AX_OK)
     return closed;
-  int32_t result = ax_overlay_load(io->api, asset->path, &asset->identity, module);
+  ax_u32 allocation_failed = 0;
+  int32_t result =
+      ax_overlay_load_detailed(io->api, asset->path, &asset->identity, module, &allocation_failed);
   /* A load may fail while its cleanup allocation remains Core-owned. The
    * entry has already been disabled; do not retry a failed release or permit
    * another phase. Core finish_scope is the sole remaining cleanup owner. */
@@ -96,7 +98,7 @@ static int32_t load_leaf(struct phase_io* io, const struct cas_asset* asset,
     io->terminal = 1;
     return AX_E_RESOURCE;
   }
-  return result;
+  return allocation_failed ? CAS_LEAF_ALLOCATION_FAILED : result;
 }
 static int32_t unload_leaf(struct phase_io* io, struct ax_overlay* module, int32_t result) {
   /* The numeric function has returned and no pointer to its code/data escapes. */
@@ -150,6 +152,8 @@ int32_t cas_evaluate_phase(const struct ax_api* api, struct cas_evaluation* eval
   struct ax_overlay module = {0};
   struct phase_io io = {api, -1, 0, 0};
   int32_t status = load_leaf(&io, &cas_engine_asset, &module);
+  if (status == CAS_LEAF_ALLOCATION_FAILED)
+    status = AX_E_RESOURCE; /* No engine owns a recovery budget yet. */
   int loaded = status == AX_OK;
   if (status == AX_OK) {
     const struct cas_host host = {CAS_PHASE_VERSION, sizeof(host), &io, numeric, rule,

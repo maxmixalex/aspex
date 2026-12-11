@@ -1,3 +1,4 @@
+#include "stock_profile.h"
 #include "objects.h"
 #include <stdint.h>
 
@@ -21,7 +22,7 @@ static ax_status read_root(ax_u32 ordinal, ax_u32* output) {
     return AX_E_NOT_FOUND;
   /* Revision19148 original object-manager pointer, not Runtime-owned storage. */
   // NOLINTNEXTLINE(clang-analyzer-core.FixedAddressDereference)
-  ax_u32 manager = *(const volatile ax_u32*)0x91a4u;
+  ax_u32 manager = *(const volatile ax_u32*)AX_STOCK(MANAGER_POINTER);
   if (!manager || (manager & 3u))
     return AX_E_UNAVAILABLE;
   ax_u32 offset = ordinal < 27   ? 0x624u + ordinal * 4u

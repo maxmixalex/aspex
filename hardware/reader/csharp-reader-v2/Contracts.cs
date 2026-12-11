@@ -44,7 +44,7 @@ internal sealed class FixtureReports : IFeatureReports
         int status = Stopped ? -6 : 0;
         if (status == 0 && operation == Operation.Info)
         {
-            payload = new byte[64];
+            payload = new byte[Wire.InfoBytes];
             Buffer.BlockCopy(Wire.Unhex(Unknown ? "adf1009540000000" : NandId, 8), 0,
                              payload, 0, 8);
             if (!Unknown)
@@ -254,7 +254,7 @@ internal static partial class Contracts
                  byte[] r = InfoResponse();
                  byte[] p = Wire.Response(Operation.Info, 19, 0, r);
                  new Identity(p).Require(FixtureReports.Build);
-                 Check(p.Length == 64, "INFO decode");
+                 Check(p.Length == Wire.InfoBytes, "INFO decode");
                  for (int i = 0; i < 97; ++i)
                  {
                      byte[] bad = (byte[])r.Clone();
@@ -438,7 +438,7 @@ internal static partial class Contracts
                      if (Wire.Get(r, 5) == 0x20001 && f.Reads != 0)
                      {
                          Wire.Put(r, 61, 0);
-                         Wire.Put(r, 25, Wire.Crc(r, 33, 64));
+                         Wire.Put(r, 25, Wire.Crc(r, 33, Wire.InfoBytes));
                          Wire.Put(r, 29, Wire.Crc(r, 1, 28));
                      }
                  };
@@ -459,6 +459,10 @@ internal static partial class Contracts
                 {
                     var receipt = Acquisition.TwoPass(s, a, b, 63, 65, null, null);
                     var digest = (Dictionary<string, object>)receipt["pass1"];
+                    Check(Object.Equals(receipt["schema"], "aspex.reader-v2.two-pass.v2") &&
+                              Object.Equals(receipt["logical_page_decoded"], false) &&
+                              !digest.ContainsKey("main_sha256") && !digest.ContainsKey("spare_sha256"),
+                          "raw receipt never labels physical slices decoded main/OOB");
                     var chunks = (List<string>)digest["chunks_64_pages_sha256"];
                     byte[] raw = a.ToArray(), main = new byte[65 * 2048], spare = new byte[65 * 64];
                     for (int i = 0; i < 65; ++i)
@@ -470,11 +474,11 @@ internal static partial class Contracts
                     {
                         Check(Object.Equals(digest["raw_sha256"], Wire.Hex(sha.ComputeHash(raw))),
                               "whole-stream raw hash");
-                        Check(Object.Equals(digest["main_sha256"], Wire.Hex(sha.ComputeHash(main))),
-                              "main bytes hash");
+                        Check(Object.Equals(digest["raw_prefix_2048_sha256"], Wire.Hex(sha.ComputeHash(main))),
+                              "raw first-2048-byte slice hash");
                         Check(
-                            Object.Equals(digest["spare_sha256"], Wire.Hex(sha.ComputeHash(spare))),
-                            "preserved spare hash");
+                            Object.Equals(digest["raw_suffix_64_sha256"], Wire.Hex(sha.ComputeHash(spare))),
+                            "raw final-64-byte slice hash");
                         Check(chunks.Count == 2 &&
                                   chunks[0] == Wire.Hex(sha.ComputeHash(raw, 0, 64 * 2112)) &&
                                   chunks[1] == Wire.Hex(sha.ComputeHash(raw, 64 * 2112, 2112)),

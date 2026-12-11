@@ -112,6 +112,13 @@ ax_status ax_overlay_unload(const struct ax_api* api, struct ax_overlay* module)
   }
   return AX_OK;
 }
+ax_status ax_overlay_load_detailed(const struct ax_api* api, const char* path,
+                                   const struct ax_overlay_identity* identity,
+                                   struct ax_overlay* module, ax_u32* allocation_failed) {
+  assert(allocation_failed);
+  *allocation_failed = 0;
+  return ax_overlay_load(api, path, identity, module);
+}
 int __wrap_session_load(char* data, size_t bytes, uint32_t* saved_generation) {
   assert(data == definitions.data && bytes == CAS_SESSION_BYTES &&
          saved_generation == &persistence_state.generation);

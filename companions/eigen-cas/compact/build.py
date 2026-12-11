@@ -25,7 +25,7 @@ PROJECT = Path(
 sys.path.insert(0, str(PROJECT))
 from prepare import transform
 
-from tools.axrt import RuntimeMetadata, pack
+from tools.axrt import FIRMWARE_REVISIONS, RuntimeMetadata, pack
 from tools.json_data import int_value, list_value, load_object, object_value, str_value
 
 
@@ -58,6 +58,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--output", type=Path, default=PROJECT / "build/cas-compact")
 parser.add_argument("--upstream", type=Path, default=ROOT / "eigenmath-upstream")
 parser.add_argument("--jobs", type=int, choices=range(1, 5), default=4)
+parser.add_argument("--revision", type=int, choices=FIRMWARE_REVISIONS, default=19148)
 parser.add_argument(
     "--matrix-policy",
     choices=("auto", "paged", "legacy-paged"),
@@ -136,6 +137,7 @@ FLAGS = [
     "-fno-builtin",
     "-DLINUX",
     "-DCAS_COMPONENT",
+    f"-DASPEX_STOCK_REVISION={args.revision}",
     "-DCAS_MATRIX_POLICY=" + str(("auto", "paged", "legacy-paged").index(args.matrix_policy)),
     "-isystem",
     str(SYSROOT / "include/newlib"),
@@ -211,7 +213,7 @@ def link_module(
         ]
     )
     resource = OUT / "resources" / (name + ".axrt")
-    packed = pack(elf, resource, 0x30101, instruction_set="arm-thumb-v5tej")
+    packed = pack(elf, resource, 0x30101, instruction_set="arm-thumb-v5tej", revision=args.revision)
     metadata: ModuleMetadata = {
         **packed,
         "allocation_bytes": packed["image_bytes"] + packed["bss_bytes"] + 7,
@@ -540,6 +542,7 @@ else:
     application = None
 report: dict[str, object] = {
     "profile": profile,
+    "firmware_revision": args.revision,
     "modules": modules,
     "application": application,
     "original_os_execution": False,

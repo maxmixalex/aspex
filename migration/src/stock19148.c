@@ -1,6 +1,10 @@
 /* Promoted from the verified Rev19148 original-filesystem migration helper.
  * This standalone AXF uses original storage, not a replacement NAND mapper. */
 #include "aspex.h"
+#include "stock_profile.h"
+#include "stock_assembly_profile.h"
+#define AX_STRING_LITERAL_INNER(value) #value
+#define AX_STRING_LITERAL(value) AX_STRING_LITERAL_INNER(value)
 #include "aspex_text.h"
 #include "aspex_boot.h"
 #include <stdint.h>
@@ -48,8 +52,10 @@ __attribute__((noinline)) void ax_uninstall_chunk(const struct ax_uninstall_chun
 __attribute__((naked, noinline)) int ax_uninstall_findfirst(void* entry __attribute__((unused)),
                                                             const char* pattern
                                                             __attribute__((unused))) {
-  __asm__ volatile("push {r4,lr}\nldr r3,=0x3b0d59\nblx r3\n.global "
-                   "ax_uninstall_directory_return\nax_uninstall_directory_return:\npop {r4,pc}\n");
+  __asm__ volatile("push {r4,lr}\nldr r3,=" AX_STRING_LITERAL(
+      AX_ASM_FILE_FIND_FIRST) "\nblx r3\n.global "
+                              "ax_uninstall_directory_return\nax_uninstall_directory_return:\npop "
+                              "{r4,pc}\n");
 }
 static void clear(void* p, uint32_t bytes) {
   uint8_t* q = p;
@@ -105,14 +111,14 @@ static int open_entry(const struct entry* entry, const char* mode) {
     return -120;
 #if !AX_UNINSTALL_ARCHIVE_ONLY
   if (mode[0] == 'w')
-    return ((int (*)(const uint16_t*, const char*))0x3b0945u)(last_short_alias ? alias : frame.name,
-                                                              mode);
+    return ((int (*)(const uint16_t*, const char*))AX_STOCK(FILE_OPEN))(
+        last_short_alias ? alias : frame.name, mode);
 #endif
   last_short_alias = 0;
-  int result = ((int (*)(const uint16_t*, const char*))0x3b0945u)(frame.name, mode);
+  int result = ((int (*)(const uint16_t*, const char*))AX_STOCK(FILE_OPEN))(frame.name, mode);
   if (result >= 0 || (uint32_t)result != 0xf030500cu)
     return result;
-  result = ((int (*)(const uint16_t*, const char*))0x3b0945u)(alias, mode);
+  result = ((int (*)(const uint16_t*, const char*))AX_STOCK(FILE_OPEN))(alias, mode);
   if (result >= 0) {
     last_short_alias = 1;
     unsigned n = 0;
@@ -128,7 +134,7 @@ static int open_entry(const struct entry* entry, const char* mode) {
     }
     int emitted = emit(4, 0);
     if (emitted) {
-      (void)((int (*)(int))0x28f59u)(result);
+      (void)((int (*)(int))AX_STOCK(FILE_CLOSE))(result);
       return emitted;
     }
   }
@@ -158,7 +164,7 @@ static int export_files(void) {
   for (uint32_t i = 0; i < 400; i++)
     // Rev19148 identity is checked before the helper runs; this is its Function template.
     // NOLINTNEXTLINE(clang-analyzer-core.FixedAddressDereference)
-    frame.data[i] = ((const uint8_t*)0x45a348u)[i];
+    frame.data[i] = ((const uint8_t*)AX_STOCK(FUNCTION_DEFAULTS))[i];
   status = emit(6, 0);
   if (status)
     goto finished;
@@ -178,7 +184,8 @@ static int export_files(void) {
       break;
     }
     clear(frame.name, sizeof(frame.name));
-    status = ((int (*)(int, int, uint16_t*))0x3b0729u)(d, (int)entry.next - 1, frame.name);
+    status = ((int (*)(int, int, uint16_t*))AX_STOCK(FILE_LONG_NAME))(d, (int)entry.next - 1,
+                                                                      frame.name);
     if (status < 0)
       break;
     status = 0;
@@ -250,7 +257,7 @@ static int export_files(void) {
           (!purge_permitted(frame.name) &&
            (last_short_alias || entry.size != 60 || !platform_name(frame.name))) ||
           (entry.attr & 0x1du)) {
-        (void)((int (*)(int))0x28f59u)(file);
+        (void)((int (*)(int))AX_STOCK(FILE_CLOSE))(file);
         status = -123;
         break;
       }
@@ -274,7 +281,8 @@ static int export_files(void) {
         count = sizeof(frame.data);
       uint32_t read = 0;
       while (read < count) {
-        int got = ((int (*)(int, void*, unsigned))0x29001u)(file, frame.data + read, count - read);
+        int got = ((int (*)(int, void*, unsigned))AX_STOCK(FILE_READ))(file, frame.data + read,
+                                                                       count - read);
         if (got <= 0 || (unsigned)got > count - read) {
           status = got ? got : -101;
           break;
@@ -304,20 +312,20 @@ static int export_files(void) {
     } while (frame.offset < entry.size);
     if (!status) {
       uint8_t tail;
-      if (((int (*)(int, void*, unsigned))0x29001u)(file, &tail, 1) != 0)
+      if (((int (*)(int, void*, unsigned))AX_STOCK(FILE_READ))(file, &tail, 1) != 0)
         status = -102;
     }
-    int closed = ((int (*)(int))0x28f59u)(file);
+    int closed = ((int (*)(int))AX_STOCK(FILE_CLOSE))(file);
     if (!status && closed)
       status = closed;
     if (status)
       break;
     ++frame.index;
-  } while ((next = ((int (*)(int, void*))0x3b0ba9u)(d, &entry)) == 0);
+  } while ((next = ((int (*)(int, void*))AX_STOCK(FILE_FIND_NEXT))(d, &entry)) == 0);
   if (!status && next != (int)0xf030501fu)
     status = next ? next : -103;
 finished:;
-  int closed = ((int (*)(int))0x28f59u)(d);
+  int closed = ((int (*)(int))AX_STOCK(FILE_CLOSE))(d);
   if (!status && closed)
     status = closed;
 #if !AX_UNINSTALL_ARCHIVE_ONLY
@@ -439,20 +447,20 @@ int ax_uninstall_purge_files(void) {
          !(canonical && platform_purge && platform_ready && target->size == 60)) ||
         (target->attributes & 0x1du))
       return -123;
-    int file = ((int (*)(const uint16_t*, const char*))0x3b0945u)(target->name, "r");
+    int file = ((int (*)(const uint16_t*, const char*))AX_STOCK(FILE_OPEN))(target->name, "r");
     if (file < 0)
       return file;
     uint32_t crc = 0xffffffffu, at = 0;
     uint8_t canonical_body[60];
     clear(canonical_body, sizeof(canonical_body));
     int status = 0;
-    if (((int (*)(int))0x1089d5u)(file) != (int)target->size)
+    if (((int (*)(int))AX_STOCK(FILE_SIZE))(file) != (int)target->size)
       status = -124;
     while (!status && at < target->size) {
       uint32_t count = target->size - at;
       if (count > sizeof(frame.data))
         count = sizeof(frame.data);
-      int got = ((int (*)(int, void*, unsigned))0x29001u)(file, frame.data, count);
+      int got = ((int (*)(int, void*, unsigned))AX_STOCK(FILE_READ))(file, frame.data, count);
       if (got <= 0 || (uint32_t)got > count) {
         status = -124;
         break;
@@ -463,21 +471,21 @@ int ax_uninstall_purge_files(void) {
       crc = crc_update(crc, frame.data, (uint32_t)got);
       at += (uint32_t)got;
     }
-    if (!status &&
-        (crc != target->crc || ((int (*)(int, void*, unsigned))0x29001u)(file, frame.data, 1) != 0))
+    if (!status && (crc != target->crc ||
+                    ((int (*)(int, void*, unsigned))AX_STOCK(FILE_READ))(file, frame.data, 1) != 0))
       status = -124;
     if (!status && canonical && !ax_migration_platform_app(canonical_body, 60))
       status = -127;
-    int closed = ((int (*)(int))0x28f59u)(file);
+    int closed = ((int (*)(int))AX_STOCK(FILE_CLOSE))(file);
     if (status || closed)
       return status ? status : closed;
-    status = ((int (*)(const uint16_t*))0x3b0829u)(target->name);
+    status = ((int (*)(const uint16_t*))AX_STOCK(FILE_UNLINK))(target->name);
     if (status)
       return status;
-    file = ((int (*)(const uint16_t*, const char*))0x3b0945u)(target->name, "r");
+    file = ((int (*)(const uint16_t*, const char*))AX_STOCK(FILE_OPEN))(target->name, "r");
     if ((uint32_t)file != 0xf030500cu) {
       if (file >= 0)
-        (void)((int (*)(int))0x28f59u)(file);
+        (void)((int (*)(int))AX_STOCK(FILE_CLOSE))(file);
       return -125;
     }
   }
@@ -492,7 +500,7 @@ static int same(const uint8_t* a, const uint8_t* b, uint32_t bytes) {
 static int read_exact(int file, uint8_t* data, uint32_t bytes) {
   uint32_t at = 0;
   while (at < bytes) {
-    int got = ((int (*)(int, void*, unsigned))0x29001u)(file, data + at, bytes - at);
+    int got = ((int (*)(int, void*, unsigned))AX_STOCK(FILE_READ))(file, data + at, bytes - at);
     if (got <= 0 || (uint32_t)got > bytes - at)
       return -121;
     at += (uint32_t)got;
@@ -538,7 +546,7 @@ int ax_uninstall_prepare_app(int file, uint32_t bytes, uint8_t* output, int reje
     }
     at += 8 + padded;
   }
-  if (((int (*)(int, void*, unsigned))0x29001u)(file, frame.data, 1) != 0)
+  if (((int (*)(int, void*, unsigned))AX_STOCK(FILE_READ))(file, frame.data, 1) != 0)
     return -122;
   if (reject_platform && ax_migration_platform_app(output, bytes))
     return -127; /* The unique v3 entrance requires an explicit archived purge. */
@@ -550,7 +558,7 @@ int ax_uninstall_prepare_app(int file, uint32_t bytes, uint8_t* output, int reje
   for (uint32_t i = 0; i < 400; i++)
     // Read the pinned original Function defaults; no firmware bytes are bundled.
     // NOLINTNEXTLINE(clang-analyzer-core.FixedAddressDereference)
-    output[28 + i] = ((const uint8_t*)0x45a348u)[i];
+    output[28 + i] = ((const uint8_t*)AX_STOCK(FUNCTION_DEFAULTS))[i];
   return 0;
 }
 static int replace_entry(const struct entry* entry, const uint8_t* data, uint32_t bytes) {
@@ -560,14 +568,15 @@ static int replace_entry(const struct entry* entry, const uint8_t* data, uint32_
   uint32_t at = 0;
   int status = 0;
   while (at < bytes) {
-    int wrote = ((int (*)(int, const void*, unsigned))0x28f77u)(file, data + at, bytes - at);
+    int wrote =
+        ((int (*)(int, const void*, unsigned))AX_STOCK(FILE_WRITE))(file, data + at, bytes - at);
     if (wrote <= 0 || (uint32_t)wrote > bytes - at) {
       status = -113;
       break;
     }
     at += (uint32_t)wrote;
   }
-  int closed = ((int (*)(int))0x28f59u)(file);
+  int closed = ((int (*)(int))AX_STOCK(FILE_CLOSE))(file);
   if (status || closed)
     return status ? status : closed;
   file = open_entry(entry, "r");
@@ -584,9 +593,9 @@ static int replace_entry(const struct entry* entry, const uint8_t* data, uint32_
     }
     at += count;
   }
-  if (!status && ((int (*)(int, void*, unsigned))0x29001u)(file, frame.data, 1) != 0)
+  if (!status && ((int (*)(int, void*, unsigned))AX_STOCK(FILE_READ))(file, frame.data, 1) != 0)
     status = -116;
-  closed = ((int (*)(int))0x28f59u)(file);
+  closed = ((int (*)(int))AX_STOCK(FILE_CLOSE))(file);
   return status ? status : closed;
 }
 static int migrate_files(int apply) {
@@ -605,7 +614,8 @@ static int migrate_files(int apply) {
       break;
     }
     clear(frame.name, sizeof(frame.name));
-    status = ((int (*)(int, int, uint16_t*))0x3b0729u)(d, (int)entry.next - 1, frame.name);
+    status = ((int (*)(int, int, uint16_t*))AX_STOCK(FILE_LONG_NAME))(d, (int)entry.next - 1,
+                                                                      frame.name);
     if (status < 0)
       break;
     status = 0;
@@ -638,10 +648,11 @@ static int migrate_files(int apply) {
     if (kind == AX_MIGRATION_APP) {
       if (platform_purge && platform_name(frame.name)) {
         status = entry.size == 60 && !last_short_alias ? read_exact(file, input, 60) : -127;
-        if (!status && (!ax_migration_platform_app(input, 60) ||
-                        ((int (*)(int, void*, unsigned))0x29001u)(file, frame.data, 1) != 0))
+        if (!status &&
+            (!ax_migration_platform_app(input, 60) ||
+             ((int (*)(int, void*, unsigned))AX_STOCK(FILE_READ))(file, frame.data, 1) != 0))
           status = -127;
-        int closed = ((int (*)(int))0x28f59u)(file);
+        int closed = ((int (*)(int))AX_STOCK(FILE_CLOSE))(file);
         if (!status && closed)
           status = closed;
         if (status)
@@ -651,7 +662,7 @@ static int migrate_files(int apply) {
       }
       status = ax_uninstall_prepare_app(file, entry.size, input,
                                         !last_short_alias && platform_name(frame.name));
-      int closed = ((int (*)(int))0x28f59u)(file);
+      int closed = ((int (*)(int))AX_STOCK(FILE_CLOSE))(file);
       if (status == 1)
         status = 0;
       else if (!status && !closed && apply)
@@ -664,14 +675,15 @@ static int migrate_files(int apply) {
     }
     uint32_t got = 0;
     while (got < entry.size) {
-      int n = ((int (*)(int, void*, unsigned))0x29001u)(file, input + got, entry.size - got);
+      int n =
+          ((int (*)(int, void*, unsigned))AX_STOCK(FILE_READ))(file, input + got, entry.size - got);
       if (n <= 0 || (uint32_t)n > entry.size - got) {
         status = n ? n : -112;
         break;
       }
       got += (uint32_t)n;
     }
-    int closed = ((int (*)(int))0x28f59u)(file);
+    int closed = ((int (*)(int))AX_STOCK(FILE_CLOSE))(file);
     if (!status && closed)
       status = closed;
     if (status)
@@ -684,10 +696,10 @@ static int migrate_files(int apply) {
       status = ax_migration_settings_remove_platform(&memory, input, entry.size, &result,
                                                      AX_MIGRATION_ALL_COMMANDS);
     } else
-      status = ax_migration_file_select(&memory, (enum ax_migration_file_kind)kind, input,
-                                        entry.size, (const uint8_t*)0x45a348u, &result,
-                                        AX_UNINSTALL_LEGACY_ONLY ? AX_MIGRATION_LEGACY_COMMANDS
-                                                                 : AX_MIGRATION_ALL_COMMANDS);
+      status = ax_migration_file_select(
+          &memory, (enum ax_migration_file_kind)kind, input, entry.size,
+          (const uint8_t*)AX_STOCK(FUNCTION_DEFAULTS), &result,
+          AX_UNINSTALL_LEGACY_ONLY ? AX_MIGRATION_LEGACY_COMMANDS : AX_MIGRATION_ALL_COMMANDS);
     if (status)
       break;
     if (result.bytes == entry.size && same(result.data, input, entry.size))
@@ -697,10 +709,10 @@ static int migrate_files(int apply) {
     status = replace_entry(&entry, result.data, result.bytes);
     if (status)
       break;
-  } while ((next = ((int (*)(int, void*))0x3b0ba9u)(d, &entry)) == 0);
+  } while ((next = ((int (*)(int, void*))AX_STOCK(FILE_FIND_NEXT))(d, &entry)) == 0);
   if (!status && next != (int)0xf030501fu)
     status = next ? next : -114;
-  int closed = ((int (*)(int))0x28f59u)(d);
+  int closed = ((int (*)(int))AX_STOCK(FILE_CLOSE))(d);
   if (!status && closed)
     status = closed;
   if (!status && platform_purge && (platform_seen != 1 || settings_seen != 1))
@@ -791,8 +803,8 @@ static ax_status archive_finish(const struct ax_api* api, void* surface, int sta
 ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
                         struct ax_result* out) {
   if (!api || !call || !out || call->argc || api->magic != AX_API_MAGIC || api->major != 1 ||
-      api->firmware_revision != 19148 || !api->managed_surface || !api->managed_redraw ||
-      !api->line || !api->key_wait)
+      api->firmware_revision != AX_TARGET_REVISION || !api->managed_surface ||
+      !api->managed_redraw || !api->line || !api->key_wait)
     return AX_E_ARGUMENT;
   archive_only = ax_uninstall_archive_only(api);
   int status = diagnostic_context(api, call);
@@ -893,9 +905,9 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
   quiet = 0;
   int cache = -1, media = -1;
   if (!status)
-    cache = ((int (*)(void))0x108409u)();
+    cache = ((int (*)(void))AX_STOCK(STORAGE_CACHE_FLUSH))();
   if (!status && !cache)
-    media = ((int (*)(void))0x3b5a81u)();
+    media = ((int (*)(void))AX_STOCK(STORAGE_MEDIA_FLUSH))();
   frame.bytes = 0;
   frame.name_bytes = 0;
   frame.index = (uint32_t)cache;

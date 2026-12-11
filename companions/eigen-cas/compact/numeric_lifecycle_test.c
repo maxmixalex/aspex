@@ -37,7 +37,11 @@ static int32_t engine(const struct ax_api* original, const struct cas_host* host
     assert(host->rule(host->context, UINT32_MAX, NULL, 0) == AX_E_RESOURCE);
     assert(loads == before);
   } else
-    assert(result == (fault == 1 ? AX_E_NOT_FOUND : fault == 4 ? AX_E_IO : AX_OK));
+    assert(result == (fault == 1   ? AX_E_NOT_FOUND
+                      : fault == 4 ? AX_E_IO
+                      : fault == 5 ? CAS_LEAF_ALLOCATION_FAILED
+                      : fault == 6 ? AX_E_RESOURCE
+                                   : AX_OK));
   return AX_OK; /* A compromised evaluator cannot erase terminal ownership. */
 }
 ax_status ax_overlay_load(const struct ax_api* original, const char* path,
@@ -52,11 +56,20 @@ ax_status ax_overlay_load(const struct ax_api* original, const char* path,
   assert(!strcmp(path, matrix ? cas_eigensym_asset.path : cas_math_assets[0].path));
   if (fault == 1 || fault == 4)
     return fault == 1 ? AX_E_NOT_FOUND : AX_E_IO;
+  if (fault == 5 || fault == 6)
+    return AX_E_RESOURCE;
   out->allocation = &leaf_token;
   if (fault == 2)
     return AX_E_IO; /* The loader's internal cleanup already failed. */
   out->entry = matrix ? (uintptr_t)leaf_matrix : (uintptr_t)leaf_math;
   return AX_OK;
+}
+ax_status ax_overlay_load_detailed(const struct ax_api* original, const char* path,
+                                   const struct ax_overlay_identity* identity,
+                                   struct ax_overlay* module, ax_u32* allocation_failed) {
+  ax_status result = ax_overlay_load(original, path, identity, module);
+  *allocation_failed = result == AX_E_RESOURCE && fault == 5;
+  return result;
 }
 ax_status ax_overlay_unload(const struct ax_api* original, struct ax_overlay* module) {
   assert(original == &api && module->allocation);
@@ -74,7 +87,7 @@ ax_status ax_overlay_unload(const struct ax_api* original, struct ax_overlay* mo
 }
 int main(void) {
   for (matrix = 0; matrix < 2; ++matrix)
-    for (fault = 0; fault < 5; ++fault) {
+    for (fault = 0; fault < 7; ++fault) {
       loads = releases = calls = leaf_release_attempts = 0;
       struct cas_evaluation evaluation = {0};
       int32_t result = cas_evaluate_phase(&api, &evaluation);

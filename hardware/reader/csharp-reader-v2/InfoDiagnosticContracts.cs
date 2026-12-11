@@ -21,7 +21,7 @@ internal static partial class Contracts
                      int offset = offsets[i];
                      var transport = new FixtureReports { Mutate = response => {
                          response[33 + offset] ^= 1;
-                         Wire.Put(response, 25, Wire.Crc(response, 33, 64));
+                         Wire.Put(response, 25, Wire.Crc(response, 33, Wire.InfoBytes));
                          Wire.Put(response, 29, Wire.Crc(response, 1, 28));
                      } };
                      var records = new List<Dictionary<string, object>>();
@@ -35,10 +35,10 @@ internal static partial class Contracts
                                "rejected INFO names the actual and required field");
                          Check(records.Count == (offset == 60 ? 1 : 2) &&
                                    Object.Equals(records[0]["event"], "reader-info-response") &&
-                                   Object.Equals(records[0]["payload_bytes"], 64) &&
+                                   Object.Equals(records[0]["payload_bytes"], Wire.InfoBytes) &&
                                    Object.Equals(records[0]["frame_integrity_validated"], true),
                                "bounded raw INFO precedes field validation");
-                         byte[] raw = Wire.Unhex((string)records[0]["payload_hex"], 64);
+                         byte[] raw = Wire.Unhex((string)records[0]["payload_hex"], Wire.InfoBytes);
                          for (int j = 0; j < raw.Length; ++j)
                              Check(raw[j] == transport.LastResponse[33 + j],
                                    "rejected INFO raw bytes are preserved exactly");

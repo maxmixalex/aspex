@@ -47,6 +47,14 @@ static void unchanged(void) {
   ok(eigen_export_session(after, sizeof(after)) == EIGEN_OK);
   ok(!std::strcmp(saved, after));
 }
+static bool uniform_vector(char digit) {
+  if (std::strlen(output) != 1002 || output[0] != '(' || output[1001] != '\n')
+    return false;
+  for (unsigned i = 0; i < 500; ++i)
+    if (output[1 + 2 * i] != digit || output[2 + 2 * i] != (i == 499 ? ')' : ','))
+      return false;
+  return true;
+}
 static int interrupt(void* opaque) {
   unsigned* count = static_cast<unsigned*>(opaque);
   return ++*count >= 2;
@@ -191,14 +199,31 @@ int main(void) {
     unchanged();
     ok(display(0) == EIGEN_OK);
     unchanged();
-    evaluate("zero(500)");
+    eigen_reset();
+    ok(!eigen_statistics().live_bytes);
+    eigen_configure(budget, 1000000);
+    evaluate("a=7\nzero(500)");
+    checkpoint();
+    /* All exact zero cells share one immutable positive DOUBLE zero when
+     * approximated. This whole vector now fits the smaller heap budget. */
+    ok(display(1) == EIGEN_OK && uniform_vector('0'));
+    unchanged();
+    ok(display(0) == EIGEN_OK && uniform_vector('0'));
+    unchanged();
+    /* Nonzero conversions still create independent numeric atoms. Preserve
+     * the same-size quota failure and the saved exact answer after it. */
+    eigen_reset();
+    ok(!eigen_statistics().live_bytes);
+    eigen_configure(budget, 1000000);
+    evaluate("a=7\nsubst(1,0,zero(500))");
     checkpoint();
     int quota_status = display(1);
-    ok(quota_status == EIGEN_OK || quota_status == EIGEN_OOM);
     if (budget == 32768)
-      ok(quota_status == EIGEN_OOM);
+      ok(quota_status == EIGEN_OOM && !output[0]);
+    else
+      ok(quota_status == EIGEN_OK && uniform_vector('1'));
     unchanged();
-    ok(display(0) == EIGEN_OK);
+    ok(display(0) == EIGEN_OK && uniform_vector('1'));
     unchanged();
     ok(greatest_peak <= budget);
     evaluate("1/7");

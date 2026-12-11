@@ -1,6 +1,6 @@
 #include "system_services.h"
 #include "graphics19148.h"
-#include "stock19148_profile.h"
+#include "stock_profile.h"
 #include <stdint.h>
 
 void* ax_services_graphics_surface(void* context) {
@@ -12,9 +12,9 @@ void* ax_services_graphics_surface(void* context) {
    * the readable prefix. These checks do not validate arbitrary native memory. */
   ax_u32* surface = scope->surface ? scope->surface : scope->backend->surface();
   if (!surface || ((uintptr_t)surface & 3u) || surface[0] || surface[1] || surface[5] ||
-      surface[2] != AX19148_G0_WIDTH || surface[3] != AX19148_G0_HEIGHT ||
-      surface[4] != AX19148_G0_PIXELS || surface[9] != AX19148_G0_STRIDE ||
-      surface[11] != AX19148_G0_VTABLE)
+      surface[2] != AX_STOCK(G0_WIDTH) || surface[3] != AX_STOCK(G0_HEIGHT) ||
+      surface[4] != AX_STOCK(G0_PIXELS) || surface[9] != AX_STOCK(G0_STRIDE) ||
+      surface[11] != AX_STOCK(G0_VTABLE))
     return (void*)0;
   scope->surface = surface;
   return surface;
@@ -27,8 +27,8 @@ static ax_status borrow(void* context, struct ax_service_scope* scope,
   ax_u32* surface = ax_services_graphics_surface(scope);
   if (!surface)
     return AX_E_UNAVAILABLE;
-  *output = (struct ax_graphics19148_lease){surface, 48, (ax_u8*)AX19148_G0_PIXELS,
-                                            AX19148_G0_STRIDE * AX19148_G0_HEIGHT, scope};
+  *output = (struct ax_graphics19148_lease){surface, 48, (ax_u8*)AX_STOCK(G0_PIXELS),
+                                            AX_STOCK(G0_STRIDE) * AX_STOCK(G0_HEIGHT), scope};
   return AX_OK;
 }
 

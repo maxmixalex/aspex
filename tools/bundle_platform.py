@@ -204,6 +204,10 @@ ARCHIVE_HELPER_SOURCES = (
     "migration/include/ax_uninstall.h",
     "runtime/include/ax_diagnostic.h",
     "services/include/aspex.h",
+    "services/include/stock_profile.h",
+    "services/include/stock19148_profile.h",
+    "services/include/stock17818_profile.h",
+    "services/include/stock_assembly_profile.h",
     "sdk/include/aspex_text.h",
 )
 ARCHIVE_FEATURES = ["archive-only-v1", "startup-diagnostic-v1", "fat-archive-sink-v1"]

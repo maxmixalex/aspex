@@ -6,13 +6,13 @@ support exact-stock/Bootstrap removal, physical devices, or user-data recovery.
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
 import re
 import stat
 import struct
+import sys
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -60,6 +60,15 @@ class Transport(Protocol):
     def save(self, *, force: bool = False) -> None: ...
 
 
+class JournalDirectory(Protocol):
+    """Immutable byte store; its native backend owns paths, locks and durability."""
+
+    def read(self, name: str) -> bytes: ...
+    def publish(self, name: str, data: bytes) -> None: ...
+    def names(self) -> tuple[str, ...]: ...
+    def close(self) -> None: ...
+
+
 class Directory:
     """No-follow directory access with a process-wide exclusive advisory lock.
 
@@ -68,6 +77,10 @@ class Directory:
     """
 
     def __init__(self, path: Path, *, create: bool) -> None:
+        if sys.platform == "win32":
+            raise OSError("Use the explicit Windows journal directory backend")
+        import fcntl
+
         self.fd = -1
         self.lock = -1
         absolute = path.absolute()
@@ -125,6 +138,9 @@ class Directory:
         if self.fd >= 0:
             os.close(self.fd)
             self.fd = -1
+
+    def names(self) -> tuple[str, ...]:
+        return tuple(os.listdir(self.fd))  # noqa: PTH208 -- retained directory fd
 
     def read(self, name: str) -> bytes:
         if not re.fullmatch(r"[a-z0-9.-]+", name):
@@ -395,7 +411,7 @@ class State:
 
 
 class Journal:
-    def __init__(self, directory: Directory, job: BoundJob) -> None:
+    def __init__(self, directory: JournalDirectory, job: BoundJob) -> None:
         self.directory = directory
         self.job = job
         self.state = State()
@@ -403,7 +419,7 @@ class Journal:
     @classmethod
     def create(
         cls,
-        directory: Directory,
+        directory: JournalDirectory,
         base: bytes,
         target: bytes,
         table: bytes,
@@ -427,7 +443,7 @@ class Journal:
     @classmethod
     def load(
         cls,
-        directory: Directory,
+        directory: JournalDirectory,
         base: bytes,
         target: bytes,
         bindings: dict[str, str],
@@ -453,7 +469,7 @@ class Journal:
         if job.data != data:
             raise ValueError("Journal arithmetic, identities or replica preimages changed")
         result = cls(directory, job)
-        names = set(os.listdir(directory.fd))  # noqa: PTH208 -- access the locked directory fd
+        names = set(directory.names())
         fixed = {
             ".lock",
             "job.json",

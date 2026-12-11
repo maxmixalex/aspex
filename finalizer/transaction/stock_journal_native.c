@@ -1,5 +1,5 @@
 #include "stock_journal_native.h"
-#include "stock19148_profile.h"
+#include "stock_profile.h"
 
 static uint32_t word(uint32_t address) {
   // NOLINTNEXTLINE(clang-analyzer-core.FixedAddressDereference,performance-no-int-to-ptr)
@@ -21,39 +21,40 @@ int32_t ax_sj_state(struct ax_stock_journal_state* state) {
   return 0;
 }
 int32_t ax_sj_fs_take(void) {
-  return ((int32_t (*)(void))0x29039u)();
+  return ((int32_t (*)(void))AX_STOCK(FS_TAKE))();
 }
 int32_t ax_sj_fs_give(void) {
-  return ((int32_t (*)(void))0x29079u)();
+  return ((int32_t (*)(void))AX_STOCK(FS_GIVE))();
 }
 int32_t ax_sj_cwd(void) {
-  return ((int32_t (*)(const char*))0x3b0e89u)("A:/");
+  return ((int32_t (*)(const char*))AX_STOCK(FILE_CWD))("A:/");
 }
 int32_t ax_sj_first(void* entry) {
-  return ((int32_t (*)(void*, const char*))AX19148_FILE_FIND_FIRST)(entry, "*.*");
+  return ((int32_t (*)(void*, const char*))AX_STOCK(FILE_FIND_FIRST))(entry, "*.*");
 }
 uint64_t ax_sj_raw_slot(int32_t handle, uint32_t index, uint8_t bytes[32]) {
   /* Natural original calls use r0/r1/r2 and return the two-word directory
    * token in r0/r1. This is not the status-only find-next API. */
-  return ((uint64_t (*)(int32_t, uint32_t, void*))0x108d35u)(handle, index, bytes);
+  return ((uint64_t (*)(int32_t, uint32_t, void*))AX_STOCK(RAW_DIRECTORY_SLOT))(handle, index,
+                                                                                bytes);
 }
 int32_t ax_sj_name(int32_t handle, uint32_t index, uint16_t name[AX_SJ_NAME_UNITS]) {
-  return ((int32_t (*)(int32_t, uint32_t, uint16_t*))AX19148_FILE_LONG_NAME)(handle, index, name);
+  return ((int32_t (*)(int32_t, uint32_t, uint16_t*))AX_STOCK(FILE_LONG_NAME))(handle, index, name);
 }
 int32_t ax_sj_open(const uint16_t* name, const char* mode) {
-  return ((int32_t (*)(const uint16_t*, const char*))AX19148_FILE_OPEN)(name, mode);
+  return ((int32_t (*)(const uint16_t*, const char*))AX_STOCK(FILE_OPEN))(name, mode);
 }
 int32_t ax_sj_read(int32_t handle, void* output, uint32_t bytes) {
-  return ((int32_t (*)(int32_t, void*, uint32_t))AX19148_FILE_READ)(handle, output, bytes);
+  return ((int32_t (*)(int32_t, void*, uint32_t))AX_STOCK(FILE_READ))(handle, output, bytes);
 }
 int32_t ax_sj_write(int32_t handle, const void* input, uint32_t bytes) {
-  return ((int32_t (*)(int32_t, const void*, uint32_t))AX19148_FILE_WRITE)(handle, input, bytes);
+  return ((int32_t (*)(int32_t, const void*, uint32_t))AX_STOCK(FILE_WRITE))(handle, input, bytes);
 }
 int32_t ax_sj_seek_start(int32_t handle) {
-  return ((int32_t (*)(int32_t, int32_t, uint32_t))AX19148_FILE_SEEK)(handle, 0, 0);
+  return ((int32_t (*)(int32_t, int32_t, uint32_t))AX_STOCK(FILE_SEEK))(handle, 0, 0);
 }
 int32_t ax_sj_close(int32_t handle) {
-  return ((int32_t (*)(int32_t))AX19148_FILE_CLOSE)(handle);
+  return ((int32_t (*)(int32_t))AX_STOCK(FILE_CLOSE))(handle);
 }
 int32_t ax_sj_handle(int32_t descriptor, uint8_t output[44]) {
   uint32_t table = word(0x1f87cu), count = word(0x24068u);
@@ -69,8 +70,8 @@ int32_t ax_sj_handle(int32_t descriptor, uint8_t output[44]) {
   return 0;
 }
 int32_t ax_sj_cache_flush(void) {
-  return ((int32_t (*)(void))AX19148_STORAGE_CACHE_FLUSH)();
+  return ((int32_t (*)(void))AX_STOCK(STORAGE_CACHE_FLUSH))();
 }
 int32_t ax_sj_media_flush(void) {
-  return ((int32_t (*)(void))AX19148_STORAGE_MEDIA_FLUSH)();
+  return ((int32_t (*)(void))AX_STOCK(STORAGE_MEDIA_FLUSH))();
 }

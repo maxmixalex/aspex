@@ -104,8 +104,11 @@ if ($failed.status -ne 'failed' -or $failed.tests.Count -ne 4 -or
     $failed.tests[2].exit_code -ne 0 -or $failed.tests[3].exit_code -ne 0) { throw 'Offline launcher lost native failure exit codes' }
 if ($LauncherFixtureOnly) {
     Write-Host 'Independent Windows launcher fixtures passed: child 7,7,0,0; wrapper 1.'
-    return
+    # The native failure above is expected and fully asserted. GitHub's pwsh
+    # wrapper otherwise returns its remaining LASTEXITCODE (1) for this test.
+    exit 0
 }
 $zip = Join-Path $OutputRoot 'aspex-windows-offline-checks.zip'
 Compress-Archive -LiteralPath $kit -DestinationPath $zip -CompressionLevel Optimal
 [IO.File]::WriteAllText(($zip + '.sha256'), ((Hash $zip) + '  aspex-windows-offline-checks.zip' + "`n"), [Text.ASCIIEncoding]::new())
+exit 0

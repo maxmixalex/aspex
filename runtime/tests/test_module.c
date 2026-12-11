@@ -71,9 +71,10 @@ static void setup(void) {
   fail_allocate = fail_publish = 0;
   // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memset(source_bytes, 0, sizeof(source_bytes));
-  struct axrt_header header = {AXRT_MAGIC,  AXRT_FORMAT, 64, AX_REV19148, 0x3010a,
-                               IMAGE_BYTES, BSS_BYTES,   0,  RELOCATIONS, sizeof(source_bytes),
-                               0,           0,           {0}};
+  struct axrt_header header = {AXRT_MAGIC,  AXRT_FORMAT,          64,        AX_TARGET_REVISION,
+                               0x3010a,     IMAGE_BYTES,          BSS_BYTES, 0,
+                               RELOCATIONS, sizeof(source_bytes), 0,         0,
+                               {0}};
   /* This fixed-size header is smaller than the fixture source array. */
   // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memcpy(source_bytes, &header, sizeof(header));
@@ -88,6 +89,10 @@ static void setup(void) {
 }
 int main(void) {
   struct ax_module_image image = {0};
+  setup();
+  axl_w32(source_bytes + 12, AX_TARGET_REVISION == AX_REV19148 ? AX_REV17818 : AX_REV19148);
+  seal();
+  assert(ax_module_load(&io, &source, &image) == AXL_E_FORMAT && !allocations && !publishes);
   for (unsigned at = 0; at < 8; ++at) {
     setup();
     alignment = at;

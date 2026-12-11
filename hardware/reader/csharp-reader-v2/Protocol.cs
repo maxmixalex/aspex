@@ -1,4 +1,7 @@
 // MIT. Restricted protocol v2. No address/register/generic NAND operation fields.
+#if READER_BOOT_CONFIG && READER_BACKUP
+#error Boot configuration diagnostics cannot include a backup entry
+#endif
 using System;
 using System.IO;
 
@@ -21,6 +24,11 @@ internal sealed class ReaderStatusException : IOException
 internal static class Wire
 {
     internal const int FeatureBytes = 2145, HeaderBytes = 32, PageBytes = 2112;
+#if READER_BOOT_CONFIG
+    internal const int InfoBytes = 76;
+#else
+    internal const int InfoBytes = 64;
+#endif
     internal const uint Magic = 0x31524e41, Version = 2, Pages = 65536;
     internal static uint Get(byte[] data, int offset)
     {
@@ -57,6 +65,10 @@ internal static class Wire
     }
     internal static void Arguments(Operation operation, uint sequence, uint page)
     {
+#if READER_BOOT_CONFIG
+        if (operation == Operation.ReadPage)
+            throw new ArgumentException("Boot configuration candidate permits INFO and STOP only");
+#endif
         if (operation != Operation.Info && operation != Operation.ReadPage &&
             operation != Operation.Stop)
             throw new ArgumentException("Only INFO, READ_PAGE and STOP are permitted");
@@ -113,7 +125,7 @@ internal static class Wire
                 throw new IOException("Error response leaked a payload");
             throw new ReaderStatusException(status);
         }
-        uint expected = operation == Operation.Info       ? 64u
+        uint expected = operation == Operation.Info       ? (uint)InfoBytes
                         : operation == Operation.ReadPage ? PageBytes
                                                           : 0u;
         if (length != expected)
@@ -156,9 +168,12 @@ internal sealed class Identity
     internal readonly string NandId, BuildId;
     internal readonly uint MainBytes, SpareBytes, PageCount, BlockPages, RawMode, PagesRead,
         PageBytes, FeatureBytes, TransportVersion;
+#if READER_BOOT_CONFIG
+    internal readonly uint OcotpControl, OcotpShadow, ChipId;
+#endif
     internal Identity(byte[] data)
     {
-        if (data == null || data.Length != 64)
+        if (data == null || data.Length != Wire.InfoBytes)
             throw new IOException("INFO size mismatch");
         byte[] id = new byte[8], build = new byte[16];
         Buffer.BlockCopy(data, 0, id, 0, 8);
@@ -175,6 +190,13 @@ internal sealed class Identity
         FeatureBytes = Wire.Get(data, 52);
         TransportVersion = Wire.Get(data, 56);
         RequireValue("reserved", Wire.Get(data, 60), 0);
+#if READER_BOOT_CONFIG
+        OcotpControl = Wire.Get(data, 64);
+        OcotpShadow = Wire.Get(data, 68);
+        ChipId = Wire.Get(data, 72);
+        if ((OcotpControl & 0x1100u) != 0x1000u)
+            RequireValue("unread_ocotp_shadow", OcotpShadow, 0);
+#endif
     }
     private static void RequireValue(string field, uint actual, uint required)
     {

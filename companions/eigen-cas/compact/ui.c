@@ -1383,9 +1383,12 @@ static void draw(void) {
     previous_valid = 0;
   previous_input_height = height;
   axg_fill(&canvas, (struct axg_rect){0, 0, 256, 127}, 0);
-  if (variables_open)
+  if (variables_open) {
+    /* The preceding linear view may leave gray labels and a status message
+     * outside the mono diff. Clear them on the first Variables frame too. */
+    previous_valid = 0;
     draw_variable_value();
-  else if (!tools_open && !objects_open && !workspace_open && !home_open) {
+  } else if (!tools_open && !objects_open && !workspace_open && !home_open) {
     if (view->function_mode == 4)
       draw_history();
     else if (!picker()) {
@@ -1633,7 +1636,9 @@ int32_t cas_ui_entry_preview(const struct ax_api* input_api, struct cas_view* st
                               .result_selection = AXD_NONE,
                               .input_selection = AXD_NONE,
                               .error_offset = UINT32_MAX};
-    strcpy(view->expression, "1/3+1/6");
+    static const char initial_expression[] = "1/3+1/6";
+    for (size_t i = 0; i < sizeof(initial_expression); ++i)
+      view->expression[i] = initial_expression[i];
   }
   if (!valid_view()) {
     view = NULL;

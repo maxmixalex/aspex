@@ -15,6 +15,8 @@ from elftools.elf.elffile import ELFFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from catalog.tools.build_hooks import catalog_build_hooks
+from firmware.compatibility import load_profile, profile_path
+from firmware.layout import image_layout
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -24,8 +26,14 @@ def digest(p: Path) -> str:
 
 
 def build(
-    out: Path, recovery_runtime: Path | None = None, *, experimental_home_input: bool = False
+    out: Path,
+    recovery_runtime: Path | None = None,
+    *,
+    experimental_home_input: bool = False,
+    revision: int = 19148,
 ) -> None:
+    binding = image_layout(revision)
+    profile = load_profile(revision)
     out.mkdir(parents=True, exist_ok=False)
     sources = [
         "integration/entry.S",
@@ -60,10 +68,16 @@ def build(
         "integration/stock_value.h",
         "services/include/aspex.h",
         "services/include/stock19148_profile.h",
+        "services/include/stock_profile.h",
+        "firmware/layout.py",
+        "firmware/compatibility.py",
+        f"firmware/profiles/rev{revision}.json",
         "catalog/include/ax_catalog.h",
         "catalog/tools/build_hooks.py",
         "sdk/include/aspex_text.h",
     ]
+    if revision == 17818:
+        tracked.append("services/include/stock17818_profile.h")
     if experimental_home_input:
         tracked.append("bootstrap/src/home_input.h")
     for rel in tracked:
@@ -102,6 +116,9 @@ def build(
         "-Wall",
         "-Wextra",
         "-Werror",
+        f"-DASPEX_STOCK_REVISION={revision}",
+        "-include",
+        "stock_profile.h",
     ]
     if experimental_home_input:
         flags.append("-DASPEX_EXPERIMENTAL_HOME_INPUT=1")
@@ -152,7 +169,17 @@ def build(
         + 'ax_boot_recovery_end:\n.section .note.GNU-stack,"",%progbits\n'
     )
     recovery_object = out / "recovery-runtime.o"
-    run(["arm-none-eabi-gcc", *flags, "-c", str(assembly), "-o", str(recovery_object)])
+    run(
+        [
+            "arm-none-eabi-gcc",
+            *flags,
+            "-Iservices/include",
+            "-c",
+            str(assembly),
+            "-o",
+            str(recovery_object),
+        ]
+    )
     objects.append(str(recovery_object))
     elf, binary = out / "addon.elf", out / "addon.bin"
     run(
@@ -162,6 +189,7 @@ def build(
             "-nostdlib",
             "-Wl,--build-id=none",
             "-Wl,-T,integration/layout.ld",
+            f"-Wl,--defsym,ASPEX_ADDON_ADDRESS={binding.addon_address:#x}",
             "-Wl,-Map," + str(out / "addon.map"),
             *objects,
             "-o",
@@ -178,7 +206,7 @@ def build(
             symbols[fields[2]] = int(fields[0], 16)
     with elf.open("rb") as f:
         image = ELFFile(f)
-        assert image.header["e_entry"] == 0x6B85B0
+        assert image.header["e_entry"] == binding.addon_address
         for section in image.iter_sections():
             assert not (section["sh_flags"] & 2 and section["sh_flags"] & 1 and section["sh_size"])
             assert section["sh_type"] not in ("SHT_REL", "SHT_RELA") or not section["sh_size"]
@@ -191,7 +219,7 @@ def build(
             p: symbols[p]
             for p in ("aspex_identifier_entry", "aspex_rebind_entry", "aspex_command_entry")
         },
-        "stock_patches": catalog_build_hooks(symbols),
+        "stock_patches": catalog_build_hooks(symbols, revision=revision),
         "binary_bytes": binary.stat().st_size,
         "binary_sha256": digest(binary),
         "elf_sha256": digest(elf),
@@ -210,7 +238,9 @@ def build(
         "experimental_home_input": experimental_home_input,
         "minimum_runtime": 0x30000,
         "mutable_storage": "caller stack and original owned heap",
-        "original_firmware_sha256": "1eed3bed373d8721d7ba79aa9d217a18fe40e475dff5395ccf532e0d15b26cc5",
+        "original_firmware_sha256": profile["original_sb_sha256"],
+        "stock_revision": revision,
+        "compatibility_profile_sha256": digest(profile_path(revision)),
     }
     (out / "build.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(
@@ -228,9 +258,11 @@ if __name__ == "__main__":
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--recovery-runtime", type=Path)
     p.add_argument("--experimental-home-input", action="store_true")
+    p.add_argument("--revision", type=int, choices=(19148, 17818), default=19148)
     args = p.parse_args()
     build(
         args.out.resolve(),
         args.recovery_runtime,
         experimental_home_input=args.experimental_home_input,
+        revision=args.revision,
     )

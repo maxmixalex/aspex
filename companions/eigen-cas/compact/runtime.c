@@ -37,6 +37,15 @@ static struct arena* arenas;
 static ax_status (*retry_sleep)(void*, ax_u32);
 static void* retry_context;
 static unsigned retry_ticks;
+int cas_runtime_pressure_tick(void) {
+  if (!retry_ticks || !retry_sleep)
+    return 0;
+  --retry_ticks;
+  if (retry_sleep(retry_context, 1) == AX_OK)
+    return 1;
+  retry_ticks = 0;
+  return 0;
+}
 int cas_runtime_begin_engine(const struct ax_api* api) {
   int status = cas_runtime_begin(api);
   if (status != AX_OK)
@@ -132,12 +141,7 @@ void* malloc(size_t bytes) {
      * no allocator mutex or filesystem API call remains active. Retry only
      * this allocation, giving original deferred cleanup a bounded chance to
      * run. The tick budget is shared by the complete engine invocation. */
-    while (!raw && retry_ticks && retry_sleep) {
-      --retry_ticks;
-      if (retry_sleep(retry_context, 1) != AX_OK) {
-        retry_ticks = 0;
-        return NULL;
-      }
+    while (!raw && cas_runtime_pressure_tick()) {
       raw = current->mem_alloc(current->context, (ax_u32)request);
     }
     if (!raw)

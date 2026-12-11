@@ -16,7 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from sdk.build_libraries import FLAGS
-from tools.axrt import pack
+from tools.axrt import FIRMWARE_REVISIONS, pack
 
 
 def build(
@@ -27,8 +27,11 @@ def build(
     version: int,
     prefix: str = "arm-none-eabi-",
     includes: list[Path] | None = None,
+    revision: int = 19148,
 ) -> dict[str, object]:
     """Link ARM code with no unresolved imports; the application defines its ABI."""
+    if revision not in FIRMWARE_REVISIONS:
+        raise ValueError("unsupported phase firmware revision")
     if not re.fullmatch(r"[a-z][a-z0-9_]*", name) or not 0 < version <= 0xFFFFFFFF:
         raise ValueError(
             "phase name must be a lowercase C identifier; version must be a positive u32"
@@ -68,6 +71,7 @@ def build(
         "schema": "aspex.sdk.overlay-build.v1",
         "status": "building",
         "name": name,
+        "firmware_revision": revision,
         "commands": commands,
         "source_sha256": hashes,
         "original_os_execution": False,
@@ -99,7 +103,12 @@ def build(
             # A phase containing only string constants would otherwise inherit
             # SHF_MERGE/SHF_STRINGS on .rodata. Keep the strict AXRT section
             # contract, rather than weakening its image validation.
-            flags = [*FLAGS, "-fno-merge-constants", *["-I" + str(path) for path in includes]]
+            flags = [
+                *FLAGS,
+                f"-DASPEX_STOCK_REVISION={revision}",
+                "-fno-merge-constants",
+                *["-I" + str(path) for path in includes],
+            ]
             objects = []
             for index, source in enumerate(sources):
                 obj = output / f"{name}-{index}.o"
@@ -121,7 +130,7 @@ def build(
                     elf,
                 ]
             )
-            metadata = pack(elf, resource, version)
+            metadata = pack(elf, resource, version, revision=revision)
             header = output / (name + "_identity.h")
             macro = "ASPEX_PHASE_" + name.upper() + "_IDENTITY_H"
             header.write_text(
@@ -160,6 +169,7 @@ def main() -> None:
     parser.add_argument("--name", required=True)
     parser.add_argument("--source", type=Path, action="append", required=True)
     parser.add_argument("--version", type=lambda value: int(value, 0), required=True)
+    parser.add_argument("--revision", type=int, choices=FIRMWARE_REVISIONS, default=19148)
     parser.add_argument("--include", type=Path, action="append")
     parser.add_argument("--toolchain-prefix", default=os.getenv("CROSS_COMPILE", "arm-none-eabi-"))
     args = parser.parse_args()
@@ -170,6 +180,7 @@ def main() -> None:
         version=args.version,
         prefix=args.toolchain_prefix,
         includes=args.include,
+        revision=args.revision,
     )
     print(json.dumps({key: report[key] for key in ("status", "phase", "allocation_bytes")}))
 

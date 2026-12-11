@@ -76,6 +76,38 @@ a raw NAND clone or permission to convert/delete original files. Windows users
 on an original Rev17818 calculator instead have the narrower
 [read-only USB object backup](windows-readonly.md).
 
+## Verify saved removal proof and prepare the continuation
+
+Manager's **Verify saved removal proof** section connects the existing two-stage
+removal evidence workflow. Use the exact reviewed finalizer image directory,
+its independently retained image SHA-256, the saved USB output directory and
+the complete external backup. The image directory must contain `candidate.json`,
+`admission.bin` and the reviewed SB; the USB output directory must retain all
+five files produced by the proof reader.
+
+```sh
+AspexManager finalizer-verify --image /reviewed/image --image-sha256 REVIEWED-SB-SHA256 \
+  --usb-output /saved/usb-output --backup /external/verified-backup
+AspexManager finalizer-continue --image /reviewed/image --image-sha256 REVIEWED-SB-SHA256 \
+  --usb-output /saved/usb-output --backup /external/verified-backup \
+  --out /external/new-continuation.bin
+```
+
+The verifier reopens the actual image and embedded admission, every backup
+payload, and both recorded USB reads. A successful first-stage check reports
+`sealed-before-control-removal`; only that stage can prepare a new continuation.
+The output is a new immutable package for the existing image builder, not an SB
+firmware image. Existing output files are refused. A successful final-stage
+check reports `controls-removed` and directs you to retain the evidence for the
+separate original-firmware restoration gate.
+
+These Manager actions operate on saved files. They do not start an updater,
+connect to a running finalizer or install firmware. Actual physical activation
+and restoration still require a separately accepted device/firmware profile
+and complete backup admission. Rev17818 has no supported finalizer profile.
+[The complete native USB model result](../development/finalizer-output-model-evidence.md)
+records the two stages and the Manager check using their actual exported files.
+
 ## Recovery boundaries
 
 | Situation | Supported next step |
@@ -84,7 +116,7 @@ on an original Rev17818 calculator instead have the narrower
 | Preparation/migration error | Originals remain; Run stays blocked. Inspect Disk and free space, then use Retry data migration when its prerequisite is fixed |
 | Missing volume with migration/retirement records | Preserve the records and recover the existing volume; Create must not replace it with a new empty disk |
 | Dirty or interrupted USB session | Keep evidence and inspect/repair the volume through the documented storage path; do not format merely to dismiss the error |
-| Complete uninstall / pure original firmware | Native two-stage removal and exact-stock restoration have passed on the Rev 19148 model. The packaged Manager currently exposes archive copy/verify; physical removal additionally requires the supported updater transport, resident proofs and device admission |
+| Complete uninstall / pure original firmware | Native two-stage removal and exact-stock restoration have passed on the Rev 19148 model. Manager exposes archive copy/verify, saved USB proof verification and continuation-package preparation; physical removal additionally requires the supported updater transport and actual device admission |
 
 [The native removal evidence](../development/finalizer-native-terminal-evidence.md)
 binds the external backup, immutable stages, terminal controls and interruption

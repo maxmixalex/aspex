@@ -141,15 +141,18 @@ READER_ADDRESS=observed_address
 
 Only Samsung NAND ID prefix **ec f1 00 95 40** or the exact Hynix ID
 **ad f1 00 1d ad f1 00 1d** enables reads (see [NAND_PROFILES.md](NAND_PROFILES.md)): 65,536 physical pages,
-2,048 main bytes followed by 64 spare bytes each, 64 pages per block. An unknown
+a nominal 2,048-byte data + 64-byte spare geometry, 64 pages per block.
+The raw byte order is separate from this geometry. An unknown
 ID is reported but refused; there is no user override. A new part needs separate
 source and geometry review.
 
-Each of `pass-1.raw` and `pass-2.raw` must be **138,412,032 bytes**. OOB follows
-its page's main data, including bad-block markers; nothing is skipped, ECC
-corrected, or reconstructed through an FTL. `acquisition.json` records the full,
-main-only, spare-only and 256-page chunk SHA-256 values, identity and read
-counters. Its status becomes `verified-two-pass` only after both complete
+Each of `pass-1.raw` and `pass-2.raw` must be **138,412,032 bytes**. Each page
+contains 2,112 unmodified physical serial bytes; nothing is skipped, ECC
+corrected, deinterleaved or reconstructed through an FTL. The observed ECC8
+layout interleaves data and parity; see [physical serial format](NAND_PROFILES.md#physical-serial-format).
+Receipt v2 records the whole image, raw offsets `[0,2048)` and `[2048,2112)`
+per page, 256-page chunk SHA-256 values, identity and read counters. Those two
+slice hashes are not decoded main/OOB hashes. Its status becomes `verified-two-pass` only after both complete
 captures match and STOP is acknowledged. This means two reads agreed; it does
 not establish that electrical acquisition was correct or restore-ready.
 
@@ -159,8 +162,9 @@ An uninterrupted second attempt requires a fresh reader session because STOP
 is latched. Reading equal all-FF spare data alone does not prove correct OOB
 access; real spare content and bad-block-marker interpretation need review.
 
-只有上述 NAND ID 可读。每页保留主区和完整 OOB，包括坏块标记，不做 ECC 或
-FTL 变换。两份原始文件和 acquisition.json 必须一起保存。两次哈希相同只能证明
+只有上述 NAND ID 可读。每页按 NAND 实际串行顺序保留全部 2112 字节，包括
+交错的校验码和元数据，不做 ECC 纠错、解交错或 FTL 变换。前 2048 字节并不
+等于解码后的主区；新收据中的前段/后段哈希仅按原始字节偏移划分。两份原始文件和 acquisition.json 必须一起保存。两次哈希相同只能证明
 读回一致，不能替代真实 OOB、电气时序和恢复可用性的验收。
 
 ## Stop and return: proposed physical step / 停止与返回仍待实测

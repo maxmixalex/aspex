@@ -72,10 +72,12 @@ must be observed separately.
 
 `acquire` requires the known NAND identity and matching build ID. It reads all
 physical pages twice into separate `pass-1.raw` and `pass-2.raw` files:
-138,412,032 bytes per pass (264 MiB total). Each page is main bytes followed
-immediately by raw spare bytes; bad-block pages are retained. There is no ECC
-correction or FTL reconstruction. Each pass has whole-image, main-only,
-spare-only, and 256-page-group SHA-256 hashes. Identity and the page counter are
+138,412,032 bytes per pass (264 MiB total). Each page preserves all 2,112 bytes
+in physical NAND serial order, including bad-block pages. There is no ECC
+correction, deinterleaving or FTL reconstruction. The chip geometry does not
+make the first 2,048 raw bytes decoded main data. See the observed
+[ECC8 layout](NAND_PROFILES.md#physical-serial-format). Each pass has whole-image,
+raw-prefix/suffix and 256-page-group SHA-256 hashes. Identity and the page counter are
 checked before and after each pass. Mismatches, short reads, bad CRCs, USB
 errors, or interrupted output leave a failed receipt and retain available
 captures. The receipt becomes `verified-two-pass` only after both full reads

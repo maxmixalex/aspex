@@ -36,6 +36,7 @@ def main() -> int:
         required=True,
     )
     helper.add_argument("--cc")
+    helper.add_argument("--revision", type=int, choices=(19148, 17818), default=19148)
     model = commands.add_parser(
         "model-helper",
         help="capture and gate an already launched helper through ordinary model keys",
@@ -102,7 +103,11 @@ def main() -> int:
     if args.command == "build-helper":
         from migration.build_helper import build_helper
 
-        print(json.dumps(build_helper(args.output, args.mode, args.cc), indent=2))
+        print(
+            json.dumps(
+                build_helper(args.output, args.mode, args.cc, revision=args.revision), indent=2
+            )
+        )
         return 0
     if args.command == "model-helper":
         from migration.model_helper import run_model_helper

@@ -13,12 +13,14 @@ from typing import Any
 
 from check_engine import HERE, verify
 from check_math_adapter import check as check_adapter
+from check_math_bridge import check as check_bridge
 from check_paged_math import compile_fixture, execute
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("build", type=Path)
 args = parser.parse_args()
 build = args.build.resolve()
+bridge_result = check_bridge(build)
 receipt = json.loads((build / "build.json").read_text())
 verify(HERE, {"phase.h": receipt["companion_sources"]["compact/phase.h"]})
 phase = re.search(
@@ -121,6 +123,7 @@ print(
             "terminal_render_cases": len(terminal_rows),
             "adapter_cases": len(adapter["cases"]),
             "unsupported_preserved": len(adapter["unsupported_preserved"]),
+            "numeric_retry_bridge": bridge_result,
             "heap_budgets": [32768, 49152],
         }
     )

@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import re
 import struct
+import tempfile
 import unittest
 import zlib
+from pathlib import Path
+from unittest.mock import patch
 
 from apps.tools.make_installer import make_chunk_source, make_stream_sources
-from tools.axrt import HEADER, MAGIC, SHELL_MODULE_ABI, parse
+from integration.build_runtime import maintenance_resource_source
+from tools.axrt import HEADER, MAGIC, SHELL_MODULE_ABI, pack, parse
 
 
 def package(
@@ -18,6 +22,7 @@ def package(
     sites: tuple[int, ...] = (),
     module_version: int = 0x20100,
     shell: bytes | bytearray | None = None,
+    revision: int = 19148,
 ) -> bytearray:
     image = bytes.fromhex("1eff2fe1") if image is None else image
     n = 64 + len(image) + 4 * len(sites) + (len(shell) if shell is not None else 0)
@@ -26,7 +31,7 @@ def package(
             MAGIC,
             2 if shell is not None else 1,
             64,
-            19148,
+            revision,
             module_version,
             len(image),
             bss,
@@ -49,6 +54,47 @@ def package(
 
 
 class RuntimeContainer(unittest.TestCase):
+    def test_pack_and_embedded_resource_keep_the_selected_revision(self) -> None:
+        image = {"payload": bytes.fromhex("1eff2fe1"), "relocations": [], "bss": 0, "entry": 0}
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("tools.axrt.read_arm_image", return_value=image),
+        ):
+            root = Path(directory)
+            output = root / "phase.axrt"
+            for revision, other in ((19148, 17818), (17818, 19148)):
+                metadata = pack(root / "phase.elf", output, 0x30101, revision=revision)
+                self.assertEqual(metadata["firmware_revision"], revision)
+                self.assertIn(
+                    "ax_maintenance_package", maintenance_resource_source(output, 0x30101, revision)
+                )
+                with self.assertRaisesRegex(ValueError, "maintenance resource identity"):
+                    maintenance_resource_source(output, 0x30101, other)
+                with self.assertRaisesRegex(ValueError, "Core/Shell identity mismatch"):
+                    pack(
+                        root / "core.elf",
+                        root / "pair.axrt",
+                        0x30101,
+                        shell=output.read_bytes(),
+                        revision=other,
+                    )
+                self.assertFalse((root / "pair.axrt").exists())
+            with self.assertRaisesRegex(ValueError, "unsupported AXRT firmware revision"):
+                pack(root / "phase.elf", root / "unknown.axrt", 0x30101, revision=0)
+            self.assertFalse((root / "unknown.axrt").exists())
+
+    def test_revision_is_exact_for_every_member_of_a_pair(self) -> None:
+        for revision, other in ((19148, 17818), (17818, 19148)):
+            child = package(revision=revision)
+            metadata = parse(package(revision=revision, shell=child))
+            self.assertEqual(metadata["firmware_revision"], revision)
+            self.assertEqual(metadata["shell"]["firmware_revision"], revision)
+            with self.assertRaisesRegex(ValueError, "Core/Shell identity mismatch"):
+                parse(package(revision=other, shell=child))
+        for revision in (0, 1, 17819, 19149, 0xFFFFFFFF):
+            with self.subTest(revision=revision), self.assertRaisesRegex(ValueError, "identity"):
+                parse(package(revision=revision))
+
     def test_pair_covers_both_modules_and_binds_their_identity(self) -> None:
         child = package(image=bytes.fromhex("1eff2fe100000000"), bss=8, sites=(4,))
         data = package(shell=child)

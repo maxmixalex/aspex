@@ -1,3 +1,4 @@
+#include "stock_profile.h"
 #include "ax_archive_fs_owner_native.h"
 
 static uint32_t word(uint32_t address) {
@@ -19,8 +20,8 @@ int32_t ax_archive_fs_native_state(struct ax_archive_fs_state* s) {
   return 0;
 }
 int32_t ax_archive_fs_native_take(void) {
-  return ((int32_t (*)(void))0x29039u)();
+  return ((int32_t (*)(void))AX_STOCK(FS_TAKE))();
 }
 int32_t ax_archive_fs_native_give(void) {
-  return ((int32_t (*)(void))0x29079u)();
+  return ((int32_t (*)(void))AX_STOCK(FS_GIVE))();
 }

@@ -1,3 +1,4 @@
+#include "stock_profile.h"
 #include "ax_catalog.h"
 #include "stock_memory.h"
 #include "stock_storage.h"
@@ -5,19 +6,21 @@
 /* All file operations are performed by the original OS. typed_open appends
  * .hpapp and performs the same data-directory setup as original Save As. */
 static int typed_open(const uint16_t* name, int32_t* handle, int write) {
-  return ((int (*)(uint32_t, const uint16_t*, int32_t*, int))0x165711u)(2, name, handle, write);
+  return ((int (*)(uint32_t, const uint16_t*, int32_t*, int))AX_STOCK(TYPED_FILE_OPEN))(
+      2, name, handle, write);
 }
 static int note_open(const uint16_t* name, int32_t* handle, int write) {
-  return ((int (*)(uint32_t, const uint16_t*, int32_t*, int))0x165711u)(7, name, handle, write);
+  return ((int (*)(uint32_t, const uint16_t*, int32_t*, int))AX_STOCK(TYPED_FILE_OPEN))(
+      7, name, handle, write);
 }
 static int32_t file_read(int32_t h, void* p, uint32_t n) {
-  return ((int32_t (*)(int32_t, void*, uint32_t))0x29001u)(h, p, n);
+  return ((int32_t (*)(int32_t, void*, uint32_t))AX_STOCK(FILE_READ))(h, p, n);
 }
 static int32_t file_write(int32_t h, const void* p, uint32_t n) {
-  return ((int32_t (*)(int32_t, const void*, uint32_t))0x28F77u)(h, p, n);
+  return ((int32_t (*)(int32_t, const void*, uint32_t))AX_STOCK(FILE_WRITE))(h, p, n);
 }
 static int32_t file_close(int32_t h) {
-  return ((int32_t (*)(int32_t))0x28F59u)(h);
+  return ((int32_t (*)(int32_t))AX_STOCK(FILE_CLOSE))(h);
 }
 static void* allocate(uint32_t n) {
   return ax_stock_allocate(n);
@@ -152,7 +155,7 @@ static struct ax_catalog_body* loaded_body(struct ax_stock_app* app) {
     /* The stock lazy loader rereads settings; preserve pending user edits. */
     uint32_t angle = app->meta.angle, format = app->meta.format;
     uint32_t digits = app->meta.digits, complex_mode = app->meta.complex_mode;
-    ((void (*)(struct ax_stock_app*))0x10C49Du)(app);
+    ((void (*)(struct ax_stock_app*))AX_STOCK(APP_LOAD_BODY))(app);
     app->meta.angle = angle;
     app->meta.format = format;
     app->meta.digits = digits;
@@ -217,7 +220,7 @@ int32_t ax_catalog_transfer_parts(struct ax_stock_app* app, const uint8_t** note
   *program = 0;
   *program_bytes = 0;
   if (!app->meta.note)
-    ((void (*)(struct ax_stock_app*))0x10C6D9u)(app);
+    ((void (*)(struct ax_stock_app*))AX_STOCK(APP_SAVE))(app);
   struct original_note {
     uint32_t bytes;
     const uint8_t* data;
@@ -226,11 +229,11 @@ int32_t ax_catalog_transfer_parts(struct ax_stock_app* app, const uint8_t** note
   if (!original || (original->bytes && !original->data) || original->bytes > INT32_MAX ||
       (original->bytes & 1u))
     return AX_CATALOG_STATE;
-  const uint16_t* source = ((const uint16_t* (*)(void*))0x10E607u)(app->program);
+  const uint16_t* source = ((const uint16_t* (*)(void*))AX_STOCK(PROGRAM_SOURCE))(app->program);
   /* The original Program getter uses NULL for an empty associated Program.
    * Its UTF-16 length helper is explicitly NULL-safe (19D44A); the original
    * App sender uses this same pair at 13F7A2. Empty is a valid section. */
-  uint32_t units = ((uint32_t (*)(const uint16_t*))0x19D44Bu)(source);
+  uint32_t units = ((uint32_t (*)(const uint16_t*))AX_STOCK(UTF16_LENGTH))(source);
   if (units > INT32_MAX / 2u)
     return AX_CATALOG_STATE;
   *note = original->data;
@@ -240,7 +243,7 @@ int32_t ax_catalog_transfer_parts(struct ax_stock_app* app, const uint8_t** note
   return AX_CATALOG_OK;
 }
 static struct ax_stock_app* lookup_name(const uint16_t* name) {
-  return ((struct ax_stock_app * (*)(void*, const uint16_t*))0x10B64Fu)(manager(), name);
+  return ((struct ax_stock_app * (*)(void*, const uint16_t*)) AX_STOCK(APP_FIND))(manager(), name);
 }
 int ax_catalog_name_valid(const uint16_t* name) {
   if (!name || !*name || *name == '&')
@@ -266,7 +269,7 @@ struct ax_stock_app* ax_catalog_find_name(const uint16_t* name) {
   return manager() && ax_catalog_name_valid(name) ? lookup_name(name) : 0;
 }
 static void delete_app(struct ax_stock_app* app) {
-  ((void (*)(void*, struct ax_stock_app*))0x10B6ADu)(manager(), app);
+  ((void (*)(void*, struct ax_stock_app*))AX_STOCK(APP_REMOVE))(manager(), app);
 }
 
 /* Decode a bounded UTF-8 metadata slice into the actual stock App-name
@@ -741,8 +744,8 @@ int32_t ax_catalog_create_distribution_bytes(const uint16_t* name, const void* s
   const uint32_t kinds[] = {2, 7, 8};
   for (uint32_t i = 0; i < 3; ++i) {
     int32_t handle = -1;
-    int opened =
-        ((int (*)(uint32_t, const uint16_t*, int32_t*, int))0x165711u)(kinds[i], name, &handle, 0);
+    int opened = ((int (*)(uint32_t, const uint16_t*, int32_t*, int))AX_STOCK(TYPED_FILE_OPEN))(
+        kinds[i], name, &handle, 0);
     if (opened) {
       file_close(handle);
       return AX_CATALOG_CONFLICT;
@@ -796,16 +799,16 @@ int32_t ax_catalog_create_distribution_bytes(const uint16_t* name, const void* s
                   !verify_body_bytes(name, source, bytes, settings) || ax_stock_storage_sync()))
     status = AX_CATALOG_IO;
   if (status) {
-    ((void (*)(uint32_t, const uint16_t*))0x16576Bu)(2, name);
-    ((void (*)(uint32_t, const uint16_t*))0x16576Bu)(7, name);
+    ((void (*)(uint32_t, const uint16_t*))AX_STOCK(TYPED_FILE_REMOVE))(2, name);
+    ((void (*)(uint32_t, const uint16_t*))AX_STOCK(TYPED_FILE_REMOVE))(7, name);
     ax_stock_storage_sync();
     return status;
   }
-  ((int (*)(const uint16_t*))0x10A3DFu)(name);
+  ((int (*)(const uint16_t*))AX_STOCK(APP_RELOAD))(name);
   struct ax_stock_app* app = lookup_name(name);
   if (!app) {
-    ((void (*)(uint32_t, const uint16_t*))0x16576Bu)(2, name);
-    ((void (*)(uint32_t, const uint16_t*))0x16576Bu)(7, name);
+    ((void (*)(uint32_t, const uint16_t*))AX_STOCK(TYPED_FILE_REMOVE))(2, name);
+    ((void (*)(uint32_t, const uint16_t*))AX_STOCK(TYPED_FILE_REMOVE))(7, name);
     ax_stock_storage_sync();
     return AX_CATALOG_STATE;
   }
@@ -825,10 +828,12 @@ int32_t ax_catalog_create_distribution_bytes(const uint16_t* name, const void* s
       /* The original F7 receiver passes ownership to this same parser.
        * Syntax-invalid PPL still owns and persists its exact editable source;
        * source readback, not successful compilation, defines App import. */
-      ((int (*)(void*, uint16_t*, int, int))0x10E767u)(app->program, (uint16_t*)owned, 1, 1);
-      const uint16_t* source = ((const uint16_t* (*)(void*))0x10E607u)(app->program);
+      ((int (*)(void*, uint16_t*, int, int))AX_STOCK(PROGRAM_REPLACE))(app->program,
+                                                                       (uint16_t*)owned, 1, 1);
+      const uint16_t* source = ((const uint16_t* (*)(void*))AX_STOCK(PROGRAM_SOURCE))(app->program);
       if (!source ||
-          ((uint32_t (*)(const uint16_t*))0x19D44Bu)(source) != parts->program_bytes / 2u ||
+          ((uint32_t (*)(const uint16_t*))AX_STOCK(UTF16_LENGTH))(source) !=
+              parts->program_bytes / 2u ||
           !bytes_equal(source, parts->program, parts->program_bytes))
         status = AX_CATALOG_IO;
     }
@@ -946,13 +951,13 @@ static int32_t upsert_one(const struct ax_catalog_info* info, struct ax_stock_ap
     if (old && old->meta.body && ax_catalog_body_valid(old->meta.body, old->meta.body->bytes))
       write_body(name, old->meta.body, settings);
     else
-      ((void (*)(uint32_t, const uint16_t*))0x16576Bu)(2, name);
+      ((void (*)(uint32_t, const uint16_t*))AX_STOCK(TYPED_FILE_REMOVE))(2, name);
     release(body);
     return finish(out, AX_CATALOG_IO);
   }
   struct ax_stock_app* app = old;
   if (!app) {
-    ((int (*)(const uint16_t*))0x10A3DFu)(name);
+    ((int (*)(const uint16_t*))AX_STOCK(APP_RELOAD))(name);
     app = lookup_name(name);
     if (!app || app->meta.type != AX_CATALOG_TYPE) {
       release(body);

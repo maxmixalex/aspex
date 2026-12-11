@@ -1,0 +1,181 @@
+{
+  "schema": "aspex.firmware.compatibility-profile.v1",
+  "name": "hp39gii-rev17818-arm",
+  "revision": 17818,
+  "original_sb_sha256": "a4173914004ca01b8104bda81a83042d4a3e4f8b036bc9384e23e040763bd934",
+  "original_sb_bytes": 6372384,
+  "hvmi_virtual_base": 950272,
+  "fingerprints": [
+    {
+      "role": "stock_descriptor_table",
+      "section": "hvmi",
+      "virtual_address": 4063636,
+      "bytes": 12312,
+      "sha256": "bf266e78739b5b7109ab59d8cd43cd7e52026ca518bdaf0d4acac931323e346b"
+    },
+    {
+      "role": "stock_file_open",
+      "section": "hvmi",
+      "virtual_address": 3868880,
+      "bytes": 128,
+      "sha256": "b13c944b1e2a0e847d9481775206bcf6174bff929246380da2f5cf80e98580cf"
+    },
+    {
+      "role": "stock_parser",
+      "section": "hvmi",
+      "virtual_address": 1242304,
+      "bytes": 256,
+      "sha256": "5230f7c33bb0f934d05e81ea49299d1f338e4aa1a621518cf7868d82de40e941"
+    },
+    {
+      "role": "stock_app_templates",
+      "section": "hvmi",
+      "virtual_address": 4043008,
+      "bytes": 60,
+      "sha256": "26f35fb2798daf0e37d62f89648b37b303ca4efb83a8c0f07519fdd96b4b9e62"
+    },
+    {
+      "role": "stock_revision_word",
+      "section": "hvmi",
+      "virtual_address": 4080372,
+      "bytes": 4,
+      "sha256": "83200e76d35748eaec015b449f8e297ac4b4b9b791cfb36c91b7df209870d536"
+    },
+    {
+      "role": "stock_builtin_predicate_continuation",
+      "section": "hvmi",
+      "virtual_address": 1098458,
+      "bytes": 32,
+      "sha256": "8b91885333468b0d40c2823d83252cea052c1e05616f3033d8007fc730b17d8d"
+    },
+    {
+      "role": "stock_storage_filesystem_cache_flush",
+      "section": "hvmi",
+      "virtual_address": 1082376,
+      "bytes": 28,
+      "sha256": "db11b8b707cc61ac1b1704f96a071301ac155ee8e9a80a688c090f4132fe948c"
+    },
+    {
+      "role": "stock_storage_nand_media_flush",
+      "section": "hvmi",
+      "virtual_address": 3889744,
+      "bytes": 50,
+      "sha256": "e3652915a0a25332a7c9dc7756173665edd69c69d7e9a7302b28e61b6cf34171"
+    },
+    {
+      "role": "stock_storage_nand_data_drive_flush_noop",
+      "section": "hvmi",
+      "virtual_address": 3889794,
+      "bytes": 12,
+      "sha256": "1187e64b83abca6ea22bb59e0ab9a4ad33eb43e1fb38f12ca0bbe023e1034c81"
+    },
+    {
+      "role": "stock_storage_nand_nssm_flush_all",
+      "section": "hvmi",
+      "virtual_address": 1057948,
+      "bytes": 42,
+      "sha256": "2a6743afdaf8580ca5a81bf9a5ac11a3dd55c2a6bc5fbb504939a4c996c0ea89"
+    },
+    {
+      "role": "stock_storage_nand_mapper_flush",
+      "section": "hvmi",
+      "virtual_address": 1079168,
+      "bytes": 186,
+      "sha256": "8077709e7a8d3c6a5e4b109cec100b341ac9868e4a503729c3c9fc2dd13a792b"
+    },
+    {
+      "role": "stock_storage_mapper_mark_dirty",
+      "section": "hvmi",
+      "virtual_address": 1078344,
+      "bytes": 34,
+      "sha256": "2a85574dd61b28cfdd8c00c3d6747e1bd857443178a674332bd5eb7c3d7b992d"
+    },
+    {
+      "role": "stock_storage_mapper_mark_clean",
+      "section": "hvmi",
+      "virtual_address": 1078378,
+      "bytes": 34,
+      "sha256": "4f55eb8e3d03e65fe4f880eec0ac07822979d9febe91e6976ed1afd38c7bf6ee"
+    },
+    {
+      "role": "stock_storage_empty_map_selector_prefix",
+      "section": "hvmi",
+      "virtual_address": 3890974,
+      "bytes": 20,
+      "sha256": "13334d491f9636e7a23e34da96c0bc7c9b973c3697b4dce57832554228548a89"
+    },
+    {
+      "role": "stock_storage_empty_map_constructor_continuation",
+      "section": "hvmi",
+      "virtual_address": 3890996,
+      "bytes": 252,
+      "sha256": "4f4e12641c3880f29330761c73fa6d99cad09fa978944f680eb2b187c541ff73"
+    },
+    {
+      "role": "stock_storage_mapper_reserved_range",
+      "section": "hvmi",
+      "virtual_address": 1077520,
+      "bytes": 312,
+      "sha256": "cb3e4ac0639f6e8886f0f030a5ba836093e2a36a4f8c8ec1f3c502d122d9fbda"
+    },
+    {
+      "role": "stock_resident_nand_copy_prefix",
+      "section": "host",
+      "virtual_address": 157630,
+      "bytes": 102,
+      "sha256": "b6bedabbee3c09b6c6f5e1e32949280f9c8f17a8fe660c1b32abe10d8824c923"
+    },
+    {
+      "role": "stock_resident_nand_copy_continuation",
+      "section": "host",
+      "virtual_address": 157736,
+      "bytes": 130,
+      "sha256": "cd2fd68243feb6adc7cb3aef4b8781dfe78742beb8573b23bd8634c85418392a"
+    },
+    {
+      "role": "stock_nand_spare_byte_helper_paged",
+      "section": "hvmi",
+      "virtual_address": 957996,
+      "bytes": 12,
+      "sha256": "d974947f063129feb0c349a44da11234f8142e061530a7959ab6d02e10beda04"
+    },
+    {
+      "role": "stock_nand_spare_byte_helper_startup",
+      "section": "host",
+      "virtual_address": 957996,
+      "bytes": 12,
+      "sha256": "d974947f063129feb0c349a44da11234f8142e061530a7959ab6d02e10beda04"
+    }
+  ],
+  "system_sector_bytes": 2048,
+  "system_tags": [
+    80,
+    96,
+    112
+  ],
+  "physical_rom_or_otp_acceptance_proven": false,
+  "accepted_execution_environment": "Verified original image identity; native Rev17818 execution requires separate acceptance",
+  "other_revisions": "Select an independently verified profile; addresses are not relocated by one shared offset",
+  "integration_patches": [
+    {
+      "role": "mapper_empty_zone_map_uses_reserved_data_start",
+      "section": "hvmi",
+      "virtual_address": 3890994,
+      "before_hex": "9c69",
+      "after_hex": "6c68",
+      "before_instruction": "ldr r4, [r3, #0x18]",
+      "after_instruction": "ldr r4, [r5, #4]",
+      "contract": "The original initializer has already computed mapper.reserved_start from a data/hidden region. Use that field for the empty zone-map scan instead of the first region, which can be a system firmware region. All original scan bounds, metadata handling, erase/write calls and error returns remain in place."
+    },
+    {
+      "role": "nand_copy_spare_flag_store_remains_resident",
+      "section": "host",
+      "virtual_address": 157732,
+      "before_hex": "c3f002fb",
+      "after_hex": "0372c046",
+      "before_instruction": "bl 0xE9E2C",
+      "after_instruction": "strb r3, [r0, #8]; mov r8, r8",
+      "contract": "At this pinned call site r0 is the NAND metadata buffer, r1 is zero, r2 is eight and r3 is the existing metadata word OR 2. Inline the same byte store in resident code to remove a NAND-lock-held instruction-page dependency. The original helper has no other live effects: r0/r1/r2/r3/flags and LR are overwritten before use, callee-saved registers and SP are preserved. Temporary inactive stack writes and instruction-fetch exceptions intentionally differ. All original NAND read/write/erase operations, lock acquisition/release, mapper policy and error paths remain unchanged. This does not establish the cause of historical allocation overlap or physical acceptance."
+    }
+  ]
+}

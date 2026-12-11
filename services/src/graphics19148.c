@@ -1,5 +1,5 @@
 #include "graphics19148.h"
-#include "stock19148_profile.h"
+#include "stock_profile.h"
 #include "lcd19148.h"
 #include <stdint.h>
 
@@ -14,15 +14,15 @@ ax_status ax_graphics19148_validate(const struct ax_graphics19148_lease* lease) 
   if (!lease || lease->prefix_bytes < 48 ||
       !span((const void*)lease->prefix, lease->prefix_bytes) || ((uintptr_t)lease->prefix & 3u) ||
       !span(lease->pixels, lease->pixel_bytes) ||
-      lease->pixel_bytes < AX19148_G0_STRIDE * AX19148_G0_HEIGHT ||
+      lease->pixel_bytes < AX_STOCK(G0_STRIDE) * AX_STOCK(G0_HEIGHT) ||
       (uintptr_t)lease->pixels > UINT32_MAX ||
       overlap((const void*)lease->prefix, lease->prefix_bytes, lease->pixels, lease->pixel_bytes))
     return AX_E_ARGUMENT;
   volatile ax_u32* p = lease->prefix;
   /* Only a root G0 is supported. Do not follow p[5] or p[6], even on failure. */
-  if (p[0] || p[1] || p[2] != AX19148_G0_WIDTH || p[3] != AX19148_G0_HEIGHT ||
-      p[4] != (ax_u32)(uintptr_t)lease->pixels || p[5] || p[9] != AX19148_G0_STRIDE ||
-      p[11] != AX19148_G0_VTABLE)
+  if (p[0] || p[1] || p[2] != AX_STOCK(G0_WIDTH) || p[3] != AX_STOCK(G0_HEIGHT) ||
+      p[4] != (ax_u32)(uintptr_t)lease->pixels || p[5] || p[9] != AX_STOCK(G0_STRIDE) ||
+      p[11] != AX_STOCK(G0_VTABLE))
     return AX_E_UNAVAILABLE;
   return AX_OK;
 }
@@ -43,9 +43,9 @@ ax_status ax_graphics19148_transfer(const struct ax_graphics19148_lease* lease,
   if (status != AX_OK)
     return status;
   if (!ax_graphics_image_valid(image) || !r || !r->width || !r->height ||
-      r->destination_x >= AX19148_G0_WIDTH || r->destination_y >= AX19148_G0_HEIGHT ||
-      r->width > AX19148_G0_WIDTH - r->destination_x ||
-      r->height > AX19148_G0_HEIGHT - r->destination_y || r->source_x >= image->width ||
+      r->destination_x >= AX_STOCK(G0_WIDTH) || r->destination_y >= AX_STOCK(G0_HEIGHT) ||
+      r->width > AX_STOCK(G0_WIDTH) - r->destination_x ||
+      r->height > AX_STOCK(G0_HEIGHT) - r->destination_y || r->source_x >= image->width ||
       r->source_y >= image->height || r->width > image->width - r->source_x ||
       r->height > image->height - r->source_y)
     return AX_E_ARGUMENT;
@@ -60,7 +60,7 @@ ax_status ax_graphics19148_transfer(const struct ax_graphics19148_lease* lease,
   for (ax_u32 y = 0; y < r->height; ++y) {
     const ax_u8* source = image->pixels + (r->source_y + y) * image->stride;
     volatile ax_u8* destination =
-        lease->pixels + (r->destination_y + y) * AX19148_G0_STRIDE + r->destination_x / 3u;
+        lease->pixels + (r->destination_y + y) * AX_STOCK(G0_STRIDE) + r->destination_x / 3u;
     ax_u32 position = r->destination_x % 3u, x = r->source_x, count = r->width;
     while (position && count) {
       edge(destination, position, shade(image, source, x++));

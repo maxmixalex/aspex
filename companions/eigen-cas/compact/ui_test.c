@@ -27,6 +27,8 @@ static unsigned objects_enabled, original_reads, original_lazy;
 static unsigned home_enabled;
 static unsigned home_ascii_hints;
 static unsigned unavailable_object_messages, lazy_object_messages;
+static unsigned variables_repaint_probe;
+static unsigned char variables_first_frame[127][256];
 int cas_objects_test(void);
 static const char* waiting_capture;
 static unsigned capture_key;
@@ -66,6 +68,17 @@ static ax_u32 wait_key(ax_u32 timeout) {
             running_view->message, key_count, key_count ? keys[key_count - 1] : AX_KEY_NONE);
   assert(timeout == 100 && key_at < key_count);
   assert(presents && presented_draws == draws);
+  if (variables_repaint_probe && key_at == 1) {
+    for (unsigned y = 0; y < 127; ++y)
+      for (unsigned x = 0; x < 256; ++x)
+        variables_first_frame[y][x] = raster[y][x];
+    capture("variables-first-frame");
+  } else if (variables_repaint_probe && key_at == 2) {
+    /* Right has no action in Variables. Its repaint must not repair stale
+     * chrome left by the first frame after leaving a linear calculation. */
+    assert(!memcmp(variables_first_frame, raster, sizeof(raster)));
+    variables_repaint_probe = 0;
+  }
   if (waiting_capture && key_at == capture_key) {
     if (!strcmp(waiting_capture, "tools-menu"))
       for (unsigned y = 110; y < 114; ++y)
@@ -330,18 +343,25 @@ static unsigned checkpoint_count;
 static char expression_fixture[512][CAS_EXPRESSION_BYTES];
 static struct cas_view fresh(void) {
   assert(checkpoint_count < 512);
+  unsigned index = checkpoint_count++;
   struct cas_view view = {.magic = CAS_PHASE_MAGIC,
                           .version = CAS_PHASE_VERSION,
                           .bytes = sizeof(view),
-                          .expression = expression_fixture[checkpoint_count],
+                          .expression = expression_fixture[index],
                           .expression_capacity = CAS_EXPRESSION_BYTES,
-                          .math_checkpoint = checkpoint_fixture[checkpoint_count++]};
+                          .math_checkpoint = checkpoint_fixture[index]};
   const ax_u32 save[] = {AX_KEY_F5};
   assert(run(&view, save, 1) == CAS_UI_SAVE);
   assert(view.natural && view.math_checkpoint_bytes); /* New default is structured. */
   /* Existing source-span tests explicitly exercise the retained linear mode. */
   view.natural = view.math_checkpoint_bytes = 0;
   return view;
+}
+static void set_expression(struct cas_view* view, const char* source) {
+  size_t bytes = strlen(source) + 1u;
+  assert(bytes <= view->expression_capacity);
+  for (size_t i = 0; i < bytes; ++i)
+    view->expression[i] = source[i];
 }
 static void natural_store(struct cas_view* view, struct axme_editor* editor) {
   size_t bytes;
@@ -486,7 +506,7 @@ static void pane_transitions(void) {
     same_as_fresh_panes(&value, "pane-edit-input"); /* 24 -> 38 through the native-font menu */
 
     value = fresh();
-    strcpy(value.expression, "1");
+    set_expression(&value, "1");
     value.cursor = 1;
     value.function_mode = 3;
     assert(run(&value, reuse, 2) == CAS_UI_SAVE && value.natural);
@@ -512,7 +532,7 @@ static void long_results(void) {
     native_fonts = fonts_mode;
     native_height = 12;
     struct cas_view value = fresh();
-    strcpy(value.expression, "100!");
+    set_expression(&value, "100!");
     value.cursor = 4;
     assert(sizeof(factorial) <= sizeof(value.answer));
     /* The constant complete result and its terminator fit in the checked destination. */
@@ -677,13 +697,13 @@ static void natural_keyboard(void) {
 static void product_keys(void) {
   struct cas_view equation = fresh();
   equation.natural = 1;
-  strcpy(equation.expression, "eq(x,2)");
+  set_expression(&equation, "eq(x,2)");
   const ax_u32 solve_scalar[] = {AX_KEY_F1, 36, 42, AX_KEY_F1};
   assert(run(&equation, solve_scalar, 4) == CAS_UI_EVALUATE &&
          !strcmp(equation.expression, "solve(((x)-(2)),x)"));
   equation = fresh();
   equation.natural = 1;
-  strcpy(equation.expression, "system(eq(x+y,3),eq(x-y,1))");
+  set_expression(&equation, "system(eq(x+y,3),eq(x-y,1))");
   const ax_u32 solve_system[] = {AX_KEY_F1, 36, 42, AX_KEY_RIGHT, 36, 43, AX_KEY_F1};
   assert(run(&equation, solve_system, 7) == CAS_UI_EVALUATE &&
          !strcmp(equation.expression, "solve(vector(((x+y)-(3)),((x-y)-(1))),vector(x,y))"));
@@ -693,7 +713,7 @@ static void product_keys(void) {
   assert(run(&equation, singleton_matrix, 4) == CAS_UI_EVALUATE && equation.matrix_rows == 1 &&
          equation.matrix_columns == 1 && !strcmp(equation.expression, "matrix(vector(0))"));
   struct cas_view error = fresh();
-  strcpy(error.expression, "1+)");
+  set_expression(&error, "1+)");
   strcpy(error.answer, "syntax error");
   error.natural = error.error_active = 1;
   error.error_offset = 2;
@@ -744,7 +764,7 @@ static void product_keys(void) {
   assert(run(&value, insert_new, 2) == CAS_UI_SAVE && !strcmp(value.expression, "dsolve("));
   value = fresh();
   value.natural = 1;
-  strcpy(value.expression, "1");
+  set_expression(&value, "1");
   value.cursor = 1;
   value.function_mode = 1;
   value.selected = 37;
@@ -863,6 +883,20 @@ static void binding_keys(void) {
   assert(run(&value, open, 0) == AX_E_ARGUMENT);
   test_binding = test_session = NULL;
 }
+static void variables_repaint(void) {
+  struct cas_view value = fresh();
+  value.natural = 0;
+  set_expression(&value, "a");
+  value.cursor = 1;
+  strcpy(value.answer, "6\n");
+  strcpy(value.message, "Input and complete result recalled");
+  char session[CAS_SESSION_BYTES] = "a=quote(9)\ni=quote(sqrt(-1))\ne=quote(exp(1))\n";
+  test_session = session;
+  variables_repaint_probe = 1;
+  const ax_u32 sequence[] = {16, AX_KEY_RIGHT, AX_KEY_F6, AX_KEY_F5};
+  assert(run(&value, sequence, 4) == CAS_UI_SAVE && !variables_repaint_probe);
+  test_session = NULL;
+}
 static void acceptance_case(FILE* output, const char* name, const ax_u32* sequence, unsigned count,
                             const char* answer) {
   struct cas_view value = fresh();
@@ -974,6 +1008,7 @@ int main(void) {
   natural_keyboard();
   product_keys();
   binding_keys();
+  variables_repaint();
   acceptance_keys();
   aggregate_dialects();
   struct ax_service unavailable = {sizeof(unavailable), 99, 98, 97, 96, &fonts, &token};
@@ -1336,7 +1371,9 @@ int main(void) {
   bad = view;
   natural_view(&bad, AXM_FRACTION);
   char rejected_checkpoint[CAS_MATH_CHECKPOINT_BYTES];
-  memcpy(rejected_checkpoint, bad.math_checkpoint, bad.math_checkpoint_bytes + 1u);
+  assert(bad.math_checkpoint_bytes < sizeof(rejected_checkpoint));
+  for (size_t i = 0; i <= bad.math_checkpoint_bytes; ++i)
+    rejected_checkpoint[i] = bad.math_checkpoint[i];
   bad.math_checkpoint = rejected_checkpoint;
   bad.math_checkpoint[0] = '?';
   assert(cas_ui_entry(&api, &bad) == AX_E_TYPE);

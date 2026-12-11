@@ -1,3 +1,4 @@
+#include "stock_profile.h"
 #include "stock_producer_native.h"
 #include "stock_continuity_native.h"
 
@@ -107,5 +108,5 @@ int32_t ax_spf_capture(struct ax_stock_producer_snapshot* s) {
 int32_t ax_spf_enable(uint32_t source, uint32_t enabled) {
   if (source >= 64 || enabled > 1)
     return -1;
-  return ((int32_t (*)(uint32_t, uint32_t))0x2e8f5u)(source, enabled);
+  return ((int32_t (*)(uint32_t, uint32_t))AX_STOCK(IRQ_ENABLE))(source, enabled);
 }

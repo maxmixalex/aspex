@@ -1,3 +1,4 @@
+#include "stock_profile.h"
 #include "ax_catalog.h"
 #include "aspex_boot.h"
 #include "stock_memory.h"
@@ -22,7 +23,7 @@ uintptr_t ax_catalog_view_factory(void) {
    * widget. Registering in the allocation veneer would leave that directory
    * one element shorter than the original manager's count. */
   (void)ax_platform_entry_ensure();
-  return ((uintptr_t (*)(void))0x14145Du)();
+  return ((uintptr_t (*)(void))AX_STOCK(CATALOG_VIEW_FACTORY))();
 }
 void* ax_catalog_view_allocate(void) {
   uint8_t* widget = ax_stock_allocate(CATALOG_VIEW_BYTES + sizeof(struct view_cache));
@@ -36,14 +37,15 @@ static struct view_cache* view_cache(void* widget) {
   /* This descriptor is referenced only by the patched Apps factory. Other
    * original widgets keep their unmodified allocations and are never read
    * beyond their original layout. */
-  if (!widget || *(const void**)((uint8_t*)widget + 0xB8) != (const void*)0x425728u)
+  if (!widget ||
+      *(const void**)((uint8_t*)widget + 0xB8) != (const void*)AX_STOCK(CATALOG_VIEW_DESCRIPTOR))
     return 0;
   struct view_cache* cache = (struct view_cache*)((uint8_t*)widget + CATALOG_VIEW_BYTES);
   return cache->magic == CATALOG_CACHE_MAGIC ? cache : 0;
 }
 void ax_catalog_invalidate_view(void) {
   void* surface = ax_catalog_stock_surface();
-  void* widget = surface ? ((void* (*)(void*))0x13CEEDu)(surface) : 0;
+  void* widget = surface ? ((void* (*)(void*))AX_STOCK(UI_CURRENT_CHOOSE))(surface) : 0;
   struct view_cache* cache = view_cache(widget);
   if (cache)
     cache->runtime_state = CATALOG_CACHE_UNKNOWN;
@@ -63,7 +65,7 @@ struct ax_catalog_body* ax_catalog_load_body(struct ax_stock_app* app) {
   if (!app->meta.body) {
     uint32_t angle = app->meta.angle, format = app->meta.format;
     uint32_t digits = app->meta.digits, complex_mode = app->meta.complex_mode;
-    ((void (*)(struct ax_stock_app*))0x10C49Du)(app);
+    ((void (*)(struct ax_stock_app*))AX_STOCK(APP_LOAD_BODY))(app);
     app->meta.angle = angle;
     app->meta.format = format;
     app->meta.digits = digits;
@@ -117,7 +119,8 @@ void ax_catalog_message(const char* message, int32_t status) {
     append_number(text, n, status < 0 ? 0u - (uint32_t)status : (uint32_t)status);
   }
   ((void* (*)(void*, void*, const uint16_t*, const uint16_t*, const void*, void*, uint32_t,
-              uint32_t))0x10D6F1u)(widget, surface, text, 0, (const void*)0x3DC618u, 0, 0, 1);
+              uint32_t))AX_STOCK(MESSAGE_WIDGET))(widget, surface, text, 0,
+                                                  (const void*)AX_STOCK(MESSAGE_FONT), 0, 0, 1);
 }
 
 static struct ax_stock_app* app_at(uint32_t index) {
@@ -169,12 +172,12 @@ int ax_catalog_draw_row(void* widget, uint32_t index, uintptr_t opaque2, uintptr
   if (!app || app->meta.type != AX_CATALOG_TYPE || !surface || !height || width < 32 ||
       width > 512 || *height < 1 || *height > 127)
     return ((int (*)(void*, uint32_t, uintptr_t, uintptr_t, void*, int32_t, int32_t, int32_t,
-                     int32_t*, uint32_t))0x141225u)(widget, index, opaque2, opaque3, surface, x, y,
-                                                    width, height, selected);
+                     int32_t*, uint32_t))AX_STOCK(CATALOG_DRAW_ROW))(
+        widget, index, opaque2, opaque3, surface, x, y, width, height, selected);
   struct ax_catalog_body* body = ax_catalog_load_body(app);
   uint32_t foreground = selected ? 0u : 7u, background = selected ? 7u : 0u;
-  ((void (*)(void*, int32_t, int32_t, int32_t, int32_t, uint32_t, uint32_t))0x1A42D7u)(
-      surface, 0, y, width + 2, *height, background, background);
+  ((void (*)(void*, int32_t, int32_t, int32_t, int32_t, uint32_t, uint32_t))AX_STOCK(
+      FILL_RECTANGLE))(surface, 0, y, width + 2, *height, background, background);
   uint32_t w = 0, h = 0;
   const uint8_t* bits = icon_field(body, &w, &h);
   uint32_t side = (uint32_t)*height;
@@ -198,7 +201,7 @@ int ax_catalog_draw_row(void* widget, uint32_t index, uintptr_t opaque2, uintptr
       } else
         ink = !row || !col || row + 1 == dh || col + 1 == dw || row == col;
       if (ink)
-        ((void (*)(void*, int32_t, int32_t, uint32_t))0x1A3B27u)(
+        ((void (*)(void*, int32_t, int32_t, uint32_t))AX_STOCK(PIXEL))(
             surface, 2 + (int32_t)col, y + (*height - (int32_t)dh) / 2 + (int32_t)row, foreground);
     }
   uint32_t name_width = ((uint32_t)width * 200u) >> 8;
@@ -207,7 +210,7 @@ int ax_catalog_draw_row(void* widget, uint32_t index, uintptr_t opaque2, uintptr
   else
     name_width = 0;
   uint32_t name_format = (selected ? 0x0FE0C200u : 0x0FE0CE00u) + name_width;
-  ((int (*)(void*, const uint16_t*, int32_t, int32_t, uint32_t, uint32_t))0x1A5C4Bu)(
+  ((int (*)(void*, const uint16_t*, int32_t, int32_t, uint32_t, uint32_t))AX_STOCK(DRAW_TEXT))(
       surface, app->name, 22, y, name_format, 0);
   uint16_t label[128];
   uint32_t n = 0;
@@ -226,7 +229,7 @@ int ax_catalog_draw_row(void* widget, uint32_t index, uintptr_t opaque2, uintptr
     label[n] = 0;
   }
   (void)n;
-  ((int (*)(void*, const uint16_t*, int32_t, int32_t, uint32_t, uint32_t))0x1A5C4Bu)(
+  ((int (*)(void*, const uint16_t*, int32_t, int32_t, uint32_t, uint32_t))AX_STOCK(DRAW_TEXT))(
       surface, label, width, y, 0x41100232u + ((foreground & 6u) << 9), 0);
   return 1;
 }

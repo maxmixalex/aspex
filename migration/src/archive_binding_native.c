@@ -1,3 +1,4 @@
+#include "stock_profile.h"
 #include "ax_archive_binding.h"
 
 _Static_assert(sizeof(struct ax_archive_binding_snapshot) == 132, "complete byte comparison");
@@ -50,8 +51,8 @@ int32_t ax_archive_binding_capture_locked(int32_t directory, uint32_t slot, int3
       s->slot.raw[byte] = i ? 0x5a : 0xa5;
     /* The original helper owns only its recursive mutex level inside this
      * call; our checked outer level remains held across both observations. */
-    uint64_t token =
-        ((uint64_t (*)(int32_t, uint32_t, void*))0x108d35u)(directory, slot, s->slot.raw);
+    uint64_t token = ((uint64_t (*)(int32_t, uint32_t, void*))AX_STOCK(RAW_DIRECTORY_SLOT))(
+        directory, slot, s->slot.raw);
     if ((uint32_t)(token >> 32) & 0x80000000u)
       return AX_ARCHIVE_V2_E_BINDING;
     s->slot.index = slot;

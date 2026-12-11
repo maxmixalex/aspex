@@ -198,10 +198,10 @@ jobs:
           poetry sync --with bundle
       - name: Check portable Manager and Windows HID layouts
         run: |
-          poetry run mypy --platform win32 aspex_manager tools/bundle_manager.py tools/windows_updater.py finalizer/windows_output.py
+          poetry run mypy --platform win32 aspex_manager tools/bundle_manager.py tools/windows_updater.py tools/windows_updater_worker.py tools/windows_transaction_directory.py finalizer/windows_output.py
           poetry run python -m unittest discover -s tests -p test_manager.py -v
           poetry run python -m unittest discover -s tests -p test_windows_hid.py -v
-          poetry run python -m unittest tests.test_windows_updater tests.test_finalizer_windows_output -v
+          poetry run python -m unittest tests.test_windows_updater tests.test_windows_updater_worker tests.test_windows_transaction_directory tests.test_finalizer_windows_output -v
           poetry run python -m unittest discover -s tests -p test_native_licenses.py -v
       - name: Build, check native license closure and smoke-test the standalone Manager
         run: poetry run python tools/bundle_manager.py --out dist/${{ matrix.platform }}-manager

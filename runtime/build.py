@@ -25,6 +25,7 @@ def main() -> None:
     p.add_argument("--apps", type=Path, default=ROOT / "dist/apps")
     p.add_argument("--toolchain-prefix", default=os.getenv("CROSS_COMPILE", "arm-none-eabi-"))
     p.add_argument("--compile-only", action="store_true")
+    p.add_argument("--revision", type=int, choices=(19148, 17818), default=19148)
     args = p.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -38,6 +39,7 @@ def main() -> None:
         "scope": "ARM object build and host file-transaction contracts",
         "arm_application_execution": False,
         "commands": commands,
+        "firmware_revision": args.revision,
     }
     environment = dict(os.environ, LC_ALL="C", ASAN_OPTIONS="detect_leaks=0")
 
@@ -54,6 +56,7 @@ def main() -> None:
         return done.stdout
 
     includes = ["-Iruntime/include", "-Iservices/include"]
+    target_flags = [f"-DASPEX_STOCK_REVISION={args.revision}"]
     flags = [
         "-mcpu=arm926ej-s",
         "-mthumb",
@@ -81,6 +84,7 @@ def main() -> None:
             [
                 compiler,
                 *flags,
+                *target_flags,
                 *includes,
                 "-c",
                 "runtime/src/" + name + ".c",
@@ -120,6 +124,7 @@ def main() -> None:
                 "-Werror",
                 "-fsanitize=address,undefined",
                 "-fno-omit-frame-pointer",
+                *target_flags,
                 *includes,
                 "runtime/src/loader.c",
                 "runtime/src/manager.c",
@@ -137,6 +142,7 @@ def main() -> None:
         if path.is_file()
     )
     sources.append(Path(__file__).resolve())
+    sources.append(ROOT / "services/include/aspex.h")
     report["source_sha256"] = {
         str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in sources

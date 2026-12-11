@@ -60,7 +60,8 @@ internal sealed class PinnedReader
         return Data.Map("reader_build_id", Build, "binary_sha256", BinarySha, "sb_sha256",
                         Image.Sha256, "sb_bytes", Image.Length, "bss_start", BssStart, "bss_end",
                         BssEnd, "load_address", SramImage.Start, "entry", SramImage.Start,
-                        "stack_bottom", SramImage.StackBottom, "stack_bytes", 8192);
+                        "stack_bottom", SramImage.StackBottom, "stack_bytes", 8192,
+                        "info_payload_bytes", Wire.InfoBytes);
     }
 }
 internal interface IReaderPlatform

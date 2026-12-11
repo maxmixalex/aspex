@@ -366,7 +366,7 @@ ax_status ax_platform_archive_context(struct ax_service_scope* scope,
                                                 .frame_header_bytes = AX_MSC_ARCHIVE_FRAME_BYTES,
                                                 .max_payload = AX_MSC_ARCHIVE_PAYLOAD_BYTES,
                                                 .flags = AX_MSC_ARCHIVE_ONLY,
-                                                .revision = AX_REV19148,
+                                                .revision = AX_TARGET_REVISION,
                                                 .exclude_reason = AX_MSC_ARCHIVE_EXCLUDE_ACTIVE};
   /* The owned allocation cannot alias the caller's live cold context. Copy it
    * after initialization rather than spilling another 96-byte value to stack. */

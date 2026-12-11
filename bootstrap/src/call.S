@@ -1,3 +1,4 @@
+#include "stock_assembly_profile.h"
 .syntax unified
 .cpu arm926ej-s
 .text
@@ -48,6 +49,6 @@ ax_catalog_is_builtin:
     bx r12
 .align 2
 .Lstock_builtin_resume:
-    .word 0x0010c2dd
+    .word AX_ASM_BUILTIN_RESUME
 .size ax_catalog_is_builtin,.-ax_catalog_is_builtin
 .section .note.GNU-stack,"",%progbits

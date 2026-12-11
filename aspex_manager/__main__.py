@@ -96,6 +96,17 @@ def parser() -> argparse.ArgumentParser:
     )
     archive_verify.add_argument("backup", type=Path)
     archive_verify.add_argument("--receipt-sha256", required=True)
+    for name, help_text in (
+        ("finalizer-verify", "verify saved USB terminal proof against its exact image and backup"),
+        ("finalizer-continue", "prepare an immutable continuation package from verified USB proof"),
+    ):
+        recovery_parser = commands.add_parser(name, help=help_text)
+        recovery_parser.add_argument("--image", type=Path, required=True)
+        recovery_parser.add_argument("--image-sha256", required=True)
+        recovery_parser.add_argument("--usb-output", type=Path, required=True)
+        recovery_parser.add_argument("--backup", type=Path, required=True)
+        if name == "finalizer-continue":
+            recovery_parser.add_argument("--out", type=Path, required=True)
     restore_parser = commands.add_parser(
         "restore", help="restore selected Program sources from a backup"
     )
@@ -158,7 +169,20 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.model and args.command in ("probe", "backup", "restore"):
             raise ValueError("This command uses physical USB; omit --model or use the model UI")
-        if args.command == "archive-copy":
+        if args.command in ("finalizer-verify", "finalizer-continue"):
+            from aspex_manager.recovery import prepare_continuation, verify_recovery
+
+            if args.command == "finalizer-continue":
+                print_json(
+                    prepare_continuation(
+                        args.image, args.image_sha256, args.usb_output, args.backup, args.out
+                    )
+                )
+            else:
+                print_json(
+                    verify_recovery(args.image, args.image_sha256, args.usb_output, args.backup)
+                )
+        elif args.command == "archive-copy":
             from aspex_manager.archive import copy_archive
 
             print_json(copy_archive(args.mount, args.capture, args.out))

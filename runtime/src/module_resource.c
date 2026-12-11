@@ -20,7 +20,7 @@ int32_t ax_module_resource_open(const struct ax_boot_module_source* parent,
   if (parent->read(parent->context, 0, &header, sizeof(header)) != sizeof(header))
     return AXL_E_IO;
   if (header.magic != AXRT_MAGIC || header.format != AXRT_FORMAT ||
-      header.header_bytes != AXRT_HEADER_BYTES || header.firmware_revision != AX_REV19148 ||
+      header.header_bytes != AXRT_HEADER_BYTES || header.firmware_revision != AX_TARGET_REVISION ||
       header.module_version != parent->version || header.crc32 != parent->crc32 ||
       header.file_bytes != parent->bytes || header.flags || header.reserved[0] ||
       header.reserved[1] || header.reserved[2] || header.reserved[3] || header.entry_offset ||

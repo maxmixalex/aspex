@@ -97,6 +97,13 @@ def expected(source: bytes) -> tuple[list[int], list[str]]:
 
 def check(output: Path, scenario: str, base: int) -> dict[str, object]:
     app = parse_app((output / "dist/paged-analysis-0.1.0.axf").read_bytes())
+    phases = {
+        name: (output / "dist/Resources/PagedAnalysis" / (name + ".axrt")).read_bytes()
+        for name in ("import", "analyze")
+    }
+    metadata = {name: parse_phase(blob) for name, blob in phases.items()}
+    revision = metadata["import"]["firmware_revision"]
+    assert all(item["firmware_revision"] == revision for item in metadata.values())
     with (output / "supervisor/paged-analysis-0.1.0.elf").open("rb") as stream:
         table = ELFFile(stream).get_section_by_name(".symtab")
         assert isinstance(table, SymbolTableSection)
@@ -124,7 +131,7 @@ def check(output: Path, scenario: str, base: int) -> dict[str, object]:
     machine.mem_write(base, bytes(payload))
     machine.mem_write(STACK, b"\xa5" * stack_bytes)
     api = bytearray(136)
-    api[:20] = words(0x31505841, 1 | (8 << 16), len(api), 19148, 182050)
+    api[:20] = words(0x31505841, 1 | (8 << 16), len(api), revision, 182050)
     for offset in (36, 76, 80, 84, 88, 92, 116, 120, 132):
         struct.pack_into("<I", api, offset, TRAPS + offset)
     struct.pack_into("<I", api, 68, DATA)
@@ -134,11 +141,6 @@ def check(output: Path, scenario: str, base: int) -> dict[str, object]:
     machine.mem_write(PUBLICATION, words(12, 1, TRAPS + 0x204))
     machine.mem_write(TEMP, words(8, TRAPS + 0x208))
     machine.mem_write(INPUT, b"/Documents/paged-input.csv\0")
-    phases = {
-        name: (output / "dist/Resources/PagedAnalysis" / (name + ".axrt")).read_bytes()
-        for name in ("import", "analyze")
-    }
-    metadata = {name: parse_phase(blob) for name, blob in phases.items()}
     source = (output / "dist/Documents/paged-input.csv").read_bytes()
     if scenario == "signed_limits":
         source = b"-32768,+32767,0,-1,+1\r\n"
@@ -365,6 +367,7 @@ def check(output: Path, scenario: str, base: int) -> dict[str, object]:
     assert invoke("paged_analysis_end", DATA, owner) == 0
     return {
         "scenario": scenario,
+        "firmware_revision": revision,
         "base": base,
         "status": result,
         "entered": entered,

@@ -146,7 +146,7 @@ static int32_t storage_synced(void* p) {
   return f->fail_sync ? -77 : 0;
 }
 static int32_t negotiate(uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
-  return a == 1 && b <= AX_ABI_MINOR && c == 19148 && !(d & ~AXL_CAPS) ? 0 : -1;
+  return a == 1 && b <= AX_ABI_MINOR && c == AX_TARGET_REVISION && !(d & ~AXL_CAPS) ? 0 : -1;
 }
 int32_t axl_native_call(uintptr_t a, const struct ax_api* b, const struct ax_call* c,
                         struct ax_result* d, uintptr_t e, struct axl_trace* f) {
@@ -162,7 +162,7 @@ static struct ax_api api = {.magic = AX_API_MAGIC,
                             .major = 1,
                             .minor = AX_ABI_MINOR,
                             .size = sizeof(struct ax_api),
-                            .firmware_revision = 19148,
+                            .firmware_revision = AX_TARGET_REVISION,
                             .capabilities = AXL_CAPS,
                             .negotiate = negotiate};
 static uint32_t get(const unsigned char* p) {

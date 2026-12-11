@@ -1,3 +1,4 @@
+#include "stock_profile.h"
 #include "stock_boot_quiet_native.h"
 
 static uint32_t word(uint32_t address) {
@@ -53,15 +54,15 @@ int32_t ax_sbq_capture_locked(struct ax_stock_boot_snapshot* s) {
 int32_t ax_sbq_capture(struct ax_stock_boot_snapshot* s) {
   if (!s)
     return -1;
-  uint32_t saved = ((uint32_t (*)(void))0x27db0u)();
+  uint32_t saved = ((uint32_t (*)(void))AX_STOCK(CRITICAL_ENTER))();
   __asm__ volatile("" ::: "memory");
   int32_t result = -1;
   if ((saved & 31u) == 19u && !(saved & 128u))
     result = ax_sbq_capture_locked(s);
   __asm__ volatile("" ::: "memory");
-  ((void (*)(uint32_t))0x27dc0u)(saved);
+  ((void (*)(uint32_t))AX_STOCK(CRITICAL_LEAVE))(saved);
   return result;
 }
 int32_t ax_sbq_wait_one_tick(void) {
-  return ((int32_t (*)(uint32_t))0x27891u)(1);
+  return ((int32_t (*)(uint32_t))AX_STOCK(SLEEP_TICKS))(1);
 }

@@ -1,3 +1,4 @@
+#include "stock_profile.h"
 #include "stock_chain_native.h"
 
 static uint32_t word(uint32_t address) {
@@ -26,5 +27,5 @@ uint32_t ax_sc_next(uint32_t cluster) {
    * reader. It takes/releases its own nested FS level and cache reference.
    * It maps only the exact format-specific EOC marker to 0xf0305008;
    * 0xf0305017 instead reports an invalid FAT kind. */
-  return ((uint32_t (*)(uint32_t, uint32_t))0x108721u)(0, cluster);
+  return ((uint32_t (*)(uint32_t, uint32_t))AX_STOCK(FAT_NEXT_CLUSTER))(0, cluster);
 }

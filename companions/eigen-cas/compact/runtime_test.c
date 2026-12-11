@@ -187,6 +187,23 @@ static void pressure_tests(void) {
   }
   sleep_fault = sleep_calls = 0;
   assert(cas_runtime_begin_engine(&provider) == AX_OK);
+  void* shared = component_malloc(32);
+  assert(shared && !sleep_calls);
+  /* A completed failed leaf load consumes this same engine budget. Seven
+   * leaf recovery ticks leave only twenty-five for later arena pressure. */
+  for (unsigned i = 0; i != 7; ++i)
+    assert(cas_runtime_pressure_tick());
+  assert(sleep_calls == 7 && retry_ticks == 25);
+  failures = 100;
+  unsigned before = calls;
+  assert(!component_malloc(9000));
+  assert(sleep_calls == 32 && calls == before + 26 && !retry_ticks);
+  assert(!cas_runtime_pressure_tick() && sleep_calls == 32);
+  failures = 0;
+  component_free(shared);
+  assert(!cas_runtime_end() && !cas_runtime_pressure_tick() && sleep_calls == 32);
+  sleep_calls = 0;
+  assert(cas_runtime_begin_engine(&provider) == AX_OK);
   void* retained = component_malloc(32);
   assert(retained && !sleep_calls);
   refuse_release = 1;

@@ -1,3 +1,4 @@
+#include "stock_profile.h"
 #include "ax_catalog_runtime.h"
 
 _Static_assert(AX_CATALOG_WORKSPACE_TLV == AXL_METADATA_CATALOG_PRIVATE,
@@ -95,8 +96,8 @@ int32_t ax_catalog_sync(const struct axl_io* io, const struct ax_api* api) {
 void ax_catalog_return_home(void) {
   void* m = ax_catalog_stock_manager();
   if (m)
-    ((int (*)(void*, const void*))0x10B5AFu)(m, 0);
+    ((int (*)(void*, const void*))AX_STOCK(APP_RETURN_HOME))(m, 0);
   void* surface = ax_catalog_stock_surface();
   if (surface)
-    ((void (*)(void*, uint32_t))0x1A7163u)(surface, 0);
+    ((void (*)(void*, uint32_t))AX_STOCK(REDRAW))(surface, 0);
 }

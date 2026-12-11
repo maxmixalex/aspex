@@ -74,6 +74,13 @@ ax_status ax_overlay_invoke(struct ax_overlay* image, ax_overlay_caller caller, 
 }
 ax_status ax_overlay_load(const struct ax_api* api, const char* path,
                           const struct ax_overlay_identity* wanted, struct ax_overlay* image) {
+  return ax_overlay_load_detailed(api, path, wanted, image, NULL);
+}
+ax_status ax_overlay_load_detailed(const struct ax_api* api, const char* path,
+                                   const struct ax_overlay_identity* wanted,
+                                   struct ax_overlay* image, ax_u32* allocation_failed) {
+  if (allocation_failed)
+    *allocation_failed = 0;
   if (!api || !path || !wanted || !image)
     return AX_E_ARGUMENT;
   if (image->allocation)
@@ -100,6 +107,7 @@ ax_status ax_overlay_load(const struct ax_api* api, const char* path,
   if (wanted->file_bytes < 64 || wanted->file_bytes > INT32_MAX)
     return AX_E_RANGE;
   zero(image, sizeof(*image));
+  ax_u32 exhausted = 0;
   ax_i32 file = api->paths->open(api->context, path, AX_PATH_READ);
   if (file < 0)
     return file;
@@ -122,6 +130,7 @@ ax_status ax_overlay_load(const struct ax_api* api, const char* path,
   image->allocation_bytes = loaded + bss + 7;
   image->allocation = api->mem_alloc(api->context, image->allocation_bytes);
   if (!image->allocation) {
+    exhausted = 1;
     status = AX_E_RESOURCE;
     goto close_file;
   }
@@ -162,8 +171,10 @@ ax_status ax_overlay_load(const struct ax_api* api, const char* path,
   }
   status = ~sum == wanted->crc32 ? AX_OK : AX_E_TYPE;
 close_file:
-  if (api->file_close(api->context, file) != AX_OK)
+  if (api->file_close(api->context, file) != AX_OK) {
+    exhausted = 0;
     status = AX_E_IO;
+  }
   if (status == AX_OK) {
     zero(image->base + loaded, bss);
     status = publication->publish(service.context, image->base, loaded);
@@ -175,6 +186,8 @@ close_file:
         return released;
     } else
       zero(image, sizeof(*image));
+    if (allocation_failed)
+      *allocation_failed = exhausted;
     return status;
   }
   image->image_bytes = loaded;

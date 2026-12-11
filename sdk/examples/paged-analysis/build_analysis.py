@@ -17,9 +17,12 @@ SOURCE = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from sdk.build_libraries import FLAGS
 from sdk.build_overlay import build as build_phase
+from tools.axrt import FIRMWARE_REVISIONS
 
 
-def build(output: Path, prefix: str) -> dict[str, object]:
+def build(output: Path, prefix: str, revision: int = 19148) -> dict[str, object]:
+    if revision not in FIRMWARE_REVISIONS:
+        raise ValueError("unsupported phase firmware revision")
     output = output.resolve()
     project, resources = output / "project", output / "dist/Resources/PagedAnalysis"
     project.mkdir(parents=True, exist_ok=True)
@@ -28,7 +31,12 @@ def build(output: Path, prefix: str) -> dict[str, object]:
     for name in ("import", "analyze"):
         folder = output / "phases" / name
         phases[name] = build_phase(
-            folder, name, [SOURCE / (name + ".c")], version=0x10000, prefix=prefix
+            folder,
+            name,
+            [SOURCE / (name + ".c")],
+            version=0x10000,
+            prefix=prefix,
+            revision=revision,
         )
         shutil.copyfile(folder / (name + "_identity.h"), project / (name + "_identity.h"))
         shutil.copyfile(folder / (name + ".axrt"), resources / (name + ".axrt"))
@@ -70,6 +78,7 @@ def build(output: Path, prefix: str) -> dict[str, object]:
     report: dict[str, object] = {
         "schema": "aspex.sdk.paged-analysis-build.v1",
         "status": "built",
+        "firmware_revision": revision,
         "phases": phases,
         "commands": commands,
         "supervisor_command": command,
@@ -88,9 +97,10 @@ def build(output: Path, prefix: str) -> dict[str, object]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--revision", type=int, choices=FIRMWARE_REVISIONS, default=19148)
     parser.add_argument("--toolchain-prefix", default=os.getenv("CROSS_COMPILE", "arm-none-eabi-"))
     args = parser.parse_args()
-    build(args.out, args.toolchain_prefix)
+    build(args.out, args.toolchain_prefix, args.revision)
 
 
 if __name__ == "__main__":

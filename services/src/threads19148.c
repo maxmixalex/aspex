@@ -1,3 +1,4 @@
+#include "stock_profile.h"
 #include "threads.h"
 #include <stdint.h>
 
@@ -11,13 +12,13 @@ struct stock_mutex {
   volatile ax_u32 word[11];
 };
 static ax_u32 enter(void) {
-  return ((ax_u32 (*)(void))0x27db0u)();
+  return ((ax_u32 (*)(void))AX_STOCK(CRITICAL_ENTER))();
 }
 static void leave(ax_u32 saved) {
-  ((void (*)(ax_u32))0x27dc0u)(saved);
+  ((void (*)(ax_u32))AX_STOCK(CRITICAL_LEAVE))(saved);
 }
 static void* current(void) {
-  return ((void* (*)(void))0x27885u)();
+  return ((void* (*)(void))AX_STOCK(TASK_CURRENT))();
 }
 static ax_status priority(void* object, ax_u32* output) {
   const struct stock_task* task = object;
@@ -29,18 +30,18 @@ static ax_status priority(void* object, ax_u32* output) {
 static ax_status create(void* control, void (*entry)(void*), void* argument, void* stack,
                         ax_u32 bytes, ax_u32 level) {
   ax_u32 status = ((ax_u32 (*)(void*, const char*, void (*)(void*), void*, void*, ax_u32, ax_u32,
-                               ax_u32, ax_u32, ax_u32))0xe861du)(
+                               ax_u32, ax_u32, ax_u32))AX_STOCK(TASK_CREATE))(
       control, "Aspex worker", entry, argument, stack, bytes, level, level, 1, 0);
   return status ? AX_E_IO : AX_OK;
 }
 static ax_status resume(void* control) {
-  return ((ax_u32 (*)(void*))0x27a45u)(control) ? AX_E_IO : AX_OK;
+  return ((ax_u32 (*)(void*))AX_STOCK(TASK_RESUME))(control) ? AX_E_IO : AX_OK;
 }
 static ax_status abort_unstarted(void* control) {
   struct stock_task* task = control;
   if (task->word[13] != 3 || task->word[1] || task == current())
     return AX_E_BUSY;
-  return ((ax_u32 (*)(void*))0x2782du)(control) ? AX_E_IO : AX_OK;
+  return ((ax_u32 (*)(void*))AX_STOCK(TASK_ABORT_UNSTARTED))(control) ? AX_E_IO : AX_OK;
 }
 static int retired(void* control) {
   struct stock_task* task = control;
@@ -48,7 +49,8 @@ static int retired(void* control) {
   /* The original scheduler's execute pointer must no longer name this task. */
   // NOLINTBEGIN(clang-analyzer-core.FixedAddressDereference)
   int done = task->word[0] == 0x54485244u && (task->word[13] == 1 || task->word[13] == 2) &&
-             !task->word[15] && task != current() && (uintptr_t)task != *(volatile ax_u32*)0x1bb8cu;
+             !task->word[15] && task != current() &&
+             (uintptr_t)task != *(volatile ax_u32*)AX_STOCK(TASK_EXECUTE_POINTER);
   // NOLINTEND(clang-analyzer-core.FixedAddressDereference)
   leave(saved);
   return done;
@@ -56,24 +58,25 @@ static int retired(void* control) {
 static ax_status destroy(void* control) {
   if (!retired(control))
     return AX_E_BUSY;
-  return ((ax_u32 (*)(void*))0xe8719u)(control) ? AX_E_IO : AX_OK;
+  return ((ax_u32 (*)(void*))AX_STOCK(TASK_DESTROY))(control) ? AX_E_IO : AX_OK;
 }
 static ax_status sleep_ticks(ax_u32 ticks) {
-  return ((ax_u32 (*)(ax_u32))0x27891u)(ticks) ? AX_E_IO : AX_OK;
+  return ((ax_u32 (*)(ax_u32))AX_STOCK(SLEEP_TICKS))(ticks) ? AX_E_IO : AX_OK;
 }
 static ax_status mutex_create(void* control) {
-  return ((ax_u32 (*)(void*, const char*, ax_u32))0xe82d1u)(control, "Aspex mutex", 1) ? AX_E_IO
-                                                                                       : AX_OK;
+  return ((ax_u32 (*)(void*, const char*, ax_u32))AX_STOCK(MUTEX_CREATE))(control, "Aspex mutex", 1)
+             ? AX_E_IO
+             : AX_OK;
 }
 static ax_status mutex_destroy(void* control) {
-  return ((ax_u32 (*)(void*))0xe8321u)(control) ? AX_E_IO : AX_OK;
+  return ((ax_u32 (*)(void*))AX_STOCK(MUTEX_DESTROY))(control) ? AX_E_IO : AX_OK;
 }
 static ax_status mutex_lock(void* control, ax_u32 wait) {
-  ax_u32 result = ((ax_u32 (*)(void*, ax_u32))0x28409u)(control, wait);
+  ax_u32 result = ((ax_u32 (*)(void*, ax_u32))AX_STOCK(MUTEX_LOCK))(control, wait);
   return !result ? AX_OK : result == 29 ? AX_E_BUSY : AX_E_IO;
 }
 static ax_status mutex_unlock(void* control) {
-  ax_u32 result = ((ax_u32 (*)(void*))0x282b9u)(control);
+  ax_u32 result = ((ax_u32 (*)(void*))AX_STOCK(MUTEX_UNLOCK))(control);
   return !result ? AX_OK : result == 30 ? AX_E_HANDLE : AX_E_IO;
 }
 static void* mutex_owner(void* control) {

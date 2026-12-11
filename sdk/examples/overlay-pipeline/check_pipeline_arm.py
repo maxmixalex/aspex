@@ -56,6 +56,13 @@ def words(*values: int) -> bytes:
 def check(output: Path, scenario: str, base: int) -> dict[str, object]:
     axf = output / "dist/overlay-pipeline-0.1.0.axf"
     app = parse_app(axf.read_bytes())
+    phases = {
+        name: (output / "dist/Resources/Overlays" / (name + ".axrt")).read_bytes()
+        for name in ("analyze", "report")
+    }
+    metadata = {name: parse_phase(blob) for name, blob in phases.items()}
+    revision = metadata["analyze"]["firmware_revision"]
+    assert all(item["firmware_revision"] == revision for item in metadata.values())
     with (output / "supervisor/overlay-pipeline-0.1.0.elf").open("rb") as stream:
         table = ELFFile(stream).get_section_by_name(".symtab")
         assert isinstance(table, SymbolTableSection)
@@ -84,7 +91,7 @@ def check(output: Path, scenario: str, base: int) -> dict[str, object]:
     machine.mem_write(base, bytes(payload))
     machine.mem_write(STACK, b"\xa5" * stack_bytes)
     api = bytearray(136)
-    api[:20] = words(0x31505841, 1 | (8 << 16), len(api), 19148, 131072)
+    api[:20] = words(0x31505841, 1 | (8 << 16), len(api), revision, 131072)
     for offset in (76, 84, 88, 92, 120, 132):
         struct.pack_into("<I", api, offset, TRAPS + offset)
     struct.pack_into("<I", api, 68, DATA)
@@ -93,11 +100,6 @@ def check(output: Path, scenario: str, base: int) -> dict[str, object]:
     machine.mem_write(PATHS, words(36, TRAPS + 0x200))
     machine.mem_write(PUBLICATION, words(12, 1, TRAPS + 0x204))
     machine.mem_write(INPUT, b"/Documents/overlay-input.csv\0")
-    phases = {
-        name: (output / "dist/Resources/Overlays" / (name + ".axrt")).read_bytes()
-        for name in ("analyze", "report")
-    }
-    metadata = {name: parse_phase(blob) for name, blob in phases.items()}
     source = (output / "dist/Documents/overlay-input.csv").read_bytes()
     if scenario == "invalid_input":
         source = b"32768\n"
@@ -247,6 +249,7 @@ def check(output: Path, scenario: str, base: int) -> dict[str, object]:
         )
     return {
         "scenario": scenario,
+        "firmware_revision": revision,
         "base": base,
         "status": result,
         "entered": entered,

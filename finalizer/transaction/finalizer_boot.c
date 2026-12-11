@@ -1,7 +1,7 @@
 #include <stdint.h>
 #include "ax_finalizer_admission.h"
 #include "finalizer_package.h"
-#include "stock19148_profile.h"
+#include "stock_profile.h"
 extern const uint8_t ax_finalizer_package[];
 __attribute__((noinline)) void ax_finalizer_loaded(void* base, uint32_t total,
                                                    const uint8_t* package, uint32_t bytes) {
@@ -19,22 +19,22 @@ int32_t ax_finalizer_load(int32_t fs_status, uint32_t incoming_sp) {
   /* Include the original allocation header and preserve its five-page heap
    * reserve plus two pages for original filesystem/cache work. */
   const uint32_t required_pages = (total + 16u + 4095u) / 4096u;
-  const uint32_t reserve_pages = AX19148_ORIGINAL_HEAP_RESERVE_PAGES + 2u;
-  uint32_t unlocked = ((uint32_t (*)(uint32_t))AX19148_UNLOCKED_PAGE_COUNT)(0);
-  if (unlocked > AX19148_OCRAM_PHYSICAL_PAGES || unlocked < required_pages + reserve_pages)
+  const uint32_t reserve_pages = AX_STOCK(ORIGINAL_HEAP_RESERVE_PAGES) + 2u;
+  uint32_t unlocked = ((uint32_t (*)(uint32_t))AX_STOCK(UNLOCKED_PAGE_COUNT))(0);
+  if (unlocked > AX_STOCK(OCRAM_PHYSICAL_PAGES) || unlocked < required_pages + reserve_pages)
     return -7;
   void* owner = 0;
-  int32_t status =
-      ((int32_t (*)(void**, uint32_t, uint32_t, uint32_t))0xef4c1u)(&owner, total, 1, 2);
+  int32_t status = ((int32_t (*)(void**, uint32_t, uint32_t, uint32_t))AX_STOCK(ALLOCATE_STATUS))(
+      &owner, total, 1, 2);
   if (status || !owner)
     return -3;
   uint32_t address = (uint32_t)owner;
   if ((address & 7u) || address > UINT32_MAX - total ||
       (address <= incoming_sp && incoming_sp - address < total) ||
-      ((int32_t (*)(void*, uint32_t))0xef3d1u)(owner, total))
+      ((int32_t (*)(void*, uint32_t))AX_STOCK(ALLOCATION_GUARD))(owner, total))
     return -4;
-  unlocked = ((uint32_t (*)(uint32_t))AX19148_UNLOCKED_PAGE_COUNT)(0);
-  if (unlocked > AX19148_OCRAM_PHYSICAL_PAGES || unlocked < reserve_pages)
+  unlocked = ((uint32_t (*)(uint32_t))AX_STOCK(UNLOCKED_PAGE_COUNT))(0);
+  if (unlocked > AX_STOCK(OCRAM_PHYSICAL_PAGES) || unlocked < reserve_pages)
     return -8;
   uint8_t* copied = owner;
   for (uint32_t i = 0; i < total; ++i)
@@ -56,8 +56,8 @@ int32_t ax_finalizer_load(int32_t fs_status, uint32_t incoming_sp) {
     *value += address;
     previous = site;
   }
-  ((void (*)(void*, uint32_t))AX19148_DCACHE_CLEAN_DRAIN)(owner, AX_FINALIZER_IMAGE_BYTES);
-  ((void (*)(void))AX19148_ICACHE_INVALIDATE)();
+  ((void (*)(void*, uint32_t))AX_STOCK(DCACHE_CLEAN_DRAIN))(owner, AX_FINALIZER_IMAGE_BYTES);
+  ((void (*)(void))AX_STOCK(ICACHE_INVALIDATE))();
   struct ax_finalizer_admission admission = {copied + live, AX_FINALIZER_PACKAGE_BYTES, copied,
                                              live, AX_FINALIZER_IMAGE_BYTES};
   ax_finalizer_loaded(owner, total, admission.package, admission.package_bytes);

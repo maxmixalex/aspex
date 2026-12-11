@@ -22,6 +22,9 @@ class StockStorageTest(unittest.TestCase):
                 "#define AX19148_STORAGE_CACHE_FLUSH ((uintptr_t)test_cache_flush)\n"
                 "#define AX19148_STORAGE_MEDIA_FLUSH ((uintptr_t)test_media_flush)\n"
             )
+            (directory / "stock_profile.h").write_text(
+                '#include "stock19148_profile.h"\n#define AX_STOCK(role) AX19148_##role\n'
+            )
             harness = directory / "check.c"
             harness.write_text(
                 """

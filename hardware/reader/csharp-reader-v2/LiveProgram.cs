@@ -107,6 +107,10 @@ internal static class LiveProgram
     }
     internal static int Run(string[] args, bool backup)
     {
+#if READER_BOOT_CONFIG
+        if (backup)
+            throw new InvalidOperationException("Boot configuration candidate has no backup entry");
+#endif
         if (args.Length == 2 && args[0] == "--contract-child")
             return Contracts.ContractChild(args[1]);
         if (args.Length == 1 && args[0] == "--worker")

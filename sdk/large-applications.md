@@ -53,6 +53,18 @@ Copy the pipeline AXF and its `Resources/Overlays` resources together as its
 [README](examples/overlay-pipeline/README.md) describes. The generated identity
 headers belong to that same trusted build.
 
+Phase resources carry an exact firmware revision. The two example builders and
+`sdk/build_overlay.py` default to Rev19148; use `--revision 17818` when building
+for a Rev17818 Runtime. Build the supervisor and every phase together, because
+their generated identities also bind the resource bytes. The ARM checkers read
+the selected revision from those resources and reject a mixed set. Passing a
+synthetic ARM check does not establish original-system or hardware acceptance.
+
+阶段资源绑定具体原厂固件版本。两个示例构建器及 `sdk/build_overlay.py` 默认使用
+Rev19148；为 Rev17818 Runtime 构建时添加 `--revision 17818`。主管程序和全部阶段
+应一起构建，生成的身份头还会绑定资源内容。ARM 检查器从实际资源读取目标版本，
+拒绝混合版本；合成服务下的 ARM 检查通过，不代表原厂系统或实体机验收通过。
+
 ## Budget the peak, then choose page geometry
 
 The resident demand includes the supervisor image/BSS and declared stack,

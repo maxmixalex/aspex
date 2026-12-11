@@ -517,10 +517,10 @@ uintptr_t ax_runtime_session(const struct ax_boot_api* boot,
   if (!boot || !request || boot->magic != AX_BOOT_MAGIC || (boot->abi_version >> 16) != 1 ||
       boot->abi_version < 0x00010003u ||
       boot->bytes < offsetof(struct ax_boot_api, maintenance_arm) ||
-      boot->firmware_revision != AX_REV19148 ||
+      boot->firmware_revision != AX_TARGET_REVISION ||
       (boot->capabilities & (AX_BOOT_CAP_RUNTIME_UPDATE | AX_BOOT_CAP_ENVIRONMENT)) !=
           (AX_BOOT_CAP_RUNTIME_UPDATE | AX_BOOT_CAP_ENVIRONMENT) ||
-      ax_services.negotiate(AX_ABI_MAJOR, AX_ABI_MINOR, AX_REV19148, 0) != AX_OK)
+      ax_services.negotiate(AX_ABI_MAJOR, AX_ABI_MINOR, AX_TARGET_REVISION, 0) != AX_OK)
     return (uintptr_t)AX_E_ABI;
   if (request->argc || request->argv)
     return (uintptr_t)AX_E_ARGUMENT;

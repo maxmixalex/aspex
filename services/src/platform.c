@@ -202,7 +202,7 @@ static int32_t inspect_runtime_payload(struct source* source, uint32_t start,
       (header.entry_offset & ~1u) >= header.image_bytes ||
       (!(header.entry_offset & 1) && (header.entry_offset & 3)))
     return AX_BOOT_E_FORMAT;
-  if (header.firmware_revision != AX_REV19148)
+  if (header.firmware_revision != AX_TARGET_REVISION)
     return AX_BOOT_E_FIRMWARE;
   if (header.module_version < AX_BOOT_MIN_RUNTIME)
     return AX_BOOT_E_VERSION;

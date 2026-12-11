@@ -1,27 +1,27 @@
 #include "internal.h"
 #include "ax_catalog.h"
-#include "stock19148_profile.h"
+#include "stock_profile.h"
 #include "aspex_text.h"
 
 static void pixel(void* surface, ax_i32 x, ax_i32 y, ax_u32 shade) {
   uint32_t* words = surface;
   uint32_t child = words[6];
   words[6] = 0;
-  ((void (*)(void*, int32_t, int32_t, uint32_t))AX19148_PIXEL)(surface, x, y, shade);
+  ((void (*)(void*, int32_t, int32_t, uint32_t))AX_STOCK(PIXEL))(surface, x, y, shade);
   words[6] = child;
 }
 static void line(void* surface, int32_t x1, int32_t y1, int32_t x2, int32_t y2, uint32_t shade) {
   uint32_t* words = surface;
   uint32_t child = words[6];
   words[6] = 0;
-  ((void (*)(void*, int32_t, int32_t, int32_t, int32_t, uint32_t))AX19148_LINE)(surface, x1, y1, x2,
-                                                                                y2, shade);
+  ((void (*)(void*, int32_t, int32_t, int32_t, int32_t, uint32_t))AX_STOCK(LINE))(surface, x1, y1,
+                                                                                  x2, y2, shade);
   words[6] = child;
 }
 static void* surface(void) {
   uint32_t* words = ax_catalog_stock_surface();
-  return words && words[2] == AX19148_G0_WIDTH && words[3] == AX19148_G0_HEIGHT && words[4] &&
-                 words[9] == AX19148_G0_STRIDE && words[11] == AX19148_G0_VTABLE
+  return words && words[2] == AX_STOCK(G0_WIDTH) && words[3] == AX_STOCK(G0_HEIGHT) && words[4] &&
+                 words[9] == AX_STOCK(G0_STRIDE) && words[11] == AX_STOCK(G0_VTABLE)
              ? words
              : 0;
 }
@@ -64,7 +64,7 @@ void ax_boot_open_shell(void) {
   if (!manager)
     return;
   int32_t status = ax_platform_entry_ensure();
-  ((int (*)(void*, const void*))0x10B5AFu)(manager, 0);
+  ((int (*)(void*, const void*))AX_STOCK(APP_RETURN_HOME))(manager, 0);
   if (status) {
     ax_catalog_message(
         "Aspex entry conflicts with existing data.\nRename the original Aspex object.", status);
@@ -93,7 +93,7 @@ void ax_boot_open_shell(void) {
     draw(status, confirm);
     uint32_t key;
     do {
-      key = ((uint32_t (*)(uint32_t))AX19148_KEY_WAIT)(20);
+      key = ((uint32_t (*)(uint32_t))AX_STOCK(KEY_WAIT))(20);
     } while (key == AX_KEY_NONE || key == AX_KEY_INTERNAL);
     if (key == AX_KEY_F6 || key == AX_KEY_ON_C) {
       if (!confirm)
@@ -122,5 +122,5 @@ void ax_boot_open_shell(void) {
     /* The editor can leave the original surface marked already painted.
      * Its normal conditional refresh then retains the Shell's pixels. The
      * original redraw service's second argument requests a full repaint. */
-    ((void (*)(void*, uint32_t))AX19148_REDRAW)(screen, 1);
+    ((void (*)(void*, uint32_t))AX_STOCK(REDRAW))(screen, 1);
 }

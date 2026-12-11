@@ -273,16 +273,27 @@ class ReaderHostTests(unittest.TestCase):
             identity.require_known(bytes(range(16)).hex())
         self.assertEqual(device.operations, [1])
 
-    def test_two_independent_reads_keep_main_and_spare(self) -> None:
+    def test_two_independent_reads_keep_raw_serial_order(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, patch.object(host, "PAGE_COUNT", 260):
             device = Device()
             target = Path(temporary) / "capture"
             receipt = host.acquire(host.Reader(device), target, bytes(range(16)).hex())
             self.assertEqual(receipt["status"], "verified-two-pass")
             self.assertTrue(receipt["two_pass_equal"])
+            self.assertEqual(receipt["schema"], "aspex.raw-nand-acquisition.v2")
+            self.assertFalse(receipt["logical_page_decoded"])
             self.assertTrue(receipt["stop_confirmed"])
             first, second = (target / f"pass-{n}.raw" for n in (1, 2))
             self.assertEqual(first.read_bytes(), second.read_bytes())
+            saved = json.loads((target / "acquisition.json").read_text())
+            raw = first.read_bytes()
+            prefix = b"".join(raw[i : i + 2048] for i in range(0, len(raw), 2112))
+            suffix = b"".join(raw[i + 2048 : i + 2112] for i in range(0, len(raw), 2112))
+            for item in saved["passes"]:
+                self.assertEqual(item["raw_prefix_2048_sha256"], hashlib.sha256(prefix).hexdigest())
+                self.assertEqual(item["raw_suffix_64_sha256"], hashlib.sha256(suffix).hexdigest())
+                self.assertNotIn("main_sha256", item)
+                self.assertNotIn("spare_sha256", item)
             self.assertEqual(first.stat().st_size, 260 * 2112)
             self.assertEqual(device.operations.count(2), 520)
             self.assertEqual(

@@ -1,3 +1,7 @@
+#include "stock_assembly_profile.h"
+#define AX_STRING_LITERAL_INNER(value) #value
+#define AX_STRING_LITERAL(value) AX_STRING_LITERAL_INNER(value)
+#include "stock_profile.h"
 /* Archive-only Rev19148 producer. Raw slots use one owned original directory
  * handle. No LongName, file-write, delete or apply ABI is linked. These records
  * are observations; the opt-in v3 producer also captures the actual read-only
@@ -97,9 +101,10 @@ __attribute__((noinline)) void ax_uninstall_chunk(const struct ax_uninstall_chun
 __attribute__((naked, noinline)) int ax_uninstall_findfirst(void* entry __attribute__((unused)),
                                                             const char* pattern
                                                             __attribute__((unused))) {
-  __asm__ volatile("push {r4,lr}\nldr r3,=0x3b0d59\nblx r3\n"
-                   ".global ax_uninstall_directory_return\n"
-                   "ax_uninstall_directory_return:\npop {r4,pc}\n");
+  __asm__ volatile("push {r4,lr}\nldr r3,=" AX_STRING_LITERAL(
+      AX_ASM_FILE_FIND_FIRST) "\nblx r3\n"
+                              ".global ax_uninstall_directory_return\n"
+                              "ax_uninstall_directory_return:\npop {r4,pc}\n");
 }
 static int emit(uint32_t kind, uint32_t ordinal, uint32_t size, uint32_t offset, uint32_t bytes,
                 uint32_t attributes) {
@@ -115,7 +120,7 @@ static int emit(uint32_t kind, uint32_t ordinal, uint32_t size, uint32_t offset,
   return transport->emit(transport->context, &frame);
 }
 static int close_original(int descriptor) {
-  int status = ((int (*)(int))0x28f59u)(descriptor);
+  int status = ((int (*)(int))AX_STOCK(FILE_CLOSE))(descriptor);
   if (status)
     close_uncertain = 1;
   return status;
@@ -130,10 +135,12 @@ static int read_slot(int descriptor, uint32_t index, struct ax_archive_v2_slot* 
   }
   /* AAPCS uint64_t return preserves both original result registers r1:r0.
    * Neither result is a count; high-word negativity is an original error. */
-  uint64_t a = ((uint64_t (*)(int, uint32_t, void*))0x108d35u)(descriptor, index, first);
+  uint64_t a =
+      ((uint64_t (*)(int, uint32_t, void*))AX_STOCK(RAW_DIRECTORY_SLOT))(descriptor, index, first);
   if ((uint32_t)(a >> 32) & 0x80000000u)
     return (int32_t)a < 0 ? (int32_t)a : AX_E_IO;
-  uint64_t b = ((uint64_t (*)(int, uint32_t, void*))0x108d35u)(descriptor, index, second);
+  uint64_t b =
+      ((uint64_t (*)(int, uint32_t, void*))AX_STOCK(RAW_DIRECTORY_SLOT))(descriptor, index, second);
   if ((uint32_t)(b >> 32) & 0x80000000u)
     return (int32_t)b < 0 ? (int32_t)b : AX_E_IO;
   if (a != b || !equal(first, second, 32))
@@ -223,7 +230,7 @@ static int open_component(const uint8_t* bytes, uint32_t count) {
   for (uint32_t i = 0; i < count / 2; ++i)
     name[i] = (uint16_t)(bytes[2 * i] | ((uint32_t)bytes[2 * i + 1] << 8));
   name[count / 2] = 0;
-  return ((int (*)(const uint16_t*, const char*))0x3b0945u)(name, "r");
+  return ((int (*)(const uint16_t*, const char*))AX_STOCK(FILE_OPEN))(name, "r");
 }
 static int open_observed(struct ax_archive_v2_open* observation) {
   clear(observation, sizeof(*observation));
@@ -323,7 +330,8 @@ static int capture_content(int directory, uint32_t* exclusions) {
         count = sizeof(frame.data);
       uint32_t read = 0;
       while (!status && read < count) {
-        int got = ((int (*)(int, void*, uint32_t))0x29001u)(file, frame.data + read, count - read);
+        int got = ((int (*)(int, void*, uint32_t))AX_STOCK(FILE_READ))(file, frame.data + read,
+                                                                       count - read);
         if (got <= 0 || (uint32_t)got > count - read)
           status = got < 0 ? got : AX_E_IO;
         else
@@ -337,7 +345,7 @@ static int capture_content(int directory, uint32_t* exclusions) {
     } while (!status && offset < identity.size);
     if (!status) {
       uint8_t tail;
-      int eof = ((int (*)(int, void*, uint32_t))0x29001u)(file, &tail, 1);
+      int eof = ((int (*)(int, void*, uint32_t))AX_STOCK(FILE_READ))(file, &tail, 1);
       if (eof)
         status = eof < 0 ? eof : AX_E_IO;
     }
@@ -364,7 +372,7 @@ static int export_files(void) {
     return directory;
   for (uint32_t i = 0; i < 400; ++i)
     // NOLINTNEXTLINE(clang-analyzer-core.FixedAddressDereference)
-    frame.data[i] = ((const uint8_t*)0x45a348u)[i];
+    frame.data[i] = ((const uint8_t*)AX_STOCK(FUNCTION_DEFAULTS))[i];
   int status = emit(6, 0, 400, 0, 400, 2);
   if (!status) {
     const uint8_t* startup = (const uint8_t*)transport->startup;
@@ -395,7 +403,7 @@ static int export_files(void) {
     last_slot = identity.sfn_slot;
     ++ordinal;
     clear(&entry, sizeof(entry));
-    int next = ((int (*)(int, void*))0x3b0ba9u)(directory, &entry);
+    int next = ((int (*)(int, void*))AX_STOCK(FILE_FIND_NEXT))(directory, &entry);
     if ((uint32_t)next == AX_ARCHIVE_V2_DIRECTORY_END)
       break;
     if (next)
@@ -534,8 +542,8 @@ static void screen(struct axui* ui, enum archive_page page, int status) {
 ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
                         struct ax_result* result) {
   if (!api || !call || !result || call->argc || api->magic != AX_API_MAGIC || api->major != 1 ||
-      api->minor < 7 || api->firmware_revision != 19148 || !api->managed_surface || !api->pixel ||
-      !api->line || !api->key_wait)
+      api->minor < 7 || api->firmware_revision != AX_TARGET_REVISION || !api->managed_surface ||
+      !api->pixel || !api->line || !api->key_wait)
     return AX_E_ARGUMENT;
   int status = startup_context(call);
   if (status)
@@ -581,7 +589,7 @@ ax_status axf_app_entry(const struct ax_api* api, const struct ax_call* call,
        backing->format != ARCHIVE_DISK_FORMAT || backing->bytes != AX_MSC_ARCHIVE_BEGIN_BYTES ||
        backing->frame_header_bytes != AX_MSC_ARCHIVE_FRAME_BYTES ||
        backing->max_payload != AX_MSC_ARCHIVE_PAYLOAD_BYTES ||
-       backing->flags != AX_MSC_ARCHIVE_ONLY || backing->revision != 19148 ||
+       backing->flags != AX_MSC_ARCHIVE_ONLY || backing->revision != AX_TARGET_REVISION ||
        backing->exclude_reason != AX_MSC_ARCHIVE_EXCLUDE_ACTIVE || !backing->name_bytes ||
        backing->name_bytes > 64 || (backing->name_bytes & 1u) ||
        !equal(&backing->context, transport->startup, 96) ||

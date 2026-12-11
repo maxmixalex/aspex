@@ -1,7 +1,7 @@
 #include "internal.h"
 #include "ax_catalog.h"
 #include "ax_sha256.h"
-#include "stock19148_profile.h"
+#include "stock_profile.h"
 #include "stock_memory.h"
 #include "stock_storage.h"
 
@@ -81,16 +81,16 @@ static int32_t open_file(uint32_t index, int write) {
   do {
     name[i] = (uint8_t)names[index][i];
   } while (name[i++] && i < 16);
-  return ((int32_t (*)(const uint16_t*, const char*))AX19148_FILE_OPEN)(name, write ? "w" : "r");
+  return ((int32_t (*)(const uint16_t*, const char*))AX_STOCK(FILE_OPEN))(name, write ? "w" : "r");
 }
 static int32_t read_file(int32_t fd, void* out, uint32_t bytes) {
-  return ((int32_t (*)(int32_t, void*, uint32_t))AX19148_FILE_READ)(fd, out, bytes);
+  return ((int32_t (*)(int32_t, void*, uint32_t))AX_STOCK(FILE_READ))(fd, out, bytes);
 }
 static int32_t write_file(int32_t fd, const void* in, uint32_t bytes) {
-  return ((int32_t (*)(int32_t, const void*, uint32_t))AX19148_FILE_WRITE)(fd, in, bytes);
+  return ((int32_t (*)(int32_t, const void*, uint32_t))AX_STOCK(FILE_WRITE))(fd, in, bytes);
 }
 static int32_t close_file(int32_t fd) {
-  return ((int32_t (*)(int32_t))AX19148_FILE_CLOSE)(fd);
+  return ((int32_t (*)(int32_t))AX_STOCK(FILE_CLOSE))(fd);
 }
 static int valid(const struct intent* r) {
   if (r->magic != INTENT_MAGIC || r->format != 1 || r->bytes != INTENT_BYTES || !r->sequence ||
@@ -357,7 +357,7 @@ int32_t ax_boot_maintenance_read(const struct ax_boot_cold_context* c, uint32_t 
   if (fd < 0)
     return AX_BOOT_E_IO;
   int32_t status =
-      ((int32_t (*)(int32_t, int32_t, uint32_t))AX19148_FILE_SEEK)(fd, (int32_t)offset, 0);
+      ((int32_t (*)(int32_t, int32_t, uint32_t))AX_STOCK(FILE_SEEK))(fd, (int32_t)offset, 0);
   if (!status)
     status = read_file(fd, out, bytes) == (int32_t)bytes ? AX_BOOT_OK : AX_BOOT_E_IO;
   if (close_file(fd))
@@ -375,7 +375,7 @@ static void* stock_pointer(uint32_t address) {
   return *(void* volatile*)(uintptr_t)address;
 }
 static void stock_dispatch(void* queue, int (*handler)(void*)) {
-  ((void (*)(void*, int (*)(void*)))0x1A79AFu)(queue, handler);
+  ((void (*)(void*, int (*)(void*)))AX_STOCK(UI_DISPATCH))(queue, handler);
 }
 static int startup_frame_valid(const struct ax_boot_startup_frame* frame) {
   return frame && frame->stack && !(frame->stack & 3u) && !(frame->saved_r4 & STARTUP_TAG) &&
@@ -389,8 +389,8 @@ static int startup_usb_ready(void) {
   uint32_t workers = stock_word(0x1C3ACu);
   return workers && workers <= 3 && stock_word(0x1C3B0u) && stock_word(0x1ABCCu) == 0x44ACu &&
          !(stock_word(0x1ABC0u) & 0xFF00u) && stock_word(0x1150Cu) == 0x4154494Du &&
-         stock_word(0x11518u) == 100 && stock_word(0x1151Cu) == 0x13AD49u && stock_word(0x11514u) &&
-         stock_word(0x1152Cu);
+         stock_word(0x11518u) == 100 && stock_word(0x1151Cu) == AX_STOCK(OTG_TIMER_CALLBACK) &&
+         stock_word(0x11514u) && stock_word(0x1152Cu);
 }
 static struct startup_pending* prepare(const struct ax_boot_startup_frame* frame) {
   struct intents j;
@@ -501,12 +501,12 @@ static void deferred_dispatch(void* queue, int (*handler)(void*)) {
    * time. This mirrors stock 0x13B216..0x13B22E, including its global reload. */
   for (;;) {
     void* scheduler = stock_pointer(0x91B0u);
-    ((void (*)(void*))0x1A85ADu)(scheduler);
+    ((void (*)(void*))AX_STOCK(UI_DRAIN))(scheduler);
     scheduler = stock_pointer(0x91B0u);
     int32_t deadline = *(int32_t*)((uint8_t*)scheduler + 80);
     if (deadline >= 0)
       return;
-    ((void (*)(void*, uint32_t))0x1A8607u)(scheduler, 0u - (uint32_t)deadline);
+    ((void (*)(void*, uint32_t))AX_STOCK(UI_WAIT))(scheduler, 0u - (uint32_t)deadline);
   }
 }
 uint32_t ax_boot_startup_enter(uint32_t tagged, uint32_t stack) {

@@ -4,19 +4,40 @@
 #include "math_ops.h"
 #include "eigensym_api.h"
 #include "nroots_api.h"
+extern "C" {
+#include "runtime.h"
+}
 static const struct cas_host* host;
 extern "C" void cas_set_host(const struct cas_host* value) {
   host = value;
 }
 extern "C" int32_t cas_eigensym_calculate(struct cas_eigensym_request* request) {
-  return host && host->eigensym ? host->eigensym(host->context, request) : AX_E_UNAVAILABLE;
+  if (!host || !host->eigensym)
+    return AX_E_UNAVAILABLE;
+  int32_t status;
+  do {
+    status = host->eigensym(host->context, request);
+  } while (status == CAS_LEAF_ALLOCATION_FAILED && cas_runtime_pressure_tick());
+  return status == CAS_LEAF_ALLOCATION_FAILED ? AX_E_RESOURCE : status;
 }
 extern "C" int32_t cas_nroots_calculate(struct cas_nroots_request* request) {
-  return host && host->nroots ? host->nroots(host->context, request) : AX_E_UNAVAILABLE;
+  if (!host || !host->nroots)
+    return AX_E_UNAVAILABLE;
+  int32_t status;
+  do {
+    status = host->nroots(host->context, request);
+  } while (status == CAS_LEAF_ALLOCATION_FAILED && cas_runtime_pressure_tick());
+  return status == CAS_LEAF_ALLOCATION_FAILED ? AX_E_RESOURCE : status;
 }
 static double calculate(unsigned operation, double a, double b) {
   double result;
-  if (!host || !host->math || host->math(host->context, operation, a, b, &result))
+  if (!host || !host->math)
+    stop((char*)"numeric resource unavailable");
+  int32_t status;
+  do {
+    status = host->math(host->context, operation, a, b, &result);
+  } while (status == CAS_LEAF_ALLOCATION_FAILED && cas_runtime_pressure_tick());
+  if (status)
     stop((char*)"numeric resource unavailable");
   return result;
 }

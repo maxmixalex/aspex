@@ -30,7 +30,14 @@
 #else
 #define ANR_RESPONSE_BYTES (ANR_HEADER_BYTES + ANR_PAGE_BYTES)
 #endif
+#if defined(ANR_BOOT_CONFIG_INFO)
+#if ANR_BOOT_CONFIG_INFO != 1 || !defined(ANR_WINDOWS_FEATURE_V2) || defined(ASPEX_FINALIZER_OUTPUT)
+#error Unsupported fixed boot-configuration INFO profile
+#endif
+#define ANR_INFO_BYTES 76u
+#else
 #define ANR_INFO_BYTES 64u
+#endif
 
 enum anr_operation { ANR_INFO = 1, ANR_READ_PAGE = 2, ANR_STOP = 3 };
 enum anr_status {
@@ -62,6 +69,9 @@ struct anr_reader {
   uint8_t known_geometry;
   uint8_t id[8];
   uint8_t build_id[16];
+#if defined(ANR_BOOT_CONFIG_INFO)
+  uint32_t boot_ocotp_ctrl, boot_ocotp_shadow, boot_chipid;
+#endif
 };
 #endif
 

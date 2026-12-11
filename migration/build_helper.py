@@ -45,6 +45,10 @@ DEPENDENCIES = [
         "migration/include/ax_uninstall.h",
         "runtime/include/ax_diagnostic.h",
         "services/include/aspex.h",
+        "services/include/stock_profile.h",
+        "services/include/stock19148_profile.h",
+        "services/include/stock17818_profile.h",
+        "services/include/stock_assembly_profile.h",
         "sdk/include/aspex_text.h",
     )
 ]
@@ -107,10 +111,12 @@ def mode_dependencies(mode: str) -> list[Path]:
     )
 
 
-def compile_command(output: Path, mode: str, compiler: str) -> list[str]:
+def compile_command(output: Path, mode: str, compiler: str, revision: int = 19148) -> list[str]:
     """Return the exact standalone helper command, also used by static checks."""
     if mode not in MODES:
         raise ValueError("Unknown migration mode")
+    if revision not in (19148, 17818):
+        raise ValueError("Unsupported original firmware revision")
     return [
         compiler,
         "-mcpu=arm926ej-s",
@@ -132,6 +138,7 @@ def compile_command(output: Path, mode: str, compiler: str) -> list[str]:
         "-Wall",
         "-Wextra",
         "-Werror",
+        f"-DASPEX_STOCK_REVISION={revision}",
         "-Imigration/include",
         "-Ibootstrap/include",
         "-Iruntime/include",
@@ -151,9 +158,13 @@ def compile_command(output: Path, mode: str, compiler: str) -> list[str]:
     ]
 
 
-def build_helper(output: Path, mode: str, compiler: str | None = None) -> dict[str, object]:
+def build_helper(
+    output: Path, mode: str, compiler: str | None = None, *, revision: int = 19148
+) -> dict[str, object]:
     if mode not in MODES:
         raise ValueError("Unknown migration mode")
+    if revision not in (19148, 17818):
+        raise ValueError("Unsupported original firmware revision")
     cc = compiler or shutil.which("arm-none-eabi-gcc")
     if not cc:
         raise FileNotFoundError("Install or explicitly select the ARM GCC toolchain")
@@ -167,7 +178,7 @@ def build_helper(output: Path, mode: str, compiler: str | None = None) -> dict[s
         "archive-v3": "aspex-original-archive-v3",
     }[mode]
     elf, axf = output / (name + ".elf"), output / (name + ".axf")
-    command = compile_command(elf, mode, cc)
+    command = compile_command(elf, mode, cc, revision)
     result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True, check=False)
     (output / "compile.log").write_text(result.stdout + result.stderr)
     if result.returncode:
@@ -225,6 +236,7 @@ def build_helper(output: Path, mode: str, compiler: str | None = None) -> dict[s
     report = {
         "schema": "aspex.native-migration-helper.v1",
         "mode": mode,
+        "firmware_revision": revision,
         "features": [
             "archive-only-v3" if mode == "archive-v3" else "archive-only-v2",
             "startup-diagnostic-v1",

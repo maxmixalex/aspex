@@ -22,6 +22,13 @@ struct ax_overlay {
  * before unload. The optional executable-memory service is mandatory. */
 ax_status ax_overlay_load(const struct ax_api*, const char* absolute_path,
                           const struct ax_overlay_identity*, struct ax_overlay*);
+/* Same loader and status codes. Optional, nonaliasing caller-owned output is
+ * true only when image allocation returned NULL, the opened file then closed
+ * successfully, and no image owner remains. No entry was called or published.
+ * All other failures leave this false; the caller decides whether to retry. */
+ax_status ax_overlay_load_detailed(const struct ax_api*, const char* absolute_path,
+                                   const struct ax_overlay_identity*, struct ax_overlay*,
+                                   ax_u32* allocation_failed);
 ax_status ax_overlay_unload(const struct ax_api*, struct ax_overlay*);
 /* The caller adapter belongs to the supervisor and casts entry to its exact
  * application-defined phase ABI. It must return normally after every phase

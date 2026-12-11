@@ -393,7 +393,7 @@ def _pass(
     before = reader.info()
     if before.stable() != expected.stable():
         raise OSError("NAND identity or reader build changed before the pass")
-    whole, main, spare, chunk = (hashlib.sha256() for _ in range(4))
+    whole, prefix, suffix, chunk = (hashlib.sha256() for _ in range(4))
     chunks: list[dict[str, object]] = []
     with path.open("xb") as stream:
         for page in range(expected.pages):
@@ -402,8 +402,9 @@ def _pass(
                 raise OSError("Raw page length mismatch")
             stream.write(raw)
             whole.update(raw)
-            main.update(raw[: expected.main_bytes])
-            spare.update(raw[expected.main_bytes :])
+            # These slices are physical offsets, not decoded data/OOB regions.
+            prefix.update(raw[:MAIN_BYTES])
+            suffix.update(raw[MAIN_BYTES:])
             chunk.update(raw)
             if (page + 1) % 256 == 0 or page + 1 == expected.pages:
                 first = page - (page % 256)
@@ -424,8 +425,8 @@ def _pass(
         "file": path.name,
         "bytes": path.stat().st_size,
         "sha256": whole.hexdigest(),
-        "main_sha256": main.hexdigest(),
-        "spare_sha256": spare.hexdigest(),
+        "raw_prefix_2048_sha256": prefix.hexdigest(),
+        "raw_suffix_64_sha256": suffix.hexdigest(),
         "chunks": chunks,
         "before": asdict(before),
         "after": asdict(after),
@@ -438,16 +439,18 @@ def acquire(
     build_id: str,
     progress: Callable[[int, int], None] = lambda done, total: None,
 ) -> dict[str, object]:
-    """Keep two independent complete raw captures, including every spare byte."""
+    """Keep two complete physical serial captures without interpreting ECC layout."""
     output.mkdir(parents=True, exist_ok=False)
     receipt: dict[str, object] = {
-        "schema": "aspex.raw-nand-acquisition.v1",
+        "schema": "aspex.raw-nand-acquisition.v2",
         "status": "incomplete",
         "two_pass_equal": False,
         "main_bytes": MAIN_BYTES,
         "spare_bytes": SPARE_BYTES,
         "pages": PAGE_COUNT,
-        "format": "physical page order, 2048 main bytes followed by 64 raw spare bytes",
+        "format": "physical NAND serial order, 2112 unmodified bytes per page",
+        "logical_page_decoded": False,
+        "digest_slices": "per-page raw offsets [0,2048) and [2048,2112), not decoded main/OOB",
         "passes": [],
         "stop_confirmed": False,
     }
@@ -462,7 +465,7 @@ def acquire(
         for number in (1, 2):
             passes.append(_pass(reader, output / f"pass-{number}.raw", identity, progress))
             _save_receipt(path, receipt)
-        comparison = ("bytes", "sha256", "main_sha256", "spare_sha256", "chunks")
+        comparison = ("bytes", "sha256", "raw_prefix_2048_sha256", "raw_suffix_64_sha256", "chunks")
         if any(passes[0][key] != passes[1][key] for key in comparison):
             raise OSError("The two independent NAND reads differ; both captures were retained")
         reader.stop()

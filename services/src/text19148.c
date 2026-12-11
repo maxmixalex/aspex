@@ -1,5 +1,5 @@
 #include "text19148.h"
-#include "stock19148_profile.h"
+#include "stock_profile.h"
 
 static const ax_u8* span(const struct ax_text19148_image* image, ax_u32 address, ax_u32 bytes) {
   if (address < image->base)
@@ -94,9 +94,9 @@ static ax_status begin(void* opaque) {
   if (!surface || !context->stock_pixel)
     return AX_E_UNAVAILABLE;
   /* Valid extent comes from the private broker contract, not these fields. */
-  if (surface[0] || surface[1] || surface[5] || surface[2] != AX19148_G0_WIDTH ||
-      surface[3] != AX19148_G0_HEIGHT || !surface[4] || surface[9] != AX19148_G0_STRIDE ||
-      surface[11] != AX19148_G0_VTABLE)
+  if (surface[0] || surface[1] || surface[5] || surface[2] != AX_STOCK(G0_WIDTH) ||
+      surface[3] != AX_STOCK(G0_HEIGHT) || !surface[4] || surface[9] != AX_STOCK(G0_STRIDE) ||
+      surface[11] != AX_STOCK(G0_VTABLE))
     return AX_E_FIRMWARE;
   context->saved_child = surface[6];
   surface[6] = 0;
@@ -124,7 +124,7 @@ ax_status ax_text19148_init(struct ax_text19148_context* context,
   context->active = 0;
   context->saved_child = 0;
   context->backend = (struct ax_text_backend){
-      context, AX19148_G0_WIDTH, AX19148_G0_HEIGHT, font_info, glyph, begin, ax_text19148_pixel,
+      context, AX_STOCK(G0_WIDTH), AX_STOCK(G0_HEIGHT), font_info, glyph, begin, ax_text19148_pixel,
       end};
   return AX_OK;
 }
@@ -133,11 +133,13 @@ ax_status ax_text19148_target(struct ax_text19148_context* context, ax_u32* surf
 #ifdef __arm__
   /* Data and code remain in the verified original image. The image builder
    * pins its SHA256; these constants do not establish another firmware ABI.
-   * HVMI: 7ffc5ddfa8990b8e282c660f5dd42f14eb00a956493e29a99a7d8493e0d0d602. */
-  const struct ax_text19148_image image = {
-      (const ax_u8*)0x000E8000u, 0x000E8000u, 6096304u, {0x00593BA4u, 0x00604C08u}};
+   * The selected profile binds its full extent and both original font tables. */
+  const struct ax_text19148_image image = {(const ax_u8*)AX_STOCK(HVMI_BASE),
+                                           AX_STOCK(HVMI_BASE),
+                                           AX_STOCK(HVMI_BYTES),
+                                           {AX_STOCK(FONT_SMALL), AX_STOCK(FONT_LARGE)}};
   return ax_text19148_init(context, &image, surface,
-                           (void (*)(void*, ax_i32, ax_i32, ax_u32))AX19148_PIXEL);
+                           (void (*)(void*, ax_i32, ax_i32, ax_u32))AX_STOCK(PIXEL));
 #else
   (void)context;
   (void)surface;

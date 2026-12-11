@@ -21,6 +21,7 @@ from aspex_manager.backup import backup_device
 from aspex_manager.model import Model, ModelConfig
 from aspex_manager.operations import install_package, prepare_stream_packages
 from aspex_manager.packages import control_source, inspect
+from aspex_manager.recovery import prepare_continuation, verify_recovery
 from tools.json_data import object_value, str_value
 
 LOGGER = logging.getLogger(__name__)
@@ -106,6 +107,21 @@ class Desktop:
 
     def perform(self, request: dict[str, object]) -> object:
         action = str_value(request["action"], "action")
+        if action in ("finalizer-verify", "finalizer-continue"):
+            self.progress("Reopening the exact image, complete backup and both USB proof reads")
+            image = Path(str_value(request["image"], "exact finalizer image directory"))
+            image_hash = str_value(request["image_sha256"], "reviewed image SHA-256")
+            usb_output = Path(str_value(request["usb_output"], "saved USB proof directory"))
+            backup = Path(str_value(request["backup"], "external backup directory"))
+            if action == "finalizer-continue":
+                return prepare_continuation(
+                    image,
+                    image_hash,
+                    usb_output,
+                    backup,
+                    Path(str_value(request["output"], "new continuation package file")),
+                )
+            return verify_recovery(image, image_hash, usb_output, backup)
         if action == "archive-copy":
             self.progress(
                 "Copying the saved original files and FAT tree; verifying both source passes"

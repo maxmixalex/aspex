@@ -476,7 +476,11 @@ class WindowsReadOnly:
     ) -> None:
         endpoint.validate()
         self._journal = journal
-        self._api = StorageApi() if api is None else api
+        if api is None:
+            from tools.windows_updater_worker import WindowsReadWorker
+
+            api = WindowsReadWorker(endpoint, journal)
+        self._api = api
         self._endpoint = endpoint
         self._owner = threading.get_ident()
         self._failed = False
@@ -549,6 +553,7 @@ class WindowsReadOnly:
                 raise OSError("Updater close already failed; retain owner until process exit")
             if threading.get_ident() != self._owner:
                 raise OSError("Only the updater handle owner may close it")
+            faulted = self._failed
             self._failed = True
             try:
                 self._api.close(self._handle)
@@ -557,7 +562,9 @@ class WindowsReadOnly:
                 raise
             self._handle = None
             if not self._journal.failed and not self._journal.sealed:
-                self._journal.append("transactions", [{"kind": "windows-updater-close"}])
+                self._journal.append(
+                    "transactions", [{"kind": "windows-updater-close", "faulted_session": faulted}]
+                )
 
     def metadata(self) -> Metadata:
         count = int.from_bytes(self._read(b"\xc0\x05" + bytes(14), 2), "big")

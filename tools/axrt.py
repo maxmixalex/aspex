@@ -18,6 +18,7 @@ from tools.arm_image import read_arm_image
 HEADER = struct.Struct("<16I")
 MAGIC = 0x54525841
 SHELL_MODULE_ABI = 0x10000
+FIRMWARE_REVISIONS = (19148, 17818)
 
 
 class RuntimeMetadata(TypedDict):
@@ -60,7 +61,7 @@ def parse(data: bytes | bytearray) -> RuntimeMetadata:
     ):
         raise ValueError("unsupported AXRT module layout")
     if (
-        revision != 19148
+        revision not in FIRMWARE_REVISIONS
         or not version
         or size != len(data)
         or size != 64 + image + 4 * count + shell_bytes
@@ -100,7 +101,11 @@ def parse(data: bytes | bytearray) -> RuntimeMetadata:
         if struct.unpack_from("<I", shell_data, 4)[0] != 1:
             raise ValueError("nested AXRT pair")
         shell = parse(shell_data)
-        if shell["module_version"] != version or shell["crc32"] != shell_crc:
+        if (
+            shell["firmware_revision"] != revision
+            or shell["module_version"] != version
+            or shell["crc32"] != shell_crc
+        ):
             raise ValueError("AXRT Core/Shell identity mismatch")
         result["shell"] = shell
     return result
@@ -113,20 +118,25 @@ def pack(
     *,
     instruction_set: str = "arm",
     shell: bytes | None = None,
+    revision: int = 19148,
 ) -> RuntimeMetadata:
+    if revision not in FIRMWARE_REVISIONS:
+        raise ValueError("unsupported AXRT firmware revision")
     obj = read_arm_image(elf, entry_symbol="ax_runtime_dispatch", instruction_set=instruction_set)
     payload, relocations = obj["payload"], obj["relocations"]
     size = 64 + len(payload) + len(relocations) * 4
     shell_metadata = parse(shell) if shell is not None else None
     if shell_metadata and (
-        shell_metadata["format"] != 1 or shell_metadata["module_version"] != version
+        shell_metadata["format"] != 1
+        or shell_metadata["firmware_revision"] != revision
+        or shell_metadata["module_version"] != version
     ):
         raise ValueError("AXRT Core/Shell identity mismatch")
     words = [
         MAGIC,
         2 if shell_metadata else 1,
         64,
-        19148,
+        revision,
         version,
         len(payload),
         obj["bss"],
@@ -160,11 +170,12 @@ def main() -> None:
     p.add_argument("elf", type=Path)
     p.add_argument("output", type=Path)
     p.add_argument("--version", type=lambda x: int(x, 0), default=0x20000)
+    p.add_argument("--revision", type=int, choices=FIRMWARE_REVISIONS, default=19148)
     p = sub.add_parser("inspect")
     p.add_argument("file", type=Path)
     args = parser.parse_args()
     result = (
-        pack(args.elf, args.output, args.version)
+        pack(args.elf, args.output, args.version, revision=args.revision)
         if args.command == "pack"
         else parse(args.file.read_bytes())
     )

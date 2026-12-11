@@ -16,7 +16,11 @@ internal static class Program
             else if (args.Length != 0 && !(args.Length == 1 && args[0] == "--self-check"))
                 throw new ArgumentException("This development executable runs offline contracts " +
                                             "only; device execution is not exposed.");
+            #if READER_BOOT_CONFIG
+            Console.WriteLine(new JavaScriptSerializer().Serialize(Contracts.RunBoot(vectors)));
+#else
             Console.WriteLine(new JavaScriptSerializer().Serialize(Contracts.Run(vectors)));
+#endif
             return 0;
         }
         catch (Exception error)
