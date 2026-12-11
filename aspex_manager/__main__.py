@@ -97,6 +97,32 @@ def parser() -> argparse.ArgumentParser:
         help="retained original raw NAND and original.sb directory",
     )
     argument_parser.add_argument(
+        "--data-backup-kit", type=Path, help="independently reviewed original data-backup permit"
+    )
+    argument_parser.add_argument(
+        "--data-backup-kit-sha256", help="independent data-backup permit digest"
+    )
+    argument_parser.add_argument(
+        "--data-backup-original",
+        type=Path,
+        help="retained original raw NAND and original.sb directory",
+    )
+    argument_parser.add_argument(
+        "--data-backup-archive",
+        type=Path,
+        help="complete v4 archive selected by the data-backup launcher",
+    )
+    argument_parser.add_argument(
+        "--data-backup-installed-image",
+        type=Path,
+        help="installed image selected for local removal preparation",
+    )
+    argument_parser.add_argument(
+        "--data-backup-all-aspex-resources",
+        action="store_true",
+        help="explicitly select all exact Aspex resources for local removal preparation",
+    )
+    argument_parser.add_argument(
         "--deployment-config",
         type=Path,
         help="preselected Windows installation/update configuration",
@@ -240,6 +266,23 @@ def main(argv: list[str] | None = None) -> int:
             )
         selected = (args.read_kit, args.read_kit_sha256, args.read_kit_backup)
         inspection = (args.inspection_kit, args.inspection_kit_sha256, args.inspection_backup)
+        data_backup = (
+            args.data_backup_kit,
+            args.data_backup_kit_sha256,
+            args.data_backup_original,
+            args.data_backup_archive,
+        )
+        data_cleanup = (args.data_backup_installed_image, args.data_backup_all_aspex_resources)
+        if any(data_cleanup) and not args.data_backup_kit:
+            raise ValueError("Data-backup preparation requires its independent kit")
+        if (
+            args.data_backup_kit
+            and (any(data_cleanup) or args.finalizer_program)
+            and (not all(data_cleanup) or not all(finalizer))
+        ):
+            raise ValueError(
+                "Data-backup preparation requires installed image, reviewed program and explicit all-resources selection together"
+            )
         maintenance = (
             args.deployment_config,
             args.deployment_admission,
@@ -256,6 +299,10 @@ def main(argv: list[str] | None = None) -> int:
                 "The inspection launcher must bind its permit, independent digest and retained original backup",
             ),
             (
+                data_backup,
+                "The data-backup launcher must bind its permit, digest, original backup and complete v4 archive",
+            ),
+            (
                 maintenance,
                 "The maintenance launcher must bind its configuration, admission, independent digest and retained original backup",
             ),
@@ -269,6 +316,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.read_kit is not None,
                 args.inspection_kit is not None,
                 args.deployment_config is not None,
+                args.data_backup_kit is not None,
             )
         )
         if kits > 1:
@@ -287,6 +335,8 @@ def main(argv: list[str] | None = None) -> int:
                 inspection_kit=inspection if args.inspection_kit else None,
                 deployment_inputs=maintenance if args.deployment_config else None,
                 finalizer_program=finalizer if args.finalizer_program else None,
+                data_backup_kit=data_backup if args.data_backup_kit else None,
+                data_backup_cleanup=data_cleanup if args.data_backup_installed_image else None,
             )
         if args.command == "send-app" and not args.model:
             raise ValueError(

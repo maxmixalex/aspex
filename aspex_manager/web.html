@@ -13,7 +13,7 @@ button{cursor:pointer}
 button:disabled{cursor:default;opacity:.5}
 button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #40a59c;outline-offset:3px}
 [hidden]{display:none!important}
-.loading .ordinary-only,.loading .inspection-only{display:none!important}
+.loading .ordinary-only,.loading .inspection-only,.loading .data-backup-only{display:none!important}
 .skip-link{position:absolute;left:12px;top:-70px;z-index:5;padding:10px;background:white}
 .skip-link:focus{top:10px}
 header{height:90px;background:var(--white);border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:16px 36px;gap:20px}
@@ -106,9 +106,10 @@ body.model .physical-only{display:none}
 .keys{justify-content:center;margin-top:10px}
 .keys button{min-width:36px;padding:6px 9px}
 .app-selection{display:grid;grid-template-columns:1fr;gap:8px}
-.inspection-only{display:none}
+.inspection-only,.data-backup-only{display:none}
 body.inspection-mode .ordinary-only{display:none!important}
-body.inspection-mode .inspection-only{display:block}
+body.inspection-mode:not(.data-backup-mode) .inspection-only{display:block}
+body.data-backup-mode .data-backup-only{display:block}
 body.inspection-mode .layout{grid-template-columns:minmax(0,680px) 330px;max-width:1120px;padding-top:42px}
 body.inspection-mode .workspace{grid-column:1}
 footer{max-width:1384px;margin:0 auto;padding:0 28px 28px;font-size:11px;color:var(--muted)}
@@ -199,6 +200,7 @@ footer{padding:0 18px 22px}
 </div>
 </nav>
 <div id="workspace" class="workspace" tabindex="-1">
+<input id="loader-folder" type="file" webkitdirectory multiple hidden onchange="chooseLoaderFolder()">
 <div id="inspection-panel" class="inspection-only">
 <p data-en="SELECTED TASK" data-zh="已选任务" class="eyebrow">已选任务</p>
 <h1 data-en="Check the factory update program" data-zh="原厂更新程序只读检查" tabindex="-1">原厂更新程序只读检查</h1>
@@ -207,7 +209,6 @@ footer{padding:0 18px 22px}
 <h2 data-en="Read and preserve the evidence" data-zh="读取并保留检查资料" >读取并保留检查资料</h2>
 <span data-en="HOST READS ONLY" data-zh="主机只读" class="badge">主机只读</span>
 <p data-en="Keep Manager open and the calculator connected while all three actual system images are saved. Each copy is checked separately; differences are preserved for review." data-zh="检查时请保持 Manager 运行、计算器连接。三份实际系统映像会分别保存与校验；发现差异也会保留供审核。" class="muted">检查时请保持 Manager 运行、计算器连接。三份实际系统映像会分别保存与校验；发现差异也会保留供审核。</p>
-<input id="loader-folder" type="file" webkitdirectory multiple hidden onchange="chooseLoaderFolder()">
 <button data-en="Choose the loading-result folder" data-zh="选择加载结果文件夹" type="button" onclick="$('loader-folder').click()" id="inspection-loader-select" class="quiet" disabled>选择加载结果文件夹</button>
 <p data-en="If your kit uses the supplied factory-program loader, select its completed run folder containing load-receipt.json and run.jsonl. Keep the same USB port. This evidence does not grant permission to write." data-zh="如果随包要求先运行原厂程序加载器，请选择它完成后保存的运行文件夹（含 load-receipt.json 和 run.jsonl）。保持同一 USB 端口；加载结果不授予写入权限。" class="note">如果随包要求先运行原厂程序加载器，请选择它完成后保存的运行文件夹（含 load-receipt.json 和 run.jsonl）。保持同一 USB 端口；加载结果不授予写入权限。</p>
 <button data-en="Read and save system images" data-zh="读取并保存系统映像" type="button" onclick="inspectUpdater()" id="inspection-start" class="primary block-button" disabled>读取并保存系统映像</button>
@@ -216,6 +217,25 @@ footer{padding:0 18px 22px}
 <section class="card" >
 <h2 data-en="Keep the calculator connected" data-zh="请保持计算器连接" >请保持计算器连接</h2>
 <p data-en="The factory update program may change internal storage while starting, even when this PC only reads. A finished read does not establish normal restart or safe disconnection. Keep the files and follow the supplied return instructions." data-zh="即使电脑只读取，原厂更新程序在启动时仍可能改动内部存储。读取完成不代表已经正常重启或可以安全拔线。请保留文件，按随包提供的返回说明继续。" class="notice">即使电脑只读取，原厂更新程序在启动时仍可能改动内部存储。读取完成不代表已经正常重启或可以安全拔线。请保留文件，按随包提供的返回说明继续。</p>
+</section>
+</div>
+<div id="data-backup-panel" class="data-backup-only">
+<p data-en="SELECTED TASK" data-zh="已选任务" class="eyebrow">已选任务</p>
+<h1 data-en="Create a complete backup" data-zh="创建完整备份" tabindex="-1">创建完整备份</h1>
+<p data-en="The reviewed launcher has selected the original backup, verified archive and USB port. This page cannot change those selections." data-zh="审核后的启动器已选好原始备份、已验证归档与 USB 端口；此页面不能更改这些选择。" class="lede">审核后的启动器已选好原始备份、已验证归档与 USB 端口；此页面不能更改这些选择。</p>
+<section class="card hero-card">
+<h2 data-en="Read the original data volume" data-zh="读取原厂数据卷">读取原厂数据卷</h2>
+<span data-en="HOST READS ONLY" data-zh="主机只读" class="badge">主机只读</span>
+<p data-en="Manager checks the saved archive against the calculator's files and preserves the complete Aspex shared-volume container separately. Keep Manager running and the calculator connected until the operation finishes." data-zh="Manager 会将已保存归档与计算器文件逐一核对，并独立保存完整的 Aspex 共享卷容器。操作完成前，请保持 Manager 运行和计算器连接。" class="muted">Manager 会将已保存归档与计算器文件逐一核对，并独立保存完整的 Aspex 共享卷容器。操作完成前，请保持 Manager 运行和计算器连接。</p>
+<button data-en="Choose the loading-result folder" data-zh="选择加载结果文件夹" type="button" onclick="$('loader-folder').click()" id="data-backup-loader-select" class="quiet" disabled>选择加载结果文件夹</button>
+<p data-en="First follow this kit's instructions to load the factory update program. Select its completed run folder containing load-receipt.json and run.jsonl, and keep the same USB port." data-zh="请先按本包说明加载原厂更新程序，再选择加载器已完成的运行文件夹（含 load-receipt.json 和 run.jsonl），并保持同一 USB 端口。" class="note">请先按本包说明加载原厂更新程序，再选择加载器已完成的运行文件夹（含 load-receipt.json 和 run.jsonl），并保持同一 USB 端口。</p>
+<p id="data-backup-selection" class="note"></p>
+<button type="button" onclick="backupOriginalData()" id="data-backup-start" class="primary block-button" disabled>创建完整备份</button>
+</section>
+<section class="card">
+<h2 data-en="Keep the saved files" data-zh="保留已保存文件">保留已保存文件</h2>
+<p data-en="If this launcher includes reviewed removal preparation, Manager also creates its preparation files on this PC. It does not send them to the calculator or remove anything. Installation and removal still require separate permission." data-zh="如果启动器已选定审定的卸载准备方案，Manager 还会在电脑上生成准备文件；不会将它们发送到计算器，也不会删除任何内容。安装与卸载仍需单独许可。" class="notice">如果启动器已选定审定的卸载准备方案，Manager 还会在电脑上生成准备文件；不会将它们发送到计算器，也不会删除任何内容。安装与卸载仍需单独许可。</p>
+<p data-en="The factory update program may maintain internal storage when it starts. A return request is sent once only if this kit specifically permits it. Follow the final status and confirm the calculator's normal Home screen before disconnecting." data-zh="原厂更新程序启动时可能维护内部存储。仅当本包明确许可时，Manager 才会发送一次原厂返回请求。请按最终状态提示操作，并在断开前确认计算器已显示正常主界面。" class="note">原厂更新程序启动时可能维护内部存储。仅当本包明确许可时，Manager 才会发送一次原厂返回请求。请按最终状态提示操作，并在断开前确认计算器已显示正常主界面。</p>
 </section>
 </div>
 <div id="view-connection" class="view ordinary-only">
@@ -582,12 +602,13 @@ footer{padding:0 18px 22px}
 const token='__ASPEX_TOKEN__';
 const $=id=>document.getElementById(id);
 let packageData=null,inspectionResultData=null,loaderEvidence=null,model=false,lastJob='',busy=false,kitPrefilled=false,deploymentPrefilled=false;
-let currentView='connection',inspectionMode=false,lastState=null,localMessage=null,polling=false,lastFilesSignature='';
+let currentView='connection',inspectionMode=false,dataBackupMode=false,lastState=null,localMessage=null,polling=false,lastFilesSignature='';
 let language='en';
 try{language=localStorage.getItem('aspex-manager-language')||(navigator.language.toLowerCase().startsWith('zh')?'zh':'en')}catch{language=navigator.language.toLowerCase().startsWith('zh')?'zh':'en'}
 if(!['en','zh'].includes(language))language='en';
 const choose=(en,zh)=>language==='zh'?zh:en;
 const TASKS={
+  'original-data-backup':['Create complete backup','创建完整备份'],
   'probe':['Read calculator information','读取计算器信息'],'boot':['Start emulator','启动模拟器'],
   'inspect':['Check package','检查安装包'],'prepare':['Prepare installation files','准备安装文件'],
   'install':['Install package','安装安装包'],'backup':['Back up original objects','备份原厂对象'],
@@ -691,7 +712,7 @@ function setLanguage(value){
   if(lastState)renderState(lastState);else{$('status-pill').textContent=choose('Connecting','连接中');$('current-task').textContent=choose('Connecting to Manager','正在连接 Manager');$('status').textContent=choose('Loading the selected task.','正在加载已选任务。')}
 }
 function navigate(view,focus=false){
-  if(inspectionMode)return;
+  if(inspectionMode||dataBackupMode)return;
   if(!['connection','apps','backup','updates','recovery'].includes(view))return;
   currentView=view;
   document.querySelectorAll('.view').forEach(node=>node.hidden=node.id!=='view-'+view);
@@ -709,6 +730,7 @@ async function post(path,data){
 }
 async function action(name,extra={}){
   if(inspectionMode&&!['updater-inspect','worker-check'].includes(name))return;
+  if(dataBackupMode&&!['original-data-backup','worker-check'].includes(name))return;
   localMessage=null;
   try{await post('/api/action',{action:name,...extra});await poll()}catch(e){showError(e.message)}
   if(innerWidth<=760)$('status-panel').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});
@@ -728,10 +750,11 @@ async function chooseLoaderFolder(){
   const receipt=files.filter(file=>file.name==='load-receipt.json'),log=files.filter(file=>file.name==='run.jsonl');
   if(files.length!==2||receipt.length!==1||log.length!==1||receipt[0].webkitRelativePath.split('/').length!==2||log[0].webkitRelativePath.split('/').length!==2||!receipt[0].size||receipt[0].size>65536||!log[0].size||log[0].size>8*1024*1024){setLocalMessage('Choose the completed loader run folder containing only load-receipt.json and run.jsonl.','请选择加载器已完成的运行文件夹，其中应包含 load-receipt.json 和 run.jsonl 两个文件。');return}
   function encoded(file){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(Error('The loading-result file could not be read'));reader.readAsDataURL(file)})}
-  try{const data=await Promise.all([encoded(receipt[0]),encoded(log[0])]);loaderEvidence={loader_receipt:data[0],loader_log:data[1]};setLocalMessage('Loading results selected. Read and save system images to check the reviewed loader and the same USB port.','已选中加载结果。点击“读取并保存系统映像”后，会先核对审定的加载器与同一 USB 端口。')}
+  try{const data=await Promise.all([encoded(receipt[0]),encoded(log[0])]);loaderEvidence={loader_receipt:data[0],loader_log:data[1]};setLocalMessage(dataBackupMode?'Loading results selected. Create the complete backup to check the reviewed loader and the same USB port.':'Loading results selected. Read and save system images to check the reviewed loader and the same USB port.',dataBackupMode?'已选中加载结果。点击“创建完整备份”后，会先核对审定的加载器与同一 USB 端口。':'已选中加载结果。点击“读取并保存系统映像”后，会先核对审定的加载器与同一 USB 端口。');if(lastState)renderState(lastState)}
   catch(e){showError(e.message)}finally{$('loader-folder').value=''}
 }
 function inspectUpdater(){action('updater-inspect',loaderEvidence||{})}
+function backupOriginalData(){if(loaderEvidence)action('original-data-backup',loaderEvidence)}
 function chooseUninstallPlatform(){
   const file=$('uninstall-platform-file').files[0];if(!file)return;
   if(!file.size||file.size>64*1024*1024){setLocalMessage('Select the public platform ZIP (up to 64 MiB).','请选择公开平台 ZIP 包（不超过 64 MiB）。');return}
@@ -807,26 +830,38 @@ function renderFiles(job){
   files.forEach(([key,path])=>{const card=document.createElement('div');card.className='saved-file';const top=document.createElement('div');top.className='saved-file-top';const label=document.createElement('span');label.textContent=choose(...(FILE_LABELS[key]||['Saved output','已保存输出']));const copy=document.createElement('button');copy.type='button';copy.textContent=choose('Copy path','复制路径');copy.setAttribute('aria-label',choose('Copy ','复制')+label.textContent);copy.onclick=()=>copyPath(path);const value=document.createElement('code');value.textContent=path;top.append(label,copy);card.append(top,value);host.append(card)});
 }
 function renderState(s){
-  const job=s.job;model=s.mode==='emulator';inspectionMode=Boolean(s.inspection_selected);
-  document.body.classList.remove('loading');document.body.classList.toggle('model',model);document.body.classList.toggle('inspection-mode',inspectionMode);
-  $('mode').textContent=model?choose('Model environment','模型环境'):inspectionMode?choose('Selected read-only task','已选只读任务'):choose('Windows USB · Preview','Windows USB · 预览');
+  const job=s.job;model=s.mode==='emulator';inspectionMode=Boolean(s.inspection_selected);dataBackupMode=Boolean(s.data_backup_selected);const restrictedMode=inspectionMode||dataBackupMode;
+  document.body.classList.remove('loading');document.body.classList.toggle('model',model);document.body.classList.toggle('inspection-mode',restrictedMode);document.body.classList.toggle('data-backup-mode',dataBackupMode);
+  $('mode').textContent=model?choose('Model environment','模型环境'):restrictedMode?choose('Selected read-only task','已选只读任务'):choose('Windows USB · Preview','Windows USB · 预览');
   busy=job.state==='running';const blocked=Boolean(job.restart_required);
   $('uninstall-program-selection').textContent=s.finalizer_program_selected?choose('Reviewed program selected; device permission remains separate.','已选定审定程序，设备操作仍需单独许可。'):choose('No independently reviewed uninstall program is selected.','尚未选择独立审定的卸载程序。');
   $('inspection-loader-select').disabled=$('inspection-start').disabled=!s.inspection_available||busy||blocked;
+  $('data-backup-loader-select').disabled=!s.data_backup_available||busy||blocked;
+  $('data-backup-start').disabled=!s.data_backup_available||!loaderEvidence||busy||blocked;
+  $('data-backup-start').textContent=s.data_backup_cleanup_selected?choose('Create backup and removal preparation files','创建备份及卸载准备文件'):choose('Create complete backup','创建完整备份');
+  $('data-backup-selection').textContent=s.data_backup_cleanup_selected?choose('The reviewed launcher also selected the installed image and qualified removal program. Only local preparation files will be created.','审定启动器还已选定当前安装映像与合格的卸载程序；本次只生成电脑端准备文件。'):choose('This launcher creates the complete backup only.','本启动器仅创建完整备份。');
   $('close-manager').disabled=busy||Boolean(job.restart_required&&!job.worker_exit_confirmed);
   $('worker-check').hidden=!job.waiting_for_worker_exit;
-  document.querySelectorAll('.updater-action').forEach(b=>b.disabled=model||busy||blocked||inspectionMode);
-  document.querySelectorAll('.task-action').forEach(b=>b.disabled=busy||blocked||inspectionMode);
+  document.querySelectorAll('.updater-action').forEach(b=>b.disabled=model||busy||blocked||restrictedMode);
+  document.querySelectorAll('.task-action').forEach(b=>b.disabled=busy||blocked||restrictedMode);
   $('manage-button').textContent=model?choose('Run management operation','执行管理操作'):choose('Prepare management Program','准备管理程序');
-  $('install').disabled=!model||!packageData||busy||blocked||inspectionMode;$('prepare').disabled=!packageData||busy||blocked||inspectionMode;
+  $('install').disabled=!model||!packageData||busy||blocked||restrictedMode;$('prepare').disabled=!packageData||busy||blocked||restrictedMode;
   const labels={idle:['Ready','就绪'],running:['In progress','进行中'],waiting:['Waiting','等待中'],completed:['Finished','已结束'],failed:['Stopped','已停止']};
   const phase=job.waiting_for_worker_exit?'waiting':job.state;
   $('status-pill').textContent=choose(...(labels[phase]||labels.idle));$('status-pill').dataset.state=phase;$('status-panel').dataset.state=phase;
-  $('current-task').textContent=job.action?choose(...(TASKS[job.action]||['Current operation','当前操作'])):inspectionMode?choose('Original updater inspection','原厂更新程序检查'):choose('Choose a task','请选择任务');
+  $('current-task').textContent=job.action?choose(...(TASKS[job.action]||['Current operation','当前操作'])):dataBackupMode?choose('Complete original data backup','完整原厂数据备份'):inspectionMode?choose('Original updater inspection','原厂更新程序检查'):choose('Choose a task','请选择任务');
   let message;
   if(job.waiting_for_worker_exit)message=choose('Waiting for actual USB worker exit. Keep Manager running and the calculator connected. Observation is automatic; no device command is repeated.','正在等待 USB 后台进程实际退出。请保持 Manager 运行和计算器连接。状态会自动检查，不会重复发送设备命令。');
   else if(job.worker_exit_confirmed&&job.state==='failed')message=job.restart_required?choose('Worker exit is confirmed, but local cleanup failed. Preserve the files and close Manager before reopening the saved operation.','后台进程已确认退出，但本地清理失败。请保留文件，关闭 Manager 后再重新打开已保存操作。'):choose('The USB worker has exited and its handles were released. The operation did not complete. Preserve the files before reopening the same operation or closing Manager.','USB 后台进程已退出并释放句柄。本次操作未完成；重新打开同一操作或关闭 Manager 前，请保留文件。');
   else if(job.state==='completed'&&job.action==='updater-select'&&job.result?.admission_selection)message=choose('The saved operation matches the supplied maintenance package. You can choose Install, update or continue.','已保存的操作与所提供的维护包匹配，可以选择安装、更新或继续。');
+  else if(job.state==='completed'&&job.action==='original-data-backup'){
+    message=job.result?.cleanup_preparation
+      ?choose('The complete backup and local removal preparation files were saved. No removal was performed.','完整备份及电脑端卸载准备文件已保存，尚未执行卸载。')
+      :choose('The complete backup was saved and the reading session was closed.','完整备份已保存，读取会话已关闭。');
+    message+=job.result?.transport?.updater_exit_command_accepted===true
+      ?choose(' The factory return request was accepted. Keep USB connected until the normal Home screen appears; do not repeat the request.',' 原厂返回请求已被接受。请保持 USB 连接，等待正常主界面出现，不要重复请求。')
+      :choose(' Follow the supplied return instructions and preserve the connection and saved files.',' 请按随包返回说明操作，保留连接与已保存文件。');
+  }
   else if(job.state==='completed'&&job.action==='updater-inspect'){
     message=job.result?.updater_exit_command_accepted===true
       ?choose('The original return request was accepted. Keep USB connected until the calculator shows its normal Home screen, then report the result. If it does not return, preserve the files and connection; do not repeat the request.','原厂返回请求已被接受。请保持 USB 连接，等待计算器显示正常主界面并反馈结果。若未返回，请保留文件和连接，不要重复操作。')
@@ -848,7 +883,7 @@ async function poll(){
     const signature=JSON.stringify(s.job);if(signature!==lastJob){lastJob=signature;localMessage=null;$('details').textContent=JSON.stringify(s.job,null,2);applyResult(s)}
     lastState=s;renderState(s);
     if(model){const r=await fetch('/frame.png?t='+Date.now());if(r.status===200){const image=$('panel'),url=URL.createObjectURL(await r.blob());const old=image.src;image.src=url;image.style.display='inline-block';$('empty-panel').style.display='none';if(old.startsWith('blob:'))URL.revokeObjectURL(old)}}
-  }catch(e){setLocalMessage('Connection to Manager is unavailable. An operation may still be running; keep Manager and the calculator connected.','无法连接 Manager，已有操作可能仍在运行。请保持 Manager 和计算器连接。',e.message);document.querySelectorAll('.task-action,.updater-action,#inspection-start,#inspection-loader-select,#install,#prepare').forEach(b=>b.disabled=true)}
+  }catch(e){setLocalMessage('Connection to Manager is unavailable. An operation may still be running; keep Manager and the calculator connected.','无法连接 Manager，已有操作可能仍在运行。请保持 Manager 和计算器连接。',e.message);document.querySelectorAll('.task-action,.updater-action,#inspection-start,#inspection-loader-select,#data-backup-start,#data-backup-loader-select,#install,#prepare').forEach(b=>b.disabled=true)}
   finally{polling=false}
 }
 async function closeManager(){

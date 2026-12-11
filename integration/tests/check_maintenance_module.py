@@ -34,12 +34,13 @@ from tools.axrt import parse
 
 CORE, DATA, STACK, STOP = 0x100000, 0xC00000, 0xD00000, 0xF00000
 READ, ALLOCATE, RELEASE, PUBLISH = (STOP + n for n in (16, 32, 48, 64))
-# Format4 retains five 516-byte directory scopes, the 812-byte file validator,
-# 1152-byte pending identity and 20-byte tree state. The enclosing writer adds
-# 1220 bytes. These ARM layouts were measured from the production declarations;
-# the old 4 KiB fixture bound predated the nested-directory grammar.
-ARCHIVE_WRITER_BYTES = 812 + 5 * 516 + 1152 + 20 + 1220
-ARCHIVE_WRITER_BUDGET = 6 * 1024
+# The format4 ARM writer includes five typed directory/empty scopes, the
+# file/locator validators, pending identity, and the 8192-byte empty-chain
+# visited bitmap. Its exact production allocation is 14944 bytes; the old
+# 5784-byte layout predated the typed empty-directory and chain validators.
+# Keep both the exact layout assertion and a separate bounded heap budget.
+ARCHIVE_WRITER_BYTES = 14944
+ARCHIVE_WRITER_BUDGET = 16 * 1024
 
 
 def execute(folder: Path, heap: int) -> dict[str, object]:

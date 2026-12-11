@@ -150,10 +150,37 @@ lineage takes precedence; these checkpoints are not merged across versions.
 The UI keeps eight complete successful calculations with their answers and
 replayable variable snapshots. Checked dual-slot history files survive launch;
 Recall leaves current variables alone and Vars explicitly restores a snapshot.
-The UI uses an explicit 115,200-byte page store with a 512-byte cache, then closes
-its temporary file and releases every cache/allocation before returning. No
-history code, handle or cache is resident in the calculation phase.
+The UI uses an explicit 115,200-byte page store with nine 512-byte cache pages.
+If that allocation is refused and cleanup has completed, it falls back to one
+512-byte page without changing history capacity. Backing storage is opened only
+on the first spill; short histories can remain entirely in the owned RAM cache.
+The UI closes any temporary file and releases every cache/allocation before
+returning. No history code, handle or cache is resident in the calculation phase.
 [NOTEBOOK.md](NOTEBOOK.md) documents bounds, storage checks and failure handling.
+
+For ordinary calculator input, Enter evaluates exactly; Shift then Enter requests
+a numerical approximation. The calculator's decimal-log template serializes as
+`log(argument)/log(10)`, whereas typed `log(argument)` is the natural logarithm.
+After a successful calculation, Shift then Down changes between input and result
+focus. With the result selected, F1 switches the saved exact answer and its
+decimal display without reevaluating the input. Follow the visible footer:
+Shift+Down is a toggle, not an unconditional selection of the result.
+
+F6 from the calculation screen saves the session and the current editor draft,
+including an unfinished natural template, and exits. On reopening, the saved
+draft and previous result are restored separately; an incomplete new fraction
+does not replace the previous answer. A save error remains visible and requires
+an explicit second F6 to exit unsaved. Shell Settings can select English, Chinese,
+or Follow original OS. The latter follows the original calculator's language;
+an explicit English preference remains English even when the original OS is
+Chinese. See the [product evidence](../../../docs/development/cas-product-evidence.md)
+for the separate Rev17818/Core137 and earlier Rev19148 acceptance boundaries.
+
+日常输入按 Enter 求精确值，先按 Shift 再按 Enter 求数值近似。计算器的 log 模板
+表示常用对数；手动输入的 `log(x)` 表示自然对数。Shift、下方向键在输入和结果间
+切换焦点，结果被选中后按 F1 切换精确值与小数显示。F6 保存会话和未完成的自然
+输入草稿后退出；保存失败时先显示错误，再次按 F6 才会放弃保存退出。语言可在
+Shell 设置中选择“跟随原系统”；原系统为中文时，显式选择的 English 不会自动改变。
 
 The declared stack remains 16 KiB. Production engine allocation budget defaults to
 32 KiB; Tools → Memory offers an explicit 48 KiB setting for larger calculations.

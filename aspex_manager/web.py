@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from aspex_manager import VERSION, inspection, lifecycle
+from aspex_manager import VERSION, inspection, lifecycle, original_data_backup
 from aspex_manager.__main__ import connect, probe
 from aspex_manager.archive import copy_archive, verify_archive
 from aspex_manager.backup import backup_device
@@ -40,15 +40,35 @@ class Desktop:
         inspection_kit: tuple[Path, str, Path] | None = None,
         deployment_inputs: tuple[Path, Path, str, Path] | None = None,
         finalizer_program: tuple[Path, str] | None = None,
+        data_backup_kit: tuple[Path, str, Path, Path] | None = None,
+        data_backup_cleanup: tuple[Path, bool] | None = None,
     ) -> None:
-        kits = sum(value is not None for value in (read_kit, inspection_kit, deployment_inputs))
+        kits = sum(
+            value is not None
+            for value in (read_kit, inspection_kit, deployment_inputs, data_backup_kit)
+        )
         if kits > 1 or (kits and model_path is not None):
             raise ValueError("Choose one physical maintenance, inspection or uninstall read kit")
         if finalizer_program is not None and (model_path is not None or inspection_kit is not None):
             raise ValueError("Uninstall program selection cannot use model or inspection-only mode")
         from aspex_manager.uninstall_program import select as select_program
 
+        if data_backup_cleanup is not None and data_backup_kit is None:
+            raise ValueError("Data-backup preparation requires its independently selected kit")
+        if data_backup_kit is not None:
+            selected_data = original_data_backup.load_selection(*data_backup_kit[:2])
+            original_data_backup.select_cleanup(
+                data_backup_cleanup[0] if data_backup_cleanup else None,
+                finalizer_program[0] if finalizer_program else None,
+                finalizer_program[1] if finalizer_program else None,
+                data_backup_cleanup[1] if data_backup_cleanup else False,
+                selected_data.updater.revision,
+            )
         self.finalizer_program = select_program(*finalizer_program) if finalizer_program else None
+        self.data_backup_kit = data_backup_kit
+        self.data_backup_cleanup = data_backup_cleanup
+        self.data_backup_program = finalizer_program if data_backup_kit is not None else None
+        self.data_backup_started = False
         self.deployment_inputs = (
             {
                 "config": str(deployment_inputs[0]),
@@ -91,6 +111,10 @@ class Desktop:
             "read_kit": self.read_kit,
             "inspection_available": self.inspection_kit is not None and not self.inspection_started,
             "inspection_selected": self.inspection_kit is not None,
+            "data_backup_selected": self.data_backup_kit is not None,
+            "data_backup_available": self.data_backup_kit is not None
+            and not self.data_backup_started,
+            "data_backup_cleanup_selected": self.data_backup_cleanup is not None,
             "finalizer_program_selected": self.finalizer_program is not None,
         }
 
@@ -107,6 +131,17 @@ class Desktop:
     @staticmethod
     def package(request: dict[str, object]) -> bytes:
         return base64.b64decode(str_value(request["data"], "package"), validate=True)
+
+    @staticmethod
+    def loading_results(request: dict[str, object]) -> dict[str, bytes]:
+        loading: dict[str, bytes] = {}
+        for name, limit in (("loader_receipt", 65536), ("loader_log", inspection.MAX_LOADER_LOG)):
+            if request.get(name) is not None:
+                encoded = str_value(request[name])
+                if len(encoded) > 2 * limit:
+                    raise ValueError("The loading-result file is too large")
+                loading[name] = Desktop.package({"data": encoded})
+        return loading
 
     def start(self, request: dict[str, object]) -> dict[str, object]:
         with self.lock:
@@ -211,6 +246,51 @@ class Desktop:
         action = str_value(request["action"], "action")
         if self.inspection_kit is not None and action != "updater-inspect":
             raise ValueError("This launcher only supports its reviewed read-only inspection")
+        if self.data_backup_kit is not None and action != "original-data-backup":
+            raise ValueError("This launcher only supports its reviewed original data backup")
+        if action == "original-data-backup":
+            if self.model is not None or self.data_backup_kit is None:
+                raise ValueError("Open the independently reviewed data-backup launcher")
+            if self.data_backup_started:
+                raise ValueError(
+                    "This backup was already started; preserve its evidence, without retry"
+                )
+            if set(request) != {"action", "loader_receipt", "loader_log"}:
+                raise ValueError(
+                    "Only the completed loading-result files may be supplied by this page"
+                )
+            path, permit_digest, original, archive = self.data_backup_kit
+            selected_data = original_data_backup.load_selection(path, permit_digest)
+            loading = self.loading_results(request)
+            inspection.validate_loader(
+                selected_data.updater, loading["loader_receipt"], loading["loader_log"]
+            )
+            output, trace = (
+                self.destination("original-data-backup"),
+                self.destination("data-backup-trace"),
+            )
+            self.data_backup_started = True
+            with self.lock:
+                self.job["saved_files"] = {"output": str(output), "trace": str(trace)}
+            self.progress("Creating the complete backup / 正在创建完整备份")
+            return original_data_backup.run(
+                path,
+                permit_digest,
+                original,
+                archive,
+                output,
+                trace,
+                loader_receipt=loading["loader_receipt"],
+                loader_log=loading["loader_log"],
+                installed_image=self.data_backup_cleanup[0] if self.data_backup_cleanup else None,
+                all_aspex_resources=self.data_backup_cleanup[1]
+                if self.data_backup_cleanup
+                else False,
+                finalizer_program=self.data_backup_program[0] if self.data_backup_program else None,
+                finalizer_review_sha256=self.data_backup_program[1]
+                if self.data_backup_program
+                else None,
+            )
         if action == "updater-inspect":
             if self.model is not None or self.inspection_kit is None:
                 raise ValueError(
@@ -222,16 +302,7 @@ class Desktop:
                 )
             path, inspection_digest, backup = self.inspection_kit
             selected_inspection = inspection.load_selection(path, inspection_digest)
-            loading: dict[str, bytes] = {}
-            for name, limit in (
-                ("loader_receipt", 65536),
-                ("loader_log", inspection.MAX_LOADER_LOG),
-            ):
-                if request.get(name) is not None:
-                    encoded = str_value(request[name])
-                    if len(encoded) > 2 * limit:
-                        raise ValueError("The loading-result file is too large")
-                    loading[name] = self.package({"data": encoded})
+            loading = self.loading_results(request)
             inspection.validate_loader(
                 selected_inspection, loading.get("loader_receipt"), loading.get("loader_log")
             )
@@ -760,8 +831,18 @@ def serve(
     inspection_kit: tuple[Path, str, Path] | None = None,
     deployment_inputs: tuple[Path, Path, str, Path] | None = None,
     finalizer_program: tuple[Path, str] | None = None,
+    data_backup_kit: tuple[Path, str, Path, Path] | None = None,
+    data_backup_cleanup: tuple[Path, bool] | None = None,
 ) -> int:
-    desktop = Desktop(model, read_kit, inspection_kit, deployment_inputs, finalizer_program)
+    desktop = Desktop(
+        model,
+        read_kit,
+        inspection_kit,
+        deployment_inputs,
+        finalizer_program,
+        data_backup_kit,
+        data_backup_cleanup,
+    )
     server = make_server(desktop)
     address = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"Aspex Manager: {address}", flush=True)

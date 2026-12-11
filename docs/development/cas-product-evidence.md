@@ -5,7 +5,79 @@ model evidence. None of the measurements below represents a physical calculator
 test. Each section identifies its own binaries and acceptance boundary;
 historical runs are not relabeled as acceptance of a later combination.
 
-## Current Core33 and lazy-notebook combination
+## Rev17818 and Core137 focused acceptance
+
+The later Rev17818 original-OS model used Core `0x30137` (3.1.55), the Hynix
+`h27u1g8f2b-cs0` profile and chip ID `0x37b00002`. Normal calculator controls
+confirmed the Chinese bundled-update page, selected Update, and entered the
+actual new Core. The final Chinese footer displayed both Update and Keep current
+without truncation. Ordinary MSC copy, complete readback and safe eject then
+installed the CAS AXF and all 29 resources. This is model evidence, not physical
+device admission or a claim that raw non-system NAND bytes were unchanged.
+
+| Focused check | Actual result |
+|---|---|
+| Decimal-log template, argument `100`, numerical evaluation | `2`, from `(log(100)/log(10))` |
+| Natural two-dimensional `1/3` | Exact `1/3`, then read-only approximate `0.3333333333` |
+| Unfinished natural fraction | Saved on ordinary F6 exit and restored on the next cold launch, retaining the prior approximate answer |
+| Final lifecycle | CAS return, Shell and Core owner cleanup, original Home, successful original HID exchange and normal SAVE/OFF |
+
+The logarithm loaded and retired `math-log.axrt` twice, for the numerator and
+denominator. Both original allocator requests were **3,855 bytes**, returned a
+nonzero allocation, and were released successfully. Both module unloads returned
+zero and cleared the complete 28-byte descriptor. This checks the original small
+numeric-module allocation failure directly; a merely symbolic logarithm would
+not satisfy it. It does not establish a worst-case heap margin for other inputs.
+
+The linked records retain their actual failures. The first USB audit assumed
+that the lazily created Temp directory must already exist; repair/readback and
+safe eject completed in the next run without copying the payloads again. That
+run then rejected an invalid private Shift-button action. The following run
+passed the numeric log and exact/approximate checks and saved the draft, but its
+observer read an already retired CAS view after Shell reused the allocation.
+The final tail retired those private hooks at the real application-return
+boundary, verified the cold-restored draft, and completed Home/HID/SAVE/OFF.
+These are separate accepted intervals and a successful closing tail, **not one
+uninterrupted passing script**. The final model and wrapper both exited zero;
+the source seed was unchanged. No additional cold boot after that final OFF is
+claimed.
+
+| Current artifact or closing receipt | SHA-256 |
+|---|---|
+| Core137 AXRT | `908c063b4c8658beb5185061a47ea84abb7a5b5e04a7a85df7f7dc99f8f713b7` |
+| CAS AXF | `a2465f915106360358c74f1b3a416ecbc8dda16fce96381b9c56ee5c8c970786` |
+| Engine AXRT | `b4b7d20677c69094cd6aa75659499c2950bbd7076755cdce8da2391900638eb1` |
+| Production build receipt | `0ff3f351bdd10a52f2dd3fb729888097be782d40a8e78fe59c29da08bd066bdd` |
+| Final draft/exit/OFF observation | `8c7d2f771d3dcc03c2f28364714c090c4bbe0bc57b72d6fe710d39791be2057d` |
+| Final closed session | `8ba03685f8e85b05a0e86363de76d75de3e570a81fe48973fdca4bd8e42d5c75` |
+| Final normal-OFF raw NAND | `9d40829e79c9f7c50675fede0da77025997aaf1e2ee12588f790a126f8e49273` |
+
+All **28 module ELFs** match the earlier lazy-notebook-r2 combination below.
+Parsing and comparing every AXRT also gives identical executable payload and
+relocation-table bytes; only the target-revision field and its CRC differ.
+The integral-rule resource is byte-identical. Thus the earlier `dsolve`,
+`eigenval` and Bessel-J cases exercise the same engine and numerical code.
+The earlier eigenvector, Gamma and erf advanced-flow evidence retains its own
+older engine identity; its optional numerical leaves still match. It is not
+relabeled as a complete Core137 advanced-math run. The focused Rev17818 tail
+does not repeat those functions, long matrices or independent SDK examples.
+
+Selected original LCD PNGs are the Chinese update page
+(`823d96dd3e053c3876655038a3d2649bf3169ec927c7a14d22d8eacc53814fcd`),
+the exact natural fraction
+(`ea016e644391b1fb81784a2383f85361d99b10ab8a4ce8ec82cf8e6340d7b755`)
+and its approximate display
+(`c35e10474cab6c5712fa89a16dd47105d3836ffb545f125b1e814b3d53e6825f`).
+They are unaltered selected model states, not generated images or a continuous
+real-time recording. No new response-time claim is made by this short flow.
+
+中文：Rev17818 与 Core137 已按正常更新入口完成实际中文提示、数值 log 得到 2、
+自然分式精确/近似、未完成草稿冷恢复及 Home/HID/正常保存关机。期间三个私有
+观察器/操作计划错误均保留原失败记录，不能合称一次整段通过。28 个模块的 ELF、
+实际代码与重定位表和此前 lazy-r2 相同；高级数学沿用原有对应组合证据，不声称在
+本次短流程中重新执行，也不将模型结果当作实体机验收。
+
+## Earlier Core33 and lazy-notebook combination
 
 The final focused combination used Core `0x30133` and the unchanged
 `cas-notebook-lazy-r2` artifacts on the Rev 19148 original-OS model. Ordinary

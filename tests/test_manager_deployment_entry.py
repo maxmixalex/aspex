@@ -42,6 +42,8 @@ class DeploymentEntryTests(unittest.TestCase):
                 read_kit=None,
                 inspection_kit=None,
                 finalizer_program=None,
+                data_backup_kit=None,
+                data_backup_cleanup=None,
                 deployment_inputs=(
                     Path("config.json"),
                     Path("read.json"),

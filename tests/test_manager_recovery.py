@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from aspex_manager.__main__ import main
 from aspex_manager.inspection import source_identity as inspection_source_identity
+from aspex_manager.original_data_backup import source_identity as data_backup_source_identity
 from aspex_manager.recovery import IMAGE_NAME, exact_image
 from aspex_manager.web import Desktop
 from firmware.compatibility import profile_path
@@ -40,6 +41,7 @@ class ManagerRecoveryTests(unittest.TestCase):
                 "usb_executed": False,
                 "inspection_source_sha256": inspection_source_identity(),
                 "updater_source_sha256": updater_source_identity(),
+                "data_backup_source_sha256": data_backup_source_identity(),
                 "physical_profiles": {
                     str(revision): hashlib.sha256(profile_path(revision).read_bytes()).hexdigest()
                     for revision in (17818, 19148)

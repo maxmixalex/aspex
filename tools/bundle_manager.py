@@ -34,6 +34,7 @@ from aspex_manager import VERSION
 from aspex_manager.inspection import SOURCE_FILES as INSPECTION_SOURCE_FILES
 from aspex_manager.inspection import source_identity as inspection_source_identity
 from aspex_manager.original_data_backup import SOURCE_FILES as DATA_BACKUP_SOURCE_FILES
+from aspex_manager.original_data_backup import source_identity as data_backup_source_identity
 from runtime.tools.axf import ARCH, FIELDS, HEADER, MAGIC, PLATFORM, checksum, encode_metadata
 from tools.bundle_platform import ARCHIVE_HOST_FILES
 from tools.json_data import decode_object, object_value
@@ -109,6 +110,7 @@ elif sys.argv[1:] == ["--aspex-bundle-recovery-check"]:
     from firmware.sb_gate import aes
     from firmware.compatibility import profile_path
     from aspex_manager.inspection import source_identity as inspection_source_identity
+    from aspex_manager.original_data_backup import source_identity as data_backup_source_identity, select_cleanup
     from tools.windows_deploy_admission import source_identity as updater_source_identity
     import hashlib
     try:
@@ -123,10 +125,18 @@ elif sys.argv[1:] == ["--aspex-bundle-recovery-check"]:
         pass
     else:
         raise RuntimeError("Empty immutable admission was accepted")
+    assert select_cleanup(None, None, None, False, 17818) is None
+    try:
+        select_cleanup(None, None, None, True, 17818)
+    except ValueError:
+        pass
+    else:
+        raise RuntimeError("Incomplete cleanup selection was accepted")
     assert aes(bytes(16), bytes(16), bytes(16), True).hex() == "66e94bd4ef8a2c3b884cfa59ca342b2e"
     print(json.dumps({"recovery_imports": True, "invalid_inputs_refused": True,
                       "sb_crypto": True, "usb_executed": False,
                       "inspection_source_sha256": inspection_source_identity(),
+                      "data_backup_source_sha256": data_backup_source_identity(),
                       "updater_source_sha256": updater_source_identity(),
                       "physical_profiles": {str(revision): hashlib.sha256(profile_path(revision).read_bytes()).hexdigest() for revision in (17818, 19148)}}))
 else:
@@ -168,6 +178,7 @@ def smoke(executable: Path) -> dict[str, object]:
         "sb_crypto": True,
         "usb_executed": False,
         "inspection_source_sha256": inspection_source_identity(),
+        "data_backup_source_sha256": data_backup_source_identity(),
         "updater_source_sha256": updater_source_identity(),
         "physical_profiles": {
             str(revision): digest(ROOT / "firmware" / "profiles" / f"rev{revision}.json")
@@ -175,6 +186,40 @@ def smoke(executable: Path) -> dict[str, object]:
         },
     }:
         raise RuntimeError("The frozen recovery evidence path failed")
+    help_text = subprocess.check_output(
+        [str(executable), "original-data-backup", "--help"],
+        cwd=executable.parent,
+        text=True,
+        timeout=30,
+    )
+    if any(
+        option not in help_text
+        for option in (
+            "--permit-sha256",
+            "--archive",
+            "--loader-receipt",
+            "--installed-image",
+            "--finalizer-program",
+            "--finalizer-review-sha256",
+            "--all-aspex-resources",
+        )
+    ):
+        raise RuntimeError("The frozen data-backup and cleanup CLI is incomplete")
+    launcher_help = subprocess.check_output(
+        [str(executable), "--help"], cwd=executable.parent, text=True, timeout=30
+    )
+    if any(
+        option not in launcher_help
+        for option in (
+            "--data-backup-kit",
+            "--data-backup-kit-sha256",
+            "--data-backup-original",
+            "--data-backup-archive",
+            "--data-backup-installed-image",
+            "--data-backup-all-aspex-resources",
+        )
+    ):
+        raise RuntimeError("The frozen preselected data-backup launcher is incomplete")
     process = subprocess.Popen(
         [str(executable), "--no-browser"],
         stdin=subprocess.DEVNULL,
@@ -216,6 +261,7 @@ def smoke(executable: Path) -> dict[str, object]:
             match is None
             or "Original calculator interface" not in html
             or "Close Manager" not in html
+            or 'id="data-backup-panel"' not in html
         ):
             raise RuntimeError("Packaged Manager HTML asset is missing")
         with urllib.request.urlopen(address + "api/state", timeout=10) as response:
@@ -246,6 +292,9 @@ def smoke(executable: Path) -> dict[str, object]:
         "synthetic_axf_inspection": True,
         "lcd_ppm_png": True,
         "recovery_evidence_imports": True,
+        "original_data_backup_cli": True,
+        "preselected_data_backup_launcher": True,
+        "incomplete_cleanup_selection_refused": True,
         "usb_executed": False,
         "native_application_executed": False,
     }
@@ -372,6 +421,14 @@ def verify_maintained_sources(bundle: zipfile.ZipFile) -> None:
             raise ValueError(f"Missing or changed maintained host source: {relative}")
 
 
+def include_maintained_sources(data: list[tuple[str, str]]) -> None:
+    """Include every raw source checked by frozen permits, independent of package roots."""
+    for relative in maintained_source_files():
+        pair = (str(ROOT / relative), str(Path(relative).parent))
+        if pair not in data:
+            data.append(pair)
+
+
 def verify_archive(archive: Path, target_os: str) -> dict[str, object]:
     """Start the distributed files after extraction into a separate directory."""
     with (
@@ -487,11 +544,9 @@ def build(output: Path) -> Path:
                 }.intersection(source.parts)
             ):
                 data.append((str(source), str(source.parent.relative_to(ROOT))))
-    # Firmware TargetProof reopens native source bytes even in the frozen desktop.
-    for relative in BOOTSTRAP_SOURCES:
-        pair = (str(ROOT / relative), str(Path(relative).parent))
-        if pair not in data:
-            data.append(pair)
+    # Both firmware TargetProof and independent read permits reopen raw source
+    # bytes, including runtime/tools modules outside the Python roots above.
+    include_maintained_sources(data)
     # Compiler-free uninstall reconstruction reopens the reviewed native
     # program's source closure too. These are public project sources, not an
     # original SB, a device archive, or executable build dependencies.
@@ -509,8 +564,6 @@ def build(output: Path) -> Path:
         pair = (str(ROOT / relative), str(Path(relative).parent))
         if pair not in data:
             data.append(pair)
-    # The restore observer hashes the AXF metadata validator as raw source.
-    data.append((str(ROOT / "runtime/tools/axf.py"), "runtime/tools"))
     if target_os == "windows":
         # PyInstaller's compatibility include list can otherwise select API-set
         # DLLs from an unrelated application's PATH. Windows 10/11 provides them.

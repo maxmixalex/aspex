@@ -1,5 +1,5 @@
 {
-  "model_revision": "external-physical-inputs-usb-setup-v3",
+  "model_revision": "explicit-chip-nand-profiles-v4",
   "source_pins": {
     "EmuGII": "c1d2400d5bf5b6b5868792f61bdf2fe25be5dc99",
     "QEMU": "29e39cbdfe8432ac9d2b3bfb944a32c76afe33b8"
@@ -97,6 +97,10 @@
     {
       "path": "patches/18-usb-control-setup-stall.patch",
       "sha256": "767c72a3cea256629162d82f95f0bec5cd420e72b5ccc21d67f940a214c3c829"
+    },
+    {
+      "path": "patches/19-explicit-chip-nand-profiles.patch",
+      "sha256": "014fb071e75965a6cd5a5fb5077e041e9fdb903beb65c2154f722cd9aad773f2"
     }
   ],
   "critical_model_files": [
@@ -126,7 +130,7 @@
     },
     {
       "path": "hw/block/stmp3770_gpmi.c",
-      "sha256": "70b9ad3a0bf75d7c24a99db9334769e9c1a501f60ccbe53552f55e5765607696"
+      "sha256": "00df0ac873e9dfbe2e1ed446ca30576a2c10b8e84dc077e70ca9a47ec91f6a23"
     },
     {
       "path": "hw/display/hp39gii_frontpanel.c",
@@ -162,7 +166,7 @@
     },
     {
       "path": "hw/misc/stmp3770_digctl.c",
-      "sha256": "8626c9420e37407e2c67e2a668473b6624ed3833ef1595f9152fb20d565e049e"
+      "sha256": "f4c6186e95b3588805e28c0c056642fb6b54598a8099a3522cd040a4ea185121"
     },
     {
       "path": "hw/misc/stmp3770_dri.c",
@@ -230,7 +234,7 @@
     },
     {
       "path": "include/hw/block/stmp3770_gpmi.h",
-      "sha256": "d621ec0a51f2006c337671e31db1f8c8ccbec1fecb0021d9372f5355a2855cc5"
+      "sha256": "8e0a11ee46e9defe0dd1bbc8390a986ac7c914d551e1bc3b074b35ace7a63d2a"
     },
     {
       "path": "include/hw/display/hp39gii_frontpanel.h",
