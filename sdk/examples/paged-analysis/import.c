@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT. Stream CSV to little-endian paged records. */
 #include "phase.h"
-static unsigned char input[128], records[512];
+/* Match the cancellation quantum while amortizing filesystem calls. */
+static unsigned char input[1024], records[512];
 static ax_u32 count, pending, magnitude;
 static unsigned digits, negative, sign_seen;
 static ax_status flush(const struct analysis_calls* calls) {

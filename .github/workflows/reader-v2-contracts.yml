@@ -5,14 +5,33 @@ on:
     branches: ['**']
     paths:
       - 'hardware/reader/**'
+      - 'tools/release_reader.py'
+      - 'tests/test_reader_source_package.py'
+      - 'tests/test_release_reader.py'
       - 'toolchain/packages.json'
       - '.github/workflows/reader-v2-contracts.yml'
   pull_request:
     paths:
       - 'hardware/reader/**'
+      - 'tools/release_reader.py'
+      - 'tests/test_reader_source_package.py'
+      - 'tests/test_release_reader.py'
       - 'toolchain/packages.json'
       - '.github/workflows/reader-v2-contracts.yml'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_version:
+        type: string
+        required: false
+        default: ''
+      source_commit:
+        type: string
+        required: false
+        default: ''
+
+env:
+  ASPEX_READER_SOURCE_COMMIT: ${{ inputs.source_commit || github.sha }}
 
 permissions:
   contents: read
@@ -26,6 +45,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          ref: ${{ inputs.source_commit || github.sha }}
       - name: Pin .NET Framework 4.5.2 reference assemblies
         shell: pwsh
         run: ./hardware/reader/csharp-reader-v2/prepare-framework-references.ps1
@@ -59,6 +79,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          ref: ${{ inputs.source_commit || github.sha }}
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
@@ -72,11 +93,23 @@ jobs:
         run: |
           python hardware/reader/check_target.py --out build/reader-v1 --compiler "$PWD/toolchain/sysroot/usr/bin/arm-none-eabi-gcc"
           cp build/reader-v1/checks.json build/reader-v2/legacy-v1-checks.json
+      - name: Verify and package the complete public Reader source closure
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: |
+          python -m unittest tests.test_reader_source_package tests.test_release_reader
+          test "$(git rev-parse HEAD)" = "$ASPEX_READER_SOURCE_COMMIT"
+          version="$RELEASE_VERSION"
+          if [ -z "$version" ]; then
+            version="$(python -c 'from pathlib import Path; from tools.versions import project_versions; print(project_versions(Path.cwd()).distribution)')"
+          fi
+          python -m hardware.reader.source_package --contracts build/reader-v2 --version "$version" --source-commit "$ASPEX_READER_SOURCE_COMMIT" --out "build/reader-v2/aspex-reader-$version-source.zip"
       - name: Retain ARM response vectors and checked build identities
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: reader-v2-arm-contracts
           path: |
+            build/reader-v2/aspex-reader-*-source.zip
             build/reader-v2/arm-vectors.json
             build/reader-v2/rom-vectors.json
             build/reader-v2/checks.json
@@ -97,6 +130,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          ref: ${{ inputs.source_commit || github.sha }}
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
         id: arm_inputs
         with:
@@ -165,16 +199,31 @@ jobs:
 
       - name: Build separate read-only two-pass review candidate
         shell: pwsh
-        run: ./hardware/reader/csharp-reader-v2/build-live-ci.ps1 -ArmContracts ./arm-contracts -Backup
+        run: |
+          $sources = @(Get-ChildItem -LiteralPath ./arm-contracts -Filter 'aspex-reader-*-source.zip' -File)
+          if ($sources.Count -ne 1) { throw 'Expected one checked Reader source archive' }
+          ./hardware/reader/csharp-reader-v2/build-live-ci.ps1 -ArmContracts ./arm-contracts -Backup -SourceArchive $sources[0].FullName
       - name: Retain two-pass candidate for review before hardware admission
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: reader-v2-windows-backup-review-candidate
           path: |
-            dist/windows-reader-v2-backup-candidate/aspex-reader-backup-candidate.zip
-            dist/windows-reader-v2-backup-candidate/aspex-reader-backup-candidate.zip.sha256
+            dist/windows-reader-v2-backup-candidate/aspex-reader-*-windows.zip
+            arm-contracts/aspex-reader-*-source.zip
+            dist/windows-reader-v2-backup-candidate/aspex-reader-*-windows.zip.sha256
             dist/windows-reader-v2-backup-candidate/build-receipt.json
             dist/windows-reader-v2-backup-candidate/validation/*.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Retain the two checked Reader release archives
+        if: success() && inputs.release_version != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-reader
+          path: |
+            dist/windows-reader-v2-backup-candidate/aspex-reader-${{ inputs.release_version }}-windows.zip
+            arm-contracts/aspex-reader-${{ inputs.release_version }}-source.zip
           if-no-files-found: error
           retention-days: 7
 

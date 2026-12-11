@@ -34,9 +34,11 @@ static ax_u32 crc(ax_u32 value, const unsigned char* p, ax_u32 bytes) {
 static ax_status read_exact(const struct ax_api* api, ax_i32 file, void* output, ax_u32 bytes) {
   unsigned char* p = output;
   while (bytes) {
-    ax_u32 request = bytes > 4096u ? 4096u : bytes;
-    ax_i32 count = api->file_read(api->context, file, p, request);
-    if (count <= 0 || (ax_u32)count > request)
+    /* The validated file extent is <= INT32_MAX and this buffer already
+     * owns the complete requested span. Let the provider batch its read;
+     * short transfers still advance only by their actual successful count. */
+    ax_i32 count = api->file_read(api->context, file, p, bytes);
+    if (count <= 0 || (ax_u32)count > bytes)
       return AX_E_IO;
     p += count;
     bytes -= (ax_u32)count;

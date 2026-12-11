@@ -77,6 +77,25 @@ create, the library returns the original open error with a closing-only owner.
 Always destroy a nonnull owner, including after a create failure. Destroy then
 retries only allocation release, without closing a file that was never opened.
 
+### Optional delayed backstore
+
+`axp_create_lazy` and `axp_create_lazy_with_backend` allocate exactly the same
+bounded cache and metadata, but delay file creation until the first actual page
+transfer. The default create functions retain immediate file creation. Runtime
+service identity and availability are checked before lazy allocation and again
+when opening; a small working set can remain entirely in RAM and be destroyed
+without creating, writing or deleting any temporary file.
+
+Before the first spill, a lazy store owns RAM only: it has no file handle or
+volume lease and does not itself block USB MSC. The caller must retain its
+capacity/host-ownership admission checks and destroy the store before a volume
+transfer or code-overlay retirement. The original transient-file service checks
+current ownership when a spill actually opens the file. Open failure reports its
+real error while preserving dirty cache data; no internal automatic retry occurs.
+A later explicit page operation can retry. Once opened, all normal partial-I/O,
+close-error and scope-cleanup rules apply. Destroying an unopened store only
+releases its real RAM allocation, including the usual failed-release retry owner.
+
 ## Configuration and access
 
 ```c
@@ -247,6 +266,13 @@ Runtime 承担最终作用域清理，应用回调不能在 AXF 卸载后继续�
 清理返回 `AX_E_IO`，不会假报删除、无限循环或在 USB 主机接管后安排迟到删除。清理
 不是安全擦除、断电孤儿恢复或损坏介质上的删除保证。只按明确身份检查处理孤儿，不应
 因为文件名相似就删除其他文件。工作负载通过也必须单独核对清理结果。
+
+可选 `axp_create_lazy` / `axp_create_lazy_with_backend` 保留相同的有界 RAM，
+到首次真实页传输才创建临时文件；默认 create 仍立即创建文件。未换页时没有文件句柄
+或卷租约，不能声称它会自动阻止 USB 接管。调用者仍须执行容量、主机所有权检查，
+并在 USB／卷交接或代码覆盖模块退出前 destroy。首次换页使用原 transient 服务检查
+当时的所有权；失败返回真实错误、保留 dirty 数据，仅后续显式操作可重试。
+未打开文件的 destroy 只释放真实 RAM，不创建或关闭假句柄。
 
 ### 配置与访问
 

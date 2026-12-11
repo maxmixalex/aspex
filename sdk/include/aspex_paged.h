@@ -71,6 +71,20 @@ ax_status axp_create_with_backend(const struct axp_config*, const struct axp_bac
  * runtimes returns AX_E_UNAVAILABLE; no persistent-file fallback. */
 ax_status axp_create(const struct ax_api*, const struct axp_config*, struct axp_store** out);
 
+/* Optional delayed backstore. Allocate the same bounded RAM immediately, but
+ * open the transient file only on the first actual page transfer. The default
+ * create functions above still open immediately. The Runtime adapter validates
+ * the transient service at create and again at first open. No file token or
+ * volume lease exists before that open: callers must destroy the store before
+ * USB/volume transfer or code-overlay retirement, even if it has not spilled.
+ * First-open errors leave dirty cache data usable and report the real error;
+ * only a later caller operation retries. Destroy never opens a file.
+ * Logical size does not reserve disk space; callers retain their capacity and
+ * host-ownership admission checks, and the real open checks current ownership. */
+ax_status axp_create_lazy_with_backend(const struct axp_config*, const struct axp_backend*,
+                                       struct axp_store** out);
+ax_status axp_create_lazy(const struct ax_api*, const struct axp_config*, struct axp_store** out);
+
 /* Returns one temporary page view, never a pointer spanning multiple pages.
  * At most one outstanding view per cached page; exhaustion returns AX_E_BUSY.
  * WRITE marks the whole page dirty immediately. READ data must not be changed.

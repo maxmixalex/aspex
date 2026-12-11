@@ -22,10 +22,10 @@ static ax_status write_records(void* context, ax_u32 offset, const void* bytes, 
 }
 static ax_status poll(void* context) {
   struct phase_context* call = context;
-  /* Avoid calling the original keyboard service for every tiny data read.
-   * Poll before the first chunk, then every eight bounded chunks: at most
-   * 1 KiB of input or 4 KiB of analysis reads between cancellation checks. */
-  if (call->chunks++ & 7u)
+  /* The importer reads at most 1 KiB per call and checks every chunk.
+   * The analyzer checks before the first and then every eight 512-byte chunks.
+   * Short reads only make cancellation checks more frequent. */
+  if (call->chunks++ & (call->file >= 0 ? 0u : 7u))
     return AX_OK;
   ax_u32 key = call->api->key_wait(0);
   return key == AX_KEY_F6 || key == AX_KEY_ON_C ? AX_E_CANCELLED : AX_OK;

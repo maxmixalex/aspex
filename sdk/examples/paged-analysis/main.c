@@ -18,8 +18,9 @@ static ax_status show_analysis(const struct ax_api* api) {
   if (status)
     return status;
   axui_begin(&ui, axui_label(&ui, "Paged CSV analysis", "分页数据分析"));
-  axui_text(&ui, 8, 34, 240, "Reading and analyzing CSV", 7);
-  axui_text(&ui, 8, 58, 240, "Working cache: 1 KiB", 7);
+  axui_text(&ui, 8, 34, 240, axui_label(&ui, "Reading and analyzing CSV", "读取并分析 CSV 数据"),
+            7);
+  axui_text(&ui, 8, 58, 240, axui_label(&ui, "Paging cache: 1 KiB", "分页缓存：1 KiB"), 7);
   const char* waiting[6] = {"", "", "", "", "", axui_label(&ui, "Cancel", "取消")};
   axui_softkeys(&ui, waiting);
   status = present(api, &ui);
@@ -31,14 +32,32 @@ static ax_status show_analysis(const struct ax_api* api) {
     return cleanup;
   axui_begin(&ui, axui_label(&ui, "Paged CSV analysis", "分页数据分析"));
   if (!status) {
-    for (unsigned i = 0; i < 5; ++i)
-      axui_text(&ui, 8, 18 + (ax_i32)i * 18, 240, analysis.data.lines[i], 7);
+    const char* labels[5] = {axui_label(&ui, "Count", "数量"), axui_label(&ui, "Minimum", "最小值"),
+                             axui_label(&ui, "Maximum", "最大值"), axui_label(&ui, "Sum", "总和"),
+                             axui_label(&ui, "Above mean", "高于均值")};
+    for (unsigned i = 0; i < 5; ++i) {
+      const char* number = analysis.data.lines[i];
+      while (*number && *number != ':')
+        ++number;
+      if (*number == ':')
+        ++number;
+      if (*number == ' ')
+        ++number;
+      ax_i32 y = 18 + (ax_i32)i * 18;
+      axui_text(&ui, 8, y, 126, labels[i], 7);
+      axui_text(&ui, 136, y, 112, number, 7);
+    }
   } else {
     axui_text(&ui, 8, 26, 240,
-              status == AX_E_CANCELLED ? "Cancelled; temporary data closed" : "Analysis failed", 7);
-    axui_text(&ui, 8, 48, 240, "Input: /Documents/paged-input.csv", 7);
-    axui_text(&ui, 8, 70, 240, "Use signed 16-bit CSV integers", 7);
-    axui_text(&ui, 8, 92, 240, "Copy both phase resources", 7);
+              status == AX_E_CANCELLED
+                  ? axui_label(&ui, "Cancelled; temporary data closed", "已取消并清理临时数据")
+                  : axui_label(&ui, "Analysis failed", "分析失败"),
+              7);
+    axui_text(&ui, 8, 48, 240, "/Documents/paged-input.csv", 7);
+    axui_text(&ui, 8, 70, 240,
+              axui_label(&ui, "Use signed 16-bit CSV integers", "CSV 需使用有符号 16 位整数"), 7);
+    axui_text(&ui, 8, 92, 240, axui_label(&ui, "Copy both phase resources", "请复制导入和分析模块"),
+              7);
   }
   const char* keys[6] = {"", "", "", "", "", axui_label(&ui, "Back", "返回")};
   axui_softkeys(&ui, keys);

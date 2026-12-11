@@ -65,8 +65,8 @@ ax_status axp_required_ram(const struct axp_config* c, ax_u32* bytes) {
     *bytes = total;
   return result;
 }
-ax_status axp_create_with_backend(const struct axp_config* c, const struct axp_backend* b,
-                                  struct axp_store** out) {
+static ax_status create_store(const struct axp_config* c, const struct axp_backend* b,
+                              struct axp_store** out, int lazy) {
   ax_u32 bytes, metadata;
   if (!out || !b || !b->allocate || !b->release || !b->open || !b->close || !b->read_at ||
       !b->write_at)
@@ -92,6 +92,12 @@ ax_status axp_create_with_backend(const struct axp_config* c, const struct axp_b
                                 .cache_bytes = c->cache_pages * c->page_bytes,
                                 .metadata_bytes = metadata,
                                 .cache_pages = c->cache_pages};
+  if (lazy) {
+    /* No file token or volume lease exists until the first actual page I/O. */
+    s->file_closed = 1;
+    *out = s;
+    return AX_OK;
+  }
   s->file = b->open(b->context);
   if (s->file <= 0) {
     status = s->file < 0 ? s->file : AX_E_IO;
@@ -105,6 +111,14 @@ ax_status axp_create_with_backend(const struct axp_config* c, const struct axp_b
   }
   *out = s;
   return AX_OK;
+}
+ax_status axp_create_with_backend(const struct axp_config* c, const struct axp_backend* b,
+                                  struct axp_store** out) {
+  return create_store(c, b, out, 0);
+}
+ax_status axp_create_lazy_with_backend(const struct axp_config* c, const struct axp_backend* b,
+                                       struct axp_store** out) {
+  return create_store(c, b, out, 1);
 }
 static int valid(const struct axp_store* s) {
   return s && s->magic == AXP_MAGIC;
@@ -122,6 +136,15 @@ static ax_status io(struct axp_store* s, ax_u32 slot, int write) {
   ax_u32 slot_number = backed(s, f->page) ? s->backing_slot[f->page] - 1u : s->stats.backed_pages;
   ax_u32 offset = slot_number * s->config.page_bytes;
   ax_u8* data = s->cache + slot * s->config.page_bytes;
+  if (!s->file) {
+    ax_i32 file = s->backend.open(s->backend.context);
+    if (file <= 0) {
+      add(&s->stats.io_errors, 1);
+      return file < 0 ? file : AX_E_IO;
+    }
+    s->file = file;
+    s->file_closed = 0;
+  }
   while (done < bytes) {
     ax_i32 n = write ? s->backend.write_at(s->backend.context, s->file, offset + done, data + done,
                                            bytes - done)

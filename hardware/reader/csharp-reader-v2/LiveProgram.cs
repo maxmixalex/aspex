@@ -164,7 +164,7 @@ internal static class LiveProgram
                               "contracts are distinct from physical acceptance.");
             Console.WriteLine(backup
                 ? "本候选单次加载 SRAM，核对 INFO，完整读取 NAND 两遍并确认 STOP。" +
-                  "保留每页主区和备用区，不纠错、不跳过坏块、不编程或擦除 NAND。\n"
+                  "完整保存每页原始 2112 字节，不解交错、不纠错、不跳过坏块、不编程或擦除 NAND。\n"
                 : "这是仅 INFO/STOP 的实体试验候选工具，不读取 NAND " +
                   "页面。现有合同通过不代表 ROM、SRAM、NAND " + "或掉电恢复已实测。\n");
             Console.WriteLine(

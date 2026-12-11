@@ -278,6 +278,48 @@ static void interrupted_scope_end(void) {
   assert(ax_path_services.unlink(&scope, last_path) == AX_OK);
   assert(ax_services_end(&scope) == AX_OK && !live);
 }
+
+static void lazy_scope_ownership(void) {
+  struct ax_service_scope parent, child;
+  begin(&parent, &child);
+  struct ax_api api = api_for(&child);
+  struct axp_config c = {sizeof(c), 4096, 512, 1, 4096};
+  struct axp_store* s = NULL;
+  /* Mount through the real default path before isolating lazy I/O counters. */
+  assert(axp_create(&api, &c, &s) == AX_OK && axp_destroy(&s) == AX_OK);
+  ax_u32 before_writes = backend_write_bytes, before_closes = closes, before_unlinks = unlinks;
+  api.minor = 7;
+  assert(axp_create_lazy(&api, &c, &s) == AX_E_UNAVAILABLE && !s);
+  api.minor = 8;
+  assert(axp_create_lazy(&api, &c, &s) == AX_OK);
+  ax_u32 done;
+  ax_u8 byte = 0x73, result = 0;
+  assert(axp_write(s, 0, &byte, 1, &done) == AX_OK && done == 1);
+  assert(axp_read(s, 0, &result, 1, &done) == AX_OK && result == byte);
+  assert(backend_write_bytes == before_writes && closes == before_closes &&
+         unlinks == before_unlinks);
+  assert(axp_destroy(&s) == AX_OK && !s);
+  assert(backend_write_bytes == before_writes && closes == before_closes &&
+         unlinks == before_unlinks);
+
+  assert(axp_create_lazy(&api, &c, &s) == AX_OK);
+  assert(axp_write(s, 0, &byte, 1, &done) == AX_OK);
+  /* Deliberately change ownership below the caller contract. No lease exists
+   * yet; first spill must obey the real Runtime's current host exclusion. */
+  assert(ax_exchange_host_begin(parent.path_volume) == AX_OK);
+  assert(axp_write(s, 512, &byte, 1, &done) == AX_E_BUSY && !done);
+  struct axp_stats st = {.size = sizeof(st)};
+  assert(axp_get_stats(s, &st) == AX_OK && st.dirty_pages == 1 && !st.backed_pages);
+  assert(ax_exchange_host_eject(parent.path_volume) == AX_OK);
+  assert(ax_exchange_host_end(parent.path_volume) == AX_OK);
+  assert(axp_write(s, 512, &byte, 1, &done) == AX_OK && done == 1);
+  assert(ax_exchange_host_begin(parent.path_volume) == AX_E_BUSY);
+  assert(axp_read(s, 0, &result, 1, &done) == AX_OK && result == byte);
+  assert(axp_destroy(&s) == AX_OK && !s);
+  assert(ax_services_end(&child) == AX_OK);
+  assert(ax_services_end(&parent) == AX_OK && !live);
+}
+
 int main(void) {
   disk_data = calloc(1, disk_bytes);
   assert(disk_data);
@@ -286,6 +328,7 @@ int main(void) {
   paths.open = open_path;
   paths.close = close_path;
   paths.unlink = unlink_path;
+  lazy_scope_ownership();
   clean_and_collision();
   cleanup_errors();
   interrupted_scope_end();

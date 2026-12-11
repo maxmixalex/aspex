@@ -70,13 +70,13 @@ ax_status cas_notebook_open(struct cas_notebook* book, const struct ax_api* api)
    * the UI destroys this owner before the engine is loaded. */
   struct axp_config config = {sizeof(config), CAS_NOTEBOOK_LOGICAL_BYTES, 512,
                               CAS_NOTEBOOK_COUNT + 1u, 8192};
-  status = axp_create(api, &config, &book->store);
+  status = axp_create_lazy(api, &config, &book->store);
   if (status == AX_E_RESOURCE && !book->store) {
     /* Only a fully rolled-back create may retry the original small cache.
      * A retained cleanup owner or any other error must reach the caller. */
     config.cache_pages = 1;
     config.ram_limit_bytes = 2048;
-    status = axp_create(api, &config, &book->store);
+    status = axp_create_lazy(api, &config, &book->store);
   }
   if (book->store)
     book->api = api;
@@ -132,11 +132,12 @@ ax_status cas_notebook_append(struct cas_notebook* book, const struct cas_view* 
     offset += sizes[i];
   }
   status = write_exact(book->store, base, header, sizeof(header));
-  if (!status)
-    status = axp_flush(book->store);
   if (status)
     return status;
-  /* The old index is untouched until every staged byte has been flushed.
+  /* The old index is untouched until every staged byte is in the store.
+   * Dirty cache pages are valid owned data; eviction writes them as needed.
+   * This transient store is never recovered after close. Only save() commits
+   * durable history, so flushing its cache here adds no durability.
    * No committed slot is overwritten, including after a failed append. */
   uint32_t next = book->count < CAS_NOTEBOOK_COUNT ? book->count + 1u : book->records[0].slot;
   if (book->count == CAS_NOTEBOOK_COUNT) {
@@ -306,6 +307,42 @@ static ax_status file_write(const struct ax_api* api, ax_i32 file, const void* d
   }
   return AX_OK;
 }
+/* Each target file_write is a durable storage transaction. Coalesce record
+ * fragments without changing the invalid-header/body/commit-header order. */
+struct notebook_writer {
+  const struct ax_api* api;
+  ax_i32 file;
+  uint32_t used;
+  unsigned char data[1024];
+};
+static ax_status writer_flush(struct notebook_writer* writer) {
+  if (!writer->used)
+    return AX_OK;
+  ax_status status = file_write(writer->api, writer->file, writer->data, writer->used);
+  if (!status)
+    writer->used = 0;
+  return status;
+}
+static ax_status writer_append(struct notebook_writer* writer, const void* data, uint32_t bytes) {
+  const unsigned char* source = data;
+  while (bytes) {
+    uint32_t part = sizeof(writer->data) - writer->used;
+    if (part > bytes)
+      part = bytes;
+    /* Both spans are bounded by the remaining chunk and buffer capacity. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+    memcpy(writer->data + writer->used, source, part);
+    writer->used += part;
+    source += part;
+    bytes -= part;
+    if (writer->used == sizeof(writer->data)) {
+      ax_status status = writer_flush(writer);
+      if (status)
+        return status;
+    }
+  }
+  return AX_OK;
+}
 static int record_header(const unsigned char* header) {
   uint32_t a = get32(header + 8), b = get32(header + 12), c = get32(header + 16);
   return (get32(header) == NOTEBOOK_MAGIC || get32(header) == NOTEBOOK_APPROX_MAGIC) && a &&
@@ -435,8 +472,8 @@ static ax_status load_slot(const struct ax_api* api, unsigned legacy, unsigned s
   ax_status closed = api->file_close(api->context, file);
   if (!status)
     status = closed;
-  if (!status && book)
-    status = axp_flush(book->store);
+  /* The source slot is already durable and fully validated. Keep imported
+   * pages in the transient cache; later eviction preserves them if needed. */
   if (!status) {
     *generation = get32(header + 8);
     if (book) {
@@ -478,7 +515,8 @@ ax_status cas_notebook_save(struct cas_notebook* book) {
     return AX_E_ARGUMENT;
   const struct ax_api* api = book->api;
   uint32_t total = 0;
-  unsigned char header[HEADER_BYTES], record[HEADER_BYTES], buffer[512];
+  unsigned char header[HEADER_BYTES], record[HEADER_BYTES];
+  struct notebook_writer writer = {.api = api};
   for (unsigned i = 0; i < book->count; ++i) {
     ax_status status = read_exact(book->store, book->records[i].slot * CAS_NOTEBOOK_SLOT_BYTES,
                                   record, sizeof(record));
@@ -493,10 +531,13 @@ ax_status cas_notebook_save(struct cas_notebook* book) {
   ax_i32 file = api->file_open_named(api->context, filenames[0][next & 1u], AX_FILE_WRITE);
   if (file < 0)
     return file;
-  /* The slot is deliberately invalid until all payload and CRC bytes exist. */
+  writer.file = file;
+  /* WRITE has truncated the inactive slot. Its first buffered bytes are an
+   * invalid header, committed together with the first body chunk. No valid
+   * header is published until all body bytes and checksums have succeeded. */
   // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memset(header, 0, sizeof(header));
-  status = file_write(api, file, header, sizeof(header));
+  status = writer_append(&writer, header, sizeof(header));
   put32(header, FILE_MAGIC);
   put32(header + 4, 2);
   put32(header + 8, next);
@@ -512,20 +553,27 @@ ax_status cas_notebook_save(struct cas_notebook* book) {
     }
     uint32_t record_crc = crc_step(~0u, record, 20), bytes = get32(record + 4);
     checksum = crc_step(checksum, record, sizeof(record));
-    status = file_write(api, file, record, sizeof(record));
+    status = writer_append(&writer, record, sizeof(record));
     for (uint32_t at = 0; !status && at < bytes;) {
-      uint32_t part = bytes - at < sizeof(buffer) ? bytes - at : sizeof(buffer);
-      status = read_exact(book->store, base + HEADER_BYTES + at, buffer, part);
+      uint32_t part = sizeof(writer.data) - writer.used;
+      if (part > bytes - at)
+        part = bytes - at;
+      unsigned char* target = writer.data + writer.used;
+      status = read_exact(book->store, base + HEADER_BYTES + at, target, part);
       if (status)
         break;
-      record_crc = crc_step(record_crc, buffer, part);
-      checksum = crc_step(checksum, buffer, part);
-      status = file_write(api, file, buffer, part);
+      record_crc = crc_step(record_crc, target, part);
+      checksum = crc_step(checksum, target, part);
+      writer.used += part;
       at += part;
+      if (writer.used == sizeof(writer.data))
+        status = writer_flush(&writer);
     }
     if (!status && ~record_crc != get32(record + 20))
       status = AX_E_TYPE;
   }
+  if (!status)
+    status = writer_flush(&writer);
   put32(header + 20, ~checksum);
   if (!status && api->file_seek(api->context, file, 0, AX_SEEK_SET) != 0)
     status = AX_E_IO;

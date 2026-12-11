@@ -168,6 +168,7 @@ def check(output: Path, scenario: str, base: int) -> dict[str, object]:
     bytes_since_poll: dict[str, int] = {}
     maximum_poll_bytes: dict[str, int] = {}
     cancelled_phase = ""
+    input_read_calls = input_bytes_since_poll = max_input_request = 0
     phase_releases = close_attempts = peak = transferred_read = transferred_write = 0
     input_hash = hashlib.sha256(source).hexdigest()
 
@@ -202,6 +203,7 @@ def check(output: Path, scenario: str, base: int) -> dict[str, object]:
     def hook(uc: Machine, address: int, size: int, user: object) -> None:
         nonlocal next_handle, transient, current, published, phase_releases
         nonlocal close_attempts, peak, transferred_read, transferred_write
+        nonlocal input_read_calls, input_bytes_since_poll, max_input_request
         nonlocal cancelled_phase
         del size, user
         a, b, c, d = (
@@ -212,6 +214,9 @@ def check(output: Path, scenario: str, base: int) -> dict[str, object]:
             assert a == 0 and current in ("import", "analyze")
             phase_polls[current] = phase_polls.get(current, 0) + 1
             bytes_since_poll[current] = 0
+            if current == "import":
+                assert input_bytes_since_poll <= 1024
+                input_bytes_since_poll = 0
             cancel = (
                 scenario == "cancel_import" and current == "import" and phase_polls[current] == 40
             ) or (
@@ -260,7 +265,13 @@ def check(output: Path, scenario: str, base: int) -> dict[str, object]:
                     result = -7
                 else:
                     assert position <= len(blob)
-                    result = min(d, len(blob) - position, 37 if path.endswith(".csv") else 73)
+                    limit = d if scenario == "buffered_input" else 37
+                    result = min(d, len(blob) - position, limit if path.endswith(".csv") else 73)
+                    if path.endswith(".csv"):
+                        input_read_calls += 1
+                        max_input_request = max(max_input_request, d)
+                        input_bytes_since_poll += result
+                        assert d <= 1024 and input_bytes_since_poll <= 1024
                     if result:
                         uc.mem_write(c, bytes(blob[position : position + result]))
                     if path == "temporary":
@@ -369,7 +380,10 @@ def check(output: Path, scenario: str, base: int) -> dict[str, object]:
     assert result == expected_status, (scenario, result, expected_status)
     for phase, chunks in phase_chunks.items():
         polls = phase_polls[phase]
-        assert polls == (chunks + 7) // 8 + (phase == cancelled_phase)
+        chunks_per_poll = 1 if phase == "import" else 8
+        assert polls == (chunks + chunks_per_poll - 1) // chunks_per_poll + (
+            phase == cancelled_phase
+        )
     assert all(path == "temporary" for path, _ in handles.values())
     stats = struct.unpack("<19I", machine.mem_read(owner + 220, 76))
     lines = [
@@ -386,6 +400,10 @@ def check(output: Path, scenario: str, base: int) -> dict[str, object]:
         assert stats[11] > 0
         if scenario in ("sample", "large", "store_close_retry"):
             assert stats[12] > 0 and transferred_read > 0 and transferred_write > 1024
+    if scenario == "buffered_input":
+        assert max_input_request == 1024
+        assert input_read_calls == (len(source) + 1023) // 1024 + 1
+        assert phase_polls["import"] == input_read_calls
     if scenario == "phase_free_retry":
         assert entered == ["import"] and PHASE in allocations and not u32(owner + 8)
     if u32(owner + 28) or u32(owner):
@@ -406,6 +424,9 @@ def check(output: Path, scenario: str, base: int) -> dict[str, object]:
         "entered": entered,
         "input_bytes": len(source),
         "input_sha256": input_hash,
+        "input_read_calls": input_read_calls,
+        "max_input_request_bytes": max_input_request,
+        "phase_key_polls": phase_polls,
         "lines": lines,
         "library_ram_bytes": stats[2],
         "cache_bytes": stats[3],
@@ -434,6 +455,7 @@ def main() -> None:
         for scenario in SCENARIOS
     ]
     cases.append(check(args.build, "large", 0x1000000))
+    cases.append(check(args.build, "buffered_input", 0x1000000))
     report = {
         "schema": "aspex.sdk.paged-analysis-arm.v1",
         "status": "passed",

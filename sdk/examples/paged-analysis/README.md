@@ -44,9 +44,10 @@ Safely eject, then run **Paged CSV analysis**. ABI 1.8, transient-file service v
 (ID3), executable-memory publication v1 (ID8), and writable Aspex storage are
 required. Missing services or phase resources return an error; the sample does
 not substitute another mapping or code-publication mechanism. F6 or ON/C cancels
-while processing; the supervisor checks before each phase and every eight
-bounded chunks (at most 1 KiB of CSV input or 4 KiB of record reads between
-checks). **Back** returns after the result.
+while processing; the supervisor checks before each phase, after at most
+1 KiB of CSV input, and every eight 512-byte analysis chunks (4 KiB).
+The importer reads up to 1 KiB at a time; short reads trigger earlier checks.
+**Back** returns after the result.
 
 The generated input contains 4,096 values. Expected results are:
 
@@ -79,15 +80,14 @@ release or close retains ownership for retry and blocks another run. The UI call
 end on success and failure; invocation scope cleanup is the final owner when a
 cleanup failure cannot be retired before returning.
 
-The data phase uses a 128-byte input buffer and a 512-byte record buffer; analysis
+The data phase uses a 1 KiB input buffer and a 512-byte record buffer; analysis
 uses one 512-byte record buffer and two passes. All cache callbacks check both
 status and completed count. No page view escapes a call and no worker is started.
 The page-store allocation includes a four-byte slot for each of 256 logical
-pages. On the pinned ARM build the library requests 2,240 bytes, including the
-1,024-byte cache; the sample's successful synthetic run peaks at 3,847 dynamic
-API allocation bytes with the active phase. The built supervisor additionally
-declares 26,832 image/BSS/stack bytes. These are build/API quantities, not physical
-peak RAM: the loader guards, Runtime, filesystem and original OS add live owners.
+pages. The page-store allocation remains capped at 4 KiB, including the
+1,024-byte cache. The active importer also owns its bounded input and record
+buffers; the exact module and supervisor sizes are recorded in the current
+build and ARM receipts. These are build/API quantities, not physical peak RAM: the loader guards, Runtime, filesystem and original OS add live owners.
 Read the current receipts after rebuilding instead of treating these numbers as
 a permanent budget or an allocator guarantee.
 
@@ -98,7 +98,9 @@ the sample, signed limits, a singleton negative input, invalid input, cancellati
 in each phase, corrupt analysis code, absent ID3/ID8, page read/write errors,
 phase release retry and store-close retry. A separate maximum-length case
 processes 65,535 values (131,070 record bytes) with the same 1 KiB cache. The
-checker asserts phase entry follows validation/publication, the input closes
+checker also covers full 1 KiB input reads while retaining the short-read cases,
+and enforces the 1 KiB cancellation interval. It asserts phase entry follows
+validation/publication, the input closes
 before analysis, only one phase allocation is live, its complete allocation is
 erased before release, the stack guard survives, results match the independent
 reference, and every handle/allocation is retired after explicit cleanup.

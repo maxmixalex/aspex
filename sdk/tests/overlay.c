@@ -7,10 +7,11 @@
 #include <string.h>
 #include <assert.h>
 #include <stdio.h>
-static unsigned char filebytes[128];
+static unsigned char filebytes[64 + 8192 + 8];
 static unsigned length, position, opened, allocations, published, closed, allocation_bytes;
 static int fail_alloc, fail_close, fail_publish, fail_free, fail_open, overread, unavailable;
 static void* allocation;
+static unsigned mapped_bytes, payload_bytes, read_limit, read_stop, read_calls, largest_read;
 static void put(unsigned n, uint32_t v) {
   assert(n <= sizeof(filebytes) - sizeof(v));
   /* Fixture offsets are checked above; host values are exactly four bytes. */
@@ -37,6 +38,9 @@ static void reset(void) {
   // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
   memset(filebytes, 0, sizeof(filebytes));
   length = 88;
+  payload_bytes = 16;
+  read_limit = 3;
+  read_stop = read_calls = largest_read = 0;
   position = published = closed = allocations = 0;
   fail_alloc = fail_close = fail_publish = fail_free = fail_open = overread = unavailable = 0;
   put(0, 0x54525841);
@@ -68,10 +72,17 @@ static ax_i32 open_file(void* c, const char* p, ax_u32 f) {
 static ax_i32 read_file(void* c, ax_i32 f, void* p, ax_u32 n) {
   (void)c;
   assert(opened && f == 7);
+  ++read_calls;
+  if (n > largest_read)
+    largest_read = n;
   if (overread)
     return n + 1;
-  if (n > 3)
-    n = 3;
+  if (read_stop && position >= read_stop)
+    return 0;
+  if (read_stop && n > read_stop - position)
+    n = read_stop - position;
+  if (read_limit && n > read_limit)
+    n = read_limit;
   if (n > length - position)
     n = length - position;
   /* The source span is bounded by the fixture file; the loader owns the target. */
@@ -97,14 +108,15 @@ static void* alloc(void* c, ax_u32 n) {
   assert(!allocation);
   if (fail_alloc)
     return NULL;
-  assert(n < 4096);
-  allocation =
-      mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
+  assert(n < sizeof(filebytes) + 16);
+  mapped_bytes = (n + 4095u) & ~4095u;
+  allocation = mmap(NULL, mapped_bytes, PROT_READ | PROT_WRITE,
+                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
   assert(allocation != MAP_FAILED);
   allocation_bytes = n;
   /* Fill the complete mapped page so cleanup bounds have an independent canary. */
   // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
-  memset(allocation, 0xa5, 4096);
+  memset(allocation, 0xa5, mapped_bytes);
   allocations++;
   return allocation;
 }
@@ -114,17 +126,17 @@ static ax_status release(void* c, void* p) {
   const unsigned char* bytes = allocation;
   for (unsigned i = 0; i < allocation_bytes; ++i)
     assert(bytes[i] == 0);
-  for (unsigned i = allocation_bytes; i < 4096; ++i)
+  for (unsigned i = allocation_bytes; i < mapped_bytes; ++i)
     assert(bytes[i] == 0xa5);
   if (fail_free)
     return AX_E_BUSY;
-  assert(munmap(allocation, 4096) == 0);
+  assert(munmap(allocation, mapped_bytes) == 0);
   allocation = NULL;
   return AX_OK;
 }
 static ax_status publish(void* c, void* p, ax_u32 n) {
   (void)c;
-  assert(!opened && closed && p == allocation && n == 16);
+  assert(!opened && closed && p == allocation && n == payload_bytes);
   published++;
   return fail_publish == 2 ? AX_E_RESOURCE : fail_publish ? AX_E_IO : AX_OK;
 }
@@ -165,6 +177,42 @@ static ax_status call_phase(void* context, uintptr_t entry) {
   invoked++;
   return AX_E_CANCELLED; /* The phase result is preserved; the guard still retires. */
 }
+
+static void large_reads(void) {
+  for (unsigned mode = 0; mode < 3; ++mode) {
+    reset();
+    length = 64 + 8192 + 8;
+    payload_bytes = 8192;
+    read_limit = mode ? 137 : 0;
+    read_stop = mode == 2 ? 201 : 0;
+    put(20, payload_bytes);
+    put(36, length);
+    for (unsigned i = 80; i < 64 + payload_bytes; ++i)
+      filebytes[i] = (unsigned char)(i * 37u);
+    put(64 + payload_bytes, 4);
+    put(68 + payload_bytes, 8);
+    identity.file_bytes = length;
+    checksum();
+    struct ax_overlay image = {0};
+    ax_u32 exhausted = 1;
+    ax_status status = ax_overlay_load_detailed(&api, "/test", &identity, &image, &exhausted);
+    assert(!exhausted && !opened && closed == 1 && largest_read == payload_bytes);
+    if (mode == 2) {
+      assert(status == AX_E_IO && !allocation && !image.entry && !published);
+      continue;
+    }
+    assert(status == AX_OK && published == 1);
+    assert(read_calls == (mode ? 62u : 3u));
+    for (unsigned i = 16; i < payload_bytes; ++i)
+      assert(image.base[i] == filebytes[64 + i]);
+    for (unsigned i = payload_bytes; i < payload_bytes + 8; ++i)
+      assert(image.base[i] == 0);
+    assert(*(uint32_t*)(image.base + 4) == (uintptr_t)image.base);
+    assert(*(uint32_t*)(image.base + 8) == (uintptr_t)image.base + 17);
+    assert(ax_overlay_unload(&api, &image) == AX_OK && !allocation && !image.entry);
+  }
+}
+
 int main(void) {
   unsigned checks = 0;
   struct ax_overlay image = {0};
@@ -260,6 +308,7 @@ int main(void) {
   assert(ax_overlay_invoke(NULL, call_phase, &image) == AX_E_ARGUMENT);
   assert(ax_overlay_invoke(&image, NULL, &image) == AX_E_ARGUMENT);
   checks++;
-  printf("overlay checks=%u PASS\n", checks);
+  large_reads();
+  printf("overlay checks=%u PASS; bulk/short/zero-progress image reads PASS\n", checks);
   return 0;
 }

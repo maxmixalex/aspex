@@ -63,3 +63,30 @@ ax_status axp_create(const struct ax_api* api, const struct axp_config* config,
                                       close_file, read_at,  write_at};
   return axp_create_with_backend(config, &backend, out);
 }
+
+ax_status axp_create_lazy(const struct ax_api* api, const struct axp_config* config,
+                          struct axp_store** out) {
+  if (!out)
+    return AX_E_ARGUMENT;
+  *out = 0;
+  if (!api || api->magic != AX_API_MAGIC || api->major != 1 || api->minor < 8 ||
+      api->size < AX_API_V1_8_BYTES || !(api->capabilities & AX_CAP_SYSTEM_SERVICES) ||
+      !api->query_service || !(api->capabilities & AX_CAP_MEMORY) ||
+      !(api->capabilities & AX_CAP_FILE_SEEK) || !api->mem_alloc || !api->mem_free ||
+      !api->file_read || !api->file_write || !api->file_seek || !api->file_close)
+    return AX_E_UNAVAILABLE;
+  struct ax_service service = {.size = sizeof(service)};
+  ax_status status = aspex_query_service(api, AX_SERVICE_TRANSIENT_FILES, 1, &service);
+  if (status)
+    return status;
+  if (service.id != AX_SERVICE_TRANSIENT_FILES || service.version != 1 ||
+      service.table_bytes < sizeof(struct ax_transient_api) || !service.table ||
+      service.context != api->context)
+    return AX_E_ABI;
+  const struct ax_transient_api* temporary = service.table;
+  if (temporary->size < sizeof(*temporary) || !temporary->open)
+    return AX_E_ABI;
+  const struct axp_backend backend = {(void*)api, allocate, release, open_file,
+                                      close_file, read_at,  write_at};
+  return axp_create_lazy_with_backend(config, &backend, out);
+}

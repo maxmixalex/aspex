@@ -21,6 +21,8 @@ from tools.bundle_platform import verify_archive as verify_platform_archive
 from tools.bundle_platform import verify_sdk_archive
 from tools.json_data import decode_object, object_value, str_value
 from tools.native_licenses import verify_archive_licenses
+from tools.release_companion import inspect_companion
+from tools.release_reader import inspect_reader
 from tools.versions import module_version, project_versions
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -84,16 +86,34 @@ def check_tag(tag: str, root: Path = ROOT, *, allow_new_tag: bool = False) -> Re
     return Release(tag, version, head, notes.as_posix(), exists, versions.runtime)
 
 
+def release_revisions(version: str) -> tuple[int, ...]:
+    major, minor, _ = (int(part) for part in version.split("."))
+    return (17818, 19148) if (major, minor) >= (3, 1) else ()
+
+
 def expected_packages(version: str) -> dict[str, str]:
-    return {
+    result = {
         f"aspex-manager-{version}-linux-x86_64.zip": "linux",
         f"aspex-manager-{version}-windows-x86_64.zip": "windows",
-        f"aspex-platform-{version}.zip": "platform",
         f"aspex-sdk-{version}.zip": "sdk",
     }
+    revisions = release_revisions(version)
+    if not revisions:
+        result[f"aspex-platform-{version}.zip"] = "platform"
+    if revisions:
+        result[f"aspex-reader-{version}-windows.zip"] = "reader-windows"
+        result[f"aspex-reader-{version}-source.zip"] = "reader-source"
+    for revision in revisions:
+        result[f"aspex-platform-{version}-rev{revision}.zip"] = f"platform-{revision}"
+        result[f"aspex-cas-{version}-rev{revision}.zip"] = f"cas-{revision}"
+        result[f"aspex-cas-{version}-rev{revision}-source.tar.gz"] = f"cas-source-{revision}"
+    return result
 
 
 def inspect_bundle(path: Path, kind: str, release: Release, lock_digest: str) -> None:
+    revision = int(kind.removeprefix("platform-")) if kind.startswith("platform-") else None
+    if revision is not None:
+        kind = "platform"
     if kind == "sdk":
         verify_sdk_archive(path)
         prefix = f"AspexSDK-{release.version}/"
@@ -163,6 +183,7 @@ def inspect_bundle(path: Path, kind: str, release: Release, lock_digest: str) ->
                 or int.from_bytes(raw[16:20], "little") != expected_module
                 or runtime.get("module_version") != expected_module
                 or runtime.get("sha256") != hashlib.sha256(raw).hexdigest()
+                or (revision is not None and int.from_bytes(raw[12:16], "little") != revision)
             ):
                 raise ValueError("Native Runtime version, binary and receipt do not agree")
             verify_platform_archive(path)
@@ -202,17 +223,41 @@ def assemble(
         or {path.name for path in files} != set(expected)
         or any(path.is_symlink() for path in files)
     ):
-        raise ValueError("Release input must contain exactly the four final ZIP packages")
+        raise ValueError("Release input must contain exactly the final packages for this version")
     lock_digest = digest(root / "poetry.lock")
     packages: list[dict[str, object]] = []
     for path in sorted(files):
-        inspect_bundle(path, expected[path.name], release, lock_digest)
+        if not expected[path.name].startswith(("cas-", "reader-")):
+            inspect_bundle(path, expected[path.name], release, lock_digest)
         packages.append({"name": path.name, "bytes": path.stat().st_size, "sha256": digest(path)})
+    by_name = {path.name: path for path in files}
+    companions = [
+        inspect_companion(
+            by_name[f"aspex-cas-{release.version}-rev{revision}.zip"],
+            by_name[f"aspex-cas-{release.version}-rev{revision}-source.tar.gz"],
+            revision,
+            root,
+        )
+        for revision in release_revisions(release.version)
+    ]
+    reader = (
+        inspect_reader(
+            by_name[f"aspex-reader-{release.version}-windows.zip"],
+            by_name[f"aspex-reader-{release.version}-source.zip"],
+            release.version,
+            release.commit,
+            root,
+        )
+        if release_revisions(release.version)
+        else None
+    )
     manifest = {
         "schema": "aspex.release.v1",
         **asdict(release),
         "poetry_lock_sha256": lock_digest,
         "packages": packages,
+        "companions": companions,
+        "windows_reader": reader,
         "includes_firmware": False,
         "includes_nand": False,
         "packaging_establishes_hardware_support": False,
@@ -242,7 +287,10 @@ def verify_download(downloaded: Path, expected: Path) -> dict[str, object]:
         if {path.name for path in members} != names or any(
             path.is_symlink() or not path.is_file() for path in members
         ):
-            raise ValueError("Release verification requires exactly the six final regular files")
+            count = "six" if len(names) == 6 else str(len(names))
+            raise ValueError(
+                f"Release verification requires exactly the {count} final regular files"
+            )
     assets: list[dict[str, object]] = []
     for name in sorted(names):
         original, received = expected / name, downloaded / name

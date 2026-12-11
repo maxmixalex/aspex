@@ -356,8 +356,61 @@ static void compact_slots_and_partial_retry(const char* path) {
   assert(!memcmp(actual, last, sizeof(last)));
   assert(axp_destroy(&s) == AX_OK);
 }
+
+static void lazy_backstore(const char* path) {
+  struct fixture f = fresh(path);
+  struct axp_backend b = backend(&f);
+  struct axp_config c = config(4096, 1);
+  struct axp_store* s = NULL;
+  ax_u32 required = 0, done = 0;
+  assert(axp_required_ram(&c, &required) == AX_OK);
+  assert(axp_create_lazy_with_backend(&c, &b, &s) == AX_OK && s);
+  assert(f.alloc_bytes == required && !f.opened && !f.file);
+  unsigned char input[512], output[512];
+  for (unsigned i = 0; i < sizeof(input); ++i)
+    input[i] = (unsigned char)(i * 37u);
+  assert(axp_write(s, 0, input, sizeof(input), &done) == AX_OK && done == sizeof(input));
+  assert(axp_read(s, 0, output, sizeof(output), &done) == AX_OK && !memcmp(input, output, 512));
+  assert(!f.opened && stats(s).dirty_pages == 1 && !stats(s).backed_pages);
+  struct axp_view v;
+  assert(axp_pin(s, 0, AXP_READ, &v) == AX_OK);
+  assert(axp_destroy(&s) == AX_E_BUSY && s && !f.opened);
+  assert(axp_unpin(s, &v) == AX_OK);
+  f.release_error = 1;
+  assert(axp_destroy(&s) == AX_E_RESOURCE && s && !f.opened && !f.closed);
+  f.release_error = 0;
+  assert(axp_destroy(&s) == AX_OK && !s && !f.allocated && !f.opened && !f.closed);
+
+  f = fresh(path);
+  b = backend(&f);
+  assert(axp_create_lazy_with_backend(&c, &b, &s) == AX_OK);
+  assert(axp_write(s, 0, input, 512, &done) == AX_OK);
+  f.host_owned = 1;
+  assert(axp_write(s, 512, input, 512, &done) == AX_E_BUSY && !done);
+  assert(!f.opened && stats(s).dirty_pages == 1 && !stats(s).backed_pages);
+  f.host_owned = 0;
+  f.open_error = 1;
+  assert(axp_flush(s) == AX_E_IO && !f.opened && stats(s).io_errors == 2);
+  assert(axp_read(s, 0, output, 512, &done) == AX_OK && !memcmp(input, output, 512));
+  f.open_error = 0;
+  f.fail_write = 1;
+  f.write_remaining = 123;
+  assert(axp_flush(s) == AX_E_IO && f.opened == 1 && !stats(s).backed_pages);
+  assert(stats(s).dirty_pages == 1);
+  f.fail_write = 0;
+  f.max_chunk = 37;
+  assert(axp_write(s, 512, input, 512, &done) == AX_OK && done == 512);
+  assert(axp_read(s, 0, output, 512, &done) == AX_OK && !memcmp(input, output, 512));
+  assert(f.opened == 1 && stats(s).backed_pages == 2 && stats(s).io_errors == 3);
+  f.close_error = 1;
+  assert(axp_destroy(&s) == AX_E_BUSY && s && f.file);
+  f.close_error = 0;
+  assert(axp_destroy(&s) == AX_OK && !s && !f.allocated && !f.file && f.closed == 1);
+}
+
 int main(int argc, char** argv) {
   assert(argc == 2);
+  lazy_backstore(argv[1]);
   cross_page_random(argv[1]);
   pin_and_zero(argv[1]);
   failures_and_recovery(argv[1]);

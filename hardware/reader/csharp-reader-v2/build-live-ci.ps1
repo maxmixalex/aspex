@@ -1,8 +1,65 @@
-param([Parameter(Mandatory=$true)][string]$ArmContracts, [string]$OutputRoot = "", [switch]$Backup)
+param([Parameter(Mandatory=$true)][string]$ArmContracts, [string]$OutputRoot = "", [switch]$Backup, [string]$SourceArchive = "")
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $false
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
-$kitName = if ($Backup) { 'aspex-reader-backup-candidate' } else { 'aspex-reader-info-candidate' }
+function Hash([string]$Path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant() }
+$expectedSourceCommit = if ($env:ASPEX_READER_SOURCE_COMMIT) { $env:ASPEX_READER_SOURCE_COMMIT } else { $env:GITHUB_SHA }
+$sourcePackage = $null
+$sourceArchiveHash = $null
+$sourceManifestHash = $null
+if ($SourceArchive) {
+    $SourceArchive = (Resolve-Path -LiteralPath $SourceArchive).Path
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [IO.Compression.ZipFile]::OpenRead($SourceArchive)
+    try {
+        $manifests = @($archive.Entries | Where-Object { $_.FullName.EndsWith('/source-manifest.json') })
+        if ($manifests.Count -ne 1 -or $archive.Entries.Count -gt 512) { throw 'Reader source archive manifest differs' }
+        $reader = [IO.StreamReader]::new($manifests[0].Open())
+        try { $sourcePackage = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+        $Version = [string]$sourcePackage.version
+        if ($sourcePackage.schema -ne 'aspex.reader-v2.source-package.v1' -or
+            $Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' -or
+            $sourcePackage.source_commit -notmatch '^[0-9a-f]{40}$' -or
+            ($expectedSourceCommit -and $sourcePackage.source_commit -ne $expectedSourceCommit) -or
+            $sourcePackage.protocol_version -ne 2 -or $sourcePackage.transport_profile -ne 'windows-feature-v2' -or
+            $sourcePackage.physical_device_acceptance -ne $false -or $sourcePackage.contains_device_backup -ne $false -or
+            $sourcePackage.contains_original_firmware -ne $false -or $sourcePackage.license -ne 'MIT') {
+            throw 'Reader source archive profile/commit differs'
+        }
+        $prefix = "aspex-reader-$Version-source/"
+        if ([IO.Path]::GetFileName($SourceArchive) -ne "aspex-reader-$Version-source.zip" -or
+            $manifests[0].FullName -ne ($prefix + 'source-manifest.json')) { throw 'Reader source archive name differs' }
+        $expected = @($sourcePackage.sha256.PSObject.Properties)
+        if ($archive.Entries.Count -ne $expected.Count + 1) { throw 'Reader source archive member count differs' }
+        $seen = @{}
+        foreach ($entry in $archive.Entries) {
+            if (!$entry.FullName.StartsWith($prefix) -or $entry.Length -gt 8388608 -or
+                $seen.ContainsKey($entry.FullName)) { throw 'Reader source archive member differs' }
+            $seen[$entry.FullName] = $true
+            $relative = $entry.FullName.Substring($prefix.Length)
+            if ($relative -match '\\|(^|/)\.\.(/|$)|^/' -or !$relative) { throw 'Unsafe Reader source archive path' }
+            $stream = $entry.Open()
+            $hasher = [Security.Cryptography.SHA256]::Create()
+            try { $digest = [BitConverter]::ToString($hasher.ComputeHash($stream)).Replace('-','').ToLowerInvariant() }
+            finally { $hasher.Dispose(); $stream.Dispose() }
+            if ($relative -eq 'source-manifest.json') { $sourceManifestHash = $digest; continue }
+            $property = $sourcePackage.sha256.PSObject.Properties[$relative]
+            if (!$property -or $property.Value -ne $digest) { throw "Reader source archive hash differs: $relative" }
+        }
+        foreach ($source in $sourcePackage.source_sha256.PSObject.Properties) {
+            if ($source.Name -notmatch '^(hardware/reader/[^:]+|firmware/sb_gate\.py|tools/json_data\.py|toolchain/(install\.py|packages\.json|README\.md)|LICENSE)$' -or
+                $source.Name -match '\\|(^|/)\.\.(/|$)' -or
+                (Hash (Join-Path $repo $source.Name)) -ne $source.Value -or
+                $sourcePackage.sha256.PSObject.Properties[('src/' + $source.Name)].Value -ne $source.Value) {
+                throw "Reader source closure differs: $($source.Name)"
+            }
+        }
+        $sourceArchiveHash = Hash $SourceArchive
+    } finally { $archive.Dispose() }
+}
+
+$sourceCommit = if ($sourcePackage) { $sourcePackage.source_commit } else { $expectedSourceCommit }
+$kitName = if ($sourcePackage) { "aspex-reader-$Version-windows" } elseif ($Backup) { 'aspex-reader-backup-candidate' } else { 'aspex-reader-info-candidate' }
 $entryName = if ($Backup) { 'Aspex.ReaderBackup.Candidate.exe' } else { 'Aspex.ReaderInfo.Candidate.exe' }
 $mainClass = if ($Backup) { 'Aspex.ReaderV2.BackupProgram' } else { 'Aspex.ReaderV2.LiveProgram' }
 $defines = if ($Backup) { 'READER_IMAGE,READER_BACKUP' } else { 'READER_IMAGE' }
@@ -14,11 +71,22 @@ if (Test-Path $OutputRoot) { throw 'Use a fresh candidate output directory' }
 $kit = Join-Path $OutputRoot $kitName
 $evidence = Join-Path $OutputRoot 'validation'
 New-Item -ItemType Directory $kit, $evidence | Out-Null
-function Hash([string]$Path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant() }
 function Json([string]$Path, $Value) { $Value | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $Path -Encoding utf8 }
 $record = Get-Content -LiteralPath (Join-Path $ArmContracts 'payload/build.json') -Raw | ConvertFrom-Json
 $check = Get-Content -LiteralPath (Join-Path $ArmContracts 'checks.json') -Raw | ConvertFrom-Json
 $vectors = Get-Content -LiteralPath (Join-Path $ArmContracts 'arm-vectors.json') -Raw | ConvertFrom-Json
+if ($sourcePackage) {
+    if (!$Backup) { throw 'The versioned Reader distribution requires the read-only backup entry' }
+    foreach ($field in @('build_id','binary_sha256','image_sha256','elf_sha256')) {
+        if ($sourcePackage.reader.$field -ne $record.$field) { throw "Reader source payload differs: $field" }
+    }
+    if ($sourcePackage.arm_contract_sha256 -ne (Hash (Join-Path $ArmContracts 'checks.json')) -or
+        $sourcePackage.vectors_sha256 -ne (Hash (Join-Path $ArmContracts 'arm-vectors.json')) -or
+        $sourcePackage.rom_vectors_sha256 -ne (Hash (Join-Path $ArmContracts 'rom-vectors.json'))) {
+        throw 'Reader source contract evidence differs'
+    }
+    Copy-Item -LiteralPath $SourceArchive -Destination $kit
+}
 if ($check.status -ne 'PASS' -or $check.physical_device_acceptance -or $check.nand_program_erase_commands -ne 0 -or
     $record.protocol_version -ne 2 -or $record.transport_profile -ne 'windows-feature-v2' -or
     $record.load_address -ne 65536 -or $record.entry -ne 65536 -or $record.sram_end -ne 131072 -or
@@ -116,13 +184,20 @@ if ($LASTEXITCODE -ne 0 -or $contract.status -ne 'passed' -or $rebuilt.sb_sha256
     $rebuilt.reader_build_id -ne $record.build_id -or $rebuilt.attempt_scope -ne $scope -or
     $rebuilt.backup_entry_available -ne [bool]$Backup -or $rebuilt.maximum_nand_page_reads -ne $maximumReads) { throw 'Isolated candidate verification failed' }
 Json (Join-Path $evidence 'isolated-rebuild.json') @{release=$rebuilt;contracts=$contract}
+foreach ($name in @('candidate-x86.json','candidate-x64.json','candidate-anycpu.json','isolated-rebuild.json')) {
+    Copy-Item -LiteralPath (Join-Path $evidence $name) -Destination $kit
+}
 $hashes=@{}; Get-ChildItem -LiteralPath $kit -File | ForEach-Object { $hashes[$_.Name]=Hash $_.FullName }
-Json (Join-Path $kit 'kit.json') @{schema='aspex.reader-v2.windows-candidate.v1';source_commit=$env:GITHUB_SHA;sha256=$hashes;
-    live_entry=$entryName;attempt_scope=$scope;backup_entry_available=[bool]$Backup;maximum_nand_page_reads=$maximumReads;
+Json (Join-Path $kit 'kit.json') @{schema='aspex.reader-v2.windows-candidate.v1';source_commit=$sourceCommit;sha256=$hashes;
+    version=$(if ($sourcePackage) { $sourcePackage.version } else { $null });source_archive_sha256=$sourceArchiveHash;source_manifest_sha256=$sourceManifestHash;
+    source_archive_name=$(if ($sourcePackage) { [IO.Path]::GetFileName($SourceArchive) } else { $null });
+    protocol_version=2;transport_profile='windows-feature-v2';live_entry=$entryName;attempt_scope=$scope;backup_entry_available=[bool]$Backup;maximum_nand_page_reads=$maximumReads;
     embedded_sram_image=$true;physical_device_acceptance=$false;windows_rom_wire_acceptance=$false;
     no_device_commands_in_ci=$true;review_required_before_first_device_attempt=$true}
-Json (Join-Path $OutputRoot 'build-receipt.json') @{schema='aspex.reader-v2.live-candidate-build.v1';source_commit=$env:GITHUB_SHA;
-    compiler_sha256=(Hash $compiler);framework=$framework;commands=$commands;tests=$tests;reader=$record;arm_contract=$check;
+Json (Join-Path $OutputRoot 'build-receipt.json') @{schema='aspex.reader-v2.live-candidate-build.v1';source_commit=$sourceCommit;
+    version=$(if ($sourcePackage) { $sourcePackage.version } else { $null });source_archive_sha256=$sourceArchiveHash;source_manifest_sha256=$sourceManifestHash;
+    source_archive_name=$(if ($sourcePackage) { [IO.Path]::GetFileName($SourceArchive) } else { $null });
+    protocol_version=2;transport_profile='windows-feature-v2';compiler_sha256=(Hash $compiler);framework=$framework;commands=$commands;tests=$tests;reader=$record;arm_contract=$check;
     native_device_calls=0;attempt_scope=$scope;backup_entry_available=[bool]$Backup;maximum_nand_page_reads=$maximumReads;
     physical_device_acceptance=$false;windows_rom_wire_acceptance=$false;
     build_script_sha256=(Hash $PSCommandPath);kit_sha256=(Hash (Join-Path $kit 'kit.json'))}

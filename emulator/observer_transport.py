@@ -85,4 +85,4 @@ class ObservedRSP(RSP):
             raise RuntimeError(("hardware breakpoint", address, enabled, reply))
 
     def regs(self) -> dict[str, int]:
-        return {**{f"r{i}": self.reg(i) for i in range(16)}, "cpsr": self.reg(25)}
+        return self.core_registers()

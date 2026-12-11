@@ -23,7 +23,8 @@ static FILE* persistent[4];
 static unsigned live, peak, handles, open_calls, free_sectors = 4096;
 static unsigned dirty, host_owned, fail_alloc, fail_free, fail_close, absent;
 static unsigned write_calls, read_calls, fail_write, fail_read;
-static unsigned fail_persistent_close;
+static unsigned write_limit = 113, persistent_write_calls, persistent_write_bytes;
+static unsigned fail_persistent_close, fail_persistent_seek;
 static unsigned deny_preferred_cache, preferred_cache_bytes, preferred_denials, allocation_calls;
 static ax_i32 transient_error;
 static struct axp_stats preferred_stats, compact_stats;
@@ -133,6 +134,10 @@ static ax_status close_file(void* context, ax_i32 file) {
 }
 static ax_i32 seek_file(void* context, ax_i32 file, ax_i32 offset, ax_u32 origin) {
   assert(context == (void*)1 && origin == AX_SEEK_SET && offset >= 0);
+  if (file != 17 && fail_persistent_seek) {
+    --fail_persistent_seek;
+    return AX_E_IO;
+  }
   return fseek(stream(file), offset, SEEK_SET) ? AX_E_IO : offset;
 }
 static ax_i32 read_file(void* context, ax_i32 file, void* output, ax_u32 bytes) {
@@ -147,8 +152,12 @@ static ax_i32 write_file(void* context, ax_i32 file, const void* input, ax_u32 b
   assert(context == (void*)1 && handles);
   if (++write_calls == fail_write)
     return AX_E_IO;
-  if (bytes > 113)
-    bytes = 113;
+  if (write_limit && bytes > write_limit)
+    bytes = write_limit;
+  if (file != 17) {
+    ++persistent_write_calls;
+    persistent_write_bytes += bytes;
+  }
   return (ax_i32)fwrite(input, 1, bytes, stream(file));
 }
 static ax_status space(void* context, struct ax_storage_status* output) {
@@ -382,15 +391,66 @@ static void typed_history_migration(void) {
   assert(!cas_notebook_close(&book) && !handles && !live);
   assert(!remove(names[0]) && !remove(names[3]));
 }
+static void buffered_save_faults(void) {
+  struct cas_notebook book = {0};
+  assert(!cas_notebook_open(&book, &api));
+  for (unsigned i = 0; i < CAS_NOTEBOOK_COUNT; ++i) {
+    strcpy(value.expression, "0+1");
+    value.expression[0] = (char)('0' + i);
+    strcpy(value.answer, "1\n");
+    value.answer[0] = (char)('1' + i);
+    strcpy(definitions, "last=quote(1)\n");
+    definitions[11] = (char)('1' + i);
+    assert(!cas_notebook_append(&book, &value, definitions));
+  }
+  write_limit = 0;
+  unsigned before_calls = persistent_write_calls, before_bytes = persistent_write_bytes;
+  assert(!cas_notebook_save(&book) && book.generation == 1);
+  /* 8 complete 46-byte records: invalid header/body together, then commit. */
+  assert(persistent_write_calls - before_calls == 2 &&
+         persistent_write_bytes - before_bytes == 416);
+  assert(!cas_notebook_close(&book) && !live && !handles);
+  uint32_t committed = file_crc(names[1]);
+  for (unsigned failure = 1; failure <= 4; ++failure) {
+    assert(!cas_notebook_load(&book, &api) && book.generation == 1 && book.count == 8);
+    strcpy(value.expression, "1+1");
+    strcpy(value.answer, "2\n");
+    strcpy(definitions, "last=quote(2)\n");
+    assert(!cas_notebook_append(&book, &value, definitions));
+    if (failure == 4)
+      fail_persistent_seek = 1;
+    else {
+      /* The third case stops after a successful short prefix of the first
+       * combined write; its invalid header cannot publish a generation. */
+      write_limit = failure == 3 ? 113u : 0u;
+      fail_write = write_calls + (failure == 3 ? 2u : failure);
+    }
+    assert(cas_notebook_save(&book) == AX_E_IO && book.generation == 1);
+    fail_write = 0;
+    write_limit = 0;
+    assert(!fail_persistent_seek);
+    assert(!cas_notebook_close(&book) && !live && !handles);
+    assert(file_crc(names[1]) == committed);
+    assert(!cas_notebook_load(&book, &api) && book.generation == 1 && book.count == 8);
+    assert(!cas_notebook_recall_at(&book, 7, &recalled, restored, 1));
+    assert(!strcmp(recalled.expression, "7+1") && !strcmp(recalled.answer, "8\n") &&
+           !strcmp(restored, "last=quote(8)\n"));
+    assert(!cas_notebook_close(&book) && !live && !handles);
+  }
+  write_limit = 113;
+  assert(!remove(names[0]) && !remove(names[1]));
+}
 static void cache_working_set(void) {
   const struct axp_config config = {sizeof(config), CAS_NOTEBOOK_LOGICAL_BYTES, 512,
                                     CAS_NOTEBOOK_COUNT + 1u, 8192};
   assert(!axp_required_ram(&config, &preferred_cache_bytes));
   assert(preferred_cache_bytes > 2048 && preferred_cache_bytes <= 8192);
+  buffered_save_faults();
   for (unsigned small = 0; small < 2; ++small) {
     deny_preferred_cache = small;
     struct cas_notebook book = {0};
-    assert(!cas_notebook_open(&book, &api));
+    unsigned before_open = open_calls;
+    assert(!cas_notebook_open(&book, &api) && !temporary);
     for (unsigned i = 0; i < CAS_NOTEBOOK_COUNT; ++i) {
       memcpy(value.expression, "0+1", sizeof("0+1"));
       value.expression[0] = (char)('0' + i);
@@ -424,7 +484,8 @@ static void cache_working_set(void) {
     } else {
       assert(stats->cache_pages == CAS_NOTEBOOK_COUNT + 1u &&
              stats->allocated_ram_bytes == preferred_cache_bytes && !stats->page_reads &&
-             stats->page_writes == CAS_NOTEBOOK_COUNT + 1u);
+             !stats->page_writes && stats->dirty_pages == CAS_NOTEBOOK_COUNT + 1u);
+      assert(open_calls == before_open && !temporary && !handles);
       /* Preferred RAM is a cache, never a record-size limit. */
       memset(value.expression, '7', CAS_EXPRESSION_BYTES - 1u);
       value.expression[CAS_EXPRESSION_BYTES - 1u] = 0;
@@ -453,16 +514,24 @@ static void cache_working_set(void) {
   fail_alloc = 2;
   assert(cas_notebook_open(&book, &api) == AX_E_RESOURCE && !book.store && !book.api && !handles &&
          !live);
-  unsigned calls = allocation_calls;
+  unsigned calls = allocation_calls, opens = open_calls;
   transient_error = AX_E_IO;
-  assert(cas_notebook_open(&book, &api) == AX_E_IO && !book.store && !book.api && !handles &&
-         !live && allocation_calls == calls + 1u);
-  calls = allocation_calls;
+  assert(!cas_notebook_open(&book, &api) && book.store && !handles &&
+         live == preferred_cache_bytes && allocation_calls == calls + 1u && open_calls == opens);
+  strcpy(value.expression, "1+1");
+  strcpy(value.answer, "2\n");
+  strcpy(definitions, "last=quote(2)\n");
+  assert(!cas_notebook_append(&book, &value, definitions));
+  assert(axp_flush(book.store) == AX_E_IO && !handles && book.count == 1);
+  assert(!cas_notebook_recall_at(&book, 0, &recalled, restored, 1) &&
+         !strcmp(recalled.answer, value.answer));
   transient_error = AX_E_RESOURCE;
-  fail_free = 1;
-  assert(cas_notebook_open(&book, &api) == AX_E_RESOURCE && book.store && book.api == &api &&
-         !handles && live == preferred_cache_bytes && allocation_calls == calls + 1u);
+  assert(axp_flush(book.store) == AX_E_RESOURCE && !handles && allocation_calls == calls + 2u &&
+         live == preferred_cache_bytes);
   transient_error = 0;
+  fail_free = 1;
+  assert(cas_notebook_close(&book) == AX_E_IO && book.store && !handles &&
+         live == preferred_cache_bytes);
   assert(!cas_notebook_close(&book) && !book.store && !book.api && !handles && !live);
   /* Keep every existing long-record/fault position on the actual compact
    * fallback; admission to the preferred cache is denied, not simulated. */
