@@ -22,7 +22,8 @@ struct ax_archive_binding_snapshot {
 
 /* Owned, process-local join state. It contains no caller pointers and is not
  * a wire format. The identity fingerprint covers all semantic integer fields,
- * its wire hash, and exactly the declared name bytes, never struct padding.
+ * its wire hash, exactly the declared name bytes, and the owned preceding-slot
+ * index/token as three ordered little-endian words, never struct padding.
  * Callers must not modify that identity between these steps. No raw identity/
  * open buffer has to remain live after preparation returns successfully. */
 struct ax_archive_binding_join {

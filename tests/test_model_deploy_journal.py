@@ -24,7 +24,7 @@ from tools.usb_updater import ScsiEvent
 
 BINDINGS = {"model": "1" * 64, "updater": "2" * 64, "source": "3" * 64}
 SEED = {"source_sha256": "4" * 64, "copied_nand_sha256": "5" * 64}
-PROOF = journal.TargetProof(b"synthetic image receipt", b"synthetic Bootstrap receipt")
+PROOF = journal.TargetProof(b'{"schema":"synthetic"}', b"synthetic Bootstrap receipt")
 
 
 def synthetic_plan(base: bytes, target: bytes) -> DeltaPlan:
@@ -921,7 +921,7 @@ class TargetProofTests(unittest.TestCase):
                 forged = journal.TargetProof(journal.canonical(image), journal.canonical(bootstrap))
                 with (
                     self.subTest(revision=revision, field=field),
-                    patch.object(journal, "inspect", return_value=sections),
+                    patch("firmware.sb_gate.inspect", return_value=sections),
                     self.assertRaises(ValueError),
                 ):
                     journal.validate_target_proof(target, identity, forged)
@@ -931,7 +931,7 @@ class TargetProofTests(unittest.TestCase):
             target, identity, proof, sections = proof_fixture(revision)
             with (
                 self.subTest(revision=revision),
-                patch.object(journal, "inspect", return_value=sections),
+                patch("firmware.sb_gate.inspect", return_value=sections),
             ):
                 journal.validate_target_proof(target, identity, proof)
 
@@ -990,7 +990,7 @@ class TargetProofTests(unittest.TestCase):
                     image["build_receipt_sha256"] = "f" * 64
                 changed = journal.TargetProof(journal.canonical(image), raw_bootstrap)
                 with (
-                    patch.object(journal, "inspect", return_value=sections),
+                    patch("firmware.sb_gate.inspect", return_value=sections),
                     self.assertRaises(ValueError),
                 ):
                     journal.validate_target_proof(target, identity, changed)

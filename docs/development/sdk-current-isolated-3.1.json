@@ -1,0 +1,132 @@
+{
+  "status": "PASS",
+  "scope": "current97bb SDK example binary and two overlays rebuilt from standalone195-member source ZIP",
+  "archive_sha256": "bb879778c2027a36c6ef39d3673b5539f41875bb7af4da750581bc1c6cfa3dd7",
+  "source_commit": "bb6205264f14fb212f5032f643edddc884c22bf6",
+  "public_source_commit": "97bb3b3781c00853b0c091e6c978bd8f285a7749",
+  "byte_identical": {
+    "dist/paged-analysis-0.1.0.axf": {
+      "bytes": 18828,
+      "sha256": "970639f4c35b282a1cbaf9f9d76310497b46dc26b086ccc4dda20a3148df45e4"
+    },
+    "dist/Resources/PagedAnalysis/import.axrt": {
+      "bytes": 1068,
+      "sha256": "7398bd72f6919932a5d73ae8920f9e1d1d9852f61893411152e57309890c50f2"
+    },
+    "dist/Resources/PagedAnalysis/analyze.axrt": {
+      "bytes": 1084,
+      "sha256": "0241adb1a96649878ceceb00c21dde26640fc99fcb7d32c9d9fc8800e69fec79"
+    },
+    "supervisor/paged-analysis-0.1.0.elf": {
+      "bytes": 108096,
+      "sha256": "442439dbb63f3ed9f2c9e22bfcc2b6c7c80b1999b1fa602621ddcf4232cddeee"
+    },
+    "phases/import/import.elf": {
+      "bytes": 2372,
+      "sha256": "8bb11ede1ad311c042e59e3012b2d9b4c87c9ecd4bd84f0facd89ab994c82c00"
+    },
+    "phases/analyze/analyze.elf": {
+      "bytes": 4168,
+      "sha256": "83eae64acaec4c35c3cf3b4ca959bf70d8e079e875cf9e74b7cab16f56bf0d8a"
+    }
+  },
+  "original_os_execution": false,
+  "physical_device": false,
+  "cpp_reused_contract": {
+    "cpp17-sync-v1": {
+      "standalone_unpack_rebuilt": true,
+      "byte_identical_to_previously_passed_arm_contract": true,
+      "artifact": "cpp-hello-0.1.0.axf",
+      "bytes": 17160,
+      "sha256": "1f863967abfd5fdb6aa16e24ca41b25850ef3b25a2eca5e9b06f217c36576791"
+    },
+    "cpp17-workers-v1": {
+      "standalone_unpack_rebuilt": true,
+      "byte_identical_to_previously_passed_arm_contract": true,
+      "artifact": "cpp-sync-3.1.0.axf",
+      "bytes": 16128,
+      "sha256": "a37bc341e00c211770db8bcd9a5878ec8a779bb1ba1f72c5a6c33ae040c3a0c2"
+    }
+  },
+  "previous_cpp_contract": {
+    "sha256": "f9938db499716f52b04a75e2adedaf6ca54f186457a2c151d4254aed6191113f"
+  },
+  "schema": "aspex.sdk.current-isolated-qualification.v1",
+  "archive_bytes": 538622,
+  "archive_members": 195,
+  "public_sources": {
+    "sdk/examples/paged-analysis/README.md": "9e2483d3a33560ed7f56d09cbdfc31dc8ef7ef2a8496b7b713b5a2685c9a3812",
+    "sdk/examples/paged-analysis/analyze.c": "09a55d2aea1c7fdfffef432e380cf42a1fba910bf63900e5fee295298f88acdb",
+    "sdk/examples/paged-analysis/build_analysis.py": "567bf9d65b15cef9338dd278016cd446e7ea6fd66fd4ea80301077801547bfc3",
+    "sdk/examples/paged-analysis/check_analysis_arm.py": "c4ab3962f2b3a552a7cde3813f5c102c6e7598729121935ae4d893a76e26907b",
+    "sdk/examples/paged-analysis/import.c": "1bd63a7c6f3ec45caa34f7bac1e3145303828b27b8ddc8cb0dee1aea38c5adc4",
+    "sdk/examples/paged-analysis/main.c": "ade691ea15bf1a8882f7e58be0393acda21b94571a41fc8237e5f651a90c9b3c",
+    "sdk/examples/paged-analysis/manifest.json": "8f77e858251cc3c48386ffa452f4baf73490739e72a1687dcafc52bcb6ebea85",
+    "sdk/examples/paged-analysis/phase.h": "8fbf41d5842038c910912ab6dd122c5249c74b7fed36a9e688be913f9302e909",
+    "sdk/examples/paged-analysis/pipeline.c": "7edba9ef43775721e575da8c4a84115bec0be81484adb95aed73f7bee0b3c9d6",
+    "apps/app.ld": "43b1445805762d28f9cc99d0cf6990cab4bbe969e6e9ff6fd59850d6d5c9fdbe",
+    "apps/build.py": "d784b87305a72b5eea0b7ef0d1385edcfb3a5b28ad9c598dc0081789f72a3500",
+    "apps/src/common.h": "d3698e87112ad36371e49070c34197fda60c615a69a082ed735c8be6055e3044",
+    "runtime/tools/axf.py": "812e8616ceedf1eb8098308c4385bd98fefdff5279256439aa10a7bad2044d19",
+    "runtime/tools/icons.py": "d1bb90e7ddff3fff4549a539f4c1c38b73e5f7a421c647b53397c994d536d198",
+    "sdk/app.ld": "31563f6900c8d15365ec7a40504cf631cfea43192a3934b72d529e1b42de7aa7",
+    "sdk/build_libraries.py": "4b3030604c8faa0dad510cfa4537b404fbbcad280bcbffdc2b7d6b09f4f4b4b8",
+    "sdk/cpp_profile.py": "7dca913379f7564e6d2c0d382fc205ebc0f06de822d671f2ca2b4178400f6ddd",
+    "sdk/include/aspex_c_workers.h": "6f025a33ef1c4f770524c2e981a0f417a316c6894c2dc0b8d7f7e069c5106efb",
+    "sdk/include/aspex_cpp.hpp": "3bc2d704a47c87432c01f62054b834ffd7ef40a3a0138526dfa4a6828f027abb",
+    "sdk/include/aspex_display.h": "5d0e8061314a5109759eea8f1665c0e56c78bcadc7f1252af0359603a09f3d30",
+    "sdk/include/aspex_executable_memory_service.h": "e7c2e02168e5c745b358b5922e895c58bd1a064cd8dfe3ac806a2b57a745f6b0",
+    "sdk/include/aspex_graphics_service.h": "5012b566606fffc32d5ce01a706b77f34f7aafcfc92ade2c34e532c959747e53",
+    "sdk/include/aspex_hardware_service.h": "4c24e6c64c777dbe987dc4fecc474f8b17ff9476bbd4985e676b3cad41f007da",
+    "sdk/include/aspex_lcd.h": "a9cd6bdcde173030325afb0333e52b8373b25cebaee29dcc3b0fa83145e8264f",
+    "sdk/include/aspex_object_encoding.h": "2a7146029a867016ed2cbb0bb33a9df11b603ff794a2b82a8ad88d70d005e686",
+    "sdk/include/aspex_objects.h": "0975c981dd3c28a75d2418f4eb17b858ca22011faaba4414fd25ad3d23e2a8aa",
+    "sdk/include/aspex_paged.h": "498677e93fb2776518306459d25dd732ae753bb65fb4febd9e8e52b1ff05eacd",
+    "sdk/include/aspex_sdk.h": "aa270381a0a4b362c958e4a5f32a81377ca2fd630dcc8005acb371194bc53b0f",
+    "sdk/include/aspex_services.h": "cfdb85319beaadd2a7ae6da1858b9bdc7c6bea221bfcdb21b9ae35ca5b1f31a3",
+    "sdk/include/aspex_sync.hpp": "f0c8b1cfc2cbfb569b98f1fed870edc5420a99c1fc9f29ba041278fd63aadbeb",
+    "sdk/include/aspex_system_information_service.h": "6f48204901076bc85b5bc1acfde8a49d444e9340950b132781d1d4c6ebc4443c",
+    "sdk/include/aspex_text.h": "7ad87d98e16abba0c029e89bb42fb7d6ea76320a142296b46bcfc89989aa8476",
+    "sdk/include/aspex_text_service.h": "3004899d55a3ac4d027a48e8850bc47c0c88947614b29dde3848cfd8547e3e47",
+    "sdk/include/aspex_threads.h": "6ba305569ddf94671286c71fbee96e2fa40d8662f1da582b9a73d91a320a476e",
+    "sdk/include/aspex_transient_service.h": "098047d2ed5f08bbfea580ce27bc44e246a3c52214567a3b9b88edf78e4df130",
+    "sdk/include/aspex_unicode.h": "5f84d203aba6115c24a5b34ad8866a74dfd9123bf5b56361281aff78a3c18a53",
+    "sdk/include/ax_mathdoc.h": "b0d0d3f1cd327991c543ca2bb2ec68e8915e4c3b2105d8c38e82d64c4bfe415e",
+    "sdk/include/ax_mathedit.h": "1587817794c6132eadfff1b0668845860c835a53fbe7c956ecde0bc2f2f2e5cf",
+    "sdk/include/ax_mathui.h": "7ff1b6ab49eacf2b23ec9f9a00986cffbe65990dd6abce0244e6a474dd3bd70a",
+    "sdk/include/ax_object_reader.h": "4b7bd6638d4abd97813037bc1d85fa0ad497bad2758a116d3830997191372cd9",
+    "sdk/include/ax_overlay.h": "eddbd4c79df49f8809cafb9841e337d697555ce5c953b1cb0ce760549e15b9ed",
+    "sdk/include/ax_softgfx.h": "f9d4a85ced2889c5773daec315c1114aa411888f46ab0ad2597f2604736ba421",
+    "sdk/include/ax_sync.h": "e4f56b56d317ec7c579f11b18ffbd66fcad5821e6fc9fd498ee74fb26c8a4427",
+    "sdk/include/ax_ui.h": "f6b310f70c47f96bcfa1a1f58fe0ff956dbd8900c6a1fda0f5353294573c4ccb",
+    "sdk/src/ax_overlay.c": "61475d66e05160b88f07b79d13b1c38af8b65a16cb0d0ca61ab5ac29b0355780",
+    "sdk/src/ax_ui.c": "6d406ef2621e78f3000155a147dd0b66bfa5264c7b28b4f90084272563769e5f",
+    "sdk/src/c_worker_arena.h": "4cd104e779f441c2701264bff4fbf27ab6e80d27413dfbfbb153e837172d733b",
+    "sdk/src/newlib_port.c": "119ce1bac8b3cf78e561db40525f01525344fa554fc343e4bfbb2a8bb55a5eb6",
+    "sdk/src/newlib_threads_internal.h": "f58f971a2b9e70baa32c88fa0d03ac2c7bcabc4b365f986e1686b66394363261",
+    "sdk/src/paged.c": "dd14f8c44832570d855250784ba00698507c3791a20a9932fd7409948755729f",
+    "sdk/src/paged_api.c": "237e275ab443053811e9ba4a39feb84bc5a687aa2eb2d158b8bbe8c773ae518f",
+    "services/include/aspex.h": "a8eae44105f1d70c523bffc90ca77eabf51b65c945b84b9f2717cbab6afb9137",
+    "tools/arm_image.py": "7c74e63a47a16070b23c414c6cc48861cbac049094dd8f180c92b17472f3d1dc",
+    "sdk/build_overlay.py": "a58b866ae826bbd132d0595a6e48faff074f969758099cfe8c34eebab9b52025",
+    "sdk/overlay.ld": "f485e6b61ce6c522d273894e39136520fc240b4ef3c4dfd5a09231e580b0556b",
+    "services/include/ax_decimal.h": "10fbdc1cedabc0b74684396538d12b853c55a6dd3bc510b639ebf8c824d68940",
+    "services/include/ax_transfer.h": "6580e90b92f906a13b42f0e280c993e1a9aa5dac93532389768e623a3c8bdaf9",
+    "services/include/graphics19148.h": "0bd52915a4002a2e6388fdf590b4b1bcc942cf9311506304b5a85abf6e3c42ad",
+    "services/include/graphics_services.h": "c6d3361933c4ed4eabfdcdc95d067b8ecfa334959170b46c73101082f59b3de5",
+    "services/include/hardware.h": "c8160a86ae3e680b0759bdb1348759d69346fe42c5328b88c4383eb21aed146f",
+    "services/include/lcd19148.h": "bc32b181542ce88138e00477793a7972b38aa7e2968b0c091b50048187578786",
+    "services/include/objects.h": "a9262925227cb5488b1dfe7b43b703218e1f53909404a37bfc6451462194075f",
+    "services/include/stock17818_profile.h": "6049b5b9989f2f3158b49aa925641522fd5d1eba09dd38010f527e5d5964bcbb",
+    "services/include/stock19148_profile.h": "d4377d1cb688733eacea11dea66112f49728e5e55f446d150db7b16f7521b745",
+    "services/include/stock_assembly_profile.h": "b83e1af0113cc7aa460ccbd3790eb8cc684d8021889aed254fdfe73bf9578c6e",
+    "services/include/stock_profile.h": "d5a0b7ed34df7ff91a8c73fa9610952b798dddceb0729f726200f497458e026f",
+    "services/include/stock_services.h": "69076fe0126bf7896b5017c299a788bf8f1caaa79eeeb36701691d4f0aaf6368",
+    "services/include/system_services.h": "dcee3c7369a191391e8541f4cf3b840bdfe979058a9e3f2548dcc0de5d80db7c",
+    "services/include/text19148.h": "2e9e85565d4284d6e19927a49265d1cc6c514c04e4c2b3bfd36761b8102acc09",
+    "services/include/text_services.h": "aa353dedfe8d77811d489e9fa8fc725ebe991c58695d56f85a3a4c8d389f7451",
+    "services/include/threads.h": "6bf4240a0137c1e0d3a99407ef480bd08d1a8012eeb83e12b0b9e65b94cac130",
+    "tools/axrt.py": "4dfb3cea7839acc42ceb5074a77493ccbd9604e47ea02fda292a762156141d0c"
+  },
+  "source_zip_is_final_release_asset": false
+}

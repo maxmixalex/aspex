@@ -250,8 +250,12 @@ class NativeArchiveV3(unittest.TestCase):
             )
             self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
         self.assertTrue(self.c_accept(frames))
-        self.assertEqual(self.codec.fixture_join_bytes(), 104)
-        self.assertEqual(self.codec.fixture_writer_bytes(), 796)
+        # v4 retains the v3 state and adds the previous raw-slot index/token
+        # (three words), then one writer word identifying a nested scope.
+        self.assertEqual(self.codec.fixture_join_bytes(), 104 + 3 * ctypes.sizeof(ctypes.c_uint32))
+        self.assertEqual(
+            self.codec.fixture_writer_bytes(), 796 + 4 * ctypes.sizeof(ctypes.c_uint32)
+        )
 
     def test_external_copy_and_verify_preserve_binding_evidence(self) -> None:
         stream, complete = finish(fixture())

@@ -32,12 +32,25 @@ static void digest(const void* data, uint32_t bytes, uint8_t output[32]) {
   ax_sha256_update(&hash, data, bytes);
   ax_sha256_end(&hash, output);
 }
-static int identity_digest(const struct ax_archive_v2_identity* id, uint8_t output[32]) {
+static int identity_digest(const struct ax_archive_v2_identity* id,
+                           const struct ax_archive_binding_join* joined, uint8_t output[32]) {
   if (id->long_bytes > sizeof id->long_name || id->alias_bytes > sizeof id->alias_name)
     return 0;
-  const uint32_t fields[] = {id->ordinal,    id->size,          id->attributes,   id->sfn_slot,
-                             id->slot_count, id->boundary_kind, id->chain_status, id->token_low,
-                             id->token_high, id->long_bytes,    id->alias_bytes,  id->lfn_reason};
+  const uint32_t fields[] = {id->ordinal,
+                             id->size,
+                             id->attributes,
+                             id->sfn_slot,
+                             id->slot_count,
+                             id->boundary_kind,
+                             id->chain_status,
+                             id->token_low,
+                             id->token_high,
+                             id->long_bytes,
+                             id->alias_bytes,
+                             id->lfn_reason,
+                             joined->previous_index,
+                             joined->previous[0],
+                             joined->previous[1]};
   struct ax_sha256 hash;
   ax_sha256_begin(&hash);
   for (uint32_t i = 0; i < sizeof fields / sizeof fields[0]; ++i) {
@@ -103,13 +116,13 @@ int32_t ax_archive_binding_join_identity(const void* data, uint32_t bytes,
     return status;
   struct ax_archive_binding_join joined = {0};
   copy(joined.raw_sfn, (const uint8_t*)data + 112u, 32);
-  if (!identity_digest(&id, joined.identity_fingerprint))
-    return AX_ARCHIVE_V2_E_FORMAT;
   if (id.sfn_slot && id.slot_count > 1) {
     joined.previous[0] = get32((const uint8_t*)data + 152);
     joined.previous[1] = get32((const uint8_t*)data + 156);
     joined.previous_index = get32((const uint8_t*)data + 144);
   }
+  if (!identity_digest(&id, &joined, joined.identity_fingerprint))
+    return AX_ARCHIVE_V2_E_FORMAT;
   joined.stage = 1;
   copy(identity, &id, sizeof id);
   copy(output, &joined, sizeof joined);
@@ -118,7 +131,7 @@ int32_t ax_archive_binding_join_identity(const void* data, uint32_t bytes,
 static int same_identity(const struct ax_archive_v2_identity* identity,
                          const struct ax_archive_binding_join* joined) {
   uint8_t fingerprint[32];
-  return identity_digest(identity, fingerprint) &&
+  return identity_digest(identity, joined, fingerprint) &&
          same(fingerprint, joined->identity_fingerprint, sizeof fingerprint);
 }
 int32_t ax_archive_binding_join_open(const void* data, uint32_t bytes,

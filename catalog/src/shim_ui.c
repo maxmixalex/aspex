@@ -133,6 +133,37 @@ static struct ax_stock_app* app_at(uint32_t index) {
       *(struct ax_stock_app***)(manager + (*(uint32_t*)(manager + 0x374) ? 0x178 : 0x1c));
   return apps ? apps[index] : 0;
 }
+void ax_catalog_refresh_view(void) {
+  uint8_t* manager = stock_manager();
+  void* surface = ax_catalog_stock_surface();
+  if (!manager || !surface)
+    return;
+  uint8_t* widget = ((void* (*)(void*))AX_STOCK(UI_CURRENT_CHOOSE))(surface);
+  if (!widget || *(const void**)(widget + 0xB8) != (const void*)AX_STOCK(CATALOG_VIEW_DESCRIPTOR))
+    return;
+  uint32_t count = *(uint32_t*)(manager + 0x370), cached = *(uint32_t*)(widget + 0x78);
+  uint32_t mode = *(uint32_t*)(manager + 0x374);
+  if (count == cached || mode > 2)
+    return;
+  /* A cold-restored original widget may predate the platform registration.
+   * Its 412-byte original layout is sufficient here: do not read our extended
+   * allocation's optional cache tail. Preserve the selected original object
+   * while rebuilding a stale sorted directory with the original UI routine. */
+  uint32_t selected = *(uint32_t*)(widget + 0x64);
+  struct ax_stock_app* app = selected < cached ? app_at(selected) : 0;
+  if (mode) {
+    ((void (*)(void))AX_STOCK(CATALOG_SORT))();
+    if (app)
+      for (uint32_t index = 0; index < count; ++index)
+        if (app_at(index) == app) {
+          *(uint32_t*)(widget + 0x64) = index;
+          break;
+        }
+  }
+  /* This recalculates the live row count, visible rows, scroll indicator and
+   * selection bounds together. It neither reloads an App nor opens a file. */
+  ((void (*)(void*))AX_STOCK(CATALOG_ROWS_REFRESH))(widget);
+}
 static const uint8_t* icon_field(const struct ax_catalog_body* body, uint32_t* width,
                                  uint32_t* height) {
   if (!body)
@@ -221,11 +252,13 @@ int ax_catalog_draw_row(void* widget, uint32_t index, uintptr_t opaque2, uintptr
   else if (body->app_id != AX_PLATFORM_APP_ID && runtime_state(widget) != AX_BOOT_ACTIVE)
     n = append_ascii(label, 0, "NO RT");
   else {
-    n = append_number(label, 0, body->app_version >> 16);
+    uint32_t version =
+        body->app_id == AX_PLATFORM_APP_ID ? AX_PLATFORM_DISPLAY_VERSION : body->app_version;
+    n = append_number(label, 0, version >> 16);
     label[n++] = '.';
-    n = append_number(label, n, (body->app_version >> 8) & 255u);
+    n = append_number(label, n, (version >> 8) & 255u);
     label[n++] = '.';
-    n = append_number(label, n, body->app_version & 255u);
+    n = append_number(label, n, version & 255u);
     label[n] = 0;
   }
   (void)n;

@@ -104,6 +104,7 @@ class PhysicalTransactionTests(unittest.TestCase):
             "terminal_admission_sha256",
             "terminal_usb_receipt_sha256",
             "user_archive_receipt_sha256",
+            "predeployment_review_sha256",
         )
         bindings = dict.fromkeys(fields, "a" * 64)
         restored: dict[str, object] = dict(bindings)
@@ -111,6 +112,19 @@ class PhysicalTransactionTests(unittest.TestCase):
         backup, archive = Mock(), Mock()
         with self.assertRaisesRegex(ValueError, "retained complete"):
             restoration_guard(backup, None, restored, bindings)
+        without_review = {
+            key: value for key, value in restored.items() if key != "predeployment_review_sha256"
+        }
+        with self.assertRaisesRegex(ValueError, "independently selected predeployment review"):
+            restoration_guard(backup, archive, without_review, bindings, expected_span_bytes=16384)
+        with self.assertRaisesRegex(ValueError, "independent physical admission"):
+            restoration_guard(
+                backup,
+                archive,
+                restored,
+                {**bindings, "predeployment_review_sha256": "b" * 64},
+                expected_span_bytes=16384,
+            )
         archive.verify.return_value = {"receipt_sha256": "b" * 64}
         with self.assertRaisesRegex(ValueError, "retained user archive"):
             restoration_guard(backup, archive, restored, bindings, expected_span_bytes=16384)
@@ -127,6 +141,38 @@ class PhysicalTransactionTests(unittest.TestCase):
                 Host(ENDPOINT, api, BINDINGS, guard, EventJournal(path / "trace"), record, api)
             self.assertFalse(media.writes)
             self.assertFalse(media.events)
+        backup.check.assert_called()
+
+    def test_finalizer_archive_guard_precedes_transport_and_remains_live(self) -> None:
+        finalizer = {
+            "finalizer_admission_sha256": "a" * 64,
+            "user_archive_receipt_sha256": "b" * 64,
+        }
+        bindings = {**finalizer, "predeployment_review_sha256": "c" * 64}
+        backup, archive = Mock(), Mock()
+        with self.assertRaisesRegex(ValueError, "retained complete"):
+            restoration_guard(backup, None, None, bindings, finalizer=finalizer)
+        with self.assertRaisesRegex(ValueError, "independent physical bindings"):
+            restoration_guard(
+                backup,
+                archive,
+                None,
+                {**bindings, "user_archive_receipt_sha256": "d" * 64},
+                finalizer=finalizer,
+            )
+        archive.verify.return_value = {"receipt_sha256": "b" * 64}
+        guard = restoration_guard(backup, archive, None, bindings, finalizer=finalizer)
+        archive.verify.assert_called_once_with("b" * 64)
+        with fixture() as (record, media, _, _, path):
+            api = NativeBoundary(record, media)
+            (path / "trace").mkdir()
+            host = Host(ENDPOINT, api, BINDINGS, guard, EventJournal(path / "trace"), record, api)
+            archive.check.side_effect = OSError("Cleanup archive changed")
+            with self.assertRaisesRegex(OSError, "Cleanup archive changed"):
+                host.scsi(bytes.fromhex("c005") + bytes(14), 2)
+            self.assertFalse(media.events)
+            self.assertFalse(media.writes)
+            host.close()
         backup.check.assert_called()
 
     def host(self, record: j.Journal, media: Media, path: Path) -> tuple[Host, NativeBoundary]:

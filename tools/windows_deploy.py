@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Protocol
 
 from firmware.delta_image import SECTOR_BYTES, plan
@@ -14,6 +14,7 @@ from tools.model_deploy_journal import (
     NativeCompletion,
     TargetProof,
     execute,
+    finalizer_installation,
     inventory,
     sha,
     validate_target_proof,
@@ -44,27 +45,53 @@ def restoration_guard(
     bindings: dict[str, str],
     *,
     expected_span_bytes: int | None = None,
+    finalizer: Mapping[str, object] | None = None,
 ) -> Callable[[], None]:
-    """A complete retained user archive is mandatory for exact-stock writes."""
-    if restored is None:
+    """Retain the complete archive during cleanup deployment and stock restoration."""
+    if restored is None and finalizer is None:
         if archive is not None:
-            raise ValueError("A removal archive is only used by exact-stock restoration")
+            raise ValueError(
+                "A user archive is only used by finalizer cleanup or stock restoration"
+            )
         return backup.check
+    if restored is not None and finalizer is not None:
+        raise ValueError("Finalizer installation and stock restoration are separate stages")
     if archive is None:
-        raise ValueError("Stock restoration requires a retained complete user archive")
-    if expected_span_bytes is None or restored.get("span_bytes") != expected_span_bytes:
-        raise ValueError("Stock restoration must cover the complete independently verified span")
-    for key in (
-        "terminal_evidence_sha256",
-        "terminal_admission_sha256",
-        "terminal_usb_receipt_sha256",
-        "user_archive_receipt_sha256",
-    ):
-        if restored.get(key) != bindings.get(key):
-            raise ValueError("Restoration proof differs from the independent physical admission")
-    expected = str_value(restored["user_archive_receipt_sha256"])
+        raise ValueError("Cleanup or stock restoration requires a retained complete user archive")
+    if finalizer is not None:
+        if (
+            set(finalizer) != {"finalizer_admission_sha256", "user_archive_receipt_sha256"}
+            or not bindings.get("predeployment_review_sha256")
+            or any(bindings.get(key) != value for key, value in finalizer.items())
+        ):
+            raise ValueError(
+                "Finalizer admission and archive differ from independent physical bindings"
+            )
+        expected = str_value(finalizer["user_archive_receipt_sha256"])
+    else:
+        assert restored is not None
+        if restored.get("predeployment_review_sha256") is None:
+            raise ValueError(
+                "Stock restoration lacks its independently selected predeployment review"
+            )
+        if expected_span_bytes is None or restored.get("span_bytes") != expected_span_bytes:
+            raise ValueError(
+                "Stock restoration must cover the complete independently verified span"
+            )
+        for key in (
+            "terminal_evidence_sha256",
+            "terminal_admission_sha256",
+            "terminal_usb_receipt_sha256",
+            "user_archive_receipt_sha256",
+            "predeployment_review_sha256",
+        ):
+            if restored.get(key) != bindings.get(key):
+                raise ValueError(
+                    "Restoration proof differs from the independent physical admission"
+                )
+        expected = str_value(restored["user_archive_receipt_sha256"])
     if archive.verify(expected).get("receipt_sha256") != expected:
-        raise ValueError("The retained user archive differs from the terminal transaction")
+        raise ValueError("The retained user archive differs from the cleanup transaction")
 
     def check() -> None:
         backup.check()
@@ -201,7 +228,12 @@ def prepare(
         raise ValueError("Image identity differs")
     proposed = plan(base, target)
     restored_span = validate_target_proof(
-        target, proposed["target"], proof, base=base, context="windows"
+        target,
+        proposed["target"],
+        proof,
+        base=base,
+        context="windows",
+        predeployment_review_sha256=bindings.get("predeployment_review_sha256"),
     )
     if proposed["target"]["revision"] != selected["revision"]:
         raise ValueError("Revision differs")
@@ -217,6 +249,7 @@ def prepare(
         restore_archive,
         decode_object(proof.image_receipt) if restored_span is not None else None,
         bindings,
+        finalizer=finalizer_installation(proof),
         expected_span_bytes=(
             int_value(saved.get("restore_span_bytes", selected.get("restore_span_bytes")))
             if restored_span is not None
@@ -282,6 +315,11 @@ def deploy(
         restore_archive,
         object_value(document["stock_restoration"]) if "stock_restoration" in document else None,
         bindings,
+        finalizer=(
+            object_value(document["finalizer_installation"])
+            if "finalizer_installation" in document
+            else None
+        ),
         expected_span_bytes=(
             int_value(saved.get("restore_span_bytes", selected.get("restore_span_bytes")))
             if "stock_restoration" in document

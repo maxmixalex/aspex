@@ -140,6 +140,61 @@ class StockRestoreTests(unittest.TestCase):
                     context="windows",
                 )
 
+    def test_physical_restore_requires_preserved_qualification_and_external_review(self) -> None:
+        candidate = {
+            **self.candidate,
+            "schema": "aspex.finalizer.native-image.v1",
+            "model_only": False,
+        }
+        with self.firmware():
+            with self.assertRaisesRegex(ValueError, "Independent predeployment review"):
+                restore.create(
+                    self.base,
+                    self.target,
+                    restore.canonical(candidate),
+                    self.package,
+                    self.usb,
+                    maximum_image_bytes=16384,
+                    context="windows",
+                )
+            with self.assertRaises((ValueError, TypeError)):
+                restore.create(
+                    self.base,
+                    self.target,
+                    restore.canonical(candidate),
+                    self.package,
+                    self.usb,
+                    maximum_image_bytes=16384,
+                    context="windows",
+                    predeployment_review_sha256="a" * 64,
+                )
+            with patch("finalizer.qualification.validate_candidate") as qualification:
+                receipt, evidence = restore.create(
+                    self.base,
+                    self.target,
+                    restore.canonical(candidate),
+                    self.package,
+                    self.usb,
+                    maximum_image_bytes=16384,
+                    context="windows",
+                    predeployment_review_sha256="a" * 64,
+                )
+                qualification.assert_called_once_with(candidate, parse(self.package), "a" * 64)
+                self.assertEqual(decode_object(receipt)["predeployment_review_sha256"], "a" * 64)
+                with self.assertRaisesRegex(ValueError, "Independent predeployment review"):
+                    restore.validate(self.base, self.target, receipt, evidence, context="windows")
+                self.assertEqual(
+                    restore.validate(
+                        self.base,
+                        self.target,
+                        receipt,
+                        evidence,
+                        context="windows",
+                        predeployment_review_sha256="a" * 64,
+                    )["span_bytes"],
+                    16384,
+                )
+
     def test_incomplete_or_changed_terminal_evidence_rejected(self) -> None:
         with self.firmware():
             proof = self.proof()

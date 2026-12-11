@@ -38,6 +38,7 @@ class ReadKit:
     endpoint: Endpoint
     admission: Admission
     restoration_config: Path | None = None
+    predeployment_review_sha256: str | None = None
 
 
 def load_kit(path: Path, expected_sha256: str) -> ReadKit:
@@ -68,7 +69,14 @@ def load_kit(path: Path, expected_sha256: str) -> ReadKit:
     candidate = bounded_file(image / "candidate.json", 1024 * 1024)
     if sha(candidate) != digest_string(bindings.get("candidate_receipt_sha256")):
         raise ValueError("The read kit's immutable image receipt differs")
-    admission = exact_image(image, image_hash, image_name=image_name, physical=True)
+    review_hash = digest_string(bindings.get("predeployment_review_sha256"))
+    admission = exact_image(
+        image,
+        image_hash,
+        image_name=image_name,
+        physical=True,
+        predeployment_review_sha256=review_hash,
+    )
     revision = int_value(document.get("revision"))
     if (
         revision != admission.code["firmware_revision"]
@@ -94,7 +102,15 @@ def load_kit(path: Path, expected_sha256: str) -> ReadKit:
             raise ValueError("The optional restoration configuration must be a direct kit member")
         restoration_config = path.parent / name
     return ReadKit(
-        path, expected, image, image_name, image_hash, endpoint, admission, restoration_config
+        path,
+        expected,
+        image,
+        image_name,
+        image_hash,
+        endpoint,
+        admission,
+        restoration_config,
+        review_hash,
     )
 
 

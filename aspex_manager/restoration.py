@@ -49,6 +49,8 @@ def prepare_proof(
         selected["revision"] != kit.admission.code["firmware_revision"]
         or endpoint.port_sha256 != kit.endpoint.port_sha256
         or selected.get("backup_kind") != "existing-user-backup"
+        or kit.predeployment_review_sha256 is None
+        or bindings.get("predeployment_review_sha256") != kit.predeployment_review_sha256
     ):
         raise ValueError(
             "The restoration kit, retained original backup, revision or physical port differs"
@@ -89,6 +91,7 @@ def prepare_proof(
             files,
             maximum_image_bytes=maximum,
             context="windows",
+            predeployment_review_sha256=kit.predeployment_review_sha256,
         )
     facts = decode_object(receipt)
     for key in (
@@ -96,6 +99,7 @@ def prepare_proof(
         "terminal_admission_sha256",
         "terminal_usb_receipt_sha256",
         "user_archive_receipt_sha256",
+        "predeployment_review_sha256",
     ):
         if facts[key] != bindings.get(key):
             raise ValueError(

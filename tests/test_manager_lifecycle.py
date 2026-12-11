@@ -60,6 +60,7 @@ class ReadKitTests(unittest.TestCase):
                 "backup_receipt_sha256": "b" * 64,
                 "physical_profile_sha256": sha(b"profile"),
                 "transport_source_sha256": "d" * 64,
+                "predeployment_review_sha256": "e" * 64,
             },
         }
 
@@ -74,7 +75,11 @@ class ReadKitTests(unittest.TestCase):
         ):
             result = lifecycle.load_kit(path, sha(raw))
         image.assert_called_once_with(
-            self.image, "c" * 64, image_name="finalizer.sb", physical=True
+            self.image,
+            "c" * 64,
+            image_name="finalizer.sb",
+            physical=True,
+            predeployment_review_sha256="e" * 64,
         )
         return result
 
@@ -145,8 +150,8 @@ class ReadKitTests(unittest.TestCase):
         }
         (self.image / "candidate.json").write_text(json.dumps(receipt))
         with (
-            patch("aspex_manager.recovery.parse", return_value=self.admission),
-            patch("aspex_manager.recovery.inspect") as inspect,
+            patch("finalizer.qualification.parse", return_value=self.admission),
+            patch("finalizer.qualification.inspect") as inspect,
         ):
             with self.assertRaisesRegex(ValueError, "exact finalizer admission"):
                 exact_image(self.image, sha(raw), image_name="finalizer.sb", physical=True)

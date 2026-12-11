@@ -270,6 +270,30 @@ class SelectionTests(unittest.TestCase):
                     desktop.perform({"action": "updater-inspect"})
                 self.assertEqual(run.call_count, 1)
 
+    def test_inspection_launcher_rejects_other_api_actions_before_device_access(self) -> None:
+        desktop = Desktop(None, inspection_kit=(Path("permit.json"), "a" * 64, Path("backup")))
+        with (
+            patch("aspex_manager.web.connect") as connect,
+            patch("aspex_manager.web.run_deployment") as deploy,
+        ):
+            for action in (
+                "probe",
+                "backup",
+                "install",
+                "updater-prepare",
+                "updater-deploy",
+                "updater-select",
+                "updater-new",
+                "lifecycle-collect",
+            ):
+                with (
+                    self.subTest(action=action),
+                    self.assertRaisesRegex(ValueError, "reviewed read-only inspection"),
+                ):
+                    desktop.perform({"action": action})
+            connect.assert_not_called()
+            deploy.assert_not_called()
+
     def test_retained_raw_and_sb_hashes_are_checked_without_provenance(self) -> None:
         selected = inspection.Selection(
             Path("permit"), "a" * 64, 17818, "b" * 64, sha(b"raw-data"), sha(b"original")

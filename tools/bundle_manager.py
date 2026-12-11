@@ -62,6 +62,7 @@ RECOVERY_HOST_FILES = (
     "finalizer/name_evidence.py",
     "migration/terminal_receipt.py",
     "firmware/sb_gate.py",
+    "firmware/qualify_runtime.py",
     "tools/stock_restore.py",
 )
 EXCLUDED_MODULES = (

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import tempfile
@@ -17,6 +18,150 @@ from tools.windows_updater_worker import UnconfirmedWorkerExitError, WindowsRead
 
 
 class DeploymentEntryTests(unittest.TestCase):
+    def test_maintenance_launcher_prefills_existing_inputs_without_device_action(self) -> None:
+        args = [
+            "--no-browser",
+            "--deployment-config",
+            "config.json",
+            "--deployment-admission",
+            "read.json",
+            "--deployment-admission-sha256",
+            "a" * 64,
+            "--deployment-backup",
+            "backup",
+        ]
+        with (
+            patch("aspex_manager.web.serve", return_value=0) as serve,
+            patch("aspex_manager.web.connect") as connect,
+            patch("aspex_manager.web.run_deployment") as run,
+        ):
+            self.assertEqual(main(args), 0)
+            serve.assert_called_once_with(
+                None,
+                open_browser=False,
+                read_kit=None,
+                inspection_kit=None,
+                deployment_inputs=(
+                    Path("config.json"),
+                    Path("read.json"),
+                    "a" * 64,
+                    Path("backup"),
+                ),
+            )
+            connect.assert_not_called()
+            run.assert_not_called()
+        for extra in (
+            ["--model", "missing-model.json"],
+            [
+                "--inspection-kit",
+                "inspect.json",
+                "--inspection-kit-sha256",
+                "b" * 64,
+                "--inspection-backup",
+                "backup",
+            ],
+            [
+                "--read-kit",
+                "read-kit.json",
+                "--read-kit-sha256",
+                "c" * 64,
+                "--read-kit-backup",
+                "archive",
+            ],
+            ["probe"],
+        ):
+            with (
+                self.subTest(extra=extra),
+                patch("aspex_manager.web.serve") as serve,
+                redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(main(args + extra), 1)
+                serve.assert_not_called()
+        with patch("aspex_manager.web.serve") as serve, redirect_stderr(io.StringIO()):
+            self.assertEqual(main(["--deployment-config", "config.json"]), 1)
+            serve.assert_not_called()
+
+    def test_preselected_read_inputs_are_cleared_after_preparation(self) -> None:
+        inputs = (Path("config.json"), Path("read.json"), "a" * 64, Path("backup"))
+        desktop = Desktop(None, deployment_inputs=inputs)
+        selected = desktop.snapshot()["deployment_inputs"]
+        self.assertEqual(
+            selected,
+            {
+                "config": "config.json",
+                "admission": "read.json",
+                "admission_sha256": "a" * 64,
+                "backup": "backup",
+            },
+        )
+        self.assertEqual(desktop.job["state"], "idle")
+        with self.assertRaisesRegex(ValueError, "Choose one physical"):
+            Desktop(
+                None, read_kit=(Path("kit"), "b" * 64, Path("archive")), deployment_inputs=inputs
+            )
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch("aspex_manager.web.run_deployment", return_value={"job_sha256": "b" * 64}) as run,
+        ):
+            desktop.output = Path(temporary)
+            assert isinstance(selected, dict)
+            desktop.perform({"action": "updater-prepare", **selected})
+            self.assertIsNone(desktop.deployment_inputs)
+            self.assertEqual(run.call_args.args[:4], inputs)
+            self.assertIsNone(run.call_args.kwargs["job_sha256"])
+
+    def test_uploaded_saved_result_reuses_only_matching_supplied_write_review(self) -> None:
+        inputs = (Path("config.json"), Path("write.json"), "a" * 64, Path("backup"))
+        transaction = {
+            "config": "config.json",
+            "backup": "backup",
+            "journal": "journal",
+            "job_sha256": "b" * 64,
+        }
+        saved = {
+            "schema": "aspex.windows.deployment-prepared.v1",
+            "job_sha256": "b" * 64,
+            "transaction": transaction,
+        }
+        request: dict[str, object] = {
+            "action": "updater-select",
+            "data": base64.b64encode(json.dumps(saved).encode()).decode(),
+        }
+        for operation, selected_hash in (
+            ("install-or-update", "b" * 64),
+            ("inspect-system-replicas", None),
+            ("install-or-update", "c" * 64),
+        ):
+            desktop = Desktop(None, deployment_inputs=inputs)
+            admitted = {"operation": operation, "job_sha256": selected_hash}
+            with (
+                self.subTest(operation=operation, selected_hash=selected_hash),
+                patch(
+                    "aspex_manager.web.reviewed_selection",
+                    return_value=({}, None, {}, None, admitted),
+                ) as review,
+                patch("aspex_manager.web.run_deployment") as run,
+            ):
+                if selected_hash == "c" * 64:
+                    with self.assertRaisesRegex(ValueError, "different saved transaction"):
+                        desktop.perform(request)
+                    self.assertIsNone(desktop.deployment)
+                else:
+                    result = desktop.perform(request)
+                    assert isinstance(result, dict)
+                    self.assertEqual(desktop.deployment, transaction)
+                    if operation == "install-or-update":
+                        self.assertEqual(
+                            result["admission_selection"],
+                            {"admission": "write.json", "admission_sha256": "a" * 64},
+                        )
+                    else:
+                        self.assertNotIn("admission_selection", result)
+                review.assert_called_once_with(Path("config.json"), Path("write.json"), "a" * 64)
+                run.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "too large"):
+            Desktop(None).perform({"action": "updater-select", "data": "A" * (2 * 1024 * 1024 + 1)})
+
     def test_cli_passes_exact_job_and_paths(self) -> None:
         args = [
             "updater-deploy",
@@ -176,6 +321,71 @@ class DeploymentEntryTests(unittest.TestCase):
             )
             self.assertNotEqual(run.call_args.args[5], first_trace)
             self.assertEqual(run.call_args.kwargs, {"job_sha256": "b" * 64})
+
+    def test_new_selection_clears_backend_fallback_without_deleting_transaction(self) -> None:
+        desktop = Desktop(None)
+        with tempfile.TemporaryDirectory() as temporary:
+            journal = Path(temporary) / "job.json"
+            journal.write_bytes(b"existing immutable transaction")
+            desktop.deployment = {
+                "config": "old.json",
+                "backup": "old-backup",
+                "journal": temporary,
+                "job_sha256": "a" * 64,
+            }
+            with patch("aspex_manager.web.run_deployment") as run:
+                result = desktop.perform({"action": "updater-new"})
+                self.assertIsNone(desktop.deployment)
+                self.assertEqual(journal.read_bytes(), b"existing immutable transaction")
+                with self.assertRaisesRegex(ValueError, "Select the config"):
+                    desktop.perform(
+                        {
+                            "action": "updater-deploy",
+                            "admission": "write.json",
+                            "admission_sha256": "b" * 64,
+                        }
+                    )
+                run.assert_not_called()
+            assert isinstance(result, dict)
+            self.assertTrue(result["transaction_selection_cleared"])
+            self.assertFalse(result["device_writes_performed"])
+
+    def test_failed_prepare_preserves_existing_output_paths_without_inventing_job(self) -> None:
+        desktop = Desktop(None)
+        with tempfile.TemporaryDirectory() as temporary:
+            desktop.output = Path(temporary)
+            backup = desktop.output / "backup"
+            backup.mkdir()
+
+            def fail(*arguments: object, **kwargs: object) -> dict[str, object]:
+                journal, trace = arguments[4:6]
+                assert isinstance(journal, Path) and isinstance(trace, Path)
+                journal.mkdir()
+                trace.mkdir()
+                (trace / "events.json").write_bytes(b"partial trace")
+                raise OSError("Actual read failure")
+
+            with (
+                patch("aspex_manager.web.run_deployment", side_effect=fail),
+                patch("aspex_manager.web.LOGGER"),
+            ):
+                desktop.run(
+                    {
+                        "action": "updater-prepare",
+                        "config": "input.json",
+                        "admission": "read.json",
+                        "admission_sha256": "a" * 64,
+                        "backup": str(backup),
+                    }
+                )
+            self.assertEqual(desktop.job["state"], "failed")
+            self.assertEqual(desktop.job["message"], "Actual read failure")
+            self.assertIsNone(desktop.deployment)
+            saved = desktop.job["saved_files"]
+            assert isinstance(saved, dict)
+            self.assertEqual(set(saved), {"backup", "trace", "journal"})
+            self.assertTrue(all(Path(value).exists() for value in saved.values()))
+            self.assertNotIn("job_sha256", desktop.job)
 
     def test_saved_transaction_reopens_selection_without_usb_or_write_permission(self) -> None:
         desktop = Desktop(None)

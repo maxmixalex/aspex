@@ -28,6 +28,7 @@ SOURCE_FILES = (
     "aspex_manager/lifecycle.py",
     "aspex_manager/recovery.py",
     "finalizer/output_host.py",
+    "finalizer/qualification.py",
     "finalizer/continue_finalizer.py",
     "aspex_manager/__main__.py",
     "tools/windows_deploy_admission.py",
@@ -45,6 +46,7 @@ SOURCE_FILES = (
     "finalizer/windows_output.py",
     "aspex_manager/windows.py",
     "firmware/compatibility.py",
+    "firmware/qualify_runtime.py",
     "firmware/delta_image.py",
     "firmware/sb_gate.py",
     "firmware/layout.py",
@@ -140,10 +142,19 @@ class Admission:
             or record.get("batches") != [batch.record() for batch in job.batches]
         ):
             raise ValueError("Admission does not select this exact immutable Windows job")
+        if "finalizer_installation" in record:
+            finalizer = object_value(record["finalizer_installation"])
+            if (
+                set(finalizer) != {"finalizer_admission_sha256", "user_archive_receipt_sha256"}
+                or not bindings.get("predeployment_review_sha256")
+                or any(bindings.get(key) != value for key, value in finalizer.items())
+            ):
+                raise ValueError("Physical finalizer admission lacks its exact package and archive")
         if "stock_restoration" in record:
             restored = object_value(record["stock_restoration"])
             if (
                 restored.get("context") != "windows"
+                or restored.get("predeployment_review_sha256") is None
                 or restored.get("base_sha256") != bindings["base_sha256"]
                 or restored.get("target_sha256") != bindings["target_sha256"]
                 or restored.get("span_bytes") != len(job.desired)
@@ -156,6 +167,7 @@ class Admission:
                         "terminal_admission_sha256",
                         "terminal_usb_receipt_sha256",
                         "user_archive_receipt_sha256",
+                        "predeployment_review_sha256",
                     )
                 )
             ):

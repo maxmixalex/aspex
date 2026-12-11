@@ -332,8 +332,6 @@ static ax_status replay_frames(const char* input) {
     unsigned before = write_calls;
     status = diagnostic.emit(diagnostic.context, &frame);
     if (status == AX_E_TYPE) {
-      fprintf(stderr, "Rejected frame %u kind %u index %u\n", frame.sequence, frame.type,
-              frame.index);
       assert(write_calls == before);
     } /* Validation rejects before any FAT write. */
   }

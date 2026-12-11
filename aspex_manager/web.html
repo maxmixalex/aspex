@@ -201,18 +201,18 @@ footer{padding:0 18px 22px}
 <div id="workspace" class="workspace" tabindex="-1">
 <div id="inspection-panel" class="inspection-only">
 <p data-en="SELECTED TASK" data-zh="已选任务" class="eyebrow">已选任务</p>
-<h1 data-en="Inspect the original updater" data-zh="原厂 updater 只读检查" tabindex="-1">原厂 updater 只读检查</h1>
+<h1 data-en="Check the factory update program" data-zh="原厂更新程序只读检查" tabindex="-1">原厂更新程序只读检查</h1>
 <p data-en="The reviewed launcher has selected the original backup and physical USB port. No paths or checksums need to be entered." data-zh="审核后的启动器已选好原始备份与物理 USB 端口，无需输入路径或校验码。" class="lede">审核后的启动器已选好原始备份与物理 USB 端口，无需输入路径或校验码。</p>
 <section class="card hero-card">
 <h2 data-en="Read and preserve the evidence" data-zh="读取并保留检查资料" >读取并保留检查资料</h2>
 <span data-en="HOST READS ONLY" data-zh="主机只读" class="badge">主机只读</span>
 <p data-en="Keep Manager open and the calculator connected while all three actual system images are saved. Each copy is checked separately; differences are preserved for review." data-zh="检查时请保持 Manager 运行、计算器连接。三份实际系统映像会分别保存与校验；发现差异也会保留供审核。" class="muted">检查时请保持 Manager 运行、计算器连接。三份实际系统映像会分别保存与校验；发现差异也会保留供审核。</p>
 <button data-en="Read and save system images" data-zh="读取并保存系统映像" type="button" onclick="action(&#x27;updater-inspect&#x27;)" id="inspection-start" class="primary block-button" disabled>读取并保存系统映像</button>
-<p data-en="Use this only with the original updater already running under the reviewed entry procedure. Reading does not start or exit the updater." data-zh="仅在已按审定流程运行原厂 updater 后使用。读取操作不会启动或退出 updater。" class="note">仅在已按审定流程运行原厂 updater 后使用。读取操作不会启动或退出 updater。</p>
+<p data-en="Use this only after following the supplied instructions to start the factory update program. Reading does not start or close that program." data-zh="请先按随包说明运行原厂更新程序，再开始检查。读取操作不会启动或退出该程序。" class="note">请先按随包说明运行原厂更新程序，再开始检查。读取操作不会启动或退出该程序。</p>
 </section>
 <section class="card" >
 <h2 data-en="Keep the calculator connected" data-zh="请保持计算器连接" >请保持计算器连接</h2>
-<p data-en="Host read requests do not establish that updater initialization leaves NAND unchanged. A finished read does not establish normal restart or safe disconnection. Keep the saved files and follow the separately reviewed return procedure." data-zh="主机只读不代表 updater 初始化不会改动 NAND。读取完成也不代表已经正常重启或可以安全拔线。请保留检查文件，按照单独审定的返回流程继续。" class="notice">主机只读不代表 updater 初始化不会改动 NAND。读取完成也不代表已经正常重启或可以安全拔线。请保留检查文件，按照单独审定的返回流程继续。</p>
+<p data-en="The factory update program may change internal storage while starting, even when this PC only reads. A finished read does not establish normal restart or safe disconnection. Keep the files and follow the supplied return instructions." data-zh="即使电脑只读取，原厂更新程序在启动时仍可能改动内部存储。读取完成不代表已经正常重启或可以安全拔线。请保留文件，按随包提供的返回说明继续。" class="notice">即使电脑只读取，原厂更新程序在启动时仍可能改动内部存储。读取完成不代表已经正常重启或可以安全拔线。请保留文件，按随包提供的返回说明继续。</p>
 </section>
 </div>
 <div id="view-connection" class="view ordinary-only">
@@ -345,22 +345,26 @@ footer{padding:0 18px 22px}
 </section>
 </div>
 <div id="view-updates" class="view ordinary-only" hidden>
-<p data-en="REVIEWED MAINTENANCE" data-zh="已审定的维护" class="eyebrow">已审定的维护</p>
-<h1 data-en="Install or update firmware" data-zh="安装或更新固件" tabindex="-1">安装或更新固件</h1>
-<p data-en="Continue only with the exact reviewed device, images, backup and independent admission." data-zh="仅使用与审定设备、映像、备份及独立准入完全匹配的资料继续。" class="lede">仅使用与审定设备、映像、备份及独立准入完全匹配的资料继续。</p>
+<p data-en="INSTALLATION AND MAINTENANCE" data-zh="安装与维护" class="eyebrow">安装与维护</p>
+<h1 data-en="Install or update Aspex" data-zh="安装或更新 Aspex" tabindex="-1">安装或更新 Aspex</h1>
+<p data-en="Use the installation package and backup prepared for this calculator. Checks run before any device operation." data-zh="请使用为这台计算器准备的安装包和备份。设备操作前会先进行核对。" class="lede">请使用为这台计算器准备的安装包和备份。设备操作前会先进行核对。</p>
 <section class="card" >
-<h2 data-en="A prepared transaction stays with its evidence" data-zh="事务与对应证据一起保留" >事务与对应证据一起保留</h2>
-<p data-en="Preparation reads the three system copies and saves an immutable transaction. Writing or resuming requires its separate write admission. Manager remembers the prepared paths and identity." data-zh="准备阶段读取三份系统副本，保存不可变事务。写入或继续需要该事务单独的写入准入。Manager 会记住准备后的路径和身份。" class="muted">准备阶段读取三份系统副本，保存不可变事务。写入或继续需要该事务单独的写入准入。Manager 会记住准备后的路径和身份。</p>
-<p data-en="No reviewed transaction is selected." data-zh="尚未选择审定事务。" id="updater-selection" class="selection">尚未选择审定事务。</p>
+<h2 data-en="Check first, then install" data-zh="先检查，再安装" >先检查，再安装</h2>
+<p data-en="Preparation checks the package and backup, reads the three system copies and saves this operation. Installation needs a separate review for that saved operation. Manager keeps the information needed to continue." data-zh="准备时会核对安装包与备份、读取三份系统副本，并保存本次操作。安装还需要针对这次操作的独立审核，Manager 会保留继续所需的信息。" class="muted">准备时会核对安装包与备份、读取三份系统副本，并保存本次操作。安装还需要针对这次操作的独立审核，Manager 会保留继续所需的信息。</p>
+<p data-en="No installation package or saved operation is selected." data-zh="尚未选择安装包或已保存的操作。" id="updater-selection" class="selection">尚未选择安装包或已保存的操作。</p>
+<div class="row" style="margin-bottom:14px">
+<input id="transaction-file" type="file" accept=".json,application/json" hidden onchange="chooseTransaction()">
+<button data-en="Open a saved operation" data-zh="打开已保存的操作" type="button" onclick="$('transaction-file').click()" class="quiet updater-action">打开已保存的操作</button>
+</div>
 <details class="advanced" id="updater-settings">
-<summary data-en="Reviewed inputs and saved transaction" data-zh="审定输入与已保存的事务" >审定输入与已保存的事务</summary>
+<summary data-en="Advanced package and operation details" data-zh="安装包与操作的高级详情" >安装包与操作的高级详情</summary>
 <div class="detail-body">
 <label class="field" for="updater-config">
 <span data-en="Reviewed deployment configuration" data-zh="审定的部署配置" >审定的部署配置</span>
 <input id="updater-config" type="text" spellcheck="false" placeholder="" >
 </label>
 <label class="field" for="updater-admission">
-<span data-en="Independent admission file" data-zh="独立准入文件" >独立准入文件</span>
+<span data-en="Independent admission file" data-zh="独立审核文件文件" >独立审核文件文件</span>
 <input id="updater-admission" type="text" spellcheck="false" placeholder="" >
 </label>
 <label class="field" for="updater-admission-hash">
@@ -398,27 +402,27 @@ footer{padding:0 18px 22px}
 <div class="step">
 <span class="step-number">1</span>
 <div class="step-content">
-<h3 data-en="Read and prepare" data-zh="读取并准备" >读取并准备</h3>
-<p data-en="Create a fresh transaction using its reviewed read admission." data-zh="使用审定的读取准入创建新事务。" class="muted">使用审定的读取准入创建新事务。</p>
-<button data-en="Read system copies and prepare update" data-zh="读取系统副本并准备更新" type="button" onclick="updater(&#x27;updater-prepare&#x27;)" class="primary updater-action">读取系统副本并准备更新</button>
+<h3 data-en="Check package and backup" data-zh="验证安装包与备份" >验证安装包与备份</h3>
+<p data-en="Check the selected package, backup and calculator before saving a new operation. This step reads the device." data-zh="核对安装包、备份和计算器，并保存新的操作。此步骤只读取设备。" class="muted">核对安装包、备份和计算器，并保存新的操作。此步骤只读取设备。</p>
+<button data-en="Check and prepare installation" data-zh="检查并准备安装" type="button" onclick="updater(&#x27;updater-prepare&#x27;)" class="primary updater-action">检查并准备安装</button>
 </div>
 </div>
 <div class="step">
 <span class="step-number">2</span>
 <div class="step-content">
-<h3 data-en="Write or resume" data-zh="写入或继续" >写入或继续</h3>
-<p data-en="After preparation, select the separate write admission for that exact transaction." data-zh="准备完成后，选择绑定该精确事务的独立写入准入。" class="muted">准备完成后，选择绑定该精确事务的独立写入准入。</p>
-<button data-en="Write or resume reviewed update" data-zh="写入或继续已审定更新" type="button" onclick="updater(&#x27;updater-deploy&#x27;)" class="updater-action">写入或继续已审定更新</button>
+<h3 data-en="Install or continue" data-zh="安装或继续" >安装或继续</h3>
+<p data-en="After preparation, open the package containing the separate review for this saved operation." data-zh="准备完成后，请使用含有本次操作独立审核文件的安装包继续。" class="muted">准备完成后，请使用含有本次操作独立审核文件的安装包继续。</p>
+<button data-en="Install, update or continue" data-zh="安装、更新或继续" type="button" onclick="updater(&#x27;updater-deploy&#x27;)" class="updater-action">安装、更新或继续</button>
 </div>
 </div>
 </div>
-<p data-en="Physical acceptance is still required. These actions do not enter the original updater or acquire a new NAND dump. Keep all backups and the transaction until the reviewed return to stock is confirmed." data-zh="实体操作仍须满足验收要求。这些操作不会自行进入原厂 updater，也不会重新采集 NAND。请保留全部备份和事务，直到审定的返回原厂流程得到确认。" class="notice">实体操作仍须满足验收要求。这些操作不会自行进入原厂 updater，也不会重新采集 NAND。请保留全部备份和事务，直到审定的返回原厂流程得到确认。</p>
+<p data-en="The complete physical-device process is still awaiting acceptance. These actions do not start or close the factory update program. Follow the supplied connection instructions and retain all backups and saved operations." data-zh="真实设备的完整流程仍待验收。这些操作不会启动或退出原厂更新程序。请按随包说明连接，并保留全部备份与已保存的操作。" class="notice">真实设备的完整流程仍待验收。这些操作不会启动或退出原厂更新程序。请按随包说明连接，并保留全部备份与已保存的操作。</p>
 </section>
 </div>
 <div id="view-recovery" class="view ordinary-only" hidden>
 <p data-en="REMOVAL AND RECOVERY" data-zh="卸载与恢复" class="eyebrow">卸载与恢复</p>
 <h1 data-en="Uninstall or return to stock" data-zh="卸载或恢复原厂" tabindex="-1">卸载或恢复原厂</h1>
-<p data-en="Keep the complete backup and existing operation. Removal, terminal proof and stock restoration are separate steps." data-zh="保留完整备份和已有操作记录。卸载、终态证明与恢复原厂是独立步骤。" class="lede">保留完整备份和已有操作记录。卸载、终态证明与恢复原厂是独立步骤。</p>
+<p data-en="Keep the complete backup and existing operation. Removal, terminal proof and stock restoration are separate steps." data-zh="保留完整备份和已有操作记录。卸载、卸载结果与恢复原厂是独立步骤。" class="lede">保留完整备份和已有操作记录。卸载、卸载结果与恢复原厂是独立步骤。</p>
 <section class="card" >
 <h2 data-en="Application and Runtime controls" data-zh="应用与 Runtime 管理" >应用与 Runtime 管理</h2>
 <label class="field" for="operation">
@@ -444,14 +448,14 @@ footer{padding:0 18px 22px}
 </details>
 <button data-en="Prepare management Program" data-zh="准备管理程序" type="button" onclick="manage()" id="manage-button" class="task-action">准备管理程序</button>
 <p data-en="On physical devices this prepares a Program; it does not execute the management operation. The configured model executes it and saves the original OS state." data-zh="实体设备上此操作只准备 Program，不会执行管理命令。已配置的模型会执行命令并保存原厂系统状态。" class="muted">实体设备上此操作只准备 Program，不会执行管理命令。已配置的模型会执行命令并保存原厂系统状态。</p>
-<p data-en="Removing Runtime retains the permanent Bootstrap and user data. It does not restore unmodified factory firmware." data-zh="移除 Runtime 会保留永久 Bootstrap 和用户数据，不等于恢复未经修改的原厂固件。" class="notice">移除 Runtime 会保留永久 Bootstrap 和用户数据，不等于恢复未经修改的原厂固件。</p>
+<p data-en="Removing Runtime keeps the startup component and user data. Use factory restoration to return to unmodified original firmware." data-zh="移除 Runtime 会保留启动组件和用户数据。若要恢复未经修改的原厂固件，请使用原厂恢复流程。" class="notice">移除 Runtime 会保留启动组件和用户数据。若要恢复未经修改的原厂固件，请使用原厂恢复流程。</p>
 </section>
 <section class="card physical-only">
-<h2 data-en="Continue the two-stage cleanup" data-zh="继续两阶段清理" >继续两阶段清理</h2>
-<p data-en="The private kit launcher can preselect this calculator’s reviewed kit and complete archive. Its separately admitted finalizer must already be running before USB proof collection." data-zh="私有启动器可预选此计算器的审定读取包和完整归档。采集 USB 证明前，需已运行单独准入的 finalizer。" class="muted">私有启动器可预选此计算器的审定读取包和完整归档。采集 USB 证明前，需已运行单独准入的 finalizer。</p>
-<p data-en="No reviewed read kit is selected." data-zh="尚未选择审定读取包。" id="lifecycle-selection" class="selection">尚未选择审定读取包。</p>
+<h2 data-en="Continue uninstalling Aspex" data-zh="继续完成卸载" >继续完成卸载</h2>
+<p data-en="Use the uninstall package and complete backup prepared for this calculator. The uninstaller must already be running on the calculator before you read its results." data-zh="请使用为这台计算器准备的卸载包和完整备份。读取结果前，卸载程序必须已在计算器上运行。" class="muted">请使用为这台计算器准备的卸载包和完整备份。读取结果前，卸载程序必须已在计算器上运行。</p>
+<p data-en="No uninstall package is selected." data-zh="尚未选择卸载包。" id="lifecycle-selection" class="selection">尚未选择卸载包。</p>
 <details class="advanced" id="lifecycle-settings">
-<summary data-en="Read kit, archive and saved proof" data-zh="读取包、归档与已保存的证明" >读取包、归档与已保存的证明</summary>
+<summary data-en="Advanced uninstall files and verification" data-zh="卸载文件与验证的高级详情" >卸载文件与验证的高级详情</summary>
 <div class="detail-body">
 <label class="field" for="lifecycle-kit">
 <span data-en="Reviewed read-kit file" data-zh="审定的读取包文件" >审定的读取包文件</span>
@@ -466,28 +470,28 @@ footer{padding:0 18px 22px}
 <input id="lifecycle-digest" type="text" spellcheck="false" placeholder="" maxlength="64">
 </label>
 <label class="field" for="lifecycle-proof">
-<span data-en="Saved USB proof (filled after collection)" data-zh="已保存的 USB 证明（采集后自动填入）" >已保存的 USB 证明（采集后自动填入）</span>
+<span data-en="Saved USB proof (filled after collection)" data-zh="已保存的 USB 结果记录（采集后自动填入）" >已保存的 USB 结果记录（采集后自动填入）</span>
 <input id="lifecycle-proof" type="text" spellcheck="false" placeholder="" >
 </label>
 </div>
 </details>
 <div class="row">
-<button data-en="Check kit and backup" data-zh="检查读取包与备份" type="button" onclick="lifecycle(&#x27;lifecycle-select&#x27;)" class="updater-action">检查读取包与备份</button>
-<button data-en="Collect USB proof" data-zh="采集 USB 证明" type="button" onclick="lifecycle(&#x27;lifecycle-collect&#x27;)" class="primary updater-action">采集 USB 证明</button>
-<button data-en="Verify saved proof" data-zh="验证已保存的证明" type="button" onclick="lifecycle(&#x27;lifecycle-verify&#x27;)" class="updater-action">验证已保存的证明</button>
-<button data-en="Prepare cleanup continuation" data-zh="准备清理继续包" type="button" onclick="lifecycle(&#x27;lifecycle-continue&#x27;)" class="updater-action">准备清理继续包</button>
+<button data-en="Check uninstall package and backup" data-zh="验证卸载包与备份" type="button" onclick="lifecycle(&#x27;lifecycle-select&#x27;)" class="updater-action">验证卸载包与备份</button>
+<button data-en="Read uninstall results" data-zh="读取卸载结果" type="button" onclick="lifecycle(&#x27;lifecycle-collect&#x27;)" class="primary updater-action">读取卸载结果</button>
+<button data-en="Check saved results" data-zh="验证已保存的结果" type="button" onclick="lifecycle(&#x27;lifecycle-verify&#x27;)" class="updater-action">验证已保存的结果</button>
+<button data-en="Prepare to finish uninstalling" data-zh="准备继续完成卸载" type="button" onclick="lifecycle(&#x27;lifecycle-continue&#x27;)" class="updater-action">准备继续完成卸载</button>
 </div>
-<p data-en="Collection saves and verifies both complete USB proof reads. Continuation preserves the exact evidence and still needs a separately reviewed update. It cannot launch a finalizer or grant restoration permission." data-zh="采集会保存并验证两遍完整 USB 证明。继续包保留精确证据，仍需单独审定的更新。它不会启动 finalizer，也不授予恢复原厂权限。" class="note">采集会保存并验证两遍完整 USB 证明。继续包保留精确证据，仍需单独审定的更新。它不会启动 finalizer，也不授予恢复原厂权限。</p>
+<p data-en="Results are read twice and checked for consistency. These buttons save results or prepare a continuation package; they do not start the uninstaller. Installing the continuation still needs a separate review." data-zh="结果会读取两遍并检查一致性。这些按钮只保存结果或准备继续包，不会启动卸载程序。安装继续包前仍需单独审核。" class="note">结果会读取两遍并检查一致性。这些按钮只保存结果或准备继续包，不会启动卸载程序。安装继续包前仍需单独审核。</p>
 </section>
 <section class="card" >
 <h2 data-en="Restore original factory firmware" data-zh="恢复原厂固件" >恢复原厂固件</h2>
-<p data-en="Select the reviewed terminal read kit, complete user archive and saved terminal USB proof. Stock restoration also uses the reviewed transaction inputs and retained original-system backup." data-zh="选择审定的终态读取包、完整用户归档和已保存的终态 USB 证明。恢复还会使用审定事务输入及保留的原始系统备份。" class="muted">选择审定的终态读取包、完整用户归档和已保存的终态 USB 证明。恢复还会使用审定事务输入及保留的原始系统备份。</p>
-<button data-en="Review shared transaction inputs" data-zh="查看共用事务输入" type="button" onclick="navigate(&#x27;updates&#x27;,true);$(&#x27;updater-settings&#x27;).open=true" class="quiet">查看共用事务输入</button>
+<p data-en="After uninstalling, keep the saved results and verify both the complete user backup and original-system backup before preparing factory restoration." data-zh="完成卸载并保存结果后，请核对完整用户备份与原始系统备份，再准备恢复原厂固件。" class="muted">完成卸载并保存结果后，请核对完整用户备份与原始系统备份，再准备恢复原厂固件。</p>
+<button data-en="Review the selected installation files" data-zh="查看已选的安装文件" type="button" onclick="navigate(&#x27;updates&#x27;,true);$(&#x27;updater-settings&#x27;).open=true" class="quiet">查看已选的安装文件</button>
 <div class="row" style="margin-top:14px">
 <button data-en="Prepare stock restoration" data-zh="准备原厂恢复" type="button" onclick="updater(&#x27;restoration-prepare&#x27;)" class="updater-action">准备原厂恢复</button>
-<button data-en="Write or resume stock restoration" data-zh="写入或继续原厂恢复" type="button" onclick="updater(&#x27;restoration-deploy&#x27;)" class="updater-action">写入或继续原厂恢复</button>
+<button data-en="Start or continue factory restoration" data-zh="开始或继续恢复原厂" type="button" onclick="updater(&#x27;restoration-deploy&#x27;)" class="updater-action">开始或继续恢复原厂</button>
 </div>
-<p data-en="The exact original SB, terminal proof, complete archive and historical restore span are rechecked. Writing requires a separate restore-stock admission for the prepared job. Model-only evidence cannot authorize this physical operation." data-zh="会重新检查精确原厂 SB、终态证明、完整归档和历史恢复范围。写入需要针对准备后事务的独立 restore-stock 准入。仅有模型证据不能授权此实体操作。" class="notice">会重新检查精确原厂 SB、终态证明、完整归档和历史恢复范围。写入需要针对准备后事务的独立 restore-stock 准入。仅有模型证据不能授权此实体操作。</p>
+<p data-en="Restoration rechecks the original firmware, completed uninstall results and complete backups. It can proceed only with a matching independent review for this operation. Physical-device acceptance is still pending." data-zh="恢复前会重新核对原厂固件、已完成的卸载结果和完整备份。只有针对本次操作的独立审核文件匹配时才能继续；真实设备验收仍未完成。" class="notice">恢复前会重新核对原厂固件、已完成的卸载结果和完整备份。只有针对本次操作的独立审核文件匹配时才能继续；真实设备验收仍未完成。</p>
 </section>
 <section class="card" >
 <h2 data-en="Saved evidence tools" data-zh="已保存证据工具" >已保存证据工具</h2>
@@ -562,7 +566,7 @@ footer{padding:0 18px 22px}
 <script>
 const token='__ASPEX_TOKEN__';
 const $=id=>document.getElementById(id);
-let packageData=null,model=false,lastJob='',busy=false,kitPrefilled=false;
+let packageData=null,model=false,lastJob='',busy=false,kitPrefilled=false,deploymentPrefilled=false;
 let currentView='connection',inspectionMode=false,lastState=null,localMessage=null,polling=false,lastFilesSignature='';
 let language='en';
 try{language=localStorage.getItem('aspex-manager-language')||(navigator.language.toLowerCase().startsWith('zh')?'zh':'en')}catch{language=navigator.language.toLowerCase().startsWith('zh')?'zh':'en'}
@@ -573,12 +577,12 @@ const TASKS={
   'inspect':['Check package','检查安装包'],'prepare':['Prepare installation files','准备安装文件'],
   'install':['Install package','安装安装包'],'backup':['Back up original objects','备份原厂对象'],
   'archive-copy':['Copy complete archive','复制完整归档'],'archive-verify':['Verify saved archive','验证已保存归档'],
-  'lifecycle-select':['Check read kit and backup','检查读取包与备份'],'lifecycle-collect':['Collect USB proof','采集 USB 证明'],
-  'lifecycle-verify':['Verify saved USB proof','验证已保存的 USB 证明'],'lifecycle-continue':['Prepare cleanup continuation','准备清理继续包'],
+  'lifecycle-select':['Check uninstall package and backup','验证卸载包与备份'],'lifecycle-collect':['Read uninstall results','读取卸载结果'],
+  'lifecycle-verify':['Check saved uninstall results','验证已保存的卸载结果'],'lifecycle-continue':['Prepare to finish uninstalling','准备继续完成卸载'],
   'finalizer-verify':['Verify saved removal evidence','验证已保存的卸载证据'],'finalizer-continue':['Prepare continuation package','准备继续包'],
-  'updater-prepare':['Read and prepare update','读取并准备更新'],'updater-deploy':['Write or resume update','写入或继续更新'],
-  'updater-select':['Reopen saved transaction','重新打开已保存事务'],'updater-inspect':['Inspect original updater','检查原厂 updater'],
-  'restoration-prepare':['Prepare stock restoration','准备原厂恢复'],'restoration-deploy':['Write or resume stock restoration','写入或继续原厂恢复'],
+  'updater-prepare':['Check and prepare installation','检查并准备安装'],'updater-deploy':['Install, update or continue','安装、更新或继续'],
+  'updater-new':['Prepare a new operation','准备新操作'],'updater-select':['Open a saved operation','打开已保存的操作'],'updater-inspect':['Check the factory update program','检查原厂更新程序'],
+  'restoration-prepare':['Prepare stock restoration','准备原厂恢复'],'restoration-deploy':['Start or continue factory restoration','开始或继续恢复原厂'],
   'manage':['Manage application or Runtime','管理应用或 Runtime'],'power-off':['Save and power off','保存并关机'],
   'restart':['Save and restart','保存并重启'],'worker-check':['Observe USB worker exit','观察 USB 进程退出']
 };
@@ -587,35 +591,36 @@ const PHASES={
   'inspect':'正在检查安装包格式和内容。','prepare':'正在生成有限长度的安装文件。',
   'install':'正在执行已有安装流程。请保存当前工作并等待操作完成。','backup':'正在读取原厂对象并保存独立备份。',
   'archive-copy':'正在复制完整归档并核对采集内容。','archive-verify':'正在刷新并独立重读全部备份数据。',
-  'lifecycle-select':'正在核对审定读取包、实际嵌入映像和完整备份。','lifecycle-collect':'正在采集并验证两遍 USB 证明。请保持连接。',
-  'lifecycle-verify':'正在重新核对保存的 USB 证明、映像与完整备份。','lifecycle-continue':'正在用精确原始证据准备继续包。',
-  'finalizer-verify':'正在重新核对映像、备份与保存的 USB 证明。','finalizer-continue':'正在准备不可变继续包。',
-  'updater-prepare':'正在核对设备、备份并读取系统副本，以保存不可变事务。',
-  'updater-deploy':'正在按独立准入写入或继续事务，并核对读回。请保持连接。',
-  'updater-select':'正在重新打开已保存的事务选择；写入权限仍会单独验证。',
+  'lifecycle-select':'正在验证卸载包和完整备份。','lifecycle-collect':'正在采集并验证两遍 USB 结果记录。请保持连接。',
+  'lifecycle-verify':'正在重新核对保存的 USB 结果记录、映像与完整备份。','lifecycle-continue':'正在核对已保存的结果，并准备继续完成卸载。',
+  'finalizer-verify':'正在重新核对映像、备份与保存的 USB 结果记录。','finalizer-continue':'正在准备不可变继续包。',
+  'updater-prepare':'正在验证安装包和备份，并读取设备系统副本。',
+  'updater-deploy':'正在安装或继续上次操作，并读回检查。请保持连接。',
+  'updater-select':'正在打开已保存的操作；继续前仍会检查匹配的安装审核文件。',
   'updater-inspect':'正在核对完整原始备份，并保存三份实际系统映像。请保持连接。',
-  'restoration-prepare':'正在核对终态证明、完整归档和精确原厂目标，并准备恢复事务。',
-  'restoration-deploy':'正在按独立恢复准入执行原厂恢复事务。请保持连接。',
+  'restoration-prepare':'正在核对卸载结果、完整归档和精确原厂目标，并准备恢复事务。',
+  'restoration-deploy':'正在按审定的恢复操作返回原厂系统。请保持连接。',
   'manage':'正在执行所选管理流程。实体模式只准备管理程序。',
   'power-off':'正在等待原厂系统保存工作区并关机。','restart':'正在保存原厂系统状态并重启。'
 };
 const MESSAGE_RULES=[
-  ['Verifying the reviewed read kit','正在核对审定读取包、实际嵌入映像和完整备份。'],
-  ['Verifying the reviewed device','正在核对审定设备、备份和不可变事务。'],
-  ['Reopening the exact image','正在重新打开精确映像、完整备份和两遍 USB 证明。'],
+  ['Verifying the reviewed read kit','正在验证卸载包和完整备份。'],
+  ['Verifying the reviewed device','正在核对计算器、安装包和备份。'],
+  ['Reopening the exact image','正在重新打开精确映像、完整备份和两遍 USB 结果记录。'],
   ['Copying the saved original files','正在复制原厂文件与 FAT 目录树，并核对两遍采集。'],
   ['Flushing and independently reopening','正在刷新并独立重读所有备份数据。'],
   ['Reading the original calculator identity','正在读取原厂计算器身份和对象目录。'],
   ['Starting the original calculator OS','正在启动原厂计算器系统。'],
   ['Waiting for the original OS to save','正在等待原厂系统保存工作区。'],
-  ['Saved transaction selected.','已选中保存的事务。请选择该事务独立的写入准入，再执行写入或继续。'],
-  ['The three system copies were read','已读取三份系统副本并保存事务。请选择该精确事务独立的写入准入，再执行写入或继续。'],
+  ['Saved transaction selected.','已选中保存的事务。请选择该事务独立的写入审核文件，再执行写入或继续。'],
+  ['The three system copies were read','已读取三份系统副本并保存本次操作。请使用与它匹配的安装审核文件继续。'],
   ['All three system copies were verified.','三份系统副本的读回已核对。请保留备份与事务，直到独立确认原厂启动和安全返回。'],
-  ['Management source prepared.','管理程序已生成，尚未在实体设备执行。实体原生操作仍需单独通过验收的 Bootstrap 环境。'],
-  ['Reviewed read kit and complete backup verified.','审定读取包与完整备份已核对。需先运行单独准入的 finalizer，才能采集 USB 证明。']
+  ['Management source prepared.','管理程序已生成，尚未在实体设备执行。实体设备上的管理操作仍需符合支持条件的启动组件。'],
+  ['Reviewed read kit and complete backup verified.','卸载包与完整备份已核对。请在计算器运行卸载程序后，读取卸载结果。']
 ];
 function errorWords(message){
   const rules=[
+    [/maintenance package selects a different saved transaction/i,'This maintenance package belongs to another saved operation. Select the matching result file or maintenance package.','此维护包与所选操作不匹配。请选择对应的结果文件或维护包。'],
     [/unconfirmed|not exited|unknown close|retained.*owner|retain owner/i,'USB worker exit or handle release is unconfirmed. Keep Manager running and the calculator connected; preserve the trace and do not retry.','后台进程退出或句柄释放尚未确认。请保持 Manager 运行和设备连接，保留日志；不要重试。'],
     [/already started|no.*retry/i,'This inspection was already started. Preserve its evidence for review; the task will not be repeated automatically.','本次检查已启动过。请保留已有结果供审核，界面不会重复发送操作。'],
     [/review|admission|permit|model.only|profile|receipt|provenance|digest|SHA|sha256|differs|mismatch|changed|backup|truncated/i,'The reviewed inputs, device identity, image or backup did not pass verification. Preserve the files for review before continuing. Original diagnostics are in Technical details.','审核资料、设备身份、映像或备份未通过核对。操作已停止；请保留文件供审核，不要替换设备或继续写入。原始原因见技术详情。'],
@@ -633,6 +638,7 @@ function explain(message,state,action){
   if(typeof message!=='string')message='';
   if(state==='failed')return choose(...errorWords(message));
   if(message.includes(' / ')&&/[\u3400-\u9fff]/.test(message))return language==='zh'?message.split(' / ').slice(-1)[0]:message.split(' / ')[0];
+  if(state==='completed'&&/^(updater-|restoration-|lifecycle-)/.test(action||''))return completedMessage(action);
   if(language==='en')return message||choose('Ready','就绪');
   if(message==='Ready')return '请选择左侧任务。操作结果会保存在这台电脑上。';
   if(message==='Completed')return '操作已结束。请查看保存的结果和对应下一步说明。';
@@ -642,10 +648,14 @@ function explain(message,state,action){
   return '请查看当前任务与保存结果；完整原始消息位于技术详情。';
 }
 function completedMessage(action){
+  if(action==='updater-new')return choose('Previous selection cleared. Existing operation files are retained. Open the supplied maintenance package before preparing a new operation.','已清除之前的选择，已有操作文件仍被保留。请打开提供的维护包，再准备新操作。');
+  if(action==='updater-select')return choose('The saved operation is selected. A matching installation review is checked before continuing.','已打开保存的操作，继续前仍会检查匹配的安装审核文件。');
   if(action==='updater-inspect')return choose('Host reading has finished. Keep the calculator connected and preserve all files for the separately reviewed return procedure. This does not establish safe disconnection.','主机读取已结束。请保持计算器连接并保留全部文件，等待单独审定的返回流程；这不代表可以安全拔线。');
-  if(action==='updater-prepare'||action==='restoration-prepare')return choose('The prepared transaction is retained. Select its separate write admission before writing or resuming.','准备后的事务已保留。写入或继续前，请选择该事务单独的写入准入。');
-  if(action==='updater-deploy'||action==='restoration-deploy')return choose('The transaction operation has finished. Retain the backups and journal; normal stock restart and safe disconnection require separate confirmation.','事务操作已结束。请保留备份与日志；原厂正常重启与安全断开仍须单独确认。');
-  if(action==='lifecycle-collect')return choose('USB evidence has been saved. Verify the saved proof before preparing continuation. A USB reply does not establish safe physical disconnection.','USB 证据已保存。准备继续操作前请验证已保存证明；USB 回复本身不证明可以安全断开。');
+  if(action==='updater-prepare'||action==='restoration-prepare')return choose('Checks are complete and this operation is saved. Use its matching installation review to continue.','检查已结束，本次操作已保存。请使用与它匹配的安装审核文件继续。');
+  if(action==='updater-deploy'||action==='restoration-deploy')return choose('The saved operation has finished. Retain the backups and records; normal stock restart and safe disconnection require separate confirmation.','本次操作已结束。请保留备份与记录；原厂正常重启与安全断开仍须单独确认。');
+  if(action==='lifecycle-select')return choose('The uninstall package and complete backup passed their checks. Read results only after the uninstaller is running on the calculator.','卸载包与完整备份已通过核对。请在计算器运行卸载程序后，再读取结果。');
+  if(action==='lifecycle-verify')return choose('The saved uninstall results and complete backup passed their checks. Keep them for the next reviewed step.','已保存的卸载结果与完整备份已通过核对，请保留它们用于下一步操作。');
+  if(action==='lifecycle-collect')return choose('Uninstall results have been saved. Check the saved results before preparing the next step. A USB reply does not establish safe disconnection.','卸载结果已保存。准备下一步前请验证已保存的结果；USB 回复本身不证明可以安全断开。');
   if(action==='lifecycle-continue'||action==='finalizer-continue')return choose('The continuation package is prepared. It preserves the original evidence and still requires a separately reviewed image and installation.','继续包已准备，原始证据仍被保留。它仍需单独审定的映像与安装流程。');
   if(action==='backup'||action==='archive-copy'||action==='archive-verify')return choose('The backup operation has finished. Keep the saved files and review the backup scope before maintenance.','备份操作已结束。请保留已保存的文件，并在维护前核对备份涵盖的范围。');
   if(action==='prepare'||action==='manage')return choose('The operation has finished. In physical mode, prepared files have not been executed on the calculator.','操作已结束。在实体模式下，准备好的文件尚未在计算器上执行。');
@@ -692,7 +702,13 @@ function copyArchive(){action('archive-copy',{mount:$('archive-mount').value,cap
 function verifyArchive(){action('archive-verify',{backup:$('archive-output').value,receipt_sha256:$('archive-hash').value})}
 function recovery(actionName){action(actionName,{image:$('recovery-image').value,image_sha256:$('recovery-hash').value,usb_output:$('recovery-usb').value,backup:$('recovery-backup').value,output:$('recovery-output').value})}
 function lifecycle(actionName){action(actionName,{kit:$('lifecycle-kit').value,kit_sha256:$('lifecycle-digest').value,backup:$('lifecycle-backup').value,usb_output:$('lifecycle-proof').value})}
-function newTransaction(){['updater-journal','updater-job-hash','updater-trace','updater-result','updater-admission','updater-admission-hash'].forEach(id=>$(id).value='');setLocalMessage('Select the reviewed read admission, then prepare a new transaction. Existing transaction files are retained.','请选择审定的读取准入，再准备新事务。已有事务文件仍会保留。');renderSelections()}
+function chooseTransaction(){
+  const file=$('transaction-file').files[0];if(!file)return;
+  if(!file.size||file.size>1024*1024){setLocalMessage('Select the saved result.json file (up to 1 MiB).','请选择保存的 result.json 文件（不超过 1 MiB）。');return}
+  const reader=new FileReader();reader.onload=()=>{action('updater-select',{data:reader.result.split(',')[1]});$('transaction-file').value=''};
+  reader.onerror=()=>setLocalMessage('The saved operation could not be read.','无法读取已保存的操作文件。');reader.readAsDataURL(file);
+}
+function newTransaction(){action('updater-new')}
 function updater(actionName){action(actionName,{config:$('updater-config').value,admission:$('updater-admission').value,admission_sha256:$('updater-admission-hash').value,backup:$('updater-backup').value,journal:$('updater-journal').value,trace:$('updater-trace').value,job_sha256:$('updater-job-hash').value,kit:$('lifecycle-kit').value,kit_sha256:$('lifecycle-digest').value,user_archive:$('lifecycle-backup').value,usb_output:$('lifecycle-proof').value})}
 function manage(){const operation=$('operation').value;const raw=$('app-id').value;action('manage',{operation,app_id:operation.startsWith('app-')&&raw?Number(raw):null})}
 async function input(data){try{await post('/api/input',data)}catch(e){showError(e.message)}}
@@ -705,18 +721,20 @@ function applyResult(s){
     const title=document.createElement('strong');title.textContent=v.name;
     const description=document.createElement('span');description.textContent=`${v.kind} · v${v.version>>>16}.${(v.version>>>8)&255}.${v.version&255}${v.app_id===null?'':' · ID '+v.app_id} · ${(v.bytes/1024).toFixed(1)} KiB · ${v.description}`;box.append(title,description);
   }
+  if(v.transaction_selection_cleared){['updater-journal','updater-job-hash','updater-trace','updater-result','updater-admission','updater-admission-hash'].forEach(id=>$(id).value='')}
   if(v.transaction){
     $('updater-config').value=v.transaction.config;$('updater-backup').value=v.transaction.backup;$('updater-journal').value=v.transaction.journal;$('updater-job-hash').value=v.transaction.job_sha256;$('updater-trace').value='';
     if(v.trace)$('updater-result').value=v.trace+'/result.json';
     if(['updater-prepare','restoration-prepare','updater-select'].includes(s.job.action)){$('updater-admission').value='';$('updater-admission-hash').value=''}
   }
+  if(v.admission_selection){$('updater-admission').value=v.admission_selection.admission;$('updater-admission-hash').value=v.admission_selection.admission_sha256}
   if(v.restoration){$('lifecycle-kit').value=v.restoration.kit;$('lifecycle-digest').value=v.restoration.kit_sha256;$('lifecycle-backup').value=v.restoration.backup;$('lifecycle-proof').value=v.restoration.usb_output}
   if(v.restoration_config&&!$('updater-config').value)$('updater-config').value=v.restoration_config;
   if(s.job.action==='lifecycle-collect'&&v.usb_output)$('lifecycle-proof').value=v.usb_output;
 }
 function renderSelections(){
-  $('updater-selection').textContent=$('updater-job-hash').value?choose('A prepared transaction is selected. Its paths and identity are retained.','已选中准备后的事务，路径和身份已保留。'):$('updater-config').value?choose('A configuration is selected. Independent admission is checked before any device action.','已选中配置；设备操作前仍会检查独立准入。'):choose('No reviewed transaction is selected. Open reviewed inputs below.','尚未选择审定事务，请展开下方审定输入。');
-  $('lifecycle-selection').textContent=$('lifecycle-kit').value?choose('A read kit is selected. Its image, review and complete backup will be verified.','已选中读取包；将核对其映像、审核记录与完整备份。'):choose('No reviewed read kit is selected. Open read-kit details below.','尚未选择审定读取包，请展开下方读取包详情。');
+  $('updater-selection').textContent=$('updater-job-hash').value?choose('A saved operation is selected. Its files are retained for continuing.','已选中保存的操作，继续所需的文件已保留。'):$('updater-config').value?choose('An installation package is selected. Checks run before any device operation.','已选中安装包，设备操作前会先核对文件和备份。'):choose('Open the supplied installation package or choose a saved operation.','请打开提供的安装包，或选择已保存的操作。');
+  $('lifecycle-selection').textContent=$('lifecycle-kit').value?choose('An uninstall package is selected. It and the complete backup will be checked.','已选中卸载包，将核对其内容和完整备份。'):choose('Open the supplied uninstall package before continuing.','请先打开提供的卸载包，再继续操作。');
 }
 function savedPaths(job){
   const result=[];const seen=new Set();
@@ -728,7 +746,7 @@ function savedPaths(job){
   if(v.restoration)add('usb_output',v.restoration.usb_output);
   return result;
 }
-const FILE_LABELS={output:['Output folder','输出目录'],path:['Saved file','已保存文件'],trace:['Operation trace','操作日志'],usb_output:['USB proof','USB 证明'],receipt:['Receipt','收据'],source:['Prepared source','准备的源文件'],backup:['Retained backup','保留的备份'],archive:['Archive','归档'],continuation:['Continuation package','继续包'],journal:['Transaction folder','事务目录']};
+const FILE_LABELS={output:['Output folder','输出目录'],path:['Saved file','已保存文件'],trace:['Operation trace','操作日志'],usb_output:['USB proof','USB 结果记录'],receipt:['Receipt','收据'],source:['Prepared source','准备的源文件'],backup:['Retained backup','保留的备份'],archive:['Archive','归档'],continuation:['Continuation package','继续包'],journal:['Transaction folder','事务目录']};
 async function copyPath(value){
   try{
     if(navigator.clipboard&&window.isSecureContext)await navigator.clipboard.writeText(value);
@@ -755,10 +773,11 @@ function renderState(s){
   const labels={idle:['Ready','就绪'],running:['In progress','进行中'],waiting:['Waiting','等待中'],completed:['Finished','已结束'],failed:['Stopped','已停止']};
   const phase=job.waiting_for_worker_exit?'waiting':job.state;
   $('status-pill').textContent=choose(...(labels[phase]||labels.idle));$('status-pill').dataset.state=phase;$('status-panel').dataset.state=phase;
-  $('current-task').textContent=job.action?choose(...(TASKS[job.action]||['Current operation','当前操作'])):inspectionMode?choose('Original updater inspection','原厂 updater 检查'):choose('Choose a task','请选择任务');
+  $('current-task').textContent=job.action?choose(...(TASKS[job.action]||['Current operation','当前操作'])):inspectionMode?choose('Original updater inspection','原厂更新程序检查'):choose('Choose a task','请选择任务');
   let message;
   if(job.waiting_for_worker_exit)message=choose('Waiting for actual USB worker exit. Keep Manager running and the calculator connected. Observation is automatic; no device command is repeated.','正在等待 USB 后台进程实际退出。请保持 Manager 运行和计算器连接。状态会自动检查，不会重复发送设备命令。');
   else if(job.worker_exit_confirmed&&job.state==='failed')message=job.restart_required?choose('Worker exit is confirmed, but local cleanup failed. Preserve the files and close Manager before reopening the saved operation.','后台进程已确认退出，但本地清理失败。请保留文件，关闭 Manager 后再重新打开已保存操作。'):choose('The USB worker has exited and its handles were released. The operation did not complete. Preserve the files before reopening the same operation or closing Manager.','USB 后台进程已退出并释放句柄。本次操作未完成；重新打开同一操作或关闭 Manager 前，请保留文件。');
+  else if(job.state==='completed'&&job.action==='updater-select'&&job.result?.admission_selection)message=choose('The saved operation matches the supplied maintenance package. You can choose Install, update or continue.','已保存的操作与所提供的维护包匹配，可以选择安装、更新或继续。');
   else if(job.state==='completed'&&job.action==='updater-inspect')message=completedMessage(job.action)+(job.result?.complete===false?choose(' Some copies could not be fully captured; review the saved headers and trace.',' 部分副本未能完整采集，请审核已保存的头部和日志。'):'');
   else message=explain(job.result?.next_step||job.message,job.state,job.action);
   const visibleMessage=localMessage?localMessage[language]:message;if($('status').textContent!==visibleMessage)$('status').textContent=visibleMessage;
@@ -769,6 +788,8 @@ async function poll(){
   if(polling)return;polling=true;
   try{
     const response=await fetch('/api/state');if(!response.ok)throw Error('Manager state unavailable');const s=await response.json();
+    if(s.deployment_inputs&&!deploymentPrefilled){const selected=s.deployment_inputs;$('updater-config').value=selected.config;$('updater-admission').value=selected.admission;$('updater-admission-hash').value=selected.admission_sha256;$('updater-backup').value=selected.backup;deploymentPrefilled=true;navigate('updates',false)}
+    if(!deploymentPrefilled&&s.deployment){const selected=s.deployment;$('updater-config').value=selected.config;$('updater-backup').value=selected.backup;$('updater-journal').value=selected.journal;$('updater-job-hash').value=selected.job_sha256;deploymentPrefilled=true}
     if(s.read_kit&&!kitPrefilled){$('lifecycle-kit').value=s.read_kit.kit;$('lifecycle-digest').value=s.read_kit.kit_sha256;$('lifecycle-backup').value=s.read_kit.backup;if(s.read_kit.usb_output)$('lifecycle-proof').value=s.read_kit.usb_output;kitPrefilled=true}
     const signature=JSON.stringify(s.job);if(signature!==lastJob){lastJob=signature;localMessage=null;$('details').textContent=JSON.stringify(s.job,null,2);applyResult(s)}
     lastState=s;renderState(s);

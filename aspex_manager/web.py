@@ -18,6 +18,7 @@ from aspex_manager import VERSION, inspection, lifecycle
 from aspex_manager.__main__ import connect, probe
 from aspex_manager.archive import copy_archive, verify_archive
 from aspex_manager.backup import backup_device
+from aspex_manager.deployment import reviewed_selection
 from aspex_manager.deployment import run as run_deployment
 from aspex_manager.model import Model, ModelConfig
 from aspex_manager.operations import install_package, prepare_stream_packages
@@ -37,7 +38,21 @@ class Desktop:
         model_path: Path | None,
         read_kit: tuple[Path, str, Path] | None = None,
         inspection_kit: tuple[Path, str, Path] | None = None,
+        deployment_inputs: tuple[Path, Path, str, Path] | None = None,
     ) -> None:
+        kits = sum(value is not None for value in (read_kit, inspection_kit, deployment_inputs))
+        if kits > 1 or (kits and model_path is not None):
+            raise ValueError("Choose one physical maintenance, inspection or uninstall read kit")
+        self.deployment_inputs = (
+            {
+                "config": str(deployment_inputs[0]),
+                "admission": str(deployment_inputs[1]),
+                "admission_sha256": deployment_inputs[2],
+                "backup": str(deployment_inputs[3]),
+            }
+            if deployment_inputs is not None
+            else None
+        )
         self.model = Model(ModelConfig.load(model_path)) if model_path else None
         self.lock = threading.Lock()
         self.job: dict[str, object] = {"state": "idle", "message": "Ready"}
@@ -66,6 +81,7 @@ class Desktop:
             "job": job,
             "output": str(self.output),
             "deployment": self.deployment,
+            "deployment_inputs": self.deployment_inputs,
             "read_kit": self.read_kit,
             "inspection_available": self.inspection_kit is not None and not self.inspection_started,
             "inspection_selected": self.inspection_kit is not None,
@@ -186,6 +202,8 @@ class Desktop:
 
     def perform(self, request: dict[str, object]) -> object:
         action = str_value(request["action"], "action")
+        if self.inspection_kit is not None and action != "updater-inspect":
+            raise ValueError("This launcher only supports its reviewed read-only inspection")
         if action == "updater-inspect":
             if self.model is not None or self.inspection_kit is None:
                 raise ValueError(
@@ -264,10 +282,28 @@ class Desktop:
                 )
             self.read_kit = values
             return result
+        if action == "updater-new":
+            if self.model is not None:
+                raise ValueError("The reviewed Windows updater cannot run in model mode")
+            self.deployment = None
+            return {
+                "transaction_selection_cleared": True,
+                "device_writes_performed": False,
+                "next_step": "Previous transaction selection cleared. Existing files are retained. Select the reviewed read admission before preparing a new transaction.",
+            }
         if action == "updater-select":
             if self.model is not None:
                 raise ValueError("The reviewed Windows updater cannot run in model mode")
-            saved = decode_object(bounded_file(Path(str_value(request["result"])), 1024 * 1024))
+            if request.get("data") is not None:
+                encoded = str_value(request["data"])
+                if len(encoded) > 2 * 1024 * 1024:
+                    raise ValueError("The saved transaction result is too large")
+                raw = self.package(request)
+                if not 0 < len(raw) <= 1024 * 1024:
+                    raise ValueError("The saved transaction result is empty or too large")
+            else:
+                raw = bounded_file(Path(str_value(request["result"])), 1024 * 1024)
+            saved = decode_object(raw)
             if saved.get("schema") not in {
                 "aspex.windows.deployment-prepared.v1",
                 "aspex.windows.deployment-complete.v1",
@@ -282,6 +318,22 @@ class Desktop:
                 raise ValueError("Saved transaction identity differs from its result")
             # This restores a UI selection only. The native entry reopens the
             # exact immutable journal and independently reviewed write admission.
+            admission_selection: dict[str, str] | None = None
+            if self.deployment_inputs is not None:
+                supplied = self.deployment_inputs
+                _, _, _, _, admitted = reviewed_selection(
+                    Path(selected["config"]),
+                    Path(supplied["admission"]),
+                    supplied["admission_sha256"],
+                )
+                if admitted.get("operation") in ("install-or-update", "restore-stock"):
+                    if admitted.get("job_sha256") != selected["job_sha256"]:
+                        raise ValueError(
+                            "The maintenance package selects a different saved transaction"
+                        )
+                    admission_selection = {
+                        key: supplied[key] for key in ("admission", "admission_sha256")
+                    }
             self.deployment = selected
             if saved.get("restoration") is not None:
                 restored = object_value(saved["restoration"])
@@ -291,9 +343,18 @@ class Desktop:
                 }
             return {
                 "transaction": selected,
+                **(
+                    {"admission_selection": admission_selection}
+                    if admission_selection is not None
+                    else {}
+                ),
                 **({"restoration": self.read_kit} if saved.get("restoration") is not None else {}),
                 "device_writes_performed": False,
-                "next_step": "Saved transaction selected. Select its separate write admission, then choose Write or resume.",
+                "next_step": (
+                    "The saved operation matches the maintenance package. Choose Install, update or continue when ready."
+                    if admission_selection is not None
+                    else "Saved operation selected. Its matching independent write review is still required before continuing."
+                ),
             }
         if action in (
             "updater-prepare",
@@ -336,45 +397,60 @@ class Desktop:
                 if request.get("trace")
                 else self.destination("trace")
             )
-            if restoring:
-                read_kit = dict(self.read_kit or {})
-                for key in ("kit", "kit_sha256", "usb_output"):
-                    if request.get(key):
-                        read_kit[key] = str_value(request[key])
-                if request.get("user_archive"):
-                    read_kit["backup"] = str_value(request["user_archive"])
-                if not all(
-                    read_kit.get(key) for key in ("kit", "kit_sha256", "backup", "usb_output")
-                ):
-                    raise ValueError(
-                        "Select the reviewed terminal read kit, complete user archive and stage-nine USB proof before stock restoration"
+            try:
+                if restoring:
+                    read_kit = dict(self.read_kit or {})
+                    for key in ("kit", "kit_sha256", "usb_output"):
+                        if request.get(key):
+                            read_kit[key] = str_value(request[key])
+                    if request.get("user_archive"):
+                        read_kit["backup"] = str_value(request["user_archive"])
+                    if not all(
+                        read_kit.get(key) for key in ("kit", "kit_sha256", "backup", "usb_output")
+                    ):
+                        raise ValueError(
+                            "Select the reviewed terminal read kit, complete user archive and stage-nine USB proof before stock restoration"
+                        )
+                    result = run_restoration(
+                        config,
+                        Path(str_value(request["admission"])),
+                        str_value(request["admission_sha256"]),
+                        backup,
+                        journal,
+                        trace,
+                        job_sha256=job_hash,
+                        kit_path=Path(read_kit["kit"]),
+                        kit_sha256=read_kit["kit_sha256"],
+                        user_archive=Path(read_kit["backup"]),
+                        usb_output=Path(read_kit["usb_output"]),
                     )
-                result = run_restoration(
-                    config,
-                    Path(str_value(request["admission"])),
-                    str_value(request["admission_sha256"]),
-                    backup,
-                    journal,
-                    trace,
-                    job_sha256=job_hash,
-                    kit_path=Path(read_kit["kit"]),
-                    kit_sha256=read_kit["kit_sha256"],
-                    user_archive=Path(read_kit["backup"]),
-                    usb_output=Path(read_kit["usb_output"]),
-                )
-                self.read_kit = read_kit
-            else:
-                result = run_deployment(
-                    config,
-                    Path(str_value(request["admission"])),
-                    str_value(request["admission_sha256"]),
-                    backup,
-                    journal,
-                    trace,
-                    job_sha256=job_hash,
-                )
+                    self.read_kit = read_kit
+                else:
+                    result = run_deployment(
+                        config,
+                        Path(str_value(request["admission"])),
+                        str_value(request["admission_sha256"]),
+                        backup,
+                        journal,
+                        trace,
+                        job_sha256=job_hash,
+                    )
+            finally:
+                saved_files = {}
+                for label, path in (("journal", journal), ("trace", trace), ("backup", backup)):
+                    try:
+                        if path.exists():
+                            saved_files[label] = str(path.resolve())
+                    except OSError:
+                        # An output-path observation must not replace the actual
+                        # transport/ownership failure or release retained owners.
+                        continue
+                with self.lock:
+                    self.job["saved_files"] = saved_files
             digest = result.get("job_sha256")
             if isinstance(digest, str):
+                if preparing:
+                    self.deployment_inputs = None
                 self.deployment = {
                     "config": str(config.resolve()),
                     "backup": str(backup.resolve()),
@@ -592,8 +668,9 @@ def serve(
     open_browser: bool = True,
     read_kit: tuple[Path, str, Path] | None = None,
     inspection_kit: tuple[Path, str, Path] | None = None,
+    deployment_inputs: tuple[Path, Path, str, Path] | None = None,
 ) -> int:
-    desktop = Desktop(model, read_kit, inspection_kit)
+    desktop = Desktop(model, read_kit, inspection_kit, deployment_inputs)
     server = make_server(desktop)
     address = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"Aspex Manager: {address}", flush=True)

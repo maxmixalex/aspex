@@ -1,10 +1,23 @@
 /* Synthetic consumer state fixture: no original OS, filesystem, or USB calls. */
 #include "archive_v2.h"
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 
-_Static_assert(sizeof(struct ax_archive_binding_join) == 104, "bounded owned join context");
-_Static_assert(sizeof(struct ax_archive_v2_writer) == 796, "archive validator RAM budget");
+/* v4 adds only the preceding raw-slot index/token to the owned v3 join,
+ * plus one nested-scope word to the writer. Keep the legacy layout and the
+ * exact 16-byte budget increase checked independently of the wire format. */
+_Static_assert(offsetof(struct ax_archive_binding_join, previous_index) == 104,
+               "legacy owned join layout");
+_Static_assert(offsetof(struct ax_archive_binding_join, previous) == 104 + sizeof(uint32_t),
+               "preceding raw-slot token follows its index");
+_Static_assert(sizeof(struct ax_archive_binding_join) == 104 + 3 * sizeof(uint32_t),
+               "bounded owned join context");
+_Static_assert(offsetof(struct ax_archive_v2_writer, tree_nested) ==
+                   offsetof(struct ax_archive_v2_writer, bound_files) + sizeof(uint32_t),
+               "only one nested-scope word follows the legacy writer");
+_Static_assert(sizeof(struct ax_archive_v2_writer) == 796 + 4 * sizeof(uint32_t),
+               "archive validator RAM budget");
 uint32_t fixture_writer_bytes(void) {
   return sizeof(struct ax_archive_v2_writer);
 }

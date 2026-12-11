@@ -19,6 +19,8 @@ int ax_platform_preprocess(struct stock_event* event) {
   int shortcut = event && manager && event->type == STOCK_KEY_EVENT &&
                  event->key == STOCK_APPS_KEY && !manager[4] && (manager[5] || manager[6]);
   int consumed = ((int (*)(struct stock_event*))AX_STOCK(UI_PREPROCESS))(event);
+  if (!consumed && event && event->type == STOCK_KEY_EVENT)
+    ax_catalog_refresh_view();
   if (!consumed && shortcut)
     event->key = ASPEX_ALPHA_APPS_KEY;
   return consumed;

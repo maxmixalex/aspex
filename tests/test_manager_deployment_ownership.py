@@ -29,7 +29,9 @@ class Owner:
 
 
 class DeploymentOwnerTests(unittest.TestCase):
-    def exercise(self, unresolved: bool, *, archive: bool = False) -> tuple[list[str], Mock]:
+    def exercise(
+        self, unresolved: bool, *, archive: bool = False, configured_archive: bool = False
+    ) -> tuple[list[str], Mock]:
         closed: list[str] = []
         document = {
             "schema": "aspex.windows.deployment-input.v1",
@@ -44,6 +46,9 @@ class DeploymentOwnerTests(unittest.TestCase):
             "image_receipt": "image",
             "bootstrap_receipt": "bootstrap",
         }
+
+        if configured_archive:
+            document["user_archive"] = "archive"
 
         def file(path: Path, maximum: int) -> bytes:
             return json.dumps(document).encode() if str(path) == "config" else b"fixture"
@@ -124,6 +129,10 @@ class DeploymentOwnerTests(unittest.TestCase):
 
     def test_unconfirmed_restoration_retains_the_complete_archive_too(self) -> None:
         closed, _ = self.exercise(True, archive=True)
+        self.assertEqual(closed, ["archive", "trace", "journal", "backup"])
+
+    def test_finalizer_configuration_retains_complete_archive_until_worker_exit(self) -> None:
+        closed, _ = self.exercise(True, configured_archive=True)
         self.assertEqual(closed, ["archive", "trace", "journal", "backup"])
 
     def test_failed_native_cleanup_is_retained_and_never_repeated(self) -> None:

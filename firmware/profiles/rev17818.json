@@ -145,6 +145,20 @@
       "virtual_address": 957996,
       "bytes": 12,
       "sha256": "d974947f063129feb0c349a44da11234f8142e061530a7959ab6d02e10beda04"
+    },
+    {
+      "role": "stock_catalog_sorted_directory_refresh",
+      "section": "hvmi",
+      "virtual_address": 1313224,
+      "bytes": 230,
+      "sha256": "ab1dc547e29d2e0a069bebfe788960c73697f5d6201ec422e75aeb1b5cf1c8be"
+    },
+    {
+      "role": "stock_catalog_visible_rows_refresh",
+      "section": "hvmi",
+      "virtual_address": 1696422,
+      "bytes": 92,
+      "sha256": "82d82f6d93b556438b2ea1e64a62df8b392faaf5877e7bf8d7bcc4f039058ee6"
     }
   ],
   "system_sector_bytes": 2048,

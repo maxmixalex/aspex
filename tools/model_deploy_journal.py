@@ -19,14 +19,16 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import Literal, Protocol, Self, TypedDict, cast
+from typing import TYPE_CHECKING, Literal, Protocol, Self, TypedDict, cast
 
-from firmware.compatibility import FirmwareIdentity, load_profile, profile_path
 from firmware.delta_image import SECTOR_BYTES, plan, ranges
 from firmware.layout import image_layout
-from firmware.sb_gate import GateReport, inspect
 from tools.json_data import decode_object, int_value, object_value, str_value
-from tools.usb_updater import ScsiEvent
+
+if TYPE_CHECKING:
+    from firmware.compatibility import FirmwareIdentity
+    from firmware.sb_gate import GateReport
+    from tools.usb_updater import ScsiEvent
 
 TAGS = (0x70, 0x60, 0x50)
 MAX_SPAN = 32 * 1024 * 1024
@@ -240,15 +242,24 @@ def validate_target_proof(
     *,
     base: bytes | None = None,
     context: Context = "model",
+    predeployment_review_sha256: str | None = None,
 ) -> int | None:
     """Recognize the retained Bootstrap build family, not arbitrary code semantics."""
+    from firmware.compatibility import load_profile, profile_path
+    from firmware.sb_gate import inspect
+
     if identity["exact_original_image"]:
         from tools.stock_restore import validate
 
         if base is None:
             raise ValueError("Exact-stock restoration requires its immutable terminal image")
         restored = validate(
-            base, target, proof.image_receipt, proof.bootstrap_receipt, context=context
+            base,
+            target,
+            proof.image_receipt,
+            proof.bootstrap_receipt,
+            context=context,
+            predeployment_review_sha256=predeployment_review_sha256,
         )
         if (
             restored["revision"] != identity["revision"]
@@ -259,13 +270,49 @@ def validate_target_proof(
     if max(len(proof.image_receipt), len(proof.bootstrap_receipt)) > MAX_SPAN:
         raise ValueError("Oversized target build receipts")
     image = decode_object(proof.image_receipt)
-    bootstrap = decode_object(proof.bootstrap_receipt)
+    qualified_runtime: dict[str, object] | None = None
+    if image.get("schema") == "aspex.runtime.qualified-image.v1":
+        from firmware.qualify_runtime import preserved_model
+
+        if context != "windows" or predeployment_review_sha256 is None:
+            raise ValueError("Qualified Runtime targets require an independent Windows review")
+        qualified_runtime = image
+        image = decode_object(preserved_model(image))
     revision = int_value(identity.get("revision"), "Firmware revision")
     profile = load_profile(revision)
     binding = image_layout(revision)
     expected_profile_sha = sha(profile_path(revision).read_bytes())
     if identity["profile_sha256"] != expected_profile_sha:
         raise ValueError("Target firmware profile differs from its declared revision")
+    if image.get("schema") == "aspex.finalizer.native-image.v1":
+        from finalizer.qualification import verify_image_bytes
+
+        if context != "windows" or predeployment_review_sha256 is None:
+            raise ValueError("Qualified finalizer targets require a Windows predeployment review")
+        admission = verify_image_bytes(
+            target,
+            image,
+            proof.bootstrap_receipt,
+            physical=True,
+            predeployment_review_sha256=predeployment_review_sha256,
+        )
+        if admission.code["firmware_revision"] != revision or identity["image_sha256"] != sha(
+            target
+        ):
+            raise ValueError("Finalizer target differs from its actual firmware profile")
+        expected_base = admission.installed_sha256
+        if admission.control_proof is not None:
+            preserved = object_value(image["qualification"])
+            evidence = decode_object(bytes.fromhex(str_value(preserved["model_receipt_hex"])))
+            expected_base = str_value(
+                object_value(object_value(evidence["evidence"])["precontrol_image"])["sha256"]
+            )
+        if base is None or sha(base) != expected_base:
+            raise ValueError("Finalizer target does not continue its exact admitted prior image")
+        return None
+    bootstrap = decode_object(proof.bootstrap_receipt)
+    if context == "windows" and revision == 17818 and qualified_runtime is None:
+        raise ValueError("Rev17818 model Runtime needs its separate reviewed qualification")
     variants = identity["verified_integration_variants"]
     expected_roles = {item["role"] for item in profile["integration_patches"]}
     if (
@@ -348,7 +395,29 @@ def validate_target_proof(
         wanted = prefix + struct.pack("<I", entry)
         if hvmi[va - binding.hvmi_base : va - binding.hvmi_base + len(wanted)] != wanted:
             raise ValueError("Target does not contain the exact recognized Bootstrap veneers")
+    if qualified_runtime is not None:
+        from firmware.qualify_runtime import validate_candidate
+
+        if predeployment_review_sha256 is None:
+            raise ValueError("Runtime review was not independently selected")
+        validate_candidate(
+            target, qualified_runtime, proof.bootstrap_receipt, predeployment_review_sha256
+        )
     return None
+
+
+def finalizer_installation(proof: TargetProof) -> dict[str, str] | None:
+    """Derive archive/admission bindings after the exact target has been verified."""
+    if decode_object(proof.image_receipt).get("schema") != "aspex.finalizer.native-image.v1":
+        return None
+    from finalizer.admission import parse
+    from migration.removal_protocol import Binding
+
+    admission = parse(proof.bootstrap_receipt)
+    return {
+        "finalizer_admission_sha256": admission.sha256,
+        "user_archive_receipt_sha256": admission.ready_record.hashes[Binding.BACKUP_RECEIPT].hex(),
+    }
 
 
 @dataclass(frozen=True)
@@ -418,7 +487,12 @@ def bind_job(
         if decode_object(proof.image_receipt).get("schema") != PROOF_SCHEMA:
             raise ValueError("Exact-stock targets require the separate terminal restoration proof")
     restored_span = validate_target_proof(
-        target, proposed["target"], proof, base=base, context=context
+        target,
+        proposed["target"],
+        proof,
+        base=base,
+        context=context,
+        predeployment_review_sha256=bindings.get("predeployment_review_sha256"),
     )
     if base[20:28] != target[20:28] or base[32:96] != target[32:96]:
         raise ValueError("Different SB header policy")
@@ -477,6 +551,13 @@ def bind_job(
     }
     if context == "windows":
         record["requires_independent_physical_admission"] = True
+        finalizer = finalizer_installation(proof)
+        if finalizer is not None:
+            if any(bindings.get(key) != value for key, value in finalizer.items()):
+                raise ValueError(
+                    "Finalizer admission and complete archive require independent bindings"
+                )
+            record["finalizer_installation"] = finalizer
     if restored_span is not None:
         record["stock_restoration"] = decode_object(proof.image_receipt)
     return BoundJob(

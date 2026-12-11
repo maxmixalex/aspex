@@ -47,6 +47,9 @@ class OfflineTests(unittest.TestCase):
             "sys.meta_path.insert(0,Reject())\n"
             "from tools.windows_transaction_directory import Native,WindowsDirectory\n"
             "from finalizer.windows_output import _Job\n"
+            "from tools.model_deploy_journal import Journal\n"
+            "from firmware.delta_image import ranges\n"
+            "assert ranges([1,2,4]) == [{'start':1,'count':2},{'start':4,'count':1}]\n"
             "assert 'elftools' not in sys.modules and 'cryptography' not in sys.modules\n"
         )
         subprocess.run([sys.executable, "-I", "-c", code], check=True, timeout=20)

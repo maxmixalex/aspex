@@ -17,6 +17,9 @@
 #define AX_BOOT_CAP_COLD_MAINTENANCE 16u
 #define AX_BOOT_CAP_SHELL_MODULE 32u
 #define AX_PLATFORM_APP_ID 0x41535058u
+/* Display identity of the environment, independent of the persistent entry's
+ * format sentinel and the monotonically increasing AXRT update version. */
+#define AX_PLATFORM_DISPLAY_VERSION 0x00030100u
 #define AX_BOOT_MIN_RUNTIME 0x00030000u
 #ifndef ASPEX_STOCK_REVISION
 #define ASPEX_STOCK_REVISION 19148

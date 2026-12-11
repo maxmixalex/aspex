@@ -26,6 +26,27 @@ from tools.windows_updater import Endpoint
 from tools.windows_updater_worker import UnconfirmedWorkerExitError
 
 
+def reviewed_selection(
+    config: Path, admission_path: Path, admission_sha256: str
+) -> tuple[dict[str, object], Endpoint, dict[str, str], Admission, dict[str, object]]:
+    """Validate the existing local inputs; no device, worker or backup is opened."""
+    document = decode_object(bounded_file(config, 65536))
+    if document.get("schema") != "aspex.windows.deployment-input.v1":
+        raise ValueError("Reviewed Windows input required")
+    device = object_value(document.get("endpoint"))
+    endpoint = Endpoint(
+        str_value(device.get("path")),
+        str_value(device.get("instance_sha256")),
+        str_value(device.get("port_sha256")),
+    )
+    bindings = {
+        key: str_value(value) for key, value in object_value(document.get("bindings")).items()
+    }
+    admission = Admission(bounded_file(admission_path, 65536), admission_sha256)
+    selected = admission.inspect(endpoint, bindings)
+    return document, endpoint, bindings, admission, selected
+
+
 def run(
     config: Path,
     admission_path: Path,
@@ -43,22 +64,19 @@ def run(
         raise OSError(
             "A deployment owner is retained; wait for confirmed worker exit before another operation"
         )
-    document = decode_object(bounded_file(config, 65536))
-    if document.get("schema") != "aspex.windows.deployment-input.v1":
-        raise ValueError("Reviewed Windows input required")
-    device = object_value(document.get("endpoint"))
-    endpoint = Endpoint(
-        str_value(device.get("path")),
-        str_value(device.get("instance_sha256")),
-        str_value(device.get("port_sha256")),
+    document, endpoint, bindings, admission, selected = reviewed_selection(
+        config, admission_path, admission_sha256
     )
-    bindings = {
-        key: str_value(value) for key, value in object_value(document.get("bindings")).items()
-    }
-    admission = Admission(bounded_file(admission_path, 65536), admission_sha256)
-    selected = admission.inspect(endpoint, bindings)
     base = bounded_file(Path(str_value(document.get("base_image"))), MAX_SPAN)
     target = bounded_file(Path(str_value(document.get("target_image"))), MAX_SPAN)
+    archive_path = restore_archive_path
+    if document.get("user_archive") is not None:
+        configured_archive = Path(str_value(document["user_archive"]))
+        if archive_path is not None and archive_path.resolve() != configured_archive.resolve():
+            raise ValueError(
+                "The selected complete archive differs from the deployment configuration"
+            )
+        archive_path = configured_archive
     require_windows()
     owner = (
         ExistingBackupOwner
@@ -71,9 +89,7 @@ def run(
         trace_owner = owners.enter_context(WindowsDirectory(trace_path, create=True))
         trace = EventJournal(trace_path)
         archive = (
-            owners.enter_context(ArchiveOwner(restore_archive_path))
-            if restore_archive_path is not None
-            else None
+            owners.enter_context(ArchiveOwner(archive_path)) if archive_path is not None else None
         )
         try:
             if job_sha256 is None:
@@ -121,6 +137,8 @@ def run(
         }
         if restoration_selection is not None:
             result["restoration"] = dict(restoration_selection)
+        if archive_path is not None:
+            result["user_archive"] = str(archive_path.resolve())
         if restore_archive_path is not None:
             result["restore_archive"] = str(restore_archive_path.resolve())
         result["trace"] = str(trace_path.resolve())

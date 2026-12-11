@@ -36,7 +36,13 @@ def canonical(value: object) -> bytes:
     ).encode()
 
 
-def _facts(base: bytes, target: bytes, raw: bytes, context: Context) -> dict[str, object]:
+def _facts(
+    base: bytes,
+    target: bytes,
+    raw: bytes,
+    context: Context,
+    predeployment_review_sha256: str | None = None,
+) -> dict[str, object]:
     # Local import avoids the output store's structural JournalDirectory type
     # causing a cycle through the shared updater journal.
     from finalizer.output_host import verify_bytes
@@ -77,6 +83,12 @@ def _facts(base: bytes, target: bytes, raw: bytes, context: Context) -> dict[str
         or candidate.get("firmware_revision", 19148) != layout.revision
     ):
         raise ValueError("Restoration base is not the exact terminal image in this context")
+    if physical:
+        from finalizer.qualification import validate_candidate
+
+        if predeployment_review_sha256 is None:
+            raise ValueError("Independent predeployment review is required for stock restoration")
+        validate_candidate(candidate, admission, predeployment_review_sha256)
     hvmi = inspect(base, {})["hvmi"]
     count = int_value(candidate.get("addon_bytes"))
     start = layout.addon_address - layout.hvmi_base
@@ -121,6 +133,7 @@ def _facts(base: bytes, target: bytes, raw: bytes, context: Context) -> dict[str
         "span_bytes": span,
         "user_data_drive_writes": False,
         "requires_independent_physical_admission": physical,
+        **({"predeployment_review_sha256": predeployment_review_sha256} if physical else {}),
     }
 
 
@@ -133,6 +146,7 @@ def create(
     *,
     maximum_image_bytes: int,
     context: Context,
+    predeployment_review_sha256: str | None = None,
 ) -> tuple[bytes, bytes]:
     """Called only after independently reopening the exact image and full archive."""
     raw = canonical(
@@ -144,13 +158,19 @@ def create(
             "maximum_image_bytes": maximum_image_bytes,
         }
     )
-    return canonical(_facts(base, target, raw, context)), raw
+    return canonical(_facts(base, target, raw, context, predeployment_review_sha256)), raw
 
 
 def validate(
-    base: bytes, target: bytes, proof: bytes, evidence: bytes, *, context: Context
+    base: bytes,
+    target: bytes,
+    proof: bytes,
+    evidence: bytes,
+    *,
+    context: Context,
+    predeployment_review_sha256: str | None = None,
 ) -> dict[str, object]:
-    expected = _facts(base, target, evidence, context)
+    expected = _facts(base, target, evidence, context, predeployment_review_sha256)
     if proof != canonical(expected):
         raise ValueError("Stock-restoration proof differs from its actual terminal evidence")
     return expected

@@ -67,6 +67,7 @@ class ManagerRestorationTests(unittest.TestCase):
             sha(b"terminal SB"),
             ENDPOINT,
             cast(Admission, admission),
+            predeployment_review_sha256="9" * 64,
         )
         self.files = {
             name: name.encode()
@@ -85,6 +86,7 @@ class ManagerRestorationTests(unittest.TestCase):
             "terminal_admission_sha256": "d" * 64,
             "terminal_usb_receipt_sha256": sha(self.files["receipt.json"]),
             "user_archive_receipt_sha256": "e" * 64,
+            "predeployment_review_sha256": "9" * 64,
         }
         self.config = self.root / "deployment.json"
         self.document: dict[str, object] = {
@@ -159,6 +161,7 @@ class ManagerRestorationTests(unittest.TestCase):
             self.files,
             maximum_image_bytes=65536,
             context="windows",
+            predeployment_review_sha256="9" * 64,
         )
         self.saved.assert_called_once()
 

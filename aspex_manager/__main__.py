@@ -90,6 +90,24 @@ def parser() -> argparse.ArgumentParser:
         type=Path,
         help="retained original raw NAND and original.sb directory",
     )
+    argument_parser.add_argument(
+        "--deployment-config",
+        type=Path,
+        help="preselected Windows installation/update configuration",
+    )
+    argument_parser.add_argument(
+        "--deployment-admission",
+        type=Path,
+        help="independent admission supplied by the maintenance launcher",
+    )
+    argument_parser.add_argument(
+        "--deployment-admission-sha256", help="independently selected admission digest"
+    )
+    argument_parser.add_argument(
+        "--deployment-backup",
+        type=Path,
+        help="retained original-system backup for the selected maintenance operation",
+    )
     commands = argument_parser.add_subparsers(dest="command")
     inspect_parser = commands.add_parser(
         "inspect", help="validate an AXF, AXRT or complete AXAPP distribution"
@@ -173,30 +191,54 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
+        selected = (args.read_kit, args.read_kit_sha256, args.read_kit_backup)
+        inspection = (args.inspection_kit, args.inspection_kit_sha256, args.inspection_backup)
+        maintenance = (
+            args.deployment_config,
+            args.deployment_admission,
+            args.deployment_admission_sha256,
+            args.deployment_backup,
+        )
+        for values, message in (
+            (
+                selected,
+                "The read kit launcher must bind its kit, independent review digest and complete backup",
+            ),
+            (
+                inspection,
+                "The inspection launcher must bind its permit, independent digest and retained original backup",
+            ),
+            (
+                maintenance,
+                "The maintenance launcher must bind its configuration, admission, independent digest and retained original backup",
+            ),
+        ):
+            if any(value is not None for value in values) and not all(
+                value is not None for value in values
+            ):
+                raise ValueError(message)
+        kits = sum(
+            (
+                args.read_kit is not None,
+                args.inspection_kit is not None,
+                args.deployment_config is not None,
+            )
+        )
+        if kits > 1:
+            raise ValueError("Choose one maintenance, inspection or uninstall read-kit launcher")
+        if kits and (args.model or args.command is not None):
+            raise ValueError(
+                "A physical kit launcher only opens its desktop; do not combine it with model mode or a command"
+            )
         if args.command is None:
             from aspex_manager.web import serve
 
-            selected = (args.read_kit, args.read_kit_sha256, args.read_kit_backup)
-            inspection = (args.inspection_kit, args.inspection_kit_sha256, args.inspection_backup)
-            if any(value is not None for value in inspection) and not all(
-                value is not None for value in inspection
-            ):
-                raise ValueError(
-                    "The inspection launcher must bind its permit, independent digest and retained original backup"
-                )
-            if any(value is not None for value in selected) and not all(
-                value is not None for value in selected
-            ):
-                raise ValueError(
-                    "The read kit launcher must bind its kit, independent review digest and complete backup"
-                )
-            if args.model and (args.read_kit or args.inspection_kit):
-                raise ValueError("A physical read kit cannot be opened in model mode")
             return serve(
                 args.model,
                 open_browser=not args.no_browser,
                 read_kit=selected if args.read_kit else None,
                 inspection_kit=inspection if args.inspection_kit else None,
+                deployment_inputs=maintenance if args.deployment_config else None,
             )
         if args.command == "send-app" and not args.model:
             raise ValueError(
