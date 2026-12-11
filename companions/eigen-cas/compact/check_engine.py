@@ -148,6 +148,8 @@ def check(build: Path) -> dict[str, object]:
             HERE.parent / "eigenmath-port/contract.cpp",
             HERE / "eigensym.c",
             HERE / "eigensym_host.cpp",
+            HERE / "nroots.c",
+            HERE / "nroots_host.cpp",
             HERE / "format.c",
             HERE / "paged_math.cpp",
             PROJECT / "sdk/src/paged.c",

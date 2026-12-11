@@ -80,13 +80,22 @@ int32_t ax_stock_chain_trial(void) {
     return status;
 #endif
 #ifdef ASPEX_STOCK_PRODUCER_FENCE
+#ifdef ASPEX_STOCK_POWER_LIVE
+  status = ax_stock_producer_acquire_power_live(&ax_stock_chain_producer_fence,
+                                                &ax_stock_chain_worker_continuity);
+#else
   status =
       ax_stock_producer_acquire(&ax_stock_chain_producer_fence, &ax_stock_chain_worker_continuity);
+#endif
   if (recorded(15, status))
     return status;
 #endif
 #ifdef ASPEX_STOCK_WORKER_CONTINUITY
+#ifdef ASPEX_STOCK_POWER_LIVE
+  status = ax_stock_continuity_acquire_power_live(&ax_stock_chain_worker_continuity);
+#else
   status = ax_stock_continuity_acquire(&ax_stock_chain_worker_continuity);
+#endif
   if (recorded(12, status))
     return status;
 #endif

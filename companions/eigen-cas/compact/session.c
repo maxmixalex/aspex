@@ -255,7 +255,7 @@ static int draft_read(unsigned legacy, uint32_t generation, struct cas_view* vie
   return 1;
 }
 int cas_draft_load(struct cas_view* view, uint32_t generation) {
-  if (!view)
+  if (!view || !view->expression || view->expression_capacity != CAS_EXPRESSION_BYTES)
     return -1;
   /* A first streaming pass validates the complete record before touching any
    * editor bytes. The application resets the editor if the second pass fails. */
@@ -264,16 +264,18 @@ int cas_draft_load(struct cas_view* view, uint32_t generation) {
 }
 int cas_draft_stage(const struct cas_view* view, uint32_t generation) {
   const struct ax_api* api = aspex_api();
-  if (!api || !view || !generation || view->natural > 1 || view->input_flags > 7 ||
-      view->result_valid > 1 || view->result_text > 1 || view->answer_approximate > 1 ||
-      view->answer_is_ans > 1 || view->error_active > 1 || view->matrix_rows < 1 ||
-      view->matrix_rows > 6 || view->matrix_columns < 1 || view->matrix_columns > 6)
+  if (!api || !view || !view->expression || !view->expression_capacity ||
+      view->expression_capacity > CAS_EXPRESSION_BYTES || !generation || view->natural > 1 ||
+      view->input_flags > 7 || view->result_valid > 1 || view->result_text > 1 ||
+      view->answer_approximate > 1 || view->answer_is_ans > 1 || view->error_active > 1 ||
+      view->matrix_rows < 1 || view->matrix_rows > 6 || view->matrix_columns < 1 ||
+      view->matrix_columns > 6)
     return -1;
   const char* inputs[3] = {view->expression, view->answer, view->math_checkpoint};
-  size_t lengths[3] = {bounded_length(inputs[0], CAS_EXPRESSION_BYTES),
+  size_t lengths[3] = {bounded_length(inputs[0], view->expression_capacity),
                        bounded_length(inputs[1], CAS_ANSWER_BYTES),
                        view->natural ? view->math_checkpoint_bytes : 0};
-  if (lengths[0] >= CAS_EXPRESSION_BYTES || lengths[1] >= CAS_ANSWER_BYTES ||
+  if (lengths[0] >= view->expression_capacity || lengths[1] >= CAS_ANSWER_BYTES ||
       lengths[2] >= CAS_MATH_CHECKPOINT_BYTES || view->cursor > lengths[0] ||
       view->answer_page > CAS_ANSWER_BYTES ||
       (lengths[2] && (!inputs[2] || bounded_length(inputs[2], lengths[2] + 1u) != lengths[2])))

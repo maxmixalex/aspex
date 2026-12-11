@@ -10,6 +10,7 @@ import tempfile
 import unittest
 import zlib
 from contextlib import redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -135,6 +136,20 @@ class Device:
 
 
 class ReaderHostTests(unittest.TestCase):
+    def test_hynix_profile_requires_exact_id_and_geometry(self) -> None:
+        baseline = host.Reader(Device()).info()
+        hynix = replace(baseline, nand_id="adf1001dadf1001d")
+        hynix.require_known(baseline.build_id)
+        for index in range(8):
+            raw = bytearray.fromhex(hynix.nand_id)
+            raw[index] ^= 0x80 if index == 2 else 1
+            with self.subTest(index=index), self.assertRaisesRegex(ValueError, "Unknown NAND"):
+                replace(hynix, nand_id=raw.hex()).require_known(baseline.build_id)
+        with self.assertRaisesRegex(ValueError, "geometry"):
+            replace(hynix, main_bytes=0, spare_bytes=0, pages=0, pages_per_block=0).require_known(
+                baseline.build_id
+            )
+
     def test_verify_cli_never_opens_usb(self) -> None:
         raw, record = image_fixture()
         with tempfile.TemporaryDirectory() as temporary:

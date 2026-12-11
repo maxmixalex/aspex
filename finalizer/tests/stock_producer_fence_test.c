@@ -158,7 +158,8 @@ int32_t ax_swc_capture(struct ax_stock_continuity_snapshot* out) {
 }
 int32_t ax_swl_suspend(uint32_t address) {
   assert(locked && fence.ready && suspends < 2);
-  assert(address == (suspends++ ? 0x18a34u : 0x1f3f8u));
+  assert(address == (worker.power_live || suspends ? 0x18a34u : 0x1f3f8u));
+  ++suspends;
   current.workers.boot.tasks[address == 0x18a34u ? 2 : 5].words[14] = 1;
   return 0;
 }
@@ -182,7 +183,8 @@ int32_t ax_swl_resume(uint32_t address) {
 }
 int32_t ax_sbq_wait_one_tick(void) {
   assert(!locked && fence.ready && !fence.poisoned && writes == 5);
-  assert(worker.owned == 2 && resumes == 1 && current.workers.boot.tasks[5].words[14] == 1);
+  assert(worker.owned == (worker.power_live ? 0u : 2u) && resumes == 1 &&
+         current.workers.boot.tasks[5].words[14] == (worker.power_live ? 0u : 1u));
   assert(drain_after);
   if (++waits == drain_after) {
     struct ax_stock_continuity_snapshot* w = &current.workers;
@@ -338,7 +340,86 @@ static void profile_rejections(void) {
   assert(writes == 5);
   poison();
 }
+static void power_profile(void) {
+  setup();
+  current.control = 0x700f0u;
+  current.irq_flags[7] = 0x30u;
+  const uint32_t cpu[] = {0x5307fu, 0x800c0000u, 1u, 0x7fcu};
+  const uint32_t vectors[] = {0xea000006u, 0xe59ff024u, 0xe59ff024u, 0xe59ff024u, 0xe59ff024u,
+                              0xe59ff024u, 0xe59ff024u, 0xe59ff024u, 0xe59fd000u, 0xe59ff000u,
+                              0x23ce0u,    0xffff0020u, 0x2e6dcu,    0x2e714u,    0x246dcu,
+                              0x24550u,    0,           0x2eaa0u,    0x2ec7cu,    0};
+  const uint32_t events[] = {0x4160000u, 0x3ab27bu, 0x4170000u, 0x3ab28fu, 0x4190000u, 0x3ab2bfu};
+  const uint32_t mutexes[] = {0x4d555445u, 0xeceb8u, 0,           0x1f3f8u, 1, 3,        3, 0, 0,
+                              0x1f810u,    0x1f03cu, 0x4d555445u, 0xececcu, 0, 0x1f3f8u, 1, 3, 3,
+                              0,           0,        0x1f4b0u,    0x1f7e4u};
+  for (uint32_t i = 0; i < 4; ++i)
+    current.protection_cpu[i] = cpu[i];
+  for (uint32_t i = 0; i < 20; ++i)
+    current.protection_vectors[i] = vectors[i];
+  current.protection_events[0] = 1;
+  for (uint32_t i = 0; i < 6; ++i)
+    current.protection_events[1u + i] = events[i];
+  for (uint32_t i = 3; i < 20; ++i)
+    current.protection_events[1u + 2u * i] = 2;
+  for (uint32_t i = 0; i < 22; ++i)
+    current.protection_mutexes[i] = mutexes[i];
+  current.protection_power[0] = 0x4156cu;
+  current.protection_power[1] = 0x80004001u;
+  current.protection_power[2] = 2;
+  /* Even ordinary priority bits of FIQ-routed sources must remain untouched. */
+  for (uint32_t i = 32; i <= 35; ++i)
+    priority(i, 5);
+}
+static void power_live_lifecycle(void) {
+  for (uint32_t deferred = 0; deferred < 2; ++deferred) {
+    power_profile();
+    if (deferred)
+      retired_last_slot();
+    assert(!ax_stock_producer_acquire_power_live(&fence, &worker));
+    assert(fence.power_live && fence.ready && writes == 5 && !suspends);
+    assert(!ax_stock_continuity_acquire_power_live(&worker));
+    assert(worker.power_live && worker.ready && worker.owned == 1 && suspends == 1);
+    /* An original PMI event can complete and return to its receive frame. */
+    ++current.workers.boot.tasks[5].words[1];
+    assert(!ax_stock_producer_check(&fence));
+    if (deferred) {
+      deliver();
+      drain_after = 2;
+      assert(!ax_stock_producer_check(&fence));
+    }
+    assert(!ax_stock_continuity_release(&worker, &journal));
+    assert(worker.released == 1 && !worker.owned && resumes == 1);
+    assert(!current.workers.boot.tasks[5].words[14]);
+    assert(!ax_stock_producer_release_readonly(&fence, &journal));
+    assert(fence.released && writes == 10 && current.control == 0x700f0u);
+    for (uint32_t i = 32; i <= 35; ++i)
+      assert(priority_value(i) == 5);
+    assert(waits == (deferred ? 2u : 0u));
+  }
+  /* Every bound protection word is checked before acquiring a producer. */
+  for (uint32_t group = 0; group < 5; ++group) {
+    const uint32_t sizes[] = {4, 20, 61, 22, 3};
+    for (uint32_t index = 0; index < sizes[group]; ++index) {
+      power_profile();
+      uint32_t* fields[] = {current.protection_cpu, current.protection_vectors,
+                            current.protection_events, current.protection_mutexes,
+                            current.protection_power};
+      fields[group][index] ^= 1;
+      assert(ax_stock_producer_acquire_power_live(&fence, &worker) == AX_REMOVAL_E_CONFLICT);
+      assert(!writes && !suspends && !resumes);
+      poison();
+    }
+  }
+  power_profile();
+  assert(ax_stock_producer_acquire(&fence, &worker) == AX_REMOVAL_E_CONFLICT);
+  assert(!writes && !suspends);
+  setup();
+  assert(ax_stock_producer_acquire_power_live(&fence, &worker) == AX_REMOVAL_E_CONFLICT);
+  assert(!writes && !suspends);
+}
 int main(void) {
+  power_live_lifecycle();
   setup();
   acquire();
   current.debug = 0x08010004u;

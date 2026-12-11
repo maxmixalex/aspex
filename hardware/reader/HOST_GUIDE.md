@@ -139,7 +139,8 @@ READER_ADDRESS=observed_address
   --out capture-01
 ```
 
-Only NAND ID prefix **ec f1 00 95 40** enables reads: 65,536 physical pages,
+Only Samsung NAND ID prefix **ec f1 00 95 40** or the exact Hynix ID
+**ad f1 00 1d ad f1 00 1d** enables reads (see [NAND_PROFILES.md](NAND_PROFILES.md)): 65,536 physical pages,
 2,048 main bytes followed by 64 spare bytes each, 64 pages per block. An unknown
 ID is reported but refused; there is no user override. A new part needs separate
 source and geometry review.

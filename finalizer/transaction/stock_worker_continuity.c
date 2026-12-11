@@ -78,7 +78,8 @@ static int32_t cache_assess(const struct ax_stock_continuity_snapshot* s, uint32
 int32_t ax_stock_continuity_assess(const struct ax_stock_worker_continuity* owner,
                                    const struct ax_stock_continuity_snapshot* s, uint32_t owned,
                                    uint32_t closed) {
-  if (!owner || !s || owned > 3 || closed > 1)
+  if (!owner || !s || owned > 3 || closed > 1 || owner->power_live > 1 ||
+      (owner->power_live && (owned & 2u)))
     return AX_REMOVAL_E_ARGUMENT;
   struct ax_stock_boot_snapshot projected = s->boot;
   uint32_t d = task_index(&s->boot, 0x18a34u), p = task_index(&s->boot, 0x1f3f8u);
@@ -137,6 +138,18 @@ int32_t ax_stock_continuity_assess(const struct ax_stock_worker_continuity* owne
   }
   if (owner->anchored && (owned & 2u) && !equal(s->boot.tasks[p].words, owner->pmi_anchor, 39))
     return AX_REMOVAL_E_CONFLICT;
+  if (owner->anchored && owner->power_live) {
+    /* The original PMI may run, but must have returned to its identical
+     * receive frame at every Main-thread boundary. Its run count is the only
+     * TCB word permitted to advance. Event sources/subscribers are bound by
+     * the enclosing producer profile; this alone is not producer admission. */
+    const uint32_t* live = s->boot.tasks[p].words;
+    if (live[1] < owner->pmi_anchor[1])
+      return AX_REMOVAL_E_CONFLICT;
+    for (uint32_t i = 0; i < 39; ++i)
+      if (i != 1 && live[i] != owner->pmi_anchor[i])
+        return AX_REMOVAL_E_CONFLICT;
+  }
   return cache_assess(s, closed);
 }
 static int32_t fail(struct ax_stock_worker_continuity* s, int32_t result) {
@@ -159,19 +172,22 @@ static int32_t sample(struct ax_stock_worker_continuity* s, uint32_t owned, uint
   }
   return status;
 }
-int32_t ax_stock_continuity_acquire(struct ax_stock_worker_continuity* s) {
+static int32_t acquire(struct ax_stock_worker_continuity* s, uint32_t power_live) {
   if (!s)
     return AX_REMOVAL_E_ARGUMENT;
   if (s->initialized || s->busy || s->ready || s->poisoned || s->owned || s->attempted ||
       s->sequence || s->anchored || s->delivered_seen || s->release_attempted || s->released ||
-      s->drain_waits)
+      s->drain_waits || s->power_live)
     return AX_REMOVAL_E_RECOVERY;
   s->initialized = s->busy = 1;
+  s->power_live = power_live;
   uint32_t saved;
   if (ax_swl_enter(&saved))
     return fail(s, AX_REMOVAL_E_IO);
   int32_t status = sample(s, 0, 0);
   for (uint32_t i = 0; i < 2 && !status; ++i) {
+    if (!i && power_live)
+      continue;
     uint32_t bit = i ? 1u : 2u, target = i ? 0x18a34u : 0x1f3f8u;
     s->attempted |= bit;
     if (ax_swl_suspend(target))
@@ -205,11 +221,19 @@ int32_t ax_stock_continuity_acquire(struct ax_stock_worker_continuity* s) {
   s->ready = 1;
   return 0;
 }
+int32_t ax_stock_continuity_acquire(struct ax_stock_worker_continuity* s) {
+  return acquire(s, 0);
+}
+int32_t ax_stock_continuity_acquire_power_live(struct ax_stock_worker_continuity* s) {
+  return acquire(s, 1);
+}
 static int32_t start(struct ax_stock_worker_continuity* s, uint32_t* saved) {
   if (!s)
     return AX_REMOVAL_E_ARGUMENT;
-  if (!s->initialized || !s->ready || s->busy || s->poisoned || s->owned != 3 || !s->anchored ||
-      s->release_attempted || s->released)
+  uint32_t required = s->power_live ? 1u : 3u;
+  if (s->power_live > 1 || !s->initialized || !s->ready || s->busy || s->poisoned ||
+      s->owned != required || s->attempted != required || !s->anchored || s->release_attempted ||
+      s->released)
     return AX_REMOVAL_E_RECOVERY;
   s->busy = 1;
   return ax_swl_enter(saved) ? fail(s, AX_REMOVAL_E_IO) : 0;
@@ -219,7 +243,7 @@ int32_t ax_stock_continuity_check(struct ax_stock_worker_continuity* s) {
   int32_t status = start(s, &saved);
   if (status)
     return status;
-  status = sample(s, 3, 0);
+  status = sample(s, s->owned, 0);
   ax_swl_leave(saved);
   if (status)
     return fail(s, status);
@@ -236,7 +260,7 @@ int32_t ax_stock_continuity_release(struct ax_stock_worker_continuity* s,
       journal->thread != 0xa3c4u)
     status = AX_REMOVAL_E_RECOVERY;
   if (!status)
-    status = sample(s, 3, 1);
+    status = sample(s, s->owned, 1);
   if (status) {
     ax_swl_leave(saved);
     return fail(s, status);
@@ -266,19 +290,22 @@ int32_t ax_stock_continuity_release(struct ax_stock_worker_continuity* s,
   for (;;) {
     if (ax_swl_enter(&saved))
       return fail(s, AX_REMOVAL_E_IO);
-    status = sample(s, 2, 1);
+    status = sample(s, s->owned, 1);
     uint32_t drained = !status && s->snapshot.cache[62] == 1 &&
                        s->snapshot.cache[76] == UINT32_MAX && s->snapshot.cache[77] == UINT32_MAX &&
                        !s->snapshot.cache[73];
     if (drained) {
-      s->release_attempted |= 2u;
-      if (ax_swl_resume(0x1f3f8u) != 25)
-        status = AX_REMOVAL_E_IO;
-      else {
-        s->owned &= ~2u;
-        s->released |= 2u;
-        status = sample(s, 0, 1);
+      if (!s->power_live) {
+        s->release_attempted |= 2u;
+        if (ax_swl_resume(0x1f3f8u) != 25)
+          status = AX_REMOVAL_E_IO;
+        else {
+          s->owned &= ~2u;
+          s->released |= 2u;
+        }
       }
+      if (!status)
+        status = sample(s, 0, 1);
     }
     ax_swl_leave(saved);
     if (status)

@@ -17,7 +17,8 @@ static uint32_t byte(const uint32_t* words, uint32_t index) {
 static uint32_t fresh_worker(const struct ax_stock_worker_continuity* w) {
   return w && !w->initialized && !w->busy && !w->ready && !w->poisoned && !w->owned &&
          !w->attempted && !w->sequence && !w->anchored && !w->delivered_seen &&
-         !w->release_attempted && !w->released && !w->drain_waits && !w->first_status;
+         !w->release_attempted && !w->released && !w->drain_waits && !w->first_status &&
+         !w->power_live;
 }
 static uint32_t delivered(const struct ax_stock_producer_snapshot* s) {
   for (uint32_t i = 0; i < s->workers.boot.count && i < AX_STOCK_BOOT_TASKS; ++i)
@@ -30,15 +31,18 @@ static int32_t workers(const struct ax_stock_producer_fence* owner,
   const struct ax_stock_worker_continuity* w = owner->worker;
   if (!w || w->poisoned || w->busy)
     return AX_REMOVAL_E_RECOVERY;
+  uint32_t required = owner->power_live ? 1u : 3u;
+  if (!fresh_worker(w) && w->power_live != owner->power_live)
+    return AX_REMOVAL_E_RECOVERY;
   if (closed) {
-    if (!w->initialized || !w->anchored || w->ready || w->owned || w->attempted != 3 ||
-        w->release_attempted != 3 || w->released != 3 || w->first_status ||
+    if (!w->initialized || !w->anchored || w->ready || w->owned || w->attempted != required ||
+        w->release_attempted != required || w->released != required || w->first_status ||
         s->workers.cache[62] != 1 || s->workers.cache[76] != UINT32_MAX ||
         s->workers.cache[77] != UINT32_MAX || s->workers.cache[73])
       return AX_REMOVAL_E_RECOVERY;
   } else if (!fresh_worker(w) &&
-             (!w->initialized || !w->anchored || !w->ready || w->owned != 3 || w->attempted != 3 ||
-              w->release_attempted || w->released || w->first_status))
+             (!w->initialized || !w->anchored || !w->ready || w->owned != required ||
+              w->attempted != required || w->release_attempted || w->released || w->first_status))
     return AX_REMOVAL_E_RECOVERY;
   if (ax_stock_continuity_assess(w, &s->workers, w->owned, closed))
     return AX_REMOVAL_E_CONFLICT;
@@ -46,7 +50,7 @@ static int32_t workers(const struct ax_stock_producer_fence* owner,
     return AX_REMOVAL_E_CONFLICT;
   const struct ax_stock_continuity_snapshot* native = &s->workers;
   if (native->fs_pointer != 0x1f84cu || native->fs_mutex[0] != 0x4d555445u ||
-      native->fs_mutex[2] > (!closed && w->owned == 3 ? 1u : 0u) ||
+      native->fs_mutex[2] > (!closed && w->owned == required ? 1u : 0u) ||
       (native->fs_mutex[2] && native->fs_mutex[3] != 0xa3c4u) ||
       native->nand_mutex[0] != 0x4d555445u || native->nand_mutex[2] ||
       native->heap_mutex[0] != 0x4d555445u || native->heap_mutex[2])
@@ -94,10 +98,13 @@ static int32_t timers(const struct ax_stock_producer_fence* owner,
 }
 static int32_t interrupts(const struct ax_stock_producer_fence* owner,
                           const struct ax_stock_producer_snapshot* s) {
-  /* No FIQ route, bypass, reset or gate; normal IRQ delivery stays enabled. */
-  if ((s->control & 0xc01000ffu) || !(s->control & 0x10000u) ||
-      (owner->anchored && s->control != owner->anchor.control) || (s->debug & 0xf06e0000u) ||
-      (s->raw[0] & ~0x10202000u) || s->raw[1])
+  /* The legacy model profile has no FIQ routes. The separate power-live
+   * profile retains all four exact original routes and both delivery enables. */
+  uint32_t invalid_control = owner->power_live
+                                 ? s->control != 0x700f0u
+                                 : (s->control & 0xc01000ffu) || !(s->control & 0x10000u);
+  if (invalid_control || (owner->anchored && s->control != owner->anchor.control) ||
+      (s->debug & 0xf06e0000u) || (s->raw[0] & ~0x10202000u) || s->raw[1])
     return AX_REMOVAL_E_CONFLICT;
   uint32_t fsm = s->debug & 65535u;
   if (fsm != 0 && fsm != 4)
@@ -115,7 +122,8 @@ static int32_t interrupts(const struct ax_stock_producer_fence* owner,
     if (essential(i)) {
       uint32_t function = i == 13 ? 0x2552du : i == 21 ? 0x2557fu : 0x2e6c1u;
       uint32_t argument = i == 28 ? 0x1c610u : 0x22024u;
-      if (p != (i == 28 ? 7u : 4u) || byte(s->irq_flags, i) ||
+      uint32_t flag = owner->power_live && i == 28 ? 0x30u : 0u;
+      if (p != (i == 28 ? 7u : 4u) || byte(s->irq_flags, i) != flag ||
           s->irq_handlers[i * 2u] != function || s->irq_handlers[i * 2u + 1u] != argument)
         return AX_REMOVAL_E_CONFLICT;
     }
@@ -129,6 +137,38 @@ static int32_t interrupts(const struct ax_stock_producer_fence* owner,
   if (owner->anchored && (!same(s->irq_flags, owner->anchor.irq_flags, 16) ||
                           !same(s->irq_handlers, owner->anchor.irq_handlers, 128) ||
                           !same(s->lcd_callbacks, owner->anchor.lcd_callbacks, 2)))
+    return AX_REMOVAL_E_CONFLICT;
+  return 0;
+}
+static int32_t protection(const struct ax_stock_producer_fence* owner,
+                          const struct ax_stock_producer_snapshot* s) {
+  if (!owner->power_live)
+    return 0;
+  static const uint32_t cpu[4] = {0x5307fu, 0x800c0000u, 1u, 0x7fcu};
+  static const uint32_t vectors[20] = {
+      0xea000006u, 0xe59ff024u, 0xe59ff024u, 0xe59ff024u, 0xe59ff024u, 0xe59ff024u, 0xe59ff024u,
+      0xe59ff024u, 0xe59fd000u, 0xe59ff000u, 0x23ce0u,    0xffff0020u, 0x2e6dcu,    0x2e714u,
+      0x246dcu,    0x24550u,    0u,          0x2eaa0u,    0x2ec7cu,    0u};
+  static const uint32_t subscriptions[6] = {0x4160000u, 0x3ab27bu,  0x4170000u,
+                                            0x3ab28fu,  0x4190000u, 0x3ab2bfu};
+  if (!same(s->protection_cpu, cpu, 4) || !same(s->protection_vectors, vectors, 20) ||
+      s->protection_events[0] != 1 || !same(s->protection_events + 1, subscriptions, 6) ||
+      s->protection_power[0] != 0x4156cu || s->protection_power[1] != 0x80004001u ||
+      s->protection_power[2] != 2)
+    return AX_REMOVAL_E_CONFLICT;
+  for (uint32_t i = 3; i < 20; ++i)
+    if (s->protection_events[1u + i * 2u] != 2 || s->protection_events[2u + i * 2u])
+      return AX_REMOVAL_E_CONFLICT;
+  for (uint32_t i = 41; i < 61; ++i)
+    if (s->protection_events[i])
+      return AX_REMOVAL_E_CONFLICT;
+  /* The original 0x415 dispatcher has no subscribers in this early-boot
+   * profile. It takes and releases only these two original event mutexes;
+   * the PMI stays schedulable throughout filesystem ownership and drainage. */
+  static const uint32_t mutexes[22] = {
+      0x4d555445u, 0xeceb8u, 0, 0x1f3f8u, 1, 3, 3, 0, 0, 0x1f810u, 0x1f03cu,
+      0x4d555445u, 0xececcu, 0, 0x1f3f8u, 1, 3, 3, 0, 0, 0x1f4b0u, 0x1f7e4u};
+  if (!same(s->protection_mutexes, mutexes, 22))
     return AX_REMOVAL_E_CONFLICT;
   return 0;
 }
@@ -176,13 +216,15 @@ static int32_t controllers(const struct ax_stock_producer_fence* owner,
 }
 int32_t ax_stock_producer_assess(const struct ax_stock_producer_fence* owner,
                                  const struct ax_stock_producer_snapshot* s, uint32_t closed) {
-  if (!owner || !s || closed > 1)
+  if (!owner || !s || closed > 1 || owner->power_live > 1)
     return AX_REMOVAL_E_ARGUMENT;
   int32_t status = workers(owner, s, closed);
   if (!status)
     status = timers(owner, s, closed);
   if (!status)
     status = interrupts(owner, s);
+  if (!status)
+    status = protection(owner, s);
   if (!status)
     status = controllers(owner, s);
   return status;
@@ -205,17 +247,19 @@ static int32_t sample(struct ax_stock_producer_fence* s, uint32_t closed) {
     s->delivered_seen |= delivered(&s->snapshot);
   return status;
 }
-int32_t ax_stock_producer_acquire(struct ax_stock_producer_fence* s,
-                                  const struct ax_stock_worker_continuity* worker) {
+static int32_t acquire(struct ax_stock_producer_fence* s,
+                       const struct ax_stock_worker_continuity* worker, uint32_t power_live) {
   if (!s || !worker)
     return AX_REMOVAL_E_ARGUMENT;
   if (s->initialized || s->busy || s->ready || s->poisoned || s->sequence || s->anchored ||
       s->released || s->delivered_seen || s->first_status || s->worker || s->attempted[0] ||
       s->attempted[1] || s->owned[0] || s->owned[1] || s->restore_attempted[0] ||
-      s->restore_attempted[1] || s->restored[0] || s->restored[1] || !fresh_worker(worker))
+      s->restore_attempted[1] || s->restored[0] || s->restored[1] || s->power_live ||
+      !fresh_worker(worker))
     return AX_REMOVAL_E_RECOVERY;
   s->initialized = s->busy = 1;
   s->worker = worker;
+  s->power_live = power_live;
   uint32_t saved;
   if (ax_swl_enter(&saved))
     return fail(s, AX_REMOVAL_E_IO);
@@ -225,7 +269,9 @@ int32_t ax_stock_producer_acquire(struct ax_stock_producer_fence* s,
     s->anchored = 1;
   }
   for (uint32_t i = 0; i < 64 && !status; ++i) {
-    if (essential(i) || !(byte(s->anchor.priority, i) & 4u))
+    /* FIQ sources 32..35 are left completely untouched, including their
+     * ordinary priority bytes. Routing itself is held in ICOLL_CTRL. */
+    if (essential(i) || (power_live && i >= 32 && i <= 35) || !(byte(s->anchor.priority, i) & 4u))
       continue;
     uint32_t bit = 1u << (i & 31u), group = i / 32u;
     s->attempted[group] |= bit;
@@ -242,6 +288,14 @@ int32_t ax_stock_producer_acquire(struct ax_stock_producer_fence* s,
   s->busy = 0;
   s->ready = 1;
   return 0;
+}
+int32_t ax_stock_producer_acquire(struct ax_stock_producer_fence* s,
+                                  const struct ax_stock_worker_continuity* worker) {
+  return acquire(s, worker, 0);
+}
+int32_t ax_stock_producer_acquire_power_live(struct ax_stock_producer_fence* s,
+                                             const struct ax_stock_worker_continuity* worker) {
+  return acquire(s, worker, 1);
 }
 static int32_t start(struct ax_stock_producer_fence* s, uint32_t* saved) {
   if (!s)

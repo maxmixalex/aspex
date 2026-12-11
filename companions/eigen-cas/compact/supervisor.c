@@ -5,6 +5,7 @@
 #include "ax_overlay.h"
 #include "math_ops.h"
 #include "eigensym_api.h"
+#include "nroots_api.h"
 #include "assets.h"
 #include "format.h"
 #include "home.h"
@@ -134,13 +135,27 @@ static int32_t eigensym(void* context, struct cas_eigensym_request* request) {
   result = ((cas_eigensym_fn)module.entry)(request);
   return unload_leaf(io, &module, result);
 }
+static int32_t nroots(void* context, struct cas_nroots_request* request) {
+  struct phase_io* io = context;
+  if (!request || request->version != CAS_NROOTS_VERSION || request->bytes != sizeof(*request))
+    return AX_E_ARGUMENT;
+  struct ax_overlay module = {0};
+  int32_t result = load_leaf(io, &cas_nroots_asset, &module);
+  if (result != AX_OK)
+    return result;
+  // The leaf returns every error normally, including cooperative cancellation.
+  // NOLINTNEXTLINE(performance-no-int-to-ptr)
+  result = ((cas_nroots_fn)module.entry)(request);
+  return unload_leaf(io, &module, result);
+}
 int32_t cas_evaluate_phase(const struct ax_api* api, struct cas_evaluation* evaluation) {
   struct ax_overlay module = {0};
   struct phase_io io = {api, -1, 0, 0};
   int32_t status = load_leaf(&io, &cas_engine_asset, &module);
   int loaded = status == AX_OK;
   if (status == AX_OK) {
-    const struct cas_host host = {CAS_PHASE_VERSION, sizeof(host), &io, numeric, rule, eigensym};
+    const struct cas_host host = {CAS_PHASE_VERSION, sizeof(host), &io, numeric, rule,
+                                  eigensym,          nroots};
     // AXRT loader checked the pinned image and published this owned entry.
     // NOLINTNEXTLINE(performance-no-int-to-ptr)
     status = ((cas_engine_fn)module.entry)(api, &host, evaluation);
@@ -161,34 +176,44 @@ int32_t cas_evaluate_phase(const struct ax_api* api, struct cas_evaluation* eval
 }
 #ifndef CAS_CONTRACT
 static struct cas_view view;
-static char session[CAS_SESSION_BYTES];
 static uint32_t generation;
-static struct cas_checkpoint checkpoint;
-static int32_t release_binding(const struct ax_api* api, char** source) {
-  if (!*source)
-    return AX_OK;
-  void* owned = *source;
-  *source = NULL;
-  /* A failed release transfers cleanup to Core finish_scope. Never retry or
-   * enter another overlay with that retained allocation. */
-  return api->mem_free && api->mem_free(api->context, owned) == AX_OK ? AX_OK : AX_E_RESOURCE;
+static struct cas_checkpoint checkpoint, expression, definitions;
+static int32_t resize_text(const struct ax_api* api, int editing) {
+  ax_u32 used = expression.data ? (ax_u32)strlen(expression.data) : 0;
+  int32_t status =
+      cas_checkpoint_resize(api, &expression, used, editing ? CAS_EXPRESSION_BYTES : used + 1u);
+  view.expression = expression.data;
+  view.expression_capacity = expression.capacity;
+  if (status != AX_OK)
+    return status;
+  used = definitions.data ? (ax_u32)strlen(definitions.data) : 0;
+  status = cas_checkpoint_resize(api, &definitions, used, editing ? CAS_SESSION_BYTES : used + 1u);
+  return status;
 }
-static int save(void) {
-  size_t definition_bytes = strlen(session);
-  int failed = cas_workspace_append(session, sizeof(session), view.heap_budget);
-  int omitted = failed ? 0 : history_append(&view.command_history, session, sizeof(session));
+static int save(const struct ax_api* api) {
+  size_t definition_bytes = strlen(definitions.data);
+  int failed =
+      cas_checkpoint_resize(api, &definitions, (ax_u32)definition_bytes, CAS_SESSION_BYTES);
+  /* A failed release is terminal; the caller must return to Core cleanup. */
+  if (failed) {
+    view.save_failed = 1;
+    return failed;
+  }
+  failed = cas_workspace_append(definitions.data, definitions.capacity, view.heap_budget);
+  int omitted =
+      failed ? 0 : history_append(&view.command_history, definitions.data, definitions.capacity);
   if (!failed)
     failed = generation == UINT32_MAX ? -1 : cas_draft_stage(&view, generation + 1u);
   if (!failed)
-    failed = session_save(session, &generation);
-  session[definition_bytes] = 0;
+    failed = session_save(definitions.data, &generation);
+  definitions.data[definition_bytes] = 0;
   eigen_snprintf(view.message, sizeof(view.message),
                  failed                  ? "Save failed; F6 again exits unsaved"
                  : view.notebook_pending ? "Session saved; result history unavailable"
                  : omitted               ? "Session saved; history did not fit"
                                          : "Session and history saved");
   view.save_failed = failed != 0;
-  return failed;
+  return failed != 0;
 }
 static void editor_defaults(void) {
   uint32_t budget = view.heap_budget;
@@ -214,8 +239,14 @@ int main(void) {
   const struct ax_api* api = aspex_api();
   if (!api || !api->managed_surface || !api->managed_redraw || !api->key_wait)
     return 1;
-  if (cas_checkpoint_resize(api, &checkpoint, 0, CAS_MATH_CHECKPOINT_BYTES) != AX_OK)
-    return AX_E_RESOURCE;
+  int result = resize_text(api, 1);
+  int need_redraw = 0;
+  struct cas_checkpoint binding = {0};
+  if (result != AX_OK)
+    goto cleanup;
+  result = cas_checkpoint_resize(api, &checkpoint, 0, CAS_MATH_CHECKPOINT_BYTES);
+  if (result != AX_OK)
+    goto cleanup;
   view.math_checkpoint = checkpoint.data;
   view.magic = CAS_PHASE_MAGIC;
   view.version = CAS_PHASE_VERSION;
@@ -223,15 +254,15 @@ int main(void) {
   view.initialized = 1;
   view.heap_budget = CAS_ENGINE_HEAP_BUDGET;
   editor_defaults();
-  int restored = session_load(session, sizeof(session), &generation);
+  int restored = session_load(definitions.data, definitions.capacity, &generation);
   int draft = 0;
   if (restored > 0) {
-    view.heap_budget = cas_workspace_restore(session);
-    history_restore(&view.command_history, session);
+    view.heap_budget = cas_workspace_restore(definitions.data);
+    history_restore(&view.command_history, definitions.data);
     /* Strip only our appended history comment lines; engine replay needs the
      * definitions, and repeated Save must not grow duplicate history. */
-    char* read = session;
-    char* write = session;
+    char* read = definitions.data;
+    char* write = definitions.data;
     while (*read) {
       char* end = strchr(read, '\n');
       if (!end)
@@ -240,7 +271,7 @@ int main(void) {
         ++end;
       if (strncmp(read, "#H:", 3)) {
         size_t n = (size_t)(end - read);
-        // Both ranges are within the same terminated session buffer; write <= read.
+        // Both ranges are within the same terminated definitions.data buffer; write <= read.
         // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
         memmove(write, read, n);
         write += n;
@@ -258,20 +289,23 @@ int main(void) {
                  : restored > 0 ? "Session restored"
                  : restored < 0 ? "Session read failed"
                                 : "ON clears input; F4 opens tools");
-  int result = 0;
-  char* binding_source = NULL;
   for (;;) {
+    result = resize_text(api, 1);
+    if (result != AX_OK)
+      break;
     result = cas_checkpoint_resize(api, &checkpoint, view.math_checkpoint_bytes,
                                    CAS_MATH_CHECKPOINT_BYTES);
     view.math_checkpoint = checkpoint.data;
     if (result != AX_OK)
       break;
     struct ax_overlay module = {0};
+    need_redraw = 1;
     result = ax_overlay_load(api, cas_ui_asset.path, &cas_ui_asset.identity, &module);
     // AXRT loader checked the pinned image and published this owned entry.
     int32_t request =
         // NOLINTNEXTLINE(performance-no-int-to-ptr)
-        result == AX_OK ? ((cas_ui_fn)module.entry)(api, &view, session, binding_source) : result;
+        result == AX_OK ? ((cas_ui_fn)module.entry)(api, &view, definitions.data, binding.data)
+                        : result;
     if (view.math_checkpoint != checkpoint.data)
       request = AX_E_ABI;
     int32_t released = ax_overlay_unload(api, &module);
@@ -279,7 +313,7 @@ int main(void) {
       result = released != AX_OK ? released : request;
       break;
     }
-    if (request != CAS_UI_BINDING && release_binding(api, &binding_source) != AX_OK) {
+    if (request != CAS_UI_BINDING && cas_checkpoint_destroy(api, &binding) != AX_OK) {
       result = AX_E_RESOURCE;
       break;
     }
@@ -290,10 +324,15 @@ int main(void) {
       view.math_checkpoint = checkpoint.data;
       if (result != AX_OK)
         break;
-      if (request == CAS_UI_BINDING && !binding_source) {
+      result = resize_text(api, 0);
+      if (result != AX_OK)
+        break;
+      if (request == CAS_UI_BINDING && !binding.data) {
         if (api->mem_alloc && api->mem_free)
-          binding_source = api->mem_alloc(api->context, CAS_ANSWER_BYTES);
-        if (!binding_source) {
+          binding.data = api->mem_alloc(api->context, CAS_ANSWER_BYTES);
+        if (binding.data)
+          binding.capacity = CAS_ANSWER_BYTES;
+        if (!binding.data) {
           view.binding_status = AX_E_RESOURCE;
           eigen_snprintf(view.message, sizeof(view.message),
                          "Value preview unavailable; value kept");
@@ -305,8 +344,8 @@ int main(void) {
       struct cas_evaluation evaluation = {CAS_PHASE_VERSION,
                                           sizeof(evaluation),
                                           &view,
-                                          session,
-                                          sizeof(session),
+                                          definitions.data,
+                                          definitions.capacity,
                                           view.heap_budget,
                                           1000000u,
                                           0,
@@ -314,12 +353,24 @@ int main(void) {
                                           0,
                                           0,
                                           0,
-                                          request == CAS_UI_BINDING ? binding_source : NULL,
-                                          request == CAS_UI_BINDING ? CAS_ANSWER_BYTES : 0};
+                                          request == CAS_UI_BINDING ? binding.data : NULL,
+                                          request == CAS_UI_BINDING ? CAS_ANSWER_BYTES : 0,
+                                          NULL,
+                                          0};
       /* No engine operation can read, mutate or retain the editor checkpoint. */
       view.math_checkpoint = NULL;
       result = cas_evaluate_phase(api, &evaluation);
       view.math_checkpoint = checkpoint.data;
+      if (evaluation.session_replacement) {
+        struct cas_checkpoint replacement = {evaluation.session_replacement,
+                                             evaluation.session_replacement_bytes};
+        if (result == AX_OK && cas_checkpoint_destroy(api, &definitions) == AX_OK) {
+          definitions = replacement;
+        } else {
+          (void)cas_checkpoint_destroy(api, &replacement);
+          result = AX_E_RESOURCE;
+        }
+      }
       if (request == CAS_UI_EVALUATE)
         view.result_valid = result == AX_OK && evaluation.status == 0;
       if (result != AX_OK)
@@ -327,27 +378,38 @@ int main(void) {
       if (request == CAS_UI_EVALUATE && evaluation.status == 0)
         view.notebook_pending = 1;
       if (evaluation.exit_requested) {
-        if (release_binding(api, &binding_source) != AX_OK) {
+        if (cas_checkpoint_destroy(api, &binding) != AX_OK) {
           result = AX_E_RESOURCE;
           break;
         }
-        if (!save())
+        int saved = save(api);
+        if (saved <= 0) {
+          result = saved;
           break;
+        }
       }
     } else if (request == CAS_UI_SEND_HOME) {
       size_t length = view.result_valid ? cas_home_length(view.answer) : 0;
       if (!(api->capabilities & AX_CAP_HOME_INPUT) || !length) {
         eigen_snprintf(view.message, sizeof(view.message), "Result cannot be sent to Home");
-      } else if (!save()) {
-        view.answer[length] = 0;
-        cas_runtime_result_home(view.answer);
+      } else {
+        int saved = save(api);
+        if (saved < 0) {
+          result = saved;
+          break;
+        }
+        if (!saved) {
+          view.answer[length] = 0;
+          cas_runtime_result_home(view.answer);
+          break;
+        }
+      }
+    } else if (request == CAS_UI_SAVE || request == CAS_UI_SAVE_EXIT) {
+      int saved = save(api);
+      if (saved < 0 || (!saved && request == CAS_UI_SAVE_EXIT)) {
+        result = saved;
         break;
       }
-    } else if (request == CAS_UI_SAVE)
-      save();
-    else if (request == CAS_UI_SAVE_EXIT) {
-      if (!save())
-        break;
     } else if (request == CAS_UI_EXIT_UNSAVED)
       break;
     else {
@@ -355,12 +417,19 @@ int main(void) {
       break;
     }
   }
-  if (release_binding(api, &binding_source) != AX_OK)
+cleanup:
+  if (cas_checkpoint_destroy(api, &binding) != AX_OK)
     result = AX_E_RESOURCE;
   view.math_checkpoint = NULL;
   if (cas_checkpoint_destroy(api, &checkpoint) != AX_OK)
     result = AX_E_RESOURCE;
-  if (api->managed_redraw(api->context) != AX_OK)
+  view.expression = NULL;
+  view.expression_capacity = 0;
+  if (cas_checkpoint_destroy(api, &expression) != AX_OK)
+    result = AX_E_RESOURCE;
+  if (cas_checkpoint_destroy(api, &definitions) != AX_OK)
+    result = AX_E_RESOURCE;
+  if (need_redraw && api->managed_redraw(api->context) != AX_OK)
     return 2;
   return result;
 }

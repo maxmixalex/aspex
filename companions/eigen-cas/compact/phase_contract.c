@@ -279,7 +279,9 @@ static const struct ax_api api = {.magic = AX_API_MAGIC,
                                   .paths = &paths,
                                   .query_service = query,
                                   .key_wait = key_wait};
-static struct cas_view view;
+static char expression[CAS_EXPRESSION_BYTES];
+static struct cas_view view = {.expression = expression,
+                               .expression_capacity = CAS_EXPRESSION_BYTES};
 static char session[CAS_SESSION_BYTES];
 static const struct {
   const char* expression;
@@ -313,7 +315,7 @@ static const struct {
              {"a=9\nb\nf(a)\nq==float(1/7)\ns\nm[1,1]", "9\n82\n1\nhello world\n1/3\n"}};
 static int evaluate(const char* expression, unsigned budget, unsigned expected) {
   size_t length = strlen(expression);
-  if (length >= sizeof(view.expression))
+  if (length >= CAS_EXPRESSION_BYTES)
     return 3;
   // Include the terminator only after checking the complete fixed output extent.
   // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
@@ -330,6 +332,8 @@ static int evaluate(const char* expression, unsigned budget, unsigned expected) 
                                    0,
                                    0,
                                    0,
+                                   0,
+                                   NULL,
                                    0,
                                    NULL,
                                    0};

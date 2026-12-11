@@ -61,6 +61,8 @@ def main() -> None:
         port / "port.cpp",
         HERE / "eigensym.c",
         HERE / "eigensym_host.cpp",
+        HERE / "nroots.c",
+        HERE / "nroots_host.cpp",
         HERE / "format.c",
         HERE / contract,
     ]

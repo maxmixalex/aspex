@@ -90,7 +90,7 @@ int32_t ax_swc_capture(struct ax_stock_continuity_snapshot* out) {
   return 0;
 }
 int32_t ax_swl_suspend(uint32_t address) {
-  assert(locked && address == (suspends ? 0x18a34u : 0x1f3f8u));
+  assert(locked && address == ((active && active->power_live) || suspends ? 0x18a34u : 0x1f3f8u));
   if (++suspends == bad_suspend)
     return -1;
   current.boot.tasks[address == 0x18a34u ? 2 : 5].words[14] = 1;
@@ -130,7 +130,8 @@ int32_t ax_swl_resume(uint32_t address) {
   return 0;
 }
 int32_t ax_sbq_wait_one_tick(void) {
-  assert(!locked && current.boot.tasks[5].words[14] == 1 && active->owned == 2);
+  assert(!locked && current.boot.tasks[5].words[14] == (active->power_live ? 0u : 1u) &&
+         active->owned == (active->power_live ? 0u : 2u));
   if (++waits == bad_wait)
     return -1;
   if (waits == drain_after)
@@ -153,6 +154,33 @@ static void poison(struct ax_stock_worker_continuity* s) {
 }
 int main(void) {
   struct ax_stock_worker_continuity s;
+  for (uint32_t delivery = 0; delivery < 2; ++delivery) {
+    setup();
+    if (delivery)
+      retired();
+    s = (struct ax_stock_worker_continuity){0};
+    active = &s;
+    assert(!ax_stock_continuity_acquire_power_live(&s));
+    assert(s.power_live == 1 && s.owned == 1 && s.attempted == 1 && suspends == 1 &&
+           !current.boot.tasks[5].words[14]);
+    ++current.boot.tasks[5].words[1];
+    if (delivery) {
+      delivered();
+      drain_after = 2;
+    }
+    assert(!ax_stock_continuity_check(&s));
+    assert(!ax_stock_continuity_release(&s, &journal));
+    assert(!s.owned && s.released == 1 && s.release_attempted == 1 && resumes == 1 &&
+           !current.boot.tasks[5].words[14] && waits == (delivery ? 2u : 0u));
+    assert(ax_stock_continuity_acquire_power_live(&s) == AX_REMOVAL_E_RECOVERY);
+  }
+  setup();
+  s = (struct ax_stock_worker_continuity){0};
+  active = &s;
+  assert(!ax_stock_continuity_acquire_power_live(&s));
+  current.boot.tasks[5].words[2] ^= 4u;
+  assert(ax_stock_continuity_check(&s) == AX_REMOVAL_E_CONFLICT && !resumes);
+  poison(&s);
   setup();
   acquire(&s);
   assert(!ax_stock_continuity_check(&s));

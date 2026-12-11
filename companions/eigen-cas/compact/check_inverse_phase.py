@@ -18,7 +18,7 @@ from typing import Any
 from check_capacity import SAVED, STACK_BYTES, sha
 from check_engine import HERE, verify
 from check_inverse import binding, cases, literal, oracle
-from check_phase import ArmMachine, create_arm_machine
+from check_phase import ArmMachine, create_arm_machine, phase_view_addresses
 from elftools.elf.elffile import ELFFile
 from elftools.elf.sections import SymbolTableSection
 from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_ARM
@@ -357,9 +357,11 @@ def execute(build: Path, elf_path: Path, evidence: dict[str, Any]) -> dict[str, 
         )
         row["session"] = string_at("session", 4096)
         row["prior"] = string_at("inverse_prior", 4096)
-        # view.answer follows four 32-bit identity fields and the input array.
+        # The versioned ARM view carries a bounded source pointer before its answer array.
         row["answer"] = (
-            bytes(machine.mem_read(sy["view"] + 16 + 4096, 4096)).split(b"\0", 1)[0].decode()
+            bytes(machine.mem_read(phase_view_addresses(machine, sy["view"])[2], 4096))
+            .split(b"\0", 1)[0]
+            .decode()
         )
         row["entry_proof"] = entry_proof
         entry_proof = None

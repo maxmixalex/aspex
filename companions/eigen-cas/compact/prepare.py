@@ -16,6 +16,7 @@ from prepare_display import transform_display
 from prepare_eigensym import transform_eigensym
 from prepare_errors import transform_errors
 from prepare_inverse import transform_inverse
+from prepare_nroots import transform_nroots
 from prepare_ode import transform_ode
 from prepare_values import transform_values
 
@@ -41,6 +42,7 @@ def transform(root: Path) -> dict[str, object]:
     transform_inverse(port, change)
     transform_ode(port, change)
     transform_eigensym(port, change)
+    transform_nroots(port)
     change("src/defs.h", "#define NSYM 500", "#define NSYM 256")
     change("src/defs.h", "#define NSYM 256", "#define NSYM 256\n#define HAS_LIMIT_SOLVER 1")
     change("src/defs.h", "\tROOTS,", "\tROOTS,\n\tCOMPACT_SOLVE,\n\tCOMPACT_NSOLVE,")

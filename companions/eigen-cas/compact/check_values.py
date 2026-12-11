@@ -34,7 +34,12 @@ def main() -> None:
     numeric = []
     if "compact/eigensym.c" in receipt["companion_sources"]:
         inputs += ["eigensym.c", "eigensym_host.cpp", "eigensym_api.h"]
-        numeric = [HERE / "eigensym.c", HERE / "eigensym_host.cpp"]
+        numeric = [
+            HERE / "eigensym.c",
+            HERE / "eigensym_host.cpp",
+            HERE / "nroots.c",
+            HERE / "nroots_host.cpp",
+        ]
     verify(HERE, {name: receipt["companion_sources"]["compact/" + name] for name in inputs})
     output = build / "values-host"
     output.mkdir(exist_ok=False)

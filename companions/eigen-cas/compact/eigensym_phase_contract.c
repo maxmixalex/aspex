@@ -37,7 +37,7 @@ static void fresh(void) {
 }
 static int check(const char* expression, ax_u32 budget, ax_u32 expected, const char* answer,
                  ax_u32 kind) {
-  if (eigen_cases >= 192 || strlen(expression) >= sizeof(view.expression))
+  if (eigen_cases >= 192 || strlen(expression) >= CAS_EXPRESSION_BYTES)
     return 1;
   strcpy(view.expression, expression);
   strcpy(prior, session);

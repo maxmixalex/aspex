@@ -111,6 +111,7 @@ def build(
     stock_worker_lease: bool = False,
     stock_worker_continuity: bool = False,
     stock_producer_fence: bool = False,
+    stock_power_live: bool = False,
 ) -> dict[str, Any]:
     if stock_journal and stock_chain:
         raise ValueError("Select exactly one immutable trial entry")
@@ -122,6 +123,8 @@ def build(
         raise ValueError("Select the separate continuity candidate with the boot-quiet chain")
     if stock_producer_fence and not stock_worker_continuity:
         raise ValueError("Producer fence requires the separate worker-continuity chain candidate")
+    if stock_power_live and not stock_producer_fence:
+        raise ValueError("Original live power handling requires the bound producer-fence trial")
     resolved = shutil.which(compiler)
     if resolved is None:
         raise ValueError("Select the pinned ARM compiler")
@@ -139,6 +142,7 @@ def build(
         "stock_worker_lease_linked": stock_worker_lease,
         "stock_worker_continuity_linked": stock_worker_continuity,
         "stock_producer_fence_linked": stock_producer_fence,
+        "stock_power_live_linked": stock_power_live,
         "stock_purge_adapter_linked": False,
         "deployable_sb": False,
         "guest_executed": False,
@@ -203,6 +207,8 @@ def build(
                 variant.append("-DASPEX_STOCK_WORKER_CONTINUITY=1")
             if stock_producer_fence:
                 variant.append("-DASPEX_STOCK_PRODUCER_FENCE=1")
+            if stock_power_live:
+                variant.append("-DASPEX_STOCK_POWER_LIVE=1")
             for index, source in enumerate(selected_sources):
                 obj = output / f"part-{index}.o"
                 dep = obj.with_suffix(".d")
@@ -366,6 +372,11 @@ def main() -> int:
         action="store_true",
         help="Add the original IRQ/controller producer fence to the read-only continuity trial",
     )
+    parser.add_argument(
+        "--stock-power-live",
+        action="store_true",
+        help="Bind original FIQ power handling and leave PMI runnable in the read-only trial",
+    )
     args = parser.parse_args()
     result = build(
         args.output,
@@ -376,6 +387,7 @@ def main() -> int:
         stock_worker_lease=args.stock_worker_lease,
         stock_worker_continuity=args.stock_worker_continuity,
         stock_producer_fence=args.stock_producer_fence,
+        stock_power_live=args.stock_power_live,
     )
     print(json.dumps({key: result[key] for key in ("status", "axrt", "private_stack_bytes")}))
     return 0

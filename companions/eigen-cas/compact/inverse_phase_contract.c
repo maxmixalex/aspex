@@ -55,7 +55,7 @@ static ax_u32 inverse_key(ax_u32 wait) {
 static int inverse_check(const char* expression, ax_u32 budget, ax_u32 expected, const char* answer,
                          ax_u32 kind, ax_u32 index) {
   size_t bytes = strlen(expression);
-  if (bytes >= sizeof(view.expression))
+  if (bytes >= CAS_EXPRESSION_BYTES)
     return 1;
   // The complete generated input and terminator fit the checked destination.
   // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)

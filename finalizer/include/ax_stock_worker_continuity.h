@@ -19,6 +19,7 @@ struct ax_stock_worker_continuity {
   uint32_t initialized, busy, ready, poisoned, owned, attempted, sequence;
   uint32_t anchored, delivered_seen, release_attempted, released, drain_waits;
   int32_t first_status;
+  uint32_t power_live;
   uint32_t dpc_anchor[39], pmi_anchor[39], queue_anchor[14], stack_anchor[256];
   struct ax_stock_continuity_snapshot snapshot;
 };
@@ -27,6 +28,9 @@ struct ax_stock_worker_continuity {
  * while native filesystem ownership exists. An exact original direct delivery
  * may turn delayed suspension into state 3 without running the DPC. */
 int32_t ax_stock_continuity_acquire(struct ax_stock_worker_continuity*);
+/* Used only with the matching original power-preserving producer profile.
+ * Own DPC suspension without suspending the original power-management task. */
+int32_t ax_stock_continuity_acquire_power_live(struct ax_stock_worker_continuity*);
 int32_t ax_stock_continuity_check(struct ax_stock_worker_continuity*);
 /* Requires the actual healthy journal to have released its native owner.
  * The state-3 resume is a distinct potentially scheduling operation outside

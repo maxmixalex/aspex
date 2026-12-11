@@ -35,13 +35,20 @@ static int identify(struct anr_reader* reader, uint8_t* payload) {
   zero(reader->id, sizeof(reader->id));
   if (reader->backend->read_id(reader->backend->context, reader->id))
     return ANR_IO;
-  /* Only the reference K9F1G08U0D geometry is accepted; this is not physical proof.
-     Unknown physical parts are reported; no geometry is guessed. */
-  static const uint8_t known[5] = {0xec, 0xf1, 0x00, 0x95, 0x40};
-  reader->known_geometry = 1;
+  /* Reviewed read-only profiles. The Hynix H27U1G8F2B ID repeats after four
+   * bytes; require the complete observed eight-byte signature. Both profiles
+   * have 2 KiB + 64-byte pages, 64 pages/block and 1024 blocks. See NAND_PROFILES.md.
+   * No generic manufacturer/capacity decode is allowed to enable reads. */
+  static const uint8_t samsung[5] = {0xec, 0xf1, 0x00, 0x95, 0x40};
+  static const uint8_t hynix[8] = {0xad, 0xf1, 0x00, 0x1d, 0xad, 0xf1, 0x00, 0x1d};
+  unsigned samsung_match = 1, hynix_match = 1;
   for (unsigned i = 0; i < 5; ++i)
-    if (reader->id[i] != known[i])
-      reader->known_geometry = 0;
+    if (reader->id[i] != samsung[i])
+      samsung_match = 0;
+  for (unsigned i = 0; i < 8; ++i)
+    if (reader->id[i] != hynix[i])
+      hynix_match = 0;
+  reader->known_geometry = (uint8_t)(samsung_match || hynix_match);
   for (unsigned i = 0; i < 8; ++i)
     payload[i] = reader->id[i];
   if (reader->known_geometry) {

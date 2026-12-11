@@ -61,6 +61,7 @@ $documents += $(if ($Backup) { @('BACKUP_TRIAL.zh-CN.md') } else { @('LIVE_READM
 foreach ($name in $documents) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $kit }
 Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination $kit
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../references.json') -Destination $kit
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../NAND_PROFILES.md') -Destination $kit
 Copy-Item -LiteralPath (Join-Path $ArmContracts 'payload/build.json') -Destination (Join-Path $kit 'reader-build.json')
 Copy-Item -LiteralPath (Join-Path $ArmContracts 'checks.json') -Destination (Join-Path $kit 'reader-arm-contract.json')
 foreach ($name in @('arm-vectors.json','rom-vectors.json')) { Copy-Item -LiteralPath (Join-Path $ArmContracts $name) -Destination $kit }

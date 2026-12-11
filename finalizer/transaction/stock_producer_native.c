@@ -72,6 +72,12 @@ int32_t ax_spf_capture(struct ax_stock_producer_snapshot* s) {
   __asm__ volatile("mrc p15, 0, %0, c2, c0, 0" : "=r"(s->protection_cpu[1]));
   __asm__ volatile("mrc p15, 0, %0, c3, c0, 0" : "=r"(s->protection_cpu[2]));
   s->protection_cpu[3] = fiq_stack();
+  words(s->protection_vectors, 0xffff0000u, 20);
+  words(s->protection_events, 0x1f6f0u, 61);
+  words(s->protection_mutexes, 0x1f7e4u, 22);
+  s->protection_power[0] = word(0x80044000u);
+  s->protection_power[1] = word(0x800440b0u);
+  s->protection_power[2] = word(0x800440e0u);
   return 0;
 }
 int32_t ax_spf_enable(uint32_t source, uint32_t enabled) {

@@ -104,7 +104,7 @@ names, every observed printer allocation failure, and each insufficient output
 capacity under both engine quotas. These are sanitized host tests; the report
 does not imply original-OS execution.
 
-The optional companion uses phase version `0x00010009` for this preview. Opening
+The optional companion uses phase version `0x0001000a` for this preview. Opening
 a typed variable requests `CAS_UI_BINDING` with a bounded name slice in the
 unchanged session. The supervisor allocates one 4096-byte source buffer on
 demand, unloads the UI, imports the session in the engine, and calls the read-only

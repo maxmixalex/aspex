@@ -88,10 +88,11 @@ static ax_status read_exact(struct axp_store* store, uint32_t offset, void* data
 }
 ax_status cas_notebook_append(struct cas_notebook* book, const struct cas_view* view,
                               const char* session) {
-  if (!book || !book->store || !book->api || !view || book->count > CAS_NOTEBOOK_COUNT ||
+  if (!book || !book->store || !book->api || !view || !view->expression ||
+      view->expression_capacity != CAS_EXPRESSION_BYTES || book->count > CAS_NOTEBOOK_COUNT ||
       book->staging > CAS_NOTEBOOK_COUNT)
     return AX_E_ARGUMENT;
-  uint32_t sizes[3] = {length(view->expression, sizeof(view->expression)),
+  uint32_t sizes[3] = {length(view->expression, CAS_EXPRESSION_BYTES),
                        length(view->answer, sizeof(view->answer)),
                        length(session, CAS_SESSION_BYTES)};
   if (!sizes[0] || !sizes[1] || !sizes[2])
@@ -141,7 +142,8 @@ ax_status cas_notebook_append(struct cas_notebook* book, const struct cas_view* 
 static ax_status recall_record(struct cas_notebook* book, uint32_t ordinal, const char* expression,
                                struct cas_view* view, char* session, unsigned restore_variables) {
   uint32_t expression_bytes = length(expression, CAS_EXPRESSION_BYTES);
-  if (!book || !book->store || !book->api || !view || (expression && !expression_bytes) ||
+  if (!book || !book->store || !book->api || !view || !view->expression ||
+      view->expression_capacity != CAS_EXPRESSION_BYTES || (expression && !expression_bytes) ||
       (restore_variables && !session) || restore_variables > 1 ||
       book->count > CAS_NOTEBOOK_COUNT || ordinal >= book->count)
     return AX_E_ARGUMENT;

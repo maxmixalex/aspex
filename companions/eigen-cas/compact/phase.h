@@ -7,7 +7,7 @@
 #include "workspace.h"
 #include <stdint.h>
 #define CAS_PHASE_MAGIC 0x31504345u
-#define CAS_PHASE_VERSION 0x00010009u
+#define CAS_PHASE_VERSION 0x0001000au
 /* Input and result reuse share the engine's complete source extent. This
  * application limit is independent of the original Home editor contract. */
 #define CAS_EXPRESSION_BYTES 4096u
@@ -20,7 +20,11 @@
  * serialized bytes during UI/save only; the engine always receives NULL. */
 struct cas_view {
   uint32_t magic, version, bytes, initialized;
-  char expression[CAS_EXPRESSION_BYTES], answer[CAS_ANSWER_BYTES], message[64];
+  /* Full editing capacity is borrowed during UI; the supervisor may retain
+   * only the terminated source between phases. No overlay owns this pointer. */
+  char* expression;
+  uint32_t expression_capacity;
+  char answer[CAS_ANSWER_BYTES], message[64];
   uint32_t cursor, selected, answer_page, replace_end;
   uint32_t function_mode, save_failed, result_text, natural;
   uint32_t matrix_rows, matrix_columns;
@@ -77,6 +81,7 @@ int32_t cas_ui_entry_preview(const struct ax_api*, struct cas_view*, char* sessi
                              const char* binding_source);
 
 struct cas_eigensym_request;
+struct cas_nroots_request;
 struct cas_host {
   uint32_t version, bytes;
   void* context;
@@ -88,6 +93,7 @@ struct cas_host {
   int32_t (*rule)(void*, uint32_t index, char*, uint32_t capacity);
   /* Synchronous owned numeric leaf; all pointers expire on return. */
   int32_t (*eigensym)(void*, struct cas_eigensym_request*);
+  int32_t (*nroots)(void*, struct cas_nroots_request*);
 };
 struct cas_evaluation {
   uint32_t version, bytes;
@@ -100,6 +106,11 @@ struct cas_evaluation {
    * not alias the view or session and is never retained by the engine. */
   char* binding_output;
   uint32_t binding_capacity;
+  /* A successful export larger than the borrowed session returns an exact
+   * public-API allocation. The supervisor commits it after engine retirement.
+   * Both fields must be zero on entry; failed evaluation leaves them zero. */
+  char* session_replacement;
+  uint32_t session_replacement_bytes;
 };
 typedef int32_t (*cas_engine_fn)(const struct ax_api*, const struct cas_host*,
                                  struct cas_evaluation*);

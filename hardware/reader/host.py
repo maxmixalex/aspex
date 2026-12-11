@@ -25,6 +25,7 @@ PAGE_BYTES = 2112
 PAGE_COUNT = 65536
 RESPONSE_BYTES = 2144
 KNOWN_ID = bytes.fromhex("ecf1009540")
+HYNIX_ID = bytes.fromhex("adf1001dadf1001d")
 ROM_ID = (0x066F, 0x3770)
 READER_ID = (0x1209, 0x0001)
 
@@ -286,7 +287,7 @@ class Identity:
         )
 
     def require_known(self, build_id: str) -> None:
-        if bytes.fromhex(self.nand_id)[:5] != KNOWN_ID:
+        if bytes.fromhex(self.nand_id)[:5] != KNOWN_ID and bytes.fromhex(self.nand_id) != HYNIX_ID:
             raise ValueError("Unknown NAND ID; no acquisition is permitted")
         if (
             self.main_bytes,

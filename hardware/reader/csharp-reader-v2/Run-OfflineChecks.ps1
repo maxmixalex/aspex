@@ -52,7 +52,7 @@ function Run-Offline([string]$Name, [string]$Executable, [string]$Arguments) {
             if ($json.attempt_scope -ne 'info-and-stop-only' -or $json.backup_entry_available -ne $false -or $json.maximum_nand_page_reads -ne 0) { throw 'Candidate scope check failed' }
         } else {
             if ($json.status -ne 'passed' -or $json.physical_device_acceptance -ne $false) { throw 'Offline contract failed' }
-            if ($Name -eq 'contracts-arm-vectors' -and ($json.arm_vectors -ne 9 -or $json.synthetic_rom_vectors -ne 5)) { throw 'ARM vector count mismatch' }
+            if ($Name -eq 'contracts-arm-vectors' -and ($json.arm_vectors -ne 18 -or $json.synthetic_rom_vectors -ne 5)) { throw 'ARM vector count mismatch' }
         }
         $record.status = 'passed'
     } catch { $record.error = $_.Exception.ToString() }

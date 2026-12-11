@@ -276,6 +276,15 @@ modules["eigensym"] = link_module(
     "int32_t ax_runtime_dispatch(struct cas_eigensym_request* r) { return cas_eigensym_entry(r); }",
 )
 
+# Numeric nroots state is resident only during this synchronous leaf call.
+nroots_object = compile_source(HERE / "nroots.c", OUT / "nroots")
+modules["nroots"] = link_module(
+    "nroots",
+    [nroots_object],
+    '#include "nroots_api.h"',
+    "int32_t ax_runtime_dispatch(struct cas_nroots_request* r) { return cas_nroots_entry(r); }",
+)
+
 ui = HERE / "ui.c"
 if ui.exists():
     sources = [
@@ -328,18 +337,26 @@ def asset(name: str) -> str:
 decoded_rules: object = json.loads((SOURCE / "integral-rules.json").read_text())
 rules = [object_value(row) for row in list_value(decoded_rules)]
 rule_data = (SOURCE / "integral-rules.bin").read_bytes()
+# The pinned 9593-byte rule resource needs only 16-bit offsets and lengths.
+# Preserve larger generated resources by widening automatically; CRCs stay 32-bit.
+rule_extent_type = (
+    "uint16_t"
+    if all(0 <= int_value(row[key]) <= 65535 for row in rules for key in ("offset", "bytes"))
+    else "uint32_t"
+)
 header = [
     '#include "ax_overlay.h"',
     "struct cas_asset { const char* path; struct ax_overlay_identity identity; };",
     "static const struct cas_asset cas_engine_asset = " + asset("engine") + ";",
     "static const struct cas_asset cas_eigensym_asset = " + asset("eigensym") + ";",
+    "static const struct cas_asset cas_nroots_asset = " + asset("nroots") + ";",
     "static const struct cas_asset cas_math_assets[] = {"
     + ",".join(asset("math-" + n) for n in math_names)
     + "};",
     f"#define CAS_RULE_COUNT {len(rules)}u",
     f"#define CAS_RULE_BYTES {len(rule_data)}",
     '#define CAS_RULE_PATH "/Resources/CAS/integral-rules.bin"',
-    "struct cas_rule_identity { uint32_t offset,bytes,crc32; };",
+    "struct cas_rule_identity { " + rule_extent_type + " offset,bytes; uint32_t crc32; };",
     "static const struct cas_rule_identity cas_rules[] = {"
     + ",".join(
         "{" + ",".join(str(int_value(row[key])) + "u" for key in ("offset", "bytes", "crc32")) + "}"

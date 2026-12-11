@@ -180,13 +180,33 @@ def main() -> None:
         for request in (frame(1), frame(2, length=PAGE_BYTES), frame(3)):
             assert run(request)[0] == -6
         assert len(requests) == before
+        # Only the exact repeated Hynix READ_ID signature enables this geometry.
+        hynix = bytes.fromhex("adf1001dadf1001d")
+        identity[:] = hynix
+        initialize()
+        assert run(frame(1))[0] == 0
+        assert struct.unpack_from("<4I", run(frame(1))[1], 40) == (2048, 64, 65536, 64)
+        for page in (0, 1, 63, 64, 32768, 65535):
+            status, response = run(frame(2, page, length=PAGE_BYTES))
+            assert status == 0
+            assert response[32:] == bytes((page + i) & 255 for i in range(PAGE_BYTES))
+        for index in range(8):
+            identity[:] = hynix
+            identity[index] ^= 0x80 if index == 2 else 1
+            initialize()
+            status, response = run(frame(1))
+            assert status == 0 and not any(response[40:56])
+            before = len(requests)
+            assert run(frame(2, length=PAGE_BYTES))[0] == -4
+            assert len(requests) == before
         print(
             json.dumps(
                 {
                     "status": "pass",
                     "unknown_operations_rejected": rejected,
                     "malformed_frames_rejected": len(malformed),
-                    "raw_main_and_spare_pages_checked": 6,
+                    "raw_main_and_spare_pages_checked": 12,
+                    "hynix_exact_id_mutations_rejected": 8,
                     "error_payload_erased": True,
                     "unknown_geometry_blocked": True,
                     "stop_latches_closed": True,

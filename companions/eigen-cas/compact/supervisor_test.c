@@ -13,9 +13,9 @@ static int token;
 static unsigned checkpoint_live, checkpoint_allocations, checkpoint_releases;
 static void* checkpoint_retained;
 static void* checkpoint_allocate(void* context, ax_u32 bytes) {
-  assert(context == &token && !module_live);
+  assert(context == &token && module_live != 1);
   ++checkpoint_allocations;
-  if (scenario == 5 || (scenario == 6 && checkpoint_allocations == 3))
+  if (scenario == 5 || (scenario == 6 && bytes == CAS_MATH_CHECKPOINT_BYTES && steps == 1))
     return NULL;
   void* result = malloc(bytes);
   assert(result);
@@ -34,8 +34,11 @@ static ax_status checkpoint_release(void* context, void* data) {
   return AX_OK;
 }
 
-static int32_t test_ui(const struct ax_api* api, struct cas_view* state, char* definitions) {
+static int32_t test_ui(const struct ax_api* api, struct cas_view* state, char* input_definitions) {
   assert(api == &test_api && state == &view && module_live == 1);
+  assert(state->expression == expression.data && expression.capacity == CAS_EXPRESSION_BYTES);
+  assert(input_definitions == definitions.data &&
+         state->expression_capacity == CAS_EXPRESSION_BYTES);
   assert(state->math_checkpoint == checkpoint.data &&
          checkpoint.capacity == CAS_MATH_CHECKPOINT_BYTES);
   ++steps;
@@ -49,13 +52,13 @@ static int32_t test_ui(const struct ax_api* api, struct cas_view* state, char* d
   for (unsigned i = 0; i < 48; ++i)
     assert(state->math_checkpoint[i] == 'A');
   if (steps == 2) {
-    assert(!strcmp(definitions, "a=7\n"));
+    assert(!strcmp(input_definitions, scenario == 1 ? "" : "a=7\n"));
     assert(state->result_valid == (scenario != 1));
     if (scenario == 3)
       strcpy(state->answer, "a\nb");
     return CAS_UI_SEND_HOME;
   }
-  assert(steps == 3 && !home_text && !strcmp(definitions, "a=7\n"));
+  assert(steps == 3 && !home_text && !strcmp(input_definitions, scenario == 1 ? "" : "a=7\n"));
   if (!scenario) {
     assert(saves == 1 && state->save_failed && state->result_valid &&
            !strcmp(state->answer, "1/2\n"));
@@ -68,9 +71,14 @@ static int32_t test_engine(const struct ax_api* api, const struct cas_host* host
                            struct cas_evaluation* evaluation) {
   assert(api == &test_api && host->bytes == sizeof(*host) && module_live == 2);
   assert(evaluation->view == &view && !view.math_checkpoint && checkpoint.capacity == 49);
-  assert(evaluation->session == session && evaluation->session_capacity == sizeof(session));
-  for (unsigned i = 0; i < sizeof("a=7\n"); ++i)
-    evaluation->session[i] = "a=7\n"[i];
+  assert(evaluation->session == definitions.data &&
+         evaluation->session_capacity == definitions.capacity);
+  assert(expression.capacity == strlen(view.expression) + 1u && definitions.capacity == 1);
+  if (scenario != 1) {
+    evaluation->session_replacement = checkpoint_allocate(&token, sizeof("a=7\n"));
+    evaluation->session_replacement_bytes = sizeof("a=7\n");
+    strcpy(evaluation->session_replacement, "a=7\n");
+  }
   strcpy(view.answer, "1/2\n");
   evaluation->status = scenario == 1 ? 2 : 0;
   return scenario == 4 ? AX_E_RESOURCE : AX_OK;
@@ -97,11 +105,11 @@ ax_status ax_overlay_unload(const struct ax_api* api, struct ax_overlay* module)
   return AX_OK;
 }
 int __wrap_session_load(char* data, size_t bytes, uint32_t* saved_generation) {
-  assert(data == session && bytes == sizeof(session) && saved_generation == &generation);
+  assert(data == definitions.data && bytes == CAS_SESSION_BYTES && saved_generation == &generation);
   return 0;
 }
 int __wrap_session_save(const char* data, uint32_t* saved_generation) {
-  assert(!module_live && data == session && saved_generation == &generation);
+  assert(!module_live && data == definitions.data && saved_generation == &generation);
   assert(strstr(data, "a=7\n") && strstr(data, "#W:32768\n") && !home_text);
   ++saves;
   if (saves == 1)
@@ -116,7 +124,7 @@ int __wrap_cas_draft_stage(const struct cas_view* state, uint32_t target) {
 int __wrap_cas_draft_load(struct cas_view* state, uint32_t target) {
   (void)state;
   (void)target;
-  assert(0); /* This fixture has no committed prior session. */
+  assert(0); /* This fixture has no committed prior definitions.data. */
   return -1;
 }
 const struct ax_api* aspex_api(void) {
@@ -144,7 +152,7 @@ static ax_u32 wait_key(ax_u32 timeout) {
 int main(void) {
   for (scenario = 0; scenario != 8; ++scenario) {
     view = (struct cas_view){0};
-    session[0] = 0;
+    assert(!definitions.data);
     generation = steps = saves = module_live = loaded = unloaded = redrawn = 0;
     home_text = NULL;
     checkpoint_allocations = checkpoint_releases = 0;
@@ -157,13 +165,14 @@ int main(void) {
                                .managed_redraw = redraw,
                                .key_wait = wait_key};
     int result = application_main();
-    assert(!checkpoint.data && !view.math_checkpoint);
+    assert(!checkpoint.data && !view.math_checkpoint && !expression.data && !definitions.data &&
+           !view.expression && !definitions.data);
     if (scenario == 7) {
       assert(checkpoint_retained && checkpoint_live == 1);
       free(checkpoint_retained); /* Core's final scope cleanup, never the supervisor retry. */
       --checkpoint_live;
       assert(result == AX_E_RESOURCE && steps == 1 && loaded == 1 && unloaded == 1 &&
-             redrawn == 1 && !home_text && !saves && checkpoint_releases == 2);
+             redrawn == 1 && !home_text && !saves && checkpoint_releases == 4);
       continue;
     }
     assert(!checkpoint_live);
@@ -174,7 +183,7 @@ int main(void) {
     }
     if (scenario == 6) {
       assert(result == AX_E_RESOURCE && steps == 1 && loaded == 2 && unloaded == 2 &&
-             redrawn == 1 && !home_text && !saves && checkpoint_allocations == 3);
+             redrawn == 1 && !home_text && !saves && checkpoint_allocations == 10);
       continue;
     }
     if (scenario == 4) {

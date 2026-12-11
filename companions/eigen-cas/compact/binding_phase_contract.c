@@ -62,7 +62,7 @@ static int check_binding(const char* text, ax_u32 budget, unsigned mode, unsigne
     if (fault == BIND_ACTION)
       view.binding_action = CAS_BINDING_NONE;
   } else {
-    if (!copy_text(view.expression, sizeof(view.expression), text))
+    if (!copy_text(view.expression, CAS_EXPRESSION_BYTES, text))
       return 3;
   }
   previous_view = view;
@@ -162,8 +162,11 @@ int cas_binding_phase_entry(void) {
     // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     memset(files, 0, sizeof(files));
     fixture_live = fixture_peak = fixture_calls = fixture_file_open = 0;
-    view = (struct cas_view){
-        .magic = CAS_PHASE_MAGIC, .version = CAS_PHASE_VERSION, .bytes = sizeof(view)};
+    view = (struct cas_view){.magic = CAS_PHASE_MAGIC,
+                             .version = CAS_PHASE_VERSION,
+                             .bytes = sizeof(view),
+                             .expression = expression,
+                             .expression_capacity = CAS_EXPRESSION_BYTES};
     session[0] = 0;
     BIND("a=list(x,1/3,vector(7),matrix(vector(2,3)),\"label\")\nx=9\n"
          "d=0.70710678118654746\nz=-0.0\nlarge=1.0e+20\n7/3",

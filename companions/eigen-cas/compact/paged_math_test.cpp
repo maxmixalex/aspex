@@ -210,6 +210,10 @@ static int32_t eigensym_unused(void*, struct cas_eigensym_request*) {
   assert(0); /* Host mathematical backend is linked directly by the fixture. */
   return AX_E_UNAVAILABLE;
 }
+static int32_t nroots_unused(void*, struct cas_nroots_request*) {
+  assert(0); /* Host numerical leaf is linked directly by the fixture. */
+  return AX_E_UNAVAILABLE;
+}
 int main(int argc, char** argv) {
   assert(argc == 5);
   fault = argv[1];
@@ -235,13 +239,16 @@ int main(int argc, char** argv) {
   api.key_wait = key_wait;
   information.size = sizeof(information);
   information.status = storage_status;
-  struct cas_host host = {CAS_PHASE_VERSION, sizeof(host), NULL,
-                          math_unused,       rules_unused, eigensym_unused};
+  struct cas_host host = {CAS_PHASE_VERSION, sizeof(host),    NULL,         math_unused,
+                          rules_unused,      eigensym_unused, nroots_unused};
+  char expression_buffer[CAS_EXPRESSION_BYTES] = {};
   struct cas_view view = {};
+  view.expression = expression_buffer;
+  view.expression_capacity = CAS_EXPRESSION_BYTES;
   view.magic = CAS_PHASE_MAGIC;
   view.version = CAS_PHASE_VERSION;
   view.bytes = sizeof(view);
-  assert(strlen(expression) < sizeof(view.expression));
+  assert(strlen(expression) < CAS_EXPRESSION_BYTES);
   memcpy(view.expression, expression, strlen(expression) + 1);
   char session[CAS_SESSION_BYTES] = "a=7\n";
   const char* supplied_session = std::getenv("ASPEX_TEST_SESSION");
@@ -277,8 +284,28 @@ int main(int argc, char** argv) {
                                       0,
                                       0,
                                       NULL,
+                                      0,
+                                      NULL,
                                       0};
+  const bool compact_session = std::getenv("ASPEX_TEST_COMPACT_SESSION") != NULL;
+  if (compact_session) {
+    view.expression_capacity = static_cast<uint32_t>(strlen(view.expression) + 1u);
+    evaluation.session_capacity = static_cast<uint32_t>(strlen(session) + 1u);
+  }
   int result = cas_engine_entry(&api, &host, &evaluation);
+  if (evaluation.session_replacement) {
+    assert(compact_session && evaluation.status == EIGEN_OK && !strcmp(session, previous_session) &&
+           evaluation.session_replacement == memory &&
+           evaluation.session_replacement_bytes == strlen(evaluation.session_replacement) + 1u &&
+           evaluation.session_replacement_bytes <= sizeof(session));
+    memcpy(session, evaluation.session_replacement, evaluation.session_replacement_bytes);
+    assert(release(NULL, evaluation.session_replacement) == AX_OK);
+    evaluation.session_replacement = NULL;
+    evaluation.session_replacement_bytes = 0;
+    evaluation.session_capacity = sizeof(session);
+  } else if (compact_session && evaluation.status != EIGEN_OK) {
+    assert(!strcmp(session, previous_session));
+  }
   struct cas_paged_report stats = *cas_paged_statistics();
   assert(!runtime_active);
   if (evaluation.status == EIGEN_OK)
@@ -340,6 +367,8 @@ int main(int argc, char** argv) {
     fault = "none";
     view.evaluation_mode = CAS_EVAL_EXACT;
     strcpy(view.expression, "2+2");
+    view.expression_capacity = CAS_EXPRESSION_BYTES;
+    evaluation.session_capacity = sizeof(session);
     assert(cas_engine_entry(&api, &host, &evaluation) == AX_OK && evaluation.status == EIGEN_OK &&
            !strcmp(view.answer, "4\n") && !memory && !file_owned && !evaluation.live_bytes);
   }

@@ -86,6 +86,8 @@ def compile_fixture(port: Path, output: Path, policy: int = 0) -> Path:
         HERE / "engine.c",
         HERE / "eigensym.c",
         HERE / "eigensym_host.cpp",
+        HERE / "nroots.c",
+        HERE / "nroots_host.cpp",
         HERE / "format.c",
         PROJECT / "sdk/src/paged.c",
     ]
@@ -145,12 +147,15 @@ def execute(
     enabled: int = 2,
     session: str | None = None,
     heap_budget: int | None = None,
+    compact_session: bool = False,
 ) -> dict[str, Any]:
     environment = dict(os.environ, ASAN_OPTIONS="detect_leaks=0", UBSAN_OPTIONS="halt_on_error=1")
     if session is not None:
         environment["ASPEX_TEST_SESSION"] = session
     if heap_budget is not None:
         environment["ASPEX_TEST_HEAP"] = str(heap_budget)
+    if compact_session:
+        environment["ASPEX_TEST_COMPACT_SESSION"] = "1"
     result = subprocess.run(
         [str(binary), fault, str(after), str(int(enabled)), expression],
         text=True,
@@ -186,6 +191,28 @@ def check_cases(binary: Path, output: Path) -> dict[str, Any]:
         temporary = output.with_suffix(".tmp")
         temporary.write_text(json.dumps({"complete": False, "cases": records}, indent=2) + "\n")
         temporary.replace(output)
+
+    # These are real engine transactions using exact-size borrowed buffers.
+    # The fixture separately checks the returned owner and the unchanged old
+    # session before committing/releasing a replacement.
+    prior = "a=quote(7)\n"
+    for expression, session in (
+        ("a+1", prior),
+        ("2+2" + " " * 4092, prior),
+        ("a+1", prior + "#" + " " * (4095 - len(prior) - 1)),
+    ):
+        full = execute(binary, expression, enabled=1, session=session)
+        compact = execute(binary, expression, enabled=1, session=session, compact_session=True)
+        record(compact)
+        if compact["evaluation_status"] or any(
+            compact[key] != full[key] for key in ("answer", "session")
+        ):
+            raise ValueError("Compacted phase buffers changed complete source/session capacity")
+    for fault, expression, expected in (("allocate", "a+1", 2), ("none", "a=99\n1/0", 1)):
+        row = execute(binary, expression, fault, enabled=1, session=prior, compact_session=True)
+        record(row)
+        if row["evaluation_status"] != expected or row["session"] != prior or row["retained"]:
+            raise ValueError("Failed compact session export changed its previous owner")
 
     for expression, expected, paged in CASES:
         baseline = execute(binary, expression, enabled=False)

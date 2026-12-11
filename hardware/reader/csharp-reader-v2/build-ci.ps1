@@ -47,7 +47,7 @@ foreach ($platform in @('x86','x64')) {
     [IO.File]::WriteAllText((Join-Path $evidence "contracts-$platform.log"), $raw, [Text.UTF8Encoding]::new($false))
     if ($managedExit -ne 0) { Write-Host $raw; throw "Managed/ARM contract failed: $platform" }
     $managed = $raw | ConvertFrom-Json
-    if ($managedExit -ne 0 -or $managed.status -ne 'passed' -or $managed.native_device_calls -ne 0 -or $managed.arm_vectors -ne 9 -or $managed.synthetic_rom_vectors -ne 5 -or $managed.physical_device_acceptance) { throw "Managed/ARM contract failed: $platform" }
+    if ($managedExit -ne 0 -or $managed.status -ne 'passed' -or $managed.native_device_calls -ne 0 -or $managed.arm_vectors -ne 18 -or $managed.synthetic_rom_vectors -ne 5 -or $managed.physical_device_acceptance) { throw "Managed/ARM contract failed: $platform" }
     Json (Join-Path $evidence "contracts-$platform.json") $managed
     $probe = Join-Path $PSScriptRoot 'abi-features.c'
     $nativeExe = Join-Path $evidence "abi-$platform.exe"
@@ -83,7 +83,7 @@ Copy-Item -LiteralPath $kit -Destination $rebuild -Recurse
 & $env:ComSpec /d /c (Join-Path $rebuild 'build.cmd')
 if ($LASTEXITCODE -ne 0) { throw 'Isolated kit source rebuild failed' }
 $rebuilt = (& (Join-Path $rebuild 'Aspex.ReaderV2.Contracts.exe') --arm-vectors (Join-Path $rebuild 'arm-vectors.json') | Out-String) | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $rebuilt.status -ne 'passed' -or $rebuilt.native_device_calls -ne 0 -or $rebuilt.arm_vectors -ne 9 -or $rebuilt.synthetic_rom_vectors -ne 5) { throw 'Isolated rebuilt kit contract failed' }
+if ($LASTEXITCODE -ne 0 -or $rebuilt.status -ne 'passed' -or $rebuilt.native_device_calls -ne 0 -or $rebuilt.arm_vectors -ne 18 -or $rebuilt.synthetic_rom_vectors -ne 5) { throw 'Isolated rebuilt kit contract failed' }
 Json (Join-Path $evidence 'isolated-rebuild.json') $rebuilt
 $hashes = @{};Get-ChildItem -LiteralPath $kit -File | ForEach-Object { $hashes[$_.Name]=Hash $_.FullName }
 Json (Join-Path $kit 'kit.json') @{schema='aspex.reader-v2.offline-kit.v1';source_commit=$env:GITHUB_SHA;native_device_calls=0;physical_device_acceptance=$false;firmware_payload_included=$false;live_device_cli_implemented=$false;sha256=$hashes}

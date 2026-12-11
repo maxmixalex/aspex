@@ -183,15 +183,23 @@ static const struct ax_api api = {.magic = AX_API_MAGIC,
                                   .line = line,
                                   .key_wait = key_wait};
 static char checkpoint_buffer[CAS_MATH_CHECKPOINT_BYTES];
-static struct cas_view value, recalled, before;
+static char value_expression[CAS_EXPRESSION_BYTES], recalled_expression[CAS_EXPRESSION_BYTES];
+static struct cas_view value = {.expression = value_expression,
+                                .expression_capacity = CAS_EXPRESSION_BYTES},
+                       recalled = {.expression = recalled_expression,
+                                   .expression_capacity = CAS_EXPRESSION_BYTES},
+                       before;
 static char definitions[CAS_SESSION_BYTES], restored[CAS_SESSION_BYTES];
 static void unchanged(struct cas_notebook* book, const char* expression, unsigned restore,
                       ax_status expected) {
   before = recalled;
+  char old_expression[CAS_EXPRESSION_BYTES];
+  memcpy(old_expression, recalled.expression, sizeof(old_expression));
   char old_session[CAS_SESSION_BYTES];
   memcpy(old_session, restored, sizeof(old_session));
   assert(cas_notebook_recall(book, expression, &recalled, restored, restore) == expected);
   assert(!memcmp(&before, &recalled, sizeof(before)));
+  assert(!memcmp(old_expression, recalled.expression, sizeof(old_expression)));
   assert(!memcmp(old_session, restored, sizeof(old_session)));
 }
 static void enter_ui(ax_u32 action) {
@@ -216,6 +224,8 @@ static void ui_contract(void) {
   value = (struct cas_view){.magic = CAS_PHASE_MAGIC,
                             .version = CAS_PHASE_VERSION,
                             .bytes = sizeof(value),
+                            .expression = value_expression,
+                            .expression_capacity = CAS_EXPRESSION_BYTES,
                             .math_checkpoint = checkpoint_buffer,
                             .initialized = 1,
                             .heap_budget = CAS_ENGINE_HEAP_BUDGET,
@@ -403,6 +413,8 @@ int main(void) {
   assert(!cas_notebook_save(&book) && book.generation == 1);
   assert(!cas_notebook_close(&book) && !handles && !live);
   memset(&recalled, 0, sizeof(recalled));
+  recalled.expression = recalled_expression;
+  recalled.expression_capacity = CAS_EXPRESSION_BYTES;
   assert(!cas_notebook_load(&book, &api) && book.generation == 1 && book.count == 1);
   assert(!cas_notebook_recall_at(&book, 0, &recalled, restored, 1));
   assert(!strcmp(value.answer, recalled.answer) && !strcmp(definitions, restored) &&
@@ -417,7 +429,7 @@ int main(void) {
   definitions[sizeof(definitions) - 1] = 0;
   unsigned appended = 1;
   for (unsigned i = 0; i < 12; ++i) {
-    snprintf(value.expression, sizeof(value.expression), "case%u", i);
+    snprintf(value.expression, CAS_EXPRESSION_BYTES, "case%u", i);
     assert(!cas_notebook_append(&book, &value, definitions));
     ++appended;
     assert(!cas_notebook_recall(&book, value.expression, &recalled, restored, 1));
@@ -506,8 +518,8 @@ int main(void) {
   /* Complete long records cross cache pages. A menu preview must never be
    * persisted or executed as though it were the complete input. */
   assert(!cas_notebook_load(&book, &api));
-  memset(value.expression, '7', sizeof(value.expression) - 1u);
-  value.expression[sizeof(value.expression) - 1u] = 0;
+  memset(value.expression, '7', CAS_EXPRESSION_BYTES - 1u);
+  value.expression[CAS_EXPRESSION_BYTES - 1u] = 0;
   memset(value.answer, '8', sizeof(value.answer) - 1u);
   value.answer[sizeof(value.answer) - 1u] = 0;
   strcpy(definitions, "a=12\n");

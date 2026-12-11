@@ -68,6 +68,12 @@
       "path": "windows/hid.c",
       "blob_sha": "7bdcb9c3a5090f6de349197fe731b9f937fbc2fa",
       "use": "hid_send_output_report pads a shorter semantic report to OutputReportByteLength before HidD_SetOutputReport; implementation independently expressed, no upstream code copied."
+    },
+    {
+      "kind": "manufacturer NAND profile reference",
+      "title": "Hynix H27U1G8F2B Rev1.2, December2009",
+      "url": "https://www.farnell.com/datasheets/1605619.pdf",
+      "use": "Table15 printedp20 exact AD F1 00 1D; p3 array2048+64 bytes x64pages x1024blocks; p7 Table3 fouraddresscycles; p8/p10 read00+4addresses+30 and25usmaximumlatency. Actualeightbyte repeatingID bound separately; no writeoperations."
     }
   ]
 }

@@ -188,9 +188,10 @@ internal sealed class Identity
         if (BuildId != expectedBuild)
             throw new IOException("Reader INFO build_id mismatch: actual=" + BuildId +
                                   ", required=" + expectedBuild);
-        if (!NandId.StartsWith("ecf1009540", StringComparison.Ordinal))
+        if (!NandId.StartsWith("ecf1009540", StringComparison.Ordinal) &&
+            NandId != "adf1001dadf1001d")
             throw new IOException("Reader INFO nand_id mismatch: actual=" + NandId +
-                                  ", required_prefix=ecf1009540");
+                                  ", required=Samsung-prefix-ecf1009540-or-Hynix-exact-adf1001dadf1001d");
         RequireValue("main_bytes", MainBytes, 2048);
         RequireValue("spare_bytes", SpareBytes, 64);
         RequireValue("page_count", PageCount, Wire.Pages);

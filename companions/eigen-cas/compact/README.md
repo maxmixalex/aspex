@@ -341,7 +341,7 @@ decimal replay checks before packaging these resources.
 
 ### Editor checkpoint lifetime
 
-Private phase version `0x00010009` keeps the natural editor's full 8192-byte
+Private phase version `0x0001000a` keeps the natural editor's full 8192-byte
 serialized checkpoint capacity. Its buffer is owned by the supervisor rather
 than embedded in the always-resident view. Before UI entry the supervisor grows
 the buffer to full capacity. Between UI and engine phases it retains the exact
@@ -363,3 +363,14 @@ versus the earlier 13-page AXF with its embedded checkpoint. Engine-phase saving
 must be assessed alongside UI tree/undo/history peaks, and a failed shrink keeps
 the larger owner. Original-OS page observations are required for acceptance;
 synthetic API byte counts alone do not establish physical availability.
+
+The source and serialized definitions also have supervisor-owned buffers. Each
+has its complete 4096-byte capacity during UI/save. Between phases the owner
+retains its terminated contents; the engine validates the borrowed extents.
+Session export first completes in the existing answer scratch space. If the
+export outgrows the borrowed session, the engine returns an exact public-API
+allocation and leaves the old owner unchanged. The supervisor commits that
+replacement only after engine retirement. Failed allocation or evaluation
+preserves the prior session; release failure remains terminal. The answer and
+16 KiB stack retain their existing sizes. Full UI allocations include original
+allocator headers, so physical UI and engine peaks require separate measurement.

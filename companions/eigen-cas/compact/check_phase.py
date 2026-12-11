@@ -54,6 +54,18 @@ class ArmMachine(Protocol):
 create_arm_machine = cast(Callable[[int, int], ArmMachine], Uc)
 
 
+def phase_view_addresses(machine: ArmMachine, address: int) -> tuple[int, int, int]:
+    """Decode the explicitly versioned ARM phase view, including its source borrow."""
+    magic, version, size, _, source, capacity = struct.unpack("<6I", machine.mem_read(address, 24))
+    if (
+        (magic, version, size) != (0x31504345, 0x1000A, 6360)
+        or not source
+        or not 1 <= capacity <= 4096
+    ):
+        raise ValueError("ARM phase view layout or borrowed source extent differs")
+    return source, capacity, address + 24
+
+
 def execute(output: Path, offset: int) -> dict[str, object]:
     if offset < 0 or offset > 4096 or offset % 16:
         raise ValueError("Arena offset must be a multiple of 16 in [0, 4096]")
@@ -227,7 +239,7 @@ def execute(output: Path, offset: int) -> dict[str, object]:
     }
     if not passed:
         report["answer"] = (
-            bytes(u.mem_read(symbols["view"] + 16 + 4096, 4096))
+            bytes(u.mem_read(phase_view_addresses(u, symbols["view"])[2], 4096))
             .split(b"\0")[0]
             .decode(errors="replace")
         )

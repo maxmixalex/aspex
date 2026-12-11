@@ -327,11 +327,14 @@ static void capture(const char* name) {
 }
 static char checkpoint_fixture[512][CAS_MATH_CHECKPOINT_BYTES];
 static unsigned checkpoint_count;
+static char expression_fixture[512][CAS_EXPRESSION_BYTES];
 static struct cas_view fresh(void) {
   assert(checkpoint_count < 512);
   struct cas_view view = {.magic = CAS_PHASE_MAGIC,
                           .version = CAS_PHASE_VERSION,
                           .bytes = sizeof(view),
+                          .expression = expression_fixture[checkpoint_count],
+                          .expression_capacity = CAS_EXPRESSION_BYTES,
                           .math_checkpoint = checkpoint_fixture[checkpoint_count++]};
   const ax_u32 save[] = {AX_KEY_F5};
   assert(run(&view, save, 1) == CAS_UI_SAVE);
@@ -937,7 +940,7 @@ static void aggregate_dialects(void) {
     struct cas_view value = fresh();
     /* Fixed format and bounded fixture strings; snprintf results are checked before use. */
     // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
-    assert(snprintf(value.expression, sizeof(value.expression), "%s", sources[i]) > 0);
+    assert(snprintf(value.expression, CAS_EXPRESSION_BYTES, "%s", sources[i]) > 0);
     value.cursor = (uint32_t)strlen(value.expression);
     const ax_u32 style_and_evaluate[] = {AX_KEY_F4, AX_KEY_UP, AX_KEY_F1, AX_KEY_F1};
     assert(run(&value, style_and_evaluate, 4) == CAS_UI_EVALUATE && value.natural &&
@@ -952,7 +955,7 @@ static void aggregate_dialects(void) {
     value.natural = 1;
     /* Fixed format and bounded fixture strings; snprintf results are checked before use. */
     // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
-    assert(snprintf(value.expression, sizeof(value.expression), "x") == 1);
+    assert(snprintf(value.expression, CAS_EXPRESSION_BYTES, "x") == 1);
     value.cursor = 1;
     value.function_mode = 1;
     value.selected = i ? 24 : 15;
@@ -1175,9 +1178,9 @@ int main(void) {
   view = fresh();
   /* Exact local object bounds deliberately exercise copies and poisoned input. */
   // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
-  memset(view.expression, 'x', sizeof(view.expression) - 1);
-  view.expression[sizeof(view.expression) - 1] = 0;
-  view.cursor = sizeof(view.expression) - 1;
+  memset(view.expression, 'x', CAS_EXPRESSION_BYTES - 1);
+  view.expression[CAS_EXPRESSION_BYTES - 1] = 0;
+  view.cursor = CAS_EXPRESSION_BYTES - 1;
   history_push(&view.command_history, view.expression);
   view.function_mode = 4;
   assert(run(&view, save, 1) == CAS_UI_SAVE && !view.command_history.count);
@@ -1299,6 +1302,18 @@ int main(void) {
   view = keyboard;
   unsigned before_calls = surface_calls;
   struct cas_view bad = view;
+  bad.expression = NULL;
+  assert(cas_ui_entry(&api, &bad) == AX_E_ARGUMENT && surface_calls == before_calls);
+  bad = view;
+  bad.expression_capacity = CAS_EXPRESSION_BYTES - 1u;
+  assert(cas_ui_entry(&api, &bad) == AX_E_ARGUMENT && surface_calls == before_calls);
+  bad = view;
+  bad.expression = bad.answer;
+  assert(cas_ui_entry(&api, &bad) == AX_E_ARGUMENT && surface_calls == before_calls);
+  bad = view;
+  bad.expression = bad.math_checkpoint;
+  assert(cas_ui_entry(&api, &bad) == AX_E_ARGUMENT && surface_calls == before_calls);
+  bad = view;
   bad.math_checkpoint = NULL;
   assert(cas_ui_entry(&api, &bad) == AX_E_ARGUMENT && surface_calls == before_calls);
   bad = view;

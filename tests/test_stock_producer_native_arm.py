@@ -126,6 +126,10 @@ def capture_addresses() -> dict[str, list[int]]:
         "lcd": [0x80030000, 0x800300C0],
         "dcp_sema": [0x80028110 + 64 * i for i in range(4)],
         "dcp_csc": [0x80028300],
+        "protection_vectors": [0xFFFF0000 + 4 * i for i in range(20)],
+        "protection_events": [0x1F6F0 + 4 * i for i in range(61)],
+        "protection_mutexes": [0x1F7E4 + 4 * i for i in range(22)],
+        "protection_power": [0x80044000, 0x800440B0, 0x800440E0],
     }
     return fields
 
@@ -137,6 +141,7 @@ class ProducerMachine:
         self.uc.ctl_set_cpu_model(UC_CPU_ARM_926)
         self.uc.mem_map(0, 0x80000)
         self.uc.mem_map(0x80000000, 0x90000)
+        self.uc.mem_map(0xFFFF0000, 0x10000)
         self.uc.reg_write(UC_ARM_REG_CPSR, 0xD1)
         self.uc.reg_write(UC_ARM_REG_SP, 0x7FC)
         self.uc.reg_write(UC_ARM_REG_CPSR, 0xD3)

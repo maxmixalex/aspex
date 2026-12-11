@@ -149,7 +149,7 @@ static ax_u32 pg_key(ax_u32 wait) {
 static int pg_case(const char* expression, ax_u32 budget, ax_i32 expected, const char* answer,
                    unsigned fault, unsigned enabled) {
   size_t bytes = strlen(expression);
-  if (paged_cases >= 32 || bytes >= sizeof(view.expression) || fixture_live || fixture_file_open)
+  if (paged_cases >= 32 || bytes >= CAS_EXPRESSION_BYTES || fixture_live || fixture_file_open)
     return 1;
   memcpy(view.expression, expression, bytes + 1);
   strcpy(session, "a=7\n");
@@ -169,6 +169,8 @@ static int pg_case(const char* expression, ax_u32 budget, ax_i32 expected, const
                                    0,
                                    0,
                                    0,
+                                   0,
+                                   NULL,
                                    0,
                                    NULL,
                                    0};

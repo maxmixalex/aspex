@@ -15,15 +15,21 @@ struct ax_stock_producer_snapshot {
   uint32_t dma[2][8][4]; /* NEXT, SEMA, DEBUG1, DEBUG2 for every APBH/APBX channel */
   uint32_t dma_config[2], dma_control[2], usb[18], gpmi, gpmi_debug, ecc, lcd[2], dcp_sema[4],
       dcp_csc;
-  /* Observation only until the complete original protection path is bound.
-   * SCTLR, translation table base, domain access control, banked FIQ SP.
-   * Capturing these does not admit any FIQ route in the current assessor. */
+  /* SCTLR, translation table base, domain access control, banked FIQ SP.
+   * The explicit power-live trial binds these with the original vectors,
+   * event dispatch state and power registers; legacy admission is unchanged. */
   uint32_t protection_cpu[4];
+  uint32_t protection_vectors[20];
+  /* Event initialization flag, 20 subscriber records and 10 pending events. */
+  uint32_t protection_events[61], protection_mutexes[22];
+  /* Original POWER CTRL, STS, RESET; none is an acknowledgement read. */
+  uint32_t protection_power[3];
 };
 struct ax_stock_producer_fence {
   uint32_t initialized, busy, ready, poisoned, sequence, anchored, released, delivered_seen;
   uint32_t attempted[2], owned[2], restore_attempted[2], restored[2];
   int32_t first_status;
+  uint32_t power_live;
   const struct ax_stock_worker_continuity* worker;
   struct ax_stock_producer_snapshot anchor, snapshot;
 };
@@ -33,6 +39,8 @@ struct ax_stock_producer_fence {
  * call producer_check before any filesystem work under the combined fence. */
 int32_t ax_stock_producer_acquire(struct ax_stock_producer_fence*,
                                   const struct ax_stock_worker_continuity*);
+int32_t ax_stock_producer_acquire_power_live(struct ax_stock_producer_fence*,
+                                             const struct ax_stock_worker_continuity*);
 /* Requires the same worker's completed acquisition. A fresh native capture
  * under an original IRQ critical section validates both held components. */
 int32_t ax_stock_producer_check(struct ax_stock_producer_fence*);

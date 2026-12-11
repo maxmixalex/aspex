@@ -28,12 +28,16 @@ static int interrupt(void* opaque) {
 int32_t cas_engine_entry(const struct ax_api* api, const struct cas_host* host,
                          struct cas_evaluation* request) {
   if (!host || host->version != CAS_PHASE_VERSION || host->bytes != sizeof(*host) || !host->math ||
-      !host->rule || !host->eigensym || !request || request->version != CAS_PHASE_VERSION ||
-      request->bytes != sizeof(*request) || !request->view || !request->session ||
-      request->session_capacity != CAS_SESSION_BYTES || request->view->magic != CAS_PHASE_MAGIC ||
+      !host->rule || !host->eigensym || !host->nroots || !request ||
+      request->version != CAS_PHASE_VERSION || request->bytes != sizeof(*request) ||
+      !request->view || !request->session || !request->session_capacity ||
+      request->session_capacity > CAS_SESSION_BYTES || request->session_replacement ||
+      request->session_replacement_bytes || request->view->magic != CAS_PHASE_MAGIC ||
       request->view->version != CAS_PHASE_VERSION ||
-      request->view->bytes != sizeof(*request->view) ||
-      !memchr(request->view->expression, 0, sizeof(request->view->expression)) ||
+      request->view->bytes != sizeof(*request->view) || !request->view->expression ||
+      !request->view->expression_capacity ||
+      request->view->expression_capacity > CAS_EXPRESSION_BYTES ||
+      !memchr(request->view->expression, 0, request->view->expression_capacity) ||
       !memchr(request->session, 0, request->session_capacity) ||
       !memchr(request->view->answer, 0, sizeof(request->view->answer)) ||
       request->view->evaluation_mode > CAS_BINDING_SOURCE || request->view->math_checkpoint)
@@ -43,6 +47,8 @@ int32_t cas_engine_entry(const struct ax_api* api, const struct cas_host* host,
       (!request->binding_output || request->binding_capacity != CAS_ANSWER_BYTES ||
        overlaps(request->binding_output, request->binding_capacity, request->view,
                 sizeof(*request->view)) ||
+       overlaps(request->binding_output, request->binding_capacity, request->view->expression,
+                request->view->expression_capacity) ||
        overlaps(request->binding_output, request->binding_capacity, request->session,
                 request->session_capacity) ||
        overlaps(request->binding_output, request->binding_capacity, request, sizeof(*request)) ||
@@ -138,11 +144,23 @@ int32_t cas_engine_entry(const struct ax_api* api, const struct cas_host* host,
         // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
         memcpy(answer_copy, view->answer, answer_bytes);
         status = eigen_export_session(view->answer, sizeof(view->answer));
-        if (status == EIGEN_OK)
-          /* Successful export guarantees a NUL within CAS_SESSION_BYTES, equal to the answer
-           * extent. */
-          // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
-          memcpy(request->session, view->answer, strlen(view->answer) + 1);
+        if (status == EIGEN_OK) {
+          size_t bytes = strlen(view->answer) + 1u;
+          char* target = request->session;
+          if (bytes > request->session_capacity) {
+            target = api->mem_alloc && api->mem_free ? api->mem_alloc(api->context, bytes) : NULL;
+            if (!target)
+              status = EIGEN_OOM;
+            else {
+              request->session_replacement = target;
+              request->session_replacement_bytes = (uint32_t)bytes;
+            }
+          }
+          if (status == EIGEN_OK)
+            /* Export and the selected owner both bound this complete terminated copy. */
+            // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+            memcpy(target, view->answer, bytes);
+        }
         /* The saved terminated answer length bounds this copy and its exact-size allocation. */
         // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
         memcpy(view->answer, answer_copy, answer_bytes);

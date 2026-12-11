@@ -36,6 +36,8 @@ int cas_decimal_phase_entry(void) {
                                          0,
                                          0,
                                          NULL,
+                                         0,
+                                         NULL,
                                          0};
         int result = cas_evaluate_phase(&api, &request);
         decimal_status = (ax_u32)request.status;

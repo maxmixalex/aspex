@@ -15,6 +15,7 @@ namespace Aspex.ReaderV2
 internal sealed class FixtureReports : IFeatureReports
 {
     internal const string Build = "00112233445566778899aabbccddeeff";
+    internal string NandId = "ecf1009540000000";
     internal uint Reads;
     internal int Sets, Gets;
     internal bool Stopped, Disposed, Unknown, BreakSecondPass;
@@ -44,7 +45,7 @@ internal sealed class FixtureReports : IFeatureReports
         if (status == 0 && operation == Operation.Info)
         {
             payload = new byte[64];
-            Buffer.BlockCopy(Wire.Unhex(Unknown ? "adf1009540000000" : "ecf1009540000000", 8), 0,
+            Buffer.BlockCopy(Wire.Unhex(Unknown ? "adf1009540000000" : NandId, 8), 0,
                              payload, 0, 8);
             if (!Unknown)
             {
@@ -739,6 +740,7 @@ internal static partial class Contracts
         int arm = vectorPath == null ? 0 : ArmVectors(vectorPath);
         int rom = RomContracts(vectorPath);
         InfoDiagnosticContracts();
+        HynixProfileContracts();
         WorkflowContracts();
         int locations = DevicePathContracts.Run();
         int diagnostics = UsbPathDiagnosticContracts.Run();
@@ -770,7 +772,7 @@ internal static partial class Contracts
                   Object.Equals(root["physical_device"], false),
               "ARM vector schema");
         var rows = root["vectors"] as object[];
-        Check(rows != null && rows.Length == 9, "actual ARM vector count");
+        Check(rows != null && rows.Length == 18, "actual ARM vector count");
         int count = 0;
         foreach (var item in rows)
         {
@@ -793,7 +795,7 @@ internal static partial class Contracts
             }
             catch (ReaderStatusException e)
             {
-                Check(op == Operation.ReadPage && count == 8 && e.Status == -6,
+                Check(op == Operation.ReadPage && count % 9 == 8 && e.Status == -6,
                       "ARM STOP latch vector");
             }
             count++;

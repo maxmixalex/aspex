@@ -152,6 +152,35 @@ def check(output: Path, compiler: str | None = None) -> dict[str, object]:
     unknown.set_report(3, 1, bytes(legacy))
     u = unknown.get_report(3, 2, FEATURE)
     assert struct.unpack_from("<i", u, 13)[0] == -1 and unknown.commands == [0xFF, 0x90]
+    # The observed H27U1G8F2B signature uses the same reviewed read protocol.
+    # These vectors execute the actual rebuilt ARM image, not a host-generated reply.
+    lowest_stack = m.lowest_stack
+    m = Machine(output / "payload", bytes.fromhex("adf1001dadf1001d"))
+    info = call(1)
+    assert info[33:41].hex() == "adf1001dadf1001d"
+    assert struct.unpack_from("<4I", info, 41) == (2048, 64, 65536, 64)
+    for page in pages:
+        res = call(2, page)
+        assert struct.unpack_from("<i", res, 13)[0] == 0
+        assert res[33:] == bytes(
+            (page * 17 + n * 3 + (91 if n >= 2048 else 0)) & 255 for n in range(2112)
+        )
+    before = list(m.commands)
+    assert struct.unpack_from("<i", call(3), 13)[0] == 0
+    m.registers[USB + 0x144] = 1 << 6
+    m._poll()
+    m._configure()
+    assert struct.unpack_from("<i", call(2, 0), 13)[0] == -6 and m.commands == before
+    lowest_stack = min(lowest_stack, m.lowest_stack)
+    for index in range(8):
+        changed = bytearray.fromhex("adf1001dadf1001d")
+        changed[index] ^= 0x80 if index == 2 else 1
+        rejected = Machine(output / "payload", bytes(changed))
+        _, info = exchange(rejected, 1, 1)
+        assert not any(info[41:57])
+        _, response = exchange(rejected, 2, 2)
+        assert struct.unpack_from("<i", response, 13)[0] == -4
+        assert rejected.commands == [0xFF, 0x90]
     data = {
         "schema": "aspex.reader-v2.arm-contract-vectors.v1",
         "physical_device": False,
@@ -162,6 +191,7 @@ def check(output: Path, compiler: str | None = None) -> dict[str, object]:
         "device_descriptor_hex": dev.hex(),
         "report_descriptor_hex": descriptor.hex(),
         "vectors": vectors,
+        "nand_profiles": ["ecf1009540000000", "adf1001dadf1001d"],
     }
     vector_path = output / "arm-vectors.json"
     vector_path.write_text(json.dumps(data, indent=2) + "\n")
@@ -179,6 +209,8 @@ def check(output: Path, compiler: str | None = None) -> dict[str, object]:
         "feature_bytes": FEATURE,
         "padding_bytes_host_checked": 2112,
         "arm_boundary_pages": list(pages),
+        "arm_nand_profiles": ["ecf1009540000000", "adf1001dadf1001d"],
+        "arm_hynix_id_mutations_refused": 8,
         "arm_invalid_lengths": 7,
         "arm_nonzero_padding_samples": 4,
         "nand_commands": sorted(set(m.commands)),
@@ -187,7 +219,7 @@ def check(output: Path, compiler: str | None = None) -> dict[str, object]:
         "unknown_nand_refused": True,
         "legacy_protocol_refused": True,
         "stack_bytes": record["stack_bytes"],
-        "stack_used": 0x20000 - m.lowest_stack,
+        "stack_used": 0x20000 - lowest_stack,
         "binary_bytes": record["binary_bytes"],
         "bss_bytes": int_value(record["bss_end"]) - int_value(record["bss_start"]),
         "vectors_sha256": hashlib.sha256(vector_path.read_bytes()).hexdigest(),

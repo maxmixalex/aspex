@@ -445,8 +445,8 @@ static void toggle_input_style(void) {
   if (root->kind == AXM_TEXT && !root->text[0])
     view->expression[0] = 0;
   else
-    status = axme_export(&editor, AXME_ASPEX_EIGENMATH, view->expression, sizeof(view->expression),
-                         NULL);
+    status =
+        axme_export(&editor, AXME_ASPEX_EIGENMATH, view->expression, CAS_EXPRESSION_BYTES, NULL);
   if (status) {
     editor_error(status);
     return;
@@ -737,7 +737,7 @@ static void edit_variable(unsigned create) {
       source = binding_source;
       bytes = binding_bytes();
     }
-    if (prefix + bytes >= sizeof(view->expression)) {
+    if (prefix + bytes >= CAS_EXPRESSION_BYTES) {
       message("Value exceeds input capacity", "此值超过输入容量");
       return;
     }
@@ -840,7 +840,7 @@ static void select_matrix(void) {
   }
   matrix[at++] = ')';
   matrix[at] = 0;
-  eigen_snprintf(view->expression, sizeof(view->expression), "%s", matrix);
+  eigen_snprintf(view->expression, CAS_EXPRESSION_BYTES, "%s", matrix);
   view->cursor = at;
   view->replace_end = 0;
   view->natural = 0;
@@ -1005,8 +1005,8 @@ static void import_object(void) {
     return;
   }
   enum cas_object_issue issue;
-  if (cas_objects_literal(&original_objects, object_choice, view->expression,
-                          sizeof(view->expression), &issue)) {
+  if (cas_objects_literal(&original_objects, object_choice, view->expression, CAS_EXPRESSION_BYTES,
+                          &issue)) {
     object_error(issue);
     return;
   }
@@ -1424,7 +1424,7 @@ static void insert(const char* s) {
   }
   size_t n = strlen(view->expression), extra = strlen(s);
   size_t end = view->replace_end > view->cursor ? view->replace_end : view->cursor;
-  if (extra > sizeof(view->expression) - 1u - n + end - view->cursor) {
+  if (extra > CAS_EXPRESSION_BYTES - 1u - n + end - view->cursor) {
     message("Expression capacity reached", "算式已达到容量上限");
     return;
   }
@@ -1542,7 +1542,9 @@ static int32_t leave(int32_t request) {
   return request;
 }
 static int valid_view(void) {
-  if (view->initialized > 1 || !bounded(view->expression, sizeof(view->expression)) ||
+  if (view->initialized > 1 || !view->expression ||
+      view->expression_capacity != CAS_EXPRESSION_BYTES ||
+      !bounded(view->expression, CAS_EXPRESSION_BYTES) ||
       !bounded(view->answer, sizeof(view->answer)) ||
       !bounded(view->message, sizeof(view->message)) || view->function_mode > 6 ||
       !view->math_checkpoint || view->math_checkpoint_bytes >= CAS_MATH_CHECKPOINT_BYTES ||
@@ -1589,11 +1591,17 @@ int32_t cas_ui_entry_preview(const struct ax_api* input_api, struct cas_view* st
           offsetof(struct ax_api, managed_redraw) + sizeof(input_api->managed_redraw) ||
       !input_api->managed_surface || !input_api->line || !input_api->pixel ||
       !input_api->key_wait || !state || state->magic != CAS_PHASE_MAGIC ||
-      state->version != CAS_PHASE_VERSION || state->bytes != sizeof(*state) ||
-      !state->math_checkpoint || (session && !bounded(session, CAS_SESSION_BYTES)) ||
+      state->version != CAS_PHASE_VERSION || state->bytes != sizeof(*state) || !state->expression ||
+      state->expression_capacity != CAS_EXPRESSION_BYTES || !state->math_checkpoint ||
+      (session && !bounded(session, CAS_SESSION_BYTES)) ||
       (source && !bounded(source, CAS_ANSWER_BYTES)))
     return AX_E_ARGUMENT;
-  if (overlaps(state->math_checkpoint, CAS_MATH_CHECKPOINT_BYTES, state, sizeof(*state)) ||
+  if (overlaps(state->expression, CAS_EXPRESSION_BYTES, state, sizeof(*state)) ||
+      overlaps(state->expression, CAS_EXPRESSION_BYTES, state->math_checkpoint,
+               CAS_MATH_CHECKPOINT_BYTES) ||
+      (session && overlaps(state->expression, CAS_EXPRESSION_BYTES, session, CAS_SESSION_BYTES)) ||
+      (source && source_overlaps(source, state->expression, CAS_EXPRESSION_BYTES)) ||
+      overlaps(state->math_checkpoint, CAS_MATH_CHECKPOINT_BYTES, state, sizeof(*state)) ||
       (session &&
        overlaps(state->math_checkpoint, CAS_MATH_CHECKPOINT_BYTES, session, CAS_SESSION_BYTES)) ||
       (source && source_overlaps(source, state->math_checkpoint, CAS_MATH_CHECKPOINT_BYTES)))
@@ -1613,17 +1621,19 @@ int32_t cas_ui_entry_preview(const struct ax_api* input_api, struct cas_view* st
     *view = (struct cas_view){.magic = CAS_PHASE_MAGIC,
                               .version = CAS_PHASE_VERSION,
                               .bytes = sizeof(*view),
+                              .expression = view->expression,
+                              .expression_capacity = view->expression_capacity,
                               .math_checkpoint = view->math_checkpoint,
                               .initialized = 1,
                               .natural = 1,
                               .heap_budget = CAS_ENGINE_HEAP_BUDGET,
-                              .expression = "1/3+1/6",
                               .cursor = 7,
                               .matrix_rows = 2,
                               .matrix_columns = 2,
                               .result_selection = AXD_NONE,
                               .input_selection = AXD_NONE,
                               .error_offset = UINT32_MAX};
+    strcpy(view->expression, "1/3+1/6");
   }
   if (!valid_view()) {
     view = NULL;
@@ -1778,8 +1788,7 @@ int32_t cas_ui_entry_preview(const struct ax_api* input_api, struct cas_view* st
           int status = axme_insert(&editor, active_session + variable.begin, bytes);
           if (status)
             editor_error(status);
-        } else if (bytes + (unsigned)function <
-                   sizeof(view->expression) - strlen(view->expression)) {
+        } else if (bytes + (unsigned)function < CAS_EXPRESSION_BYTES - strlen(view->expression)) {
           char* name = editor_allocate((void*)api, bytes + 2u);
           if (name) {
             /* The live allocation is bytes + 2 and variable_at bounds the source span. */
@@ -2095,7 +2104,7 @@ int32_t cas_ui_entry_preview(const struct ax_api* input_api, struct cas_view* st
           continue;
         }
         unsigned natural = view->natural;
-        eigen_snprintf(view->expression, sizeof(view->expression), "%s",
+        eigen_snprintf(view->expression, CAS_EXPRESSION_BYTES, "%s",
                        view->command_history.entry[view->selected]);
         view->cursor = strlen(view->expression);
         view->natural = 0;
@@ -2115,8 +2124,8 @@ int32_t cas_ui_entry_preview(const struct ax_api* input_api, struct cas_view* st
         while (bytes && view->answer[bytes - 1u] == '\n')
           --bytes;
         if ((parsed && axme_extract(&document, view->result_selection, view->expression,
-                                    sizeof(view->expression))) ||
-            (!parsed && bytes >= sizeof(view->expression))) {
+                                    CAS_EXPRESSION_BYTES)) ||
+            (!parsed && bytes >= CAS_EXPRESSION_BYTES)) {
           message("Selection cannot be reused", "无法使用所选结果");
           continue;
         }
@@ -2199,7 +2208,7 @@ int32_t cas_ui_entry_preview(const struct ax_api* input_api, struct cas_view* st
           continue;
         }
         int status = axme_export(&editor, AXME_ASPEX_EIGENMATH, view->expression,
-                                 sizeof(view->expression), NULL);
+                                 CAS_EXPRESSION_BYTES, NULL);
         if (status) {
           editor_error(status);
           continue;

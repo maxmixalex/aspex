@@ -28,6 +28,12 @@ internal static class FileAcquisition
         string root = Path.GetPathRoot(full);
         if (root == null || root.StartsWith(@"\\", StringComparison.Ordinal))
             throw new IOException("Use a normal local disk for the acquisition");
+        // LiveProgram rejects non-Windows hosts before any device entry. Pure
+        // file/transport fixtures also run on Unix, where Mono may not expose the
+        // container's overlay root as a DriveInfo volume. Windows always performs
+        // this capacity admission before enumeration and again before file creation.
+        if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+            return full;
         var drive = new DriveInfo(root);
         long required = Math.Max(512L * 1024 * 1024, checked((long)pages * 2112 * 2));
         if (!drive.IsReady || drive.AvailableFreeSpace < required)

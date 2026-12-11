@@ -340,13 +340,13 @@ def validate_binaries(build: Path, receipt: dict[str, object]) -> dict[str, byte
         if operation is None:
             raise ValueError("Unsupported numeric operation ABI entry")
         leaves.append("math-" + operation[1].lower())
-    for name in ("phase.h", "eigensym_api.h"):
+    for name in ("phase.h", "eigensym_api.h", "nroots_api.h"):
         if (
             digest((HERE / name).read_bytes())
             != object_value(receipt["companion_sources"])["compact/" + name]
         ):
             raise ValueError("Numeric matrix host ABI differs from the built source")
-    required_modules = {"engine", "ui", "eigensym", *leaves}
+    required_modules = {"engine", "ui", "eigensym", "nroots", *leaves}
     expected = {name + ".axrt" for name in required_modules} | {"integral-rules.bin"}
     if not leaves or set(resources) != expected or set(modules) != required_modules:
         raise ValueError("The complete matched CAS resource set is required")
