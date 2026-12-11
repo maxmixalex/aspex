@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.test_msc_v4 import begin_v4, fixture, stream_for
+from tests.test_msc_v4 import begin_v4, finish, fixture
 from tests.test_windows_transaction_directory import Boundary
 from tools.windows_archive import ArchiveOwner
 from tools.windows_transaction_directory import REPARSE
@@ -197,7 +197,7 @@ class ArchiveOwnerTests(unittest.TestCase):
             relative = Path("System/Maintenance") / decode_begin(begin_v4()).directory
             capture = mount / relative
             capture.mkdir(parents=True)
-            stream, footer = stream_for(fixture())
+            stream, footer = finish(fixture())
             (capture / "native.axs").write_bytes(stream)
             (capture / "complete.axc").write_bytes(footer)
             output = root / "backup"

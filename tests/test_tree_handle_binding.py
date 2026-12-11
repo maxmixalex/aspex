@@ -11,16 +11,16 @@ from migration.msc_tree_records import decode_tree_scope
 from migration.msc_v2_records import RawSlot, decode_identity, decode_open, u32
 from tests.test_msc_v2 import open_record
 from tests.test_msc_v3 import binding_record
-from tests.test_msc_v4 import fixture, make_identity
+from tests.test_msc_v4 import fixture, member
 
 
 class TreeHandleBindingTests(unittest.TestCase):
     def setUp(self) -> None:
-        rows = fixture()
-        root_raw = next(row[560:] for row in rows if u32(row, 4) == 14 and u32(row, 8) == 0)
+        rows = fixture(17818)
+        root_raw = next(row[560:] for row in rows if u32(row, 4) == 15 and u32(row, 8) == 0)
         self.root = decode_tree_scope(root_raw, revision=17818)
-        directory_raw = next(row[560:] for row in rows if u32(row, 4) == 9 and u32(row, 8) == 1)
-        child_raw = next(row[560:] for row in rows if u32(row, 4) == 14 and u32(row, 8) == 2)
+        directory_raw = next(row[560:] for row in rows if u32(row, 4) == 14 and u32(row, 8) == 0)
+        child_raw = next(row[560:] for row in rows if u32(row, 4) == 15 and u32(row, 8) == 1)
         self.scope = decode_tree_scope(
             child_raw,
             revision=17818,
@@ -28,9 +28,7 @@ class TreeHandleBindingTests(unittest.TestCase):
             identity=decode_identity(directory_raw, directory=True),
         )
         previous_raw = b"\xe5" + bytes(31)
-        identity_raw = bytearray(
-            make_identity(2, 128, b"BOUNDARY.DAT", 7, 200, previous_raw, cluster=112)
-        )
+        identity_raw = bytearray(member(2, 128, b"BOUNDARY.DAT", 7, 112, 200, previous_raw))
         # Logical slot128 is the first entry in its actual sector. Its actual
         # predecessor is sector987, deliberately not guessed as sector199.
         struct.pack_into("<2I", identity_raw, 64, 200, 0)
