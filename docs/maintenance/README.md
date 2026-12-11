@@ -95,6 +95,33 @@ no physical acceptance and does not establish safe disconnection. Legacy kits
 without that binding keep their existing inspection path; supplied evidence is
 never accepted without an independent loader binding.
 
+## Uninstall program selection and local continuation
+
+The release launcher may preselect `--finalizer-program PATH` and
+`--finalizer-review-sha256 SHA` together. The program proof sits beside its
+`component/` and `template/` directories. The independent digest is chosen by the
+release reviewer, never read back from the selected proof as authority. This
+selection performs local checks only and cannot use inspection-only or model
+mode. It can accompany the existing maintenance or uninstall-read launcher.
+
+The platform packager accepts `--finalizer-component`, `--finalizer-template`
+and `--finalizer-program` together. It preserves the exact existing program
+proof, public AXRT/ELF, blank template and frozen sources under `finalizer/`;
+original firmware and per-user admissions are excluded. Manager's matching
+platform selector remains bound to the launcher digest. Missing or unqualified
+programs stop the operation.
+
+After opening the saved installation operation and collecting first-stage USB
+results, **Prepare to finish uninstalling** holds the complete archive, verifies
+this device's control proof, and reconstructs the continuation SB without a
+compiler. It fills the existing deployment configuration from the actual new
+image and retains the original backup selection. Earlier operation permission
+is cleared: the exact new read/write admission is still required. Neither a
+program review nor local reconstruction claims model execution of this user's
+transaction or physical acceptance. First-stage admission still requires actual
+exported allocation-chain and startup evidence; ordinary archive payloads alone
+cannot substitute for those missing device records.
+
 ## Optional service candidates
 
 The [service contracts](../../sdk/native-services.md) preserve old ABI prefixes.

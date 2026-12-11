@@ -10,6 +10,7 @@ from __future__ import annotations
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from aspex_manager.ownership import retain_owners
 from aspex_manager.recovery import bounded_file, exact_image
@@ -22,10 +23,14 @@ from migration.removal_protocol import Binding
 from tools.json_data import decode_object, int_value, object_value, str_value
 from tools.model_deploy_journal import canonical, sha
 from tools.usb_journal import EventJournal
+from tools.windows_archive import ArchiveOwner
 from tools.windows_backup import digest_string
 from tools.windows_deploy_admission import source_identity
 from tools.windows_transaction_directory import WindowsDirectory, require_windows
 from tools.windows_updater import Endpoint
+
+if TYPE_CHECKING:
+    from aspex_manager.uninstall_program import Program
 
 
 @dataclass(frozen=True)
@@ -229,32 +234,83 @@ def verify_saved(
 
 
 def continue_cleanup(
-    kit_path: Path, kit_sha256: str, backup: Path, usb_output: Path, output: Path
+    kit_path: Path,
+    kit_sha256: str,
+    backup: Path,
+    usb_output: Path,
+    output: Path,
+    *,
+    program: Program | None = None,
+    original_backup: Path | None = None,
+    config: Path | None = None,
 ) -> dict[str, object]:
+    from aspex_manager import uninstall_program
+    from finalizer.continue_finalizer import publish
+    from tools.model_deploy_journal import MAX_SPAN
+
+    if program is None or original_backup is None:
+        raise ValueError("Select the reviewed uninstall program and saved original-system backup")
     kit = load_kit(kit_path, kit_sha256)
     selected = describe(kit, backup)
+    source_config = config or kit.restoration_config
+    if source_config is None:
+        raise ValueError("Open the saved installation operation before preparing uninstall files")
     if kit.admission.control_proof is not None:
         raise ValueError("Terminal cleanup is complete; no further continuation may be created")
     require_windows()
-    with WindowsDirectory(usb_output, create=False) as directory:
+    archive_hash = kit.admission.ready_record.hashes[Binding.BACKUP_RECEIPT].hex()
+    with (
+        ArchiveOwner(backup) as archive,
+        WindowsDirectory(usb_output, create=False) as directory,
+        WindowsDirectory(output, create=True) as prepared,
+    ):
+        archive.verify(archive_hash)
         verified = verify_owned_output(directory, kit.admission)
-        # The native ownership lock is a store artifact, not USB evidence.
-        from finalizer.continue_finalizer import publish
-
         proof = directory.read("control-proof.bin")
         if (
             sha(proof)
             != object_value(object_value(verified["files"])["control-proof.bin"])["sha256"]
         ):
             raise ValueError("The continuation proof changed after reopening")
-        digest = publish(kit.admission, proof, output)
-    if load_kit(kit_path, kit_sha256) != kit:
-        raise ValueError("The read kit changed during continuation preparation")
-    check_backup(kit, backup)
-    return {
-        **selected,
-        "continuation_package": str(output.resolve()),
-        "continuation_sha256": digest,
-        "usb_output": str(usb_output.resolve()),
-        "next_step": "The unchanged admission and exact USB control proof were packed and reopened. Keep this continuation with the saved proof. Install only its separately reviewed immutable continuation image through the existing updater.",
-    }
+        digest = publish(kit.admission, proof, output / "admission.bin")
+        original = bounded_file(original_backup / "original.sb", MAX_SPAN)
+        base = bounded_file(kit.image / kit.image_name, MAX_SPAN)
+        if sha(base) != kit.image_sha256:
+            raise ValueError("The installed first-stage image changed before continuation")
+        prepared.publish("original.sb", original)
+        prepared.publish("base.sb", base)
+        image = output / "image"
+        uninstall_program.build(
+            program, output / "original.sb", output / "admission.bin", base, image
+        )
+        config_path = output / "deployment.json"
+        uninstall_program.deployment_config(
+            source_config,
+            output / "base.sb",
+            image,
+            backup,
+            kit.endpoint.port_sha256,
+            program,
+            config_path,
+        )
+        if load_kit(kit_path, kit_sha256) != kit:
+            raise ValueError("The read kit changed during continuation preparation")
+        archive.check()
+        result = {
+            **selected,
+            "continuation_package": str((output / "admission.bin").resolve()),
+            "continuation_sha256": digest,
+            "continuation_image": str((image / "finalizer.sb").resolve()),
+            "usb_output": str(usb_output.resolve()),
+            "deployment_inputs": {
+                "config": str(config_path.resolve()),
+                "backup": str(original_backup.resolve()),
+                "admission": "",
+                "admission_sha256": "",
+            },
+            "compiler_executed": False,
+            "review_generated": False,
+            "next_step": "The reviewed uninstall program and this device's saved results produced the continuation image and installation files. Its exact read/write authorization is still required; no USB command was sent.",
+        }
+        prepared.publish("result.json", canonical(result))
+        return result

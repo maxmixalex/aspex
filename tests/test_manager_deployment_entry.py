@@ -41,6 +41,7 @@ class DeploymentEntryTests(unittest.TestCase):
                 open_browser=False,
                 read_kit=None,
                 inspection_kit=None,
+                finalizer_program=None,
                 deployment_inputs=(
                     Path("config.json"),
                     Path("read.json"),

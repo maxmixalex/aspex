@@ -244,7 +244,10 @@ def public_member(name: str) -> None:
     if (
         {"inputs", "sysroot", "packages", "__pycache__", "logs"}.intersection(path.parts)
         or name.lower().endswith((".sb", ".bin.gz", ".deb", ".o", ".a", ".disasm.txt", ".log"))
-        or (name.lower().endswith(".bin") and name != "bootstrap/addon.bin")
+        or (
+            name.lower().endswith(".bin")
+            and name not in {"bootstrap/addon.bin", "finalizer/template/addon.bin"}
+        )
     ):
         raise ValueError(f"A private/build input cannot enter the public platform package: {name}")
 
@@ -1053,7 +1056,10 @@ def maintenance_entries(
 
 
 def collect(
-    build_dir: Path, expected_runtime: str | None, image_receipt: Path | None = None
+    build_dir: Path,
+    expected_runtime: str | None,
+    image_receipt: Path | None = None,
+    finalizer_package: tuple[Path, Path, Path] | None = None,
 ) -> tuple[str, dict[str, bytes]]:
     version, module_version = release_version()
     runtime_version = (
@@ -1181,6 +1187,10 @@ def collect(
         candidate_raw = file_bytes(image_receipt)
         check_candidate_record(candidate_raw, file_bytes(build_dir / "bootstrap/build.json"))
         entries[RECIPE_CANDIDATE] = candidate_raw
+    if finalizer_package is not None:
+        from tools.platform_finalizer import collect as collect_finalizer
+
+        entries.update(collect_finalizer(*finalizer_package))
     entries.update({"SDK/" + name: data for name, data in sdk_entries(version).items()})
     entries["Resources/sdk.txt"] = file_bytes(ROOT / "apps/resources/sdk.txt")
     entries["Resources/sdk-large.dat"] = resource_bytes()
@@ -1409,6 +1419,10 @@ def verify_archive(path: Path) -> dict[str, object]:
                     archive.read(prefix + "installation/candidate.json"),
                     archive.read(prefix + RECIPE_BOOTSTRAP),
                 )
+        if any(name.startswith("finalizer/") for name in expected):
+            from tools.platform_finalizer import validate as validate_finalizer
+
+            validate_finalizer(lambda name: archive.read(prefix + name))
         for relative in (
             "LICENSE",
             "licenses/LICENSE.FatFs",
@@ -1428,9 +1442,10 @@ def build(
     expected_runtime: str | None = None,
     *,
     image_receipt: Path | None = None,
+    finalizer_package: tuple[Path, Path, Path] | None = None,
 ) -> Path:
     build_dir, output = build_dir.resolve(), output.resolve()
-    version, entries = collect(build_dir, expected_runtime, image_receipt)
+    version, entries = collect(build_dir, expected_runtime, image_receipt, finalizer_package)
     output.mkdir(parents=True, exist_ok=True)
     destination = output / f"aspex-platform-{version}.zip"
     descriptor, temporary_name = tempfile.mkstemp(prefix=".aspex-platform-", dir=output)
@@ -1472,13 +1487,24 @@ def main() -> None:
         type=Path,
         help="retain an existing reviewed image receipt, without firmware or issuing a review",
     )
+    for name in ("component", "template", "program"):
+        parser.add_argument("--finalizer-" + name, type=Path)
     args = parser.parse_args()
+    finalizer = (args.finalizer_component, args.finalizer_template, args.finalizer_program)
+    if any(finalizer) and not all(finalizer):
+        parser.error("Select the complete finalizer component, template and existing program proof")
     if args.sdk_only:
-        if args.runtime_sha256 or args.image_receipt:
+        if args.runtime_sha256 or args.image_receipt or any(finalizer):
             parser.error("Runtime/image selection is only valid with --build-dir")
         build_sdk(args.out)
     else:
-        build(args.build_dir, args.out, args.runtime_sha256, image_receipt=args.image_receipt)
+        build(
+            args.build_dir,
+            args.out,
+            args.runtime_sha256,
+            image_receipt=args.image_receipt,
+            finalizer_package=finalizer if all(finalizer) else None,
+        )
 
 
 if __name__ == "__main__":

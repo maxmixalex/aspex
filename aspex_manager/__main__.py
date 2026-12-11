@@ -70,6 +70,12 @@ def parser() -> argparse.ArgumentParser:
         "--no-browser", action="store_true", help="print the local UI address"
     )
     argument_parser.add_argument(
+        "--finalizer-program", type=Path, help="public immutable uninstall program proof"
+    )
+    argument_parser.add_argument(
+        "--finalizer-review-sha256", help="independent release/program review digest"
+    )
+    argument_parser.add_argument(
         "--read-kit", type=Path, help="independently reviewed physical proof-read kit"
     )
     argument_parser.add_argument(
@@ -191,6 +197,19 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
+        finalizer = (args.finalizer_program, args.finalizer_review_sha256)
+        if any(value is not None for value in finalizer) and not all(
+            value is not None for value in finalizer
+        ):
+            raise ValueError(
+                "The uninstall program and independent release review must be selected together"
+            )
+        if args.finalizer_program and (
+            args.model or args.command is not None or args.inspection_kit
+        ):
+            raise ValueError(
+                "The uninstall program launcher cannot use model, inspection-only or CLI command mode"
+            )
         selected = (args.read_kit, args.read_kit_sha256, args.read_kit_backup)
         inspection = (args.inspection_kit, args.inspection_kit_sha256, args.inspection_backup)
         maintenance = (
@@ -239,6 +258,7 @@ def main(argv: list[str] | None = None) -> int:
                 read_kit=selected if args.read_kit else None,
                 inspection_kit=inspection if args.inspection_kit else None,
                 deployment_inputs=maintenance if args.deployment_config else None,
+                finalizer_program=finalizer if args.finalizer_program else None,
             )
         if args.command == "send-app" and not args.model:
             raise ValueError(

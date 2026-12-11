@@ -430,6 +430,14 @@ footer{padding:0 18px 22px}
 <p data-en="REMOVAL AND RECOVERY" data-zh="卸载与恢复" class="eyebrow">卸载与恢复</p>
 <h1 data-en="Uninstall or return to stock" data-zh="卸载或恢复原厂" tabindex="-1">卸载或恢复原厂</h1>
 <p data-en="Keep the complete backup and existing operation. Removal, terminal proof and stock restoration are separate steps." data-zh="保留完整备份和已有操作记录。卸载、卸载结果与恢复原厂是独立步骤。" class="lede">保留完整备份和已有操作记录。卸载、卸载结果与恢复原厂是独立步骤。</p>
+<section class="card">
+<h2 data-en="Reviewed uninstall program" data-zh="已审核的卸载程序">已审核的卸载程序</h2>
+<p data-en="Open the supplied release launcher to select its reviewed program. You can also import the matching platform ZIP; no checksum needs to be typed." data-zh="请通过随包启动器选择审定的卸载程序，也可导入与它匹配的平台 ZIP，无需手输校验码。" class="muted">请通过随包启动器选择审定的卸载程序，也可导入与它匹配的平台 ZIP，无需手输校验码。</p>
+<input id="uninstall-platform-file" type="file" accept=".zip,application/zip" hidden onchange="chooseUninstallPlatform()">
+<button data-en="Choose matching platform package" data-zh="选择匹配的平台包" type="button" onclick="$('uninstall-platform-file').click()" class="quiet updater-action">选择匹配的平台包</button>
+<p id="uninstall-program-selection" class="selection"></p>
+<p data-en="Preparing files does not install the program or authorize device writes. The saved backup, this calculator’s results and exact operation permission are checked separately." data-zh="准备文件不会安装程序或授权写入设备。完整备份、本机实际结果与本次操作的许可仍会分别核对。" class="note">准备文件不会安装程序或授权写入设备。完整备份、本机实际结果与本次操作的许可仍会分别核对。</p>
+</section>
 <section class="card" >
 <h2 data-en="Application and Runtime controls" data-zh="应用与 Runtime 管理" >应用与 Runtime 管理</h2>
 <label class="field" for="operation">
@@ -588,6 +596,7 @@ const TASKS={
   'lifecycle-verify':['Check saved uninstall results','验证已保存的卸载结果'],'lifecycle-continue':['Prepare to finish uninstalling','准备继续完成卸载'],
   'finalizer-verify':['Verify saved removal evidence','验证已保存的卸载证据'],'finalizer-continue':['Prepare continuation package','准备继续包'],
   'platform-prepare':['Prepare installation files locally','在电脑上准备安装文件'],
+  'uninstall-program-select':['Select reviewed uninstall program','选择已审核的卸载程序'],
   'updater-prepare':['Check and prepare installation','检查并准备安装'],'updater-deploy':['Install, update or continue','安装、更新或继续'],
   'updater-new':['Prepare a new operation','准备新操作'],'updater-select':['Open a saved operation','打开已保存的操作'],'updater-inspect':['Check the factory update program','检查原厂更新程序'],
   'restoration-prepare':['Prepare stock restoration','准备原厂恢复'],'restoration-deploy':['Start or continue factory restoration','开始或继续恢复原厂'],
@@ -667,7 +676,8 @@ function completedMessage(action){
   if(action==='lifecycle-select')return choose('The uninstall package and complete backup passed their checks. Read results only after the uninstaller is running on the calculator.','卸载包与完整备份已通过核对。请在计算器运行卸载程序后，再读取结果。');
   if(action==='lifecycle-verify')return choose('The saved uninstall results and complete backup passed their checks. Keep them for the next reviewed step.','已保存的卸载结果与完整备份已通过核对，请保留它们用于下一步操作。');
   if(action==='lifecycle-collect')return choose('Uninstall results have been saved. Check the saved results before preparing the next step. A USB reply does not establish safe disconnection.','卸载结果已保存。准备下一步前请验证已保存的结果；USB 回复本身不证明可以安全断开。');
-  if(action==='lifecycle-continue'||action==='finalizer-continue')return choose('The continuation package is prepared. It preserves the original evidence and still requires a separately reviewed image and installation.','继续包已准备，原始证据仍被保留。它仍需单独审定的映像与安装流程。');
+  if(action==='lifecycle-continue')return choose('The continuation image and installation files are prepared from this calculator’s saved results. Open Install & update after obtaining the matching operation authorization; no device command was sent.','已根据本机保存的结果生成继续卸载映像和安装文件。取得匹配的操作许可后，在“安装更新”中继续；本步骤未发送设备命令。');
+  if(action==='finalizer-continue')return choose('The continuation package is prepared. It preserves the original evidence and still requires a separately reviewed image and installation.','继续包已准备，原始证据仍被保留。它仍需单独审定的映像与安装流程。');
   if(action==='backup'||action==='archive-copy'||action==='archive-verify')return choose('The backup operation has finished. Keep the saved files and review the backup scope before maintenance.','备份操作已结束。请保留已保存的文件，并在维护前核对备份涵盖的范围。');
   if(action==='prepare'||action==='manage')return choose('The operation has finished. In physical mode, prepared files have not been executed on the calculator.','操作已结束。在实体模式下，准备好的文件尚未在计算器上执行。');
   return choose('Operation finished. Review the saved result and the task’s support limits.','操作已结束。请查看保存结果与当前任务的支持范围。');
@@ -712,7 +722,7 @@ function sendPackage(kind){if(packageData)action(kind,{data:packageData})}
 function copyArchive(){action('archive-copy',{mount:$('archive-mount').value,capture:$('archive-capture').value,output:$('archive-output').value})}
 function verifyArchive(){action('archive-verify',{backup:$('archive-output').value,receipt_sha256:$('archive-hash').value})}
 function recovery(actionName){action(actionName,{image:$('recovery-image').value,image_sha256:$('recovery-hash').value,usb_output:$('recovery-usb').value,backup:$('recovery-backup').value,output:$('recovery-output').value})}
-function lifecycle(actionName){action(actionName,{kit:$('lifecycle-kit').value,kit_sha256:$('lifecycle-digest').value,backup:$('lifecycle-backup').value,usb_output:$('lifecycle-proof').value})}
+function lifecycle(actionName){action(actionName,{kit:$('lifecycle-kit').value,kit_sha256:$('lifecycle-digest').value,backup:$('lifecycle-backup').value,usb_output:$('lifecycle-proof').value,config:$('updater-config').value,original_backup:$('updater-backup').value})}
 async function chooseLoaderFolder(){
   const files=[...$('loader-folder').files];loaderEvidence=null;
   const receipt=files.filter(file=>file.name==='load-receipt.json'),log=files.filter(file=>file.name==='run.jsonl');
@@ -722,6 +732,11 @@ async function chooseLoaderFolder(){
   catch(e){showError(e.message)}finally{$('loader-folder').value=''}
 }
 function inspectUpdater(){action('updater-inspect',loaderEvidence||{})}
+function chooseUninstallPlatform(){
+  const file=$('uninstall-platform-file').files[0];if(!file)return;
+  if(!file.size||file.size>64*1024*1024){setLocalMessage('Select the public platform ZIP (up to 64 MiB).','请选择公开平台 ZIP 包（不超过 64 MiB）。');return}
+  const reader=new FileReader();reader.onload=()=>{action('uninstall-program-select',{data:reader.result.split(',')[1]});$('uninstall-platform-file').value=''};reader.onerror=()=>setLocalMessage('The platform package could not be read.','无法读取平台包。');reader.readAsDataURL(file);
+}
 function choosePlatform(){
   const file=$('platform-file').files[0];if(!file)return;
   if(!file.size||file.size>64*1024*1024){setLocalMessage('Select the public platform ZIP (up to 64 MiB).','请选择公开平台 ZIP 包（不超过 64 MiB）。');return}
@@ -796,6 +811,7 @@ function renderState(s){
   document.body.classList.remove('loading');document.body.classList.toggle('model',model);document.body.classList.toggle('inspection-mode',inspectionMode);
   $('mode').textContent=model?choose('Model environment','模型环境'):inspectionMode?choose('Selected read-only task','已选只读任务'):choose('Windows USB · Preview','Windows USB · 预览');
   busy=job.state==='running';const blocked=Boolean(job.restart_required);
+  $('uninstall-program-selection').textContent=s.finalizer_program_selected?choose('Reviewed program selected; device permission remains separate.','已选定审定程序，设备操作仍需单独许可。'):choose('No independently reviewed uninstall program is selected.','尚未选择独立审定的卸载程序。');
   $('inspection-loader-select').disabled=$('inspection-start').disabled=!s.inspection_available||busy||blocked;
   $('close-manager').disabled=busy||Boolean(job.restart_required&&!job.worker_exit_confirmed);
   $('worker-check').hidden=!job.waiting_for_worker_exit;

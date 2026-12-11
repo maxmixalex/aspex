@@ -39,10 +39,16 @@ class Desktop:
         read_kit: tuple[Path, str, Path] | None = None,
         inspection_kit: tuple[Path, str, Path] | None = None,
         deployment_inputs: tuple[Path, Path, str, Path] | None = None,
+        finalizer_program: tuple[Path, str] | None = None,
     ) -> None:
         kits = sum(value is not None for value in (read_kit, inspection_kit, deployment_inputs))
         if kits > 1 or (kits and model_path is not None):
             raise ValueError("Choose one physical maintenance, inspection or uninstall read kit")
+        if finalizer_program is not None and (model_path is not None or inspection_kit is not None):
+            raise ValueError("Uninstall program selection cannot use model or inspection-only mode")
+        from aspex_manager.uninstall_program import select as select_program
+
+        self.finalizer_program = select_program(*finalizer_program) if finalizer_program else None
         self.deployment_inputs = (
             {
                 "config": str(deployment_inputs[0]),
@@ -85,6 +91,7 @@ class Desktop:
             "read_kit": self.read_kit,
             "inspection_available": self.inspection_kit is not None and not self.inspection_started,
             "inspection_selected": self.inspection_kit is not None,
+            "finalizer_program_selected": self.finalizer_program is not None,
         }
 
     def progress(self, message: str) -> None:
@@ -239,6 +246,23 @@ class Desktop:
                 "Checking the retained original backup, then reading the three actual system images / 正在核对原始备份并只读检查三份系统映像"
             )
             return inspection.run(path, inspection_digest, backup, output, trace, **loading)
+        if action == "uninstall-program-select":
+            from aspex_manager.uninstall_program import import_platform
+
+            if self.finalizer_program is None:
+                raise ValueError(
+                    "Open the release launcher with its independent uninstall program review"
+                )
+            if len(str_value(request.get("data"))) > 128 * 1024 * 1024:
+                raise ValueError("The public platform package is too large")
+            self.finalizer_program = import_platform(
+                self.package(request), self.finalizer_program, self.destination("uninstall-program")
+            )
+            return {
+                "program_selected": True,
+                "device_writes_performed": False,
+                "next_step": "The uninstall program matches the independent release review. It grants no device permission.",
+            }
         if action in (
             "lifecycle-select",
             "lifecycle-collect",
@@ -286,13 +310,28 @@ class Desktop:
                     )
                     self.read_kit = values
                     return result
+                saved_operation = self.deployment_inputs or self.deployment or {}
+                source_config = str_value(
+                    request.get("config") or saved_operation.get("config", "")
+                )
+                original_backup = str_value(
+                    request.get("original_backup") or saved_operation.get("backup", "")
+                )
                 result = lifecycle.continue_cleanup(
                     path,
                     reviewed_digest,
                     backup,
                     Path(values["usb_output"]),
-                    self.destination("continuation").with_suffix(".bin"),
+                    self.destination("continuation"),
+                    program=self.finalizer_program,
+                    original_backup=Path(original_backup) if original_backup else None,
+                    config=Path(source_config) if source_config else None,
                 )
+                self.deployment_inputs = {
+                    key: str_value(value)
+                    for key, value in object_value(result.get("deployment_inputs", {})).items()
+                } or None
+                self.deployment = None
             self.read_kit = values
             return result
         if action == "updater-new":
@@ -720,8 +759,9 @@ def serve(
     read_kit: tuple[Path, str, Path] | None = None,
     inspection_kit: tuple[Path, str, Path] | None = None,
     deployment_inputs: tuple[Path, Path, str, Path] | None = None,
+    finalizer_program: tuple[Path, str] | None = None,
 ) -> int:
-    desktop = Desktop(model, read_kit, inspection_kit, deployment_inputs)
+    desktop = Desktop(model, read_kit, inspection_kit, deployment_inputs, finalizer_program)
     server = make_server(desktop)
     address = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"Aspex Manager: {address}", flush=True)

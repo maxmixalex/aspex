@@ -10,6 +10,36 @@ $evidence = Join-Path $OutputRoot 'validation'
 New-Item -ItemType Directory $kit, $evidence | Out-Null
 function Hash([string]$Path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant() }
 function Json([string]$Path, $Value) { $Value | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $Path -Encoding utf8 }
+function RunOffline([string]$Executable, [string]$Argument, [int]$ExpectedExit, [string]$Label) {
+    # Capture expected rejection stderr without PowerShell treating it as a
+    # terminating error. Only fixed, device-free contract arguments are used.
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $Executable
+    $start.Arguments = $Argument
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $child = [Diagnostics.Process]::new()
+    $child.StartInfo = $start
+    try {
+        if (!$child.Start()) { throw "Contract process did not start: $Label" }
+        $stdout = $child.StandardOutput.ReadToEndAsync()
+        $stderr = $child.StandardError.ReadToEndAsync()
+        if (!$child.WaitForExit(30000)) {
+            $child.Kill()
+            $child.WaitForExit()
+            throw "Contract process timed out: $Label"
+        }
+        $raw = $stdout.GetAwaiter().GetResult()
+        $errorText = $stderr.GetAwaiter().GetResult()
+        [IO.File]::WriteAllText((Join-Path $evidence ($Label + '.log')), $raw + $errorText, [Text.UTF8Encoding]::new($false))
+        if ($child.ExitCode -ne $ExpectedExit) {
+            Write-Host ($raw + $errorText)
+            throw "Contract $Label exited $($child.ExitCode), expected $ExpectedExit"
+        }
+        return $raw
+    } finally { $child.Dispose() }
+}
 $sources = @(Get-ChildItem -LiteralPath $reader -Filter '*.cs' -File | ForEach-Object { $_.FullName })
 $sources += @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' -File | ForEach-Object { $_.FullName })
 $sources += @('MetadataV2.cs','ValueCaps.cs') | ForEach-Object { Join-Path $repo ('hardware/reader/csharp-metadata-v2/' + $_) }
@@ -39,27 +69,22 @@ foreach ($platform in @('x86','x64','anycpu')) {
     if ($LASTEXITCODE -ne 0) { throw "Fixed loader compile failed: $platform" }
     Copy-Item -LiteralPath (Join-Path $reader 'Aspex.ReaderV2.Contracts.exe.config') -Destination ($target + '.config')
     # No fixed payload exists in CI. Candidate rejects it before native calls.
-    & $target --self-check 2>$null
-    if ($LASTEXITCODE -ne 1) { throw 'Production loader accepted a missing fixed original payload' }
-    & $target --arbitrary-image 2>$null
-    if ($LASTEXITCODE -ne 2) { throw 'Production loader accepted an override' }
+    $null = RunOffline $target '--self-check' 1 "missing-payload-$platform"
+    $null = RunOffline $target '--arbitrary-image' 2 "rejected-override-$platform"
     $fixture = Join-Path $evidence "Offline-$platform.exe"
     $argsFixture = $argsCommon + @('/define:ASPEX_FIXED_UPDATER_OFFLINE',"/out:$fixture") + $sourceArguments
     $commands.Add(@{ executable=$compiler; arguments=$argsFixture })
     & $compiler @argsFixture
     if ($LASTEXITCODE -ne 0) { throw "Offline fixture compile failed: $platform" }
     Copy-Item -LiteralPath (Join-Path $reader 'Aspex.ReaderV2.Contracts.exe.config') -Destination ($fixture + '.config')
-    $raw = (& $fixture --self-check 2>&1 | Out-String)
-    [IO.File]::WriteAllText((Join-Path $evidence "offline-$platform.log"), $raw, [Text.UTF8Encoding]::new($false))
-    if ($LASTEXITCODE -ne 0) { Write-Host $raw; throw 'Fixed updater offline contracts failed' }
+    $raw = RunOffline $fixture '--self-check' 0 "offline-$platform"
     $test = $raw | ConvertFrom-Json
     if ($test.status -ne 'passed' -or $test.native_device_calls -ne 0 -or $test.physical_device_acceptance -or
         $test.fixed_packet_count -ne 3689 -or $test.sb_bytes -ne 176992 -or
         $test.expected_stock_sb_sha256 -ne '471915a767d1cbe4f9c1f0f919fef84984862eeb3568094c3173d09280c062b2' -or
         $test.payload_sha256 -eq $test.expected_stock_sb_sha256) { throw 'Offline scope differs' }
     foreach ($entry in @('--worker','--release-check','--arbitrary-image')) {
-        & $fixture $entry 2>$null
-        if ($LASTEXITCODE -ne 2) { throw 'Offline fixture exposed a non-contract entry' }
+        $null = RunOffline $fixture $entry 2 ("blocked-$platform-" + $entry.TrimStart('-'))
     }
     $tests[$platform] = @{contracts=$test;executable_sha256=(Hash $target);fixture_sha256=(Hash $fixture)}
     Json (Join-Path $evidence "fixed-$platform.json") $tests[$platform]
@@ -77,3 +102,4 @@ Json (Join-Path $OutputRoot 'build-receipt.json') @{schema='aspex.fixed-stock-up
 $zip = Join-Path $OutputRoot 'aspex-fixed-updater-loader.zip'
 Compress-Archive -LiteralPath $kit -DestinationPath $zip -CompressionLevel Optimal
 [IO.File]::WriteAllText(($zip + '.sha256'), ((Hash $zip) + '  ' + [IO.Path]::GetFileName($zip) + "`n"), [Text.ASCIIEncoding]::new())
+$global:LASTEXITCODE = 0

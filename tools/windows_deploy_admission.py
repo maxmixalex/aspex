@@ -17,6 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE_FILES = (
     *BOOTSTRAP_SOURCES,
     "aspex_manager/platform_install.py",
+    "aspex_manager/uninstall_program.py",
+    "tools/platform_finalizer.py",
     "aspex_manager/web.py",
     "tools/platform_image.py",
     "tools/bundle_platform.py",

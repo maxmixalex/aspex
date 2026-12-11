@@ -168,6 +168,12 @@ class StockRestoreTests(unittest.TestCase):
                     context="windows",
                     predeployment_review_sha256="a" * 64,
                 )
+            # This seam isolates restoration from the independently tested
+            # legacy qualifier. Preserve its real output schema so dispatch
+            # does not pretend an unqualified candidate passed validation.
+            candidate["qualification"] = {
+                "schema": "aspex.finalizer.predeployment-qualification.v1"
+            }
             with patch("finalizer.qualification.validate_candidate") as qualification:
                 receipt, evidence = restore.create(
                     self.base,
