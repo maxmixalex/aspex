@@ -115,8 +115,26 @@ records the two stages and the Manager check using their actual exported files.
 | Application error | Return to Shell, retain the exact AXF/version and reported status; inspect its private files before replacement |
 | Preparation/migration error | Originals remain; Run stays blocked. Inspect Disk and free space, then use Retry data migration when its prerequisite is fixed |
 | Missing volume with migration/retirement records | Preserve the records and recover the existing volume; Create must not replace it with a new empty disk |
-| Dirty or interrupted USB session | Keep evidence and inspect/repair the volume through the documented storage path; do not format merely to dismiss the error |
+| Dirty or interrupted USB session | Use the recovery steps below; preserve files and existing migration records |
 | Complete uninstall / pure original firmware | Native two-stage removal and exact-stock restoration have passed on the Rev 19148 model. Manager exposes archive copy/verify, saved USB proof verification and continuation-package preparation; physical removal additionally requires the supported updater transport and actual device admission |
+
+## Recover an interrupted USB session
+
+Entering USB mode marks the disk as host-owned until safe eject completes. An
+interruption can therefore show **Disk needs repair** even before a file copy
+starts. Older builds show **Data migration incomplete**, error **12**, for this
+same condition. This message alone does not mean the migration records are lost.
+
+1. Choose **BACK**, then **MORE** until **DISK** appears. Open **DISK → USB
+   transfer**. File and disk tools remain available while RUN is blocked.
+2. On the computer, preserve accessible files and use its filesystem check/repair
+   tool on the **Aspex USB volume**. Do not format the volume or delete migration
+   records to clear the message.
+3. When checking/repair finishes, safely eject that volume on the computer and
+   wait for the calculator to return to its file browser.
+4. Select **DISK → RETRY DATA MIGRATION**. Successful recovery shows **Data
+   migration complete** in the browser. If an error remains, retain the files
+   and exact error instead of creating a replacement empty disk.
 
 [The native removal evidence](../development/finalizer-native-terminal-evidence.md)
 binds the external backup, immutable stages, terminal controls and interruption

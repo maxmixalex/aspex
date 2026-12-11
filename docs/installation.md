@@ -3,14 +3,14 @@
 The current native profile targets **Rev 19148 in the maintained EmuGII ARM
 model**. This procedure describes model deployment, not an accepted physical
 calculator installation. [Compatibility](user/compatibility.md) and
-[3.0 acceptance](acceptance/3.0.0.md) keep those results separate.
+[acceptance index](acceptance.md) keep those results separate.
 
-The bundled Bootstrap ABI 1.4 provides the permanent Aspex entry, ALPHA+APPS path and
-immutable recovery Runtime. The native build creates Runtime first and embeds
+The native qualification build selects Bootstrap ABI 1.6, which provides the
+permanent Aspex entry, ALPHA+APPS path and immutable recovery Runtime. The native build creates Runtime first and embeds
 those exact AXRT bytes in Bootstrap. No PPL carrier is required to provision
-normal 3.0 applications or to make the built-in Shell available.
-Ordinary sessions retain the ABI 1.3 prefix compatibility; startup archive
-diagnostics require ABI 1.4 and have separate acceptance requirements.
+normal 3.1 applications or to make the built-in Shell available.
+Ordinary sessions retain the ABI 1.3 prefix. Startup archive diagnostics use
+ABI 1.4, split Core/Shell uses ABI 1.5, and Home input uses the ABI 1.6 tail.
 
 ## Build without proprietary inputs
 
@@ -18,11 +18,17 @@ diagnostics require ABI 1.4 and have separate acceptance requirements.
 poetry sync
 poetry run python toolchain/install.py --download
 export PATH="$PWD/toolchain/sysroot/usr/bin:$PATH"
-poetry run python reproduce.py --out build/aspex-3.0
-poetry run python tools/bundle_platform.py --build-dir build/aspex-3.0 --out dist/platform
+poetry run make build PYTHON=python OUT=build/aspex-3.1 REVISION=19148
+poetry run python tools/bundle_platform.py --build-dir build/aspex-3.1 --out dist/platform
 ```
 
-Use a new output directory. The pipeline builds independent components, runs
+Use a new output directory. `make build` and the release quality gate select
+the complete `native-qualification` recipe and the Runtime version from
+`pyproject.toml`: split Core/Shell, optional maintenance, and the current system,
+thread, object, hardware and Home-input providers. Core allocation is limited
+to 15 pages without reducing the original heap reserve. The 3.1 packager rejects
+an older default configuration or components from a different firmware revision.
+The pipeline builds independent components, runs
 host loader/Shell/resource/FAT checks and target ARM newlib contracts, then
 records exact hashes. The platform archive excludes test fixtures, HP firmware,
 NAND, toolchain archives and emulator binaries. `bootstrap/addon.bin` is an
@@ -31,24 +37,25 @@ Aspex-owned component, not a file to send directly to a firmware updater.
 ## Build a local model image
 
 Obtain the supported original firmware and updater separately under their
-original terms. `reproduce.py --stock` accepts only the locked original Rev 19148
-input, whose SHA-256 is
+original terms. `--stock` must match the selected `--revision` exactly. The maintained
+Rev 19148 procedure below requires SHA-256
 `1eed3bed373d8721d7ba79aa9d217a18fe40e475dff5395ccf532e0d15b26cc5`.
 An initialized, normally stopped model NAND is a separate input; firmware and
 updater alone do not constitute an initialized user-data medium.
 
 ```sh
-poetry run python reproduce.py --out build/aspex-3.0-model --stock inputs/firmware.sb
+poetry run make build PYTHON=python OUT=build/aspex-3.1-model \
+  REVISION=19148 STOCK=inputs/firmware.sb
 poetry run python tools/model_checkpoint.py snapshot \
-  --input inputs/stock-nand.bin.gz --out checkpoints/before-aspex-3.0
+  --input inputs/stock-nand.bin.gz --out checkpoints/before-aspex-3.1
 poetry run python tools/model_install.py \
-  --firmware build/aspex-3.0-model/firmware/aspex-runtime-rev19148.sb \
+  --firmware build/aspex-3.1-model/firmware/aspex-runtime-rev19148.sb \
   --updater inputs/updater.sb \
   --binary build/emulator/qemu-system-arm \
   --binary-receipt build/emulator/build-receipt.json \
-  --seed checkpoints/before-aspex-3.0/nand.bin.gz --out runs/aspex-3.0-install
-poetry run python tools/audit_model_update.py runs/aspex-3.0-install \
-  --out runs/aspex-3.0-install/audit.json
+  --seed checkpoints/before-aspex-3.1/nand.bin.gz --out runs/aspex-3.1-install
+poetry run python tools/audit_model_update.py runs/aspex-3.1-install \
+  --out runs/aspex-3.1-install/audit.json
 ```
 
 The model installer copies its stopped input and uses the original updater.
@@ -91,4 +98,4 @@ backup. Physical Rev 17818 and Rev 19148 native deployment remain unaccepted
 until their separate preservation, installation and recovery requirements pass.
 
 The read-only old-format tools and historical Program workflows remain useful
-for analysis and migration. They are not the normal 3.0 launch/update route.
+for analysis and migration. They are not the normal 3.1 launch/update route.

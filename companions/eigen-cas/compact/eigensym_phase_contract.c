@@ -31,8 +31,11 @@ static void fresh(void) {
   fixture_leaf_allocation = NULL;
   current_key = AX_KEY_NONE;
   eigen_work_limit = 1000000;
-  view = (struct cas_view){
-      .magic = CAS_PHASE_MAGIC, .version = CAS_PHASE_VERSION, .bytes = sizeof(view)};
+  view = (struct cas_view){.magic = CAS_PHASE_MAGIC,
+                           .version = CAS_PHASE_VERSION,
+                           .bytes = sizeof(view),
+                           .expression = expression,
+                           .expression_capacity = sizeof(expression)};
   strcpy(session, "D=quote(7)\nQ=quote(9)\na=quote(11)\nlast=quote(1/3)\n");
 }
 static int check(const char* expression, ax_u32 budget, ax_u32 expected, const char* answer,

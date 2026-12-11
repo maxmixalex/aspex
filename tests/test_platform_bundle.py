@@ -801,7 +801,7 @@ class PlatformDistribution(unittest.TestCase):
                 env=dict(os.environ, PYTHONPATH="", PYTHONDONTWRITEBYTECODE="1"),
             )
             self.assertEqual(overlay.returncode, 0, overlay.stdout + overlay.stderr)
-            self.assertIn("overlay checks=37 PASS", overlay.stdout)
+            self.assertIn("overlay checks=41 PASS", overlay.stdout)
             paged = subprocess.run(
                 [sys.executable, "-I", str(kit / "sdk/tests/check_paged.py")],
                 cwd=temporary,
@@ -931,6 +931,11 @@ class PlatformDistribution(unittest.TestCase):
                 self.assertFalse(
                     any(name.lower().endswith((".axapp", ".hpapp", ".ppl")) for name in collected)
                 )
+                with (
+                    patch("tools.bundle_platform.release_version", return_value=("3.1.0", 0x30000)),
+                    self.assertRaisesRegex(ValueError, "matched complete native qualification"),
+                ):
+                    collect(directory, None)
                 reproduced["applications"] = [{**record, "app_version": 0x10001}]
                 (directory / "reproduce.json").write_text(json.dumps(reproduced))
                 with self.assertRaisesRegex(ValueError, "identity/link independence"):

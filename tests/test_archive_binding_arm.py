@@ -72,6 +72,8 @@ def compile_command(output: Path, compiler: str) -> list[str]:
         "-Werror",
         "-I",
         str(ROOT / "migration/include"),
+        "-I",
+        str(ROOT / "services/include"),
         str(ROOT / "migration/src/archive_binding_native.c"),
         str(ROOT / "integration/support.c"),
         "-nostdlib",

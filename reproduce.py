@@ -19,11 +19,11 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
+from firmware.compatibility import load_profile, profile_path
 from tools.axrt import parse as parse_runtime
 from tools.json_data import list_value, load_object, object_value, str_value
 
 ROOT = Path(__file__).resolve().parent
-STOCK_SHA256 = "1eed3bed373d8721d7ba79aa9d217a18fe40e475dff5395ccf532e0d15b26cc5"
 NATIVE_RUNTIME_ARGUMENTS = (
     "--instruction-set",
     "arm-thumb-v5tej",
@@ -41,7 +41,7 @@ NATIVE_RUNTIME_ARGUMENTS = (
 
 
 def native_profile_budget(
-    core: Mapping[str, object], package: bytes, version: int
+    core: Mapping[str, object], package: bytes, version: int, *, revision: int = 19148
 ) -> dict[str, object]:
     """Bind the qualification recipe to the parsed package and actual Core budget."""
     metadata = parse_runtime(package)
@@ -60,9 +60,11 @@ def native_profile_budget(
     }
     if any(core.get(key) != value for key, value in expected.items()):
         raise ValueError("Native qualification Runtime does not match the explicit build recipe")
+    if metadata["firmware_revision"] != revision:
+        raise ValueError("Native qualification package has a different firmware revision")
     if metadata["format"] != 2 or metadata["module_version"] != version:
         raise ValueError("Native qualification package has a different layout or version")
-    for key in ("sha256", "image_bytes", "bss_bytes", "module_version"):
+    for key in ("sha256", "image_bytes", "bss_bytes", "module_version", "firmware_revision"):
         if core.get(key) != metadata[key]:
             raise ValueError("Native qualification receipt differs from packaged Runtime")
     request = 64 + metadata["image_bytes"] + metadata["bss_bytes"] + 7
@@ -71,6 +73,7 @@ def native_profile_budget(
         raise ValueError("Native qualification Core exceeds its 15-page allocation budget")
     return {
         "module_version": version,
+        "firmware_revision": revision,
         "core_bootstrap_request_bytes": request,
         "core_pages": pages,
         "core_page_limit": 15,
@@ -161,7 +164,8 @@ def check_independent_links(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stock", type=Path, help="Original HP Rev19148 firmware.sb")
+    parser.add_argument("--stock", type=Path, help="Exact original firmware.sb for --revision")
+    parser.add_argument("--revision", type=int, choices=(19148, 17818), default=19148)
     parser.add_argument(
         "--out", type=Path, required=True, help="New directory for all build artifacts and logs"
     )
@@ -186,9 +190,10 @@ def main() -> int:
         parser.error("--runtime-version is only valid with --profile native-qualification")
     if sys.flags.optimize:
         parser.error("Use Python without -O so all underlying build checks remain enabled")
+    profile = load_profile(args.revision)
     stock = args.stock.resolve(strict=True) if args.stock else None
-    if stock is not None and digest(stock) != STOCK_SHA256:
-        parser.error("The input is not the supported original Rev19148 firmware.sb")
+    if stock is not None and digest(stock) != profile["original_sb_sha256"]:
+        parser.error(f"The input is not the exact original Rev{args.revision} firmware.sb")
     required_tools = [
         "arm-none-eabi-" + name for name in ("gcc", "objcopy", "nm", "objdump", "readelf", "size")
     ]
@@ -205,7 +210,9 @@ def main() -> int:
         "schema": "aspex.reproducible-build.v1",
         "started_at": datetime.now(UTC).isoformat(),
         "status": "building",
-        "stock_sha256": STOCK_SHA256 if stock else None,
+        "stock_sha256": profile["original_sb_sha256"] if stock else None,
+        "firmware_revision": args.revision,
+        "firmware_profile_sha256": digest(profile_path(args.revision)),
         "python": sys.version,
         "tools": {tool: shutil.which(tool) for tool in required_tools},
         "steps": steps,
@@ -255,17 +262,23 @@ def main() -> int:
             out / "runtime-build",
             "--dist",
             out / "runtime",
+            "--revision",
+            str(args.revision),
             *(
                 (*NATIVE_RUNTIME_ARGUMENTS, "--version", hex(args.runtime_version))
                 if native
                 else ()
             ),
         )
+        core = load_object(out / "runtime-build/build.json")
+        if core.get("firmware_revision") != args.revision:
+            raise ValueError("Runtime build receipt has a different firmware revision")
         if native:
             receipt["native_profile"] = native_profile_budget(
-                load_object(out / "runtime-build/build.json"),
+                core,
                 (out / "runtime/aspex-runtime.axrt").read_bytes(),
                 args.runtime_version,
+                revision=args.revision,
             )
             save()
         run(
@@ -275,8 +288,16 @@ def main() -> int:
             out / "bootstrap",
             "--recovery-runtime",
             out / "runtime/aspex-runtime.axrt",
+            "--revision",
+            str(args.revision),
             *(("--experimental-home-input",) if native else ()),
         )
+        bootstrap = load_object(out / "bootstrap/build.json")
+        if (
+            bootstrap.get("stock_revision") != args.revision
+            or bootstrap.get("original_firmware_sha256") != profile["original_sb_sha256"]
+        ):
+            raise ValueError("Bootstrap build receipt has a different original firmware identity")
         run(
             "applications",
             "apps/build.py",
@@ -299,11 +320,16 @@ def main() -> int:
                 "archive",
                 "--output",
                 out / "archive-helper",
+                "--revision",
+                str(args.revision),
             ],
         )
         archive_helper = load_object(out / "archive-helper/build.json")
+        if archive_helper.get("firmware_revision") != args.revision:
+            raise ValueError("Archive helper build receipt has a different firmware revision")
         receipt["archive_helper"] = {
             "mode": "archive",
+            "firmware_revision": args.revision,
             "report": "archive-helper/build.json",
             "artifact_sha256": archive_helper["artifact_sha256"],
             "original_os_execution_in_this_build": False,
@@ -322,8 +348,12 @@ def main() -> int:
             out / "apps",
             "--toolchain-prefix",
             "arm-none-eabi-",
+            "--revision",
+            str(args.revision),
         )
         loader = load_object(out / "loader-checks/build.json")
+        if loader.get("firmware_revision") != args.revision:
+            raise ValueError("Loader contracts have a different firmware revision")
         receipt["host_loader_contracts"] = loader["host_contracts"]
         run("sdk-contracts", "sdk/check.py", "--out", out / "sdk-checks")
         sdk_checks = load_object(out / "sdk-checks/verification.json")
@@ -419,7 +449,7 @@ def main() -> int:
             out / "archive-helper/aspex-original-archive.elf",
         ]
         if stock:
-            artifact_paths.append(out / "firmware/aspex-runtime-rev19148.sb")
+            artifact_paths.append(out / f"firmware/aspex-runtime-rev{args.revision}.sb")
         artifact_paths += sorted((out / "apps").glob("*.axf"))
         if native:
             artifact_paths += [

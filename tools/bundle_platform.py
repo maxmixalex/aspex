@@ -24,6 +24,8 @@ from urllib.parse import quote, unquote, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from apps.generate_resources import resource_bytes
+from firmware.compatibility import load_profile, profile_path
+from reproduce import native_profile_budget
 from runtime.tools.axf import parse as parse_application
 from sdk.build_libraries import HEADERS as LIBRARY_HEADERS
 from sdk.build_libraries import LIBRARIES
@@ -1009,6 +1011,13 @@ def maintenance_entries(
         or contract.get("report") != "archive-helper/build.json"
         or contract.get("artifact_sha256") != report.get("artifact_sha256")
         or contract.get("original_os_execution_in_this_build") is not False
+        or (
+            "firmware_revision" in reproduction
+            and (
+                contract.get("firmware_revision") != reproduction["firmware_revision"]
+                or report.get("firmware_revision") != reproduction["firmware_revision"]
+            )
+        )
     ):
         raise ValueError("The reproduced archive helper differs from its component receipt")
     hashes = object_value(reproduction["deliverable_sha256"], "deliverable checksums")
@@ -1088,6 +1097,20 @@ def collect(build_dir: Path, expected_runtime: str | None) -> tuple[str, dict[st
     artifact("bootstrap/addon.elf", "bootstrap/addon.elf", bootstrap["elf_sha256"])
     module = artifact("runtime/aspex-runtime.axrt", "runtime/aspex-runtime.axrt", runtime["sha256"])
     parsed_runtime = release_runtime(module, module_version)
+    if tuple(int(part) for part in version.split(".")) >= (3, 1, 0):
+        revision = parsed_runtime["firmware_revision"]
+        profile = load_profile(revision)
+        if (
+            reproduction.get("build_profile") != "native-qualification"
+            or reproduction.get("firmware_revision") != revision
+            or bootstrap.get("stock_revision") != revision
+            or bootstrap.get("original_firmware_sha256") != profile["original_sb_sha256"]
+            or reproduction.get("firmware_profile_sha256")
+            != sha256(profile_path(revision).read_bytes())
+            or reproduction.get("native_profile")
+            != native_profile_budget(runtime, module, module_version, revision=revision)
+        ):
+            raise ValueError("Aspex 3.1 requires the matched complete native qualification build")
     validate_recovery(bootstrap, bootstrap_binary, module)
     if expected_runtime is not None and sha256(module) != expected_runtime:
         raise ValueError("Runtime differs from the explicitly selected release binary")
@@ -1170,6 +1193,8 @@ def collect(build_dir: Path, expected_runtime: str | None) -> tuple[str, dict[st
             "runtime_version": runtime_version,
             "source": source_identity(),
             "runtime": parsed_runtime,
+            "build_profile": reproduction.get("build_profile", "historical"),
+            "native_profile": reproduction.get("native_profile"),
             "bootstrap_abi": abi,
             "recovery_runtime": bootstrap["recovery_runtime"],
             "applications": len(package_records),

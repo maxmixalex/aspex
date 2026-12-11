@@ -108,6 +108,7 @@ from tests.test_usb_transfer_ui import compile_command as usb_transfer_compile_c
 from tools.axrt import parse as parse_module
 from tools.json_data import list_value, load_object, object_value, str_value
 from tools.render_shell_fixture import compile_command as shell_renderer_compile_command
+from tools.versions import project_versions
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENTS = (
@@ -429,7 +430,22 @@ def compile_finalizer_loader(output: Path, env: dict[str, str]) -> None:
 
 def build(output: Path, env: dict[str, str]) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
-    run(["make", "build", f"OUT={output}", f"PYTHON={sys.executable}"], env)
+    # The checked and packaged platform must use the same complete split
+    # configuration as the native candidate, including its immutable recovery.
+    version = project_versions(ROOT).runtime_module
+    run(
+        [
+            sys.executable,
+            "reproduce.py",
+            "--out",
+            str(output),
+            "--profile",
+            "native-qualification",
+            "--runtime-version",
+            hex(version),
+        ],
+        env,
+    )
     run(
         [
             sys.executable,

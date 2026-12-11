@@ -133,7 +133,7 @@ def check(output: Path, prefix: str) -> dict[str, object]:
     if any(line.strip() and not line.rstrip().endswith(":") for line in unresolved.splitlines()):
         raise ValueError("The freestanding overlay archive has unresolved support symbols")
     host = run([sys.executable, "-I", kit / "sdk/tests/check_overlay.py"], cwd=output)
-    if "overlay checks=37 PASS" not in host:
+    if "overlay checks=41 PASS" not in host:
         raise ValueError("The isolated host loader contract did not complete")
     pipeline = output / "pipeline"
     run(
