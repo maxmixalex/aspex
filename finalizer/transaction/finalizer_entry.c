@@ -337,7 +337,7 @@ int32_t ax_finalizer_entry(const struct ax_finalizer_admission* input) {
       input->package_bytes > AX_FINALIZER_ADMISSION_MAX_PACKAGE)
     return AX_REMOVAL_E_ARGUMENT;
   ax_finalizer_resident_end =
-      (uint32_t)(uintptr_t)input->package + ((input->package_bytes + 7u) & ~7u);
+      (uint32_t)(uintptr_t)input->package + ((input->stored_package_bytes + 7u) & ~7u);
   s->admission = *input;
   status = ax_removal_decode(input->package + 128, 512, &s->ready);
   const uint8_t *plan_bytes = 0, *capsule = 0;
@@ -353,7 +353,9 @@ int32_t ax_finalizer_entry(const struct ax_finalizer_admission* input) {
     status = ax_removal_purge_capsule_check(capsule, capsule_size, &s->ready);
   if (status)
     return status;
-  hash(input->package, input->package_bytes, report->admission_sha256);
+  status = ax_finalizer_admission_digest(input, report->admission_sha256);
+  if (status)
+    return status;
   copy(report->code_sha256, s->ready.hash[5], 32);
   copy(report->plan_sha256, s->ready.hash[0], 32);
   copy(report->capsule_sha256, s->ready.hash[7], 32);

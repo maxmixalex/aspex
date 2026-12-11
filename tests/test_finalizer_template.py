@@ -9,7 +9,7 @@ import zlib
 from dataclasses import replace
 from typing import Any
 
-from finalizer.admission import MAX_PACKAGE, SEGMENTS, pack, parse
+from finalizer.admission import MAX_PACKAGE, RESIDENT_FORMAT, SEGMENTS, pack, parse
 from finalizer.loader_template import SCHEMA, sha, verify_instantiated_addon
 from firmware.layout import image_layout
 from migration.removal_protocol import Binding, Phase
@@ -55,6 +55,7 @@ def fixture(revision: int, package: bytes) -> tuple[bytes, dict[str, Any]]:
         "firmware_revision": revision,
         "component": parse(package).code,
         "package_capacity": MAX_PACKAGE,
+        "resident_package_format": RESIDENT_FORMAT,
         "deployable_sb": False,
         "physical_device_admission": False,
         "native_member_capacity": 16,

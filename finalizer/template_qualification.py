@@ -15,7 +15,16 @@ from typing import Any
 
 from finalizer import loader_template as loader
 from finalizer import qualification as exact
-from finalizer.admission import MAX_PACKAGE, MAX_RESIDENT, Admission, original_layout, pack, parse
+from finalizer.admission import (
+    MAX_PACKAGE,
+    MAX_RESIDENT,
+    RESIDENT_FORMAT,
+    Admission,
+    original_layout,
+    pack,
+    parse,
+    resident_layout,
+)
 from firmware.compatibility import profile_path
 from firmware.sb_gate import inspect
 from migration.removal_protocol import Binding
@@ -68,9 +77,11 @@ def _facts(
         or component.get("status") != "built-native-finalizer-component"
         or component.get("entry_target") != "ax_finalizer_entry"
         or component.get("native_terminal_output") is not True
+        or component.get("data_bytes") != 0
         or template.get("deployable_sb") is not False
         or template.get("physical_device_admission") is not False
         or template.get("package_capacity") != MAX_PACKAGE
+        or template.get("resident_package_format") != RESIDENT_FORMAT
         or template.get("native_member_capacity") != component.get("native_member_capacity")
         or not 1 <= int_value(template.get("native_member_capacity")) <= 256
         or not object_value(template.get("sources"))
@@ -301,9 +312,7 @@ def validate_candidate(
         raise ValueError("Invalid reconstructed instance receipt extent")
     model = decode_object(model_raw)
     package = exact.package_bytes(admission)
-    resident = (
-        admission.code["image_bytes"] + admission.code["bss_bytes"] + ((len(package) + 7) & ~7)
-    )
+    resident = resident_layout(admission, len(package))
     count = struct.unpack_from("<I", admission.segments[Binding.PLAN], 16)[0]
     instance = {
         "template_receipt_sha256": facts["template_receipt_sha256"],
@@ -325,6 +334,8 @@ def validate_candidate(
         or model.get("original_sha256") != original_layout(admission).original_sha256
         or model.get("admission_sha256") != admission.sha256
         or model.get("admission_bytes") != len(package)
+        or model.get("resident_package_format") != RESIDENT_FORMAT
+        or model.get("stored_admission_bytes") != resident.stored_bytes
         or model.get("component_receipt_sha256") != facts["component_receipt_sha256"]
         or model.get("sources") != template.get("sources")
         or model.get("symbols") != template.get("symbols")
@@ -333,8 +344,8 @@ def validate_candidate(
         or model.get("native_member_capacity") != template.get("native_member_capacity")
         or model.get("member_count") != count
         or not 1 <= count <= int_value(template.get("native_member_capacity"))
-        or model.get("resident_bytes") != resident
-        or resident > MAX_RESIDENT
+        or model.get("resident_bytes") != resident.resident_bytes
+        or resident.resident_bytes > MAX_RESIDENT
         or model.get("template_instantiation") != instance
         or candidate != qualified_candidate(model, program)
     ):

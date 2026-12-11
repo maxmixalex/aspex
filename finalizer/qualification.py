@@ -13,7 +13,14 @@ import os
 import re
 from pathlib import Path
 
-from finalizer.admission import Admission, original_layout, pack, parse
+from finalizer.admission import (
+    RESIDENT_FORMAT,
+    Admission,
+    original_layout,
+    pack,
+    parse,
+    resident_layout,
+)
 from firmware.compatibility import profile_path
 from firmware.sb_gate import inspect
 from migration.removal_protocol import Binding
@@ -74,8 +81,15 @@ def verify_image_bytes(
         or candidate.get("candidate_sha256") != sha(raw)
         or candidate.get("admission_sha256") != admission.sha256
         or candidate.get("admission_bytes") != len(package)
+        or candidate.get("resident_package_format") != RESIDENT_FORMAT
     ):
         raise ValueError("Image review does not bind this exact finalizer admission")
+    resident = resident_layout(admission, len(package))
+    if (
+        candidate.get("stored_admission_bytes") != resident.stored_bytes
+        or candidate.get("resident_bytes") != resident.resident_bytes
+    ):
+        raise ValueError("Image review does not bind this exact finalizer resident extent")
     if physical:
         if predeployment_review_sha256 is None:
             raise ValueError("An independently selected predeployment review is required")
@@ -127,6 +141,7 @@ def facts_from(
     model_admission = evidence.get(
         "admission_sha256" if terminal else "precontrol_admission_sha256"
     )
+    resident = resident_layout(admission, len(package_bytes(admission)))
     if (
         model.get("schema") != "aspex.finalizer.native-model-image.v2"
         or model.get("model_only") is not True
@@ -136,9 +151,13 @@ def facts_from(
         or model.get("original_sha256") != original_layout(admission).original_sha256
         or model.get("admission_sha256") != admission.sha256
         or model.get("admission_bytes") != len(package_bytes(admission))
+        or model.get("resident_package_format") != RESIDENT_FORMAT
+        or model.get("stored_admission_bytes") != resident.stored_bytes
+        or model.get("resident_bytes") != resident.resident_bytes
         or model.get("component") != admission.code
         or model.get("component_receipt_sha256") != sha(component_raw)
         or component.get("axrt") != admission.code
+        or component.get("data_bytes") != 0
         or component.get("firmware_revision", 19148) != revision
         or evidence.get("schema") != "aspex.bootstrap-removal-model.v2"
         or evidence.get("physical_device_test") is not False

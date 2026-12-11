@@ -505,8 +505,9 @@ static void continued_package(void) {
   assert(storage.raw[0][0] != 0xe5 && storage.raw[1][0] != 0xe5 &&
          storage.fat[2] == AX_STOCK_CHAIN_EOF && storage.fat[3] == AX_STOCK_CHAIN_EOF);
   uint32_t end = admission_fixture.admission.package_bytes;
-  continuation_proof = admission_fixture.package + end;
-  assert(end + 1024 <= sizeof admission_fixture.package);
+  continuation_proof = admission_fixture.package + admission_fixture.admission.stored_package_bytes;
+  assert(admission_fixture.admission.stored_package_bytes + 1024 <=
+         sizeof admission_fixture.package);
   fill(continuation_proof, 0, 1024);
   copy(continuation_proof, "AXFCTL01", 8);
   put(continuation_proof + 8, 1);
@@ -530,7 +531,15 @@ static void continued_package(void) {
   put(admission_fixture.package + 104, 1024);
   put(admission_fixture.package + 16, end + 1024);
   admission_fixture.admission.package_bytes = end + 1024;
+  admission_fixture.admission.stored_package_bytes += 1024;
   assert(!ax_finalizer_admission_check(&admission_fixture.admission));
+  copy(admission_fixture.canonical, admission_fixture.package, 1024);
+  copy(admission_fixture.canonical + end, continuation_proof, 1024);
+  uint8_t canonical_digest[32], resident_digest[32];
+  hash(admission_fixture.canonical, end + 1024, canonical_digest);
+  assert(!ax_finalizer_admission_digest(&admission_fixture.admission, resident_digest));
+  for (uint32_t i = 0; i < 32; ++i)
+    assert(canonical_digest[i] == resident_digest[i]);
   /* Host fsync/reopen is tested by the real builder, not invented here. */
   assert(ax_stock_purge_resume_controls(&purge, &admission_fixture.admission) ==
          AX_REMOVAL_E_RECOVERY);

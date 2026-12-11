@@ -19,8 +19,19 @@ from typing import Any
 from elftools.elf.elffile import ELFFile
 from elftools.elf.sections import SymbolTableSection
 
-from finalizer.admission import MAX_PACKAGE, original_layout, parse
-from finalizer.build_finalizer import SOURCES, loader_flags, validate_component_scope
+from finalizer.admission import (
+    MAX_PACKAGE,
+    RESIDENT_FORMAT,
+    original_layout,
+    parse,
+    resident_layout,
+)
+from finalizer.build_finalizer import (
+    SOURCES,
+    loader_flags,
+    validate_component_scope,
+    validate_immutable_component,
+)
 from finalizer.build_transaction_core import ROOT
 from firmware.layout import image_layout
 from migration.removal_protocol import Binding
@@ -84,6 +95,7 @@ def verify_instantiated_addon(
         or record.get("firmware_revision") != admission.code["firmware_revision"]
         or record.get("component") != admission.code
         or record.get("package_capacity") != MAX_PACKAGE
+        or record.get("resident_package_format") != RESIDENT_FORMAT
         or record.get("deployable_sb") is not False
         or record.get("physical_device_admission") is not False
     ):
@@ -146,6 +158,7 @@ def _component(directory: Path, revision: int) -> tuple[dict[str, Any], bytes, b
         or not receipt.get("sources")
     ):
         raise ValueError("Expected the complete exact resident finalizer component")
+    validate_immutable_component(directory, receipt, metadata)
     for name, digest in receipt["sources"].items():
         path = Path(name)
         if path.is_absolute() or ".." in path.parts or "\\" in name or ":" in name:
@@ -212,6 +225,7 @@ def build(component: Path, output: Path, compiler: str, *, revision: int) -> dic
         f"#define AX_FINALIZER_IMAGE_BYTES {metadata['image_bytes']}u\n"
         f"#define AX_FINALIZER_BSS_BYTES {metadata['bss_bytes']}u\n"
         f"#define AX_FINALIZER_RELOCATIONS {metadata['reloc_count']}u\n"
+        "#define AX_FINALIZER_INITIALIZED_DATA_BYTES 0u\n"
         "extern const uint32_t ax_finalizer_dimensions[2];\n"
         "#define AX_FINALIZER_PACKAGE_BYTES ax_finalizer_dimensions[0]\n"
         "#define AX_FINALIZER_CODE_OFFSET ax_finalizer_dimensions[1]\n"
@@ -271,6 +285,7 @@ def build(component: Path, output: Path, compiler: str, *, revision: int) -> dic
         "component": metadata,
         "native_member_capacity": receipt["native_member_capacity"],
         "package_capacity": MAX_PACKAGE,
+        "resident_package_format": RESIDENT_FORMAT,
         "binary_sha256": sha(addon),
         "binary_bytes": len(addon),
         "elf_sha256": sha(elf_raw),
@@ -299,6 +314,7 @@ def instantiate(
     if (
         record.get("schema") != SCHEMA
         or record.get("firmware_revision") != revision
+        or record.get("resident_package_format") != RESIDENT_FORMAT
         or record.get("component_receipt_sha256") != sha(component_raw)
         or record.get("component") != admission.code
         or record.get("package_capacity") != MAX_PACKAGE
@@ -375,6 +391,7 @@ def build_image(
 
     package = admission.read_bytes()
     parsed = parse(package)
+    resident = resident_layout(parsed, len(package))
     addon, elf, instantiated = instantiate(template, component, package)
     revision = parsed.code["firmware_revision"]
     candidate, packed = assemble(original.read_bytes(), addon, revision=revision)
@@ -391,11 +408,11 @@ def build_image(
         "deployable_sb": True,
         "admission_sha256": parsed.sha256,
         "admission_bytes": len(package),
+        "resident_package_format": RESIDENT_FORMAT,
+        "stored_admission_bytes": resident.stored_bytes,
         "native_member_capacity": instantiated["native_member_capacity"],
         "member_count": instantiated["member_count"],
-        "resident_bytes": parsed.code["image_bytes"]
-        + parsed.code["bss_bytes"]
-        + ((len(package) + 7) & ~7),
+        "resident_bytes": resident.resident_bytes,
         "component_directory": str(component.resolve()),
         "component_receipt_sha256": sha(component_raw),
         "component": parsed.code,

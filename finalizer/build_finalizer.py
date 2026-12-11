@@ -17,11 +17,12 @@ from typing import Any
 
 from elftools.elf.elffile import ELFFile
 
-from finalizer.admission import original_layout
+from finalizer.admission import RESIDENT_FORMAT, original_layout, resident_layout
 from finalizer.admission import parse as parse_admission
 from finalizer.build_transaction_core import FINALIZER_MODEL_FLAGS, FLAGS, ROOT
 from finalizer.immutable_image import assemble
 from migration.removal_protocol import Binding
+from tools.arm_image import read_arm_image
 from tools.axrt import RuntimeMetadata, parse
 
 SOURCES = (
@@ -40,6 +41,8 @@ SOURCES = (
     "firmware/layout.py",
     "firmware/sb_gate.py",
     "firmware/profiles/rev19148.json",
+    "tools/arm_image.py",
+    "tools/axrt.py",
 )
 
 
@@ -52,9 +55,37 @@ def package_header(meta: RuntimeMetadata, package_bytes: int, code_offset: int) 
         f"#define AX_FINALIZER_IMAGE_BYTES {meta['image_bytes']}u\n"
         f"#define AX_FINALIZER_BSS_BYTES {meta['bss_bytes']}u\n"
         f"#define AX_FINALIZER_RELOCATIONS {meta['reloc_count']}u\n"
+        "#define AX_FINALIZER_INITIALIZED_DATA_BYTES 0u\n"
         f"#define AX_FINALIZER_PACKAGE_BYTES {package_bytes}u\n"
         f"#define AX_FINALIZER_CODE_OFFSET {code_offset}u\n"
     )
+
+
+def validate_immutable_component(
+    directory: Path, receipt: dict[str, Any], metadata: RuntimeMetadata
+) -> None:
+    """Derive immutability from the actual ELF, not an AXRT/header assertion."""
+    instruction_set = receipt.get("instruction_set")
+    if instruction_set not in ("arm", "arm-thumb-v5tej"):
+        raise ValueError("Unknown finalizer component instruction set")
+    image = read_arm_image(
+        directory / "purge-core.elf",
+        entry_symbol="ax_runtime_dispatch",
+        instruction_set=instruction_set,
+    )
+    code = (directory / "purge-core.axrt").read_bytes()
+    if (
+        receipt.get("data_bytes") != 0
+        or image["data"]
+        or metadata["format"] != 1
+        or image["entry"]
+        or image["bss"] != metadata["bss_bytes"]
+        or len(image["payload"]) != metadata["image_bytes"]
+        or image["payload"] != code[64 : 64 + metadata["image_bytes"]]
+        or image["relocations"]
+        != struct.unpack_from(f"<{metadata['reloc_count']}I", code, 64 + metadata["image_bytes"])
+    ):
+        raise ValueError("Finalizer witness is not the exact immutable ELF image")
 
 
 def validate_component_scope(
@@ -142,8 +173,10 @@ def build(
         or receipt.get("firmware_revision", 19148) != revision
     ):
         raise ValueError("Component bytes changed")
+    validate_immutable_component(component, receipt, meta)
     package_bytes = admission.resolve(strict=True).read_bytes()
     package = parse_admission(package_bytes)
+    resident = resident_layout(package, len(package_bytes))
     layout = original_layout(package)
     entry = layout.addon_address
     if package.segments[Binding.FINALIZER_IMAGE] != blob.read_bytes():
@@ -237,9 +270,11 @@ def build(
         "deployable_sb": True,
         "admission_sha256": package.sha256,
         "admission_bytes": len(package_bytes),
+        "resident_package_format": RESIDENT_FORMAT,
+        "stored_admission_bytes": resident.stored_bytes,
         "native_member_capacity": capacity,
         "member_count": member_count,
-        "resident_bytes": meta["image_bytes"] + meta["bss_bytes"] + ((len(package_bytes) + 7) & ~7),
+        "resident_bytes": resident.resident_bytes,
         "component_directory": str(component),
         "component_receipt_sha256": sha(component / "build.json"),
         "component": meta,

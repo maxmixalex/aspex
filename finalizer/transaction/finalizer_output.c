@@ -80,7 +80,9 @@ int32_t ax_finalizer_output_init(struct ax_finalizer_output* out,
                        report->freed_control_clusters)))
     return AX_REMOVAL_E_CONFLICT;
   uint8_t digest[32];
-  hash(admission->package, admission->package_bytes, digest);
+  status = ax_finalizer_admission_digest(admission, digest);
+  if (status)
+    return status;
   if (!same(digest, report->admission_sha256, 32))
     return AX_REMOVAL_E_CONFLICT;
   struct ax_removal_record sealed;

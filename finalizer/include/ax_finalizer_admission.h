@@ -13,7 +13,10 @@
  * not the enclosing SB. The latter, original SB, installed extent and copied
  * NAND are independently bound by the host deployment receipt. BSS is excluded
  * from executable identity; every loaded image byte, including relocations,
- * is compared with that artifact on every admission check.
+ * is inverse-relocated into the original AXRT SHA/CRC stream on every check.
+ * The fixed loader still embeds that complete artifact. Resident evidence
+ * omits only its immutable image payload; initialized mutable data is forbidden
+ * by the independently checked component builder.
  */
 #define AX_FINALIZER_ADMISSION_HEADER 1024u
 #define AX_FINALIZER_ADMISSION_SEGMENTS 9u
@@ -25,10 +28,11 @@
 #define AX_FINALIZER_CONTROL_PROOF_BYTES 1024u
 struct ax_finalizer_admission {
   const uint8_t* package;
-  uint32_t package_bytes;
+  uint32_t package_bytes; /* canonical AXFADM01 wire extent, including the code payload */
   const uint8_t* live_image;
-  uint32_t live_bytes;  /* complete image plus BSS; both remain resident */
-  uint32_t image_bytes; /* immutable loaded prefix; excludes mutable BSS */
+  uint32_t live_bytes;           /* complete image plus BSS; both remain resident */
+  uint32_t image_bytes;          /* immutable loaded prefix; excludes mutable BSS */
+  uint32_t stored_package_bytes; /* physical package extent: package_bytes - image_bytes */
 };
 /* No grant is cached. Both calls rehash the actual independent evidence and
  * compare the actual relocated executable. READY is the immutable template;
@@ -39,11 +43,18 @@ int32_t ax_finalizer_admission_check(const struct ax_finalizer_admission*);
 int32_t ax_finalizer_admission_terminal(const struct ax_finalizer_admission*,
                                         const uint8_t sealed_record[512]);
 /* Conservative on malformed/overflowed ranges. Includes this object, complete
- * package, and immutable relocated executable prefix. Mutable resident BSS
+ * stored package, and immutable relocated executable prefix. Mutable resident BSS
  * (including callers and their stack) is intentionally not evidence. */
 int ax_finalizer_admission_overlap(const struct ax_finalizer_admission*, const void*, size_t);
-/* Returns an immutable package segment by v2 binding index after validation.
+/* Hash the complete canonical package after full admission validation. On any
+ * error, output is unchanged. The output may not overlap immutable evidence.
+ */
+int32_t ax_finalizer_admission_digest(const struct ax_finalizer_admission*, uint8_t digest[32]);
+/* Returns an immutable contiguous package segment by v2 binding index after
+ * validation. FINALIZER_IMAGE is deliberately rejected: its payload is only
+ * available as an inverse-relocated stream, never a fabricated contiguous span.
  * ORIGINAL_IMAGE and TERMINAL_INVENTORY are typed digests, not byte segments.
+ * Errors leave both outputs unchanged.
  */
 int32_t ax_finalizer_admission_segment(const struct ax_finalizer_admission*, uint32_t binding,
                                        const uint8_t** data, uint32_t* bytes);

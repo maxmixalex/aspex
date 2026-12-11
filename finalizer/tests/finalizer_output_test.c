@@ -63,7 +63,7 @@ static void initialize(void) {
   report.stage = 7;
   report.member_count = 1;
   report.fs_owned = report.worker_owned = report.producer_owned = 1;
-  hash(fixture.package, fixture.admission.package_bytes, report.admission_sha256);
+  hash(fixture.canonical, fixture.admission.package_bytes, report.admission_sha256);
   copy(report.code_sha256, r.hash[5], 32);
   copy(report.plan_sha256, r.hash[0], 32);
   copy(report.capsule_sha256, r.hash[7], 32);
@@ -207,7 +207,7 @@ int main(int argc, char** argv) {
   if (argc == 5) {
     /* Explicit unit-test export. No backup, device or deployment authority. */
     initialize();
-    fixture_file(argv[1], fixture.package, fixture.admission.package_bytes);
+    fixture_file(argv[1], fixture.canonical, fixture.admission.package_bytes);
     fixture_file(argv[2], &report, sizeof report);
     fixture_file(argv[3], proof, sizeof proof);
     fixture_file(argv[4], output.info, sizeof output.info);

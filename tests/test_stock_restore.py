@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import ClassVar, cast
 from unittest.mock import patch
 
-from finalizer.admission import pack, parse
+from finalizer.admission import RESIDENT_FORMAT, pack, parse, resident_layout
 from finalizer.output_host import read_output
 from firmware.delta_image import DeltaPlan
 from firmware.layout import image_layout
@@ -72,6 +72,9 @@ class StockRestoreTests(unittest.TestCase):
             "candidate_sha256": restore.sha(cls.base),
             "admission_sha256": admission.sha256,
             "admission_bytes": len(cls.package),
+            "resident_package_format": RESIDENT_FORMAT,
+            "stored_admission_bytes": resident_layout(admission, len(cls.package)).stored_bytes,
+            "resident_bytes": resident_layout(admission, len(cls.package)).resident_bytes,
             "addon_bytes": len(cls.package),
             "addon_sha256": restore.sha(cls.package),
             "symbols": {"ax_finalizer_package": 0x1000},

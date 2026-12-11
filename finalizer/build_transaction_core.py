@@ -484,6 +484,8 @@ def build(
             image = read_arm_image(
                 elf, entry_symbol="ax_runtime_dispatch", instruction_set=instruction_set
             )
+            if native_finalizer and image["data"]:
+                raise ValueError("Resident code witness requires zero initialized writable data")
             metadata = pack(
                 elf,
                 output / "purge-core.axrt",

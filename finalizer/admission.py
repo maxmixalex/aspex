@@ -20,6 +20,7 @@ from tools.axrt import parse as parse_axrt
 HEADER_BYTES = 1024
 MAX_PACKAGE = 196608
 MAX_RESIDENT = 75 * 4096
+RESIDENT_FORMAT = "axrt-image-witness-v1"
 SEGMENTS = tuple(Binding(i) for i in (0, 1, 2, 3, 4, 5, 7, 8, 9))
 
 
@@ -34,6 +35,105 @@ class Admission:
     code: RuntimeMetadata
     sha256: str
     control_proof: bytes | None
+
+
+@dataclass(frozen=True)
+class ResidentLayout:
+    """Physical storage for an unchanged canonical AXFADM01 package.
+
+    Only the immutable AXRT image payload is omitted. Its header, relocation
+    table and all independent evidence remain resident; the executable supplies
+    the omitted bytes after inverse relocation. These sizes are never wire
+    offsets or permission to execute an image.
+    """
+
+    canonical_bytes: int
+    stored_bytes: int
+    image_offset: int
+    image_bytes: int
+    live_bytes: int
+    resident_bytes: int
+
+
+def resident_layout(admission: Admission, canonical_bytes: int) -> ResidentLayout:
+    expected = HEADER_BYTES + sum((len(admission.segments[b]) + 3) & ~3 for b in SEGMENTS)
+    if admission.control_proof is not None:
+        expected += len(admission.control_proof)
+    if canonical_bytes != expected or not HEADER_BYTES <= canonical_bytes <= MAX_PACKAGE:
+        raise ValueError("Canonical finalizer package extent")
+    code_offset = HEADER_BYTES
+    for binding in SEGMENTS:
+        if binding == Binding.FINALIZER_IMAGE:
+            break
+        code_offset += (len(admission.segments[binding]) + 3) & ~3
+    image = admission.code["image_bytes"]
+    stored = canonical_bytes - image
+    live = image + admission.code["bss_bytes"]
+    resident = live + ((stored + 7) & ~7)
+    if stored < HEADER_BYTES + 64 or resident > MAX_RESIDENT:
+        raise ValueError("Compact finalizer resident extent")
+    return ResidentLayout(canonical_bytes, stored, code_offset + 64, image, live, resident)
+
+
+def compact_package(data: bytes) -> bytes:
+    """Remove the sole image payload after validating the full external package."""
+    admission = parse(data)
+    layout = resident_layout(admission, len(data))
+    return data[: layout.image_offset] + data[layout.image_offset + layout.image_bytes :]
+
+
+def reconstruct_package(stored: bytes, live_image: bytes, base: int) -> bytes:
+    """Recover and validate canonical evidence from an actual resident snapshot.
+
+    The caller must also compare its SHA with the independently selected
+    canonical package. Mutable BSS is deliberately not an input. A real ELF
+    with zero initialized writable data is separately required by the builders;
+    the AXRT wire format alone cannot establish that property.
+    """
+    if not HEADER_BYTES + 64 <= len(stored) <= MAX_PACKAGE:
+        raise ValueError("Stored finalizer package extent")
+    canonical = struct.unpack_from("<I", stored, 16)[0]
+    code_offset, code_bytes = struct.unpack_from("<2I", stored, 640 + 8 * 5)
+    if (
+        not HEADER_BYTES <= canonical <= MAX_PACKAGE
+        or code_offset & 3
+        or not HEADER_BYTES <= code_offset <= len(stored) - 64
+    ):
+        raise ValueError("Stored finalizer image header range")
+    image, bss, entry, count, extent = struct.unpack_from("<5I", stored, code_offset + 20)
+    hole = code_offset + 64
+    if (
+        image < 4
+        or image & 3
+        or bss & 3
+        or entry
+        or len(live_image) != image
+        or len(stored) != canonical - image
+        or extent != code_bytes
+        or code_bytes != 64 + image + 4 * count
+        or count > image // 4
+        or 4 * count > len(stored) - hole
+        or base & 7
+        or not 0 < base <= 0xFFFFFFFF - image - bss
+    ):
+        raise ValueError("Stored finalizer executable layout")
+    original = bytearray(live_image)
+    previous = -1
+    for index in range(count):
+        (site,) = struct.unpack_from("<I", stored, hole + 4 * index)
+        if site & 3 or site <= previous or site > image - 4:
+            raise ValueError("Stored finalizer relocation site")
+        (value,) = struct.unpack_from("<I", original, site)
+        if value < base or ((value - base) & ~1) >= image + bss:
+            raise ValueError("Resident finalizer relocation target")
+        struct.pack_into("<I", original, site, value - base)
+        previous = site
+    result = stored[:hole] + bytes(original) + stored[hole:]
+    admission = parse(result)
+    layout = resident_layout(admission, len(result))
+    if layout.stored_bytes != len(stored) or layout.image_offset != hole:
+        raise ValueError("Resident finalizer canonical mapping")
+    return result
 
 
 def original_layout(admission: Admission) -> ImageLayout:
@@ -94,7 +194,8 @@ def parse(data: bytes) -> Admission:
     if (
         code["format"] != 1
         or code["entry_offset"]
-        or code["image_bytes"] + code["bss_bytes"] + len(data) > MAX_RESIDENT
+        or code["image_bytes"] + code["bss_bytes"] + ((len(data) - code["image_bytes"] + 7) & ~7)
+        > MAX_RESIDENT
     ):
         raise ValueError("Finalizer executable/resident budget")
     return Admission(

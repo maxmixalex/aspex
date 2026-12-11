@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 from aspex_manager import recovery
 from finalizer import qualification as q
-from finalizer.admission import SEGMENTS, pack, parse
+from finalizer.admission import RESIDENT_FORMAT, SEGMENTS, pack, parse, resident_layout
 from firmware.layout import image_layout
 from migration.removal_protocol import Binding, Phase
 from tests.test_removal_protocol import fixtures
@@ -65,6 +65,7 @@ class FinalizerQualificationTests(unittest.TestCase):
         self.addCleanup(self.layout_patch.stop)
         self.component = {
             "firmware_revision": 17818,
+            "data_bytes": 0,
             "axrt": self.admission.code,
             "elf_sha256": "e" * 64,
             "sources": {"component.c": "c" * 64},
@@ -79,6 +80,11 @@ class FinalizerQualificationTests(unittest.TestCase):
             "original_sha256": self.layout.original_sha256,
             "admission_sha256": self.admission.sha256,
             "admission_bytes": len(self.package),
+            "resident_package_format": RESIDENT_FORMAT,
+            "stored_admission_bytes": resident_layout(
+                self.admission, len(self.package)
+            ).stored_bytes,
+            "resident_bytes": resident_layout(self.admission, len(self.package)).resident_bytes,
             "component": self.admission.code,
             "component_receipt_sha256": q.sha(q.canonical(self.component)),
             "elf_sha256": "f" * 64,
@@ -165,6 +171,9 @@ class FinalizerQualificationTests(unittest.TestCase):
             "elf_sha256",
             "sources",
             "firmware_revision",
+            "resident_package_format",
+            "stored_admission_bytes",
+            "resident_bytes",
         ):
             changed = copy.deepcopy(self.candidate)
             changed[key] = "1" * 64

@@ -24,7 +24,6 @@ from urllib.parse import quote, unquote, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from apps.generate_resources import resource_bytes
-from firmware.compatibility import load_profile, profile_path
 from reproduce import (
     ARCHIVE_HELPER_BASENAME,
     ARCHIVE_HELPER_MODE,
@@ -1172,6 +1171,8 @@ def collect(
     module = artifact("runtime/aspex-runtime.axrt", "runtime/aspex-runtime.axrt", runtime["sha256"])
     parsed_runtime = release_runtime(module, module_version)
     if tuple(int(part) for part in version.split(".")) >= (3, 1, 0):
+        from firmware.compatibility import load_profile, profile_path
+
         revision = parsed_runtime["firmware_revision"]
         profile = load_profile(revision)
         if (

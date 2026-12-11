@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from finalizer import qualification as exact
 from finalizer import template_qualification as program
-from finalizer.admission import pack, parse
+from finalizer.admission import RESIDENT_FORMAT, pack, parse, resident_layout
 from firmware.layout import image_layout
 from migration.removal_protocol import Phase, encode
 from tests.test_finalizer_template import fill, fixture, transaction
@@ -56,6 +56,7 @@ def inputs(revision: int) -> tuple[dict[str, Any], dict[str, object], str]:
         "status": "built-native-finalizer-component",
         "entry_target": "ax_finalizer_entry",
         "native_terminal_output": True,
+        "data_bytes": 0,
         "native_member_capacity": 16,
         "elf_sha256": "c" * 64,
         "sources": {"synthetic-component.c": "d" * 64},
@@ -99,6 +100,8 @@ def instance(
         "original_sha256": image_layout(admission.code["firmware_revision"]).original_sha256,
         "admission_sha256": admission.sha256,
         "admission_bytes": len(package),
+        "resident_package_format": RESIDENT_FORMAT,
+        "stored_admission_bytes": resident_layout(admission, len(package)).stored_bytes,
         "component_receipt_sha256": facts["component_receipt_sha256"],
         "sources": template["sources"],
         "symbols": template["symbols"],
@@ -106,9 +109,7 @@ def instance(
         "addon_bytes": template["binary_bytes"],
         "native_member_capacity": 16,
         "member_count": 12,
-        "resident_bytes": admission.code["image_bytes"]
-        + admission.code["bss_bytes"]
-        + ((len(package) + 7) & ~7),
+        "resident_bytes": resident_layout(admission, len(package)).resident_bytes,
         "candidate_sha256": "3" * 64,
         "template_instantiation": {
             "template_receipt_sha256": facts["template_receipt_sha256"],

@@ -18,7 +18,15 @@ from pathlib import Path
 from elftools.elf.elffile import ELFFile
 from elftools.elf.sections import SymbolTableSection
 
-from finalizer.admission import Admission, original_layout, relocated_image, validate_control_proof
+from finalizer.admission import (
+    RESIDENT_FORMAT,
+    Admission,
+    original_layout,
+    reconstruct_package,
+    relocated_image,
+    resident_layout,
+    validate_control_proof,
+)
 from finalizer.admission import parse as parse_admission
 from finalizer.immutable_image import assemble
 from finalizer.verify_capture import Wire
@@ -111,6 +119,7 @@ def symbols_and_image(elf_path: Path, admission: Admission) -> dict[str, int]:
     )
     require(
         image["entry"] == 0
+        and image["data"] == 0
         and image["payload"] == code[64 : 64 + metadata["image_bytes"]]
         and image["bss"] == metadata["bss_bytes"]
         and image["relocations"] == relocations,
@@ -211,9 +220,16 @@ def verify_native_wire(
         "Admission/terminal evidence is outside its actual execution phase",
     )
     package_raw = bytes.fromhex(str_value(package["raw_hex"]))
+    canonical = reconstruct_package(package_raw, image, base)
+    storage = resident_layout(admission, len(canonical))
     require(
-        hashlib.sha256(package_raw).hexdigest() == admission.sha256,
-        "Observed immutable admission bytes changed",
+        package.get("format") == RESIDENT_FORMAT
+        and package.get("canonical_bytes") == len(canonical)
+        and package.get("stored_bytes") == storage.stored_bytes == len(package_raw)
+        and package.get("canonical_sha256")
+        == hashlib.sha256(canonical).hexdigest()
+        == admission.sha256,
+        "Observed resident evidence does not reconstruct the selected canonical admission",
     )
     memory(int_value(package["wire_seq"]), int_value(package["address"]), package_raw)
     memory(int_value(terminal["wire_seq"]), address, raw)

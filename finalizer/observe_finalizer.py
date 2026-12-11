@@ -21,7 +21,16 @@ from typing import Any
 from unittest.mock import patch
 
 from emulator import linux_usb, ui
-from finalizer.admission import original_layout, parse, relocated_image, validate_control_proof
+from finalizer.admission import (
+    RESIDENT_FORMAT,
+    compact_package,
+    original_layout,
+    parse,
+    reconstruct_package,
+    relocated_image,
+    resident_layout,
+    validate_control_proof,
+)
 from finalizer.observe_journal_trial import seed_identity, step_past_stop
 from migration.msc_archive import verify_backup
 from migration.msc_format import sync_directory
@@ -49,6 +58,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     image = json.loads((args.image / "candidate.json").read_text())
     package_bytes = (args.image / "admission.bin").read_bytes()
     admission = parse(package_bytes)
+    storage = resident_layout(admission, len(package_bytes))
     layout = original_layout(admission)
     entry = layout.addon_address
     candidate = args.image / f"aspex-finalizer-model-only-rev{layout.revision}.sb"
@@ -61,7 +71,10 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         and image.get("firmware_revision", 19148) == layout.revision
         and image["original_sha256"] == layout.original_sha256
         and image["candidate_sha256"] == digest(candidate)
-        and image["admission_sha256"] == admission.sha256,
+        and image["admission_sha256"] == admission.sha256
+        and image.get("resident_package_format") == RESIDENT_FORMAT
+        and image.get("stored_admission_bytes") == storage.stored_bytes
+        and image.get("resident_bytes") == storage.resident_bytes,
         "Immutable candidate identity changed",
     )
     component = Path(image["component_directory"])
@@ -206,17 +219,24 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                         and registers["r3"] == len(package_bytes),
                         "Actual resident owner extent differs",
                     )
-                    require(
-                        self.read(self.base, len(expected)) == expected, "Relocated code differs"
-                    )
+                    actual_image = self.read(self.base, len(expected))
+                    require(actual_image == expected, "Relocated code differs")
                     report["resident"] = {"base": self.base, "wire_seq": self.seq}
-                    actual = self.read(registers["r2"], len(package_bytes))
+                    actual = self.read(registers["r2"], storage.stored_bytes)
                     report["package_memory"] = {
                         "address": registers["r2"],
                         "wire_seq": self.seq,
                         "raw_hex": actual.hex(),
+                        "format": RESIDENT_FORMAT,
+                        "canonical_bytes": len(package_bytes),
+                        "stored_bytes": len(actual),
+                        "canonical_sha256": admission.sha256,
                     }
-                    require(actual == package_bytes, "Actual immutable evidence differs")
+                    require(actual == compact_package(package_bytes), "Stored evidence differs")
+                    require(
+                        reconstruct_package(actual, actual_image, self.base) == package_bytes,
+                        "Actual code and stored evidence do not reconstruct the canonical package",
+                    )
                     self.park = self.base + sy["ax_finalizer_terminal_park"]
                     self.bp(self.park)
                     if cut_controls:

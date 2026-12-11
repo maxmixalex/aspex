@@ -19,7 +19,6 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from firmware.compatibility import load_profile, profile_path
 from tools.axrt import parse as parse_runtime
 from tools.json_data import list_value, load_object, object_value, str_value
 
@@ -196,6 +195,8 @@ def main() -> int:
         parser.error("--runtime-version is only valid with --profile native-qualification")
     if sys.flags.optimize:
         parser.error("Use Python without -O so all underlying build checks remain enabled")
+    from firmware.compatibility import load_profile, profile_path
+
     profile = load_profile(args.revision)
     stock = args.stock.resolve(strict=True) if args.stock else None
     if stock is not None and digest(stock) != profile["original_sb_sha256"]:
