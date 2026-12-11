@@ -23,6 +23,10 @@ struct archive_writer {
   union {
     struct ax_archive_v2_writer v2;
     struct ax_archive_tree_writer tree;
+    /* Capture is sealed before phase 2. Reuse its retired parser workspace
+     * for sequential readback instead of adding another allocation or stack
+     * buffer. FatFs can then read complete backing-file clusters per call. */
+    ax_u8 readback[4096];
   } records;
   char directory[80], stream_path[96], complete_path[96];
   ax_u32 phase, stream_bytes, frames, files, excluded, file_offset, file_size, attributes;
@@ -255,11 +259,12 @@ static ax_status verify_file(struct archive_writer* writer, const char* path, ax
     status = AX_E_IO;
   struct ax_sha256 hash;
   ax_sha256_begin(&hash);
-  ax_u8 buffer[512], digest[32];
+  ax_u8* buffer = writer->records.readback;
+  ax_u8 digest[32];
   for (ax_u32 at = 0; !status && at < bytes;) {
     ax_u32 count = bytes - at, got = 0;
-    if (count > sizeof(buffer))
-      count = sizeof(buffer);
+    if (count > sizeof(writer->records.readback))
+      count = sizeof(writer->records.readback);
     status = ax_exchange_file_read(file, buffer, count, &got);
     if (!status && count != got)
       status = AX_E_IO;
