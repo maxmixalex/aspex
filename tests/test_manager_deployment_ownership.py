@@ -202,7 +202,13 @@ class DeploymentOwnerTests(unittest.TestCase):
                     "reviewed_selection",
                     return_value=(document, None, job.bindings, admission, selected),
                 ),
-                patch.object(deployment, "bounded_file", return_value=b"fixture"),
+                patch.object(
+                    deployment,
+                    "bounded_file",
+                    side_effect=lambda path, *_: (
+                        json.dumps(document).encode() if path == Path("config") else b"fixture"
+                    ),
+                ),
                 patch.object(deployment, "require_windows"),
                 patch.object(deployment, "BackupOwner", return_value=Owner("backup", closed)),
                 patch.object(deployment, "WindowsDirectory", side_effect=[directory, trace_owner]),

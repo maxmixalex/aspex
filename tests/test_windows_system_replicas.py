@@ -14,8 +14,9 @@ from unittest.mock import patch
 
 from firmware import replica_image
 from firmware.compatibility import FirmwareIdentity
+from tests.test_windows_replica_rewrite import directory as journal_directory
 from tools import windows_system_replicas as v2
-from tools.model_deploy_journal import Directory, canonical, sha
+from tools.model_deploy_journal import JournalDirectory, canonical, sha
 from tools.windows_replica_rewrite import Mutation
 from tools.windows_replica_rewrite_admission import Admission
 from tools.windows_replica_rewrite_native import _require_admission
@@ -88,11 +89,11 @@ class Media:
         self.close_failure = False
         self.finished = False
         self.closed = False
-        self.directory: Directory | None = None
+        self.directory: JournalDirectory | None = None
         self.intent_step = 0
         self.after_mutation = False
 
-    def new_owner(self, directory: Directory) -> Media:
+    def new_owner(self, directory: JournalDirectory) -> Media:
         self.directory = directory
         self.intent_step = 0
         self.closed = self.finished = self.after_mutation = False
@@ -159,7 +160,7 @@ class SystemReplicaTests(unittest.TestCase):
         *,
         restart: bool = False,
     ) -> dict[str, object]:
-        with Directory(path / f"attempt-{number}", create=True) as directory:
+        with journal_directory(path / f"attempt-{number}", create=True) as directory:
             return v2.execute_replica(
                 transaction,
                 directory,
@@ -173,7 +174,7 @@ class SystemReplicaTests(unittest.TestCase):
         with inputs() as (table, originals), tempfile.TemporaryDirectory() as tmp:
             plan = make_plan(table, originals)
             path = Path(tmp)
-            with Directory(path / "job", create=True) as directory:
+            with journal_directory(path / "job", create=True) as directory:
                 transaction = v2.Transaction.create(directory, plan)
                 media = Media(plan)
                 for number, tag in enumerate(v2.ORDER, 1):
@@ -196,7 +197,7 @@ class SystemReplicaTests(unittest.TestCase):
         with inputs() as (table, originals), tempfile.TemporaryDirectory() as tmp:
             plan = make_plan(table, originals)
             path = Path(tmp)
-            with Directory(path / "job", create=True) as directory:
+            with journal_directory(path / "job", create=True) as directory:
                 transaction = v2.Transaction.create(directory, plan)
                 media = Media(plan)
                 media.fail_after_program = 0
@@ -218,7 +219,7 @@ class SystemReplicaTests(unittest.TestCase):
         with inputs() as (table, originals), tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
             plan = make_plan(table, originals)
-            with Directory(path / "job", create=True) as directory:
+            with journal_directory(path / "job", create=True) as directory:
                 transaction = v2.Transaction.create(directory, plan)
                 media = Media(plan)
                 media.blank_failure = True
@@ -234,7 +235,7 @@ class SystemReplicaTests(unittest.TestCase):
             for tag in v2.ORDER:
                 with (
                     self.subTest(tag=tag),
-                    Directory(path / f"job-{tag}", create=True) as directory,
+                    journal_directory(path / f"job-{tag}", create=True) as directory,
                 ):
                     transaction = v2.Transaction.create(directory, plan)
                     media = Media(plan)
@@ -248,7 +249,7 @@ class SystemReplicaTests(unittest.TestCase):
         with inputs() as (table, originals), tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
             plan = make_plan(table, originals)
-            with Directory(path / "job", create=True) as directory:
+            with journal_directory(path / "job", create=True) as directory:
                 transaction = v2.Transaction.create(directory, plan)
                 media = Media(plan)
                 media.corrupt_peer = 0x60
@@ -331,11 +332,11 @@ class SystemReplicaTests(unittest.TestCase):
     def test_legacy_transaction_or_unknown_generation_rejected(self) -> None:
         with inputs() as (table, originals), tempfile.TemporaryDirectory() as tmp:
             plan = make_plan(table, originals)
-            with Directory(Path(tmp) / "legacy", create=True) as directory:
+            with journal_directory(Path(tmp) / "legacy", create=True) as directory:
                 directory.publish("job.json", canonical({"schema": "aspex.v1"}))
                 with self.assertRaises(ValueError):
                     v2.Transaction.create(directory, plan)
-            with Directory(Path(tmp) / "job", create=True) as directory:
+            with journal_directory(Path(tmp) / "job", create=True) as directory:
                 v2.Transaction.create(directory, plan)
                 directory.publish("state-00000002.json", b"{}")
                 with self.assertRaises(ValueError):
@@ -344,7 +345,7 @@ class SystemReplicaTests(unittest.TestCase):
     def test_repeated_attempt_and_unclosed_completion_rejected(self) -> None:
         with inputs() as (table, originals), tempfile.TemporaryDirectory() as tmp:
             plan = make_plan(table, originals)
-            with Directory(Path(tmp) / "job", create=True) as directory:
+            with journal_directory(Path(tmp) / "job", create=True) as directory:
                 transaction = v2.Transaction.create(directory, plan)
                 transaction.begin("1" * 32)
                 with self.assertRaises(ValueError):
@@ -400,7 +401,7 @@ class SystemReplicaTests(unittest.TestCase):
         with inputs() as (table, originals), tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
             plan = make_plan(table, originals)
-            with Directory(path / "job", create=True) as directory:
+            with journal_directory(path / "job", create=True) as directory:
                 transaction = v2.Transaction.create(directory, plan)
                 media = Media(plan)
                 self.run_one(transaction, media, path, 1)
@@ -432,7 +433,7 @@ class SystemReplicaTests(unittest.TestCase):
                 input_bindings=BINDINGS,
             )
             path = Path(tmp)
-            with Directory(path / "job", create=True) as directory:
+            with journal_directory(path / "job", create=True) as directory:
                 transaction = v2.Transaction.create(directory, restored)
                 media = Media(restored)
                 for number in range(1, 4):
@@ -443,7 +444,7 @@ class SystemReplicaTests(unittest.TestCase):
         with inputs() as (table, originals), tempfile.TemporaryDirectory() as tmp:
             plan = make_plan(table, originals)
             path = Path(tmp)
-            with Directory(path / "job", create=True) as directory:
+            with journal_directory(path / "job", create=True) as directory:
                 transaction = v2.Transaction.create(directory, plan)
                 media = Media(plan)
                 self.run_one(transaction, media, path, 1)
@@ -457,7 +458,7 @@ class SystemReplicaTests(unittest.TestCase):
         with inputs() as (table, originals), tempfile.TemporaryDirectory() as tmp:
             plan = make_plan(table, originals)
             path = Path(tmp)
-            with Directory(path / "job", create=True) as directory:
+            with journal_directory(path / "job", create=True) as directory:
                 transaction = v2.Transaction.create(directory, plan)
                 media = Media(plan)
                 error = UnconfirmedWorkerExitError.__new__(UnconfirmedWorkerExitError)
@@ -497,8 +498,8 @@ class SystemReplicaTests(unittest.TestCase):
             path = Path(tmp)
             plan = make_plan(table, originals)
             with (
-                Directory(path / "job", create=True) as directory,
-                Directory(path / "attempt", create=True) as attempt,
+                journal_directory(path / "job", create=True) as directory,
+                journal_directory(path / "attempt", create=True) as attempt,
                 ExitStack() as owners,
             ):
                 transaction = v2.Transaction.create(directory, plan)
@@ -530,7 +531,7 @@ class SystemReplicaTests(unittest.TestCase):
                 input_bindings=BINDINGS,
             )
             path = Path(tmp)
-            with Directory(path / "job", create=True) as directory:
+            with journal_directory(path / "job", create=True) as directory:
                 transaction = v2.Transaction.create(directory, update)
                 media = Media(update)
                 for number in range(1, 4):
