@@ -1,0 +1,25 @@
+{
+  "schema": "aspex.curated-actual-capture.v1",
+  "environment": "original Rev19148 ARM OS under maintained EmuGII",
+  "physical_device": false,
+  "source_session": "files-runtime-final-2.2.3-ui",
+  "source_file": "native-004-runtime223-package-details.png",
+  "source_sha256": "cc2d09303c10730f6c2869054eb7cbabef9997df070f2d541e638ff876b73c5e",
+  "runtime_version": "2.2.2 executing; 2.2.3 package inspected",
+  "target_runtime_sha256": "038513129ae2c5131cb33358714c991bd12d9fe64b6e127b6c2d34707c50927c",
+  "lcd_crop_xywh": [
+    32,
+    156,
+    512,
+    256
+  ],
+  "output_pixels": [
+    1024,
+    512
+  ],
+  "scale": "nearest-neighbour",
+  "synthesized_interface_or_results": false,
+  "file": "files-runtime-package.png",
+  "bytes": 4517,
+  "sha256": "9b81ebe2634cdd1139f2a736bc2af27d7407fd2f00bd23112ac0fa9377df66ce"
+}

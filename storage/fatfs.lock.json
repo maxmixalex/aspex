@@ -1,0 +1,32 @@
+{
+  "version": "R0.16 patch2",
+  "revision": "ab992fcf2926b8a1ee3f0a8f9cefb6584174100d",
+  "files": [
+    {
+      "name": "ff.c",
+      "url": "https://raw.githubusercontent.com/abbrev/fatfs/ab992fcf2926b8a1ee3f0a8f9cefb6584174100d/source/ff.c",
+      "bytes": 267210,
+      "sha256": "ebe1f68592b3f51a9ee92dba97b5a0512fa61c48989b169fbe19e6071ffd6646"
+    },
+    {
+      "name": "ff.h",
+      "url": "https://raw.githubusercontent.com/abbrev/fatfs/ab992fcf2926b8a1ee3f0a8f9cefb6584174100d/source/ff.h",
+      "bytes": 17365,
+      "sha256": "42920ae4d6080bfc2a72d92a9969b5e94eeaff070e5e71d90da9ab6d7d8e158e"
+    },
+    {
+      "name": "diskio.h",
+      "url": "https://raw.githubusercontent.com/abbrev/fatfs/ab992fcf2926b8a1ee3f0a8f9cefb6584174100d/source/diskio.h",
+      "bytes": 2733,
+      "sha256": "1c2b29f53e061c55d43b2e412c3a61320b2621bac7561a05e275514baa44785a"
+    },
+    {
+      "name": "ffunicode.c",
+      "url": "https://raw.githubusercontent.com/abbrev/fatfs/ab992fcf2926b8a1ee3f0a8f9cefb6584174100d/source/ffunicode.c",
+      "bytes": 1355839,
+      "sha256": "86cd4710c0968f0335e631ad440f90f5d3e92aa10d9bac6981533a32fd8e87c2"
+    }
+  ],
+  "upstream": "https://elm-chan.org/fsw/ff/",
+  "license": "FatFs permissive license (ChaN); retain notices in sources and binary distributions."
+}

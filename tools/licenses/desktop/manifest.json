@@ -1,6 +1,6 @@
 {
   "schema": "aspex.desktop-license-assets.v1",
-  "review_date": "2026-12-06",
+  "review_date": "2026-12-11",
   "scope": "Exact original notice texts and audited native inputs for the supported Aspex Manager desktop builds. These profiles do not authorize unknown dependency versions or rebuilds.",
   "groups": {
     "python-3.12.10": {
@@ -1981,6 +1981,18 @@
           "source": "https://github.com/python/cpython/tree/v3.12.16",
           "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64"
         },
+        "_uuid.cpython-312-x86_64-linux-gnu.so": {
+          "sha256": "3a763f6b9a1f49d71b9728b15294666c0749d340d7ef47eda0e66ff1d8939c3a",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.16",
+          "member": "lib/python3.12/lib-dynload/_uuid.cpython-312-x86_64-linux-gnu.so",
+          "source": "https://github.com/python/cpython/tree/v3.12.16",
+          "distribution": "actions/setup-python hosted toolcache CPython 3.12.16 x64",
+          "distribution_archive": "https://github.com/actions/python-versions/releases/download/3.12.16-40260402378/python-3.12.16-linux-24.04-x64.tar.gz",
+          "archive_sha256": "dec61ed20cd3e71143f1642ef9966945dea8ae4f3e96b306205a710da4f2191a",
+          "dependency_review": "CPython UUID wrapper; dynamically linked libuuid.so.1 is separately attributed to the exact libuuid1 package and its complete original copyright and referenced license texts."
+        },
         "array.cpython-312-x86_64-linux-gnu.so": {
           "sha256": "4108210244f51b171ddb55aa51f1487a936ed0f0206ca0d40161213d4a8afb6e",
           "role": "python",
@@ -2259,6 +2271,19 @@
           "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
           "official_archive_bytes_verified": true,
           "pe_file_version": "3.12.10150.1013"
+        },
+        "_uuid.pyd": {
+          "sha256": "acce4f281d7ffb2dec0997527faf25b1df62ad7bd3032c568ddcf65c90edc867",
+          "role": "python",
+          "component": "CPython",
+          "version": "3.12.10",
+          "member": "_uuid.pyd",
+          "source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+          "archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+          "official_archive_bytes_verified": true,
+          "source_module": "https://github.com/python/cpython/blob/v3.12.10/Modules/_uuidmodule.c",
+          "source_git_blob": "ed3b2fedfd4d885a95684932b2c1fbeab2a33097",
+          "dependency_review": "CPython wrapper for Windows rpcrt4.dll; the Windows OS component is not redistributed. Covered by the complete reviewed CPython notices."
         },
         "_wmi.pyd": {
           "sha256": "a980f1e7a29842bd946863fc2693fbeb555a9dc0f9e1630dfed9a2fcdef3ece2",

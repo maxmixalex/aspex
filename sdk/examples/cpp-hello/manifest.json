@@ -1,0 +1,21 @@
+{
+  "abi": 65540,
+  "min_core": 65540,
+  "apps": [
+    {
+      "artifact": "cpp-hello-0.1.0",
+      "source": "main.cpp",
+      "name": "CPP_HELLO",
+      "display_name": "C++ Hello",
+      "description": "Synchronous C++17 containers, scoped files and allocation.",
+      "app_id": 1129336881,
+      "app_version": 256,
+      "capabilities": 7970,
+      "stack_bytes": 16384,
+      "heap_bytes": 0,
+      "entry_kind": "gui",
+      "standard_c": true,
+      "cxx_profile": "cpp17-sync-v1"
+    }
+  ]
+}

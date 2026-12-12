@@ -1,4 +1,4 @@
-"""Check destructive management ordering with injected adapter failures."""
+"""Check resident session and retained legacy migration contracts."""
 
 from __future__ import annotations
 
@@ -32,6 +32,9 @@ def compile_command(sources: Sequence[str], defines: Sequence[str], binary: Path
         "runtime/include",
         "catalog/include",
         "bootstrap/include",
+        "migration/include",
+        "sdk/include",
+        "storage/include",
     ):
         command += ["-I", str(ROOT / directory)]
     command += [*[str(ROOT / source) for source in sources], "-o", str(binary)]
@@ -53,13 +56,40 @@ class CatalogManagement(unittest.TestCase):
             )
             self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
 
-    def test_committed_projection_and_read_only_preflight(self) -> None:
-        self.check_sources(["integration/module.c", "integration/tests/catalog_control.c"])
+    def test_resident_session_recovers_each_child_scope(self) -> None:
+        self.check_sources(
+            [
+                "integration/module.c",
+                "integration/runtime_session.c",
+                "integration/tests/catalog_control.c",
+            ]
+        )
+
+    def test_shell_module_is_unloaded_before_deferred_application_entry(self) -> None:
+        self.check_sources(
+            [
+                "integration/module.c",
+                "integration/runtime_session.c",
+                "integration/tests/catalog_control.c",
+            ],
+            defines=["ASPEX_SPLIT_SHELL"],
+        )
 
     def test_command_commit_projection_and_barrier_order(self) -> None:
         self.check_sources(
             ["integration/command.c", "integration/tests/command_storage.c"],
             defines=["ASPEX_CATALOG"],
+        )
+
+    def test_home_input_captures_before_cleanup_and_exits_only_after_quiescence(self) -> None:
+        self.check_sources(
+            [
+                "integration/module.c",
+                "integration/runtime_session.c",
+                "integration/tests/catalog_control.c",
+                "runtime/src/home_input.c",
+            ],
+            defines=["ASPEX_SPLIT_SHELL", "ASPEX_EXPERIMENTAL_HOME_INPUT"],
         )
 
 

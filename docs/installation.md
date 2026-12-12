@@ -1,254 +1,249 @@
-# Installation and application management
+# Aspex native deployment and recovery
 
-These commands target **Rev 19148 in the maintained EmuGII model**. They do not
-open a physical calculator. The supported image checks, measured updater
-behavior and outstanding hardware conditions are listed in
-[Compatibility](compatibility.md) and [Acceptance](acceptance.md).
+Rev17818 and Rev19148 have separate native profiles and model evidence.
+Initial physical-device adaptation is still in progress; these results do not
+make this a general hardware-installation release. [Compatibility](user/compatibility.md)
+and the [acceptance index](acceptance.md) distinguish the evidence.
 
-Aspex installation has two stages. Install the matching permanent Bootstrap,
-then install the external Runtime and applications as files. Ordinary later
-Runtime and application updates use the second stage only. The 2.1 release
-requires Bootstrap ABI 1.1; an existing 2.0.3 environment also needs that
-Bootstrap update. ABI 1.0–1.4 applications remain compatible. Preserve the most recent stopped
-NAND when starting the next model session; an old checkpoint also contains old
-user data.
+## Using a supplied Windows test package
 
-## 1. Build and install the bootstrap
+Extract the matching package and double-click **Start.cmd**. Manager selects the
+current loading results; use the action shown on screen. You do not need source
+code, review hashes, JSON files or manually chosen transaction directories.
+The [short Windows guide](user/windows-readonly.md) gives the ROM-entry and
+battery-powered restart steps. After read-only preparation, **Cancel preparation
+and return** ends that prepared transaction without installing Aspex.
 
-Follow [Building](building.md) to obtain the compiler, model and separately
-acquired original `firmware.sb` and `updater.sb`. Run the following commands from
-the repository root. The original-system NAND must have completed the normal
-language selection and first-run setup, followed by **Shift → ON/C** to save and
-turn off.
+The build commands and protocol details below are maintainer reference. They
+are not additional steps for a user running the supplied package.
 
-`inputs/stock-nand.bin.gz` is an explicit proprietary reproduction input,
-separate from the two SB files. The retained acceptance bundle supplies this
-initialized model state; its compressed and raw identities are recorded in
-[`firmware/inputs.lock.json`](../firmware/inputs.lock.json). It is a model
-checkpoint, not a physical-device dump. The repository's system installer
-preserves an existing medium and does not generate or format blank NAND.
-Supplying only the two SB files is therefore insufficient for a new blank-media
-model session. A different valid initialized state can be supplied, but its
-identity and original first-run completion must be recorded independently.
+The native qualification build selects Bootstrap ABI 1.6, which provides the
+permanent Aspex entry, ALPHA+APPS path and immutable recovery Runtime. The native build creates Runtime first and embeds
+those exact AXRT bytes in Bootstrap. No PPL carrier is required to provision
+normal 3.1 applications or to make the built-in Shell available.
+Ordinary sessions retain the ABI 1.3 prefix. Startup archive diagnostics use
+ABI 1.4, split Core/Shell uses ABI 1.5, and Home input uses the ABI 1.6 tail.
+
+## Build without proprietary inputs
 
 ```sh
-poetry run make build OUT=build/platform STOCK=inputs/firmware.sb
+poetry sync
+poetry run python toolchain/install.py --download
+export PATH="$PWD/toolchain/sysroot/usr/bin:$PATH"
+poetry run make build PYTHON=python OUT=build/aspex-3.1 REVISION=19148
+poetry run python tools/bundle_platform.py --build-dir build/aspex-3.1 --out dist/platform
+```
+
+Use a new output directory. `make build` and the release quality gate select
+the complete `native-qualification` recipe and the Runtime version from
+`pyproject.toml`: split Core/Shell, optional maintenance, and the current system,
+thread, object, hardware and Home-input providers. Core allocation is limited
+to 15 pages without reducing the original heap reserve. The 3.1 packager rejects
+an older default configuration or components from a different firmware revision.
+The pipeline builds independent components, runs
+host loader/Shell/resource/FAT checks and target ARM newlib contracts, then
+records exact hashes. The platform archive excludes test fixtures, HP firmware,
+NAND, toolchain archives and emulator binaries. `bootstrap/addon.bin` is an
+Aspex-owned component, not a file to send directly to a firmware updater.
+
+## Build a local model image
+
+Obtain the supported original firmware and updater separately under their
+original terms. `--stock` must match the selected `--revision` exactly. The maintained
+Rev 19148 procedure below requires SHA-256
+`1eed3bed373d8721d7ba79aa9d217a18fe40e475dff5395ccf532e0d15b26cc5`.
+An initialized, normally stopped model NAND is a separate input; firmware and
+updater alone do not constitute an initialized user-data medium.
+
+```sh
+poetry run make build PYTHON=python OUT=build/aspex-3.1-model \
+  REVISION=19148 STOCK=inputs/firmware.sb
 poetry run python tools/model_checkpoint.py snapshot \
-  --input inputs/stock-nand.bin.gz --out checkpoints/before-aspex
+  --input inputs/stock-nand.bin.gz --out checkpoints/before-aspex-3.1
 poetry run python tools/model_install.py \
-  --firmware build/platform/firmware/aspex-runtime-rev19148.sb \
+  --firmware build/aspex-3.1-model/firmware/aspex-runtime-rev19148.sb \
   --updater inputs/updater.sb \
   --binary build/emulator/qemu-system-arm \
   --binary-receipt build/emulator/build-receipt.json \
-  --seed checkpoints/before-aspex/nand.bin.gz --out runs/bootstrap
-poetry run python tools/audit_model_update.py runs/bootstrap --out runs/bootstrap/audit.json
-poetry run python tools/model_checkpoint.py snapshot \
-  --input runs/bootstrap/nand-working.bin --out checkpoints/bootstrap
+  --seed checkpoints/before-aspex-3.1/nand.bin.gz --out runs/aspex-3.1-install
+poetry run python tools/audit_model_update.py runs/aspex-3.1-install \
+  --out runs/aspex-3.1-install/audit.json
 ```
 
-Use a new output directory for each command that creates a session or build.
-The `--binary-receipt` argument is needed for a model built from the pinned
-source recipe; the exactly retained tested binary is also recognized by its
-hash. Add `--library-path /path/to/matching/libraries` when the model requires
-an explicitly paired dynamic loader and libraries.
+The model installer copies its stopped input and uses the original updater.
+Retain the original checkpoint and the updater readback/audit receipts. After
+ordinary original-OS OFF/save and model closure, make a new checkpoint from the
+working NAND for subsequent sessions. Reopening an older checkpoint also
+reopens older user data.
 
-The installer runs the original ARM updater, checks all three complete system
-copies and leaves the user data drive alone. It does not silently format an
-uninitialized medium. A compatible system-sector delta is also available;
-[the deployment reference](../firmware/README.md#differential-system-deployment)
-describes its full-base preflight and readback requirements. A delta changes the
-bootstrap, whereas an AXRT installation changes only the external Runtime.
+## Enter and populate the native environment
 
-## 2. Install Runtime and GraphPad through ordinary Programs
+Open the single original **Aspex** entry or press **ALPHA + APPS**. A genuine
+first launch offers 32 MiB by default, 16 MiB, 64 MiB or a custom whole MiB size;
+creation starts only after confirmation and checks actual original free space.
+Cancelling leaves file/disk tools available while RUN stays blocked. Existing
+volumes skip this choice. A missing volume with any remaining migration or
+retirement record requires recovery; CREATE cannot replace it with an empty disk.
+Native preparation migrates legacy data through the adapter. If migration fails,
+RUN remains blocked and the Shell reports the error while file/disk tools stay
+available. Restore a missing volume or inspect space and grow as needed, then use **DISK → RETRY
+DATA MIGRATION**. Successful create/grow also retries preparation.
 
-The full build produces the independent Runtime, applications and a combined
-stream manifest. Each part is a small ordinary HP Program. The host repeatedly
-replaces one reserved carrier name, verifies the original USB receiver's source
-readback, selects that Program in the original Program Catalog and presses
-**RUN**. It verifies the actual native command returns before advancing.
+Use **DISK → USB TRANSFER** to copy ordinary AXFs into `/Apps` and external
+resources into `/Resources`. Safely eject before returning to Shell file access.
+The normal application distribution includes `Resources/sdk.txt` and
+`Resources/sdk-large.dat` for Standard C; copy both ordinary files unchanged.
+An application can run directly from any accessible directory and returns to
+the same resident Shell.
 
-```sh
-poetry run python emulator/usb_import.py \
-  --seed checkpoints/bootstrap/nand.bin.gz \
-  --firmware build/platform/firmware/aspex-runtime-rev19148.sb \
-  --build-dir build/platform/bootstrap \
-  --runtime build/platform/runtime/aspex-runtime.axrt \
-  --runtime-build build/platform/runtime-build \
-  --binary build/emulator/qemu-system-arm \
-  --binary-receipt build/emulator/build-receipt.json \
-  --imports build/platform/installers/imports-graphpad.stream.json \
-  --execute-stream --out runs/graphpad-install
+## Runtime and Bootstrap recovery
+
+An `.axrt` file is a Runtime update. Review it in the Shell and explicitly
+confirm UPDATE; validation, inactive-bank writes, readback and journal publication
+complete before it is selected. Leave and reopen Aspex to activate the new
+version. Bootstrap's immutable recovery Runtime is independent of public FAT
+files and mutable Runtime banks.
+
+Bootstrap changes remain revision-specific system deployments. Do not infer
+native support from a matching USB identity or from successful original-object
+backup. Physical Rev 17818 and Rev 19148 native deployment remain unaccepted
+until their separate preservation, installation and recovery requirements pass.
+
+The read-only old-format tools and historical Program workflows remain useful
+for analysis and migration. They are not the normal 3.1 launch/update route.
+
+Before replacing or rearming an existing maintenance/archive helper, complete
+[Save maintenance history before replacing a helper](user/backup-recovery.md#save-maintenance-history-before-replacing-a-helper).
+This is an explicit pre-update step, not an automatic consequence of an AXRT
+update or archive export. A first deployment with no old helper does not create
+empty ownership history.
+
+The reviewed history launcher uses the existing inspection-kit arguments plus
+`--maintenance-history`:
+
+```text
+AspexManager --inspection-kit REVIEWED_HISTORY_KIT --inspection-kit-sha256 REVIEWED_SHA --inspection-backup ORIGINAL_BACKUP --maintenance-history
 ```
 
-`AXCHUNK` is the default disposable Program name. Do not use the name of a user
-Program: the original transfer replaces that Program's source. The final carrier
-is replaced with a small completion receipt that calls `ASPEXRT(7,0,0)`. The
-runner executes this receipt through the original Program Catalog and requires
-a successful storage-sync result. The carrier may subsequently be deleted
-through the original Program Catalog. This workflow requires the current
-bootstrap with explicit storage synchronization, the current firmware image's
-mapper reserved-region repair, and Runtime 2.1.0 or later. The stream runner checks the
-firmware profile before creating a working NAND or starting the model, and
-rejects an older integration image without this repair. Updating only AXRT does
-not update the permanent bootstrap or original-system instruction.
+Use the supplied kit and its independent digest. The kit must explicitly permit
+pre-update history capture for the selected calculator; an ordinary inspection
+permit does not gain data-volume access by adding this option. The interface is
+**Save maintenance history before update** / **Save maintenance history**.
+Retain the completed `maintenance-history.json`, output/trace folders and
+Loader results before confirming a new helper's startup archive prompt.
 
-The default 2,048 package bytes per carrier bounds temporary interpreter memory.
-It is not an application-size limit. The manifest binds every source and the
-complete AXRT/AXF checksum, and only the final part publishes a package. Do not
-upload all same-name parts without executing them in order. Omitting
-`--execute-stream` performs a source transfer only.
+A reviewed data-backup/removal launcher supplies the matching history through
+`--data-backup-history FILE --data-backup-history-sha256 SHA`, together with the
+data-backup kit and complete cleanup argument group. The direct
+`original-data-backup` command uses
+`--maintenance-history-file FILE --maintenance-history-sha256 SHA` with its
+complete cleanup argument group. Both forms require the independent data-backup
+permit to authorize and bind that exact history. These options do not search
+for older artifacts or create a new permission; ordinary users should use the
+supplied launcher.
 
-The runner verifies the actual selected Program name and source, checks native
-returns, waits for the original RUN/evaluation frames to return, and returns to
-Home before requesting normal OFF. A read-only, fingerprint-checked Rev 19148
-observer records the original full-state save, cache and drive flush returns,
-and the completion boundary before power reset. A fixed delay or an idle CPU
-address is insufficient. `--save-timeout` bounds host waiting; it does not
-change the device's save operation or assert power-loss safety.
+## Reviewed Windows updater transaction
 
-The explicit sync is necessary because the original data-drive flush returns
-success without flushing NAND mapping state. Bootstrap and Runtime therefore
-commit completed package writes through both the filesystem/cache and the
-original NSSM/mapper path; the final receipt also covers the later Program
-source transfer. A successful original OFF alone does not establish that
-boundary. The observer retains the actual storage helper calls and returns
-separately from its fingerprint-checked OFF-save trace.
+For the first independently authorized inspection of an already-running original
+updater, open the reviewed private launcher and choose **Read and save system
+images**. The launcher supplies its inspection permit, independent digest and
+retained original backup; no path or hash entry is needed. Manager verifies the
+complete retained raw NAND and exact original SB before device reads. With a
+current-connection kit, it validates this connection's completed Loader results
+and discovers the unique original updater on that connection. The ROM Reader
+identity is not substituted for the updater identity.
 
-Use the current source-built model and its matching `--binary-receipt` for
-persistence acceptance. Its RTC PERSISTENT1 implementation preserves all 32
-documented GENERAL bits, including the original mapper's clean-state flag.
-The retained earlier model remains useful for reproducing historical runs;
-those receipts are not evidence for the corrected RTC behavior. See
-[model maintenance](../emulator/README.md) and
-[compatibility](compatibility.md#storage-layout-and-rtc-state).
+The inspection saves the actual endpoint, storage identity bytes, logical table,
+and all three actual SB files with their complete sector readbacks. Each image
+has its own SB integrity and firmware-profile result. Different copies remain
+saved for independent review and grant no write permission. A transfer or device
+identity error stops the operation without retry. Preserve the automatically
+named output and trace directories shown by Manager; do not start another NAND
+acquisition to compensate for an inspection failure. Keep Manager open while it
+waits for any delayed USB worker exit.
 
-Inspect `run.json`: a checkpoint is also retained after failure for diagnosis,
-so its existence alone does not mean installation succeeded. A successful
-receipt has no `error`, has `stream.completed: true` and
-`stream.receipt_sync_completed: true`, lists the committed package hashes, and
-has `original_save_assessment.completed` and `successful`
-set to true. `original_save` retains the actual returns and pending frames.
-The source-only import path uses the same save observation. Cold-start package
-and data recovery are checked separately; even a completed original save is
-not a substitute for that check.
+The Manager commands below are the physical updater entry points. They require an independently reviewed configuration and admission file for the calculator, firmware profile, backup, target bytes and current transaction connection. They do not enter updater mode, erase NAND, or accept arbitrary SCSI commands. A factory return uses the separately bound fixed-Loader path described below. Physical installation remains gated until the device profile, restoration proof and actual Windows transport have been accepted.
 
-## 3. Launch from the original Apps Catalog
+Use the retained original backup. For a user-confirmed existing Rev17818 dump, the backup directory contains exactly `provenance.json`, `Rev17818.bin`, `original.sb` and `restore-proof.json`. The original BIN is checked in full against its independent SHA-256. This provenance records that an acquisition log and independent two-pass evidence are unavailable; it never invents them. The original SB must pass the complete firmware integrity/profile checks. A pending restoration proof cannot authorize deployment. Normalized NAND made for a model is not physical restoration material.
 
-```sh
-poetry run python emulator/ui.py \
-  --binary build/emulator/qemu-system-arm \
-  --candidate build/platform/firmware/aspex-runtime-rev19148.sb \
-  --seed runs/graphpad-install/nand-checkpoint.bin.gz \
-  --out runs/graphpad-use --port 8765
+Open the supplied reviewed launcher and use **Reviewed Windows updater** with its selected configuration, authorization and original backup. Ordinary users do not enter review hashes, choose a port identifier or edit permits. Leave the transaction and trace fields empty; **Read system copies and prepare update** creates fresh directories and retains their exact identity. Preparation does not write system images.
+
+When preparation finishes, Manager fills in the transaction identity and clears the read admission. To stop before writing, choose **Cancel preparation and return**. Cancellation is available only for an untouched prepared transaction; its saved cancellation marker prevents later deployment from that job. Wait for the completed-return and worker-exit status, then follow the restart steps in the short Windows guide. A failed or uncertain return must not be repeated.
+
+Installation remains a separate action requiring the supplied write authorization for that exact job. Choose **Write or resume reviewed system update** only when that action has been separately provided. A fresh trace is created for each attempt. Manager saves `result.json` in the trace directory. After restarting Manager, use **Reopen saved transaction** with that file to recover the selected paths and identity. Reopening a result does not grant write permission; the write admission and every journal/backup check still run.
+
+Use **Prepare a new transaction** to clear the previous transaction selection while retaining its saved files. The following command-line equivalents are for maintainers using the supplied reviewed values:
+
+```text
+AspexManager updater-prepare --config deployment.json --admission inspect-admission.json --admission-sha256 REVIEWED_SHA --backup ORIGINAL_BACKUP --journal NEW_TRANSACTION_DIR --trace NEW_TRACE_DIR
+AspexManager updater-deploy --config deployment.json --admission job-admission.json --admission-sha256 REVIEWED_SHA --backup ORIGINAL_BACKUP --journal RETAINED_TRANSACTION_DIR --trace ANOTHER_NEW_TRACE_DIR --job-sha256 EXACT_PREPARED_JOB_SHA
+AspexManager updater-recover --config deployment.json --admission job-admission.json --admission-sha256 REVIEWED_SHA --backup ORIGINAL_BACKUP --journal RETAINED_TRANSACTION_DIR --trace NEW_RECOVERY_TRACE_DIR --job-sha256 EXACT_PREPARED_JOB_SHA --loader-results CURRENT_COMPLETED_LOADER_DIRECTORY
 ```
 
-Open the local URL printed by the viewer. Press **Apps**, select **GraphPad**
-beside the original applications and choose **START**. Use the arrow keys to
-move, **F1** to draw, **F2** to erase, **F3** to undo/redo, **F4** to clear,
-**F5** to save and **F6** or **ON/C** to exit. Exit returns to the original
-Home view. Saving the sketch is explicit; exit does not silently save it.
+With the matching updated test package, **Start.cmd** passes this run's completed
+Loader results to Manager. Wait for **Current loading results selected**; no
+directory selection or checksum entry is required. If that status is missing,
+stop and report it rather than substituting an older result.
+Current-connection kits bind the actual connection after validating both files; they do not permanently bind the package
+or original backup to one PC socket. A later connection may use another socket.
+Keep the connection unchanged during the operation. Historical acquisition port
+and device-instance records remain unchanged, and the complete local raw backup
+is still checked; changing sockets does not require another raw NAND acquisition.
+Legacy fixed-port kits retain their original restriction and cannot be converted
+by editing the permit.
 
-Return to Home and use normal **Shift → ON/C** OFF before stopping the session. Continue from
-that session's `nand-working.bin` to retain its changes. The web viewer is only
-the model's front panel; the original OS owns the Apps Catalog and invokes the
-native class callback. No Aspex Manager or manually typed `ASPEX()` call is
-required to start a graphical app.
+The CLI uses `--loader-results ACTUAL_COMPLETED_LOADER_DIRECTORY` on
+`updater-prepare`, `updater-deploy` or `updater-recover`; it is required for
+recovery. Do not reuse an older connection's results or run the Loader again
+within an active operation. Loader results are checked host evidence, not a
+hardware-generated session nonce; the firmware, backup and media-state checks
+remain required.
 
-## Install and update another application
+Preparation only reads and saves the transaction. For a kit that explicitly
+permits factory return, deployment sends at most one original return request
+(C031), after all three complete system-copy readbacks,
+synchronization and ownership checks. It first saves a durable return marker;
+once that marker exists, reopening the same job or resending return is refused. An accepted request alone is not proof of Home. When Manager confirms both
+successful return and worker exit, a USB-only setup with no batteries is ended
+by disconnecting USB, reinstalling the batteries while the calculator is off,
+and pressing ON/C. Do not wait for a battery-powered Home screen while the
+batteries are absent. If return or worker state is unknown, preserve the
+connection, Manager and logs; do not repeat the request or start another operation.
 
-Build an independent AXF using [the SDK](../sdk/README.md). Keep the application's
-unique `app_id` stable and increase `app_version` for an update. Generate a
-stream from the new file:
+Preparation reads the three logical system copies and retains their exact preimages. It does not acquire another full NAND dump. Entering the original updater requires its own reviewed procedure; preparation reads the system images without writing them; an enabled factory return is separately bound to the completed Loader results. Deployment requires a separate admission bound to the prepared job. It writes only derived system extents, secondary copies before the primary, with durable pending records and complete readback. The system sector size is 2048 bytes. Restoration evidence must cover the maximum modified span in all three exact logical drives, with the original SB followed by verified FF padding.
 
-```sh
-poetry run python apps/tools/make_installer.py dist/apps/my-app.axf \
-  --stream --name AXCHUNK --out dist/installers
-```
+After an interruption, preserve the complete original job, journal, traces and
+backups. Wait for confirmed worker exit before reconnecting. On a new connection,
+run the matching **Start.cmd** once and wait for **Current loading results selected**,
+then reopen the saved transaction and choose **Recover on this connection** with the
+supplied authorization for that job. Ordinary Write/resume does not carry a partial
+job across connections. Recovery first checks the complete current system state
+against the retained journal, including any pending extent, then continues the
+same frozen plan with full readback. It does not replace the old job or invent
+new progress. Never delete a pending record, substitute an image or edit a
+permit. If a return marker already exists, follow the one-time return boundary
+above; recovery cannot resend return.
 
-Run `emulator/usb_import.py` as above with the new manifest and the **latest**
-stopped NAND. Supply the AXRT and exact build receipt for the Runtime currently
-installed. The bootstrap firmware and Runtime need not be rebuilt for an app.
-The loader validates required ABI, capabilities, firmware profile, metadata,
-container integrity and relocations before publication or execution.
+If writer exit is unconfirmed, stop further operations and keep the calculator connected and the Manager process running. Manager retains the backup and transaction handles and refuses another operation. Manager keeps the original operation thread alive and observes the child automatically; **Check worker exit now** requests an immediate observation. These checks never repeat a device command or cancellation. Only an observed process exit releases the backup and transaction handles and enables resume or quit. Elapsed time is not exit evidence. Preserve the logs and wait for the explicit exit-and-release status. Closing the browser tab does not stop Manager or its worker. A completed transfer receipt does not itself prove a successful stock-system restart.
 
-A GUI package creates or updates its original App object automatically. The
-package version, icon and description are stored with its metadata. Updates
-preserve the original user-visible name, notes, associated Program and App
-settings. The original **Info** view displays the generated description when
-no user note exists; later updates preserve the user's note. Native function
-packages remain available to PPL through `ASPEX(id,a,b)` without adding an
-unusable graphical row.
+### Reviewed finalizer proof and cleanup continuation
 
-Original Apps **SAVE** creates another named App workspace for the same package.
-Each copy keeps its own name, note, associated Program and numeric settings;
-package updates and enable/disable operations synchronize every copy. The existing
-named-file API shares files by the stable package ID. ABI 1.5 additionally
-provides workspace files inside each original App body; SAVE copies their
-current contents and subsequent edits remain independent. See the
-[workspace storage contract](development/workspace-storage.md).
+The Windows Manager's **Continue removal over USB** panel accepts an independently reviewed physical read kit and the complete external backup bound into its exact finalizer image. A private test kit launcher may supply the kit, its independent review digest and backup selection when starting Manager; the user can then use the panel without entering implementation hashes or running scripts. The current model-only finalizer images are rejected before USB opens. Selecting a read kit does not start its finalizer or authorize installing it.
 
-Original Apps **Delete** removes the selected workspace. Other SAVE copies
-remain usable; deleting the final copy also uninstalls the native package.
-Original **Clear All** follows the original confirmation flow, removes GUI
-packages through the Runtime and then performs the original App operation.
-If Runtime is unavailable while native entries remain, the native management
-proxy reports that condition instead of deleting only the visible projection.
-Application-private files survive package removal so the same application ID
-can recover its data after reinstallation.
+Use **Check selected kit and backup**, then **Collect USB proof** only when the separately admitted finalizer is already running. Manager verifies the actual SB integrity and embedded admission, exact revision/profile/source and backup identities, and the live finalizer's INFO and transaction identity. A current-connection read kit discovers exactly one trusted finalizer HID endpoint and retains that handle for the operation; legacy fixed kits still enforce their endpoint pin. Do not run the Loader while the finalizer is resident. It reads INFO, terminal report and control proof twice, publishes and independently reopens each payload through the retained NTFS store, then sends STOP. A complete receipt is written only after the native USB handle has closed and its worker has exited successfully. STOP does not itself establish physical detachment or safe ejection.
 
-PPL management remains available for scripts and development:
+The saved proof directory is filled automatically. **Verify saved USB proof** reopens its complete wire transcript and all three payloads, and **Prepare cleanup continuation** packs the unchanged first-stage admission with the exact exported control proof. After restarting Manager, reopen the same independently reviewed kit and enter the saved proof directory. A terminal proof cannot create another continuation. Keep the backup, immutable image, proof and continuation together; continuation installation and exact factory-image restoration use their separately reviewed updater transactions. Manager does not infer write permission from a proof receipt.
 
-| Command | Result |
-|---|---|
-| `ASPEXCTL(4,id)` | Inspect an installed package |
-| `ASPEXCTL(6,id)` | Disable execution and persist the Catalog state |
-| `ASPEXCTL(7,id)` | Enable the package again |
-| `ASPEXCTL(3,id)` | Uninstall the package and all of its Catalog copies |
+For maintainers assembling the private pre-release kit, the independently hashed permit has schema `aspex.windows.finalizer-read-permit.v1`, operation `collect-terminal-proof`, `predeployment_authorized: true`, `model_only: false`, and `firmware_writes_permitted: false`. It names a direct child `image_directory`, a direct `image_name` and `revision`. An explicitly reviewed `connection_binding: "current-loader-connection"` kit omits `endpoint` and session-specific connection bindings. A legacy/default `fixed` kit retains the Windows `endpoint` object (`path`, `instance_sha256`, `port_sha256`). Neither form rewrites historical proof origins. Its `bindings` contain `candidate_sha256`, `candidate_receipt_sha256`, `admission_sha256`, `backup_receipt_sha256`, `physical_profile_sha256`, and `transport_source_sha256` from the maintained updater source-identity function. The image receipt must be the separately qualified `aspex.finalizer.native-image.v1` with `model_only: false`; changing metadata cannot substitute for the exact embedded admission check or independent kit review. Predeployment authorization is distinct from physical acceptance, which can only follow actual device execution. No per-device digest or private firmware is bundled into the public Manager.
 
-## Update, remove or recover Runtime
+### Stock restoration in Manager
 
-Build a higher Runtime version and generate its AXRT stream:
+After both cleanup stages, use **Verify saved USB proof** with the terminal read kit and the complete user archive. In **Reviewed Windows updater → Restore original factory firmware**, select the restoration configuration, its independently reviewed read admission, and the retained original-system backup. The read kit may name a direct-child `restoration_config` to prefill the configuration selection; it grants no write permission.
 
-```sh
-poetry run python integration/build_runtime.py --version 0x00020101 \
-  --out build/runtime-update --dist dist/runtime-update
-poetry run python apps/tools/make_installer.py dist/runtime-update/aspex-runtime.axrt \
-  --stream --name AXCHUNK --out dist/runtime-installers
-```
+Choose **Prepare stock restoration**. Manager independently reopens the terminal image and admission, both USB proof reads, and the complete user archive. It checks that the target is byte-for-byte the retained original SB and that the configured historical image extent equals the independently verified original-backup recovery proof. The immutable journal includes that complete historical span, including the erased tail beyond the original image.
 
-Use the same USB/Program workflow with the latest state and a compatible
-Bootstrap ABI 1.1. The Bootstrap refuses Runtime versions before 2.1 in staging,
-active selection, fallback and rollback, so old code cannot discard workspace
-metadata. For later compatible updates, the Bootstrap remains unchanged.
-For mixed manifests observed across an update, `--additional-runtime AXRT
-BUILD_DIR` supplies another exact known module identity. A successful SEAL
-publishes the new bank only after validation and readback. Normal same-version
-or older-version updates are rejected; an explicit rollback changes the
-published version baseline.
+After preparation, select the separate `restore-stock` admission bound to that exact job and choose **Write or resume stock restoration**. The original-system backup and complete user archive remain distinct inputs. Before USB opens, Manager flushes and independently verifies the user archive, opens every root manifest and indexed `fat`/`native` payload with retained no-write-sharing handles, then replays read-only archive validation under those handles. Every updater command rechecks both backup owners. An unconfirmed child exit retains the archive, original backup, journal and trace on the same operation thread.
 
-These commands belong to the permanent bootstrap and work while Runtime is
-absent or disabled:
+If factory restoration was interrupted and the connection changed, retain those same inputs, select the new completed Loader results and use **Recover factory restoration on this connection**. It applies the same explicit recovery and full-state checks described above. This is a Manager action; there is no separate `restoration-recover` CLI.
 
-| Command | Action |
-|---|---|
-| `ASPEXRT(0,0,0)` | Query the active Runtime version |
-| `ASPEXRT(0,1,0)` | Query absent/active/disabled/invalid state |
-| `ASPEXRT(4,0,0)` | Disable Runtime, retaining recovery banks |
-| `ASPEXRT(5,0,0)` | Validate and republish a retained Runtime meeting the Bootstrap version floor |
-| `ASPEXRT(6,0,0)` | Disable execution and remove the owned Runtime payload/stage |
-| `ASPEXRT(7,0,0)` | Commit closed-file cache and NAND mapping changes; return zero on success |
-
-Runtime removal preserves installed AXF packages, private application data and
-ordinary user objects. Reinstalling Runtime restores their execution path.
-The permanent compatibility shim remains so persisted command and App types
-still have valid original-system entry points. Removing that shim and returning
-to an unmodified stock system requires a separate object-migration procedure;
-flashing an old NAND image restores old user data as well.
-
-If a transfer stops, retain its report and do not assume a final publication.
-Restart a complete package stream from BEGIN using the latest stopped state.
-The previously published Runtime or application remains the protected version
-until a new SEAL commits. For an app update that reports an error after commit,
-inspect its persisted package state before retrying with the same version.
-The transaction contracts are in [AXF format](../runtime/FORMAT.md) and
-[Bootstrap](../bootstrap/README.md).
+The saved transaction result also retains the reviewed read-kit, archive and USB-proof selections. **Reopen saved transaction** restores these selections after restarting Manager, while all identity, proof and admission checks run again before resume. Successful system-copy readback does not establish that the original OS restarted or the calculator was safely ejected; keep the backups and journal through the independently observed stock restart.

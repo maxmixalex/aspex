@@ -1,59 +1,70 @@
-# Which calculators are supported?
+# Compatibility and acceptance boundaries
 
-| Device or environment | Status | What you can do now |
-| --- | --- | --- |
-| Maintained EmuGII, Rev 19148 ARM OS | Native platform development target | Install Runtime and AXF apps, launch through Apps, save and reopen data using the accepted model workflow |
-| Physical HP 39gII, Rev 19148 | Hardware deployment not yet accepted | Back up stock objects and collect device information; do not infer modified-image acceptance from the emulator |
-| Physical HP 39gII, Rev 17818, 4 September 2012 | Windows Python source HID backend: identity/directory probing and a 58-object backup verified; native port incomplete | Use the existing Microsoft HID driver, preserve the firmware and respect the documented object-backup scope |
-| Other HP 39gII revisions | No verified native address profile | Record the complete revision/date and wait for a matching profile |
-| HP's Windows Virtual Calculator | Different x86 implementation | Use its original PC features; it is not an ARM native-application target |
-| HP Prime, HP 39gs or other calculator models | Unsupported | Aspex packages are not compatible |
+**This branch develops Aspex 3.1.** Current source behavior, host tests,
+ARM library contracts, original-OS model runs and physical-device acceptance
+are separate claims. Exact candidate results belong in the
+[current acceptance index](../acceptance.md), which keeps the 3.0 baseline and
+audited 3.1 runs separate.
 
-The physical USB results used the owner's existing Python installation.
-The separately packaged Windows executable and physical Program restoration
-have not yet passed device acceptance.
+| Target or operation | Current scope |
+|---|---|
+| Maintained EmuGII, Rev 19148 ARM original OS | Native development target; integration acceptance is tracked per operation and exact build |
+| Maintained EmuGII, Rev 17818 ARM original OS | Historical `0x30135` ordinary update, Hello/Files, original Home/HID and normal OFF completed; original-updater C031 return has a separate exact-media model check |
+| Physical HP 39gII, Rev 19148 | Native Bootstrap installation, persistent storage and recovery are not yet accepted |
+| Physical HP 39gII, Rev 17818 | Original ARM image recovered and validated; Windows SRAM INFO/STOP and retained backup are available. Physical original-updater read/return, native installation and recovery still require acceptance |
+| Other original firmware revisions | Require their own validated address/structure profile |
+| HP Windows Virtual Calculator | A different x86 implementation, not the native ARM target |
+| Other calculator models | Unsupported |
 
-## Match Bootstrap, Runtime and applications
+The `0x30135` ordinary-use and `0x30136` archive records apply to those exact
+historical candidates. They do not certify the current `0x30137` combination.
+The original-updater model check also includes a separate cold boot of its
+closed NAND and an independent comparison preserving 139 original files; it
+does not establish a physical restart or authorize installation. See
+[current hardware readiness](../hardware/readiness.md#current-rev-17818-acquisition-and-model-status).
 
-| Component | Aspex 2.1 requirement |
-| --- | --- |
-| Bootstrap | ABI 1.1, with workspace-preservation capability |
-| Runtime | Version 2.1.0 or later; older banks are refused on load, install and rollback |
-| Existing AXF applications | ABI 1.0–1.4 remains compatible |
-| Workspace-file applications, including Tally | ABI 1.5, launched from an original App workspace |
+## Component requirements
 
-The current 2.1.1 PC distribution ships the accepted Runtime 2.1.0. Its host
-packaging correction does not change this table or require a native update.
+| Component | Requirement |
+|---|---|
+| Permanent Bootstrap | Legacy monolithic Runtime needs ABI1.3; startup archive needs ABI1.4; split Core/Shell needs ABI1.5; optional Home input needs ABI1.6. Runtime floor stays 3.0.0; recovery is immutable |
+| Resident Runtime | 3.1.55 (`0x00030137`) integration candidate; ABI1.8 service discovery preserves older application prefixes |
+| Six default application AXFs | Declared application ABI/core 1.7 |
+| Older AXFs | Earlier API prefixes remain; actual entry kind, capabilities, firmware and service semantics must still be checked |
+| Paths | `ASPEX:/`, `aspex:/` and absolute FAT paths; old `exchange:` and `workspace:` compatibility aliases |
 
-Upgrading a 2.0.3 emulator environment requires the matching Bootstrap update
-before the new Runtime can run. Save a stopped checkpoint and follow the
-[Bootstrap installation reference](../installation.md). This prerequisite is
-separate from the firmware revision check; both environments use Rev 19148.
+The current normal architecture has one original Aspex entry. `.axapp`, `.hpapp`,
+per-app stock workspaces and PPL carriers are historical distribution mechanisms,
+not prerequisites for running current AXFs. Updating Runtime does not install Bootstrap
+or create a missing native profile for another firmware revision.
 
-## Find your firmware revision
+## USB hosts
 
-The diagnostic screen displays a revision and date on its top row. With the
-calculator on, hold **ON** and press **F4** to view that screen. Record the whole
-line, such as `04/Sep/2012 Rev 17818`, and leave the diagnostics without choosing
-an update, erase or format operation. The combination is documented in the
-[HP Support discussion containing first-hand 39gII observations](https://h30434.www3.hp.com/t5/Tablets-and-Mobile-Devices-Archive-Read-Only/HP-39gII-first-impressions/m-p/5071791/highlight/true).
+| Host and target | Evidence boundary |
+|---|---|
+| Linux host + maintained Rev 19148 model | Historical 2.x MSC operations have exact receipts; each candidate must retain its own transfer/eject/reconnect receipts |
+| Windows + model or device | Standard MSC is the intended interface; complete native MSC host acceptance is pending |
+| macOS + model or device | Standard MSC is the intended interface; complete native MSC host acceptance is pending |
+| Physical calculator USB controller/flash | Requires physical transfer, durability and recovery testing; a model run is insufficient |
 
-If you already have a reliable photo or record of that line, use it. A USB
-product ID, the version of the Connectivity Kit on the PC, or the date of an
-installer file does not identify the calculator's ARM firmware.
+Host FatFs tests verify file semantics. USB/IP/model runs execute the original
+ARM OS with a modeled controller and a real host USB stack. Neither measures
+physical controller timing or proves power-loss safety on the calculator.
 
-## Why Rev 17818 is not accepted by the Rev 19148 installer
+The selected Rev 19148 or Rev 17818 original firmware identity is locked by the
+build. A USB product ID, computer-side Connectivity Kit version or an updater filename does not
+identify the calculator's supported ARM profile. Preserve the complete original
+revision information and follow [deployment](../installation.md).
 
-Aspex calls original system services and checks their exact layouts. The Rev
-19148 profile cannot be moved to another revision by changing the displayed
-number. A reliable Rev 17818 ARM image and a separately validated profile are
-still needed. The research team also needs a tested way to preserve and recover
-the current physical unit before a system write.
+Historical results remain in [2.x acceptance](../history/2.x/README.md). Their versions,
+architecture and host/device scope are not automatically inherited by a new build.
 
-HP's later Connectivity Kit contains Rev 19148, but an official firmware update
-and a verified Aspex installation are different procedures. Updating a Rev
-17818 calculator is not presently a required step for this preview.
-
-The [hardware readiness document](../hardware/readiness.md) records the image
-identities, recovery conditions, NAND mapper distinction and RTC model changes.
-The [acceptance record](../acceptance.md) identifies tested model builds.
+The complete default profile includes providers for foreground-owned computation
+tasks, read-only hardware observations and copied original values/lazy-list
+streams. They retain their own thread, ownership and profile restrictions; see
+the [service contract](../../sdk/native-services.md). Provider discovery does not
+guarantee availability. CPU frequency control, verified battery measurement and
+calendar date/time remain unavailable. Complete removal and exact stock-image
+restoration have passed matched Rev19148 model runs; physical transport and
+device admission remain separate. [Backup and recovery](backup-recovery.md)
+describes the usable user paths and remaining boundary.

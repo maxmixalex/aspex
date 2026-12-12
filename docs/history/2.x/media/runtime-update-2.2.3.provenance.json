@@ -1,0 +1,38 @@
+{
+  "schema": "aspex.curated-actual-capture.v1",
+  "description": "Files 1.0.1 confirms and installs the final Runtime 2.2.3, copied through real Linux USB Mass Storage",
+  "environment": "original Rev19148 ARM OS under maintained EmuGII",
+  "physical_device": false,
+  "runtime_version": "2.2.2 executing; 2.2.3 committed for the next invocation",
+  "source_recording": "recording",
+  "source_recording_sha256": "bf9252b22dd0100918a299c7c452db45c98a716dea3ffde97a14fae0425933a2",
+  "original_recording_seconds": 233.07518095900014,
+  "selected_received_seconds": [
+    116.0,
+    158.0
+  ],
+  "source_frames_used": 85,
+  "first_frame_sha256": "622391566ddac4e082cb028e882930741177c225f29251e8179a1c8bf538ea4b",
+  "last_frame_sha256": "870ebfc801ef778639dad4805bab42829b755a6e8a782b095e0f608c4085ad0c",
+  "lcd_crop_xywh": [
+    32,
+    156,
+    512,
+    256
+  ],
+  "output_pixels": [
+    1024,
+    512
+  ],
+  "scale": "nearest-neighbour",
+  "speed": 1.0,
+  "cuts_within_segment": false,
+  "synthesized_interface_or_results": false,
+  "file": "runtime-update-2.2.3.mp4",
+  "bytes": 41410,
+  "sha256": "dc7f5640ae75aa38ac1a0ff32c47e2427e19d77410bd83131b938e69d80e8ce6",
+  "source_session": "files-runtime-final-2.2.3-ui",
+  "target_runtime_sha256": "038513129ae2c5131cb33358714c991bd12d9fe64b6e127b6c2d34707c50927c",
+  "max_source_received_frame_interval_seconds": 0.5325193879980361,
+  "timing": "Actual received-frame intervals; held observed frames only, no interpolation"
+}

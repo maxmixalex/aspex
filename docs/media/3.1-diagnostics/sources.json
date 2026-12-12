@@ -1,0 +1,444 @@
+{
+  "schema": "aspex.selected-model-gallery.v1",
+  "physical_device": false,
+  "crop_xyxy": [
+    32,
+    156,
+    544,
+    410
+  ],
+  "scope": "Operation-selected original Rev19148 OS model LCD states; independent audit summaries, not raw execution logs. Separate runs and exact artifacts are retained below.",
+  "runs": {
+    "diagnostics-run4": {
+      "status": "PASS",
+      "physical_device": false,
+      "independent_audit_sha256": "0516b249d63d8b8bee1430b592009768471cfef683500a77c6712bb52d7aae61",
+      "auditor_sha256": "ecf83ff30d0e5218da7051f13928bf9056d3429c4b67bc7723ae752cb1d3eb30",
+      "normal_off_checkpoint_created_utc": "2026-12-07T16:27:56.544979+00:00",
+      "normal_off_checkpoint_created_utc8": "2026-12-08T00:27:56.544979+08:00",
+      "commands": 83,
+      "calls": 2070,
+      "inputs": {
+        "firmware": {
+          "file": "aspex-runtime-rev19148.sb",
+          "sha256": "e5861be16c69043bd1606926d4c331bb2c083221f77bf8bae96b83a4a9891f15"
+        },
+        "runtime": {
+          "file": "aspex-runtime.axrt",
+          "sha256": "ce73c3371358272c91b8edb3cb7c8f2687e92bd7c7569763e90df64c3d2363f5"
+        },
+        "binary": {
+          "file": "qemu-system-arm",
+          "sha256": "e5f85c1528b1110a0fbb04e19ac80c650c72a0edb58a4a132e05eef4bf27085d"
+        },
+        "binary_receipt": {
+          "file": "build-receipt.json",
+          "sha256": "219a78416440f93a663ab085fbc1caad5d6774873652af351634377b4b37e929"
+        }
+      },
+      "applications": [
+        {
+          "file": "system-information-0.1.0.axf",
+          "sha256": "6de177683a3543c2c70e12c7ddef92218e8ec50d4445e76223342ddf50d670dc",
+          "app_id": 1096305731,
+          "allocation_bytes": 20519,
+          "relocated_bytes_verified": 11384,
+          "bss_zero_bytes": 912
+        },
+        {
+          "file": "bounded-benchmark-0.1.0.axf",
+          "sha256": "2368215a50a733d7554844e47f94b6179b6022701730aaf4c56f257d1ecaa92e",
+          "app_id": 1096305732,
+          "allocation_bytes": 25751,
+          "relocated_bytes_verified": 14568,
+          "bss_zero_bytes": 2960
+        }
+      ],
+      "original_save_successful": true,
+      "cold_persistence_verified": false,
+      "post_observation_guest_writes": 0,
+      "presentation_is_hardware_fence": false,
+      "open_gates": [
+        "104-launch/52-Standard-C sequence",
+        "cold data persistence",
+        "typed original-user-data retention",
+        "full uninstall",
+        "large CAS execution",
+        "physical Rev17818"
+      ]
+    },
+    "memory-run3": {
+      "status": "PASS",
+      "physical_device": false,
+      "independent_audit_sha256": "ad71415864d835ee69e16060d61bfddaf80cd5173aa7499c076e0424a855b775",
+      "auditor_sha256": "ecf83ff30d0e5218da7051f13928bf9056d3429c4b67bc7723ae752cb1d3eb30",
+      "normal_off_checkpoint_created_utc": "2026-12-07T16:27:25.527107+00:00",
+      "normal_off_checkpoint_created_utc8": "2026-12-08T00:27:25.527107+08:00",
+      "commands": 40,
+      "calls": 664,
+      "inputs": {
+        "firmware": {
+          "file": "aspex-runtime-rev19148.sb",
+          "sha256": "e5861be16c69043bd1606926d4c331bb2c083221f77bf8bae96b83a4a9891f15"
+        },
+        "runtime": {
+          "file": "aspex-runtime.axrt",
+          "sha256": "ce73c3371358272c91b8edb3cb7c8f2687e92bd7c7569763e90df64c3d2363f5"
+        },
+        "binary": {
+          "file": "qemu-system-arm",
+          "sha256": "e5f85c1528b1110a0fbb04e19ac80c650c72a0edb58a4a132e05eef4bf27085d"
+        },
+        "binary_receipt": {
+          "file": "build-receipt.json",
+          "sha256": "219a78416440f93a663ab085fbc1caad5d6774873652af351634377b4b37e929"
+        }
+      },
+      "applications": [
+        {
+          "file": "memory-benchmark-0.1.0.axf",
+          "sha256": "e4658f877ad8257a0a0105417736735cf8c8beb729f20ddcec3f098117445b23",
+          "app_id": 1096305986,
+          "allocation_bytes": 32279,
+          "relocated_bytes_verified": 14952,
+          "bss_zero_bytes": 912
+        }
+      ],
+      "original_save_successful": true,
+      "cold_persistence_verified": false,
+      "post_observation_guest_writes": 0,
+      "presentation_is_hardware_fence": false,
+      "open_gates": [
+        "104-launch/52-Standard-C sequence",
+        "cold data persistence",
+        "typed original-user-data retention",
+        "full uninstall",
+        "large CAS execution",
+        "physical Rev17818"
+      ]
+    },
+    "standard-c-run": {
+      "status": "PASS",
+      "physical_device": false,
+      "independent_audit_sha256": "e210f9273c1837ca6333511281a32669f0864060a2e694ef289a0b0d08234c47",
+      "auditor_sha256": "ecf83ff30d0e5218da7051f13928bf9056d3429c4b67bc7723ae752cb1d3eb30",
+      "normal_off_checkpoint_created_utc": "2026-12-07T16:29:56.881326+00:00",
+      "normal_off_checkpoint_created_utc8": "2026-12-08T00:29:56.881326+08:00",
+      "commands": 27,
+      "calls": 1176,
+      "inputs": {
+        "firmware": {
+          "file": "aspex-runtime-rev19148.sb",
+          "sha256": "e5861be16c69043bd1606926d4c331bb2c083221f77bf8bae96b83a4a9891f15"
+        },
+        "runtime": {
+          "file": "aspex-runtime.axrt",
+          "sha256": "9e378979d3a4ca69f55497ee4ca350897b63ee6b10601e40c4e54d2649e1541a"
+        },
+        "binary": {
+          "file": "qemu-system-arm",
+          "sha256": "e5f85c1528b1110a0fbb04e19ac80c650c72a0edb58a4a132e05eef4bf27085d"
+        },
+        "binary_receipt": {
+          "file": "build-receipt.json",
+          "sha256": "219a78416440f93a663ab085fbc1caad5d6774873652af351634377b4b37e929"
+        }
+      },
+      "applications": [
+        {
+          "file": "standard-c-3.0.0.axf",
+          "sha256": "ab5f64a174036dd7dd2978209cdffa5ea6d9021119f7d84a3d528cda4d94ee17",
+          "app_id": 6,
+          "allocation_bytes": 42943,
+          "relocated_bytes_verified": 25616,
+          "bss_zero_bytes": 912
+        }
+      ],
+      "original_save_successful": true,
+      "cold_persistence_verified": false,
+      "post_observation_guest_writes": 0,
+      "presentation_is_hardware_fence": false,
+      "open_gates": [
+        "104-launch/52-Standard-C sequence",
+        "cold data persistence",
+        "typed original-user-data retention",
+        "full uninstall",
+        "large CAS execution",
+        "physical Rev17818"
+      ]
+    }
+  },
+  "groups": [
+    {
+      "name": "system-information",
+      "run": "diagnostics-run4",
+      "frames": [
+        {
+          "file": "diagnostics-run4/014-system-info-api-lcd-g0.png",
+          "label": "API and Runtime",
+          "sha256": "4964784d6a0c4cac00aa899af240efd074b7709e9e782258bc2827e98db14424",
+          "lcd_check": {
+            "command": 14,
+            "request_id": 366,
+            "frame_sha256": "4964784d6a0c4cac00aa899af240efd074b7709e9e782258bc2827e98db14424",
+            "packed_sha256": "2b25f0600827f3b748af63a4b41499d099bb63e7d4f1199b4c5ab2b39592410e",
+            "verified_pixels": 32512,
+            "mismatches": 0
+          }
+        },
+        {
+          "file": "diagnostics-run4/017-system-info-capacity-lcd-g0.png",
+          "label": "Separate storage capacities",
+          "sha256": "0336bd1ddc62c859b4aa985d917bdcfb979fb506669fb0ef4cdaa40c0300a406",
+          "lcd_check": {
+            "command": 17,
+            "request_id": 368,
+            "frame_sha256": "0336bd1ddc62c859b4aa985d917bdcfb979fb506669fb0ef4cdaa40c0300a406",
+            "packed_sha256": "7163495cca31477e95c2e5a30a9dbdaaa55fa67ebed738804a4a268c6cf81833",
+            "verified_pixels": 32512,
+            "mismatches": 0
+          }
+        },
+        {
+          "file": "diagnostics-run4/020-system-info-capabilities-lcd-g0.png",
+          "label": "Available and unavailable services",
+          "sha256": "bae67bfea91385f49cad719f9f27872a31ee409143504133ceb47f1ef7a7a028",
+          "lcd_check": {
+            "command": 20,
+            "request_id": 372,
+            "frame_sha256": "bae67bfea91385f49cad719f9f27872a31ee409143504133ceb47f1ef7a7a028",
+            "packed_sha256": "e697f347c13a7f5731182d3faff2b2b3fed3f644b80285483eaa9e1aa3af1575",
+            "verified_pixels": 32512,
+            "mismatches": 0
+          }
+        },
+        {
+          "file": "diagnostics-run4/023-system-info-hardware-availability-lcd-g0.png",
+          "label": "Hardware information availability",
+          "sha256": "f97a5890b29aa141cc1f067e45cdd57e818eaf3a8f66df77a62c8aca5ab053ac",
+          "lcd_check": {
+            "command": 23,
+            "request_id": 376,
+            "frame_sha256": "f97a5890b29aa141cc1f067e45cdd57e818eaf3a8f66df77a62c8aca5ab053ac",
+            "packed_sha256": "84d0e4a1159c138c37c807f04241668be8e1e153ad3ccbda18dd96ccdd76174c",
+            "verified_pixels": 32512,
+            "mismatches": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "benchmark",
+      "run": "diagnostics-run4",
+      "frames": [
+        {
+          "file": "diagnostics-run4/033-integer-result-lcd-g0.png",
+          "label": "Integer result",
+          "sha256": "00cbc7ecd7906d7e19bcba2e5a958e56b2a6a3b9c6130512aa159deea158c57c",
+          "lcd_check": {
+            "command": 33,
+            "request_id": 697,
+            "frame_sha256": "00cbc7ecd7906d7e19bcba2e5a958e56b2a6a3b9c6130512aa159deea158c57c",
+            "packed_sha256": "987a76e614533d439023df98d512c3094af12b6af0fa4a4ecbedc0e060ca3da3",
+            "verified_pixels": 32512,
+            "mismatches": 0
+          }
+        },
+        {
+          "file": "diagnostics-run4/039-float-result-lcd-g0.png",
+          "label": "Float result",
+          "sha256": "3462a988308af39db915c7e0ca62918bbcd6ba3f9be6bfb0111457a3876db584",
+          "lcd_check": {
+            "command": 39,
+            "request_id": 768,
+            "frame_sha256": "3462a988308af39db915c7e0ca62918bbcd6ba3f9be6bfb0111457a3876db584",
+            "packed_sha256": "08e3880747f163e30e1ce3078ffb3addfaa69e7db97d984e03ae8fe9494509bc",
+            "verified_pixels": 32512,
+            "mismatches": 0
+          }
+        },
+        {
+          "file": "diagnostics-run4/045-copy-result-lcd-g0.png",
+          "label": "Memory copy result",
+          "sha256": "426040ac3d08626204b6c182aa80fe4a175e600669b2486479d6e728434f6981",
+          "lcd_check": {
+            "command": 45,
+            "request_id": 839,
+            "frame_sha256": "426040ac3d08626204b6c182aa80fe4a175e600669b2486479d6e728434f6981",
+            "packed_sha256": "2668f36ba88a818d7d7b31aeb965df7c60910ab745a4400a3e629632944832e1",
+            "verified_pixels": 32512,
+            "mismatches": 0
+          }
+        },
+        {
+          "file": "diagnostics-run4/051-allocation-result-lcd-g0.png",
+          "label": "Allocation result",
+          "sha256": "181a4d123f8de7b1db6d6e3413c36098a9b3a5c345dd23358dc631194793ec4e",
+          "lcd_check": {
+            "command": 51,
+            "request_id": 1935,
+            "frame_sha256": "181a4d123f8de7b1db6d6e3413c36098a9b3a5c345dd23358dc631194793ec4e",
+            "packed_sha256": "4c62c6806a3d77a305568ef74b3e158a21da26e547061553075e96e843f0cae9",
+            "verified_pixels": 32512,
+            "mismatches": 0
+          }
+        },
+        {
+          "file": "diagnostics-run4/057-pixels-result-lcd-g0.png",
+          "label": "Pixel loop result",
+          "sha256": "6995e70e3a833558b86f81a8260295f36f729469aefe532612b79179aca95108",
+          "lcd_check": {
+            "command": 57,
+            "request_id": 1951,
+            "frame_sha256": "6995e70e3a833558b86f81a8260295f36f729469aefe532612b79179aca95108",
+            "packed_sha256": "855284ef96b6ad94bb2333def04f9af3b6843dd170885e9a8a527392f2721be2",
+            "verified_pixels": 32512,
+            "mismatches": 0
+          }
+        },
+        {
+          "file": "diagnostics-run4/063-batch-result-lcd-g0.png",
+          "label": "Batch graphics result",
+          "sha256": "38d6d289bf76503c03681cf3b9eae8771fba2c56cf0259b11f8ede47158559e8",
+          "lcd_check": {
+            "command": 63,
+            "request_id": 1967,
+            "frame_sha256": "38d6d289bf76503c03681cf3b9eae8771fba2c56cf0259b11f8ede47158559e8",
+            "packed_sha256": "0fde738e41f75b7d2db7bd9536bb2308a8bb1fa534a9402415a9506075f4a7ef",
+            "verified_pixels": 32512,
+            "mismatches": 0
+          }
+        },
+        {
+          "file": "diagnostics-run4/069-ascii-result-lcd-g0.png",
+          "label": "ASCII text result",
+          "sha256": "067b789b9b9e7f08257a6a32feaa3ea6b84a15b3f5099d6582c76e8cd7635f0e",
+          "lcd_check": {
+            "command": 69,
+            "request_id": 1983,
+            "frame_sha256": "067b789b9b9e7f08257a6a32feaa3ea6b84a15b3f5099d6582c76e8cd7635f0e",
+            "packed_sha256": "f7a8b5d8eaee12b2f276e27b1c55d2cf55157b4f202eae6a2285c7cdbfd0fb53",
+            "verified_pixels": 32512,
+            "mismatches": 0
+          }
+        },
+        {
+          "file": "diagnostics-run4/075-stock-font-result-lcd-g0.png",
+          "label": "Stock font result",
+          "sha256": "a0ad67efec0b460a05c73252188696b5ef648d37a4d79a215f69b7c55f1b5c01",
+          "lcd_check": {
+            "command": 75,
+            "request_id": 1999,
+            "frame_sha256": "a0ad67efec0b460a05c73252188696b5ef648d37a4d79a215f69b7c55f1b5c01",
+            "packed_sha256": "62d88d6e7b430384d5980fa64d290fad9c5709725e560d845ad7e7aebc021fe3",
+            "verified_pixels": 32512,
+            "mismatches": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "memory",
+      "run": "memory-run3",
+      "frames": [
+        {
+          "file": "memory-run3/017-memory-256k-result-lcd-g0.png",
+          "label": "256 KiB explicit paging result",
+          "sha256": "31c5c21cc3be7ecc59e5b378ceae81f1c55a7174d60bce7602ddf0e82452e86c",
+          "lcd_check": {
+            "command": 17,
+            "request_id": 373,
+            "frame_sha256": "31c5c21cc3be7ecc59e5b378ceae81f1c55a7174d60bce7602ddf0e82452e86c",
+            "packed_sha256": "821afd5fac411e841f7d2a0bb683b1faf2f655b708a5335b9ec7c94eeac48cb6",
+            "verified_pixels": 32512,
+            "mismatches": 0
+          }
+        },
+        {
+          "file": "memory-run3/020-memory-256k-details-lcd-g0.png",
+          "label": "256 KiB cache details",
+          "sha256": "679dca2a710863ac831facef69056129e54412147a90dc2fbb72e3845473bca9",
+          "lcd_check": {
+            "command": 20,
+            "request_id": 375,
+            "frame_sha256": "679dca2a710863ac831facef69056129e54412147a90dc2fbb72e3845473bca9",
+            "packed_sha256": "699e3f5ae1aa197d229d1964cd914a77791e3dd6ebc31d8c265fb624cda75f2b",
+            "verified_pixels": 32512,
+            "mismatches": 0
+          }
+        },
+        {
+          "file": "memory-run3/026-memory-1m-result-lcd-g0.png",
+          "label": "1 MiB explicit paging result",
+          "sha256": "674a7b2b5928d7f5d33c91c478af035f3c937e5391435a29c93c00f906bc78af",
+          "lcd_check": {
+            "command": 26,
+            "request_id": 549,
+            "frame_sha256": "674a7b2b5928d7f5d33c91c478af035f3c937e5391435a29c93c00f906bc78af",
+            "packed_sha256": "3f63a6d5581e200a3a6837d3bb758197379896490176f5a70366030b0db08f01",
+            "verified_pixels": 32512,
+            "mismatches": 0
+          }
+        },
+        {
+          "file": "memory-run3/029-memory-1m-details-lcd-g0.png",
+          "label": "1 MiB cache details",
+          "sha256": "d82316553dd4582e32379fad676c99dd4070c2bdf6f943ab28cb0b4ba6796d1b",
+          "lcd_check": {
+            "command": 29,
+            "request_id": 551,
+            "frame_sha256": "d82316553dd4582e32379fad676c99dd4070c2bdf6f943ab28cb0b4ba6796d1b",
+            "packed_sha256": "0861a07047374514cd09d1060e9f9b6564372d202b8bde2f7dec0ea6bf44aa5c",
+            "verified_pixels": 32512,
+            "mismatches": 0
+          }
+        },
+        {
+          "file": "memory-run3/032-memory-heap-trials-result-lcd-g0.png",
+          "label": "Bounded heap trials",
+          "sha256": "2a8f638993a10b33e5d4a3fa7e256b408ae76637ea8f46059a2143f65354d220",
+          "lcd_check": {
+            "command": 32,
+            "request_id": 593,
+            "frame_sha256": "2a8f638993a10b33e5d4a3fa7e256b408ae76637ea8f46059a2143f65354d220",
+            "packed_sha256": "244eef252b14e1e603b532010ff0b4a87f72dad8b23de58bbcd21a8d70ee5d0e",
+            "verified_pixels": 32512,
+            "mismatches": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "standard-c",
+      "run": "standard-c-run",
+      "frames": [
+        {
+          "file": "standard-c-run/014-standard-c-run13-lcd.png",
+          "label": "Private and public counter 13",
+          "sha256": "2676ff5c6a98a8ccd1cb4cabdac3a7a751e3ab9fc399468f81b5bd7c32c2341e",
+          "lcd_check": {
+            "command": 14,
+            "request_id": 644,
+            "frame_sha256": "2676ff5c6a98a8ccd1cb4cabdac3a7a751e3ab9fc399468f81b5bd7c32c2341e",
+            "packed_sha256": "0e92426f1741d8ff4a6cfa7ff206866900e51e93b9c69b212282715012b4a6c2",
+            "verified_pixels": 32512,
+            "mismatches": 0
+          }
+        },
+        {
+          "file": "standard-c-run/017-standard-c-run14-lcd.png",
+          "label": "Private and public counter 14",
+          "sha256": "c3181d3c77a8947dfdaba442a78b96fa68454e8bd1035cd4609a9c8ef96e763a",
+          "lcd_check": {
+            "command": 17,
+            "request_id": 935,
+            "frame_sha256": "c3181d3c77a8947dfdaba442a78b96fa68454e8bd1035cd4609a9c8ef96e763a",
+            "packed_sha256": "8f69e57b13670c9c6d906f0aead2725bd85c953e87754e3ec3330a8607c773f9",
+            "verified_pixels": 32512,
+            "mismatches": 0
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,186 @@
+{
+  "schema": "aspex.benchmark-model-observations.v1",
+  "run": "benchmark-graphics-30113-run",
+  "original_os_revision": 19148,
+  "original_os_model": true,
+  "physical_device": false,
+  "completed_commands": 79,
+  "normal_off_completed": true,
+  "runtime_sha256": "576fbd6e6b38bc049ebfd000bad591ef0b88013c50187c75d393cc7fcba6e8a0",
+  "benchmark_axf_sha256": "8ffffd7af9227cd721a26d10ca646aa251e78bf9083f344f1d2489f153854b19",
+  "benchmark_elf_sha256": "11fd3289a1c85821ee701b3d14bf8aee958a766b2c7391712eb1feb871530e75",
+  "benchmark_source_sha256": "7add7bf59d5651538f2480863137569ed1c60b2c5af84a331c3125e03ee3abfe",
+  "counter_domain": "Guest hardware timer, nominal 1 MHz; includes workload polling and observation effects.",
+  "physical_calibration": false,
+  "physical_speedup_claim": false,
+  "closed_record_checks": {
+    "raw_measurement_reads": 8,
+    "compared_lcd_pixels": 1040384,
+    "pixel_mismatches": 0,
+    "normal_usb_readbacks": 2,
+    "application_register_preservation": true,
+    "compared_pixels_unit": "2x displayed RGB pixels",
+    "logical_pixels_per_frame": 32512
+  },
+  "measurements": [
+    {
+      "work": 0,
+      "name": "Integer math",
+      "completed": 16384,
+      "unit": "iterations",
+      "elapsed_guest_nominal_us": 94066,
+      "checksum": 4165470357,
+      "raw_measurement_sha256": "19874fb258dc67710b7409bac35651d1adc34fd0eef007cbb9c25e20b18e6a97"
+    },
+    {
+      "work": 1,
+      "name": "Decimal math",
+      "completed": 4096,
+      "unit": "iterations",
+      "elapsed_guest_nominal_us": 115877,
+      "checksum": 1073032785,
+      "raw_measurement_sha256": "e15416c602a9ceebb491c3396bdd16897b178b6050ee21eab90596f009c41953"
+    },
+    {
+      "work": 2,
+      "name": "Memory copy",
+      "completed": 524288,
+      "unit": "bytes",
+      "elapsed_guest_nominal_us": 105055,
+      "checksum": 65280,
+      "raw_measurement_sha256": "81a01442faff199c0096d68558900c528e287b0e6c44ec4e63eb60d284d272a3"
+    },
+    {
+      "work": 3,
+      "name": "Memory blocks",
+      "completed": 256,
+      "unit": "blocks",
+      "elapsed_guest_nominal_us": 2059871,
+      "checksum": 8448,
+      "raw_measurement_sha256": "26f62880baa778f8d869187beaf7c6c5d69cae79d0b5f44abd6c4425156c4b51"
+    },
+    {
+      "work": 4,
+      "name": "Pixels",
+      "completed": 8192,
+      "unit": "pixels",
+      "elapsed_guest_nominal_us": 46247,
+      "checksum": 0,
+      "raw_measurement_sha256": "309a0131f6844f390de3aaf6cf5fb60ad91c1a5604be102843504b305ceafdf8"
+    },
+    {
+      "work": 5,
+      "name": "Image draw",
+      "completed": 8192,
+      "unit": "pixels",
+      "elapsed_guest_nominal_us": 33824,
+      "checksum": 0,
+      "raw_measurement_sha256": "0185fcc581dda6a85dd17acf005b8fab3c9a232e406ceb4c00588e77189efc35"
+    },
+    {
+      "work": 6,
+      "name": "Simple text",
+      "completed": 256,
+      "unit": "characters",
+      "elapsed_guest_nominal_us": 25321,
+      "checksum": 0,
+      "raw_measurement_sha256": "c1701d3d03c93980a56e3425bd41c3ea1e8eb156e876ecbc2ad9c30ec70ab283"
+    },
+    {
+      "work": 7,
+      "name": "System text",
+      "completed": 256,
+      "unit": "characters",
+      "elapsed_guest_nominal_us": 54538,
+      "checksum": 1536,
+      "raw_measurement_sha256": "7fc80540a9a0223cd024f504d090d95d0255c98816d842b7f9f944376ddfddcb"
+    }
+  ],
+  "frames": [
+    {
+      "work": 0,
+      "png_sha256": "ab4850850d170dc53fc36f80f443a6dcab88e89b30ef9bf4faef36a6f4449071",
+      "packed_sha256": "60c462aa62d29a72114b6242c501edaf89a89b4bc94b3d7d715f2b68ceabc403",
+      "lcd_pixels_different_from_g0": 0,
+      "compared_pixels": 130048,
+      "decoded_gray_sha256": "60ee3e2cd463ba53d70580e80c522daad7ff602f9256b989f45eeba67bc593f3"
+    },
+    {
+      "work": 1,
+      "png_sha256": "ac5093b86b41b77be865a5090ac9027326f82ccac64abf79ad25472d6267391e",
+      "packed_sha256": "0c704ca6af5d62358e546c39de731c3b96f9e33d41f1daf314724a7aec229276",
+      "lcd_pixels_different_from_g0": 0,
+      "compared_pixels": 130048,
+      "decoded_gray_sha256": "e4161c4c1eff2bdd78ea0cf3ef44821cf3482aa7acb8b56d6c9cb46f2b10b715"
+    },
+    {
+      "work": 2,
+      "png_sha256": "c38fa6bd4f8cbb339a54777b42c273a97d44f19f145abf8bcd2921e42d773d7e",
+      "packed_sha256": "fadb4f38eef01100e47bde0d0cd0e2ece12a3f181b313ab36c53d3a2d952cf47",
+      "lcd_pixels_different_from_g0": 0,
+      "compared_pixels": 130048,
+      "decoded_gray_sha256": "c444f9a768d51f041f4649b7545fbafdfdf7dbd1611f960770f60c87ef7b8605"
+    },
+    {
+      "work": 3,
+      "png_sha256": "7e06a4f7d370243bb417d539723558f892d4de3462304c6181d00f4928b2764f",
+      "packed_sha256": "7a55a09e39d0a529ae7a456e27d3b861d972c3926aab534e8c7bcb3e0a038400",
+      "lcd_pixels_different_from_g0": 0,
+      "compared_pixels": 130048,
+      "decoded_gray_sha256": "d61eeed5b978a8f1d5adda515441872dfbfe06581743e903824216e818e4f495"
+    },
+    {
+      "work": 4,
+      "png_sha256": "bcaca6258209e4f8918cec018f4ed0c46cdb978c1513838ac3b0e4ceaa0d45d1",
+      "packed_sha256": "d7dda510d52f616708c8399d52e23ff212a93d004978ee78afd5139a9f29241f",
+      "lcd_pixels_different_from_g0": 0,
+      "compared_pixels": 130048,
+      "decoded_gray_sha256": "e9e4b1ebd28d2144bd364c53680142addee7eec4c29f6737351da6e3ea3549f0"
+    },
+    {
+      "work": 5,
+      "png_sha256": "5dbcccfe3d12c3b22212bb2ca717bcc7b7910b82b78aa3f77612065830bfb697",
+      "packed_sha256": "ed24df8e6f85b1ba115ade19b0dae080e13e7b236aa0522c15572dde8302b9b4",
+      "lcd_pixels_different_from_g0": 0,
+      "compared_pixels": 130048,
+      "decoded_gray_sha256": "870095a942db9c3c4381e340767992acc52c6d7610940b305ebb8e27f97e9e79"
+    },
+    {
+      "work": 6,
+      "png_sha256": "d8f346c56e6c8f3d505860a296b7a96f16c8ae4400de14594340bc8c0029f543",
+      "packed_sha256": "c40ae129a6f8fe6efc62e5836e19fa5acfc5f343bcf5978ae004e0a5d657f7fb",
+      "lcd_pixels_different_from_g0": 0,
+      "compared_pixels": 130048,
+      "decoded_gray_sha256": "7e388a572830c1d6ac9e4904cb52770409154601ba272974be5c9f7c00dd0630"
+    },
+    {
+      "work": 7,
+      "png_sha256": "544adc257fafe1c6fd2bc42029be5efe6a55613f33c9cfa4288bda9f2671cbac",
+      "packed_sha256": "6ddf4247c99a40fc147609ec10c759da1d1e1badc40743c80a38343054e477db",
+      "lcd_pixels_different_from_g0": 0,
+      "compared_pixels": 130048,
+      "decoded_gray_sha256": "48f90f5ec865410d46effdbedf8020ae3904cfd223681fe7d852214319322f32"
+    }
+  ],
+  "visual_review": {
+    "reviewed_result_pages": 8,
+    "reviewed_detail_pages": 1,
+    "clipping": false,
+    "striped_grays": false,
+    "labels_values_softkeys_legible": true
+  },
+  "published_captures": [
+    {
+      "file": "../media/3.1-benchmark-counter/integer-result.png",
+      "source": "017-benchmark-0-lcd.png",
+      "sha256": "ab4850850d170dc53fc36f80f443a6dcab88e89b30ef9bf4faef36a6f4449071",
+      "unchanged": true
+    },
+    {
+      "file": "../media/3.1-benchmark-counter/timer-details.png",
+      "source": "020-benchmark-timer-details-lcd.png",
+      "sha256": "3d4e2fc1eba0ca5c291e08bd3e2d23618344447cb90fbd5194ff113b3896d99a",
+      "unchanged": true
+    }
+  ]
+}

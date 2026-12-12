@@ -1,0 +1,57 @@
+{
+  "schema": "aspex.model-media-render.v1",
+  "source_manifest_sha256": "4f36a98aeb676d8244d102ffe0e3b963d831d64eb96fdfa748eb8cbae01feb33",
+  "renderer_sha256": "bb852cc4d581daf783eae56d8dbf560c5450a1088d08c7845d144eb3bd1d41d5",
+  "pillow_version": "13.0.0",
+  "lcd_pixels": [
+    256,
+    127
+  ],
+  "scale": 2,
+  "sampling": "nearest-neighbor; no changes inside the LCD",
+  "timing": "selected operation states, fixed 2500 ms holds; not capture timing",
+  "gif_rgb_pixels_verified": true,
+  "physical_device": false,
+  "video": {
+    "encoder": "ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
+    "command": [
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-nostdin",
+      "-n",
+      "-framerate",
+      "2/5",
+      "-i",
+      "{output}/video-frames/%02d.png",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "slow",
+      "-crf",
+      "18",
+      "-pix_fmt",
+      "yuv420p",
+      "-r",
+      "10",
+      "-movflags",
+      "+faststart",
+      "{output}/shell-tour.mp4"
+    ],
+    "scope": "compressed viewing copy; exact RGB pixels are in PNG/GIF"
+  },
+  "artifacts": {
+    "overview.png": {
+      "bytes": 12060,
+      "sha256": "285f92cfc5543f90eb86d901f513deadca237f48b54cfb5ef20ae18dc9527478"
+    },
+    "shell-tour.gif": {
+      "bytes": 40456,
+      "sha256": "ef6c47f7bfe6f8896e1a373d831f5b86b1d2b8ddde157568d15025700cc76d2d"
+    },
+    "shell-tour.mp4": {
+      "bytes": 102696,
+      "sha256": "1f1c39137d3a546ed2522d322a6879a299bb1b6e57dd764dab80d39367f0ac8c"
+    }
+  }
+}

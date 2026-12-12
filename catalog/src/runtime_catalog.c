@@ -1,3 +1,4 @@
+#include "stock_profile.h"
 #include "ax_catalog_runtime.h"
 
 _Static_assert(AX_CATALOG_WORKSPACE_TLV == AXL_METADATA_CATALOG_PRIVATE,
@@ -7,7 +8,7 @@ static ax_status workspace_read(void* app, const char* name, const void** data, 
   uint32_t count = 0;
   int32_t status = ax_catalog_workspace_read(app, name, data, &count);
   *bytes = (ax_u32)count;
-  return status;
+  return status == AX_CATALOG_NOT_FOUND ? AX_E_NOT_FOUND : status;
 }
 static ax_status workspace_replace(void* app, const char* name, const void* data, ax_u32 bytes) {
   return ax_catalog_workspace_replace(app, name, data, bytes);
@@ -32,7 +33,7 @@ static int32_t sync_entry(void* unused, const struct axl_catalog_entry* entry) {
    * contract. Remove any row created by an older Runtime while retaining
    * its AXF journal, code banks and app data. */
   if (m->h.entry_kind != AXL_ENTRY_GUI)
-    return ax_catalog_remove(entry->record.app_id, &result);
+    return ax_catalog_loader_status(ax_catalog_remove(entry->record.app_id, &result));
   const struct ax_catalog_info info = {entry->record.app_id,
                                        entry->record.version,
                                        entry->record.state == AXL_RECORD_ACTIVE ? AX_CATALOG_ENABLED
@@ -42,17 +43,17 @@ static int32_t sync_entry(void* unused, const struct axl_catalog_entry* entry) {
                                        m->display_name_bytes,
                                        m->encoded,
                                        m->encoded_bytes};
-  return ax_catalog_upsert(&info, &result);
+  return ax_catalog_loader_status(ax_catalog_upsert(&info, &result));
 }
 int32_t ax_catalog_sync_one(const struct axl_io* io, const struct ax_api* api, uint32_t id) {
   if (!io || !api || !id)
-    return AX_CATALOG_ARGUMENT;
+    return AXL_E_ARGUMENT;
   struct axl_catalog_entry entry = {0};
   uint32_t file;
   int32_t status = axl_find(io, id, &entry.record, &file);
   if (status == AXL_E_NOTFOUND) {
     struct ax_catalog_result result;
-    return ax_catalog_remove(id, &result);
+    return ax_catalog_loader_status(ax_catalog_remove_resolved(id, &result));
   }
   if (status)
     return status;
@@ -65,7 +66,7 @@ int32_t ax_catalog_sync_one(const struct axl_io* io, const struct ax_api* api, u
 }
 int32_t ax_catalog_sync(const struct axl_io* io, const struct ax_api* api) {
   if (!io || !api)
-    return AX_CATALOG_ARGUMENT;
+    return AXL_E_ARGUMENT;
   int32_t status = axl_enumerate(io, api, sync_entry, 0);
   if (status)
     return status;
@@ -82,7 +83,7 @@ int32_t ax_catalog_sync(const struct axl_io* io, const struct ax_api* api) {
     status = axl_find(io, id, &record, &file);
     if (status == AXL_E_NOTFOUND) {
       struct ax_catalog_result result;
-      status = ax_catalog_remove(id, &result);
+      status = ax_catalog_loader_status(ax_catalog_remove_resolved(id, &result));
       if (status)
         return status;
       if (n > ax_catalog_stock_count())
@@ -95,8 +96,8 @@ int32_t ax_catalog_sync(const struct axl_io* io, const struct ax_api* api) {
 void ax_catalog_return_home(void) {
   void* m = ax_catalog_stock_manager();
   if (m)
-    ((int (*)(void*, const void*))0x10B5AFu)(m, 0);
+    ((int (*)(void*, const void*))AX_STOCK(APP_RETURN_HOME))(m, 0);
   void* surface = ax_catalog_stock_surface();
   if (surface)
-    ((void (*)(void*, uint32_t))0x1A7163u)(surface, 0);
+    ((void (*)(void*, uint32_t))AX_STOCK(REDRAW))(surface, 0);
 }

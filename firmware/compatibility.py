@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only Rev19148 ARM image/profile check. This is not a hardware unlock.
+"""Read-only revision-specific ARM image/profile check. Not a hardware unlock.
 
 The immutable fingerprints identify the supported original service layout in a
 stock or generated Aspex image. They do not authenticate third-party code or
@@ -13,14 +13,17 @@ import hashlib
 import json
 import struct
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TypedDict, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from firmware.host_load import find_host_load
 from firmware.sb_gate import GateReport, inspect
 from tools.json_data import int_value, list_value, load_object, object_value, str_value
 
 PROFILE = Path(__file__).resolve().parent / "profiles/rev19148.json"
+PROFILES = {19148: PROFILE, 17818: PROFILE.with_name("rev17818.json")}
 
 
 class Fingerprint(TypedDict):
@@ -69,13 +72,22 @@ class FirmwareIdentity(TypedDict):
     security_scope: str
 
 
-def load_profile() -> Profile:
+def profile_path(revision: int = 19148) -> Path:
+    try:
+        return PROFILES[revision]
+    except KeyError as error:
+        raise ValueError(f"Unsupported original firmware revision: {revision}") from error
+
+
+def load_profile(revision: int = 19148) -> Profile:
     """Validate fields consumed by the adapter while retaining descriptive fields."""
-    profile = load_object(PROFILE)
+    profile = load_object(profile_path(revision))
     for key in ("name", "original_sb_sha256"):
         str_value(profile[key], key)
     for key in ("revision", "hvmi_virtual_base"):
         int_value(profile[key], key)
+    if profile["revision"] != revision:
+        raise ValueError("Profile filename and declared revision disagree")
     for value in list_value(profile["fingerprints"], "fingerprints"):
         item = object_value(value, "fingerprint")
         for key in ("role", "section", "sha256"):
@@ -91,26 +103,52 @@ def load_profile() -> Profile:
     return cast(Profile, profile)
 
 
-def check(data: bytes) -> FirmwareIdentity:
-    profile = load_profile()
-    gate: GateReport = {}
-    sections = inspect(data, gate)
-    if set(sections) != {"host", "hvmi", "rsrc"}:
-        raise ValueError("Not a supported ARM system image")
+def profile_bytes(
+    sections: Mapping[str, bytes],
+    gate: GateReport,
+    base: int,
+    section: str,
+    address: int,
+    size: int,
+) -> bytes:
+    """Resolve a profile's virtual range without treating host code as HVMI."""
+    if section == "host":
+        offset = find_host_load(gate, address, size).offset(address, size)
+    elif section == "hvmi":
+        if size <= 0 or not base <= address < address + size <= base + len(sections[section]):
+            raise ValueError("Profile range lies outside HVMI")
+        offset = address - base
+    else:
+        raise ValueError("Unsupported profile section")
+    chunk = sections[section][offset : offset + size]
+    if len(chunk) != size:
+        raise ValueError("Profile range lies outside its declared section")
+    return chunk
+
+
+def _check_profile(
+    data: bytes, sections: Mapping[str, bytes], gate: GateReport, profile: Profile
+) -> FirmwareIdentity:
     base = profile["hvmi_virtual_base"]
-    revision_offset = 0x3E433C - base
-    if len(sections["hvmi"]) < revision_offset + 4:
-        raise ValueError("ARM firmware revision location is absent")
-    revision = struct.unpack_from("<I", sections["hvmi"], revision_offset)[0]
+    locations = [item for item in profile["fingerprints"] if item["role"] == "stock_revision_word"]
+    if len(locations) != 1 or locations[0]["bytes"] != 4:
+        raise ValueError("Profile must identify exactly one original revision word")
+    location = locations[0]
+    revision = struct.unpack(
+        "<I",
+        profile_bytes(sections, gate, base, location["section"], location["virtual_address"], 4),
+    )[0]
     if revision != profile["revision"]:
         raise ValueError(
-            f"Rev19148 profile mismatch: its revision location contains {revision:#x}; this does not identify the revision of an unknown image"
+            f"Rev{profile['revision']} profile mismatch: its revision location contains "
+            f"{revision:#x}; this does not identify the revision of an unknown image"
         )
     verified: list[str] = []
     for item in profile["fingerprints"]:
-        offset = item["virtual_address"] - base
-        chunk = sections[item["section"]][offset : offset + item["bytes"]]
-        if len(chunk) != item["bytes"] or hashlib.sha256(chunk).hexdigest() != item["sha256"]:
+        chunk = profile_bytes(
+            sections, gate, base, item["section"], item["virtual_address"], item["bytes"]
+        )
+        if hashlib.sha256(chunk).hexdigest() != item["sha256"]:
             raise ValueError("Unsupported original service layout: " + item["role"])
         verified.append(item["role"])
     integration_variants: list[IntegrationVariant] = []
@@ -119,8 +157,9 @@ def check(data: bytes) -> FirmwareIdentity:
         after = bytes.fromhex(patch["after_hex"])
         if not before or len(before) != len(after):
             raise ValueError("Invalid integration patch profile: " + patch["role"])
-        offset = patch["virtual_address"] - base
-        chunk = sections[patch["section"]][offset : offset + len(before)]
+        chunk = profile_bytes(
+            sections, gate, base, patch["section"], patch["virtual_address"], len(before)
+        )
         if chunk == before:
             variant = "original"
         elif chunk == after:
@@ -139,7 +178,9 @@ def check(data: bytes) -> FirmwareIdentity:
     return {
         "profile": profile["name"],
         "revision": revision,
-        "profile_sha256": hashlib.sha256(PROFILE.read_bytes()).hexdigest(),
+        "profile_sha256": hashlib.sha256(
+            profile_path(profile["revision"]).read_bytes()
+        ).hexdigest(),
         "image_sha256": digest,
         "image_bytes": len(data),
         "exact_original_image": digest == profile["original_sb_sha256"],
@@ -151,12 +192,37 @@ def check(data: bytes) -> FirmwareIdentity:
     }
 
 
+def check(data: bytes, *, revision: int | None = None) -> FirmwareIdentity:
+    """Require a complete known profile; a matching revision word is not enough."""
+    gate: GateReport = {}
+    sections = inspect(data, gate)
+    if set(sections) != {"host", "hvmi", "rsrc"}:
+        raise ValueError("Not a supported ARM system image")
+    if revision is not None:
+        return _check_profile(data, sections, gate, load_profile(revision))
+    digest = hashlib.sha256(data).hexdigest()
+    profiles = [load_profile(value) for value in PROFILES if profile_path(value).is_file()]
+    for profile in profiles:
+        if profile["original_sb_sha256"] == digest:
+            return _check_profile(data, sections, gate, profile)
+    matches: list[FirmwareIdentity] = []
+    for profile in profiles:
+        try:
+            matches.append(_check_profile(data, sections, gate, profile))
+        except ValueError:
+            continue
+    if len(matches) != 1:
+        raise ValueError("Image does not uniquely match a complete supported firmware profile")
+    return matches[0]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", type=Path, required=True)
+    parser.add_argument("--revision", type=int, choices=tuple(PROFILES))
     args = parser.parse_args()
     try:
-        result = check(args.image.read_bytes())
+        result = check(args.image.read_bytes(), revision=args.revision)
     except (ValueError, KeyError, AssertionError) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2))

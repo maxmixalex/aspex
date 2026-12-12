@@ -1,0 +1,25 @@
+{
+  "status": "passed",
+  "scope": "Optional SDK graphics/template example budget regression",
+  "base_math_commit": "d5f0d87",
+  "budget_bytes": 51200,
+  "before_loader_request_bytes": 62263,
+  "loader_request_bytes": 48503,
+  "image_bss_bytes": 40280,
+  "stack_bytes": 8192,
+  "peak_heap_bytes": 0,
+  "maximum_stack_written_bytes": 1596,
+  "arm_runs": 14,
+  "axf_sha256": "f1aaea7a9d659aa6637bb91156e273f047c481bd2ae120bcae272d7abda206a3",
+  "elf_sha256": "2e33387a75fdbedcb3c97b1b651bff7407b4ab1bc359891579096a9937b455aa",
+  "source_sha256": {
+    "sdk/examples/optional-libraries/main.c": "be7c5b45f0d2f50067185cf095624f540c541ab8a981d9cb400f6db418faf41e",
+    "sdk/examples/optional-libraries/manifest.json": "044fbf17975f995fdfefd776ffc4ef275e1f0f7d98260ae0aa94788286bb7c7b",
+    "sdk/examples/optional-libraries/tests/check_optional_arm.py": "06844afcd1f7043a677dd4fd0518b12b9b8d9ab97310e057a823d1a0e31315e9"
+  },
+  "shared_document_painter": true,
+  "legacy_template_painter_linked": false,
+  "cas_exporter_linked": false,
+  "original_os_execution": false,
+  "physical_device_acceptance": false
+}

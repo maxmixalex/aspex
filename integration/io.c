@@ -1,9 +1,9 @@
 #include "internal.h"
 #include "stock_storage.h"
-static const char names[][16] = {"",          "AX6STG.axf", "AX6A0.axf", "AX6A1.axf", "AX6C0.dat",
-                                 "AX6C1.dat", "AX6B0.axf",  "AX6B1.axf", "AX6D0.dat", "AX6D1.dat",
-                                 "AX6E0.axf", "AX6E1.axf",  "AX6F0.dat", "AX6F1.dat", "AX6G0.axf",
-                                 "AX6G1.axf", "AX6H0.dat",  "AX6H1.dat"};
+static const char names[][sizeof("AX6STG.axf")] = {
+    "",          "AX6STG.axf", "AX6A0.axf", "AX6A1.axf", "AX6C0.dat", "AX6C1.dat",
+    "AX6B0.axf", "AX6B1.axf",  "AX6D0.dat", "AX6D1.dat", "AX6E0.axf", "AX6E1.axf",
+    "AX6F0.dat", "AX6F1.dat",  "AX6G0.axf", "AX6G1.axf", "AX6H0.dat", "AX6H1.dat"};
 static int32_t file_open(void* user, uint32_t file, int write) {
   ax_u16 name[16];
   ax_u32 i = 0;

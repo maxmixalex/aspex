@@ -1,0 +1,176 @@
+{
+  "status": "PASS",
+  "original_os_execution": false,
+  "physical_hardware_execution": false,
+  "core_changes": false,
+  "phase_version": "0x00010003",
+  "build_receipt_sha256": "3234e3b18e4b453c94527dd3b0fa4e6dd05e206d2109cd9444545efcd3c68ea5",
+  "host": {
+    "case_count": 173,
+    "oracle": "110-digit Decimal power/harmonic series; independently integrated Euler Gamma integral; exact Fraction/factorial identities",
+    "sanitizers": [
+      "address",
+      "undefined"
+    ],
+    "report_sha256": "0704873f7b23e4dde54106620695f8e384115471ef6ffbae25750a156702ce6e"
+  },
+  "actual_arm_special": {
+    "case_count": 60,
+    "heap_budgets": [
+      32768,
+      49152
+    ],
+    "engine_peak_bytes": 12805,
+    "overlapping_api_peak_bytes": 143248,
+    "stack_reserved_bytes": 16384,
+    "stack_written_bytes": 2784,
+    "zero_owners": true,
+    "leaf_failure_modes": [
+      "missing",
+      "zero read",
+      "payload corruption",
+      "close failure"
+    ],
+    "explicit_leaf_open_tracking": true,
+    "report_sha256": "d911801e22d5d7d3a16d2c2d8db58b3c3b79dcde65057dfa54cef5b8419d579b",
+    "elf_sha256": "e8b46e51c14185d2182db5f8da376bb5e80a65a0c2c4b9c5ff51b0be051cd983"
+  },
+  "engine_regression": {
+    "checks": 3140,
+    "allocation_failure_positions": 329,
+    "status": "passed"
+  },
+  "display_regression": {
+    "checks": 1385,
+    "allocation_failures": 26,
+    "maximum_peak": 42189
+  },
+  "limit_regression": {
+    "host_cases": 130,
+    "arm_cases": 56,
+    "host_report_sha256": "3f8900f316a29c3e7d0845de1acb5e65dce88332ee880f393029f64c51eb9949",
+    "arm_report_sha256": "bd7bfb7ec5b724e0f7d594865d559ba966a8112cf8ce1a491cb02433b577a5d2"
+  },
+  "general_capacity": {
+    "cases": 59,
+    "report_sha256": "71f966a5558fc2a3359984802d4a0f2226e984c1dbeaacd744b090cdf38e4c17"
+  },
+  "tested_engine": {
+    "format": 1,
+    "firmware_revision": 19148,
+    "module_version": 196865,
+    "image_bytes": 105072,
+    "bss_bytes": 11448,
+    "entry_offset": 0,
+    "reloc_count": 1672,
+    "file_bytes": 111824,
+    "crc32": 1847766472,
+    "sha256": "29480af710cb28895148bf64ce2707bbcc1308fb5d9aea40d8058c8784ad113b",
+    "allocation_bytes": 116527,
+    "elf_sha256": "af624319991af85792e105259eaca1ef37b980f13e45c0d835a94e9858bc593f"
+  },
+  "leaves": {
+    "math-erf": {
+      "format": 1,
+      "firmware_revision": 19148,
+      "module_version": 196865,
+      "image_bytes": 7824,
+      "bss_bytes": 8,
+      "entry_offset": 0,
+      "reloc_count": 3,
+      "file_bytes": 7900,
+      "crc32": 3912303391,
+      "sha256": "807f3c5f55fdfc4694ce6afec05d1407d0bdda0cc5e759e35389eceb2a66cb3c",
+      "allocation_bytes": 7839,
+      "elf_sha256": "fbda75d4d83d921411c6d43ab6b8be7c2870d74fe0d3bab4a5d1c38f4087e3aa",
+      "allocation_pages": 2,
+      "undefined_symbols": [],
+      "heap_or_Eigen_imports": []
+    },
+    "math-erfc": {
+      "format": 1,
+      "firmware_revision": 19148,
+      "module_version": 196865,
+      "image_bytes": 7824,
+      "bss_bytes": 8,
+      "entry_offset": 0,
+      "reloc_count": 3,
+      "file_bytes": 7900,
+      "crc32": 15147194,
+      "sha256": "794c2249d8ba6d4260fe0f7df41134bbf25b86dbf881c1f55117ebb06a4d2a81",
+      "allocation_bytes": 7839,
+      "elf_sha256": "da16d113144b638e23890ba4864c1e7ba3648be4e13150f69cbf10f8cc2b6547",
+      "allocation_pages": 2,
+      "undefined_symbols": [],
+      "heap_or_Eigen_imports": []
+    },
+    "math-jn": {
+      "format": 1,
+      "firmware_revision": 19148,
+      "module_version": 196865,
+      "image_bytes": 19480,
+      "bss_bytes": 8,
+      "entry_offset": 0,
+      "reloc_count": 7,
+      "file_bytes": 19572,
+      "crc32": 1328285999,
+      "sha256": "90d00a541998a011eb6bc4926756a6627120ce4c96ca2f88aff506fb9413b505",
+      "allocation_bytes": 19495,
+      "elf_sha256": "0090989dbbd998d8adaaa3f9225579647e0dded88f9847a5d80e61244e8bdd6b",
+      "allocation_pages": 5,
+      "undefined_symbols": [],
+      "heap_or_Eigen_imports": []
+    },
+    "math-yn": {
+      "format": 1,
+      "firmware_revision": 19148,
+      "module_version": 196865,
+      "image_bytes": 19480,
+      "bss_bytes": 8,
+      "entry_offset": 0,
+      "reloc_count": 7,
+      "file_bytes": 19572,
+      "crc32": 2297504238,
+      "sha256": "5de9fc59d28b70aa4cbfa1b6c2f5ead67420fab937ba6eeb00d2c40568d673ca",
+      "allocation_bytes": 19495,
+      "elf_sha256": "23663491c02dd00483e8f9e46e24da3cadbd7025c2241f44cacbadc51423e1cd",
+      "allocation_pages": 5,
+      "undefined_symbols": [],
+      "heap_or_Eigen_imports": []
+    },
+    "math-tgamma": {
+      "format": 1,
+      "firmware_revision": 19148,
+      "module_version": 196865,
+      "image_bytes": 9536,
+      "bss_bytes": 8,
+      "entry_offset": 0,
+      "reloc_count": 9,
+      "file_bytes": 9636,
+      "crc32": 3347646827,
+      "sha256": "ddebe81234d820a8612b020511bb81924e6c10b82c237c081b945f0b9f4fbde7",
+      "allocation_bytes": 9551,
+      "elf_sha256": "537bf071788e66db208a0d4d805982a74534e764959f39814efd2bf064cb403e",
+      "allocation_pages": 3,
+      "undefined_symbols": [],
+      "heap_or_Eigen_imports": []
+    }
+  },
+  "display_retained_link": {
+    "format": 1,
+    "firmware_revision": 19148,
+    "module_version": 196865,
+    "image_bytes": 106456,
+    "bss_bytes": 11448,
+    "entry_offset": 0,
+    "reloc_count": 1718,
+    "file_bytes": 113392,
+    "crc32": 1703113421,
+    "sha256": "e4ca0e4519655306f3211ca5bddbf7a75990bfe0b025aae1dfc6fd7de4dd4897",
+    "allocation_bytes": 117911,
+    "elf_sha256": "85a4c53fbe9f808bce93cf2cf2ca48e26c39a899c184ec75857639321b5c81be",
+    "display_retained_by_linker": true,
+    "production_ui_calls": false
+  },
+  "limits": "Actual ARM with synthetic public API provider; phase10006 unified product and original-OS admission require a new matched build/run. Explicit numeric overlays are not transparent VM."
+}

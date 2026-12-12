@@ -1,0 +1,19 @@
+{
+  "abi": 65544,
+  "min_core": 65544,
+  "apps": [{
+    "artifact": "sync-progress-3.1.0",
+    "source": "main.c",
+    "name": "SYNC_PROGRESS",
+    "display_name": "Background tasks",
+    "description": "Caller-owned queue, semaphore and event bits with two computation workers and an explicitly owned periodic notifier.",
+    "app_id": 1096307534,
+    "app_version": 196864,
+    "capabilities": 147746,
+    "stack_bytes": 16384,
+    "heap_bytes": 0,
+    "entry_kind": "gui",
+    "standard_c": true,
+    "sdk_libraries": ["uikit", "sync"]
+  }]
+}

@@ -1,0 +1,119 @@
+{
+  "schema": "aspex.public.runtime-profile-acceptance.v1",
+  "physical_device": false,
+  "experimental_profile": "arm-thumb-v5tej",
+  "default_profile": "arm",
+  "default_profile_changed": false,
+  "runtime": {
+    "module_version": 196873,
+    "file_bytes": 127496,
+    "sha256": "11700f0fadad3832fc42f01d5e2ccb98700c2dc40e1c36f3567e4f6993cca5ed",
+    "image_bytes": 123208,
+    "bss_bytes": 456,
+    "elf_sha256": "3dd88c2cef3b22533e44fb515c9eb7291f0f38db6eff56c6f6b1477b72b55ffd"
+  },
+  "bootstrap_raw_request_bytes": 127503,
+  "bootstrap_pages_4096": 32,
+  "previous_default_runtime": {
+    "version": 196870,
+    "file_bytes": 164416,
+    "sha256": "c0e42652ac0bdf694d1b03b01a473ed03fe4902ab8b833e4d2aaac1739d6b76f",
+    "bootstrap_pages_4096": 41
+  },
+  "update": {
+    "status": "PASS",
+    "commands": 32,
+    "calls": 562,
+    "audit_sha256": "014407199b28829af098d54900ae9c9326960a7a4fba61700aabc51ba2760a76",
+    "plan_sha256": "e8f75c6445d083448c49fe06efc7f2e6e43142516f7ccfe653ef214a6e69eb11"
+  },
+  "cold": {
+    "status": "PASS",
+    "commands": 51,
+    "calls": 718,
+    "display_requests": 29,
+    "audit_sha256": "1df44ce6312b7de960210d326a4023ee3d438ba14c23614e2ec75028076a2f83",
+    "plan_sha256": "0ac9ff06f2368dbf5bf1d1050ccc15dd0e6effcbe60b2ed0fd99ce534df1237c",
+    "wire_records": 418132,
+    "state_counts": {
+      "11700f0fadad3832fc42f01d5e2ccb98700c2dc40e1c36f3567e4f6993cca5ed": {
+        "ARM": 582,
+        "Thumb": 105
+      }
+    },
+    "lcd_scaled_pixels_each": [
+      130048,
+      130048,
+      130048
+    ],
+    "applications": 2,
+    "separate_nested_returns": true,
+    "heap_snapshots": [
+      {
+        "command": 7,
+        "original_allocation_count": 170,
+        "pool0_not_locked_pages": 33
+      },
+      {
+        "command": 25,
+        "original_allocation_count": 171,
+        "pool0_not_locked_pages": 33
+      },
+      {
+        "command": 29,
+        "original_allocation_count": 178,
+        "pool0_not_locked_pages": 22
+      },
+      {
+        "command": 34,
+        "original_allocation_count": 183,
+        "pool0_not_locked_pages": 32
+      },
+      {
+        "command": 38,
+        "original_allocation_count": 190,
+        "pool0_not_locked_pages": 21
+      },
+      {
+        "command": 43,
+        "original_allocation_count": 183,
+        "pool0_not_locked_pages": 32
+      },
+      {
+        "command": 46,
+        "original_allocation_count": 184,
+        "pool0_not_locked_pages": 32
+      }
+    ],
+    "file_bytes": 17,
+    "file_sha256": "2c969db5e5efbfbdaf66a6d89abbf74deea587d63e6c087f2e2f6559467b2998",
+    "normal_original_off": true,
+    "nand_sha256": "b1308bf71e2c74d67a9f89b5d7dd36fa91555cdd6c64cc5393d2dbf814469e91",
+    "compressed_nand_sha256": "5de34b7c8d428ff2ce5db27d90d9813d38b13d464603c6acb936875dfebf49d0"
+  },
+  "audit_revision": {
+    "schema": "aspex.private.audit-revision.v1",
+    "initial_auditor_sha256": "31516d107b47eab56e54fe4b7b3dae4163d1085f928955af7796419b48bf5cba",
+    "initial_helper_sha256": "d56bc4f8af4eb88d0a2cfff225bacef17a06e9bd5e6b30956ba5dddcb2047643",
+    "new_helper_sha256": "12c421b95fd8f7398a3ac8337ea0275b323ce660bda2c6e8407e20605add5446",
+    "new_auditor_sha256": "dbf6aa502635b67141c47cfba2de95903c5a10d0a9ec4fea964b8953dee0e3af",
+    "reason": "Original helper treated duplicate enclosing Runtime annotations on file_app_entry as additional invocation owners. Actual invocation owner is ax_boot_call. New helper still rejects two real matching invocation owners and requires each annotation to match its one enclosing invocation.",
+    "guest_run_changed": false,
+    "plan_changed": false,
+    "readiness_conditions_changed": false,
+    "negative_cases": [
+      "wrong_entry_state",
+      "wrong_return_state",
+      "missing_all_thumb_entries",
+      "duplicate_real_owner",
+      "altered_enclosing_annotation",
+      "missing_real_owner"
+    ]
+  },
+  "limits": [
+    "No physical-device acceptance, calibrated speed claim, final-candidate long sequence or large CAS execution.",
+    "Allocation counts include original-system allocations; application-owner closure is not total system leak freedom.",
+    "The separate memory-admission experiment is not enabled in this Runtime.",
+    "A later build or combined profile needs its own applicable acceptance."
+  ]
+}

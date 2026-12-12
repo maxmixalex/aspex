@@ -1,0 +1,255 @@
+"""Separately admitted read-only diagnostics for one existing interrupted job."""
+
+from __future__ import annotations
+
+from contextlib import ExitStack
+from dataclasses import dataclass
+from pathlib import Path
+
+from aspex_manager import ownership
+from aspex_manager.inspection import MAX_LOADER_LOG, Selection, validate_loader
+from aspex_manager.recovery import bounded_file
+from firmware.compatibility import profile_path
+from tools.json_data import decode_object, object_value, str_value
+from tools.model_deploy_journal import MAX_SPAN, Journal, canonical, sha
+from tools.usb_journal import EventJournal
+from tools.windows_backup import digest_string
+from tools.windows_deploy_admission import SOURCE_FILES as DEPLOYMENT_SOURCES
+from tools.windows_transaction_directory import WindowsDirectory, require_windows
+from tools.windows_updater import Endpoint
+from tools.windows_updater_diagnostic import DRIVES, capture
+from tools.windows_updater_transaction import RETURN_MARKER
+from tools.windows_updater_worker import UnconfirmedWorkerExitError
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE_FILES = tuple(
+    sorted(
+        {
+            *DEPLOYMENT_SOURCES,
+            "aspex_manager/updater_diagnostic.py",
+            "tools/windows_updater_diagnostic.py",
+        }
+    )
+)
+REQUESTS = [{"drive": tag, "start_sector": 0, "sector_count": 4} for tag in DRIVES]
+
+
+def source_identity() -> str:
+    return sha(canonical({name: sha((ROOT / name).read_bytes()) for name in SOURCE_FILES}))
+
+
+@dataclass(frozen=True)
+class DiagnosticSelection:
+    document: dict[str, object]
+    endpoint: Endpoint
+    bindings: dict[str, str]
+    job_sha256: str
+    state_sha256: str
+
+
+def select(
+    raw: bytes,
+    expected_sha256: str,
+    config: bytes,
+    exit_review: bytes,
+    loader_receipt: bytes,
+    loader_log: bytes,
+) -> DiagnosticSelection:
+    if not 0 < len(raw) <= 65536 or sha(raw) != digest_string(expected_sha256):
+        raise ValueError("Independent diagnostic permission SHA differs")
+    document = decode_object(raw)
+    if (
+        document.get("schema") != "aspex.windows.system-read-diagnostic-permit.v1"
+        or document.get("operation") != "read-system-first-block-autosense"
+        or document.get("predeployment_authorized") is not True
+        or document.get("revision") != 17818
+        or document.get("firmware_writes_permitted") is not False
+        or document.get("return_command_permitted") is not False
+        or document.get("requests") != REQUESTS
+        or document.get("diagnostic_source_sha256") != source_identity()
+        or document.get("config_sha256") != sha(config)
+        or document.get("owner_exit_review_sha256") != sha(exit_review)
+    ):
+        raise ValueError("This is not the reviewed fixed read-only diagnostic scope")
+    job_sha256 = digest_string(document.get("job_sha256"))
+    state_sha256 = digest_string(document.get("state_sha256"))
+    fields = object_value(document.get("endpoint"))
+    if set(fields) != {"path", "instance_sha256", "port_sha256"}:
+        raise ValueError("Exact original endpoint fields required")
+    endpoint = Endpoint(
+        str_value(fields["path"]),
+        digest_string(fields["instance_sha256"]),
+        digest_string(fields["port_sha256"]),
+    )
+    endpoint.validate()
+    bindings = {
+        name: digest_string(value)
+        for name, value in object_value(document.get("job_bindings")).items()
+    }
+    if (
+        bindings.get("device_instance_sha256") != endpoint.instance_sha256
+        or bindings.get("physical_port_sha256") != endpoint.port_sha256
+        or bindings.get("physical_profile_sha256") != sha(profile_path(17818).read_bytes())
+        or bindings.get("loader_receipt_sha256") != sha(loader_receipt)
+        or bindings.get("loader_log_sha256") != sha(loader_log)
+        or any(
+            bindings.get(name) in (None, "0" * 64)
+            for name in (
+                "device_instance_sha256",
+                "physical_port_sha256",
+                "storage_identity_sha256",
+                "fixed_updater_loader_sha256",
+                "backup_raw_sha256",
+                "base_sha256",
+                "target_sha256",
+                "transport_source_sha256",
+            )
+        )
+    ):
+        raise ValueError("Diagnostic identity differs from the immutable original job")
+    review = decode_object(exit_review)
+    if (
+        review.get("schema") != "aspex.windows.worker-exit-review.v1"
+        or review.get("job_sha256") != job_sha256
+        or review.get("state_sha256") != state_sha256
+        or review.get("worker_exit_confirmed") is not True
+        or review.get("uninterrupted_connection_required") is not True
+        or review.get("evidence_kind") not in ("manager-owner-exit", "host-process-exit")
+        or digest_string(review.get("evidence_sha256")) == "0" * 64
+    ):
+        raise ValueError("Independent previous-worker exit review required before USB")
+    # The review is independently selected evidence, not a deduction from
+    # failed/waiting UI flags or a claim of a device-side session nonce.
+    validate_loader(
+        Selection(
+            Path("diagnostic-permission"),
+            expected_sha256,
+            17818,
+            endpoint.port_sha256,
+            bindings["backup_raw_sha256"],
+            bindings["base_sha256"],
+            loader_sha256=bindings["fixed_updater_loader_sha256"],
+        ),
+        loader_receipt,
+        loader_log,
+    )
+    return DiagnosticSelection(document, endpoint, bindings, job_sha256, state_sha256)
+
+
+def run(
+    permit_path: Path,
+    permit_sha256: str,
+    config_path: Path,
+    journal_path: Path,
+    output_path: Path,
+    exit_review_path: Path,
+    loader_results: Path,
+) -> dict[str, object]:
+    if ownership._RETAINED_DEPLOYMENTS:
+        raise OSError("A previous USB worker still retains its owners")
+    config_raw = bounded_file(config_path, 65536)
+    receipt = bounded_file(loader_results / "load-receipt.json", 65536)
+    loader_log = bounded_file(loader_results / "run.jsonl", MAX_LOADER_LOG)
+    exit_review = bounded_file(exit_review_path, 65536)
+    permit_raw = bounded_file(permit_path, 65536)
+    selected = select(
+        permit_raw,
+        permit_sha256,
+        config_raw,
+        exit_review,
+        receipt,
+        loader_log,
+    )
+    if (
+        Path(str_value(selected.document.get("output_directory"))).resolve()
+        != output_path.resolve()
+    ):
+        raise ValueError("Use the one independently selected diagnostic output directory")
+    config = decode_object(config_raw)
+    if config.get("schema") != "aspex.windows.deployment-input.v1":
+        raise ValueError("Original deployment configuration required")
+    base = bounded_file(Path(str_value(config.get("base_image"))), MAX_SPAN)
+    target = bounded_file(Path(str_value(config.get("target_image"))), MAX_SPAN)
+    require_windows()
+    with ExitStack() as owners:
+        directory = owners.enter_context(WindowsDirectory(journal_path, create=False))
+        names = directory.names()
+        if RETURN_MARKER in names:
+            raise ValueError("A return was already reserved; this diagnostic is not permitted")
+        journal = Journal.load(
+            directory, base, target, selected.bindings, selected.job_sha256, context="windows"
+        )
+        state_name = f"state-{journal.state.generation:08d}.json"
+        state_raw = directory.read(state_name)
+        job_raw = directory.read("job.json")
+        if (
+            sha(state_raw) != selected.state_sha256
+            or journal.state.complete
+            or not journal.state.pending
+            or journal.state.generation != 1
+            or journal.state.cursor != 0
+        ):
+            raise ValueError("Only the independently reviewed first pending intent is diagnostic")
+        output = owners.enter_context(WindowsDirectory(output_path, create=True))
+        trace = EventJournal(output_path)
+        output.publish("diagnostic-permit.json", permit_raw)
+        output.publish("owner-exit-review.json", exit_review)
+        output.publish("load-receipt.json", receipt)
+        output.publish("loader-run.jsonl", loader_log)
+
+        def check() -> None:
+            if (
+                directory.names() != names
+                or directory.read("job.json") != job_raw
+                or directory.read(state_name) != state_raw
+            ):
+                raise OSError("Original journal changed; diagnostic stopped")
+            output.names()
+
+        try:
+            check()
+            result = capture(
+                selected.endpoint,
+                selected.bindings["storage_identity_sha256"],
+                output,
+                trace,
+                check,
+            )
+            check()
+            reopened = Journal.load(
+                directory, base, target, selected.bindings, selected.job_sha256, context="windows"
+            )
+            if reopened.state.digest != journal.state.digest:
+                raise OSError("Original journal state changed during diagnostics")
+        except UnconfirmedWorkerExitError as error:
+            ownership.retain_owners(error, owners, (directory, output))
+            raise
+        except BaseException as error:
+            output.publish(
+                "failure.json",
+                canonical(
+                    {
+                        "success": False,
+                        "job_sha256": selected.job_sha256,
+                        "error": str(error),
+                        "actual_device_writes": False,
+                        "return_command_sent": False,
+                        "safe_to_disconnect_established": False,
+                    }
+                ),
+            )
+            trace.seal()
+            raise
+        result.update(
+            {
+                "job_sha256": selected.job_sha256,
+                "state_sha256": selected.state_sha256,
+                "permit_sha256": permit_sha256,
+                "source_sha256": selected.document["diagnostic_source_sha256"],
+                "original_transport_source_sha256": selected.bindings["transport_source_sha256"],
+                "ram_session_nonce_proven": False,
+                "event_log": trace.seal(),
+            }
+        )
+        output.publish("result.json", canonical(result))
+        return result

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Integrate an independently built Aspex Runtime into the Rev19148 image.
+"""Integrate a revision-bound Aspex Bootstrap into its exact original image.
 
 The original image is supplied by its owner. The existing pager provides the
-Runtime's read-only pages, while applications remain separate AXF files.
+Bootstrap's read-only pages. Replaceable Runtime and AXF images use ordinary
+allocations; appending Bootstrap does not give those files transparent paging.
 """
 
 from __future__ import annotations
@@ -17,9 +18,12 @@ from pathlib import Path
 from elftools.elf.elffile import ELFFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from bootstrap.build import verify_embedded_scope
 from catalog.tools.build_hooks import catalog_build_hooks, verify_catalog_profile
 from firmware.compatibility import check as check_compatibility
 from firmware.compatibility import load_profile
+from firmware.host_load import HostLoad, find_host_load
+from firmware.layout import image_layout
 from firmware.sb_gate import GateReport, aes, crc_mpeg, inspect
 from tools.json_data import int_value, list_value, load_object, object_value, str_value
 
@@ -88,11 +92,18 @@ def build(
     save()
     try:
         data = original.read_bytes()
-        assert sha(data) == ORIGINAL_SHA, "Only pinned Rev19148 original is supported"
         old_gate: GateReport = {}
         old = inspect(data, old_gate)
         original_compatibility = check_compatibility(data)
-        profile = load_profile()
+        revision = original_compatibility["revision"]
+        profile = load_profile(revision)
+        binding = image_layout(revision)
+        assert sha(data) == binding.original_sha256, "The exact original firmware input is required"
+        base = binding.hvmi_base
+        addon_va = binding.addon_address
+        old_page_end = binding.original_page_end
+        maximum_page_end = binding.maximum_page_end
+        bound_literals = binding.bound_literals
         assert all(
             item["variant"] == "original"
             for item in original_compatibility["verified_integration_variants"]
@@ -100,12 +111,22 @@ def build(
         headers = old_gate["sections"]
         assert [s["name"] for s in headers] == ["host", "hvmi", "rsrc"]
         h_host, h_hv, h_rsrc = headers
-        assert BASE + len(old["hvmi"]) == ADDON_VA
+        assert base + len(old["hvmi"]) == addon_va
         assert h_host["file_offset"] == 0xC0 and h_hv["file_offset"] == 0x23000
         manifest = load_object(build_dir / "build.json")
+        assert int_value(manifest.get("stock_revision", 19148)) == revision, (
+            "Bootstrap and original firmware revisions differ"
+        )
+        assert manifest["original_firmware_sha256"] == binding.original_sha256
+        if revision != 19148:
+            assert (
+                manifest.get("compatibility_profile_sha256")
+                == original_compatibility["profile_sha256"]
+            ), "Bootstrap must bind the complete selected firmware profile"
         addon = (build_dir / "addon.bin").read_bytes()
         assert addon and sha(addon) == manifest["binary_sha256"]
         assert sha((build_dir / "addon.elf").read_bytes()) == manifest["elf_sha256"]
+        report.update(verify_embedded_scope(build_dir, manifest, addon, revision))
         for rel, digest in object_value(manifest.get("sources", {}), "build sources").items():
             path = (source_root / rel).resolve()
             assert path.is_relative_to(source_root.resolve()), ("source outside project", rel)
@@ -114,7 +135,7 @@ def build(
         with (build_dir / "addon.elf").open("rb") as f:
             elf = ELFFile(f)
             assert elf.header["e_machine"] == "EM_ARM" and elf.elfclass == 32 and elf.little_endian
-            assert elf.header["e_entry"] == ADDON_VA
+            assert elf.header["e_entry"] == addon_va
             for elf_section in elf.iter_sections():
                 if elf_section["sh_flags"] & 2 and elf_section["sh_size"]:
                     assert not elf_section["sh_flags"] & 1, (
@@ -123,12 +144,12 @@ def build(
                     )
                     assert elf_section["sh_type"] != "SHT_NOBITS"
                     assert (
-                        ADDON_VA
+                        addon_va
                         <= elf_section["sh_addr"]
                         < elf_section["sh_addr"] + elf_section["sh_size"]
-                        <= ADDON_VA + len(addon)
+                        <= addon_va + len(addon)
                     )
-                    begin = elf_section["sh_addr"] - ADDON_VA
+                    begin = elf_section["sh_addr"] - addon_va
                     assert addon[begin : begin + elf_section["sh_size"]] == elf_section.data()
                     allocated.append(
                         {
@@ -141,12 +162,12 @@ def build(
                     elf_section["sh_type"] not in ("SHT_REL", "SHT_RELA")
                     or elf_section["sh_size"] == 0
                 )
-        page_end = align(ADDON_VA + len(addon), 0x1000)
-        assert OLD_PAGE_END <= page_end <= MAX_PAGE_END, (
+        page_end = align(addon_va + len(addon), 0x1000)
+        assert old_page_end <= page_end <= maximum_page_end, (
             "Core exceeds existing paged coarse-table extent"
         )
         # 0xEC462 rounds the paged VA range to 1 MiB; six tables remain sufficient.
-        old_tables = align(OLD_PAGE_END - 0x100000, 0x100000) // 0x100000
+        old_tables = align(old_page_end - 0x100000, 0x100000) // 0x100000
         new_tables = align(page_end - 0x100000, 0x100000) // 0x100000
         assert old_tables == new_tables == 6
         # The existing last hvmi page includes 0xA40 bytes of file padding and
@@ -155,17 +176,19 @@ def build(
         # tag outside the code extent; do not mistake the 0xA50 virtual-page
         # remainder for entirely usable file space.
         gap_bytes = h_rsrc["file_offset"] - 16 - (h_hv["file_offset"] + len(old["hvmi"]))
-        assert gap_bytes == 0xA40
+        assert gap_bytes == binding.original_gap_bytes
         if layout not in ("auto", "preserve", "expand"):
             raise ValueError("Unknown image layout")
         preserve_layout = layout == "preserve" or (layout == "auto" and len(addon) <= gap_bytes)
         if preserve_layout:
-            assert align(len(addon), 16) <= gap_bytes, "Bootstrap exceeds original 0xA40 file gap"
+            assert align(len(addon), 16) <= gap_bytes, (
+                "Bootstrap exceeds the original image file gap"
+            )
             new_hv_len = align(len(old["hvmi"]) + len(addon), 16)
             new_rsrc_offset, new_image_size = h_rsrc["file_offset"], len(data)
-            assert page_end == OLD_PAGE_END
+            assert page_end == old_page_end
         else:
-            new_hv_len = page_end - BASE
+            new_hv_len = page_end - base
             new_rsrc_offset = align(h_hv["file_offset"] + new_hv_len + 16, 0x1000)
             new_image_size = new_rsrc_offset + len(old["rsrc"]) + 32
         keys, keyoff = struct.unpack_from("<HH", data, 40)
@@ -194,14 +217,17 @@ def build(
             aes(data[h_host["file_offset"] : h_host["file_offset"] + host_extent], dek, old_iv)
         )
         load14 = old_gate["commands"][14]
-        assert load14["opcode"] == "LOAD" and load14["args"][:2] == ["0xe8000", "0xf76e"]
+        assert load14["opcode"] == "LOAD" and load14["args"][:2] == [
+            hex(base),
+            hex(binding.resident_load_bytes),
+        ]
         command_off = load14["file_offset"] - h_host["file_offset"]
         payload_off = command_off + 16
-        for va in BOUND_LITERALS:
-            before, after = struct.pack("<I", OLD_PAGE_END), struct.pack("<I", page_end)
+        for va in bound_literals:
+            before, after = struct.pack("<I", old_page_end), struct.pack("<I", page_end)
             checked_patch(
                 hvmi,
-                va - BASE,
+                va - base,
                 before,
                 after,
                 "original MMU/pager upper bound",
@@ -211,7 +237,7 @@ def build(
             )
             checked_patch(
                 host,
-                payload_off + va - BASE,
+                payload_off + va - base,
                 before,
                 after,
                 "same bound in resident LOAD14 overlay",
@@ -239,15 +265,15 @@ def build(
             for name, value in object_value(manifest["entry_points"], "entry_points").items()
         }
         for key in ("aspex_identifier_entry", "aspex_rebind_entry"):
-            assert ADDON_VA <= entries[key] < ADDON_VA + len(addon)
+            assert addon_va <= entries[key] < addon_va + len(addon)
         veneers = [
             (
-                0x12F418,
+                binding.identifier_entry,
                 bytes.fromhex("30b5051c1e4c2168"),
                 bytes.fromhex("004b1847") + struct.pack("<I", entries["aspex_identifier_entry"]),
             ),
             (
-                0x12F446,
+                binding.rebind_entry,
                 bytes.fromhex("30b5051c144c21680b88"),
                 bytes.fromhex("014b1847c046") + struct.pack("<I", entries["aspex_rebind_entry"]),
             ),
@@ -255,7 +281,7 @@ def build(
         for va, before, after in veneers:
             checked_patch(
                 hvmi,
-                va - BASE,
+                va - base,
                 before,
                 after,
                 "C03 identifier/rebind entry with replayed stock prologue",
@@ -268,12 +294,13 @@ def build(
             for value in list_value(manifest.get("stock_patches", []), "stock_patches")
         ]
         if catalog_patches:
-            verify_catalog_profile(old["hvmi"], BASE)
+            verify_catalog_profile(old["hvmi"], base, revision=revision)
             assert catalog_patches == catalog_build_hooks(
                 {
                     name: int_value(value, "symbol")
                     for name, value in object_value(manifest["symbols"], "symbols").items()
-                }
+                },
+                revision=revision,
             ), "Catalog patch specification changed"
             for patch in catalog_patches:
                 va = int_value(patch["virtual_address"], "virtual_address")
@@ -283,7 +310,7 @@ def build(
                 )
                 checked_patch(
                     hvmi,
-                    va - BASE,
+                    va - base,
                     before,
                     after,
                     str_value(patch["role"], "role"),
@@ -292,19 +319,53 @@ def build(
                     virtual_address=va,
                 )
         integration_patches = profile["integration_patches"]
+        resident_loads: dict[int, HostLoad] = {}
+        resident_allowed: set[int] = set()
         for integration_patch in integration_patches:
-            assert integration_patch["section"] == "hvmi"
             va = integration_patch["virtual_address"]
+            before = bytes.fromhex(integration_patch["before_hex"])
+            after = bytes.fromhex(integration_patch["after_hex"])
+            if integration_patch["section"] == "hvmi":
+                target, offset, patch_section = hvmi, va - base, "hvmi"
+            elif integration_patch["section"] == "host":
+                load = find_host_load(old_gate, va, len(before))
+                target, offset, patch_section = host, load.offset(va, len(before)), "host-clear"
+                resident_loads[load.command_index] = load
+                resident_allowed.update(range(offset, offset + len(before)))
+            else:
+                raise ValueError("Unsupported integration patch section")
             checked_patch(
-                hvmi,
-                va - BASE,
-                bytes.fromhex(integration_patch["before_hex"]),
-                bytes.fromhex(integration_patch["after_hex"]),
+                target,
+                offset,
+                before,
+                after,
                 integration_patch["role"],
                 changes,
-                section="hvmi",
+                section=patch_section,
                 virtual_address=va,
             )
+        for load in resident_loads.values():
+            before_command = host[load.command_offset : load.command_offset + 16]
+            updated_command = bytearray(before_command)
+            struct.pack_into(
+                "<I",
+                updated_command,
+                12,
+                crc_mpeg(host[load.payload_offset : load.payload_offset + load.padded_bytes]),
+            )
+            checksum_command(updated_command)
+            checked_patch(
+                host,
+                load.command_offset,
+                before_command,
+                updated_command,
+                "Resident LOAD normal CRC and command checksum",
+                changes,
+                section="host-clear",
+                command_index=load.command_index,
+            )
+            resident_allowed.add(load.command_offset)
+            resident_allowed.update(range(load.command_offset + 12, load.command_offset + 16))
         hvmi.extend(addon)
         hvmi.extend(bytes(new_hv_len - len(hvmi)))
         result = bytearray(new_image_size)
@@ -337,21 +398,22 @@ def build(
         assert new["rsrc"] == old["rsrc"]
         # The complete rebind descriptor table is 341 entries plus its empty
         # name sentinel. Older image receipts checked only a 327-entry prefix.
-        table_off, table_len = 0x3E01DC - BASE, 342 * 36
+        table_off, table_len = binding.descriptor_address - base, 342 * 36
         assert (
             new["hvmi"][table_off : table_off + table_len]
             == old["hvmi"][table_off : table_off + table_len]
         )
-        allowed_hv = {va - BASE + i for va, before, after in veneers for i in range(len(after))}
-        allowed_hv.update(va - BASE + i for va in BOUND_LITERALS for i in range(4))
+        allowed_hv = {va - base + i for va, before, after in veneers for i in range(len(after))}
+        allowed_hv.update(va - base + i for va in bound_literals for i in range(4))
         allowed_hv.update(
-            int_value(p["virtual_address"], "virtual_address") - BASE + i
+            int_value(p["virtual_address"], "virtual_address") - base + i
             for p in catalog_patches
             for i in range(len(bytes.fromhex(str_value(p["after_hex"], "after_hex"))))
         )
         allowed_hv.update(
-            p["virtual_address"] - BASE + i
+            p["virtual_address"] - base + i
             for p in integration_patches
+            if p["section"] == "hvmi"
             for i in range(len(bytes.fromhex(p["after_hex"])))
         )
         hv_diffs = [
@@ -361,14 +423,15 @@ def build(
         host_diffs = [
             i for i, (a, b) in enumerate(zip(old["host"], new["host"], strict=True)) if a != b
         ]
-        allowed_host = {payload_off + va - BASE + i for va in BOUND_LITERALS for i in range(4)}
+        allowed_host = {payload_off + va - base + i for va in bound_literals for i in range(4)}
         allowed_host.update({command_off, *range(command_off + 12, command_off + 16)})
+        allowed_host.update(resident_allowed)
         assert set(host_diffs) <= allowed_host
         assert len(new_gate["commands"]) == len(old_gate["commands"])
         for i, (previous, candidate) in enumerate(
             zip(old_gate["commands"], new_gate["commands"], strict=True)
         ):
-            if i != 14:
+            if i not in {14, *resident_loads}:
                 assert previous == candidate
             else:
                 assert all(
@@ -388,7 +451,7 @@ def build(
             assert checked_tag[0] == (0x5A + sum(checked_tag[1:])) & 255
             end = offsets[i + 1] - 16 if i < 2 else len(result) - 32
             assert section["file_offset"] + struct.unpack_from("<I", checked_tag, 8)[0] * 16 == end
-        image = out / "aspex-runtime-rev19148.sb"
+        image = out / f"aspex-runtime-rev{revision}.sb"
         image.write_bytes(result)
         candidate_compatibility = check_compatibility(bytes(result))
         assert all(
@@ -404,6 +467,12 @@ def build(
             builder_sha256=sha(Path(__file__).read_bytes()),
             build_receipt_sha256=sha((build_dir / "build.json").read_bytes()),
             gate_sha256=sha((Path(__file__).resolve().parent / "sb_gate.py").read_bytes()),
+            host_load_resolver_sha256=sha(
+                (Path(__file__).resolve().parent / "host_load.py").read_bytes()
+            ),
+            compatibility_checker_sha256=sha(
+                (Path(__file__).resolve().parent / "compatibility.py").read_bytes()
+            ),
             addon_sha256=sha(addon),
             addon_bytes=len(addon),
             allocated_elf_sections=allocated,
@@ -417,12 +486,13 @@ def build(
             compatibility_profile_sha256=original_compatibility["profile_sha256"],
             original_compatibility=original_compatibility,
             candidate_compatibility=candidate_compatibility,
-            appended_va=ADDON_VA,
-            addon_end=ADDON_VA + len(addon),
+            appended_va=addon_va,
+            addon_end=addon_va + len(addon),
             page_end=page_end,
-            maximum_page_end=MAX_PAGE_END,
-            maximum_addon_bytes=MAX_PAGE_END - ADDON_VA,
-            original_gap_budget=0xA40,
+            maximum_page_end=maximum_page_end,
+            maximum_addon_bytes=maximum_page_end - addon_va,
+            original_gap_budget=binding.original_gap_bytes,
+            stock_revision=revision,
             paged_coarse_tables_before=old_tables,
             paged_coarse_tables_after=new_tables,
             original_hvmi_changed_offsets=hv_diffs,
@@ -446,7 +516,7 @@ def build(
             ],
         )
         save()
-        assert sha(original.read_bytes()) == ORIGINAL_SHA
+        assert sha(original.read_bytes()) == binding.original_sha256
         return report
     except Exception as exc:
         report.update(status="failed", failure=repr(exc))
@@ -460,7 +530,7 @@ def main() -> None:
         "--original",
         type=Path,
         required=True,
-        help="Original HP Rev19148 firmware.sb (SHA-256 is checked)",
+        help="Exact supported original HP firmware.sb (revision and SHA-256 are checked)",
     )
     p.add_argument("--build-dir", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)

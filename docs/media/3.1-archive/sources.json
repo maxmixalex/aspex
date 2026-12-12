@@ -1,0 +1,128 @@
+{
+  "schema": "aspex.selected-model-gallery.v1",
+  "physical_device": false,
+  "crop_xyxy": [
+    32,
+    156,
+    544,
+    410
+  ],
+  "scope": "Operation-selected original Rev19148 OS model LCD states from the independently audited archive-v2 export. No physical-device, live-frame-rate or full-uninstall claim. Original files, archive payloads, firmware, NAND and full journals are private.",
+  "runs": {
+    "archive-v2-export-run2": {
+      "status": "PASS",
+      "physical_device": false,
+      "independent_audit_sha256": "acaf2a16e15caa09e5b4b2b7801eb486ddfd41711e212cab5ce84c21647bfe0f",
+      "auditor_sha256": "b9980a5c2e12ca0f58503f01992c9245829241ce2388ce7435f5c2dbff1c5af4",
+      "commands": 14,
+      "calls": 2254,
+      "source_commit": "b386cb621f672491ccba947069e817438ec1c9d1",
+      "inputs": {
+        "firmware": {
+          "file": "aspex-runtime-rev19148.sb",
+          "sha256": "e5861be16c69043bd1606926d4c331bb2c083221f77bf8bae96b83a4a9891f15"
+        },
+        "seed": {
+          "file": "nand.bin.gz",
+          "sha256": "2ea61865be1fa4ff866ae36d1ddb451ca3170265f49d61e5e1ff3421c08fae21"
+        },
+        "runtime": {
+          "file": "aspex-runtime.axrt",
+          "sha256": "9e378979d3a4ca69f55497ee4ca350897b63ee6b10601e40c4e54d2649e1541a"
+        },
+        "binary": {
+          "file": "qemu-system-arm",
+          "sha256": "e5f85c1528b1110a0fbb04e19ac80c650c72a0edb58a4a132e05eef4bf27085d"
+        },
+        "binary_receipt": {
+          "file": "build-receipt.json",
+          "sha256": "219a78416440f93a663ab085fbc1caad5d6774873652af351634377b4b37e929"
+        }
+      },
+      "helper": {
+        "file": "aspex-original-archive-v2.axf",
+        "sha256": "5b8b8d93f7ce3ca78923b746f5a3b05444146598ec7dc273efc88771066dd730",
+        "version": 196609,
+        "relocated_bytes_verified": 13264,
+        "bss_zero_bytes": 7408
+      },
+      "original_save_successful": true,
+      "cold_persistence_verified": false,
+      "post_observation_guest_writes": 0,
+      "native_archive": {
+        "stream_sha256": "2c45bf5a6ae1a9d588521df763ae15c97861a1bc924d65aae9631bc96f02a7c0",
+        "stream_bytes": 830059,
+        "frame_count": 482,
+        "original_file_count": 89,
+        "archived_original_files": 88,
+        "unresolved_lfn_observations": 1,
+        "alias_observations": 1,
+        "scope_kind": "original-current-directory-pattern",
+        "raw_directory_end_proven": false,
+        "opened_handle_to_raw_slot_proven": false,
+        "conversion_authorized": false
+      },
+      "original_source_reads": 299,
+      "original_source_bytes": 514390,
+      "original_raw_slot_calls": 1543,
+      "fat_tree": {
+        "files": 28,
+        "directories": 14,
+        "file_bytes": 3825867,
+        "manifest_sha256": "eb14c02a3068c152a8371338366ad72b74f51fc1cded383bb8516b5c047d4ebb",
+        "raw_fat_metadata_preserved": false
+      },
+      "external_backup_receipt_sha256": "385225325a41d8e56994d1c4d1bb7effb024ceedac12b6bd0a7714e68eb87dbe",
+      "host_dma": {
+        "transfers": 1498,
+        "alternate_staging_spans": 1105,
+        "all_live_ranges_independently_reconstructed": true
+      },
+      "normal_off_checkpoint_raw_sha256": "fbfb1e59570f72764a45c1922c235037672ffb3f7ae761b1b7a7763403a6a104",
+      "normal_off_checkpoint_gzip_sha256": "cbea2ba702761c262723804365dfe1d5139f43da2e4933bf41d16cafc10c6ca8",
+      "open_gates": [
+        "new typed original-user-data sentinel retention",
+        "original handle-to-raw-slot identity",
+        "complete raw directory enumeration",
+        "full uninstall",
+        "stock object reconstruction",
+        "physical Rev17818"
+      ],
+      "prior_run": "archive-v2-export-run remains FAILED: device completion succeeded; host staging overlap prevented external validation; no ordinary OFF",
+      "normal_off_checkpoint_created_utc": "2026-12-07T17:39:08.065517+00:00",
+      "normal_off_checkpoint_created_utc8": "2026-12-08T01:39:08.065517+08:00"
+    }
+  },
+  "groups": [
+    {
+      "name": "original-archive",
+      "run": "archive-v2-export-run2",
+      "frames": [
+        {
+          "file": "archive-v2-export-run2/004-archive-menu-actual-lcd.png",
+          "label": "Archive menu after the one-time cold startup request",
+          "sha256": "8a7fc393ed0a3a2902585574ce02f74e9cf3f5a9290520dba55581361b19fb6f",
+          "lcd_check": {
+            "command": 4,
+            "frame_sha256": "8a7fc393ed0a3a2902585574ce02f74e9cf3f5a9290520dba55581361b19fb6f",
+            "packed_sha256": "f8f1b968e4298fed033eb52ba2d899d63411d1081a0162039672c028d330d6ef",
+            "verified_pixels": 32512,
+            "mismatches": 0
+          }
+        },
+        {
+          "file": "archive-v2-export-run2/008-archive-result-actual-lcd.png",
+          "label": "Completed device export; host copy/verify follows",
+          "sha256": "7060174b84b6176c9ade95e5084ebf77cc9d41e94c7803dcdab75c0e16f2d7de",
+          "lcd_check": {
+            "command": 8,
+            "frame_sha256": "7060174b84b6176c9ade95e5084ebf77cc9d41e94c7803dcdab75c0e16f2d7de",
+            "packed_sha256": "819f66e4b463ca1d9f8487222852d33a6f8fb93bba698409596d29c4780e5386",
+            "verified_pixels": 32512,
+            "mismatches": 0
+          }
+        }
+      ]
+    }
+  ]
+}

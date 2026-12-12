@@ -1,0 +1,27 @@
+{
+  "schema": "aspex.curated-actual-still.v1",
+  "description": "Files during actual standard Linux USB Mass Storage traffic",
+  "environment": "original Rev19148 ARM OS under maintained EmuGII",
+  "physical_device": false,
+  "runtime_version": "2.2.4",
+  "source_recording": "files224-acceptance-02-recording",
+  "source_recording_sha256": "fc17a94b7884aaf6e7d7eba4834a7d9a5cf42a201482e2bc26b4b4dd6a301faf",
+  "source_file": "frame-000136.png",
+  "source_sha256": "c1cd9d5ae92ddf85a15530f4c84719ac4c1c3d7e838a6b480209f072de4f4a4c",
+  "source_received_seconds": 43.02648348200455,
+  "lcd_crop_xywh": [
+    32,
+    156,
+    512,
+    256
+  ],
+  "output_pixels": [
+    1024,
+    512
+  ],
+  "scale": "nearest-neighbour",
+  "interface_changed": false,
+  "file": "files-usb-connected-2.2.4.png",
+  "sha256": "eefc530c9fe45c2e04e4385a4863628df8743bccd9b0305b0e6c06644995a6ba",
+  "bytes": 4414
+}

@@ -62,16 +62,123 @@ jobs:
       - name: Install checksum-verified ARM GCC and newlib
         run: poetry run python toolchain/install.py --download
       - name: C format, independent ARM build, Clang and regression checks
-        run: poetry run poe cpp-check
+        run: poetry run python tools/project.py cpp-check --out build/ci-platform
+      - name: Check compiler-free finalizer loaders for both firmware revisions
+        run: poetry run python finalizer/check_loader_template.py --out build/ci-finalizer-loaders
+      - name: Package the checked native platform
+        if: github.event_name != 'pull_request'
+        run: |
+          poetry run python tools/bundle_platform.py --build-dir build/ci-platform --out dist/ci-platform
+          poetry run python tools/bundle_platform.py --sdk-only --out dist/ci-platform
+      - name: Retain the final platform package briefly
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: aspex-platform
+          path: |
+            dist/ci-platform/aspex-platform-*.zip
+            dist/ci-platform/aspex-platform-*.zip.sha256
+            dist/ci-platform/aspex-sdk-*.zip
+            dist/ci-platform/aspex-sdk-*.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
       # The combined task uses one normal Make build for the Clang database,
       # host contracts and Bootstrap gate; Catalog has its own ARM adapter build.
       # No proprietary firmware or NAND is downloaded or supplied to CI.
       # These checks establish build and adapter contracts, not original-OS execution.
 
+  compact-cas:
+    name: Independent compact CAS contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Install host prerequisites and locked tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential dpkg libisl23 libmpc3 libmpfr6 libgmp10 zlib1g libzstd1
+          python -m pip install poetry==2.5.2
+          poetry env use python
+          poetry check --lock
+          poetry sync
+      - name: Install verified compiler and pinned GPL source
+        run: |
+          poetry run python toolchain/install.py --download
+          poetry run python companions/eigen-cas/prepare_upstream.py --download
+      - name: Build matched AXF and phase resources
+        run: poetry run python companions/eigen-cas/compact/build.py --output build/ci-cas --jobs 4
+      - name: Check binary64, persistence and unloadable UI contracts
+        run: |
+          poetry run python companions/eigen-cas/compact/check_format.py
+          poetry run python companions/eigen-cas/compact/check_runtime.py
+          poetry run python companions/eigen-cas/compact/check_session.py
+          poetry run python companions/eigen-cas/compact/check_notebook.py
+          poetry run python companions/eigen-cas/compact/check_notebook_arm.py --out build/ci-cas-notebook
+          poetry run python companions/eigen-cas/compact/check_ui.py
+          poetry run python companions/eigen-cas/compact/check_objects.py --out build/ci-cas-objects
+          poetry run python companions/eigen-cas/compact/check_engine.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_product_phase.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_display.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_display.py build/ci-cas --bindings
+          poetry run python companions/eigen-cas/compact/check_values.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_decimal.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_eigensym.py --output build/ci-cas-eigensym
+          poetry run python companions/eigen-cas/compact/check_eigensym_engine.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_inverse.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_ode.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_limits.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_special.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_paged_math.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_bigint.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_rule_io.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_supervisor.py build/ci-cas
+      - name: Execute ARM926 phase contracts at distinct allocation bases
+        run: |
+          poetry run clang-format --dry-run --Werror companions/eigen-cas/compact/phase_sampler.c
+          poetry run python -c 'import subprocess; from pathlib import Path; import unicorn; subprocess.run(["clang-tidy", "companions/eigen-cas/compact/phase_sampler.c", "--", "-std=c11", "-I" + str(Path(unicorn.__file__).parent / "include")], check=True)'
+          poetry run python companions/eigen-cas/compact/check_phase.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_phase.py build/ci-cas --offset 4096
+          poetry run python companions/eigen-cas/compact/check_eigensym_phase.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_binding_phase.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_inverse_phase.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_ode_phase.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_capacity.py build/ci-cas --out build/ci-cas/capacity-contract
+          poetry run python companions/eigen-cas/compact/check_capacity.py build/ci-cas --limits --out build/ci-cas/limit-contract
+          poetry run python companions/eigen-cas/compact/check_capacity.py build/ci-cas --special --out build/ci-cas/special-contract
+          poetry run python companions/eigen-cas/compact/check_paged_arm.py build/ci-cas --out build/ci-cas/paged-arm-contract
+      - name: Verify isolated corresponding-source rebuild and package the matched companion
+        run: poetry run python companions/eigen-cas/compact/bundle.py --build build/ci-cas --out dist/ci-cas
+      - name: Retain companion binaries with their complete corresponding source briefly
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: eigen-cas-compact-with-source
+          path: |
+            dist/ci-cas/eigen-cas-compact-*.zip
+            dist/ci-cas/eigen-cas-compact-*-source.tar.gz
+            dist/ci-cas/manifest.json
+            dist/ci-cas/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      # The companion stays separate from the MIT platform artifact. Binary
+      # publication requires its matching GPL corresponding-source bundle.
+      # These modeled boundaries do not claim original-OS/device acceptance.
+
   desktop-package:
     name: ${{ matrix.platform }} user package
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: false
       matrix:
@@ -98,9 +205,10 @@ jobs:
           poetry sync --with bundle
       - name: Check portable Manager and Windows HID layouts
         run: |
-          poetry run mypy --platform win32 aspex_manager tools/bundle_manager.py
+          poetry run mypy --platform win32 aspex_manager tools/bundle_manager.py tools/windows_updater.py tools/windows_updater_worker.py tools/windows_transaction_directory.py finalizer/windows_output.py tools/windows_deploy.py tools/windows_deploy_admission.py tools/windows_updater_transaction.py tools/windows_backup.py tools/windows_existing_backup.py tools/windows_updater_inspection.py tools/windows_archive.py tools/stock_restore.py
           poetry run python -m unittest discover -s tests -p test_manager.py -v
           poetry run python -m unittest discover -s tests -p test_windows_hid.py -v
+          poetry run python -m unittest tests.test_windows_updater tests.test_windows_updater_worker tests.test_windows_updater_return tests.test_windows_transaction_directory tests.test_finalizer_windows_output tests.test_windows_existing_backup tests.test_windows_physical_transaction tests.test_manager_deployment_ownership tests.test_manager_deployment_entry tests.test_manager_platform_install tests.test_manager_lifecycle tests.test_windows_archive tests.test_manager_original_data_backup tests.test_manager_data_backup_entry tests.test_manager_restoration tests.test_manager_uninstall_program tests.test_updater_inspection tests.test_updater_loader_receipt tests.test_windows_setup_launcher tests.test_manager_preselected_inputs tests.test_preparation_cancel tests.test_updater_diagnostic tests.test_manager_updater_diagnostic tests.test_windows_scsi_diagnostics -v
           poetry run python -m unittest discover -s tests -p test_native_licenses.py -v
       - name: Build, check native license closure and smoke-test the standalone Manager
         run: poetry run python tools/bundle_manager.py --out dist/${{ matrix.platform }}-manager

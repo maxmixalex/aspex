@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """QMP/RSP transport reused from the Aspex original-OS EmuGII runner."""
 
 from __future__ import annotations
@@ -48,9 +47,10 @@ class QMP:
                     ) from error
                 time.sleep(0.05)
         self.socket.settimeout(10)
-        self.file = self.socket.makefile("rwb", buffering=0)
+        self.file = self.socket.makefile("rwb", buffering=8192)
         self.greeting = decode_object(self.file.readline(), "QMP greeting")
         self.events: list[dict[str, object]] = []
+        self.shutdown_fragment: bytes | None = None
         self.command("qmp_capabilities")
 
     def command(self, name: str, **arguments: object) -> object:
@@ -58,6 +58,7 @@ class QMP:
         if arguments:
             request["arguments"] = arguments
         self.file.write((json.dumps(request) + "\n").encode())
+        self.file.flush()
         while True:
             try:
                 raw = self.file.readline()
@@ -69,6 +70,12 @@ class QMP:
                 if name == "quit":
                     return None
                 raise RuntimeError("QMP disconnected")
+            if name == "quit" and not raw.endswith(b"\n"):
+                # readline returns an unterminated final fragment only at EOF.
+                # QEMU may close during SHUTDOWN emission after saving NAND.
+                # Keep those bytes as evidence; callers still require exit 0.
+                self.shutdown_fragment = raw
+                return None
             reply = decode_object(raw, "QMP reply")
             if "event" in reply:
                 self.events.append(reply)
@@ -84,6 +91,30 @@ def port() -> int:
         return int(s.getsockname()[1])
 
 
+def arm_core_prefix(xml: str) -> bool:
+    """The negotiated core XML must bind the first 64 g-packet bytes to r0..r15."""
+    if not xml.startswith("l"):
+        return False
+    try:
+        registers = list(ET.fromstring(xml[1:]).iter("reg"))
+        number = 0
+        for index, register in enumerate(registers[:16]):
+            number = int(register.get("regnum", str(number)))
+            names = {f"r{index}"}
+            if index >= 13:
+                names.add(("sp", "lr", "pc")[index - 13])
+            if (
+                number != index
+                or register.get("bitsize") != "32"
+                or register.get("name") not in names
+            ):
+                return False
+            number += 1
+        return len(registers) >= 16
+    except (ET.ParseError, ValueError):
+        return False
+
+
 class RSP:
     def __init__(self, port: int) -> None:
         self.s = socket.create_connection(("127.0.0.1", port))
@@ -93,7 +124,7 @@ class RSP:
         self.no_ack = False
         self.command("qSupported:multiprocess+;xmlRegisters=arm")
         self.target_xml = self.command("qXfer:features:read:target.xml:0,fff")
-        self.command("qXfer:features:read:arm-core.xml:0,fff")
+        self._bulk_core = arm_core_prefix(self.command("qXfer:features:read:arm-core.xml:0,fff"))
         if self.command("QStartNoAckMode") == "OK":
             self.no_ack = True
         parts = []
@@ -163,8 +194,22 @@ class RSP:
             raise RuntimeError(f"register read failed {num}: {response}")
         return int.from_bytes(bytes.fromhex(response), "little")
 
+    def core_registers(self) -> dict[str, int]:
+        if self._bulk_core:
+            reply = self.command("g")
+            try:
+                values = struct.unpack("<16I", bytes.fromhex(reply[:128]))
+            except (ValueError, struct.error):
+                # Unsupported/unavailable bulk replies retain the original reads.
+                self._bulk_core = False
+            else:
+                # FPA/VFP layouts after r15 vary with negotiated XML. Keep the
+                # established explicit CPSR register number instead of guessing.
+                return {**{f"r{i}": value for i, value in enumerate(values)}, "cpsr": self.reg(25)}
+        return {**{f"r{i}": self.reg(i) for i in range(16)}, "cpsr": self.reg(25)}
+
     def registers(self) -> dict[str, str]:
-        return {**{f"r{i}": hex(self.reg(i)) for i in range(16)}, "cpsr": hex(self.reg(25))}
+        return {name: hex(value) for name, value in self.core_registers().items()}
 
     def system_registers(self) -> dict[str, str]:
         return {name: self.command(f"p{number:x}") for name, number in self.system_fields}

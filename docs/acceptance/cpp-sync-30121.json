@@ -1,0 +1,98 @@
+{
+  "status": "PASS",
+  "physical_device": false,
+  "source_core_sha256": "5ca7abd45fa5d32f0298cd106bd08b014bb2778f8d7c9bfec96a2db7353fa1be",
+  "app_sha256": "1060b8da748fc59e3f794ae2d868abf0a88289aed66c2054af28238c2f0c7887",
+  "commands": 40,
+  "call_records": 3591,
+  "event_records": 14758,
+  "wire_records": 831030,
+  "register_snapshots_replayed": 7182,
+  "post_command_guest_writes": 0,
+  "peak_pending": 17,
+  "peak_call_batch": 1,
+  "peak_event_batch": 5,
+  "applications": [
+    {
+      "index": 1,
+      "cancelled": false,
+      "app_return": 0,
+      "foreground_task": 41924,
+      "original_worker_tasks": [
+        380968,
+        389160,
+        397352
+      ],
+      "producer_counts": [
+        128,
+        128
+      ],
+      "producer_checksums": [
+        3331619320,
+        2852381878
+      ],
+      "foreground_completed": [
+        128,
+        128
+      ],
+      "native_create_delete_join": 3,
+      "erased_allocation_bytes": 32791,
+      "unique_original_restore": true
+    },
+    {
+      "index": 2,
+      "cancelled": true,
+      "app_return": 0,
+      "foreground_task": 41924,
+      "original_worker_tasks": [
+        380968,
+        389160,
+        397352
+      ],
+      "producer_counts": [
+        1,
+        1
+      ],
+      "producer_checksums": [
+        451997560,
+        4035921272
+      ],
+      "foreground_completed": [
+        0,
+        0
+      ],
+      "native_create_delete_join": 3,
+      "erased_allocation_bytes": 32791,
+      "unique_original_restore": true
+    }
+  ],
+  "normal_original_off": true,
+  "seed_unchanged": true,
+  "failed_r1_preserved": true,
+  "limitations": [
+    "Original-OS model only, not a physical Rev17818 test",
+    "C++ computation-only callbacks; no claim for worker C-library use",
+    "No performance claim from observer wall time"
+  ],
+  "schema": "aspex.acceptance.cpp-sync-30121.v1",
+  "images": [
+    {
+      "path": "media/3.1-cpp-sync/completed.png",
+      "original_name": "014-cpp-1-lcd.png",
+      "sha256": "e5325572eda35f4335cb5be40ed35b8298f912a695a4bad577c09c9dfeac4fdc",
+      "modified": false
+    },
+    {
+      "path": "media/3.1-cpp-sync/cancelled.png",
+      "original_name": "027-cpp-2-lcd.png",
+      "sha256": "6c9ce60699a31c30fce4c9f003c95eee5339efeb897070c722d53649c98bb90f",
+      "modified": false
+    }
+  ],
+  "checkpoint_nand_sha256": "293f0e8f8a5aa379e01b01e07a7be9496b1c4e29ad77ef791b8a368777b1fc06",
+  "private_archive_sha256": "f003595894c9d32d880807d9d9e725b0d760d404efd238100554e97986c956dd",
+  "audit_files": {
+    "full": "f6d07dab0604966a54a5fd6589a691778d1a47c1223584859acadf3623754fec",
+    "cross": "94a832588928d8192245dc81b1dafdb5b9da9e454850ac3240b0f54203d0ce31"
+  }
+}

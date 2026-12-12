@@ -1,66 +1,38 @@
-# Quick start
+# Start with Aspex
 
-Aspex applications use the calculator's own screen, keyboard and files. GraphPad,
-the included drawing application, is a convenient first example.
+These steps start after the matching Aspex environment is installed and the
+original system is running. Initial physical-device adaptation is still in
+progress; the public archive is not an installer for an arbitrary calculator.
+For a supplied Windows test package, start with the
+[short read-only guide](windows-readonly.md). Build and review commands in
+[deployment](../installation.md) are maintainer reference, not user setup steps.
 
-## Choose your starting point
+1. Open the original Apps Catalog and select **Aspex**, or press **ALPHA + APPS**.
+   Both open the built-in Shell.
+2. On first use, the bundled Runtime is restored automatically if needed.
+   At **Create disk size**, **32 MiB (default)** is already selected: press
+   **F1 / Enter**, then **F1 / Enter** again on the creation confirmation.
+   Wait for preparation to finish. Existing disks skip this step; do not create
+   another one. **F6** cancels. Other sizes are selected with Up/Down.
+3. Press **MORE** twice, then **DISK → USB TRANSFER**. Copy the supplied
+   `Apps`, `Resources` and `Documents` folders to the USB volume, preserving
+   their directory layout. Copy only the application package for your firmware revision.
+4. Safely eject the USB volume on the computer. Wait for the Shell to regain
+   ownership before accessing the files on the calculator.
+5. Select an AXF in `/Apps` and press **RUN** or ENTER. F6 or ON in the supplied
+   examples returns to the same Shell session.
+6. Press ON/C in the main Shell, or use **Menu → Exit**, to return to the original OS.
 
-| You have… | Start with… |
-| --- | --- |
-| A prepared Rev 19148 Aspex emulator session | [Open the emulator](emulator.md#open-a-prepared-session), then follow the drawing steps below |
-| A physical HP 39gII | [Check compatibility](compatibility.md), then use the Windows guide for USB inspection and object backup |
-| An AXF application file | Use **Inspect** in PC Manager to check its name, identity, version and requirements |
-| Source code you want to compile | [Developer setup](../building.md) and the [C SDK](../../sdk/README.md) |
+For language, capacity display and default sorting, open **More → More → Setup**.
+Changes take effect as a preview; **Save** stores them and **Back** cancels.
+For [backup and recovery](backup-recovery.md) or [diagnostic applications](diagnostics.md),
+use their task guides. The [settings guide](settings.md) explains native-font availability and Unicode input.
 
-Native installation on a physical calculator has not yet passed acceptance.
-In particular, Rev 17818 cannot run the Rev 19148 Bootstrap. Keep the current
-firmware while collecting the device information described in the Windows guide.
+Applications are ordinary files. Moving or renaming an AXF retains private data
+under its stable app ID in `/Data`. Copy shared resources and documents into
+`/Resources` and `/Documents`; there is no per-app original App installation.
 
-## Draw, save and return to the calculator
-
-In an emulator session with Runtime and GraphPad installed:
-
-1. Press **Apps**, select **GraphPad** and choose **START**.
-2. Press **F1 — DRAW**, then use the arrow keys to draw a short line.
-3. Press **F1** again to move without drawing. Try **F2 — ERASE** and
-   **F3 — UNDO** if needed.
-4. Press **F5 — SAVE**. Continue only after the header reports **SAVED**.
-5. Press **F6 — EXIT** or **ON/C**. The original Home screen returns.
-6. Launch GraphPad again from **Apps**. The saved page should reappear.
-
-GraphPad does not save automatically when you exit. To retain the entire emulator
-session, return to Home, use normal **Shift → ON/C** power-off, and keep that
-session's latest stopped NAND file. The [emulator guide](emulator.md#keep-your-changes)
-explains how to reopen it.
-
-## What to download
-
-Use the assets and checksums attached to the selected
-[Aspex release](https://github.com/maxmixalex/aspex/releases).
-
-| File or package | Purpose |
-| --- | --- |
-| `aspex-manager-2.1.1-windows-x86_64.zip` | Windows Manager: inspect and prepare packages, inspect a USB device, and back up transferable stock objects; no ARM compiler is needed |
-| `aspex-manager-2.1.1-linux-x86_64.zip` | Linux Manager for a configured emulator session, including Ubuntu 24.04 under WSL2 |
-| `aspex-platform-2.1.1.zip` | Runtime, independent AXF applications and the standalone SDK; see the folders below |
-| Source archive / Git checkout | SDK, build tools, maintained emulator patches and developer documentation |
-| A prepared emulator environment | Model executable plus separately obtained original-system inputs; see the emulator guide |
-
-Extract the platform ZIP to obtain `Aspex-2.1.1/runtime/aspex-runtime.axrt`,
-applications such as `Aspex-2.1.1/apps/graphpad-1.0.0.axf`, and
-`Aspex-2.1.1/SDK/`. AXRT and AXF files are inside that ZIP, not separate release
-downloads. Runtime requires an already compatible Bootstrap; applications
-require a compatible Runtime. The SDK README provides the developer setup and
-online tutorial links.
-
-The 2.1.1 distribution contains Runtime 2.1.0 and the same accepted native
-Bootstrap and applications. This maintenance release updates the PC packages;
-an environment already using Runtime 2.1.0 does not need a native update.
-
-The GitHub source archive is not a calculator firmware installer. HP firmware,
-integrated images and NAND state are not included in public source or release
-packages. Do not rename an AXRT or AXF file to `.sb` or send it to HP's firmware
-updater.
-
-Next: [install and manage applications](manual.md#applications) or
-[set up PC Manager on Windows](windows.md).
+For Runtime updates, place an `.axrt` in `/System/Updates`, select it, confirm UPDATE,
+then exit and reopen Aspex. This updates the external Runtime, not Bootstrap.
+See the [Shell manual](manual.md) for controls and [files](files.md) for capacity,
+copy/move and recovery behavior.

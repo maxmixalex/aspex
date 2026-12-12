@@ -38,6 +38,7 @@ from tools.json_data import bool_value, decode_object, int_value, object_value, 
 from tools.model_checkpoint import digest, source_stream, stream_copy
 from tools.model_install import dispatch_updater
 from tools.model_protocol import QMP, port
+from tools.run_resources import admit_run, atomic_json
 
 KEYS = set("0123456789") | {
     "ret",
@@ -73,6 +74,7 @@ class PanelArguments(argparse.Namespace):
     boot_seconds: float
     hold_ms: int
     release_ms: int
+    qtest_port: int = 0
 
 
 class BootRSP(ObservedRSP):
@@ -116,9 +118,13 @@ class Panel:
         }
 
     def save(self) -> None:
-        (self.out / "session.json").write_text(json.dumps(self.report, indent=2) + "\n")
+        atomic_json(self.out / "session.json", self.report)
 
     def boot(self) -> None:
+        self.report["host_budget"] = admit_run(self.out)
+        tcg_cache_mib = int(os.environ.get("ASPEX_MODEL_TCG_CACHE_MIB", "64"))
+        if not 8 <= tcg_cache_mib <= 64:
+            raise ValueError("ASPEX_MODEL_TCG_CACHE_MIB must be between 8 and 64")
         gate: dict[str, object] = {}
         sections = inspect(self.args.candidate.read_bytes(), gate)
         with source_stream(self.args.seed) as reader, self.nand.open("xb") as writer:
@@ -130,7 +136,7 @@ class Panel:
             "-M",
             "stmp3770,boot-lcd-rs=1,boot-lcd-data=6",
             "-accel",
-            "tcg,tb-size=64",
+            f"tcg,tb-size={tcg_cache_mib}",
             "-S",
             "-display",
             "none",
@@ -147,6 +153,15 @@ class Panel:
             "-drive",
             f"file={self.nand},if=none,format=raw",
         ]
+        if self.args.qtest_port:
+            cmd.extend(
+                [
+                    "-qtest",
+                    f"tcp:127.0.0.1:{self.args.qtest_port},server=on,wait=off",
+                    "-qtest-log",
+                    "/dev/null",
+                ]
+            )
         environment = os.environ.copy()
         if self.args.library_path:
             libraries = self.args.library_path.resolve()
@@ -159,7 +174,7 @@ class Panel:
                 cmd = [str(loader), "--library-path", str(libraries), *cmd]
                 self.report["host_loader_sha256"] = digest(loader)
         self.report["qemu_command"] = cmd
-        self.report["host_TCG_cache_MiB"] = 64
+        self.report["host_TCG_cache_MiB"] = tcg_cache_mib
         self.errors = (self.out / "stderr.log").open("wb")
         self.process = subprocess.Popen(
             cmd, env=environment, stdout=subprocess.DEVNULL, stderr=self.errors
@@ -168,6 +183,16 @@ class Panel:
         self.qmp = QMP(qp, self.process)
         self.qmp.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.rsp = BootRSP(gp, self.out)
+        if self.args.qtest_port:
+            # Hold the USB device-mode ID pad before the original OTG timer
+            # can classify a floating-low pad as a peer cable. Setting these
+            # external inputs after SB boot is too late to establish a cold
+            # disconnected device. The CPU remains stopped by QEMU -S here.
+            from emulator.linux_usb import PhysicalUSB
+
+            physical = PhysicalUSB(self.rsp, self.args.qtest_port)
+            self.report["pre_boot_physical_usb_inputs"] = physical.inputs
+            physical.cable(False)
         dispatch_updater(self.rsp, sections, gate, self.report)
         self.rsp.sealed = True
         self.report["post_boot_guest_write_guard"] = True
@@ -319,7 +344,11 @@ class Panel:
                     else:
                         self.process.terminate()
                 self.process.wait(timeout=5)
-            except (OSError, RuntimeError, subprocess.TimeoutExpired):
+            except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+                # A malformed/truncated QMP reply may follow an accepted quit.
+                # Preserve the transport error and still join the actual child;
+                # a closed flag alone is not evidence of process cleanup.
+                self.report["shutdown_errors"] = [repr(error)]
                 self.process.terminate()
                 try:
                     self.process.wait(timeout=5)

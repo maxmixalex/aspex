@@ -1,0 +1,18 @@
+{
+  "abi": 65544,
+  "min_core": 65544,
+  "apps": [{
+    "artifact": "overlay-pipeline-0.1.0",
+    "sources": ["main.c", "pipeline.c", "bytes.c"],
+    "name": "OVERLAY_PIPELINE",
+    "display_name": "Overlay pipeline",
+    "description": "Stream CSV statistics and format a report in two separately retired code phases.",
+    "app_id": 1096306768,
+    "app_version": 256,
+    "capabilities": 182050,
+    "stack_bytes": 8192,
+    "heap_bytes": 0,
+    "entry_kind": "gui",
+    "sdk_libraries": ["overlay", "uikit"]
+  }]
+}

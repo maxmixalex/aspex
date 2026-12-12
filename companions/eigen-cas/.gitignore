@@ -1,0 +1,11 @@
+/eigenmath-upstream/
+/eigenmath-port/src/
+/eigenmath-port/build*/
+/host-contract-build/
+/aspex-sdk-snapshot/
+/*contract.json
+/cas-axf-build.json
+/*.pgm
+/*.png
+/dist/
+/eigenmath-port/manifest.json

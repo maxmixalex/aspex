@@ -54,7 +54,13 @@ class Host(HidHost):
         return self.fixture.run(seconds)
 
     def word(self, address: int) -> int:
-        return self.fixture.status if address == 0x800801B8 else 0
+        if address == 0x800801B8:
+            return self.fixture.status
+        if address == 0x80080158:
+            return 0x30000
+        if address == 0x3000C:
+            return 0x80 if self.fixture.status & 1 else 0
+        return 0
 
 
 class PrimeTests(unittest.TestCase):

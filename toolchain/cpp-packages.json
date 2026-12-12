@@ -1,0 +1,38 @@
+{
+  "schema": "aspex.cpp-toolchain.v1",
+  "compiler_version": "14.2.1",
+  "target": "arm-none-eabi",
+  "multilib": ".",
+  "selected_files_sha256": "5ade0e634491b5441c282c2bd9a91f8aa56cd5bfa2bf3322a283aa5c2bba03e4",
+  "compiler_files": {
+    "gcc": "9b369e040fa0889790fc1aaf673ed3099436f360cd022265f8e7c97d61ed00ec",
+    "g++": "3444bf174802f7cf7a4a0ffdc77b2cca5fa86e40dfcea452bbbd9748b9df2a1a",
+    "cc1plus": "76c2dd31eb461dd80aef0e4188b71afacb86751c2aab0f0443d8af401080dd95",
+    "libgcc.a": "677e3e81a820dd48ef6bd178ceaf531d01e01a799832fa28a6e4b1844548f883",
+    "libc.a": "14fe85e2f41b1ed807cec24485eb4ff5bf5a6ce86a5c614b265611537bb2cf2f"
+  },
+  "index_url": "https://deb.debian.org/debian/dists/trixie/main/binary-amd64/Packages.gz",
+  "index_sha256": "4967137e99422deb3b08e4eab8d6e756abfc826ef2c3744f50c1ab8ed053bf7e",
+  "packages": [
+    {
+      "package": "libstdc++-arm-none-eabi-dev",
+      "version": "15:14.2.rel1-1+29",
+      "url": "https://deb.debian.org/debian/pool/main/libs/libstdc++-arm-none-eabi/libstdc++-arm-none-eabi-dev_14.2.rel1-1+29_all.deb",
+      "sha256": "2523955f5f08466fad8166e78b78bc0d3ee4a19f0d52d97f7960a1fcbf261e81",
+      "bytes": 1363696,
+      "kind": "headers"
+    },
+    {
+      "package": "libstdc++-arm-none-eabi-newlib",
+      "version": "15:14.2.rel1-1+29",
+      "url": "https://deb.debian.org/debian/pool/main/libs/libstdc++-arm-none-eabi/libstdc++-arm-none-eabi-newlib_14.2.rel1-1+29_all.deb",
+      "sha256": "bf7024f3829ee9581f5b5492f16b58eeee0394f72f78c673a5afa7e3122c05b9",
+      "bytes": 438716500,
+      "kind": "archives"
+    }
+  ],
+  "archives": {
+    "usr/lib/arm-none-eabi/newlib/libstdc++_nano.a": "1fc58650a502e1e3b9219b7e3d4398e8455370a7646f082390eaa3e2b055371f",
+    "usr/lib/arm-none-eabi/newlib/libsupc++_nano.a": "d0f21815a84f18a82a242b8273815f555a4b83182b7a76e70944453cf85edce4"
+  }
+}

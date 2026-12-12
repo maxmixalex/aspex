@@ -1,0 +1,168 @@
+{
+  "schema": 1,
+  "status": "PASS",
+  "scope": "Host sanitizers and exact production ARM with synthetic providers; not original OS or physical-device acceptance",
+  "expression": "det(float(2*unit(24)))",
+  "engine": {
+    "format": 1,
+    "firmware_revision": 19148,
+    "module_version": 196865,
+    "image_bytes": 89680,
+    "bss_bytes": 11440,
+    "entry_offset": 0,
+    "reloc_count": 1397,
+    "file_bytes": 95332,
+    "crc32": 3551200415,
+    "sha256": "05e3cbff1a5e2659fbde04377181711d0a57192ee5bbc6faff2fd169c655f0f1",
+    "allocation_bytes": 101127,
+    "elf_sha256": "fd3eb7eff3aba7ab05a38a3420a144edb30a8ca656a179fdbd9c47d17fb51c47"
+  },
+  "prior_original_os_page_io": {
+    "read": 270,
+    "write": 154,
+    "source": "docs/development/cas-product-evidence.md, r21 completed interval; guest time is not transferred"
+  },
+  "host_cases": 354,
+  "host_24x24_routes": [
+    {
+      "enabled": false,
+      "evaluation_status": 1,
+      "engine_peak": 32056,
+      "ram_bytes": 0,
+      "page_reads": 0,
+      "page_writes": 0,
+      "ram_matrices": 0,
+      "row_cached_matrices": 0
+    },
+    {
+      "enabled": 2,
+      "evaluation_status": 0,
+      "engine_peak": 36664,
+      "ram_bytes": 1496,
+      "page_reads": 111,
+      "page_writes": 9,
+      "ram_matrices": 0,
+      "row_cached_matrices": 1
+    },
+    {
+      "enabled": 1,
+      "evaluation_status": 0,
+      "engine_peak": 36664,
+      "ram_bytes": 4608,
+      "page_reads": 0,
+      "page_writes": 0,
+      "ram_matrices": 1,
+      "row_cached_matrices": 0
+    },
+    {
+      "enabled": 3,
+      "evaluation_status": 0,
+      "engine_peak": 36664,
+      "ram_bytes": 1304,
+      "page_reads": 270,
+      "page_writes": 9,
+      "ram_matrices": 0,
+      "row_cached_matrices": 0
+    }
+  ],
+  "arm_cases": 26,
+  "arm_selected_cases": [
+    {
+      "entry_result": 0,
+      "status": 0,
+      "budget": 32768,
+      "engine_peak": 24544,
+      "api_peak": 124480,
+      "reads": 888,
+      "writes": 72,
+      "closes": 1,
+      "frees": 1,
+      "retained_ram": 0,
+      "retained_file": 0,
+      "answer": "16777216\n",
+      "case": 7
+    },
+    {
+      "entry_result": 0,
+      "status": 0,
+      "budget": 49152,
+      "engine_peak": 24544,
+      "api_peak": 124480,
+      "reads": 888,
+      "writes": 72,
+      "closes": 1,
+      "frees": 1,
+      "retained_ram": 0,
+      "retained_file": 0,
+      "answer": "16777216\n",
+      "case": 8
+    },
+    {
+      "entry_result": 0,
+      "status": 0,
+      "budget": 32768,
+      "engine_peak": 24544,
+      "api_peak": 127632,
+      "reads": 0,
+      "writes": 0,
+      "closes": 0,
+      "frees": 1,
+      "retained_ram": 0,
+      "retained_file": 0,
+      "answer": "16777216\n",
+      "case": 20
+    },
+    {
+      "entry_result": 0,
+      "status": 0,
+      "budget": 49152,
+      "engine_peak": 24544,
+      "api_peak": 127632,
+      "reads": 0,
+      "writes": 0,
+      "closes": 0,
+      "frees": 1,
+      "retained_ram": 0,
+      "retained_file": 0,
+      "answer": "16777216\n",
+      "case": 21
+    },
+    {
+      "entry_result": 0,
+      "status": 0,
+      "budget": 21500,
+      "engine_peak": 21384,
+      "api_peak": 124480,
+      "reads": 888,
+      "writes": 72,
+      "closes": 1,
+      "frees": 1,
+      "retained_ram": 0,
+      "retained_file": 0,
+      "answer": "16777216\n",
+      "case": 25
+    },
+    {
+      "entry_result": 0,
+      "status": 0,
+      "budget": 32768,
+      "engine_peak": 24544,
+      "api_peak": 124288,
+      "reads": 2160,
+      "writes": 72,
+      "closes": 1,
+      "frees": 1,
+      "retained_ram": 0,
+      "retained_file": 0,
+      "answer": "16777216\n",
+      "case": 26
+    }
+  ],
+  "arm_stack_written_high_water_bytes": 1268,
+  "hashes": {
+    "build_receipt": "b09a5d7aa7ff13a0dc2010442cd8ca71f314f5fa66d95e5155aa841d20bf1bff",
+    "host_report": "2a7551829d62cad2148946c43b85bb0b1f425f59b97436885f0030ae9fcacaaa",
+    "arm_report": "d1e821f6b23bc6b7ba894d27bfb1fd7399f4f2b97f64dfec8549aef7b537e819",
+    "engine_host_report": "5ce7f7d2942b7d7d6b7287797e38d471e6340927072ad3801185923fec22fe77"
+  }
+}

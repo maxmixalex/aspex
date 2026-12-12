@@ -1,0 +1,26 @@
+{
+  "abi": 65543,
+  "min_core": 65543,
+  "apps": [
+    {
+      "artifact": "optional-sdk-0.2.0",
+      "source": "main.c",
+      "name": "OPTIONAL_SDK",
+      "display_name": "SDK Math and Graphics",
+      "description": "Optional MIT SDK demonstration: Unicode fonts, batched graphics, 2D templates and subexpression editing; no evaluator.",
+      "app_id": 1096305730,
+      "app_version": 512,
+      "capabilities": 7970,
+      "stack_bytes": 8192,
+      "heap_bytes": 0,
+      "entry_kind": "gui",
+      "standard_c": true,
+      "sdk_libraries": [
+        "unicode",
+        "softgfx",
+        "mathui",
+        "uikit"
+      ]
+    }
+  ]
+}

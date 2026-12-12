@@ -188,7 +188,7 @@ source before using a contextual key as RUN. The first physical check does not
 authorize automatically navigating an arbitrary current screen. GUI applications
 continue to start from the original Apps Catalog after installation.
 
-[Bounded Program chains](../development/program-chains.md) are experimental;
+[Bounded Program chains](../history/2.x/development/program-chains.md) are experimental;
 the full Runtime chain reset the model OS during helper import and is not an
 accepted replacement for the reused-Program stream.
 Normal OFF after successful installation saves the original Program objects;

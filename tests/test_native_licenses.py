@@ -179,6 +179,57 @@ class NativeLicenseClosure(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "reviewed original"):
             verify(members)
 
+    def test_uuid_package_requires_original_copyright_and_referenced_complete_texts(self) -> None:
+        members = native_fixture()
+        record = decode_object(members[INVENTORY])
+        binary = b"\x7fELFuuid fixture only"
+        copyright_name = "licenses/system/libuuid1/copyright"
+        license_name = "licenses/system/common/GPL-2"
+        members["_internal/libuuid.so.1"] = binary
+        members[copyright_name] = (
+            b"Original util-linux package copyright fixture.\n"
+            b"See /usr/share/common-licenses/GPL-2 for the complete terms.\n"
+        )
+        members[license_name] = b"Complete referenced license fixture.\n"
+        component = {
+            "origin": {
+                "kind": "dpkg",
+                "package": "libuuid1",
+                "version": "fixture",
+                "source_package": "util-linux",
+                "source_version": "fixture",
+                "copyright": "/usr/share/doc/libuuid1/copyright",
+            },
+            "notices": [
+                {"path": name, "sha256": digest(members[name])}
+                for name in (copyright_name, license_name)
+            ],
+        }
+        object_value(record["components"])["uuid"] = component
+        list_value(record["binaries"]).append(
+            {
+                "path": "_internal/libuuid.so.1",
+                "sha256": digest(binary),
+                "source_sha256": digest(binary),
+                "collection_source": "/lib/libuuid.so.1",
+                "collection_resolved_source": "/lib/libuuid.so.1.3.0",
+                "collection_type": "BINARY",
+                "collection_link": None,
+                "component": "uuid",
+            }
+        )
+        replace_inventory(members, record)
+        self.assertEqual(verify(members)["native_binaries"], 3)
+        for notice, error in ((copyright_name, "copyright"), (license_name, "complete license")):
+            component["notices"] = [
+                {"path": name, "sha256": digest(members[name])}
+                for name in (copyright_name, license_name)
+                if name != notice
+            ]
+            replace_inventory(members, record)
+            with self.subTest(notice=notice), self.assertRaisesRegex(ValueError, error):
+                verify(members)
+
     def test_terminal_and_unused_codec_libraries_are_forbidden(self) -> None:
         for name in ("readline.so", "libreadline.so.8", "libtinfo.so.6", "PIL/_avif.pyd"):
             members = native_fixture()

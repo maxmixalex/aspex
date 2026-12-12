@@ -1,23 +1,36 @@
 # Aspex user guides
 
-Aspex adds independently installable ARM applications to the HP 39gII's original
-operating system. Applications appear in the original **Apps Catalog**, alongside
-Function, Geometry and the other HP applications.
+Open **Aspex** from the original Apps Catalog or press **ALPHA + APPS**. Run
+ordinary `.axf` files from the built-in Shell and return to the same session.
+ON/C in the main Shell returns to the original OS.
 
-The working native platform currently targets **Rev 19148 in the maintained
-EmuGII emulator**. Physical calculators are still undergoing compatibility and
-recovery work. The Windows PC tool can inspect packages and work with the original
-USB object protocol; this does not make an unmodified calculator ready to run
-native applications.
+| Guide | Everyday task |
+|---|---|
+| [Quick start](quickstart.md) | Enter Shell, choose initial capacity and run applications |
+| [Manual](manual.md) | Keys, menus, file actions and application return |
+| [Settings and language](settings.md) | Saved preferences, Chinese display, Unicode input limits |
+| [Files and storage](files.md) | USB, capacity accounting, growth and Runtime updates |
+| [Diagnostics](diagnostics.md) | Read system information and run bounded, explicit workloads |
+| [Backup and recovery](backup-recovery.md) | Back up files, update Runtime and recognize recovery limits |
+| [FAQ](faq.md) | Private data, capacity and migration questions |
+| [Compatibility](compatibility.md) | Supported target and exact acceptance boundaries |
 
-| Start here | What it covers |
-| --- | --- |
-| [Quick start](quickstart.md) | Choose the right path and try GraphPad |
-| [User manual](manual.md) | Applications, updates, workspaces, data and recovery |
-| [Windows guide](windows.md) | PC Manager, downloads, USB detection and backups |
-| [Emulator guide](emulator.md) | Open the original OS, use applications and retain changes |
-| [Compatibility](compatibility.md) | Supported models and firmware identities |
-| [FAQ](faq.md) | Common setup, installation and application problems |
+This branch develops 3.1. Default Runtime builds retain the English ASCII path;
+original-font text and batch graphics are opt-in development providers. Review
+candidate acceptance before treating a feature as original-OS or physical-device
+validated. Settings behavior and its persistence tests are separate from a claim
+of a completed cold-start or hardware acceptance run.
 
-[简体中文](../zh-CN/README.md) · [Developer documentation](../development/README.md) ·
-[C SDK](../../sdk/README.md) · [Hardware research](../hardware/readiness.md)
+## Setup, development and maintenance
+
+Initial setup uses the [deployment guide](../installation.md). Application
+authors use the [SDK](../../sdk/README.md); environment maintainers use the
+[maintenance workflow](../maintenance/README.md) and [technical references](../development/README.md).
+
+## Historical tools
+
+The [Windows Manager](../history/2.x/user/windows.md), [old emulator bundle](../history/2.x/user/emulator.md) and
+[2.x media](../history/2.x/media/README.md) document their older versions. They do not define
+the current Shell installation or validate the 3.1 candidate.
+
+[简体中文](../zh-CN/README.md) · [Project overview](../../README.md)

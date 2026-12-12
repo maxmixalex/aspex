@@ -1,0 +1,62 @@
+[
+  {
+    "status": "passed",
+    "cpu_model": "ARM926",
+    "base": 16777216,
+    "elf_sha256": "58b61c8c8aa0b48b7152eb9cc120f566aa474d055c926962e730776f9538b141",
+    "reader_sha256": "7c74e63a47a16070b23c414c6cc48861cbac049094dd8f180c92b17472f3d1dc",
+    "relocations": 2644,
+    "veneer_literals": [
+      178104,
+      178228,
+      178288,
+      178308,
+      178352,
+      178388,
+      178424,
+      178476,
+      178528,
+      178636
+    ],
+    "fixture_results": {
+      "fixture_cases": 19,
+      "fixture_peak": 85968,
+      "fixture_live": 0,
+      "fixture_engine_live": 0,
+      "fixture_typed_session_replay": 1
+    },
+    "stack_written_bytes": 6192,
+    "original_os_execution": false,
+    "axf_produced": false
+  },
+  {
+    "status": "passed",
+    "cpu_model": "ARM926",
+    "base": 25165824,
+    "elf_sha256": "58b61c8c8aa0b48b7152eb9cc120f566aa474d055c926962e730776f9538b141",
+    "reader_sha256": "7c74e63a47a16070b23c414c6cc48861cbac049094dd8f180c92b17472f3d1dc",
+    "relocations": 2644,
+    "veneer_literals": [
+      178104,
+      178228,
+      178288,
+      178308,
+      178352,
+      178388,
+      178424,
+      178476,
+      178528,
+      178636
+    ],
+    "fixture_results": {
+      "fixture_cases": 19,
+      "fixture_peak": 85968,
+      "fixture_live": 0,
+      "fixture_engine_live": 0,
+      "fixture_typed_session_replay": 1
+    },
+    "stack_written_bytes": 6192,
+    "original_os_execution": false,
+    "axf_produced": false
+  }
+]

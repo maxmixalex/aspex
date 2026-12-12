@@ -1,14 +1,19 @@
 from __future__ import annotations
 
+import contextlib
 import ctypes
+import io
 import tempfile
 import unittest
 import zipfile
 from collections import deque
 from pathlib import Path
+from unittest.mock import patch
 
 from aspex_manager.backup import read_backup, write_backup
+from aspex_manager.operations import REV17818_IDENTITY, install_package, prepare_stream_packages
 from aspex_manager.packages import control_source
+from aspex_manager.packages import inspect as inspect_package
 from aspex_manager.protocol import (
     AppSections,
     ProtocolError,
@@ -26,6 +31,9 @@ from aspex_manager.windows import (
     Overlapped,
     validate_device,
 )
+from catalog.tools.hpapp import package as app_distribution
+from tests.test_app_transfer import native_message
+from tests.test_distribution import executable
 
 ACK = b"\x01\xff" + b"\xff" * 62
 DONE = b"\x01\xff\0" + b"\xff" * 61
@@ -58,6 +66,41 @@ class RecordedTransport:
 
 
 class ManagerProtocolTests(unittest.TestCase):
+    def test_complete_app_does_not_bypass_physical_native_gate(self) -> None:
+        from aspex_manager.__main__ import main
+
+        data = app_distribution(executable(), name="Initial workspace").item.message
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "unused"
+            for identity in (REV17818_IDENTITY, REV17818_IDENTITY[:-1] + b"\x01"):
+                with self.subTest(identity=identity):
+                    transport = RecordedTransport([ACK, *response(identity), DONE])
+                    client = StockClient(transport)
+                    with self.assertRaisesRegex(ValueError, "FA alone cannot establish"):
+                        install_package(client, data, output)
+                    self.assertEqual(transport.sent, list(reports(b"\xfa")))
+                    self.assertFalse(output.exists())
+            with patch("aspex_manager.__main__.connect") as connect:
+                with contextlib.redirect_stderr(io.StringIO()) as error:
+                    self.assertEqual(main(["send-app", "unused.axapp", "--out", str(output)]), 1)
+                self.assertIn("requires --model", error.getvalue())
+                connect.assert_not_called()
+                self.assertFalse(output.exists())
+
+    def test_complete_app_is_distinct_from_an_executable_and_a_workspace_backup(self) -> None:
+        data = app_distribution(executable(), name="Initial workspace").item.message
+        inspected = inspect_package(data)
+        self.assertEqual(
+            (inspected.kind, inspected.name, inspected.app_id), ("AXAPP", "Initial workspace", 9)
+        )
+        with self.assertRaisesRegex(ValueError, "independent AXF"):
+            inspect_package(native_message())
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "unused"
+            with self.assertRaisesRegex(ValueError, "send-app"):
+                prepare_stream_packages([data], output)
+            self.assertFalse(output.exists())
+
     def test_physical_rev17818_program_response(self) -> None:
         # Exact two F8 input reports from the user's stock-OS USB capture.
         incoming = [

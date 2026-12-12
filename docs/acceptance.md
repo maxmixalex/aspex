@@ -1,237 +1,147 @@
-# Aspex 2.0.3 acceptance (historical)
+# Acceptance records / 验收记录
 
-This page preserves the 2.0.3 build identities and observations. Current
-behavior, physical USB results and release verification are recorded in
-[Aspex 2.1.0 acceptance](acceptance/2.1.0.md). The versions, package hashes and
-model results below describe the historical environment.
+This index separates source/host contracts, actual original-OS model execution
+and physical-device acceptance. Aspex 3.1 is a development branch. A PASS for one
+operation and one artifact does not certify every source revision or complete a
+release. Exact hashes and limitations travel with each record.
 
-Aspex's execution target is the **original Rev 19148 ARM operating system in
-the maintained EmuGII model**. Host loader checks and peripheral tests are
-separate from original-OS execution. Physical calculator acceptance and a
-Rev 17818 port are not claimed. Raw traces, HP inputs, build receipts and stopped
-NAND states are retained in the separate reproduction evidence, not in Git.
+本页区分源码／宿主合同、原厂系统模型实际运行和实体机验收。Aspex 3.1 仍为开发分支；
+某个操作、某个构建通过，不能外推为所有源码版本或整版发布通过。请连同记录中的精确
+哈希和边界一起阅读。
 
-## Recorded 2.0.3 release identities
+## Current closure records / 当前交付验收入口
 
-| Product | Bytes | SHA-256 |
-|---|---:|---|
-| Permanent bootstrap | 6,252 | `a44e3993c44fdab1c5190a0393b56dca60b9545cacfe20ac70bd82ec5fc18497` |
-| Runtime 2.0.3 AXRT | 23,972 | `f5d73ae50c1abcb77ef2041251f41239d6c374dec8dc5fc45c4f215d663a6723` |
-| GraphPad 1.0.0 AXF | 3,344 | `de77fcbbd44ba8357f75e6a64066ce3bc253b11322ea840ca48598c7134fb929` |
-| Standard C 1.0.0 AXF | 46,636 | `b5b4f38bb2d23f3e0087b0b78b3e49f930e53eb89343c9925aaf75ea0c237805` |
-| RTC v2 model ELF | 34,848,608 | `65555b7ae6918da8a6da3472cbccbfdb52e858716ffed903b24027689dc7c248` |
+The later records below supersede earlier *pending* statements only for their
+explicitly identified builds. They retain failed test plans and completed
+recovery tails separately. A final combined candidate and physical-device
+deployment still need their own acceptance.
 
-The recorded local integration SB has SHA-256
-`ee1c6c807985523f50ecbc0392a1443268226f1465b7372782670e10e7d401f9`.
-It contains the bootstrap and original-system integration repairs, with no
-external Runtime or application linked into firmware. The proprietary SB is
-not a repository file. [Building](building.md) describes its checked original
-input and reproducible construction.
+以下较新记录仅更新各自明确构建的待验收状态；失败的测试流程与成功的恢复尾段分别保留。
+最终组合候选与实体机部署仍需完成对应验收。
 
-The GraphPad update example is version 1.0.1, SHA-256
-`d605fc75b727f19d95477d96f072c2ec628859751d1a09936f37a4dfe3535e5d`.
-It keeps the same ARM code and changes metadata. The unchanged seven default
-AXF packages demonstrate that the 2.0.3 storage correction needs no application
-ABI or package-format change.
+| Area / 范围 | Completed observation / 已完成观测 | Record / 记录 |
+|---|---|---|
+| CAS and natural input / CAS 与自然输入 | Core33: decimal logarithm, exact/approximate fractions, history, ODE/eigensystem/special functions, saved draft, Ans, Chinese UI and normal OFF / 对数、分数切换、历史、高级数学、草稿、Ans、中文及正常关机 | [Exact combinations and limits](development/cas-product-evidence.md) |
+| Matrix policies / 矩阵策略 | Actual 24 × 24 RAM, optimized paged and legacy paged computation, guest timing, memory and I/O / 三策略实际计算、Guest 时间、内存及读写 | [Three-policy measurements](development/cas-product-evidence.md#three-policy-24--24-matrix-measurements) |
+| Large SDK application / 大型 SDK 应用 | 65,535-record input, 128 KiB logical store, successive code modules, USB readback, cleanup and OFF / 最大输入、分页数据、连续覆盖模块、USB 读回及退出 | [Core33 SDK run](development/sdk-original-model-3.1.md) |
+| Original C workers / 原厂 C 任务 | Concurrent original tasks, isolated newlib state, real OOM, retirement and normal OFF / 并发任务、独立 C 库状态、分配失败、任务回收及关机 | [Exact worker evidence](development/c-workers-original-evidence.md) |
 
-## Original updater and storage integration
+Current model and physical Rev17818 boundaries are recorded in
+[hardware readiness](hardware/readiness.md). The records do not require
+mechanically repeating the old 104-launch sequence: final acceptance must cover
+the actual changed binaries, shared state and product lifecycle.
 
-Full system installation and differential deployment execute HP's original ARM
-updater. The tools read all three complete base replicas before any delta
-write, then update in tag order `0x70`, `0x60`, `0x50` and read back each complete
-target. The audited host requests contain no data-drive write, media erase or
-format. This does not assert that the original flash translation layer never
-performs an internal erase.
+Rev17818 当前模型与实体边界见[硬件状态](hardware/readiness.md)。最终验收覆盖实际变更的
+二进制、共享状态与产品生命周期，不要求机械重复旧版 104 次启动流程。
 
-The current mapper repair changed only sectors 1505 and 3117 in each 3,118-sector
-system replica, relative to the same bootstrap without that repair. All three
-base comparisons and target readbacks passed in a normally closed run on the
-RTC v2 model. The input checkpoint was preserved. Later original-OS checks,
-rather than the transfer audit alone, establish logical user-data retention.
+## Earlier 3.1 original-OS runs / 较早的 3.1 原厂系统运行
 
-### Why the storage path changed
+These records execute the original Rev19148 ARM OS in the maintained EmuGII
+model. Selected source screenshots, compact audit summaries and presentation
+scripts are public; proprietary firmware, NAND and full traces remain outside
+Git. Dates below use UTC, with UTC+08:00 shown where the date differs.
 
-A Runtime 2.0.2 reinstall exposed a real persistence failure: SEAL and original
-OFF returned successfully, and new CRC-valid records existed in physical NAND,
-but a cold original file lookup still selected old records. The original
-data-drive flush handler at `0x003b5ab2` checks initialization and returns;
-it does not commit NAND mappings. The non-destructive media path at
-`0x003b5a80` calls NSSM and mapper flush under the original lock.
+以下运行使用维护中的 EmuGII 模型执行原厂 Rev19148 ARM 系统。仓库保留选用原始截图、
+精简审计摘要和媒体重建脚本；不包含专有固件、NAND 或完整执行日志。
 
-Bootstrap and Runtime 2.0.3 flush the original filesystem/cache and media after
-validating an inactive bank, before publishing its journal, and again after
-publication and Catalog reconciliation. Write-mode SDK close and cleanup use
-the same adapter. The final ordinary Program receipt invokes `ASPEXRT(7,0,0)`
-to include the last USB source transfer. Neither filesystem shutdown nor
-artificial guest execution is used for this operation.
+| Record / 记录 | Observed scope / 实际范围 | Exact evidence / 精确证据 |
+|---|---|---|
+| Shell and three AXFs / Shell 与三个应用 | Ordinary update, actual Hello World/GraphPad/Tally LCD, restored Shell selection, original UI/HID and ordinary OFF; 2026-12-07 / 普通更新、真实 LCD、返回选择与正常 OFF | [Media and limits](media/3.1/README.md), [artifact and audit hashes](media/3.1/sources.json) |
+| System Information and Benchmark / 系统信息与基准 | Four information pages and eight bounded workloads; 83 commands, 2,070 observed calls / 四页信息、八项有界测试 | [Media and interpretation](media/3.1-diagnostics/README.md#system-information), [run identities](media/3.1-diagnostics/sources.json) |
+| Explicit paging / 显式分页 | 256 KiB and 1 MiB logical workloads with 8 KiB cache, cleanup results and bounded heap trials; 40 commands, 664 calls / 两种逻辑容量、清理与分配尝试 | [Memory evidence and RAM limits](media/3.1-diagnostics/README.md#memory-benchmark) |
+| Standard C | Two workloads, private/public counters 13 and 14 matched by independent USB readback, 1 MiB resource checks; 27 commands, 1,176 calls / 两轮计数与 USB 读回、资源检查 | [Standard C evidence](media/3.1-diagnostics/README.md#standard-c) |
+| C++17 on Runtime `0x30106` | Exact 9-page example runs twice in a fresh process; three LCD states, file readback, deferred display restore and normal OFF / 精确 9 页示例在新进程运行两次，三幅 LCD、文件读回、延后显示恢复与正常 OFF | [Two-phase evidence and retained 17-page failure](acceptance/cpp-30106.md), [actual media](media/3.1-cpp/README.md) |
+| C++ synchronization on Core `0x30121` / C++ 同步组合 | 19-page Core; two computation tasks plus a periodic notifier, normal completion and real early cancellation, complete release/HID/OFF / 19 页 Core、两计算线程与周期通知、自然完成与实际提前取消、完整释放及关机 | [Exact artifacts, two independent audits and actual LCDs](acceptance/cpp-sync-30121.md) |
+| Optional mixed Runtime `0x30109` / 可选混合 Runtime | 32-page Runtime, ordinary update and two cold-process C++ launches; actual original-function/ARM-adapter/Thumb-restore returns, USB/HID/OFF / 32 页 Runtime、普通更新与两次冷进程应用启动，三层实际返回及正常 OFF | [Exact profile, memory observations and audit revision](acceptance/runtime-profiles-3.1.md) |
+| Experimental memory admission `0x30108` / 实验性内存准入 | Unchanged 17-page C++ control runs once; a later image allocation is released before entry and reports a normal resource error; files, Shell, USB/HID/OFF pass / 原 17 页 C++ 对照首次运行，后续映像在进入前释放并正常报资源不足，文件、Shell、USB/HID/OFF 通过 | [Exact policy, page accounting and limits](acceptance/memory-admission-3.1.md) |
+| Settings and Unicode / 设置与 Unicode | English/Chinese Shell, two volume bars, long names, previews and capacity pages; 50 commands, 710 calls / 中英文、双卷条、长文件名、预览与容量页 | [Actual LCDs](media/3.1-settings/README.md), [record](acceptance/settings-3.1.md) |
+| Settings cold start and update / 设置冷启动与更新 | Separate process, ordinary Runtime update and two subsequent USB sessions; both slot hashes retained / 独立进程、普通更新及随后两次 USB，配置双槽哈希保持 | [Exact versions and persistence](acceptance/settings-3.1.md) |
+| Paged-file cleanup after cold start / 分页文件冷启动清理 | Both temporary files absent, empty directory before/after real remount, 17 retained members / 两份临时文件不存在，实际重新挂载前后目录为空，17 项保全清单匹配 | [Cold-start evidence and limits](acceptance/paged-memory-cold-3.1.md) |
+| SDK math and graphics / SDK 数学编辑与图形 | 13 structured editing states, original Unicode glyphs and packed gradient; independent MIT example / 13 个结构编辑状态、原厂 Unicode 字形与打包渐变，独立 MIT 示例 | [Actual LCDs and source](media/3.1-sdk/README.md) |
+| Original archive v2 / 原厂 v2 归档 | Initial 88-file and later 89-file backups verified through read-only USB; later run observes 242 raw slots and 89 handle identities / 首次 88 文件与后续 89 文件备份经只读 USB 核验，后续观察 242 原始槽及 89 句柄身份 | [Record and remaining removal gates](acceptance/archive-v2-3.1.md), [LCDs](media/3.1-archive/README.md) |
+| 104 launches and 52 Standard C workloads / 104 次启动与 52 次 Standard C 工作负载 | Four independent AXFs × 26; counters 13–64; three USB readbacks; 182 LCD states, 106 heap captures and normal OFF on Runtime `0x30103` / 四个独立 AXF 各 26 次、三次 USB、182 幅 LCD、106 次堆快照及正常 OFF | [Time-bound independent audit](acceptance/long-sequence-3.1.md), [actual media](media/3.1-long-sequence/README.md) |
+| Original Home scalar / 原厂 Home 标量 | `Z` written through the original UI, cold-read before and after an ordinary Runtime update; bounded saved-file comparison / 原厂界面写入 Z，普通 Runtime 更新前后冷读，并比对有界已保存文件 | [Exact object, update and cold-start scope](acceptance/original-data-3.1.md) |
 
-The first explicit barrier revealed status `0xf0220076`: the original empty
-zone-map constructor had selected padding block 63 in a system region. The
-integration's guarded two-byte Thumb repair uses the data-map reserve already
-computed by the original initializer. A new natural boot selected block 182;
-ordinary Home execution of `ASPEXRT(7,0,0)` then returned zero after the original
-cache, media and mapper returned zero. Allocation of block 183 and retirement
-of block 182 both passed the original region lookup; the mapper became clean
-and RTC PERSISTENT1 bit 16 was set. These observations establish the repair and
-barrier execution; cold application reads are a separate acceptance boundary.
+The runs after the initial Shell record ended on 2026-12-07 UTC, or
+**2026-12-08 in UTC+08:00**.
+All selected application LCD states have zero differences across 32,512 pixels
+against their real G0 backing. Each accepted run checks invocation cleanup and
+successful ordinary original OFF/save. A successful display request alone is
+not a hardware completion fence. The GIFs use fixed holds; they are neither
+real-time footage nor performance measurements.
 
-The RTC v2 model corrects PERSISTENT1's write mask to the documented 32-bit
-GENERAL field. Its four device checks passed without HP guest execution. A
-fresh process still starts with default RTC state, so NAND-only cold recovery
-exercises map reconstruction. See [Compatibility](compatibility.md#storage-layout-and-rtc-state)
-for the primary chip reference and the distinction from physical reset.
+首组 Shell 之后的运行在 UTC 12 月 7 日结束，对应中国时间 **12 月 8 日**。选用应用画面逐一核对
+32,512 像素，与真实 G0 零差异，并完成调用清理和原厂正常 OFF 保存。显示请求成功
+本身不是硬件完成屏障；GIF 固定停留展示，不是实时录像或性能测试。
 
-The adapter preserves exposed errors. A failure after publication is not an
-automatic rollback. NSSM does not propagate every inner merge error; a zero
-status is not a universal media-failure or power-loss guarantee.
+## Build and API contracts / 构建与接口合同
 
-## Recorded original-OS acceptance
+The [maintenance guide](maintenance/README.md) lists the maintained quality and
+packaging commands. Native C checks, actual ARM adapter contracts, SDK library
+contracts and the optional C++ profile gate are distinct from original-OS
+execution. The C++ gate includes ARM allocation/RAII/OOM contracts and an
+independent extracted SDK build. The SDK closure gate builds all six default C
+AXFs, all four optional SDK libraries and the optional-library/paged-memory
+examples without requiring C++ inputs for those C builds.
 
-### Reinstall through the original USB receiver and Program Catalog
+[维护指南](maintenance/README.zh-CN.md)列出正式质量和打包命令。C、ARM 适配器、SDK 库
+以及可选 C++ 门禁各自验证相应合同，不代替原厂系统实际执行。C++ 门禁包含 ARM 分配、
+RAII、OOM 合同与独立 SDK 解压构建。SDK 闭包检查覆盖六个默认 C 应用、四个可选库及
+可选库／分页示例；这些普通 C 构建不依赖 C++ 输入。
 
-Starting from the closed state after deletion of the last GraphPad workspace,
-fourteen sequential carriers installed Runtime 2.0.3 and GraphPad 1.0.1. Each
-source was transferred through the original F7 receiver, checked through F8,
-and run by normal Program Catalog input. Runtime SEAL returned version 131075;
-application SEAL returned package ID 5. The small final storage-sync receipt was
-also run normally. All 113 expected native returns and 30 original RUN/evaluation
-returns matched. The five observed storage helpers and their original cache,
-media and mapper calls returned zero. The original full-state save completed
-successfully, the process exited normally, and no observed call remained pending.
+Service discovery being present does not establish provider availability. Use
+the selected build's declared providers and the [SDK](../sdk/README.md), including
+its owned computation-task and copied original-object contracts. The explicit
+paged library is not transparent `malloc`/`new`, an MMU replacement or process
+isolation; [the original pager investigation](development/memory-paging-research.md)
+records the supported alternative and the unresolved transparent-paging boundary.
 
-A transfer or SEAL result alone does not prove persistence. The following
-separate cold-process checks cover package activation and file bytes.
+查询接口存在不表示服务可用。请以所选构建声明的提供程序及[中文 SDK](../sdk/README.zh-CN.md)
+中的计算任务、原厂对象复制契约为准。显式分页不是透明 `malloc`／`new`、新 MMU 或进程隔离；
+[原厂分页调查](development/memory-paging-research.md)保留实际替代机制及透明分页的未闭合边界。
 
-### Catalog launch, retained data and a new saved page
+## Boundaries still requiring separate evidence / 仍需单独验收的边界
 
-A new process restored **GraphPad Studio** in the original Apps Catalog.
-Ordinary selection and START reached the permanent class, Runtime 2.0.3 and the
-independent GraphPad 1.0.1 ARM entry. Before any application write, it read the
-old 752-byte `page1.dat`, SHA-256
-`752a5f306741b341257caa790616e3706a17dfd62ae7c188b79f79cbef030896`.
-This establishes recovery of data from before package deletion and reinstall.
+The linked records do not by themselves establish the final combined candidate,
+all typed original-user-object retention, complete uninstall/pure-stock
+restoration on both supported revisions, or physical deployment and recovery.
+No UI prototype, host decoder, archive receipt or diagnostic entry is
+counted as an implemented full-removal operation. Use the working
+[backup/recovery steps](user/backup-recovery.md) within their stated scope.
 
-Normal DRAW and Right input added one pixel at (65, 26). SAVE wrote the other
-bank, `page0.dat`, with sequence 2, cursor (65, 26) and eight marked pixels.
-Its 752 bytes have SHA-256
-`87f21a5efa2ce02edcf064d4b3d6a0f584e6273105c65644c15f42e34d4cf446`.
-The write-mode close enclosed a successful original cache/media/mapper barrier;
-reopening, byte readback, EOF and close also succeeded. F6 returned to original
-Home and a fresh `2+3` returned 5. The run used ordinary OFF input and the
-process exited normally.
+上述记录不能直接证明最终组合候选、全部类型原厂对象保持、两个受支持版本的完整卸载与
+纯原厂恢复，或实体机部署及恢复。界面、宿主解码器、归档回执和诊断
+入口均不视为完整卸载实现。现有可执行操作见[备份恢复指南](zh-CN/backup-recovery.md)。
 
-A further new process started the same original Catalog App and read that
-sequence-2 file before any write. Its bytes matched the saved hash; the old bank
-also remained readable. There were no application writes in this cold run.
-GraphPad used its private 8 KiB stack and all 17 expected relocations; callee
-registers were preserved and no owned memory, file or surface remained after
-exit. An ordinary Program Catalog RUN of `AXNUM` then reached package 1's
-independent ARM entry through the PPL interface and returned 5. The run ended
-with normal original-system operation, ordinary OFF input and process exit
-status zero. The cold runs do not repeat the stream runner's fingerprinted
-full-save observation; the subsequent independent file read is the durability
-evidence here.
+The Settings cold/update, temporary-paging cleanup, 104-launch and two C++ launch records
+above close their specific checks on their stated inputs. The earlier 17-page C++
+pressure runs remain failed; the smaller example does not repair them. A separate
+opt-in `0x30108` experiment now demonstrates one normal execution followed by a
+bounded rejection of a later low-margin load. It does not establish a general
+original-service out-of-memory guarantee. Later exit-path changes and a final
+release candidate still require the applicable reruns. The MIT SDK math example
+does not establish Eigenmath CAS execution or physical LCD gray-level precision.
 
-### Runtime-only update with two retained workspaces
+上面的设置冷启动／更新、分页临时文件、104 次启动及两次 C++ 运行记录闭合了各自精确输入上的检查。
+早期 17 页 C++ 压力运行仍保留失败，较小示例的成功不是其修复。独立、默认关闭的
+`0x30108` 实验已验证首次正常运行，后续低余量装载在进入前受控拒绝；这不构成原厂
+服务在任意内存不足条件下都能正常返回的保证。后续退出路径变更和最终候选
+仍需适用复测。MIT SDK 数学示例不证明 Eigenmath CAS 已运行，也不证明
+实体 LCD 的灰度级数。
 
-A separate branch retained the original GraphPad and XFunction workspaces,
-their notes and associated Programs. After the guarded system delta, twelve
-ordinary carriers updated only Runtime to 2.0.3; no AXF was reinstalled. All 97
-native and 26 original RUN/evaluation returns matched. The three observed
-storage barriers returned zero, and the fingerprinted original full-state save
-completed successfully before normal exit.
+## Previous exact-build evidence / 既有精确构建证据
 
-A new process then showed both original workspace names in the 18-entry Apps
-Catalog. START on each reached its own independent GraphPad 1.0.1 load and
-returned normally, with correct relocations, private stack and empty resource
-scope. Both read the old 752-byte page before any write; the whole application
-session performed no file writes. The two App bodies remained separate.
-Each note and associated Program matched its own original pre-update bytes,
-including the XFunction `KEEP42` note and `KEEP()` source. Default numeric App
-settings also matched; execution of that associated Program is not claimed.
+- [3.0 development acceptance](acceptance/3.0.0.md) and
+  [中文记录](zh-CN/acceptance-3.0.0.md): migration, USB, resident launches, fresh
+  creation, native archive and NAND-call repair on their stated artifacts.
+- [2.x history](history/2.x/README.md): the former App/Files architecture,
+  including [2.0.3](history/2.x/acceptance/2.0.3.md),
+  [2.1.0](history/2.x/acceptance/2.1.0.md) and
+  [2.2.5](history/2.x/acceptance/2.2.5.md).
 
-The original Home still used DEG, a new read of A returned 42, and a new `2+3`
-returned 5. Original Function retained `F1(X)=X*X` and plotted its parabola.
-The run used ordinary OFF input and exited normally; it does not repeat the
-stream's full-save observation. The delivered demonstration checkpoint is this
-two-workspace state, with the old seven-pixel page. The separate recovery branch
-above establishes persistence of the newly saved eight-pixel page.
+Those successful observations remain valid for their recorded versions; failed
+or interrupted runs remain failed. A later source change requires its own
+applicable gate. Historical workflows are not current installation instructions.
 
-### Standard C application on Runtime 2.0.3
-
-On a separate copy of that final demonstration checkpoint, ordinary original
-Apps selection and START launched **Standard C example**. The loaded 45,024-byte
-image had all 344 relocations checked, initially zero 912-byte BSS and a private
-16 KiB stack. The actual linked newlib sorting, formatting, stdio and `exit(21)`
-path returned `AX_OK` with U32 result 21.
-
-The application wrote and read the exact 23-byte `Aspex C: sorted sum=21\n`
-file. Its write-mode close enclosed a matched Runtime storage helper and original
-cache, media and mapper calls, all returning zero. The read-only close did not
-request a storage barrier. Exit cleanup released the remaining 447 bytes owned
-by the SDK scope; memory, file and surface counts were all zero. Callee registers
-and SP were preserved. A fresh original Home `2+3` returned 5, ordinary OFF input
-was sent, and the process exited normally with no pending observed call.
-The demonstration checkpoint remained byte-identical; this check used its own
-fork and does not claim a subsequent cold read of the Standard C file.
-
-## Existing behavior retained across the storage change
-
-The following evidence remains bound to the versions that actually ran. The
-current release reuses that architecture and adds the storage barriers above;
-older observations are not relabeled as Runtime 2.0.3 execution.
-
-| Boundary | Observed original-OS result |
-|---|---|
-| Independent USB/Program installation, Runtime 2.0.1 | Thirty-nine sequential carriers installed one Runtime and five AXFs; all native and original RUN/evaluation returns matched. Six distinct application IDs were then installed. |
-| App update with Runtime 2.0.2 | GraphPad 1.0.1 metadata reached both original SAVE workspaces, GraphPad and XFunction. Their names, independent notes and associated Programs survived a cold boot. Each icon matched all 256 package pixels. Both START actions reached the independent AXF and returned with no owned resources. |
-| Disable, enable and Delete, Runtime 2.0.2 | Both workspaces displayed OFF when disabled; START showed the original disabled dialog without entering Runtime/application code. Enable restored launch. Delete cancellation retained all objects; deleting one copy kept the package usable; deleting the last copy removed it and selected original Function. |
-| Original Clear All, Runtime 2.0.2 | On the earlier source-built model, confirmation removed all three native GUI objects. Actual queries found the four function packages still installed and both GUI packages absent. This intentional reset used a separate fork from the preserved user state. |
-| Runtime rollback and recovery, 2.0.0/2.0.1 | Original Programs selected 2.0.1, rolled back to 2.0.0 and forward to 2.0.1, disabled, recovered and purged Runtime. A native function returned 5 with each selected version. After purge, ordinary calculations, A=42 and Function X*X remained usable. |
-| Runtime reinstall, 2.0.1 | Twelve ordinary carriers reinstalled the purged payload without a system update. A new-process original Apps START read the saved GraphPad page before any write; user data and original calculations remained available. |
-
-Original App notes and associated Program source were compared byte for byte,
-including `KEEP42` and a `KEEP()` source that passed original CHECK. Execution
-of that associated Program is not claimed. App numeric fields in those original
-UI runs remained at their defaults; nondefault field preservation is covered
-by compiled ARM adapter checks with stubbed stock APIs. Home's DEG preference
-is distinct from an App's own angle setting.
-
-Historical Runtime 2.0.0 retains exact ELF, AXRT and symbol identities but has
-some unavailable build-source bytes. The reproduction index records that gap.
-Current builds retain complete source snapshots. Interrupted or failed
-persistence runs remain diagnostics and are excluded from successful acceptance.
-
-## Build and evidence checks
-
-The complete build produces independent bootstrap, Runtime and application
-links and checks their separation. Host ownership, allocator, stdio, container
-and transaction checks run with ASan/UBSan. Bounded ARM Catalog checks exercise
-copy/update/delete and failure handling with stubbed original service boundaries.
-These checks establish their stated contracts, not original-OS execution.
-
-[CI](https://github.com/maxmixalex/aspex/actions/workflows/ci.yml) runs formatting,
-lint, host checks, ARM Catalog checks and the complete independent build, without
-proprietary firmware or NAND. [Building](building.md) documents fresh-checkout
-dependency installation. Delivery receipts bind the exact remote source commit,
-independently extracted checked compiler packages, build logs and output hashes;
-the optional SB check additionally requires the declared HP input.
-
-Original-OS receipts bind the actual model ELF, SB, source snapshots, closed
-NAND, native arguments/returns, application relocations, register/stack handoff,
-resource cleanup, original UI operations and cold file bytes. The post-boot
-observers reject guest CPU/register/code writes. Declared functional ROM boot,
-peripheral USB transactions and front-panel input are recorded separately.
-
-## Hardware and recovery limits
-
-No physical modified-image boot, USB deployment or native application execution
-is claimed. Actual ROM/OTP acceptance, NAND behavior, cache publication, input,
-timing and interrupted-write recovery require device evidence. Rev 17818 still
-lacks a verified ARM image; the acquisition findings and port conditions are
-documented in [Compatibility](compatibility.md).
-
-Runtime payload removal preserves user data and the permanent compatibility
-shim. Removing that shim requires migration of saved command and App-class
-references; a pure-stock migration tool is not implemented. Native applications
-share the original address space, without protected-process fault isolation.
+既有通过结果只属于所记录的版本；失败和中断不会因为后续修复而改记通过。后续代码需
+重新完成适用门禁，历史流程也不作为当前安装步骤。

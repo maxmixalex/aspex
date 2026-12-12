@@ -1,0 +1,26 @@
+#include "ax_migration_host.h"
+#include "ff.h"
+
+const struct ax_migration_host ax_core_migration_host = {sizeof(struct ax_migration_host),
+                                                         AX_MIGRATION_HOST_ABI,
+                                                         &ax_services,
+                                                         &ax_storage_services,
+                                                         ax_resource_scope,
+                                                         ax_exchange_scope_volume,
+                                                         ax_exchange_get_status,
+                                                         ax_exchange_prepare_primary,
+                                                         ax_services_volume_creation_check,
+                                                         ax_exchange_file_open,
+                                                         ax_exchange_file_read,
+                                                         ax_exchange_file_write,
+                                                         ax_exchange_file_size,
+                                                         ax_exchange_file_close,
+                                                         ax_exchange_stat,
+                                                         ax_exchange_mkdir,
+                                                         ax_exchange_rename,
+                                                         ax_exchange_unlink,
+                                                         ax_stock_file_find_first,
+                                                         ax_stock_file_find_next,
+                                                         ax_stock_file_long_name,
+                                                         axl_enumerate,
+                                                         ff_wtoupper};

@@ -31,14 +31,45 @@ from pathlib import Path, PureWindowsPath
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from aspex_manager import VERSION
+from aspex_manager.inspection import SOURCE_FILES as INSPECTION_SOURCE_FILES
+from aspex_manager.inspection import source_identity as inspection_source_identity
+from aspex_manager.maintenance_history import SOURCE_FILES as HISTORY_SOURCE_FILES
+from aspex_manager.original_data_backup import SOURCE_FILES as DATA_BACKUP_SOURCE_FILES
+from aspex_manager.original_data_backup import source_identity as data_backup_source_identity
+from aspex_manager.updater_diagnostic import SOURCE_FILES as DIAGNOSTIC_SOURCE_FILES
 from runtime.tools.axf import ARCH, FIELDS, HEADER, MAGIC, PLATFORM, checksum, encode_metadata
+from tools.bundle_platform import ARCHIVE_HOST_FILES
 from tools.json_data import decode_object, object_value
 from tools.native_licenses import collect as collect_native_licenses
 from tools.native_licenses import verify_archive_licenses
+from tools.platform_image import BOOTSTRAP_SOURCES
 from tools.release import source_identity
 from tools.windows_bundle import build_environment, spec_source
+from tools.windows_deploy_admission import SOURCE_FILES as UPDATER_SOURCE_FILES
+from tools.windows_deploy_admission import source_identity as updater_source_identity
 
 ROOT = Path(__file__).resolve().parents[1]
+RECOVERY_HOST_FILES = (
+    "aspex_manager/inspection.py",
+    "aspex_manager/ownership.py",
+    "tools/windows_updater_inspection.py",
+    "aspex_manager/recovery.py",
+    "aspex_manager/lifecycle.py",
+    "aspex_manager/restoration.py",
+    "tools/windows_archive.py",
+    "finalizer/admission.py",
+    "finalizer/continue_finalizer.py",
+    "finalizer/output_host.py",
+    "finalizer/profile.py",
+    "finalizer/immutable_image.py",
+    "finalizer/verify_capture.py",
+    "finalizer/event_codec.py",
+    "finalizer/name_evidence.py",
+    "migration/terminal_receipt.py",
+    "firmware/sb_gate.py",
+    "firmware/qualify_runtime.py",
+    "tools/stock_restore.py",
+)
 EXCLUDED_MODULES = (
     "pytest",
     "unicorn",
@@ -57,8 +88,11 @@ EXCLUDED_MODULES = (
 )
 
 ENTRY_SOURCE = """import io
+import multiprocessing
 import json
 import sys
+
+multiprocessing.freeze_support()
 
 if sys.argv[1:] == ["--aspex-bundle-image-check"]:
     from PIL import Image
@@ -71,6 +105,42 @@ if sys.argv[1:] == ["--aspex-bundle-image-check"]:
         assert restored.getpixel((0, 0)) == (255, 0, 0)
         assert restored.getpixel((511, 255)) == (0, 0, 255)
     print(json.dumps({"ppm_to_png": True, "nearest_pixels_preserved": True}))
+elif sys.argv[1:] == ["--aspex-bundle-recovery-check"]:
+    from pathlib import Path
+    from aspex_manager.recovery import exact_image
+    from finalizer.admission import parse
+    from firmware.sb_gate import aes
+    from firmware.compatibility import profile_path
+    from aspex_manager.inspection import source_identity as inspection_source_identity
+    from aspex_manager.original_data_backup import source_identity as data_backup_source_identity, select_cleanup
+    from tools.windows_deploy_admission import source_identity as updater_source_identity
+    import hashlib
+    try:
+        exact_image(Path("must-not-be-opened"), "invalid")
+    except ValueError:
+        pass
+    else:
+        raise RuntimeError("Invalid image identity was accepted")
+    try:
+        parse(b"")
+    except ValueError:
+        pass
+    else:
+        raise RuntimeError("Empty immutable admission was accepted")
+    assert select_cleanup(None, None, None, False, 17818) is None
+    try:
+        select_cleanup(None, None, None, True, 17818)
+    except ValueError:
+        pass
+    else:
+        raise RuntimeError("Incomplete cleanup selection was accepted")
+    assert aes(bytes(16), bytes(16), bytes(16), True).hex() == "66e94bd4ef8a2c3b884cfa59ca342b2e"
+    print(json.dumps({"recovery_imports": True, "invalid_inputs_refused": True,
+                      "sb_crypto": True, "usb_executed": False,
+                      "inspection_source_sha256": inspection_source_identity(),
+                      "data_backup_source_sha256": data_backup_source_identity(),
+                      "updater_source_sha256": updater_source_identity(),
+                      "physical_profiles": {str(revision): hashlib.sha256(profile_path(revision).read_bytes()).hexdigest() for revision in (17818, 19148)}}))
 else:
     from aspex_manager.__main__ import main
     raise SystemExit(main())
@@ -96,6 +166,62 @@ def smoke(executable: Path) -> dict[str, object]:
     )
     if image_check != {"ppm_to_png": True, "nearest_pixels_preserved": True}:
         raise RuntimeError("The frozen LCD PPM/PNG path failed")
+    recovery_check = decode_object(
+        subprocess.check_output(
+            [str(executable), "--aspex-bundle-recovery-check"],
+            cwd=executable.parent,
+            timeout=30,
+        ),
+        "frozen recovery imports check",
+    )
+    if recovery_check != {
+        "recovery_imports": True,
+        "invalid_inputs_refused": True,
+        "sb_crypto": True,
+        "usb_executed": False,
+        "inspection_source_sha256": inspection_source_identity(),
+        "data_backup_source_sha256": data_backup_source_identity(),
+        "updater_source_sha256": updater_source_identity(),
+        "physical_profiles": {
+            str(revision): digest(ROOT / "firmware" / "profiles" / f"rev{revision}.json")
+            for revision in (17818, 19148)
+        },
+    }:
+        raise RuntimeError("The frozen recovery evidence path failed")
+    help_text = subprocess.check_output(
+        [str(executable), "original-data-backup", "--help"],
+        cwd=executable.parent,
+        text=True,
+        timeout=30,
+    )
+    if any(
+        option not in help_text
+        for option in (
+            "--permit-sha256",
+            "--archive",
+            "--loader-receipt",
+            "--installed-image",
+            "--finalizer-program",
+            "--finalizer-review-sha256",
+            "--all-aspex-resources",
+        )
+    ):
+        raise RuntimeError("The frozen data-backup and cleanup CLI is incomplete")
+    launcher_help = subprocess.check_output(
+        [str(executable), "--help"], cwd=executable.parent, text=True, timeout=30
+    )
+    if any(
+        option not in launcher_help
+        for option in (
+            "--data-backup-kit",
+            "--data-backup-kit-sha256",
+            "--data-backup-original",
+            "--data-backup-archive",
+            "--data-backup-installed-image",
+            "--data-backup-all-aspex-resources",
+        )
+    ):
+        raise RuntimeError("The frozen preselected data-backup launcher is incomplete")
     process = subprocess.Popen(
         [str(executable), "--no-browser"],
         stdin=subprocess.DEVNULL,
@@ -137,6 +263,7 @@ def smoke(executable: Path) -> dict[str, object]:
             match is None
             or "Original calculator interface" not in html
             or "Close Manager" not in html
+            or 'id="data-backup-panel"' not in html
         ):
             raise RuntimeError("Packaged Manager HTML asset is missing")
         with urllib.request.urlopen(address + "api/state", timeout=10) as response:
@@ -166,6 +293,10 @@ def smoke(executable: Path) -> dict[str, object]:
         "clean_shutdown": True,
         "synthetic_axf_inspection": True,
         "lcd_ppm_png": True,
+        "recovery_evidence_imports": True,
+        "original_data_backup_cli": True,
+        "preselected_data_backup_launcher": True,
+        "incomplete_cleanup_selection_refused": True,
         "usb_executed": False,
         "native_application_executed": False,
     }
@@ -261,6 +392,47 @@ def copy_licenses(destination: Path) -> dict[str, str]:
     return versions
 
 
+def maintained_source_files() -> tuple[str, ...]:
+    """Raw files read by frozen receipt/permit verification must accompany its code."""
+    return tuple(
+        sorted(
+            {
+                *INSPECTION_SOURCE_FILES,
+                *DATA_BACKUP_SOURCE_FILES,
+                *DIAGNOSTIC_SOURCE_FILES,
+                *HISTORY_SOURCE_FILES,
+                *BOOTSTRAP_SOURCES,
+                *UPDATER_SOURCE_FILES,
+                *ARCHIVE_HOST_FILES,
+                *RECOVERY_HOST_FILES,
+                "aspex_manager/app_transfer.py",
+                "aspex_manager/archive.py",
+                "aspex_manager/protocol.py",
+                "runtime/tools/axf.py",
+                "emulator/app_restore.py",
+                "firmware/profiles/rev17818.json",
+                "firmware/profiles/rev19148.json",
+            }
+        )
+    )
+
+
+def verify_maintained_sources(bundle: zipfile.ZipFile) -> None:
+    names = set(bundle.namelist())
+    for relative in maintained_source_files():
+        member = "AspexManager/_internal/" + relative
+        if member not in names or bundle.read(member) != (ROOT / relative).read_bytes():
+            raise ValueError(f"Missing or changed maintained host source: {relative}")
+
+
+def include_maintained_sources(data: list[tuple[str, str]]) -> None:
+    """Include every raw source checked by frozen permits, independent of package roots."""
+    for relative in maintained_source_files():
+        pair = (str(ROOT / relative), str(Path(relative).parent))
+        if pair not in data:
+            data.append(pair)
+
+
 def verify_archive(archive: Path, target_os: str) -> dict[str, object]:
     """Start the distributed files after extraction into a separate directory."""
     with (
@@ -273,15 +445,7 @@ def verify_archive(archive: Path, target_os: str) -> dict[str, object]:
         native_licenses = verify_archive_licenses(bundle)
         # App restore records these exact sources before starting the model.
         # Frozen Python modules alone do not satisfy that on-disk contract.
-        for relative in (
-            "aspex_manager/app_transfer.py",
-            "aspex_manager/protocol.py",
-            "runtime/tools/axf.py",
-            "emulator/app_restore.py",
-        ):
-            member = "AspexManager/_internal/" + relative
-            if member not in names or bundle.read(member) != (ROOT / relative).read_bytes():
-                raise ValueError(f"Missing or changed App restore source: {relative}")
+        verify_maintained_sources(bundle)
         for item in bundle.infolist():
             path = Path(item.filename)
             if path.is_absolute() or ".." in path.parts or path.parts[0] != "AspexManager":
@@ -310,6 +474,8 @@ def verify_archive(archive: Path, target_os: str) -> dict[str, object]:
         "license_files": len([name for name in names if "/licenses/" in name]),
         "omits_emulator_tests": True,
         "app_restore_sources_verified": True,
+        "archive_sources_verified": True,
+        "recovery_sources_verified": True,
         "native_license_closure": native_licenses,
     }
 
@@ -358,7 +524,16 @@ def build(output: Path) -> Path:
     data: list[tuple[str, str]] = []
     # Model receipts hash maintained source files at runtime. Include those
     # small MIT sources as data, in addition to PyInstaller's executable code.
-    for directory in ("aspex_manager", "emulator", "firmware", "tools", "catalog/tools"):
+    for directory in (
+        "aspex_manager",
+        "bootstrap",
+        "emulator",
+        "firmware",
+        "tools",
+        "catalog/tools",
+        "migration",
+        "finalizer",
+    ):
         for source in sorted((ROOT / directory).rglob("*")):
             if (
                 source.is_file()
@@ -373,8 +548,26 @@ def build(output: Path) -> Path:
                 }.intersection(source.parts)
             ):
                 data.append((str(source), str(source.parent.relative_to(ROOT))))
-    # The restore observer hashes the AXF metadata validator as raw source.
-    data.append((str(ROOT / "runtime/tools/axf.py"), "runtime/tools"))
+    # Both firmware TargetProof and independent read permits reopen raw source
+    # bytes, including runtime/tools modules outside the Python roots above.
+    include_maintained_sources(data)
+    # Compiler-free uninstall reconstruction reopens the reviewed native
+    # program's source closure too. These are public project sources, not an
+    # original SB, a device archive, or executable build dependencies.
+    for directory in ("finalizer", "migration", "hardware/reader", "runtime", "services"):
+        for source in sorted((ROOT / directory).rglob("*")):
+            if (
+                source.is_file()
+                and source.suffix in (".c", ".h", ".S", ".ld")
+                and "tests" not in source.parts
+            ):
+                pair = (str(source), str(source.parent.relative_to(ROOT)))
+                if pair not in data:
+                    data.append(pair)
+    for relative in ("integration/module.ld", "bootstrap/src/sha256.c"):
+        pair = (str(ROOT / relative), str(Path(relative).parent))
+        if pair not in data:
+            data.append(pair)
     if target_os == "windows":
         # PyInstaller's compatibility include list can otherwise select API-set
         # DLLs from an unrelated application's PATH. Windows 10/11 provides them.
@@ -415,6 +608,12 @@ def build(output: Path) -> Path:
         "Use Close Manager in that window to end the application.\n\n"
         "Python and host dependencies are included. No ARM compiler is required.\n"
         "Physical native deployment remains unaccepted; the original USB read/backup flow is separate.\n"
+        "Verify saved removal proof reopens the exact image, complete backup and saved USB evidence.\n"
+        "finalizer-verify checks those files; finalizer-continue prepares a new immutable package.\n"
+        "These actions do not open USB or install firmware. Physical device admission remains required.\n"
+        "核对已保存的卸载证明：重新读取精确镜像、完整备份及 USB 证明。\n"
+        "finalizer-verify 核对文件；finalizer-continue 生成新的不可变续接包，不连接 USB 或刷固件。\n"
+        "实体设备准入仍是安装和恢复的前提。\n"
         "No HP firmware, NAND image, emulator binary or ARM toolchain is included.\n\n"
         "User guide: https://github.com/maxmixalex/aspex/tree/main/docs/user\n"
         "Chinese guide: https://github.com/maxmixalex/aspex/tree/main/docs/zh-CN\n"

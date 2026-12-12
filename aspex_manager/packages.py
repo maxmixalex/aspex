@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 
+from aspex_manager.app_transfer import NativeWorkspace
 from aspex_manager.protocol import program_name
 from runtime.tools.axf import parse
 from tools.axrt import parse as parse_runtime
@@ -24,6 +25,21 @@ class Package:
 
 def inspect(data: bytes) -> Package:
     digest = hashlib.sha256(data).hexdigest()
+    if data.startswith(b"\xf7\x01"):
+        workspace = NativeWorkspace.parse(data)
+        if workspace.embedded_axf is None:
+            raise ValueError("A complete .axapp distribution must include its independent AXF")
+        app = parse(workspace.embedded_axf).metadata
+        return Package(
+            "AXAPP",
+            workspace.item.name,
+            workspace.app_version,
+            workspace.app_id,
+            len(data),
+            digest,
+            app["description"],
+            workspace.app_id,
+        )
     if data.startswith(b"AXRT"):
         runtime = parse_runtime(data)
         version = runtime["module_version"]
