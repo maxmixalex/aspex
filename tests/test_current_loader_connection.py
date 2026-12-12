@@ -146,6 +146,9 @@ class CurrentDeploymentTests(unittest.TestCase):
                 directory_type(path / "prepared", create=True) as output,
                 patch.object(windows_deploy, "plan", return_value=proposed),
                 patch.object(windows_deploy, "validate_target_proof", return_value=None),
+                patch.object(
+                    windows_deploy, "check_image", return_value={"exact_original_image": False}
+                ) as image_check,
                 patch.object(windows_deploy, "WindowsReadWorker", return_value=native) as factory,
                 patch.object(native, "open", side_effect=open_one),
                 patch.object(native, "read", side_effect=read),
@@ -173,6 +176,8 @@ class CurrentDeploymentTests(unittest.TestCase):
                     self.assertEqual(reads, [])
                 else:
                     result = windows_deploy.prepare(*arguments, loader_receipt=raw, loader_log=log)
+                    self.assertFalse(result["cancellation_available"])
+                    image_check.assert_called_once_with(base, revision=17818)
                     job = json.loads(output.read("job.json"))
                     self.assertEqual(result["job_sha256"], sha(output.read("job.json")))
                     self.assertEqual(job["bindings"]["loader_receipt_sha256"], sha(raw))
