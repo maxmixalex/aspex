@@ -5,7 +5,7 @@ All three complete base images are read and matched before any write. Only
 actual differing sectors are written, secondary replicas first; each complete
 target is then read back. Use a stopped NAND copy. This never opens a physical
 USB device. Removing the Bootstrap requires a complete validated model migration
-receipt bound to the exact file archives, stopped NAND and image pair.
+receipt or terminal USB proof bound to the exact archive, stopped NAND and image pair.
 Opt-in journal V1 supports bounded model-only continuation for non-stock targets;
 it refuses exact-stock/Bootstrap-removal jobs.
 """
@@ -41,6 +41,8 @@ from tools.model_deploy_journal import (
 )
 from tools.model_install import main as install
 from tools.model_protocol import RSPProtocol
+from tools.stock_restore import PROOF_SCHEMA as STOCK_RESTORE_SCHEMA
+from tools.stock_restore import validate_model_source as validate_stock_restore_source
 from tools.usb_updater import Host
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -81,13 +83,40 @@ def validate_removal_inputs(
     base: Path,
     target: Path,
     finalizer_receipt: Path | None = None,
+    stock_restore_proof: Path | None = None,
+    stock_restore_evidence: Path | None = None,
+    stock_restore_run: Path | None = None,
+    stock_restore_backup: Path | None = None,
+    model: Path | None = None,
 ) -> dict[str, object] | None:
     """Fail closed unless an exact-stock model removal has all its evidence."""
     evidence = (receipt, archive, before_capture, after_capture, finalizer_receipt)
+    stock = (stock_restore_proof, stock_restore_evidence, stock_restore_run, stock_restore_backup)
     if not removes_bootstrap:
-        if any(path is not None for path in evidence):
+        if any(path is not None for path in (*evidence, *stock)):
             raise ValueError("Migration evidence is only used for exact-stock Bootstrap removal")
         return None
+    if any(path is not None for path in stock):
+        if any(path is not None for path in evidence):
+            raise ValueError("Use one complete legacy or USB stock-restoration evidence set")
+        if (
+            stock_restore_proof is None
+            or stock_restore_evidence is None
+            or stock_restore_run is None
+            or stock_restore_backup is None
+            or model is None
+        ):
+            raise ValueError("Complete USB stock proof, evidence, terminal run and backup required")
+        return validate_stock_restore_source(
+            base=base,
+            target=target,
+            proof=stock_restore_proof,
+            evidence=stock_restore_evidence,
+            run=stock_restore_run,
+            backup=stock_restore_backup,
+            seed=seed,
+            model=model,
+        )
     if finalizer_receipt is not None:
         if any(path is not None for path in evidence[:4]):
             raise ValueError("Use one complete v1 migration or v2 native finalizer evidence set")
@@ -281,6 +310,12 @@ def main() -> int:
         type=Path,
         help="Verified native v2 terminal receipt for exact-stock model restoration",
     )
+    for name in ("proof", "evidence", "run", "backup"):
+        parser.add_argument(
+            "--stock-restore-" + name,
+            type=Path,
+            help="Exact stage-nine USB stock-restoration " + name + " (all four required)",
+        )
     journal_modes = parser.add_mutually_exclusive_group()
     journal_modes.add_argument("--journal-create", type=Path, help="New private model-only journal")
     journal_modes.add_argument(
@@ -344,13 +379,18 @@ def main() -> int:
             base=args.base,
             target=args.target,
             finalizer_receipt=args.finalizer_receipt,
+            stock_restore_proof=args.stock_restore_proof,
+            stock_restore_evidence=args.stock_restore_evidence,
+            stock_restore_run=args.stock_restore_run,
+            stock_restore_backup=args.stock_restore_backup,
+            model=args.binary,
         )
         if migration and (
             sha(base) != migration["base_image_sha256"]
             or sha(target) != migration["target_image_sha256"]
         ):
             raise ValueError("An image changed while validating its migration receipt")
-        if migration and migration["schema"] == TERMINAL_SCHEMA:
+        if migration and migration["schema"] in (TERMINAL_SCHEMA, STOCK_RESTORE_SCHEMA):
             span = int_value(migration["terminal_span_sectors"])
             if span < proposed["span_sectors"]:
                 raise ValueError("Terminal restoration does not cover the installed image extent")
@@ -522,6 +562,16 @@ def main() -> int:
         metadata["migration_sources"] = {
             str(path.relative_to(ROOT)): digest(path)
             for path in sorted((ROOT / "migration").glob("*.py"))
+        }
+    if migration is not None and migration["schema"] == STOCK_RESTORE_SCHEMA:
+        metadata["stock_restore_sources"] = {
+            name: digest(ROOT / name)
+            for name in (
+                "tools/stock_restore.py",
+                "finalizer/output_host.py",
+                "finalizer/admission.py",
+                "finalizer/immutable_image.py",
+            )
         }
     if journal_path:
         metadata["mode"] = "compatible-system-sector-journal-v1"

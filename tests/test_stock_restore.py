@@ -15,19 +15,32 @@ from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
-from typing import ClassVar, cast
-from unittest.mock import patch
+from typing import ClassVar, TypedDict, cast
+from unittest.mock import ANY, patch
 
 from finalizer.admission import RESIDENT_FORMAT, pack, parse, resident_layout
-from finalizer.output_host import read_output
+from finalizer.output_host import read_output, verify_output
 from firmware.delta_image import DeltaPlan
 from firmware.layout import image_layout
+from migration.removal_protocol import Binding
+from migration.terminal_receipt import terminal_frame
 from tests.test_finalizer_output import export_fixture
 from tests.test_finalizer_output_host import FixtureFeatures
 from tests.test_model_deploy_journal import BINDINGS, SEED, Media
 from tools import model_deploy_journal as journal
 from tools import stock_restore as restore
-from tools.json_data import decode_object
+from tools.json_data import decode_object, object_value
+
+
+class ModelSourcePaths(TypedDict):
+    base: Path
+    target: Path
+    proof: Path
+    evidence: Path
+    run: Path
+    backup: Path
+    seed: Path
+    model: Path
 
 
 @unittest.skipUnless(shutil.which("cc"), "Synthetic native protocol fixture requires host C")
@@ -309,6 +322,247 @@ class StockRestoreTests(unittest.TestCase):
             self.assertTrue(resumed.state.complete)
             expected = self.target.ljust(16384, b"\xff")
             self.assertTrue(all(bytes(value) == expected for value in media.media.values()))
+
+    @contextmanager
+    def model_source(self) -> Iterator[ModelSourcePaths]:
+        """Bind real USB frames; substitute only trace and full-archive acquisition."""
+        with tempfile.TemporaryDirectory() as temporary, self.firmware():
+            root = Path(temporary)
+            run, backup, component = root / "run", root / "backup", root / "component"
+            for directory in (run, backup, component, run / "usb-output"):
+                directory.mkdir()
+            admission = parse(self.package)
+            candidate = {**self.candidate, "component_directory": str(component)}
+            receipt, evidence = restore.create(
+                self.base,
+                self.target,
+                restore.canonical(candidate),
+                self.package,
+                self.usb,
+                maximum_image_bytes=16384,
+                context="model",
+            )
+            paths: ModelSourcePaths = {
+                "base": root / "base.sb",
+                "target": root / "original.sb",
+                "proof": root / "proof.json",
+                "evidence": root / "evidence.json",
+                "run": run,
+                "backup": backup,
+                "seed": root / "seed.bin",
+                "model": root / "model.fixture",
+            }
+            paths["base"].write_bytes(self.base)
+            paths["target"].write_bytes(self.target)
+            paths["proof"].write_bytes(receipt)
+            paths["evidence"].write_bytes(evidence)
+            paths["seed"].write_bytes(bytes(range(64)))
+            paths["model"].write_bytes(b"synthetic model identity")
+            (run / "nand-working.bin").write_bytes(paths["seed"].read_bytes())
+            (component / "purge-core.elf").write_bytes(b"synthetic trace seam")
+            (run / "rsp-wire.jsonl.gz").write_bytes(b"synthetic trace seam")
+            (backup / "receipt.json").write_bytes(admission.segments[Binding.BACKUP_RECEIPT])
+            for name, data in self.usb.items():
+                (run / "usb-output" / name).write_bytes(data)
+            report = {
+                "status": "native-stage-closed",
+                "error": None,
+                "candidate_sha256": restore.sha(self.base),
+                "admission_sha256": admission.sha256,
+                "qemu_sha256": restore.sha(paths["model"].read_bytes()),
+                "closed": {
+                    "process_exit": 0,
+                    "normal_save": False,
+                    "bytes": 64,
+                    "nand_sha256": restore.sha(paths["seed"].read_bytes()),
+                },
+                "usb_output": {"usb_receipt": verify_output(run / "usb-output", admission)},
+            }
+            (run / "report.json").write_bytes(restore.canonical(report))
+            # No private NAND, firmware, real model trace or user archive is
+            # included. Their validators have independent acquisition tests.
+            with (
+                patch("tools.model_checkpoint.NAND_BYTES", 64),
+                patch("migration.msc_archive.verify_backup") as backup_check,
+                patch("migration.terminal_receipt.verify_native_wire") as wire_check,
+            ):
+                wire_check.return_value = terminal_frame(self.usb["terminal.bin"], admission)[1]
+                yield paths
+                if wire_check.called:
+                    wire_check.assert_called_with(
+                        ANY,
+                        admission,
+                        component / "purge-core.elf",
+                        run / "rsp-wire.jsonl.gz",
+                    )
+                if backup_check.called:
+                    backup_check.assert_called_with(
+                        backup, admission.ready_record.hashes[Binding.BACKUP_RECEIPT].hex()
+                    )
+
+    def test_model_source_binds_usb_closed_medium_and_historical_span(self) -> None:
+        with self.model_source() as paths:
+            result = restore.validate_model_source(**paths)
+            self.assertEqual(result["stopped_nand_sha256"], restore.sha(paths["seed"].read_bytes()))
+            self.assertEqual(result["terminal_span_sectors"], 8)
+            self.assertEqual(result["span_bytes"], 16384)
+            self.assertTrue(result["actual_terminal_wire_and_usb_verified"])
+            self.assertFalse(result["physical_device_test"])
+            self.assertFalse(result["normal_save_after_migration"])
+
+    def test_model_source_refuses_wrong_exit_save_image_model_and_medium(self) -> None:
+        with self.model_source() as paths:
+            report_path = paths["run"] / "report.json"
+            original = report_path.read_bytes()
+            for change in (
+                "status",
+                "error",
+                "candidate",
+                "admission",
+                "model",
+                "exit",
+                "save",
+                "size",
+                "hash",
+            ):
+                record = decode_object(original)
+                closed = object_value(record["closed"])
+                if change == "status":
+                    record["status"] = "failed"
+                elif change == "error":
+                    record["error"] = "read failure"
+                elif change in ("candidate", "admission", "model"):
+                    key = {
+                        "candidate": "candidate_sha256",
+                        "admission": "admission_sha256",
+                        "model": "qemu_sha256",
+                    }[change]
+                    record[key] = "0" * 64
+                elif change == "exit":
+                    closed["process_exit"] = -9
+                elif change == "save":
+                    closed["normal_save"] = True
+                elif change == "size":
+                    closed["bytes"] = 63
+                else:
+                    closed["nand_sha256"] = "0" * 64
+                report_path.write_bytes(restore.canonical(record))
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    restore.validate_model_source(**paths)
+            report_path.write_bytes(original)
+            for path in (paths["seed"], paths["run"] / "nand-working.bin", paths["model"]):
+                data = path.read_bytes()
+                path.write_bytes(bytes([data[0] ^ 1]) + data[1:])
+                with self.subTest(path=path), self.assertRaises(ValueError):
+                    restore.validate_model_source(**paths)
+                path.write_bytes(data)
+
+    def test_model_source_rejects_foreign_valid_usb_directory_and_report(self) -> None:
+        with self.model_source() as paths:
+            admission = parse(self.package)
+            foreign_terminal = bytearray(self.usb["terminal.bin"])
+            struct.pack_into("<I", foreign_terminal, 192, 3)
+            foreign_info = bytearray(self.usb["info.bin"])
+            foreign_info[112:144] = bytes.fromhex(restore.sha(bytes(foreign_terminal)))
+            foreign_output = paths["run"].parent / "another-run-usb"
+            foreign_receipt = read_output(
+                FixtureFeatures(
+                    bytes(foreign_info), bytes(foreign_terminal), self.usb["control-proof.bin"]
+                ),
+                admission,
+                foreign_output,
+            )
+            self.assertEqual(foreign_receipt, verify_output(foreign_output, admission))
+            report_path = paths["run"] / "report.json"
+            original_report = report_path.read_bytes()
+            record = decode_object(original_report)
+            record["usb_output"] = {"usb_receipt": foreign_receipt}
+            report_path.write_bytes(restore.canonical(record))
+            with self.assertRaises(ValueError):
+                restore.validate_model_source(**paths)
+            report_path.write_bytes(original_report)
+            for file in foreign_output.iterdir():
+                (paths["run"] / "usb-output" / file.name).write_bytes(file.read_bytes())
+            with self.assertRaises(ValueError):
+                restore.validate_model_source(**paths)
+            # Even making the local report agree with the foreign directory
+            # cannot replace the independently selected portable USB evidence.
+            report_path.write_bytes(restore.canonical(record))
+            with self.assertRaises(ValueError):
+                restore.validate_model_source(**paths)
+
+    def test_model_source_requires_recorded_usb_trace_and_external_backup(self) -> None:
+        with self.model_source() as paths:
+            report_path = paths["run"] / "report.json"
+            original_report = report_path.read_bytes()
+            for value in ({}, {"usb_receipt": {}}):
+                record = decode_object(original_report)
+                record["usb_output"] = value
+                report_path.write_bytes(restore.canonical(record))
+                with self.subTest(usb_output=value), self.assertRaises((ValueError, TypeError)):
+                    restore.validate_model_source(**paths)
+            report_path.write_bytes(original_report)
+            for path in (
+                paths["run"] / "usb-output/feature-wire.json",
+                paths["backup"] / "receipt.json",
+            ):
+                original = path.read_bytes()
+                path.write_bytes(b'{"different":true}')
+                with self.subTest(path=path), self.assertRaises((ValueError, TypeError)):
+                    restore.validate_model_source(**paths)
+                path.write_bytes(original)
+            with patch(
+                "migration.terminal_receipt.verify_native_wire", side_effect=ValueError("wire")
+            ):
+                with self.assertRaisesRegex(ValueError, "wire"):
+                    restore.validate_model_source(**paths)
+            with patch("migration.msc_archive.verify_backup", side_effect=ValueError("archive")):
+                with self.assertRaisesRegex(ValueError, "archive"):
+                    restore.validate_model_source(**paths)
+
+    def test_stock_usb_names_and_numeric_historical_extent_are_strict(self) -> None:
+        with self.firmware():
+            for maximum in (True, False, -1, 0):
+                with self.subTest(maximum=maximum), self.assertRaises((ValueError, TypeError)):
+                    restore.create(
+                        self.base,
+                        self.target,
+                        restore.canonical(self.candidate),
+                        self.package,
+                        self.usb,
+                        maximum_image_bytes=maximum,
+                        context="model",
+                    )
+            proof = self.proof()
+            for span in (True, False, -2048):
+                changed = decode_object(proof.image_receipt)
+                changed["span_bytes"] = span
+                with self.subTest(span=span), self.assertRaises(ValueError):
+                    restore.validate(
+                        self.base,
+                        self.target,
+                        restore.canonical(changed),
+                        proof.bootstrap_receipt,
+                        context="model",
+                    )
+            for change in ("missing", "extra", "renamed"):
+                usb = dict(self.usb)
+                if change == "missing":
+                    del usb["control-proof.bin"]
+                elif change == "extra":
+                    usb["unrelated.bin"] = b""
+                else:
+                    usb["other-proof.bin"] = usb.pop("control-proof.bin")
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    restore.create(
+                        self.base,
+                        self.target,
+                        restore.canonical(self.candidate),
+                        self.package,
+                        usb,
+                        maximum_image_bytes=16384,
+                        context="model",
+                    )
 
 
 if __name__ == "__main__":

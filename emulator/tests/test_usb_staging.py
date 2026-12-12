@@ -1,10 +1,15 @@
 """Stopped-CPU host DMA must avoid every endpoint and restore temporary SRAM."""
 
+import hashlib
+import json
 import struct
+import tempfile
 import unittest
 from pathlib import Path
 
+from tools.json_data import load_object
 from tools.model_protocol import RunStop
+from tools.usb_journal import events
 from tools.usb_updater import BASE, Host
 
 
@@ -159,6 +164,114 @@ class StagingTests(unittest.TestCase):
         self.assertEqual(rsp.memory, before)
         self.assertEqual(host.staging[0]["saved_extent"], 0)
         self.assertTrue(all(address >= BASE for address, _ in rsp.writes))
+
+
+class SnapshotRSP(MemoryRSP):
+    """Record bounded reads without changing the independent DMA fixture."""
+
+    def __init__(self, short_snapshot: int | None = None) -> None:
+        super().__init__()
+        self.reads: list[tuple[int, int]] = []
+        self.short_snapshot = short_snapshot
+
+    def command(self, body: str) -> str:
+        reply = super().command(body)
+        address, count = (int(value, 16) for value in body[1:].split(","))
+        self.reads.append((address, count))
+        if (address, count) == (0x30000, 640) and self.short_snapshot is not None:
+            return reply[: self.short_snapshot * 2]
+        return reply
+
+
+class QueueHeadSnapshotTests(unittest.TestCase):
+    def test_all_ten_heads_preserve_exclusions_and_restore_eight_kibibytes(self) -> None:
+        rsp = SnapshotRSP()
+        expected = [
+            ("0x30000", "0x30280", "QH array"),
+            ("0x2d280", "0x2d3c0", "stock TD array"),
+        ]
+        for index in range(10):
+            pages = [0x40000 + index * 0x2000 + page * 4096 for page in range(5)]
+            rsp.queue(index, 8192 if index == 7 else 32, pages)
+            descriptor = 0x31000 + index * 32
+            expected.append((hex(descriptor), hex(descriptor + 32), "original TD"))
+            expected.extend((hex(page), hex(page + 4096), "DMA buffer page") for page in pages)
+        before = bytes(rsp.memory)
+        host = Host(rsp, Path())
+        self.assertEqual(host.staged(3, True), before[0x4E000:0x50000])
+        self.assertEqual(rsp.memory, before)
+        self.assertEqual(rsp.reads[:2], [(BASE + 0x158, 4), (0x30000, 640)])
+        self.assertEqual(rsp.reads.count((0x30000, 640)), 1)
+        transfer = host.staging[0]
+        self.assertEqual(transfer["excluded_ranges"], expected)
+        self.assertEqual(transfer["length"], 8192)
+        self.assertEqual(transfer["saved_extent"], 8192)
+        saved_hash = hashlib.sha256(before[0x78000:0x7A000]).hexdigest()
+        self.assertEqual(transfer["before_sha256"], saved_hash)
+        self.assertEqual(transfer["after_sha256"], saved_hash)
+        self.assertTrue(transfer["restored_before_cpu_resume"])
+
+    def test_last_unrelated_queue_head_still_excludes_the_preferred_page(self) -> None:
+        rsp = SnapshotRSP()
+        rsp.queue(1, 18, [0x40000, 0, 0, 0, 0])
+        rsp.queue(9, 36, [0, 0, 0, 0, 0x78000])
+        before = bytes(rsp.memory)
+        host = Host(rsp, Path())
+        self.assertEqual(host.staged(0, True), before[0x40000:0x40012])
+        self.assertEqual(host.staging[0]["address"], "0x79000")
+        self.assertEqual(rsp.memory, before)
+        self.assertEqual(rsp.reads.count((0x30000, 640)), 1)
+
+    def test_short_snapshot_fails_before_any_write_even_if_used_fields_fit(self) -> None:
+        for size in (0, 616, 639):
+            with self.subTest(returned_bytes=size):
+                rsp = SnapshotRSP(short_snapshot=size)
+                rsp.queue(1, 8192, [0x40000, 0x41000, 0, 0, 0])
+                before = bytes(rsp.memory)
+                host = Host(rsp, Path())
+                with self.assertRaisesRegex(RuntimeError, "failed read 30000/280"):
+                    host.staged(0, True)
+                self.assertEqual(rsp.reads, [(BASE + 0x158, 4), (0x30000, 640)])
+                self.assertEqual(rsp.writes, [])
+                self.assertEqual(host.staging, [])
+                self.assertEqual(host.mmio_writes, [])
+                self.assertEqual(rsp.memory, before)
+
+    def test_snapshot_transfer_keeps_event_order_sequence_and_reopened_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            rsp = SnapshotRSP()
+            rsp.queue(1, 8192, [0x40000, 0x41000, 0, 0, 0])
+            before = bytes(rsp.memory)
+            host = Host(rsp, directory, incremental=True)
+            self.assertEqual(host.staged(0, True), before[0x40000:0x42000])
+            transaction: dict[str, object] = {"kind": "control", "after": {}}
+            host.transactions.append(transaction)
+            expected: list[tuple[str, object]] = [
+                ("transactions", transaction),
+                ("staging", host.staging[0]),
+                *(("mmio_writes", value) for value in host.mmio_writes),
+            ]
+            expected_wire = b"".join(
+                (
+                    json.dumps(
+                        {"seq": index, "stream": stream, "value": value},
+                        separators=(",", ":"),
+                    )
+                    + "\n"
+                ).encode()
+                for index, (stream, value) in enumerate(expected, 1)
+            )
+            host.save()
+            self.assertEqual((directory / "usb-events.jsonl").read_bytes(), expected_wire)
+            self.assertEqual((host.transactions, host.staging, host.mmio_writes), ([], [], []))
+            host.finish_log()
+            summary = load_object(directory / "usb-session.json")
+            for stream in ("transactions", "staging", "mmio_writes"):
+                reopened = list(events(directory, summary, stream))
+                selected = [value for name, value in expected if name == stream]
+                self.assertEqual(reopened, json.loads(json.dumps(selected)))
+            self.assertEqual(rsp.memory, before)
 
 
 if __name__ == "__main__":

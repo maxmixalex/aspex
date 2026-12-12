@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from pathlib import Path
 from typing import Literal
 
 from finalizer.admission import MAX_PACKAGE, original_layout, parse
@@ -182,3 +183,91 @@ def validate(
     if proof != canonical(expected):
         raise ValueError("Stock-restoration proof differs from its actual terminal evidence")
     return expected
+
+
+def validate_model_source(
+    *,
+    base: Path,
+    target: Path,
+    proof: Path,
+    evidence: Path,
+    run: Path,
+    backup: Path,
+    seed: Path,
+    model: Path,
+) -> dict[str, object]:
+    """Bind portable terminal evidence to the closed model and reopened archive."""
+    from finalizer.output_host import verify_output
+    from migration.msc_archive import verify_backup
+    from migration.terminal_receipt import verify_native_wire
+    from tools.model_checkpoint import NAND_BYTES, digest
+
+    def bounded(path: Path, maximum: int) -> bytes:
+        if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= maximum:
+            raise ValueError("Expected bounded regular restoration evidence: " + str(path))
+        with path.open("rb") as stream:
+            raw = stream.read(maximum + 1)
+        if not 0 < len(raw) <= maximum:
+            raise ValueError("Restoration evidence changed extent")
+        return raw
+
+    base_bytes, target_bytes = bounded(base, MAX_SPAN), bounded(target, MAX_SPAN)
+    raw_proof, raw_evidence = bounded(proof, MAX_EVIDENCE), bounded(evidence, MAX_EVIDENCE)
+    facts = validate(base_bytes, target_bytes, raw_proof, raw_evidence, context="model")
+    record = decode_object(raw_evidence)
+    admission = parse(bytes.fromhex(str_value(record["admission_hex"])))
+    candidate = object_value(record["candidate"])
+    report_path = run / "report.json"
+    report_raw = bounded(report_path, MAX_EVIDENCE)
+    report = decode_object(report_raw)
+    closed = object_value(report["closed"])
+    recorded_nand = run / "nand-working.bin"
+    for path in (seed, recorded_nand, model):
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("Expected regular stopped model inputs")
+    if (
+        report.get("status") != "native-stage-closed"
+        or report.get("error") is not None
+        or report.get("candidate_sha256") != facts["base_sha256"]
+        or report.get("admission_sha256") != admission.sha256
+        or report.get("qemu_sha256") != digest(model)
+        or closed.get("process_exit") != 0
+        or closed.get("normal_save") is not False
+        or closed.get("bytes") != NAND_BYTES
+        or seed.stat().st_size != NAND_BYTES
+        or recorded_nand.stat().st_size != NAND_BYTES
+    ):
+        raise ValueError("Exact stage-nine model identity and closure without SAVE required")
+    seed_sha = digest(seed)
+    if seed_sha != closed.get("nand_sha256") or digest(recorded_nand) != seed_sha:
+        raise ValueError("Selected stopped NAND differs from the closed terminal medium")
+    component = Path(str_value(candidate["component_directory"]))
+    verify_native_wire(report, admission, component / "purge-core.elf", run / "rsp-wire.jsonl.gz")
+    usb = run / "usb-output"
+    verified_usb = verify_output(usb, admission)
+    if object_value(report["usb_output"]).get("usb_receipt") != verified_usb:
+        raise ValueError("Recorded stage-nine USB receipt differs from reopened output")
+    for name, encoded in object_value(record["usb_output"]).items():
+        if bounded(usb / name, 65536) != bytes.fromhex(str_value(encoded)):
+            raise ValueError("Actual stage-nine USB output differs from restoration evidence")
+    backup_sha = admission.ready_record.hashes[Binding.BACKUP_RECEIPT].hex()
+    verify_backup(backup, backup_sha)
+    if bounded(backup / "receipt.json", 1024 * 1024) != admission.segments[Binding.BACKUP_RECEIPT]:
+        raise ValueError("External archive receipt differs from the admitted backup")
+    if bounded(report_path, MAX_EVIDENCE) != report_raw:
+        raise ValueError("Terminal report changed during restoration validation")
+    return {
+        **facts,
+        "base_image_sha256": facts["base_sha256"],
+        "target_image_sha256": facts["target_sha256"],
+        "stopped_nand_sha256": seed_sha,
+        "stopped_nand_bytes": NAND_BYTES,
+        "terminal_span_sectors": int_value(facts["span_bytes"]) // SECTOR_BYTES,
+        "terminal_run": str(run.resolve()),
+        "terminal_report_sha256": sha(report_raw),
+        "backup_directory": str(backup.resolve()),
+        "actual_terminal_wire_and_usb_verified": True,
+        "model_stopped": True,
+        "normal_save_after_migration": False,
+        "physical_device_test": False,
+    }

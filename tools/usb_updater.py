@@ -269,10 +269,12 @@ class Host:
     def staged(self, ep: int, tx: bool, data: bytes | None = None) -> bytes:
         qhbase = self.word(BASE + 0x158)
         ranges = [(qhbase, qhbase + 640, "QH array"), (0x2D280, 0x2D3C0, "stock TD array")]
+        # The CPU is stopped and no virtual-host DMA has begun. Read all ten
+        # queue heads in one bounded RAM snapshot; retain every exclusion below.
+        queue_heads = self.read(qhbase, 640)
         for k in range(10):
-            qh = qhbase + 64 * k
-            raw = struct.unpack("<8I", self.read(qh + 8, 32))
-            curr = self.word(qh + 4)
+            raw = struct.unpack_from("<8I", queue_heads, 64 * k + 8)
+            curr = struct.unpack_from("<I", queue_heads, 64 * k + 4)[0]
             if curr:
                 ranges.append((curr & ~31, (curr & ~31) + 32, "original TD"))
             for ptr in raw[2:7]:
