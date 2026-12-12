@@ -675,7 +675,10 @@ static void checkpoint_verification(void) {
   assert(ax_stock_purge_verify_checkpoint(&purge, &expected) == AX_REMOVAL_E_RECOVERY);
   assert(storage.calls == calls);
 }
-int main(void) {
+#ifndef AX_STOCK_PURGE_TEST_MAIN
+#define AX_STOCK_PURGE_TEST_MAIN main
+#endif
+int AX_STOCK_PURGE_TEST_MAIN(void) {
   checkpoint_verification();
   terminal_controls();
   successful_actions();

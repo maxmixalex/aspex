@@ -210,6 +210,11 @@ static int32_t plan(struct ax_finalizer_state* s, const uint8_t* p, uint32_t n) 
                        ? ax_stock_inventory_tree_digest(s->members, s->count, s->absent, s->tree,
                                                         s->tree_count, work, s->inventory)
                        : ax_stock_inventory_digest(s->members, s->count, s->absent, s->inventory);
+  /* The tree digest borrows only this bitmap before purge initialization.
+   * Retire the scratch on success and failure; other purge state stays intact. */
+  if (s->tree_count)
+    for (uint32_t i = 0; i < sizeof work->visited; ++i)
+      work->visited[i] = 0;
   return status ? status : same(s->inventory, p + 32, 32) ? 0 : AX_REMOVAL_E_CONFLICT;
 }
 static int32_t verify_inventory(struct ax_finalizer_state* s, uint32_t controls) {

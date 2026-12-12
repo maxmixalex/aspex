@@ -13,34 +13,21 @@ from typing import ClassVar
 
 from finalizer.inventory_plan import encode
 from migration.msc_v2_records import LFN_OFFSETS, RawSlot, lfn_checksum
-from tests.test_catalog_control import ROOT, compile_command
+from tests.test_catalog_control import ROOT
 from tests.test_finalizer_inventory_plan import member
 from tests.test_finalizer_inventory_tree import fixture
+from tests.test_stock_purge import compile_command as purge_command
 
 
 def compile_plan_command(binary: Path) -> list[str]:
-    sources = [
-        "finalizer/tests/finalizer_plan_test.c",
-        "finalizer/transaction/stock_inventory.c",
-        "finalizer/transaction/stock_inventory_tree.c",
-        "finalizer/transaction/stock_tree.c",
-        "migration/src/archive_v2.c",
-        "migration/src/archive_directory.c",
-        "bootstrap/src/sha256.c",
-    ]
-    command = compile_command(
-        sources,
-        ["AX_FINALIZER_MEMBER_CAPACITY=8", "AX_FINALIZER_TREE_CAPACITY=8"],
-        binary,
-    )
+    # Link the actual purge initializer and its existing fail-closed ABI fixture.
+    # The fixture's normal entry remains available to its own independent test.
+    command = purge_command(binary)
     command += [
-        "-ffunction-sections",
-        "-fdata-sections",
-        "-Wl,--gc-sections",
-        "-I",
-        str(ROOT / "finalizer/include"),
-        "-I",
-        str(ROOT / "finalizer/transaction"),
+        "-DAX_FINALIZER_MEMBER_CAPACITY=8",
+        "-DAX_FINALIZER_TREE_CAPACITY=8",
+        "-DAX_STOCK_PURGE_TEST_MAIN=stock_purge_fixture_main",
+        str(ROOT / "finalizer/tests/finalizer_plan_test.c"),
     ]
     return command
 
@@ -66,11 +53,11 @@ class NativePlan(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls.temporary.cleanup()
 
-    def parse(self, raw: bytes) -> tuple[int, int, int]:
+    def parse(self, raw: bytes, mode: int = 0) -> tuple[int, ...]:
         source = self.folder / "input.plan"
         source.write_bytes(raw)
         result = subprocess.run(
-            [str(self.binary), str(source)],
+            [str(self.binary), str(source), *([str(mode)] if mode else [])],
             capture_output=True,
             text=True,
             check=False,
@@ -78,8 +65,8 @@ class NativePlan(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         fields = tuple(int(value) for value in result.stdout.split())
-        self.assertEqual(len(fields), 3, result.stdout)
-        return fields[0], fields[1], fields[2]
+        self.assertEqual(len(fields), 6 if mode else 3, result.stdout)
+        return fields
 
     def test_both_wire_versions_enter_the_real_resident_parser(self) -> None:
         roots, tree = fixture()
@@ -91,6 +78,31 @@ class NativePlan(unittest.TestCase):
             member("ASPEXUSB.DAT", b"ASPEXUSBDAT", 2),
         )
         self.assertEqual(self.parse(encode(legacy)), (0, 3, 0))
+
+    def test_tree_plan_retires_scratch_before_real_purge_init(self) -> None:
+        roots, tree = fixture()
+        self.assertEqual(self.parse(encode(roots, tree=tree), 1), (0, 1, 3, 0, 0, 0))
+        self.assertEqual(self.parse(encode(roots), 1), (0, 1, 0, 0, 0, 0))
+        # An unrelated dirty field must still fail the complete zero-state gate.
+        self.assertEqual(self.parse(encode(roots, tree=tree), 2), (0, 1, 3, -8, 0, 1))
+
+    def test_tree_digest_failure_also_retires_only_its_scratch(self) -> None:
+        roots, tree = fixture()
+        raw = encode(roots, tree=tree)
+        changed = bytearray(raw)
+        changed[32] ^= 1  # Successful digest, mismatched expected result.
+        self.assertEqual(self.parse(bytes(changed), 1), (-9, 1, 3, -1, 0, 0))
+        # The last child reuses the root cluster: the real validator first sets
+        # earlier bitmap bits, then rejects this collision during the same walk.
+        changed = bytearray(raw)
+        tail = struct.unpack_from("<I", raw, 28)[0]
+        child = tail + 16 + 2 * 176
+        slots = struct.unpack_from("<I", raw, child + 12)[0]
+        links = struct.unpack_from("<I", raw, child + 20)[0]
+        struct.pack_into("<H", changed, slots + 16 + 26, 2)
+        struct.pack_into("<I", changed, links, 2)
+        self.assertEqual(self.parse(bytes(changed), 1), (-9, 1, 3, -1, 0, 0))
+        self.assertEqual(self.parse(bytes(changed), 2), (-9, 1, 3, -1, 0, 1))
 
     def test_installed_catalog_is_rejected_only_at_root(self) -> None:
         roots, tree = fixture()

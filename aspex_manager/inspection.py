@@ -1,10 +1,11 @@
-"""Private reviewed selection for the original updater's read-only first inspection."""
+"""Independently reviewed original-updater inspection and fixed return checks."""
 
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from aspex_manager import ownership
@@ -26,6 +27,16 @@ FIXED_UPDATER_SHA256 = "471915a767d1cbe4f9c1f0f919fef84984862eeb3568094c3173d092
 FIXED_UPDATER_BYTES = 176992
 MAX_LOADER_LOG = 8 * 1024 * 1024
 ROOT = Path(__file__).resolve().parents[1]
+FULL_INSPECTION = "full-system-inspection"
+SHORT_RETURN = "short-metadata-return"
+PRIOR_SYSTEM_BINDINGS = (
+    "prior_system_review_sha256",
+    "prior_system_trace_sha256",
+    "prior_system_table_sha256",
+    "prior_system_50_sha256",
+    "prior_system_60_sha256",
+    "prior_system_70_sha256",
+)
 SOURCE_FILES = (
     "aspex_manager/inspection.py",
     "aspex_manager/ownership.py",
@@ -54,6 +65,16 @@ def source_identity() -> str:
 
 
 @dataclass(frozen=True)
+class PriorSystemReadback:
+    """Hash identities supplied by the independent permit, not new device reads."""
+
+    review_sha256: str
+    trace_sha256: str
+    table_sha256: str
+    image_sha256: tuple[str, str, str]
+
+
+@dataclass(frozen=True)
 class Selection:
     path: Path
     digest: str
@@ -63,6 +84,8 @@ class Selection:
     original_sha256: str
     loader_sha256: str | None = None
     return_command: str | None = None
+    mode: str = FULL_INSPECTION
+    prior_system_readback: PriorSystemReadback | None = None
 
 
 def load_selection(path: Path, expected_sha256: str) -> Selection:
@@ -94,6 +117,25 @@ def load_selection(path: Path, expected_sha256: str) -> Selection:
         bindings.get("physical_profile_sha256")
     ) or source_identity() != digest_string(bindings.get("inspection_source_sha256")):
         raise ValueError("Reviewed inspection source or firmware profile differs")
+    mode = document.get("inspection_mode", FULL_INSPECTION)
+    if mode not in (FULL_INSPECTION, SHORT_RETURN):
+        raise ValueError("Unknown reviewed inspection mode")
+    original_digest = digest_string(bindings.get("original_sb_sha256"))
+    prior_names = {name for name in bindings if name.startswith("prior_system_")}
+    prior = None
+    if mode == SHORT_RETURN:
+        if return_command != "c031" or prior_names != set(PRIOR_SYSTEM_BINDINGS):
+            raise ValueError(
+                "Short return requires C031 and independently bound prior system reads"
+            )
+        hashes = tuple(digest_string(bindings[name]) for name in PRIOR_SYSTEM_BINDINGS)
+        if hashes[3:] != (original_digest,) * 3:
+            raise ValueError("All three prior system images must match the retained original SB")
+        prior = PriorSystemReadback(
+            hashes[0], hashes[1], hashes[2], (hashes[3], hashes[4], hashes[5])
+        )
+    elif prior_names:
+        raise ValueError("Prior system evidence belongs only to the explicit short return mode")
     return Selection(
         path,
         expected,
@@ -105,6 +147,8 @@ def load_selection(path: Path, expected_sha256: str) -> Selection:
         if "fixed_updater_loader_sha256" in bindings
         else None,
         "c031" if return_command is not None else None,
+        str(mode),
+        prior,
     )
 
 
@@ -239,6 +283,52 @@ def verify_backup(owner: BackupOwner, selected: Selection) -> bytes:
     return original
 
 
+def _metadata_return_check(
+    session: WindowsReadOnly,
+    selected: Selection,
+    publish: Callable[[str, bytes], None],
+    guard: Callable[[], None],
+) -> dict[str, object]:
+    prior = selected.prior_system_readback
+    if selected.mode != SHORT_RETURN or prior is None or selected.return_command != "c031":
+        raise ValueError("An independently bound short return selection is required")
+    guard()
+    before = session.metadata()
+    if sha(before.table) != prior.table_sha256:
+        raise ValueError("Current logical metadata differs from the reviewed prior system reads")
+    publish("logical-table.bin", before.table)
+    publish("storage-identity.bin", session._identity)
+    guard()
+    if session.metadata() != before:
+        raise OSError("Logical metadata changed during the short return check; no retry")
+    guard()
+    return {
+        "schema": "aspex.windows.original-updater-return-check.v1",
+        "inspection_mode": SHORT_RETURN,
+        "endpoint": asdict(session._endpoint),
+        "storage_identity_sha256": sha(session._identity),
+        "logical_table_hex": before.table.hex(),
+        "sectors": [list(pair) for pair in before.sectors],
+        "metadata_checks_complete": True,
+        "system_images_read_this_run": False,
+        "prior_system_readback": {
+            "review_sha256": prior.review_sha256,
+            "trace_sha256": prior.trace_sha256,
+            "logical_table_sha256": prior.table_sha256,
+            "images": [
+                {"tag": tag, "image_sha256": digest}
+                for tag, digest in zip((0x50, 0x60, 0x70), prior.image_sha256, strict=True)
+            ],
+            "scope": "Earlier independently reviewed system-image reads, not this session",
+        },
+        "host_media_write_commands": 0,
+        "physical_device_acceptance": False,
+        "write_permission": False,
+        "full_nand_backup": False,
+        "updater_initialization_media_writes_excluded": False,
+    }
+
+
 def run(
     path: Path,
     expected_sha256: str,
@@ -276,9 +366,14 @@ def run(
             if loaded is not None and endpoint.port_sha256 != loaded["usb_port_sha256"]:
                 raise ValueError("The original updater is not on the loader's physical USB port")
             session = WindowsReadOnly(endpoint, trace, api=worker, owner_check=backup_owner.check)
-            result = capture(
-                session, original, selected.revision, directory.publish, backup_owner.check
-            )
+            if selected.mode == SHORT_RETURN:
+                result = _metadata_return_check(
+                    session, selected, directory.publish, backup_owner.check
+                )
+            else:
+                result = capture(
+                    session, original, selected.revision, directory.publish, backup_owner.check
+                )
             if selected.return_command:
                 result.update(finish_inspection(session))
             session.close()

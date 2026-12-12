@@ -14,20 +14,21 @@ from typing import cast
 from unittest.mock import Mock, patch
 
 from aspex_manager import inspection, ownership
-from aspex_manager.web import Desktop
+from aspex_manager.web import Desktop, serve
 from finalizer.windows_output import UnconfirmedWorkerExitError, _Pipe
 from firmware.compatibility import profile_path
 from hardware.reader.image import encode
 from tests.test_finalizer_windows_output import WorkerPipe
 from tests.test_manager_deployment_ownership import Owner
-from tests.test_windows_updater import ENDPOINT, FakeStorage
+from tests.test_windows_updater import ENDPOINT, ROWS, FakeStorage, table
 from tests.test_windows_updater_worker import CDB, Context, NativeBoundary
 from tests.test_windows_updater_worker import ENDPOINT as WORKER_ENDPOINT
 from tools.model_deploy_journal import canonical, sha
 from tools.usb_journal import EventJournal
 from tools.windows_backup import BackupOwner
-from tools.windows_updater import SECTOR, WindowsReadOnly
+from tools.windows_updater import SECTOR, Endpoint, WindowsReadOnly
 from tools.windows_updater_inspection import capture, declared_extent
+from tools.windows_updater_return import WindowsReturnWorker
 from tools.windows_updater_worker import WindowsReadWorker, _worker
 
 
@@ -325,6 +326,11 @@ class SelectionTests(unittest.TestCase):
                 inspection.verify_backup(owner, selected)
 
     def test_backup_and_output_owners_survive_unknown_exit_until_actual_observation(self) -> None:
+        for mode in (inspection.FULL_INSPECTION, inspection.SHORT_RETURN):
+            with self.subTest(mode=mode):
+                self.check_unknown_exit(mode)
+
+    def check_unknown_exit(self, mode: str) -> None:
         closed: list[str] = []
         context = Context()
 
@@ -337,7 +343,14 @@ class SelectionTests(unittest.TestCase):
 
         retained: list[ownership.RetainedDeployment] = []
         selected = inspection.Selection(
-            Path("permit"), "a" * 64, 17818, WORKER_ENDPOINT.port_sha256, "b" * 64, "c" * 64
+            Path("permit"),
+            "a" * 64,
+            17818,
+            WORKER_ENDPOINT.port_sha256,
+            "b" * 64,
+            "c" * 64,
+            return_command="c031" if mode == inspection.SHORT_RETURN else None,
+            mode=mode,
         )
         with (
             tempfile.TemporaryDirectory() as directory,
@@ -365,6 +378,8 @@ class SelectionTests(unittest.TestCase):
                 patch.object(inspection, "EventJournal", return_value=Mock()),
                 patch.object(inspection, "WindowsReadWorker", return_value=worker),
                 patch.object(inspection, "capture", side_effect=read),
+                patch.object(inspection, "_metadata_return_check", side_effect=read),
+                patch.object(inspection, "WindowsReturnWorker", return_value=worker),
                 patch.object(ownership, "_RETAINED_DEPLOYMENTS", retained),
             ):
                 with self.assertRaises(UnconfirmedWorkerExitError) as caught:
@@ -379,6 +394,268 @@ class SelectionTests(unittest.TestCase):
                 self.assertTrue(ownership.confirm_retained_exit(caught.exception))
                 self.assertEqual(closed, ["trace", "output", "backup"])
                 self.assertEqual(context.parent.sent, commands)
+
+
+class ShortReturnTests(unittest.TestCase):
+    def document(self) -> dict[str, object]:
+        document = SelectionTests().document()
+        document["inspection_mode"] = inspection.SHORT_RETURN
+        document["return_command"] = "c031"
+        bindings = cast(dict[str, object], document["bindings"])
+        bindings["fixed_updater_loader_sha256"] = "d" * 64
+        bindings.update(
+            zip(
+                inspection.PRIOR_SYSTEM_BINDINGS,
+                ("e" * 64, "f" * 64, sha(table()), *("c" * 64,) * 3),
+                strict=True,
+            )
+        )
+        return document
+
+    def selection(self, path: Path) -> inspection.Selection:
+        path.write_bytes(canonical(self.document()))
+        return inspection.load_selection(path, sha(path.read_bytes()))
+
+    def test_mode_requires_independent_complete_prior_binding(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "selection.json"
+            selected = self.selection(path)
+            self.assertEqual(selected.mode, inspection.SHORT_RETURN)
+            self.assertIsNotNone(selected.prior_system_readback)
+            self.assertEqual(selected.return_command, "c031")
+            # The unchanged legacy permit continues to select the full read.
+            path.write_bytes(canonical(SelectionTests().document()))
+            self.assertEqual(
+                inspection.load_selection(path, sha(path.read_bytes())).mode,
+                inspection.FULL_INSPECTION,
+            )
+            for key in (*inspection.PRIOR_SYSTEM_BINDINGS, "fixed_updater_loader_sha256"):
+                for value in (None, "invalid"):
+                    document = self.document()
+                    bindings = cast(dict[str, object], document["bindings"])
+                    if value is None:
+                        del bindings[key]
+                    else:
+                        bindings[key] = value
+                    path.write_bytes(canonical(document))
+                    with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                        inspection.load_selection(path, sha(path.read_bytes()))
+            for key, choice in (
+                ("inspection_mode", inspection.FULL_INSPECTION),
+                ("inspection_mode", "caller-choice"),
+                ("return_command", None),
+                ("revision", 19148),
+                ("firmware_writes_permitted", True),
+            ):
+                document = self.document()
+                document[key] = choice
+                path.write_bytes(canonical(document))
+                with self.subTest(key=key, value=choice), self.assertRaises(ValueError):
+                    inspection.load_selection(path, sha(path.read_bytes()))
+            for key in ("prior_system_50_sha256", "prior_system_extra_sha256"):
+                document = self.document()
+                cast(dict[str, object], document["bindings"])[key] = "9" * 64
+                path.write_bytes(canonical(document))
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    inspection.load_selection(path, sha(path.read_bytes()))
+            path.write_bytes(canonical(self.document()))
+            old_digest = sha(path.read_bytes())
+            document = self.document()
+            cast(dict[str, object], document["bindings"])["prior_system_review_sha256"] = "9" * 64
+            path.write_bytes(canonical(document))
+            with self.assertRaisesRegex(ValueError, "independent review"):
+                inspection.load_selection(path, old_digest)
+
+    def test_two_same_handle_metadata_reads_then_one_return_without_c013(self) -> None:
+        self.exercise("")
+
+    def test_any_metadata_owner_publish_or_close_failure_prevents_success(self) -> None:
+        for fault in (
+            "prior-table",
+            "table",
+            "sector",
+            "short",
+            "identity",
+            "publish",
+            "backup",
+            "return",
+            "close",
+            "loader-port",
+        ):
+            with self.subTest(fault=fault):
+                self.exercise(fault)
+
+    def exercise(self, fault: str) -> None:
+        # Reuse the real loader-log fixture and run its full production validator.
+        # Imported here because that fixture already imports this test module.
+        from tests.test_updater_loader_receipt import encoded, evidence
+
+        closed: list[str] = []
+        published: dict[str, bytes] = {}
+
+        class Held(Owner):
+            checks = 0
+
+            def check(self) -> None:
+                self.checks += 1
+                if fault == "backup" and self.checks == 2:
+                    raise OSError("backup owner changed")
+
+            def publish(self, name: str, data: bytes) -> None:
+                if fault == "publish" and name == "logical-table.bin":
+                    raise OSError("durable metadata publication failed")
+                published[name] = data
+
+        class ReturnStorage(FakeStorage, WindowsReturnWorker):
+            def __init__(self) -> None:
+                FakeStorage.__init__(self)
+                self._closed = False
+                self.returns = 0
+                self.opens = 0
+                self.handles: set[int] = set()
+
+            def open(self, endpoint: Endpoint) -> int:
+                self.opens += 1
+                return super().open(endpoint)
+
+            def read(self, handle: int, cdb: bytes, length: int) -> bytes:
+                self.handles.add(handle)
+                if len(self.reads) >= 5:
+                    if fault == "table":
+                        self.table = table(list(reversed(ROWS)))
+                    if fault == "sector":
+                        self.bad_sector = True
+                    if fault == "short":
+                        self.short = True
+                result = super().read(handle, cdb, length)
+                if fault == "identity" and len(self.reads) == 5:
+                    self.same_handle = b"another storage instance"
+                return result
+
+            def abort(self) -> None:
+                self.closed = True
+                self._closed = True
+
+            def return_to_stock(self, handle: int) -> None:
+                if handle != 17 or self.returns or self.closed:
+                    raise AssertionError("Only one return on the original live handle")
+                self.returns += 1
+                if fault == "return":
+                    raise OSError("C031 response unknown")
+                if fault == "close":
+                    raise OSError("worker close unknown")
+                self.close(handle)
+                self._closed = True
+
+        native = ReturnStorage()
+        held = Held("backup", closed)
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            selected = self.selection(base / "permit.json")
+            if fault == "prior-table":
+                document = self.document()
+                cast(dict[str, object], document["bindings"])["prior_system_table_sha256"] = (
+                    "0" * 64
+                )
+                (base / "permit.json").write_bytes(canonical(document))
+                selected = inspection.load_selection(
+                    base / "permit.json", sha((base / "permit.json").read_bytes())
+                )
+            _, receipt, events = evidence()
+            raw, log = encoded(receipt, events)
+            if fault == "loader-port":
+                # A valid-looking loader result on another port is not admission.
+                receipt["usb_port_sha256"] = "0" * 64
+                raw, log = encoded(receipt, events)
+            (base / "trace").mkdir()
+            trace = EventJournal(base / "trace")
+            with (
+                patch.object(inspection, "require_windows"),
+                patch.object(inspection, "open_backup", return_value=held),
+                patch.object(inspection, "verify_backup", return_value=b"original") as verify,
+                patch.object(
+                    inspection,
+                    "WindowsDirectory",
+                    side_effect=lambda path, create: Held(str(path), closed),
+                ),
+                patch.object(inspection, "EventJournal", return_value=trace),
+                patch.object(inspection, "WindowsReturnWorker", return_value=native) as factory,
+                patch.object(inspection, "capture") as full_capture,
+            ):
+                arguments = (
+                    selected.path,
+                    selected.digest,
+                    base / "backup",
+                    base / "output",
+                    base / "trace",
+                )
+                if fault:
+                    with self.assertRaises((OSError, ValueError)):
+                        inspection.run(*arguments, loader_receipt=raw, loader_log=log)
+                    self.assertNotIn("result.json", published)
+                    if fault not in ("return", "close"):
+                        self.assertEqual(native.returns, 0)
+                    else:
+                        self.assertEqual(native.returns, 1)
+                    if fault == "loader-port":
+                        factory.assert_not_called()
+                        verify.assert_not_called()
+                else:
+                    result = inspection.run(*arguments, loader_receipt=raw, loader_log=log)
+                    verify.assert_called_once_with(held, selected)
+                    factory.assert_called_once_with(None, trace, discover_port=ENDPOINT.port_sha256)
+                    self.assertEqual(native.opens, 1)
+                    self.assertEqual(native.handles, {17})
+                    self.assertEqual(native.returns, 1)
+                    self.assertTrue(native.closed)
+                    self.assertTrue(trace.sealed)
+                    self.assertEqual(
+                        [command[1] for command, _ in native.reads],
+                        [5, 5, 0x12, 0x12, 0x12] * 2,
+                    )
+                    self.assertTrue(result["metadata_checks_complete"])
+                    self.assertFalse(result["system_images_read_this_run"])
+                    self.assertFalse(result["physical_device_acceptance"])
+                    self.assertFalse(result["write_permission"])
+                    self.assertFalse(result["updater_exit_verified"])
+                    self.assertNotIn("complete", result)
+                    self.assertNotIn("all_match_original", result)
+                    self.assertEqual(
+                        result["schema"], "aspex.windows.original-updater-return-check.v1"
+                    )
+                    prior = cast(dict[str, object], result["prior_system_readback"])
+                    self.assertEqual(prior["review_sha256"], "e" * 64)
+                    self.assertEqual(prior["trace_sha256"], "f" * 64)
+                    self.assertEqual(published["logical-table.bin"], native.table)
+                    self.assertEqual(published["result.json"], canonical(result))
+                full_capture.assert_not_called()
+                self.assertTrue(all(cdb[1] in (5, 0x12) for cdb, _ in native.reads))
+                if fault != "loader-port":
+                    self.assertEqual(closed, [str(base / "trace"), str(base / "output"), "backup"])
+
+    def test_fixed_desktop_mode_is_loaded_before_display_and_cannot_be_chosen_by_page(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "selection.json"
+            selected = self.selection(path)
+            kit = (path, selected.digest, Path("backup"))
+            observed: list[str] = []
+
+            def server(desktop: Desktop) -> Mock:
+                observed.append(str(desktop.snapshot()["inspection_mode"]))
+                result = Mock()
+                result.server_address = ("127.0.0.1", 9000)
+                result.serve_forever.side_effect = KeyboardInterrupt
+                return result
+
+            with patch("aspex_manager.web.make_server", side_effect=server):
+                self.assertEqual(serve(None, open_browser=False, inspection_kit=kit), 0)
+            self.assertEqual(observed, [inspection.SHORT_RETURN])
+            desktop = Desktop(None, inspection_kit=kit)
+            with patch.object(inspection, "run") as run:
+                for key in ("inspection_mode", "permit", "return_command", "backup"):
+                    with self.subTest(key=key), self.assertRaises(ValueError):
+                        desktop.perform({"action": "updater-inspect", key: "caller-choice"})
+                run.assert_not_called()
 
 
 if __name__ == "__main__":

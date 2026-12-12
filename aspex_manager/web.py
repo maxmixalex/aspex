@@ -94,6 +94,7 @@ class Desktop:
         self.output = Path.home() / "Downloads" / "Aspex"
         self.inspection_kit = inspection_kit
         self.inspection_started = False
+        self.inspection_mode = inspection.FULL_INSPECTION
 
     def snapshot(self) -> dict[str, object]:
         with self.lock:
@@ -111,6 +112,7 @@ class Desktop:
             "read_kit": self.read_kit,
             "inspection_available": self.inspection_kit is not None and not self.inspection_started,
             "inspection_selected": self.inspection_kit is not None,
+            "inspection_mode": self.inspection_mode,
             "data_backup_selected": self.data_backup_kit is not None,
             "data_backup_available": self.data_backup_kit is not None
             and not self.data_backup_started,
@@ -292,6 +294,8 @@ class Desktop:
                 else None,
             )
         if action == "updater-inspect":
+            if set(request) - {"action", "loader_receipt", "loader_log"}:
+                raise ValueError("The reviewed inspection launcher supplies the mode and all paths")
             if self.model is not None or self.inspection_kit is None:
                 raise ValueError(
                     "Open the independently reviewed inspection launcher in physical mode"
@@ -302,6 +306,7 @@ class Desktop:
                 )
             path, inspection_digest, backup = self.inspection_kit
             selected_inspection = inspection.load_selection(path, inspection_digest)
+            self.inspection_mode = selected_inspection.mode
             loading = self.loading_results(request)
             inspection.validate_loader(
                 selected_inspection, loading.get("loader_receipt"), loading.get("loader_log")
@@ -314,7 +319,9 @@ class Desktop:
             with self.lock:
                 self.job["saved_files"] = {"output": str(output), "trace": str(trace)}
             self.progress(
-                "Checking the retained original backup, then reading the three actual system images / 正在核对原始备份并只读检查三份系统映像"
+                "Checking the retained backup and current metadata before one return request; prior system images are not reread / 正在核对原始备份及本次元数据，随后仅请求一次返回；不重读已核验的系统映像"
+                if selected_inspection.mode == inspection.SHORT_RETURN
+                else "Checking the retained original backup, then reading the three actual system images / 正在核对原始备份并只读检查三份系统映像"
             )
             return inspection.run(path, inspection_digest, backup, output, trace, **loading)
         if action == "uninstall-program-select":
@@ -843,6 +850,8 @@ def serve(
         data_backup_kit,
         data_backup_cleanup,
     )
+    if inspection_kit is not None:
+        desktop.inspection_mode = inspection.load_selection(*inspection_kit[:2]).mode
     server = make_server(desktop)
     address = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"Aspex Manager: {address}", flush=True)
