@@ -1,17 +1,62 @@
-# Windows: inspect and back up original USB objects
+# Windows: read-only checks
 
-This is the current read-only procedure for an original HP 39gII, including the
-previously observed Rev 17818 device. It uses the existing Microsoft HID driver
-and the maintained Python source tools. It sends no Program upload, native
-application, Runtime installation or firmware write. Rev 17818 has no accepted
-Aspex 3.1 native profile; this procedure ends with a verified backup on the PC.
+Initial physical-device adaptation is still in progress. Use the test package
+supplied for your calculator and this step; this is not a general hardware-installation release.
 [简体中文](../zh-CN/windows-readonly.md)
 
-The earlier physical Rev 17818 result covered USB probing and 58 original objects
-with these source tools. It did not validate native deployment or the packaged
-Manager executable. Each new run must retain its own result and object count.
-A USB identity is not firmware-version detection: record the calculator's actual
-version screen or an existing reliable photo separately.
+## Start
+
+1. Extract the supplied package.
+2. Double-click **Start.cmd**.
+3. Follow the connection prompt on screen.
+4. Wait for **Current loading results selected** in Manager.
+5. Choose the requested action: **Read and save system images** for an inspection,
+   or **Check and prepare installation** for read-only installation preparation.
+
+The matching launcher selects this run's loading results. You do not need to
+install Python, find a results directory, copy a checksum or edit configuration
+files. If the expected selection is missing, stop and report that screen instead
+of choosing an old result. Keep other calculator USB tools closed.
+
+## When the screen asks for ROM mode
+
+1. Remove all batteries.
+2. Hold **ON/C**.
+3. Connect USB while holding **ON/C**.
+
+This starts the USB-powered ROM/SRAM loading stage, not the normal calculator
+Home screen. These are the
+[documented ROM-entry steps](https://github.com/ExistOS-Team/ExistOS-For-HP39GII#安装);
+do not follow that project's separate OS-flashing or formatting instructions.
+
+## Finish without installing
+
+After preparation succeeds, choose **Cancel preparation and return** if you do
+not want to install. This cancels that prepared transaction; it cannot later be
+used to write an update. It does not install or remove Aspex.
+
+When Manager confirms that the return operation and USB worker have finished:
+
+1. Disconnect USB.
+2. Reinstall the batteries with the calculator off.
+3. Press **ON/C** to start the original system.
+
+A completed return request is not a Home-screen check. With no batteries,
+USB-only loading and normal battery-powered startup are separate steps. Battery
+replacement and startup are described in the
+[HP manual, printed page 316](https://hpcc.org/calculators/hp39gii/HP_39gII_User_Guide_EN_NW249-90001_Edition_2.pdf).
+
+If Manager reports an error or an unknown worker state, keep the connection and
+Manager open; do not repeat the operation. Keep the automatically saved results.
+A read-only check or preparation does not itself authorize installation.
+
+<details>
+<summary>Maintainer reference: original-OS HID object backup</summary>
+
+The older source-tool procedure below runs in the normal original OS, not in ROM
+or the SRAM updater. Its earlier Rev17818 physical result covered USB probing
+and 58 original objects. It is a separate, narrower backup path and does not
+establish native installation or complete user-data preservation.
 
 ## Run the read-only tools
 
@@ -56,7 +101,7 @@ that every category below was captured.
 | Aspex FAT files and private data | Separate ordinary file/tree backup required |
 | Firmware and raw NAND | Not included |
 
-For a compatible Rev 19148 Aspex environment, the separate
+For a separately admitted Aspex environment, the
 [original-file and FAT-tree archive](../../migration/ARCHIVE_USER.md) captures
 saved data through the controlled startup helper and USB Mass Storage. Its receipt
 does not authorize conversion or removal. Complete uninstall and pure-stock
@@ -64,3 +109,5 @@ restoration remain separate maintenance gates; neither this backup nor the
 diagnostic fence performs them. The [historical Manager guide](../history/2.x/user/windows.md)
 documents older 2.x tooling; its Program transfer and restore operations are
 outside this read-only procedure.
+
+</details>

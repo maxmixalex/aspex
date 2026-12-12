@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Protocol
 
+from firmware.compatibility import check as check_image
 from firmware.delta_image import SECTOR_BYTES, plan
 from tools.json_data import decode_object, int_value, object_value, str_value
 from tools.model_deploy_journal import (
@@ -13,6 +14,7 @@ from tools.model_deploy_journal import (
     JournalDirectory,
     NativeCompletion,
     TargetProof,
+    canonical,
     execute,
     finalizer_installation,
     inventory,
@@ -28,14 +30,15 @@ from tools.windows_deploy_admission import (
     RecoveryConnection,
 )
 from tools.windows_existing_backup import bind_restore_to_job
-from tools.windows_updater import Endpoint, ReadApi, read_command
+from tools.windows_updater import Endpoint, ReadApi, WindowsReadOnly, read_command
+from tools.windows_updater_return import WindowsReturnWorker, finish_inspection
 from tools.windows_updater_transaction import (
     RETURN_MARKER,
     WindowsTransactionWorker,
     WriteIntent,
     return_record,
 )
-from tools.windows_updater_worker import WindowsReadWorker
+from tools.windows_updater_worker import UnconfirmedWorkerExitError, WindowsReadWorker
 
 
 class TransactionApi(ReadApi, Protocol):
@@ -335,6 +338,154 @@ def prepare(
         "actual_device_writes": False,
         "replicas_read": 3,
         "requires_exact_job_admission": True,
+        "cancellation_available": (
+            selected.get("return_command") == "c031"
+            and restore_archive is None
+            and restored_span is None
+            and finalizer_installation(proof) is None
+            and loaded is not None
+            and loader_receipt is not None
+            and loader_log is not None
+            and bindings.get("loader_receipt_sha256") == sha(loader_receipt)
+            and bindings.get("loader_log_sha256") == sha(loader_log)
+            and journal.state.generation == 0
+            and journal.state.cursor == 0
+            and not journal.state.pending
+            and not journal.state.complete
+            and RETURN_MARKER not in journal.directory.names()
+            and check_image(base, revision=int_value(selected["revision"]))["exact_original_image"]
+            is True
+        ),
+    }
+    trace.append("transactions", [result])
+    return result
+
+
+def cancel_preparation(
+    endpoint: Endpoint | None,
+    admission: Admission,
+    journal: Journal,
+    backup: BackupOwner,
+    trace: EventJournal,
+    *,
+    loader_receipt: bytes,
+    loader_log: bytes,
+) -> dict[str, object]:
+    """Consume a zero-write prepared job and request its one admitted stock return."""
+    if RETURN_MARKER in journal.directory.names():
+        raise ValueError("A return attempt is already reserved; do not reopen this operation")
+    document = decode_object(journal.job.data)
+    bindings = {key: str_value(value) for key, value in object_value(document["bindings"]).items()}
+    selected = admission.inspect(endpoint, bindings)
+    loaded = admission.loader_evidence(endpoint, bindings, loader_receipt, loader_log)
+    if (
+        selected.get("operation") != "inspect-system-replicas"
+        or selected.get("return_command") != "c031"
+        or "job_sha256" in selected
+        or loaded is None
+        or bindings.get("loader_receipt_sha256") != sha(loader_receipt)
+        or bindings.get("loader_log_sha256") != sha(loader_log)
+        or "stock_restoration" in document
+        or "finalizer_installation" in document
+    ):
+        raise ValueError("Cancellation requires the original read-only preparation and C031 scope")
+    base = journal.directory.read("base.bin")
+    checked = Journal.load(
+        journal.directory, base, journal.job.target, bindings, journal.job.digest, context="windows"
+    )
+    if checked.job.data != journal.job.data or checked.state != journal.state:
+        raise ValueError("The prepared transaction changed")
+    state = checked.state
+    initial_record = checked.directory.read("state-00000000.json")
+    if sha(initial_record) != state.digest:
+        raise ValueError("Prepared initial state changed")
+    if state.generation != 0 or state.cursor != 0 or state.pending or state.complete:
+        raise ValueError("Only an unwritten initial prepared transaction may be cancelled")
+    if (
+        not check_image(base, revision=int_value(selected["revision"]))["exact_original_image"]
+        or sha(base) != bindings["base_sha256"]
+        or sha(checked.job.target) != bindings["target_sha256"]
+    ):
+        raise ValueError("Cancellation requires all saved preimages to contain the original SB")
+    saved = _backup(backup, selected, bindings)
+    bind_restore_to_job(saved, checked.job.table, len(checked.job.desired))
+    worker: WindowsReturnWorker | None = None
+    session: WindowsReadOnly | None = None
+    marker = b""
+    try:
+        if endpoint is None:
+            worker = WindowsReturnWorker(
+                None, trace, discover_port=str_value(loaded["usb_port_sha256"])
+            )
+            endpoint = worker.endpoints()[0]
+        else:
+            worker = WindowsReturnWorker(endpoint, trace)
+        admission.inspect(endpoint, bindings)
+        admission.loader_evidence(endpoint, bindings, loader_receipt, loader_log)
+        session = WindowsReadOnly(endpoint, trace, api=worker, owner_check=backup.check)
+        if sha(session._identity) != bindings["storage_identity_sha256"]:
+            raise ValueError("Prepared storage identity changed before cancellation")
+        before = session.metadata()
+        if before.table != checked.job.table:
+            raise ValueError("Current logical metadata differs from the prepared transaction")
+        if session.metadata() != before:
+            raise OSError("Logical metadata changed during cancellation; no return requested")
+        backup.check()
+        if journal.directory.read("job.json") != checked.job.data or (
+            journal.directory.read("state-00000000.json") != initial_record
+        ):
+            raise ValueError("Prepared transaction changed before cancellation")
+        marker = canonical(
+            {
+                "schema": "aspex.windows.preparation-cancel-return.v1",
+                "job_sha256": checked.job.digest,
+                "admission_sha256": admission.expected_sha256,
+                "generation": 0,
+                "state_sha256": state.digest,
+                "logical_table_sha256": sha(before.table),
+                "storage_identity_sha256": sha(session._identity),
+                "loader_receipt_sha256": sha(loader_receipt),
+                "loader_log_sha256": sha(loader_log),
+                "cdb_hex": (b"\xc0\x31" + bytes(14)).hex(),
+            }
+        )
+        # This existing marker also blocks ordinary deployment and connection recovery.
+        # Durable publication must precede the only C031, even if its outcome is unknown.
+        journal.directory.publish(RETURN_MARKER, marker)
+        if journal.directory.read(RETURN_MARKER) != marker:
+            raise ValueError("Durable cancellation marker differs")
+        returned = finish_inspection(session)
+        session.close()
+        session = None
+        backup.check()
+    except BaseException as error:
+        if isinstance(error, UnconfirmedWorkerExitError):
+            raise
+        if session is not None:
+            session.close()
+        elif worker is not None and not worker._closed:
+            worker.abort()
+        raise
+    result = {
+        "schema": "aspex.windows.deployment-cancelled.v1",
+        "cancelled": True,
+        "job_sha256": checked.job.digest,
+        "admission_sha256": admission.expected_sha256,
+        "backup": saved,
+        "actual_device_writes": False,
+        "system_images_read_this_run": False,
+        "metadata_checks_complete": True,
+        "worker_closed_successfully": True,
+        "terminal_return_marker_sha256": sha(marker),
+        **returned,
+        "host_media_write_commands": 0,
+        "user_data_drive_writes": False,
+        "updater_initialization_media_writes_excluded": False,
+        "next_step": (
+            "The prepared installation is cancelled. The original return request was accepted "
+            "and its worker has closed. Automatic return to Home has not been observed. / "
+            "安装准备已取消。原厂返回请求已被接受，执行进程已关闭；尚未观察到自动返回主界面。"
+        ),
     }
     trace.append("transactions", [result])
     return result

@@ -154,6 +154,20 @@ def parser() -> argparse.ArgumentParser:
         type=Path,
         help="retained original-system backup for the selected maintenance operation",
     )
+    argument_parser.add_argument(
+        "--loader-results",
+        dest="launcher_loader_results",
+        type=Path,
+        help="completed current-connection loading results fixed by the kit launcher",
+    )
+    argument_parser.add_argument(
+        "--deployment-journal",
+        type=Path,
+        help="exact saved transaction selected by the kit launcher",
+    )
+    argument_parser.add_argument(
+        "--deployment-job-sha256", help="independently selected immutable transaction digest"
+    )
     commands = argument_parser.add_subparsers(dest="command")
     inspect_parser = commands.add_parser(
         "inspect", help="validate an AXF, AXRT or complete AXAPP distribution"
@@ -356,6 +370,20 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError(
                 "A physical kit launcher only opens its desktop; do not combine it with model mode or a command"
             )
+        if args.launcher_loader_results is not None and (
+            not (args.inspection_kit or args.deployment_config or args.data_backup_kit)
+            or args.command is not None
+        ):
+            raise ValueError("Loading results require the matching physical kit launcher")
+        saved_transaction = (args.deployment_journal, args.deployment_job_sha256)
+        if any(value is not None for value in saved_transaction) and (
+            not all(value is not None for value in saved_transaction)
+            or args.deployment_config is None
+            or args.command is not None
+        ):
+            raise ValueError(
+                "Saved transaction directory and independent digest require the deployment kit"
+            )
         if args.maintenance_history:
             from aspex_manager.inspection import PRE_UPDATE_HISTORY, load_selection
 
@@ -378,6 +406,12 @@ def main(argv: list[str] | None = None) -> int:
                 data_backup_kit=data_backup if args.data_backup_kit else None,
                 data_backup_cleanup=data_cleanup if args.data_backup_installed_image else None,
                 data_backup_history=history if args.data_backup_history else None,
+                loader_results=args.launcher_loader_results,
+                deployment_transaction=(
+                    (args.deployment_journal, args.deployment_job_sha256)
+                    if args.deployment_journal is not None
+                    else None
+                ),
             )
         if args.command == "send-app" and not args.model:
             raise ValueError(

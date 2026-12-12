@@ -32,6 +32,8 @@ class WriteIntent:
 
     @classmethod
     def current(cls, journal: Journal) -> WriteIntent:
+        if RETURN_MARKER in journal.directory.names():
+            raise ValueError("A return attempt already consumed this transaction")
         state, job = journal.state, journal.job
         if job.context != "windows" or not state.pending or state.complete:
             raise ValueError("Durable pending Windows intent required")
@@ -364,6 +366,12 @@ class WindowsTransactionWorker(WindowsReadWorker):
         *,
         recovery: RecoveryConnection | None = None,
     ) -> None:
+        if (
+            RETURN_MARKER in journal.directory.names()
+            and decode_object(journal.directory.read(RETURN_MARKER)).get("schema")
+            == "aspex.windows.preparation-cancel-return.v1"
+        ):
+            raise ValueError("This prepared transaction was cancelled")
         if recovery is None:
             admission.deployment(endpoint, journal.job)
             if decode_object(admission.raw).get("connection_binding") == CURRENT_CONNECTION and (

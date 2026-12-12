@@ -1,19 +1,22 @@
 # Start with Aspex
 
-Install the matching bundled Bootstrap ABI 1.4 on the supported original
-Rev 19148 ARM environment. Ordinary sessions also support its ABI 1.3 prefix;
-startup archive diagnostics require 1.4. The public archive is not a flashable firmware
-image. Check [compatibility](compatibility.md) and [deployment](../installation.md)
-for initial setup and the current acceptance boundary.
+These steps start after the matching Aspex environment is installed and the
+original system is running. Initial physical-device adaptation is still in
+progress; the public archive is not an installer for an arbitrary calculator.
+For a supplied Windows test package, start with the
+[short read-only guide](windows-readonly.md). Build and review commands in
+[deployment](../installation.md) are maintainer reference, not user setup steps.
 
 1. Open the original Apps Catalog and select **Aspex**, or press **ALPHA + APPS**.
    Both open the built-in Shell.
-2. On genuine first use, choose and confirm a volume size: 32 MiB by default,
-   16 MiB, 64 MiB or custom whole MiB. Wait for preparation/migration to finish.
-   Cancelling or a migration error keeps originals and blocks RUN; use DISK to
-   inspect space, create/grow the volume or retry migration.
-3. Press **MORE** twice, then **DISK → USB TRANSFER**. Copy the supplied application
-   AXFs into `Apps` and both `sdk.txt` and `sdk-large.dat` into `Resources` on the mounted disk.
+2. On first use, the bundled Runtime is restored automatically if needed.
+   At **Create disk size**, **32 MiB (default)** is already selected: press
+   **F1 / Enter**, then **F1 / Enter** again on the creation confirmation.
+   Wait for preparation to finish. Existing disks skip this step; do not create
+   another one. **F6** cancels. Other sizes are selected with Up/Down.
+3. Press **MORE** twice, then **DISK → USB TRANSFER**. Copy the supplied
+   `Apps`, `Resources` and `Documents` folders to the USB volume, preserving
+   their directory layout. Copy only the application package for your firmware revision.
 4. Safely eject the USB volume on the computer. Wait for the Shell to regain
    ownership before accessing the files on the calculator.
 5. Select an AXF in `/Apps` and press **RUN** or ENTER. F6 or ON in the supplied

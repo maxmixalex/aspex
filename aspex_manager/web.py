@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import logging
 import secrets
@@ -19,6 +20,7 @@ from aspex_manager.__main__ import connect, probe
 from aspex_manager.archive import copy_archive, verify_archive
 from aspex_manager.backup import backup_device
 from aspex_manager.deployment import LoaderInputs, RecoveryInputs, reviewed_selection
+from aspex_manager.deployment import cancel_preparation as cancel_deployment
 from aspex_manager.deployment import run as run_deployment
 from aspex_manager.model import Model, ModelConfig
 from aspex_manager.operations import install_package, prepare_stream_packages
@@ -43,6 +45,8 @@ class Desktop:
         data_backup_kit: tuple[Path, str, Path, Path] | None = None,
         data_backup_cleanup: tuple[Path, bool] | None = None,
         data_backup_history: tuple[Path, str] | None = None,
+        loader_results: Path | None = None,
+        deployment_transaction: tuple[Path, str] | None = None,
     ) -> None:
         kits = sum(
             value is not None
@@ -107,6 +111,66 @@ class Desktop:
         self.inspection_kit = inspection_kit
         self.inspection_started = False
         self.inspection_mode = inspection.FULL_INSPECTION
+        self.connection_ended = False
+        self.loading_consumed = False
+        self.fixed_loading: LoaderInputs | None = None
+        self.fixed_loading_name: str | None = None
+        self.cancellation: tuple[dict[str, str], LoaderInputs] | None = None
+        if loader_results is not None:
+            loading: LoaderInputs = {
+                "loader_receipt": bounded_file(loader_results / "load-receipt.json", 65536),
+                "loader_log": bounded_file(loader_results / "run.jsonl", inspection.MAX_LOADER_LOG),
+            }
+            if inspection_kit is not None:
+                selected = inspection.load_selection(*inspection_kit[:2])
+                inspection.validate_loader(
+                    selected, loading["loader_receipt"], loading["loader_log"]
+                )
+            elif deployment_inputs is not None:
+                _, endpoint, bindings, admission, _ = reviewed_selection(*deployment_inputs[:3])
+                admission.loader_evidence(
+                    endpoint, bindings, loading["loader_receipt"], loading["loader_log"]
+                )
+            elif data_backup_kit is not None:
+                selected = original_data_backup.load_selection(*data_backup_kit[:2]).updater
+                inspection.validate_loader(
+                    selected, loading["loader_receipt"], loading["loader_log"]
+                )
+            else:
+                raise ValueError("Loading results require the matching physical kit launcher")
+            self.fixed_loading = loading
+            self.fixed_loading_name = loader_results.name
+
+        if deployment_transaction is not None:
+            if self.deployment_inputs is None:
+                raise ValueError("A saved transaction requires the deployment kit")
+            journal, digest = deployment_transaction
+            raw = bounded_file(journal / "job.json", 32 * 1024 * 1024)
+            if hashlib.sha256(raw).hexdigest() != digest:
+                raise ValueError("Saved transaction differs from the independent launcher digest")
+            selected_operation = {key: self.deployment_inputs[key] for key in ("config", "backup")}
+            selected_operation.update(journal=str(journal), job_sha256=digest)
+            if self.select_operation(selected_operation) is None:
+                raise ValueError("Saved transaction requires its matching write admission")
+
+    def select_operation(self, selected: dict[str, str]) -> dict[str, str] | None:
+        """Select saved inputs only; the device entry reopens and verifies the journal."""
+        admission_selection: dict[str, str] | None = None
+        if self.deployment_inputs is not None:
+            supplied = self.deployment_inputs
+            _, _, _, _, admitted = reviewed_selection(
+                Path(selected["config"]), Path(supplied["admission"]), supplied["admission_sha256"]
+            )
+            if admitted.get("operation") in ("install-or-update", "restore-stock"):
+                if admitted.get("job_sha256") != selected["job_sha256"]:
+                    raise ValueError(
+                        "The maintenance package selects a different saved transaction"
+                    )
+                admission_selection = {
+                    key: supplied[key] for key in ("admission", "admission_sha256")
+                }
+        self.deployment = selected
+        return admission_selection
 
     def snapshot(self) -> dict[str, object]:
         with self.lock:
@@ -120,6 +184,11 @@ class Desktop:
             "job": job,
             "output": str(self.output),
             "deployment": self.deployment,
+            "connection_ended": self.connection_ended,
+            "loading_results_consumed": self.loading_consumed,
+            "cancellation_available": self.cancellation is not None,
+            "loading_results_selected": self.fixed_loading is not None,
+            "loading_results_name": self.fixed_loading_name,
             "deployment_inputs": self.deployment_inputs,
             "read_kit": self.read_kit,
             "inspection_available": self.inspection_kit is not None and not self.inspection_started,
@@ -162,6 +231,19 @@ class Desktop:
             loading["loader_log"] = decoded("loader_log", inspection.MAX_LOADER_LOG)
         return loading
 
+    def selected_loading_results(self, request: dict[str, object]) -> LoaderInputs:
+        if self.loading_consumed:
+            raise ValueError("These loading results were used for a return attempt; do not retry")
+        if self.connection_ended:
+            raise ValueError(
+                "The return operation finished; these loading results cannot be reused"
+            )
+        if self.fixed_loading is not None:
+            if {"loader_receipt", "loader_log"}.intersection(request):
+                raise ValueError("The launcher-selected loading results cannot be overridden")
+            return self.fixed_loading.copy()
+        return self.loading_results(request)
+
     def start(self, request: dict[str, object]) -> dict[str, object]:
         with self.lock:
             if request.get("action") == "worker-check":
@@ -196,6 +278,14 @@ class Desktop:
             if isinstance(error, UnconfirmedWorkerExitError):
                 self.wait_for_worker_exit(error)
         else:
+            transport = result.get("transport", result) if isinstance(result, dict) else None
+            if isinstance(transport, dict) and (
+                transport.get("updater_exit_command_accepted") is True
+                and transport.get("updater_exit_worker_closed") is True
+            ):
+                self.connection_ended = True
+                self.fixed_loading = None
+                self.cancellation = None
             with self.lock:
                 self.job.update(state="completed", message="Completed", result=result)
 
@@ -274,13 +364,18 @@ class Desktop:
                 raise ValueError(
                     "This backup was already started; preserve its evidence, without retry"
                 )
-            if set(request) != {"action", "loader_receipt", "loader_log"}:
+            expected_keys = (
+                {"action"}
+                if self.fixed_loading is not None
+                else {"action", "loader_receipt", "loader_log"}
+            )
+            if set(request) != expected_keys:
                 raise ValueError(
-                    "Only the completed loading-result files may be supplied by this page"
+                    "Use only the fixed loading selection or the two completed loading-result files"
                 )
             path, permit_digest, original, archive = self.data_backup_kit
             selected_data = original_data_backup.load_selection(path, permit_digest)
-            loading = self.loading_results(request)
+            loading = self.selected_loading_results(request)
             inspection.validate_loader(
                 selected_data.updater, loading["loader_receipt"], loading["loader_log"]
             )
@@ -328,7 +423,7 @@ class Desktop:
             path, inspection_digest, backup = self.inspection_kit
             selected_inspection = inspection.load_selection(path, inspection_digest)
             self.inspection_mode = selected_inspection.mode
-            loading = self.loading_results(request)
+            loading = self.selected_loading_results(request)
             inspection.validate_loader(
                 selected_inspection, loading.get("loader_receipt"), loading.get("loader_log")
             )
@@ -436,6 +531,7 @@ class Desktop:
             self.read_kit = values
             return result
         if action == "updater-new":
+            self.cancellation = None
             if self.model is not None:
                 raise ValueError("The reviewed Windows updater cannot run in model mode")
             self.deployment = None
@@ -483,6 +579,7 @@ class Desktop:
             self.deployment = None
             return result
         if action == "updater-select":
+            self.cancellation = None
             if self.model is not None:
                 raise ValueError("The reviewed Windows updater cannot run in model mode")
             if request.get("data") is not None:
@@ -507,25 +604,7 @@ class Desktop:
             }
             if selected["job_sha256"] != saved.get("job_sha256"):
                 raise ValueError("Saved transaction identity differs from its result")
-            # This restores a UI selection only. The native entry reopens the
-            # exact immutable journal and independently reviewed write admission.
-            admission_selection: dict[str, str] | None = None
-            if self.deployment_inputs is not None:
-                supplied = self.deployment_inputs
-                _, _, _, _, admitted = reviewed_selection(
-                    Path(selected["config"]),
-                    Path(supplied["admission"]),
-                    supplied["admission_sha256"],
-                )
-                if admitted.get("operation") in ("install-or-update", "restore-stock"):
-                    if admitted.get("job_sha256") != selected["job_sha256"]:
-                        raise ValueError(
-                            "The maintenance package selects a different saved transaction"
-                        )
-                    admission_selection = {
-                        key: supplied[key] for key in ("admission", "admission_sha256")
-                    }
-            self.deployment = selected
+            admission_selection = self.select_operation(selected)
             if saved.get("restoration") is not None:
                 restored = object_value(saved["restoration"])
                 self.read_kit = {
@@ -547,6 +626,38 @@ class Desktop:
                     else "Saved operation selected. Its matching independent write review is still required before continuing."
                 ),
             }
+        if action == "updater-cancel":
+            if set(request) != {"action"}:
+                raise ValueError("Cancellation uses only this prepared operation")
+            cancellation_selection = self.cancellation
+            if cancellation_selection is None:
+                raise ValueError("This preparation cannot be cancelled again")
+            # Consume the UI capability before any operation; backend owns the
+            # durable marker and rejects a changed or already-started journal.
+            self.cancellation = None
+            self.loading_consumed = True
+            self.fixed_loading = None
+            self.deployment = None
+            cancellation_inputs, cancellation_loader = cancellation_selection
+            trace = self.destination("cancel-trace")
+            with self.lock:
+                self.job["saved_files"] = {
+                    "journal": cancellation_inputs["journal"],
+                    "trace": str(trace),
+                    "backup": cancellation_inputs["backup"],
+                }
+            self.progress("Ending preparation without installing / 正在取消准备，不安装")
+            return cancel_deployment(
+                Path(cancellation_inputs["config"]),
+                Path(cancellation_inputs["admission"]),
+                cancellation_inputs["admission_sha256"],
+                Path(cancellation_inputs["backup"]),
+                Path(cancellation_inputs["journal"]),
+                trace,
+                job_sha256=cancellation_inputs["job_sha256"],
+                loader_receipt=cancellation_loader["loader_receipt"],
+                loader_log=cancellation_loader["loader_log"],
+            )
         if action in (
             "updater-prepare",
             "updater-deploy",
@@ -567,6 +678,8 @@ class Desktop:
                 {"recover_connection": True} if action.endswith("-recover") else {}
             )
             previous = self.deployment if not preparing else None
+            self.cancellation = None
+            loading = self.selected_loading_results(request)
 
             def selected_value(key: str) -> str:
                 value = request.get(key)
@@ -619,7 +732,7 @@ class Desktop:
                         kit_sha256=read_kit["kit_sha256"],
                         user_archive=Path(read_kit["backup"]),
                         usb_output=Path(read_kit["usb_output"]),
-                        **self.loading_results(request),
+                        **loading,
                         **recovery,
                     )
                     self.read_kit = read_kit
@@ -632,7 +745,7 @@ class Desktop:
                         journal,
                         trace,
                         job_sha256=job_hash,
-                        **self.loading_results(request),
+                        **loading,
                         **recovery,
                     )
             finally:
@@ -657,6 +770,32 @@ class Desktop:
                     "journal": str(journal.resolve()),
                     "job_sha256": digest,
                 }
+                if (
+                    preparing
+                    and not restoring
+                    and result.get("schema") == "aspex.windows.deployment-prepared.v1"
+                    and result.get("actual_device_writes") is False
+                    and result.get("cancellation_available") is True
+                    and "loader_receipt" in loading
+                    and "loader_log" in loading
+                ):
+                    original_admission = Path(str_value(request["admission"]))
+                    original_digest = str_value(request["admission_sha256"])
+                    _, _, _, _, prepared_admission = reviewed_selection(
+                        config, original_admission, original_digest
+                    )
+                    if (
+                        prepared_admission.get("operation") == "inspect-system-replicas"
+                        and prepared_admission.get("return_command") == "c031"
+                    ):
+                        self.cancellation = (
+                            {
+                                **self.deployment,
+                                "admission": str(original_admission.resolve()),
+                                "admission_sha256": original_digest,
+                            },
+                            loading.copy(),
+                        )
                 result = {
                     **result,
                     "transaction": self.deployment,
@@ -873,6 +1012,8 @@ def serve(
     data_backup_kit: tuple[Path, str, Path, Path] | None = None,
     data_backup_cleanup: tuple[Path, bool] | None = None,
     data_backup_history: tuple[Path, str] | None = None,
+    loader_results: Path | None = None,
+    deployment_transaction: tuple[Path, str] | None = None,
 ) -> int:
     desktop = Desktop(
         model,
@@ -883,6 +1024,8 @@ def serve(
         data_backup_kit,
         data_backup_cleanup,
         data_backup_history,
+        loader_results,
+        deployment_transaction,
     )
     if inspection_kit is not None:
         desktop.inspection_mode = inspection.load_selection(*inspection_kit[:2]).mode

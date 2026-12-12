@@ -19,6 +19,7 @@ from tools.model_deploy_journal import MAX_SPAN, Journal, TargetProof, canonical
 from tools.usb_journal import EventJournal
 from tools.windows_archive import ArchiveOwner
 from tools.windows_backup import BackupOwner
+from tools.windows_deploy import cancel_preparation as cancel_prepared_job
 from tools.windows_deploy import deploy, prepare, recover
 from tools.windows_deploy_admission import CONNECTION_BINDINGS, CURRENT_CONNECTION, Admission
 from tools.windows_existing_backup import ExistingBackupOwner
@@ -235,6 +236,85 @@ def run(
             result["user_archive"] = str(archive_path.resolve())
         if restore_archive_path is not None:
             result["restore_archive"] = str(restore_archive_path.resolve())
+        result["trace"] = str(trace_path.resolve())
+        trace_owner.publish("result.json", canonical(result))
+        return result
+
+
+def cancel_preparation(
+    config: Path,
+    admission_path: Path,
+    admission_sha256: str,
+    backup_path: Path,
+    journal_path: Path,
+    trace_path: Path,
+    *,
+    job_sha256: str,
+    loader_receipt: bytes,
+    loader_log: bytes,
+) -> dict[str, object]:
+    """Cancel only the saved zero-write job, using its original read admission."""
+    if ownership._RETAINED_DEPLOYMENTS:
+        raise OSError("Wait for the retained USB worker to exit before cancellation")
+    document, endpoint, bindings, admission, selected = reviewed_selection(
+        config, admission_path, admission_sha256
+    )
+    if (
+        selected.get("operation") != "inspect-system-replicas"
+        or selected.get("return_command") != "c031"
+        or "job_sha256" in selected
+        or document.get("user_archive") is not None
+    ):
+        raise ValueError("The original read-only preparation and its return scope are required")
+    admission.loader_evidence(endpoint, bindings, loader_receipt, loader_log)
+    base = bounded_file(Path(str_value(document.get("base_image"))), MAX_SPAN)
+    target = bounded_file(Path(str_value(document.get("target_image"))), MAX_SPAN)
+    require_windows()
+    owner = (
+        ExistingBackupOwner
+        if selected.get("backup_kind") == "existing-user-backup"
+        else BackupOwner
+    )
+    with ExitStack() as owners:
+        backup = owners.enter_context(owner(backup_path))
+        directory = owners.enter_context(WindowsDirectory(journal_path, create=False))
+        trace_owner = owners.enter_context(WindowsDirectory(trace_path, create=True))
+        trace = EventJournal(trace_path)
+        try:
+            if RETURN_MARKER in directory.names():
+                raise ValueError("A return attempt is already reserved; do not repeat cancellation")
+            if selected.get("connection_binding") == CURRENT_CONNECTION:
+                saved = directory.read("job.json")
+                if sha(saved) != job_sha256:
+                    raise ValueError("Saved transaction differs from its explicit identity")
+                bindings = {
+                    key: str_value(value)
+                    for key, value in object_value(decode_object(saved)["bindings"]).items()
+                }
+                admission.inspect(endpoint, bindings)
+                admission.loader_evidence(endpoint, bindings, loader_receipt, loader_log)
+            journal = Journal.load(directory, base, target, bindings, job_sha256, context="windows")
+            trace_owner.publish("load-receipt.json", loader_receipt)
+            trace_owner.publish("loader-run.jsonl", loader_log)
+            result = cancel_prepared_job(
+                endpoint,
+                admission,
+                journal,
+                backup,
+                trace,
+                loader_receipt=loader_receipt,
+                loader_log=loader_log,
+            )
+        except UnconfirmedWorkerExitError as error:
+            retain_owners(error, owners, (backup, directory, trace_owner))
+            raise
+        result["event_log"] = trace.seal()
+        result["transaction"] = {
+            "config": str(config.resolve()),
+            "backup": str(backup_path.resolve()),
+            "journal": str(journal_path.resolve()),
+            "job_sha256": job_sha256,
+        }
         result["trace"] = str(trace_path.resolve())
         trace_owner.publish("result.json", canonical(result))
         return result

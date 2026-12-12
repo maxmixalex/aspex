@@ -1,9 +1,21 @@
 # Aspex native deployment and recovery
 
-The current native profile targets **Rev 19148 in the maintained EmuGII ARM
-model**. This procedure describes model deployment, not an accepted physical
-calculator installation. [Compatibility](user/compatibility.md) and
-[acceptance index](acceptance.md) keep those results separate.
+Rev17818 and Rev19148 have separate native profiles and model evidence.
+Initial physical-device adaptation is still in progress; these results do not
+make this a general hardware-installation release. [Compatibility](user/compatibility.md)
+and the [acceptance index](acceptance.md) distinguish the evidence.
+
+## Using a supplied Windows test package
+
+Extract the matching package and double-click **Start.cmd**. Manager selects the
+current loading results; use the action shown on screen. You do not need source
+code, review hashes, JSON files or manually chosen transaction directories.
+The [short Windows guide](user/windows-readonly.md) gives the ROM-entry and
+battery-powered restart steps. After read-only preparation, **Cancel preparation
+and return** ends that prepared transaction without installing Aspex.
+
+The build commands and protocol details below are maintainer reference. They
+are not additional steps for a user running the supplied package.
 
 The native qualification build selects Bootstrap ABI 1.6, which provides the
 permanent Aspex entry, ALPHA+APPS path and immutable recovery Runtime. The native build creates Runtime first and embeds
@@ -156,7 +168,9 @@ Use the retained original backup. For a user-confirmed existing Rev17818 dump, t
 
 Open the supplied reviewed launcher and use **Reviewed Windows updater** with its selected configuration, authorization and original backup. Ordinary users do not enter review hashes, choose a port identifier or edit permits. Leave the transaction and trace fields empty; **Read system copies and prepare update** creates fresh directories and retains their exact identity. Preparation does not write system images.
 
-When preparation finishes, Manager fills in the transaction identity and clears the read admission. Select the separate write admission for that exact job and choose **Write or resume reviewed system update**. A fresh trace is created for each attempt. Manager saves `result.json` in the trace directory. After restarting Manager, use **Reopen saved transaction** with that file to recover the selected paths and identity. Reopening a result does not grant write permission; the write admission and every journal/backup check still run.
+When preparation finishes, Manager fills in the transaction identity and clears the read admission. To stop before writing, choose **Cancel preparation and return**. Cancellation is available only for an untouched prepared transaction; its saved cancellation marker prevents later deployment from that job. Wait for the completed-return and worker-exit status, then follow the restart steps in the short Windows guide. A failed or uncertain return must not be repeated.
+
+Installation remains a separate action requiring the supplied write authorization for that exact job. Choose **Write or resume reviewed system update** only when that action has been separately provided. A fresh trace is created for each attempt. Manager saves `result.json` in the trace directory. After restarting Manager, use **Reopen saved transaction** with that file to recover the selected paths and identity. Reopening a result does not grant write permission; the write admission and every journal/backup check still run.
 
 Use **Prepare a new transaction** to clear the previous transaction selection while retaining its saved files. The following command-line equivalents are for maintainers using the supplied reviewed values:
 
@@ -166,10 +180,11 @@ AspexManager updater-deploy --config deployment.json --admission job-admission.j
 AspexManager updater-recover --config deployment.json --admission job-admission.json --admission-sha256 REVIEWED_SHA --backup ORIGINAL_BACKUP --journal RETAINED_TRANSACTION_DIR --trace NEW_RECOVERY_TRACE_DIR --job-sha256 EXACT_PREPARED_JOB_SHA --loader-results CURRENT_COMPLETED_LOADER_DIRECTORY
 ```
 
-Before an original-updater operation, select **Choose this connection's loading
-results** and this connection's completed Loader directory, containing
-`load-receipt.json` and `run.jsonl`. Current-connection kits bind the actual
-connection after validating both files; they do not permanently bind the package
+With the matching updated test package, **Start.cmd** passes this run's completed
+Loader results to Manager. Wait for **Current loading results selected**; no
+directory selection or checksum entry is required. If that status is missing,
+stop and report it rather than substituting an older result.
+Current-connection kits bind the actual connection after validating both files; they do not permanently bind the package
 or original backup to one PC socket. A later connection may use another socket.
 Keep the connection unchanged during the operation. Historical acquisition port
 and device-instance records remain unchanged, and the complete local raw backup
@@ -188,17 +203,19 @@ Preparation only reads and saves the transaction. For a kit that explicitly
 permits factory return, deployment sends at most one original return request
 (C031), after all three complete system-copy readbacks,
 synchronization and ownership checks. It first saves a durable return marker;
-once that marker exists, reopening the same job or resending return is refused. An accepted request or confirmed worker exit is not proof of Home or
-safe disconnection. Keep USB connected and wait for the actual original Home
-screen. If return or worker state is unknown, preserve the connection, Manager
-and logs; do not repeat the request or start another operation.
+once that marker exists, reopening the same job or resending return is refused. An accepted request alone is not proof of Home. When Manager confirms both
+successful return and worker exit, a USB-only setup with no batteries is ended
+by disconnecting USB, reinstalling the batteries while the calculator is off,
+and pressing ON/C. Do not wait for a battery-powered Home screen while the
+batteries are absent. If return or worker state is unknown, preserve the
+connection, Manager and logs; do not repeat the request or start another operation.
 
 Preparation reads the three logical system copies and retains their exact preimages. It does not acquire another full NAND dump. Entering the original updater requires its own reviewed procedure; preparation reads the system images without writing them; an enabled factory return is separately bound to the completed Loader results. Deployment requires a separate admission bound to the prepared job. It writes only derived system extents, secondary copies before the primary, with durable pending records and complete readback. The system sector size is 2048 bytes. Restoration evidence must cover the maximum modified span in all three exact logical drives, with the original SB followed by verified FF padding.
 
 After an interruption, preserve the complete original job, journal, traces and
 backups. Wait for confirmed worker exit before reconnecting. On a new connection,
-follow the supplied Loader procedure, select its completed loading results,
-reopen the saved transaction and choose **Recover on this connection** with the
+run the matching **Start.cmd** once and wait for **Current loading results selected**,
+then reopen the saved transaction and choose **Recover on this connection** with the
 supplied authorization for that job. Ordinary Write/resume does not carry a partial
 job across connections. Recovery first checks the complete current system state
 against the retained journal, including any pending extent, then continues the
