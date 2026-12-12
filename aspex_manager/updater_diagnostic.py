@@ -65,7 +65,7 @@ class DiagnosticSelection:
     state_sha256: str
 
 
-def select(
+def _select_bound_source(
     raw: bytes,
     expected_sha256: str,
     config: bytes,
@@ -73,6 +73,8 @@ def select(
     loader_receipt: bytes,
     loader_log: bytes,
     previous_diagnostic: bytes | None = None,
+    *,
+    expected_source_sha256: str,
 ) -> DiagnosticSelection:
     if not 0 < len(raw) <= 65536 or sha(raw) != digest_string(expected_sha256):
         raise ValueError("Independent diagnostic permission SHA differs")
@@ -102,7 +104,7 @@ def select(
         or document.get("firmware_writes_permitted") is not False
         or document.get("return_command_permitted") is not False
         or document.get("requests") != requests
-        or document.get("diagnostic_source_sha256") != source_identity()
+        or document.get("diagnostic_source_sha256") != digest_string(expected_source_sha256)
         or document.get("config_sha256") != sha(config)
         or document.get("owner_exit_review_sha256") != sha(exit_review)
     ):
@@ -196,6 +198,61 @@ def select(
         loader_log,
     )
     return DiagnosticSelection(document, endpoint, bindings, job_sha256, state_sha256)
+
+
+def select(
+    raw: bytes,
+    expected_sha256: str,
+    config: bytes,
+    exit_review: bytes,
+    loader_receipt: bytes,
+    loader_log: bytes,
+    previous_diagnostic: bytes | None = None,
+) -> DiagnosticSelection:
+    # A live diagnostic can only run its current complete source closure.
+    return _select_bound_source(
+        raw,
+        expected_sha256,
+        config,
+        exit_review,
+        loader_receipt,
+        loader_log,
+        previous_diagnostic,
+        expected_source_sha256=source_identity(),
+    )
+
+
+def validate_completed_capacity_permission(
+    raw: bytes,
+    expected_sha256: str,
+    config: bytes,
+    exit_review: bytes,
+    loader_receipt: bytes,
+    loader_log: bytes,
+    previous_diagnostic: bytes,
+    *,
+    historical_source_sha256: str,
+) -> DiagnosticSelection:
+    """Validate historical evidence only; never issue or authorize a new read.
+
+    The independent recovery permit must explicitly pin this historical source.
+    The live select/run entry never accepts this parameter.
+    """
+    if digest_string(historical_source_sha256) == "0" * 64:
+        raise ValueError("An independently pinned historical source is required")
+    selected = _select_bound_source(
+        raw,
+        expected_sha256,
+        config,
+        exit_review,
+        loader_receipt,
+        loader_log,
+        previous_diagnostic,
+        expected_source_sha256=historical_source_sha256,
+    )
+    if selected.document["operation"] != CAPACITY_OPERATION:
+        raise ValueError("Only a completed full-capacity scope is historical recovery evidence")
+    return selected
 
 
 def run(

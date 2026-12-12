@@ -258,6 +258,14 @@ def parser() -> argparse.ArgumentParser:
         type=Path,
         help="exact closed diagnostic result required by a complete healthy-read permit",
     )
+    from aspex_manager.replica_recovery import add_arguments as recovery_arguments
+
+    recovery_arguments(
+        commands.add_parser(
+            "updater-restore-replica",
+            help="independently scoped original system replica recovery",
+        )
+    )
     for operation in ("updater-prepare", "updater-deploy", "updater-recover"):
         updater_parser = commands.add_parser(
             operation, help="execute an independently reviewed physical updater transaction"
@@ -521,6 +529,15 @@ def main(argv: list[str] | None = None) -> int:
                 wait_for_retained_exit(error)
                 raise
             print_json(result)
+            return 0
+        if args.command == "updater-restore-replica":
+            if args.model:
+                raise ValueError(
+                    "Replica recovery requires its independently reviewed Windows connection"
+                )
+            from aspex_manager.replica_recovery import run_arguments as restore_replica
+
+            print_json(restore_replica(args))
             return 0
         if args.command == "updater-diagnose":
             if args.model:
