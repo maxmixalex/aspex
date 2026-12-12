@@ -201,14 +201,55 @@ def packet(cdb: bytes, length: int, address: bytes, alignment: int) -> ctypes.Ar
     return result
 
 
-def response(buffer: ctypes.Array[ctypes.c_char], request: bytes, returned: int) -> bytes:
+def response_error(
+    message: str, buffer: ctypes.Array[ctypes.c_char], request: bytes, returned: int
+) -> OSError:
+    """Describe only returned native fields and a bounded original sense range."""
     size = ctypes.sizeof(PassThrough)
-    if not size <= returned <= len(buffer):
-        raise OSError(f"SCSI reply lacks its complete native header: returned={returned}")
+    details: dict[str, object] = {
+        "returned_bytes": returned,
+        "cdb_hex": None,
+        "requested_transfer_bytes": None,
+        "scsi_status": None,
+        "transfer_bytes": None,
+        "sense_length": None,
+        "sense_hex": None,
+    }
+    if len(request) >= size:
+        before = PassThrough.from_buffer_copy(request)
+        details["cdb_hex"] = bytes(before.cdb).hex()
+        details["requested_transfer_bytes"] = before.transfer
+        if size <= returned <= len(buffer):
+            after = PassThrough.from_buffer(buffer)
+            details.update(
+                scsi_status=after.status,
+                transfer_bytes=after.transfer,
+                sense_length=after.sense_length,
+                returned_cdb_hex=bytes(after.cdb).hex(),
+            )
+            start, count = before.sense_offset, after.sense_length
+            if (
+                after.sense_offset == start
+                and size <= start
+                and count <= before.sense_length <= 32
+                and start + before.sense_length <= min(len(request), len(buffer))
+                and start + count <= returned
+            ):
+                details["sense_hex"] = buffer.raw[start : start + count].hex()
+    return OSError(message + "; diagnostics=" + json.dumps(details, sort_keys=True))
+
+
+def response_fields(
+    buffer: ctypes.Array[ctypes.c_char], request: bytes, returned: int
+) -> dict[str, object]:
+    """Decode a bounded reply; a decoded nonzero SCSI status is still a failure."""
+    size = ctypes.sizeof(PassThrough)
+    if not size <= returned <= len(buffer) or len(request) < size:
+        raise response_error(
+            "SCSI reply lacks its complete native header", buffer, request, returned
+        )
     before = PassThrough.from_buffer_copy(request)
     after = PassThrough.from_buffer(buffer)
-    # The driver may update status, transfer and sense length. No returned
-    # pointer/offset is trusted to choose a new slice of native memory.
     for name in (
         "length",
         "path",
@@ -221,30 +262,71 @@ def response(buffer: ctypes.Array[ctypes.c_char], request: bytes, returned: int)
         "sense_offset",
     ):
         if getattr(before, name) != getattr(after, name):
-            raise OSError(f"SCSI reply changed request field {name}")
+            raise response_error(
+                f"SCSI reply changed request field {name}", buffer, request, returned
+            )
     if bytes(after.cdb) != bytes(before.cdb):
-        raise OSError("SCSI reply changed CDB")
-    if after.sense_length > before.sense_length or after.status:
-        raise OSError(f"SCSI failure status={after.status} sense_length={after.sense_length}")
-    # BytesReturned describes actual output, not the allocated sense/data
-    # capacity. With no payload and no returned sense, the full header is
-    # sufficient; never inspect an unreturned, merely zero-initialized range.
+        raise response_error("SCSI reply changed CDB", buffer, request, returned)
+    if (
+        before.sense_offset < size
+        or after.sense_length > before.sense_length
+        or before.sense_length > 32
+        or before.sense_offset + before.sense_length > min(len(request), len(buffer))
+    ):
+        raise response_error("SCSI sense range is invalid", buffer, request, returned)
     sense_end = before.sense_offset + after.sense_length
-    end = before.data_offset + before.transfer
+    if (
+        before.direction not in (0, 1)
+        or before.data_offset < size
+        or before.data_offset + before.transfer > min(len(request), len(buffer))
+        or after.transfer > before.transfer
+    ):
+        raise response_error("SCSI transfer range is invalid", buffer, request, returned)
+    data_end = before.data_offset + after.transfer
     required = max(
         size,
         sense_end if after.sense_length else size,
-        end if before.transfer else size,
+        data_end if before.direction == 1 and after.transfer else size,
     )
-    if after.transfer != before.transfer or returned < required:
-        raise OSError(
-            f"SCSI short/invalid transfer: {after.transfer}/{before.transfer}, "
-            f"returned={returned}, sense_length={after.sense_length}, required={required}"
-        )
+    if returned < required:
+        raise response_error("SCSI reply truncates its reported ranges", buffer, request, returned)
     sense = buffer.raw[before.sense_offset : sense_end]
+    data = buffer.raw[before.data_offset : data_end] if before.direction == 1 else b""
+    return {
+        "scsi_status": after.status,
+        "sense_length": after.sense_length,
+        "sense_hex": sense.hex(),
+        "transfer_bytes": after.transfer,
+        "requested_transfer_bytes": before.transfer,
+        "returned_bytes": returned,
+        "cdb_hex": bytes(before.cdb).hex(),
+        "data_hex": data.hex(),
+        "native_hex": buffer.raw[:returned].hex(),
+    }
+
+
+def response(buffer: ctypes.Array[ctypes.c_char], request: bytes, returned: int) -> bytes:
+    response_fields(buffer, request, returned)
+    before = PassThrough.from_buffer_copy(request)
+    after = PassThrough.from_buffer(buffer)
+    if after.status:
+        raise response_error(
+            f"SCSI failure status={after.status} sense_length={after.sense_length}",
+            buffer,
+            request,
+            returned,
+        )
+    if after.transfer != before.transfer:
+        raise response_error(
+            f"SCSI short/invalid transfer: {after.transfer}/{before.transfer}",
+            buffer,
+            request,
+            returned,
+        )
+    sense = buffer.raw[before.sense_offset : before.sense_offset + after.sense_length]
     if any(sense):
-        raise OSError(f"Unexpected SCSI sense data {sense.hex()}")
-    return buffer.raw[before.data_offset : end]
+        raise response_error("Unexpected SCSI sense data", buffer, request, returned)
+    return buffer.raw[before.data_offset : before.data_offset + before.transfer]
 
 
 class StorageApi:

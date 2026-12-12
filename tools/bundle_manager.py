@@ -36,6 +36,7 @@ from aspex_manager.inspection import source_identity as inspection_source_identi
 from aspex_manager.maintenance_history import SOURCE_FILES as HISTORY_SOURCE_FILES
 from aspex_manager.original_data_backup import SOURCE_FILES as DATA_BACKUP_SOURCE_FILES
 from aspex_manager.original_data_backup import source_identity as data_backup_source_identity
+from aspex_manager.updater_diagnostic import SOURCE_FILES as DIAGNOSTIC_SOURCE_FILES
 from runtime.tools.axf import ARCH, FIELDS, HEADER, MAGIC, PLATFORM, checksum, encode_metadata
 from tools.bundle_platform import ARCHIVE_HOST_FILES
 from tools.json_data import decode_object, object_value
@@ -398,6 +399,7 @@ def maintained_source_files() -> tuple[str, ...]:
             {
                 *INSPECTION_SOURCE_FILES,
                 *DATA_BACKUP_SOURCE_FILES,
+                *DIAGNOSTIC_SOURCE_FILES,
                 *HISTORY_SOURCE_FILES,
                 *BOOTSTRAP_SOURCES,
                 *UPDATER_SOURCE_FILES,

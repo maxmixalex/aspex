@@ -16,7 +16,15 @@ from tools.model_deploy_journal import Batch, BoundJob, Journal, State, canonica
 from tools.usb_journal import EventJournal
 from tools.windows_backup import digest_string
 from tools.windows_deploy_admission import CURRENT_CONNECTION, Admission, RecoveryConnection
-from tools.windows_updater import SPT, Endpoint, PassThrough, StorageApi, packet, read_command
+from tools.windows_updater import (
+    SPT,
+    Endpoint,
+    PassThrough,
+    StorageApi,
+    packet,
+    read_command,
+    response_error,
+)
 from tools.windows_updater_worker import MAX_IDENTITY, WindowsReadWorker
 
 RETURN_MARKER = "terminal-return-issued.json"
@@ -113,6 +121,8 @@ def write_packet(intent: WriteIntent, job: BoundJob, address: bytes) -> ctypes.A
 
 
 def write_response(buffer: ctypes.Array[ctypes.c_char], request: bytes, returned: int) -> None:
+    if not ctypes.sizeof(PassThrough) <= returned <= len(buffer):
+        raise response_error("Incomplete native write header", buffer, request, returned)
     before, after = PassThrough.from_buffer_copy(request), PassThrough.from_buffer(buffer)
     for name in (
         "length",
@@ -126,7 +136,7 @@ def write_response(buffer: ctypes.Array[ctypes.c_char], request: bytes, returned
         "sense_offset",
     ):
         if getattr(before, name) != getattr(after, name):
-            raise OSError("SPT field changed: " + name)
+            raise response_error("SPT field changed: " + name, buffer, request, returned)
     if (
         before.direction != 0
         or bytes(after.cdb) != bytes(before.cdb)
@@ -135,9 +145,9 @@ def write_response(buffer: ctypes.Array[ctypes.c_char], request: bytes, returned
         or after.transfer != before.transfer
         or not before.sense_offset + after.sense_length <= returned <= len(buffer)
     ):
-        raise OSError("Incomplete/malformed native write")
+        raise response_error("Incomplete/malformed native write", buffer, request, returned)
     if any(buffer.raw[before.sense_offset : before.sense_offset + after.sense_length]):
-        raise OSError("Write sense; no retry")
+        raise response_error("Write sense; no retry", buffer, request, returned)
 
 
 class TransactionStorageApi(StorageApi):

@@ -33,15 +33,20 @@ def _worker(
     endpoint: Endpoint | None,
     discover_port: str | None = None,
     return_to_stock: bool = False,
+    diagnostic_reads: bool = False,
 ) -> None:
     api: StorageApi | None = None
     handle: int | None = None
     identity: bytes | None = None
+    diagnostic_index = 0
+    diagnostic_failed = False
     try:
         # No DLL load, enumeration or open until the parent has assigned and
         # confirmed membership in its non-inheritable kill-on-close job.
         if pipe.recv_bytes(1) != b"G":
             raise OSError("Updater worker was not released by its owner")
+        if diagnostic_reads and return_to_stock:
+            raise ValueError("Diagnostic reads cannot authorize a return")
         api = StorageApi()
         if endpoint is None:
             if discover_port is None or not re.fullmatch(r"[0-9a-f]{64}", discover_port):
@@ -77,13 +82,28 @@ def _worker(
                 pipe.send_bytes(b"0")
             elif message == b"I" and handle is not None and identity is not None:
                 pipe.send_bytes(b"0" + identity)
-            elif len(message) == 21 and message[:1] == b"R" and handle is not None:
+            elif (
+                not diagnostic_reads
+                and len(message) == 21
+                and message[:1] == b"R"
+                and handle is not None
+            ):
                 cdb, length = message[1:17], struct.unpack_from("<I", message, 17)[0]
                 read_command(cdb, length)
                 data = api.read(handle, cdb, length)
                 if len(data) != length:
                     raise OSError("Updater native read returned a short or excess response")
                 pipe.send_bytes(b"0" + data)
+            elif message == b"D" and diagnostic_reads and handle is not None:
+                from tools.windows_updater_diagnostic import DRIVES, native_report
+
+                if diagnostic_failed or diagnostic_index >= len(DRIVES):
+                    raise OSError("The fixed diagnostic read attempts are consumed")
+                drive = DRIVES[diagnostic_index]
+                diagnostic_index += 1  # Consume before issuing; never retry.
+                report = native_report(api, handle, drive)
+                diagnostic_failed = report["fatal"] is True
+                pipe.send_bytes(b"0" + json.dumps(report).encode("utf-8"))
             elif message == b"X" and return_to_stock and handle is not None:
                 from tools.windows_updater_return import request_return
 

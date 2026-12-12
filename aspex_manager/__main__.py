@@ -246,6 +246,13 @@ def parser() -> argparse.ArgumentParser:
         recovery_parser.add_argument("--backup", type=Path, required=True)
         if name == "finalizer-continue":
             recovery_parser.add_argument("--out", type=Path, required=True)
+    diagnostic = commands.add_parser(
+        "updater-diagnose",
+        help="read the three reviewed system first blocks without writes or return",
+    )
+    for name in ("permit", "config", "journal", "out", "owner-exit-review", "loader-results"):
+        diagnostic.add_argument("--" + name, type=Path, required=True)
+    diagnostic.add_argument("--permit-sha256", required=True)
     for operation in ("updater-prepare", "updater-deploy", "updater-recover"):
         updater_parser = commands.add_parser(
             operation, help="execute an independently reviewed physical updater transaction"
@@ -504,6 +511,30 @@ def main(argv: list[str] | None = None) -> int:
                     all_aspex_resources=args.all_aspex_resources,
                     history_path=args.history_path,
                     expected_history_sha256=args.expected_history_sha256,
+                )
+            except UnconfirmedWorkerExitError as error:
+                wait_for_retained_exit(error)
+                raise
+            print_json(result)
+            return 0
+        if args.command == "updater-diagnose":
+            if args.model:
+                raise ValueError(
+                    "This reviewed diagnostic requires its original Windows connection"
+                )
+            from aspex_manager.original_data_backup import wait_for_retained_exit
+            from aspex_manager.updater_diagnostic import run as diagnose_updater
+            from finalizer.windows_output import UnconfirmedWorkerExitError
+
+            try:
+                result = diagnose_updater(
+                    args.permit,
+                    args.permit_sha256,
+                    args.config,
+                    args.journal,
+                    args.out,
+                    args.owner_exit_review,
+                    args.loader_results,
                 )
             except UnconfirmedWorkerExitError as error:
                 wait_for_retained_exit(error)

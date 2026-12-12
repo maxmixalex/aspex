@@ -1,0 +1,167 @@
+"""Three fixed original-updater reads; no write, return or arbitrary CDB interface."""
+
+from __future__ import annotations
+
+import ctypes
+import struct
+from collections.abc import Callable
+from dataclasses import asdict
+
+from aspex_manager.windows import U32, integer
+from finalizer.windows_output import _Pipe
+from tools.json_data import decode_object, int_value, str_value
+from tools.model_deploy_journal import canonical, sha
+from tools.usb_journal import EventJournal
+from tools.windows_transaction_directory import WindowsDirectory
+from tools.windows_updater import SCSI_ADDRESS, SPT, Endpoint, StorageApi, packet, response_fields
+from tools.windows_updater_worker import WindowsReadWorker, _worker
+
+DRIVES = (0x70, 0x60, 0x50)
+READ_BYTES = 4 * 2048
+
+
+def request_cdb(drive: int) -> bytes:
+    if type(drive) is not int or drive not in DRIVES:
+        raise ValueError("Only the three system first blocks are diagnostic inputs")
+    return b"\xc0\x13" + bytes((drive,)) + struct.pack(">QI", 0, 4) + b"\0"
+
+
+def native_report(api: StorageApi, handle: int, drive: int) -> dict[str, object]:
+    """Preserve returned bytes even on failure; never invent unreturned sense/data."""
+    cdb = request_cdb(drive)
+    address = api.query(handle, SCSI_ADDRESS, b"", 8)
+    buffer = packet(cdb, READ_BYTES, address, 7)
+    request, returned = buffer.raw, U32()
+    ok = bool(
+        api.control(
+            handle, SPT, buffer, len(buffer), buffer, len(buffer), ctypes.byref(returned), None
+        )
+    )
+    error = 0 if ok else integer(api.error_code())
+    count = returned.value
+    report: dict[str, object] = {
+        "schema": "aspex.windows.system-read-diagnostic-response.v1",
+        "drive": drive,
+        "start_sector": 0,
+        "sector_count": 4,
+        "cdb_hex": cdb.hex(),
+        "request_native_hex": request.hex(),
+        "ioctl_succeeded": ok,
+        "win32_error": error,
+        "returned_bytes": count,
+        "native_hex": buffer.raw[:count].hex() if 0 <= count <= len(buffer) else "",
+        "successful_read": False,
+        "fatal": True,
+    }
+    if not ok:
+        report["error"] = "Native read failed; no retry or following diagnostic read"
+        return report
+    try:
+        fields = response_fields(buffer, request, count)
+    except (OSError, ValueError) as failure:
+        report["error"] = str(failure)
+        return report
+    report.update(fields)
+    status = int_value(fields["scsi_status"])
+    complete = (
+        status == 0
+        and int_value(fields["transfer_bytes"]) == READ_BYTES
+        and not any(bytes.fromhex(str_value(fields["sense_hex"])))
+    )
+    report["successful_read"] = complete
+    # A bounded CHECK CONDITION is evidence, never a successful data read.
+    report["fatal"] = not (complete or status == 2)
+    if report["fatal"]:
+        report["error"] = "Unexpected SCSI result; no following diagnostic read"
+    return report
+
+
+class WindowsDiagnosticWorker(WindowsReadWorker):
+    """The existing owner/JobObject with only its fixed diagnostic mode enabled."""
+
+    def _process_spec(self, child: _Pipe) -> tuple[Callable[..., None], tuple[object, ...]]:
+        return _worker, (child, self._endpoint, None, False, True)
+
+    def first_block(self, handle: int, drive: int) -> dict[str, object]:
+        self._require(handle)
+        request_cdb(drive)
+        report = decode_object(self._exchange(b"D", None))
+        if (
+            report.get("schema") != "aspex.windows.system-read-diagnostic-response.v1"
+            or report.get("drive") != drive
+            or report.get("start_sector") != 0
+            or report.get("sector_count") != 4
+            or report.get("cdb_hex") != request_cdb(drive).hex()
+            or type(report.get("fatal")) is not bool
+            or type(report.get("successful_read")) is not bool
+        ):
+            self.abort()
+            raise OSError("Diagnostic worker report differs from its fixed request")
+        return report
+
+
+def capture(
+    endpoint: Endpoint,
+    storage_sha256: str,
+    output: WindowsDirectory,
+    trace: EventJournal,
+    owner_check: Callable[[], None],
+) -> dict[str, object]:
+    """Close the one worker before returning any completed diagnostic result."""
+    owner_check()
+    worker = WindowsDiagnosticWorker(endpoint, trace)
+    records: list[dict[str, object]] = []
+    try:
+        if worker.endpoints() != (endpoint,):
+            raise OSError("Diagnostic endpoint changed before open")
+        handle = worker.open(endpoint)
+
+        def check() -> None:
+            owner_check()
+            if worker.endpoints() != (endpoint,) or sha(worker.identity(handle)) != storage_sha256:
+                raise OSError("Diagnostic port, instance or storage identity changed")
+
+        check()
+        for drive in DRIVES:
+            check()
+            issued = {
+                "drive": drive,
+                "cdb_hex": request_cdb(drive).hex(),
+                "attempt": 1,
+                "no_retry": True,
+            }
+            output.publish(f"issued-{drive:02x}.json", canonical(issued))
+            trace.append("transactions", [{"kind": "system-diagnostic-issued", **issued}])
+            report = worker.first_block(handle, drive)
+            output.publish(f"response-{drive:02x}.json", canonical(report))
+            output.publish(
+                f"response-{drive:02x}.bin", bytes.fromhex(str_value(report["native_hex"]))
+            )
+            if report.get("successful_read") is True:
+                data = bytes.fromhex(str_value(report["data_hex"]))
+                if len(data) != READ_BYTES:
+                    raise OSError("Diagnostic successful data length differs")
+                output.publish(f"system-{drive:02x}-first.bin", data)
+            records.append(report)
+            if report["fatal"] is True:
+                raise OSError(str_value(report.get("error", "Diagnostic transport failed")))
+            check()
+        worker.close(handle)
+    except BaseException:
+        # This only terminates/joins the host child. It sends no reset or CDB.
+        worker.abort()
+        raise
+    owner_check()
+    return {
+        "schema": "aspex.windows.system-read-diagnostic.v1",
+        "endpoint": asdict(endpoint),
+        "storage_identity_sha256": storage_sha256,
+        "diagnostic_reads_attempted": len(records),
+        "successful_reads": sum(r["successful_read"] is True for r in records),
+        "reports": [f"response-{drive:02x}.json" for drive in DRIVES],
+        "worker_closed_successfully": True,
+        "actual_device_writes": False,
+        "return_command_sent": False,
+        "safe_to_disconnect_established": False,
+        "journal_state_changed": False,
+    }
