@@ -160,6 +160,53 @@ class LoaderReceiptTests(unittest.TestCase):
         self.assertGreater(len(log.splitlines()), 11000)
         self.assertIsNotNone(inspection.validate_loader(selected, raw, log))
 
+    def test_windows_supervisor_delimiters_keep_original_log_binding(self) -> None:
+        selected, receipt, events = evidence()
+        progress = [
+            {"event": "rom-data", "offset": offset, "api_buffer_bytes": 49}
+            for offset in range(0, inspection.FIXED_UPDATER_BYTES, 48)
+            for _ in range(3)
+        ]
+        complete = events[:3] + progress + events[3:]
+        for ending in (b"\n", b"\r\n", b"\r\r\n"):
+            with self.subTest(ending=ending):
+                # The supervisor emits worker records; its own exit records
+                # have normal Windows CRLF, including in the shipped loader.
+                log = b"".join(
+                    canonical(event).removesuffix(b"\n")
+                    + (b"\r\n" if event["event"] == "worker-exit" else ending)
+                    for event in complete
+                )
+                if ending == b"\r\r\n":
+                    self.assertGreater(len(log.splitlines()), 16384)
+                raw = canonical({**receipt, "log_sha256": sha(log)})
+                verified = inspection.validate_loader(selected, raw, log)
+                self.assertIsNotNone(verified)
+                assert verified is not None
+                self.assertEqual(verified["log_sha256"], sha(log))
+                # Parsing compatibility must not accept a normalized copy
+                # against the receipt for the original byte stream.
+                with self.assertRaises(ValueError):
+                    inspection.validate_loader(selected, raw, log.replace(b"\r", b""))
+
+    def test_loader_framing_still_rejects_empty_malformed_and_over_limit_events(self) -> None:
+        selected, receipt, events = evidence()
+        _, log = encoded(receipt, events)
+        for invalid in (
+            b"\n" + log,
+            log + b"\n",
+            log.replace(b"\n", b"\r\r\r\n", 1),
+            log.replace(b"{", b"{\r", 1),
+            log.replace(b"\n", b"\r", 1),
+            b" " * 65537 + b"\n" + log,
+            canonical({"event": "progress"}) * 16385 + log,
+            b" " * (inspection.MAX_LOADER_LOG + 1),
+        ):
+            with self.subTest(bytes=len(invalid)), self.assertRaises(ValueError):
+                inspection.validate_loader(
+                    selected, canonical({**receipt, "log_sha256": sha(invalid)}), invalid
+                )
+
     def test_loader_executable_digest_comes_from_independently_hashed_permit(self) -> None:
         document = inspection_tests.SelectionTests().document()
         object_value(document["bindings"])["fixed_updater_loader_sha256"] = "d" * 64

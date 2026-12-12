@@ -142,8 +142,16 @@ def validate_loader(
     ):
         raise ValueError("Loading result differs from the reviewed loader, fixed image or USB port")
     rom_path = digest_string(record.get("rom_path_sha256"))
-    lines = log.splitlines()
-    if not 0 < len(lines) <= 16384 or any(not line or len(line) > 65536 for line in lines):
+    # The shipped Windows supervisor preserved the worker's CR, then appended
+    # its own CRLF. Split only on LF so that legacy CRCRLF remains one event;
+    # the receipt still binds the original bytes, including every delimiter.
+    lines = log.split(b"\n")
+    if lines[-1] == b"":
+        lines.pop()
+    lines = [line.removesuffix(b"\r").removesuffix(b"\r") for line in lines]
+    if not 0 < len(lines) <= 16384 or any(
+        not line or len(line) > 65536 or b"\r" in line for line in lines
+    ):
         raise ValueError("Invalid bounded loader event log")
     events = [decode_object(line) for line in lines]
     results = [event for event in events if event.get("event") == "result"]

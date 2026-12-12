@@ -1,7 +1,9 @@
 // MIT. Offline fixed-payload/transport failure contracts; no native device calls.
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+using System.Text;
 using Aspex.MetadataV2;
 using Aspex.ReaderV2;
 
@@ -56,10 +58,29 @@ internal static class FixedUpdaterContracts
         catch (OperationCanceledException) { return; }
         throw new Exception("Invalid operation was accepted");
     }
+    private static void WorkerLineEndings()
+    {
+        const string progress = "{\"event\":\"progress\"}";
+        const string result = "{\"event\":\"result\"}";
+        foreach (string ending in new[] { "\n", "\r\n" })
+        {
+            byte[] bytes = new UTF8Encoding(false).GetBytes(progress + ending + result + ending);
+            using (var input = new MemoryStream(bytes))
+            using (var reader = WorkerText.Input(input))
+            using (var output = new StringWriter { NewLine = "\r\n" })
+            {
+                var lines = new WorkerLines(reader, output, null, Stopwatch.StartNew());
+                if (!lines.Thread.Join(5000) || lines.Failed || lines.Result == null ||
+                    output.ToString() != progress + "\r\n" + result + "\r\n")
+                    throw new Exception("Worker newline forwarding changed event framing");
+            }
+        }
+    }
     internal static int Run()
     {
         try
         {
+            WorkerLineEndings();
             FixedUpdaterImage image = FixedUpdaterImage.Load();
             byte[] mutated = new byte[FixedUpdaterImage.Bytes]; mutated[0] = 1;
             Rejected(() => FixedUpdaterImage.Require(mutated));

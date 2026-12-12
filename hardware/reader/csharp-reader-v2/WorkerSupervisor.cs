@@ -97,6 +97,10 @@ internal sealed class WorkerLines
                     line.Append((char)c);
                     continue;
                 }
+                // Read consumes LF; remove the worker's CR before WriteLine
+                // appends the destination newline on Windows.
+                if (line.Length != 0 && line[line.Length - 1] == '\r')
+                    line.Length--;
                 string raw = line.ToString();
                 line.Length = 0;
                 destination.WriteLine(raw);
