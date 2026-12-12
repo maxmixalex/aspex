@@ -42,8 +42,9 @@ before update** for this calculator. Run the kit's fixed original Loader and
 keep the completed loading-result folder for this connection; then open its
 history launcher and choose **Save maintenance history** once. Keep Manager
 running and the calculator connected until the reading session has closed and
-the saved output is complete. Follow the kit's return instructions and wait for
-the actual original Home screen before continuing on the calculator.
+the saved output is complete. Follow the kit's return and power instructions in the
+[short Windows guide](windows-readonly.md). Confirm normal original-system startup
+before continuing on the calculator.
 
 Retain `maintenance-history.json`, the complete output and trace folders, and
 the loading results with your external backup. Only then select or arm the new
@@ -119,22 +120,21 @@ ordinary Manager launcher and a system-image inspection kit do not enable this
 operation. Keep the supplied kit together; no Python installation or manual
 permission-file editing is needed.
 
-1. Follow the kit's instructions to enter ROM mode and run its fixed original
-   updater loader. If that loading step has already completed for this session,
-   use its existing result folder. A new session may use another PC socket;
-   keep that session's connection unchanged until the operation finishes.
-2. Open the kit's data-backup launcher. Choose **Choose the loading-result
-   folder** and select the completed loader folder containing `load-receipt.json`
-   and `run.jsonl`. Manager checks both files and the actual connection before
-   starting device reads. Do not select results from an older connection.
+1. Open the supplied **Start.cmd** and follow its connection instructions.
+   If this is a continuation package for the current session, it reuses the
+   selected loading results without running the Loader again.
+2. Wait for **Current loading results selected**. Manager checks those exact
+   files and the actual connection before device reads. If selection is missing,
+   stop and report it; do not find an older result folder yourself.
 3. Select **Create complete backup** once. A kit that also selected a reviewed
    removal program instead shows **Create backup and removal preparation files**.
    Keep Manager running and the calculator connected until the final status.
-4. Use **Copy path** beside the saved output and trace folders to retain both.
-   If Manager reports that the factory return request was accepted, keep USB
-   connected and wait for the calculator's normal Home screen. Otherwise follow
-   the kit's return instructions. Do not repeat a return request that timed out
-   or failed to bring back Home.
+4. Retain the complete output and trace folders. Follow the supplied return
+   instructions. For USB-only operation, a confirmed successful return and
+   worker exit are followed by disconnecting USB, reinstalling the batteries
+   with the calculator off and pressing ON/C; do not wait for battery-powered
+   Home while the batteries are absent. If return or worker state is unknown,
+   keep the connection and do not repeat the request.
 
 Manager independently reads the original logical data volume and checks its
 file contents and directory identities against the verified v4 archive. It
@@ -222,22 +222,37 @@ records the two stages and the Manager check using their actual exported files.
 
 ## Recovery boundaries
 
-For an interrupted system update, keep the complete old job, journal, traces and
-backups. After confirmed worker exit, follow the kit's procedure for the new
-connection and select its completed Loader results. Reopen the saved operation
-and choose **Recover on this connection**, or **Recover factory restoration on
-this connection** for stock restoration, with the supplied authorization for that job.
-Manager checks the full current system state against the old frozen plan before
-continuing; ordinary Write/resume does not bypass that check after reconnecting.
-Do not delete pending records, replace the target, enter made-up hashes or edit
-permissions. A previously saved return marker still prevents another return
-request. Unknown worker or return state means keep Manager, the connection and
-logs intact and stop further operations.
+System-firmware installation, updates and stock restoration use the
+complete-copy candidate path described in
+[Windows system transactions](../installation.md#reviewed-windows-updater-transaction).
+Final physical acceptance is still pending. Ordinary Shell AXRT updates and
+shared-volume file recovery remain as described above.
 
-These controls do not establish physical acceptance. The optional maintainer
-CLI is `updater-recover`, with the original job inputs and required
-`--loader-results`; ordinary users use the supplied launcher and recovery buttons.
+Keep the first installation's complete original system copies, the raw NAND
+backup, every transaction and all attempt logs. These are separate from the
+current user-data archive. Each system copy includes its full capacity and
+original tail; later update preimages must not replace those first originals.
+After removal, stock restoration must reproduce those complete originals, not
+only the original SB prefix with an assumed FF suffix.
 
+A reviewed system transaction checks the protected copies before erasing the
+selected copy, then writes and reads back that copy in full before advancing.
+The supplied launcher selects the exact inputs and permission; ordinary users
+do not enter internal identifiers or edit configuration. A read-only backup
+or a completed removal proof does not grant firmware-write permission.
+
+If a system operation fails, keep USB connected and Manager open. Preserve the
+entire transaction, saved originals and logs; do not delete pending records,
+rerun the Loader or press Install/Resume again. Unknown worker state also means
+stop and retain the connection. Only use a new recovery package reviewed for
+the actual failure. That attempt rechecks the protected copies, then performs a
+fresh erase and complete write from the beginning of the selected copy. It
+cannot resume a partly programmed copy at the old sector cursor or silently
+reuse the old permission. The former V1 `updater-recover` recipe is disabled.
+
+Follow the package's explicit completion instructions. A successful readback or
+accepted return request does not by itself prove normal startup or permission
+to unplug. Do not automatically send another return or reset.
 
 | Situation | Supported next step |
 |---|---|

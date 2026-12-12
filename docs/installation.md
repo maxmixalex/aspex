@@ -144,87 +144,84 @@ supplied launcher.
 
 ## Reviewed Windows updater transaction
 
-For the first independently authorized inspection of an already-running original
-updater, open the reviewed private launcher and choose **Read and save system
-images**. The launcher supplies its inspection permit, independent digest and
-retained original backup; no path or hash entry is needed. Manager verifies the
-complete retained raw NAND and exact original SB before device reads. With a
-current-connection kit, it validates this connection's completed Loader results
-and discovers the unique original updater on that connection. The ROM Reader
-identity is not substituted for the updater identity.
+The complete-replica Windows path is a pre-release candidate and still requires
+final physical-device acceptance. The older sector-difference write path is
+disabled. Do not use an old installation or resume package to bypass that stop.
 
-The inspection saves the actual endpoint, storage identity bytes, logical table,
-and all three actual SB files with their complete sector readbacks. Each image
-has its own SB integrity and firmware-profile result. Different copies remain
-saved for independent review and grant no write permission. A transfer or device
-identity error stops the operation without retry. Preserve the automatically
-named output and trace directories shown by Manager; do not start another NAND
-acquisition to compensate for an inspection failure. Keep Manager open while it
-waits for any delayed USB worker exit.
+Use the supplied package for this calculator and this operation:
 
-The Manager commands below are the physical updater entry points. They require an independently reviewed configuration and admission file for the calculator, firmware profile, backup, target bytes and current transaction connection. They do not enter updater mode, erase NAND, or accept arbitrary SCSI commands. A factory return uses the separately bound fixed-Loader path described below. Physical installation remains gated until the device profile, restoration proof and actual Windows transport have been accepted.
+1. Keep the retained original backup and the complete preparation output.
+   Preparation must save each system copy's full capacity, including bytes after
+   the firmware image. A read-only result does not authorize writing.
+2. Open the separately reviewed installation or continuation package with
+   **Start.cmd**. It selects the exact transaction, loading results and independent
+   write permission. No path, checksum or permission-file editing is required.
+   A continuation package does not run the Loader again.
+3. Start the supplied operation once. Manager checks the other system copies,
+   erases only the selected copy, writes its complete selected contents and reads
+   them back in full before advancing to the next copy. The normal transaction
+   processes all three copies automatically; no manual action between copies is
+   required.
+4. Keep USB connected and Manager open until it reports the outcome and worker
+   closure. Completion does not by itself establish a normal original-system
+   restart. Follow the supplied completion instructions; do not disconnect,
+   restart or send a return request on your own.
 
-Use the retained original backup. For a user-confirmed existing Rev17818 dump, the backup directory contains exactly `provenance.json`, `Rev17818.bin`, `original.sb` and `restore-proof.json`. The original BIN is checked in full against its independent SHA-256. This provenance records that an acquisition log and independent two-pass evidence are unavailable; it never invents them. The original SB must pass the complete firmware integrity/profile checks. A pending restoration proof cannot authorize deployment. Normalized NAND made for a model is not physical restoration material.
+The first installation's complete original system copies remain recovery inputs.
+Keep them alongside the original NAND backup, transaction and all attempt logs,
+including after later updates. An update's immediate preimages are additional
+records; they must not replace the first installation's originals.
 
-Open the supplied reviewed launcher and use **Reviewed Windows updater** with its selected configuration, authorization and original backup. Ordinary users do not enter review hashes, choose a port identifier or edit permits. Leave the transaction and trace fields empty; **Read system copies and prepare update** creates fresh directories and retains their exact identity. Preparation does not write system images.
+The original backup remains independently checked. For a user-confirmed existing
+Rev17818 dump, its directory contains exactly `provenance.json`, `Rev17818.bin`,
+`original.sb` and `restore-proof.json`. Manager reads the complete local BIN and
+checks the original SB and restoration evidence. Missing acquisition logs or
+independent two-pass evidence are recorded as missing, never invented. A pending
+restoration proof cannot authorize deployment. Model-normalized NAND is not a
+substitute for the retained physical backup.
 
-When preparation finishes, Manager fills in the transaction identity and clears the read admission. To stop before writing, choose **Cancel preparation and return**. Cancellation is available only for an untouched prepared transaction; its saved cancellation marker prevents later deployment from that job. Wait for the completed-return and worker-exit status, then follow the restart steps in the short Windows guide. A failed or uncertain return must not be repeated.
+A current-connection package validates the supplied Loader receipt and log and
+binds the unique current updater. The package and original backup are not
+permanently tied to one PC socket, but the connection must remain unchanged during
+an operation. Historical acquisition identities stay unchanged. Do not run the
+Loader again in an active session or substitute another session's results.
+These host records do not prove a hardware-generated session identity.
 
-Installation remains a separate action requiring the supplied write authorization for that exact job. Choose **Write or resume reviewed system update** only when that action has been separately provided. A fresh trace is created for each attempt. Manager saves `result.json` in the trace directory. After restarting Manager, use **Reopen saved transaction** with that file to recover the selected paths and identity. Reopening a result does not grant write permission; the write admission and every journal/backup check still run.
+A read-only preparation kit may offer **Cancel preparation and return** while
+its transaction is untouched. That cancels the prepared operation and prevents
+later writing from it. It is not available after a system write has begun. After
+a successful return and confirmed worker exit, follow the
+[short Windows guide](user/windows-readonly.md) for USB disconnection and
+battery-powered startup. An unknown return or worker state requires stopping,
+not another return request.
 
-Use **Prepare a new transaction** to clear the previous transaction selection while retaining its saved files. The following command-line equivalents are for maintainers using the supplied reviewed values:
+### If a system operation fails
 
-```text
-AspexManager updater-prepare --config deployment.json --admission inspect-admission.json --admission-sha256 REVIEWED_SHA --backup ORIGINAL_BACKUP --journal NEW_TRANSACTION_DIR --trace NEW_TRACE_DIR
-AspexManager updater-deploy --config deployment.json --admission job-admission.json --admission-sha256 REVIEWED_SHA --backup ORIGINAL_BACKUP --journal RETAINED_TRANSACTION_DIR --trace ANOTHER_NEW_TRACE_DIR --job-sha256 EXACT_PREPARED_JOB_SHA
-AspexManager updater-recover --config deployment.json --admission job-admission.json --admission-sha256 REVIEWED_SHA --backup ORIGINAL_BACKUP --journal RETAINED_TRANSACTION_DIR --trace NEW_RECOVERY_TRACE_DIR --job-sha256 EXACT_PREPARED_JOB_SHA --loader-results CURRENT_COMPLETED_LOADER_DIRECTORY
-```
+Keep USB connected, Manager open, the complete original transaction, every
+attempt log and all saved system copies. Do not delete a pending record, replace
+an image, press Install/Resume again or rerun the Loader.
 
-With the matching updated test package, **Start.cmd** passes this run's completed
-Loader results to Manager. Wait for **Current loading results selected**; no
-directory selection or checksum entry is required. If that status is missing,
-stop and report it rather than substituting an older result.
-Current-connection kits bind the actual connection after validating both files; they do not permanently bind the package
-or original backup to one PC socket. A later connection may use another socket.
-Keep the connection unchanged during the operation. Historical acquisition port
-and device-instance records remain unchanged, and the complete local raw backup
-is still checked; changing sockets does not require another raw NAND acquisition.
-Legacy fixed-port kits retain their original restriction and cannot be converted
-by editing the permit.
+Recovery requires a new, independently reviewed attempt for the observed state.
+It checks the protected copies in full before touching the selected copy, then
+starts that copy from a fresh erase and writes from the beginning. It does not
+continue a partially programmed copy at the old sector cursor. The original
+transaction and first-installation originals remain unchanged. A failed or
+uncertain attempt cannot be retried by reopening the same package.
 
-The CLI uses `--loader-results ACTUAL_COMPLETED_LOADER_DIRECTORY` on
-`updater-prepare`, `updater-deploy` or `updater-recover`; it is required for
-recovery. Do not reuse an older connection's results or run the Loader again
-within an active operation. Loader results are checked host evidence, not a
-hardware-generated session nonce; the firmware, backup and media-state checks
-remain required.
+If worker exit is unconfirmed, Manager retains its owners and observes the
+original worker. **Check worker exit now** only checks that process; it does not
+repeat a device command. Keep the connection and application open until an
+explicit result is available. Closing the browser tab does not close Manager
+or establish that its USB worker has stopped.
 
-Preparation only reads and saves the transaction. For a kit that explicitly
-permits factory return, deployment sends at most one original return request
-(C031), after all three complete system-copy readbacks,
-synchronization and ownership checks. It first saves a durable return marker;
-once that marker exists, reopening the same job or resending return is refused. An accepted request alone is not proof of Home. When Manager confirms both
-successful return and worker exit, a USB-only setup with no batteries is ended
-by disconnecting USB, reinstalling the batteries while the calculator is off,
-and pressing ON/C. Do not wait for a battery-powered Home screen while the
-batteries are absent. If return or worker state is unknown, preserve the
-connection, Manager and logs; do not repeat the request or start another operation.
-
-Preparation reads the three logical system copies and retains their exact preimages. It does not acquire another full NAND dump. Entering the original updater requires its own reviewed procedure; preparation reads the system images without writing them; an enabled factory return is separately bound to the completed Loader results. Deployment requires a separate admission bound to the prepared job. It writes only derived system extents, secondary copies before the primary, with durable pending records and complete readback. The system sector size is 2048 bytes. Restoration evidence must cover the maximum modified span in all three exact logical drives, with the original SB followed by verified FF padding.
-
-After an interruption, preserve the complete original job, journal, traces and
-backups. Wait for confirmed worker exit before reconnecting. On a new connection,
-run the matching **Start.cmd** once and wait for **Current loading results selected**,
-then reopen the saved transaction and choose **Recover on this connection** with the
-supplied authorization for that job. Ordinary Write/resume does not carry a partial
-job across connections. Recovery first checks the complete current system state
-against the retained journal, including any pending extent, then continues the
-same frozen plan with full readback. It does not replace the old job or invent
-new progress. Never delete a pending record, substitute an image or edit a
-permit. If a return marker already exists, follow the one-time return boundary
-above; recovery cannot resend return.
-
-If writer exit is unconfirmed, stop further operations and keep the calculator connected and the Manager process running. Manager retains the backup and transaction handles and refuses another operation. Manager keeps the original operation thread alive and observes the child automatically; **Check worker exit now** requests an immediate observation. These checks never repeat a device command or cancellation. Only an observed process exit releases the backup and transaction handles and enables resume or quit. Elapsed time is not exit evidence. Preserve the logs and wait for the explicit exit-and-release status. Closing the browser tab does not stop Manager or its worker. A completed transfer receipt does not itself prove a successful stock-system restart.
+For maintainers, the new configuration is `aspex.windows.system-replicas-config.v2`
+and the whole transaction has its own
+`aspex.windows.system-replicas-transaction-admission.v2` permission. The supplied
+launcher binds the complete job and every required source and backup identity.
+The old V1 `updater-prepare` / `updater-deploy` / `updater-recover` command sequence
+is not a physical write or recovery recipe. Do not translate an old journal by
+renaming files, changing its schema or reusing its write permission. This guide
+does not authorize a device operation; use the exact reviewed candidate package.
 
 ### Reviewed finalizer proof and cleanup continuation
 
@@ -238,12 +235,25 @@ For maintainers assembling the private pre-release kit, the independently hashed
 
 ### Stock restoration in Manager
 
-After both cleanup stages, use **Verify saved USB proof** with the terminal read kit and the complete user archive. In **Reviewed Windows updater → Restore original factory firmware**, select the restoration configuration, its independently reviewed read admission, and the retained original-system backup. The read kit may name a direct-child `restoration_config` to prefill the configuration selection; it grants no write permission.
+After both cleanup stages, retain the terminal USB proof and the complete,
+independently verified user-data archive. Successful cleanup proof does not
+itself authorize replacing the system firmware.
 
-Choose **Prepare stock restoration**. Manager independently reopens the terminal image and admission, both USB proof reads, and the complete user archive. It checks that the target is byte-for-byte the retained original SB and that the configured historical image extent equals the independently verified original-backup recovery proof. The immutable journal includes that complete historical span, including the erased tail beyond the original image.
+Use the separately reviewed restoration package. It verifies the terminal image,
+its admission, the saved USB proof, the user archive and the first installation's
+original system copies. Restoration uses each copy's full original capacity,
+including its original tail; writing only the original SB prefix or assuming the
+remaining bytes are all FF is insufficient.
 
-After preparation, select the separate `restore-stock` admission bound to that exact job and choose **Write or resume stock restoration**. The original-system backup and complete user archive remain distinct inputs. Before USB opens, Manager flushes and independently verifies the user archive, opens every root manifest and indexed `fat`/`native` payload with retained no-write-sharing handles, then replays read-only archive validation under those handles. Every updater command rechecks both backup owners. An unconfirmed child exit retains the archive, original backup, journal and trace on the same operation thread.
+The restoration transaction applies the same full-copy checks, erase, complete
+write and complete readback as installation. Keep the original-system backup
+and user archive as distinct retained inputs throughout. The archive remains
+protected against replacement while it is in use.
 
-If factory restoration was interrupted and the connection changed, retain those same inputs, select the new completed Loader results and use **Recover factory restoration on this connection**. It applies the same explicit recovery and full-state checks described above. This is a Manager action; there is no separate `restoration-recover` CLI.
-
-The saved transaction result also retains the reviewed read-kit, archive and USB-proof selections. **Reopen saved transaction** restores these selections after restarting Manager, while all identity, proof and admission checks run again before resume. Successful system-copy readback does not establish that the original OS restarted or the calculator was safely ejected; keep the backups and journal through the independently observed stock restart.
+If restoration fails or worker exit is unknown, follow **If a system operation
+fails** above. Do not use the old **Write or resume stock restoration** or
+`updater-recover` path to continue a partial V1 write. A new reviewed recovery
+attempt must preserve the first-installation originals and all previous logs.
+Full system readback is not a normal-boot or safe-disconnection observation.
+Final physical installation, removal and stock-restoration acceptance remain
+pending.

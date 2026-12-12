@@ -34,6 +34,7 @@ def _worker(
     discover_port: str | None = None,
     return_to_stock: bool = False,
     diagnostic_reads: bool = False,
+    completed_return: object = None,
 ) -> None:
     api: StorageApi | None = None
     handle: int | None = None
@@ -47,6 +48,16 @@ def _worker(
             raise OSError("Updater worker was not released by its owner")
         if diagnostic_reads and return_to_stock:
             raise ValueError("Diagnostic reads cannot authorize a return")
+        if completed_return is not None:
+            from tools.windows_system_return import Admission
+
+            if (
+                not isinstance(completed_return, Admission)
+                or not return_to_stock
+                or diagnostic_reads
+            ):
+                raise ValueError("Only a completed V2 return admission is accepted")
+            completed_return.validate_bound()
         api = StorageApi()
         if endpoint is None:
             if discover_port is None or not re.fullmatch(r"[0-9a-f]{64}", discover_port):
@@ -107,6 +118,9 @@ def _worker(
             elif message == b"X" and return_to_stock and handle is not None:
                 from tools.windows_updater_return import request_return
 
+                if completed_return is not None:
+                    assert isinstance(completed_return, Admission)
+                    completed_return.check_device(api, handle)
                 owned, handle = handle, None
                 try:
                     request_return(api, owned)

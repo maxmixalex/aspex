@@ -72,10 +72,19 @@ def admission(record: Journal, *, returning: bool = True) -> Admission:
 
 @contextmanager
 def fixture(
-    *, returning: bool = True
+    *, returning: bool = True, no_writes: bool = False
 ) -> Iterator[tuple[Journal, Media, bytes, bytes, Path, Admission]]:
     selected = bindings(returning=returning)
-    with patch.object(physical, "BINDINGS", selected), physical.fixture() as values:
+    base, target, table, before = fixture_bytes()
+    if no_writes:
+        target = base
+        before = {tag: base.ljust(len(data), b"\xff") for tag, data in before.items()}
+        selected["target_sha256"] = sha(target)
+    with (
+        patch.object(physical, "BINDINGS", selected),
+        patch.object(physical, "fixture_bytes", return_value=(base, target, table, before)),
+        physical.fixture() as values,
+    ):
         record, media, base, target, path = values
         yield record, media, base, target, path, admission(record, returning=returning)
 
@@ -339,8 +348,11 @@ class DeploymentReturnTests(unittest.TestCase):
 
     def test_supervised_unknown_exit_keeps_marker_and_never_sends_a_second_x(self) -> None:
         for fault in ("", "timeout", "unconfirmed", "exit"):
-            with fixture() as (record, media, _base, _target, path, permitted):
+            with fixture(no_writes=True) as (record, media, _base, _target, path, permitted):
+                self.assertEqual(record.job.batches, ())
                 complete(record, media, path)
+                self.assertTrue(record.state.complete)
+                self.assertEqual(media.writes, [])
                 marker = return_record(permitted, record, ENDPOINT)
                 record.directory.publish(RETURN_MARKER, marker)
                 context = Context()

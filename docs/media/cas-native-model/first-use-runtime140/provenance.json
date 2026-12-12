@@ -1,0 +1,165 @@
+{
+  "schema": "aspex.media.actual-lcd-selection.v1",
+  "environment": "Rev17818 calculator model; NAND programming model v5",
+  "runtime": "140 / 0x3013A / 3.1.58",
+  "model_sha256": "e97725e4e44d40ae39176105ade71e8bc4c2052e6fd1a81da697ba6369d83d8c",
+  "runtime_sb_sha256": "e5da0a028e37ddf0776f1748f5866b9581133b0e5c72a93fa685cd56fc9007f7",
+  "cas_package": {
+    "file": "aspex-cas-3.1.0-rev17818.zip",
+    "sha256": "6532b25ffce5716026f8cfee4aaf2ebeca464b3ba0b1bacdc57affe8da316b88"
+  },
+  "cas_components": {
+    "eigen-cas.axf": "a2465f915106360358c74f1b3a416ecbc8dda16fce96381b9c56ee5c8c970786",
+    "ui": "5feed7870345dacd08168aa4f7f781402067a286ca2f433e65789999a290427c",
+    "engine": "b4b7d20677c69094cd6aa75659499c2950bbd7076755cdce8da2391900638eb1"
+  },
+  "capture_transform": {
+    "crop_box_xyxy": [
+      32,
+      112,
+      544,
+      412
+    ],
+    "resampling": "none",
+    "lcd_pixels_modified": false,
+    "gif_titles": "Outside the LCD crop",
+    "gif_palette": "Exact shared RGB palette, no quantization",
+    "color_count": 8
+  },
+  "sequence": "Selected actual steps in chronological order; not continuous video or real-time timing",
+  "sources": [
+    {
+      "step": "settings",
+      "capture": "capture-22.png",
+      "capture_sha256": "317618f948d9fe03bced76fb506b49cb44a0e5c966ae0ec196bf6e2567f57d1e",
+      "source_size": [
+        576,
+        1152
+      ],
+      "guest_us": 132194903,
+      "gif_duration_ms": 1600
+    },
+    {
+      "step": "apps_copy_complete",
+      "capture": "capture-40.png",
+      "capture_sha256": "1c6c03135af8245dc66219699e8f208a4e9b6f9cf879bfd6b757ca2cb6986e80",
+      "source_size": [
+        576,
+        1152
+      ],
+      "guest_us": 145984491,
+      "gif_duration_ms": 1600
+    },
+    {
+      "step": "log_numeric_2",
+      "capture": "capture-62.png",
+      "capture_sha256": "021cf3f4e5392d7dbac365aa560c8791205e9baf2fe280a72cb867bf4352b579",
+      "source_size": [
+        576,
+        1152
+      ],
+      "guest_us": 193358518,
+      "gif_duration_ms": 2000
+    },
+    {
+      "step": "session_saved",
+      "capture": "capture-64.png",
+      "capture_sha256": "062b9180ab3ff20b3cfdbfb51b62d50a27f02ea9c25c8f0ff839ba41dd801587",
+      "source_size": [
+        576,
+        1152
+      ],
+      "guest_us": 199005699,
+      "gif_duration_ms": 1600
+    },
+    {
+      "step": "session_reopened_result_2",
+      "capture": "capture-68.png",
+      "capture_sha256": "09fd16684a6174ac9cdb69d3673c3d99a532ac881f20dbdf54607b48376d9201",
+      "source_size": [
+        576,
+        1152
+      ],
+      "guest_us": 210298983,
+      "gif_duration_ms": 2000
+    },
+    {
+      "step": "original_home",
+      "capture": "capture-73.png",
+      "capture_sha256": "08a9f6ac7260833f236d2129f0428ba9f8bf3291043899ae2ed1a0dac133e4f5",
+      "source_size": [
+        576,
+        1152
+      ],
+      "guest_us": 218242896,
+      "gif_duration_ms": 2400
+    }
+  ],
+  "evidence_sha256": {
+    "completion.json": "3576d7c344917c3c7aac8af7a4562efb8128202d64fa733b412c317ee7d0ec66",
+    "observation.json": "da9251ad3d2a6f580fd928f05f9f61ac3b08983f1cfc3bae5b00799d4abc473b",
+    "session.json": "790500e82aa5aa0d2f72ad637506db592544ae7305de3c832d35670fc7819803",
+    "exit.json": "b8faaa7410fad80b9d05f02a6dced550f17c00fb389b2fdf2a212b69e4571cad"
+  },
+  "boundaries": {
+    "physical_device": false,
+    "rom_cold_boot": false,
+    "new_allocation_or_module_release_instrumentation": false,
+    "normal_save_off_completed": true,
+    "cold_persistence_verified": false,
+    "input_plan_extra_parenthesis_error_retained_in_original_report": true
+  },
+  "outputs": [
+    {
+      "file": "first-use-settings.png",
+      "bytes": 3473,
+      "sha256": "1e95ee543dd8756feffad0f991fa46725b3457b141e58b69e87315fd25fe3dfb",
+      "size": [
+        512,
+        300
+      ],
+      "source_capture": "capture-22.png"
+    },
+    {
+      "file": "first-use-apps.png",
+      "bytes": 3332,
+      "sha256": "aa614f219c9607aeb8c48900a1d66458a9bd20af94a007c61983096ae7580670",
+      "size": [
+        512,
+        300
+      ],
+      "source_capture": "capture-40.png"
+    },
+    {
+      "file": "first-use-log100.png",
+      "bytes": 2475,
+      "sha256": "cee446b02c604d4ab1fb58ac3d9d1a2e9ffbc829968f2eccfdc88ca074ad24f1",
+      "size": [
+        512,
+        300
+      ],
+      "source_capture": "capture-62.png"
+    },
+    {
+      "file": "first-use-reopened.png",
+      "bytes": 2561,
+      "sha256": "c725de68b1a50828cd66f8149720c88979e90eea9f5fba5327519bbb43ea6d80",
+      "size": [
+        512,
+        300
+      ],
+      "source_capture": "capture-68.png"
+    },
+    {
+      "file": "first-use-model.gif",
+      "bytes": 34828,
+      "sha256": "d5bf033917bd6dd7a20b77faffcf4e3985516f3ec8c9e3e1f76a51af60121a7d",
+      "size": [
+        512,
+        344
+      ],
+      "frames": 6,
+      "duration_ms": 11200
+    }
+  ]
+}

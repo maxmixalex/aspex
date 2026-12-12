@@ -266,6 +266,13 @@ def parser() -> argparse.ArgumentParser:
             help="independently scoped original system replica recovery",
         )
     )
+    from aspex_manager.system_replicas_return import add_arguments as completed_return_arguments
+
+    completed_return_arguments(
+        commands.add_parser(
+            "updater-return-system", help="return once after a complete verified system transaction"
+        )
+    )
     for operation in ("updater-prepare", "updater-deploy", "updater-recover"):
         updater_parser = commands.add_parser(
             operation, help="execute an independently reviewed physical updater transaction"
@@ -538,6 +545,13 @@ def main(argv: list[str] | None = None) -> int:
             from aspex_manager.replica_recovery import run_arguments as restore_replica
 
             print_json(restore_replica(args))
+            return 0
+        if args.command == "updater-return-system":
+            if args.model:
+                raise ValueError("Completed-system return requires its reviewed Windows connection")
+            from aspex_manager.system_replicas_return import run_arguments as return_system
+
+            print_json(return_system(args))
             return 0
         if args.command == "updater-diagnose":
             if args.model:

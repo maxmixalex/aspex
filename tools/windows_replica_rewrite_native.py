@@ -29,7 +29,10 @@ from tools.windows_updater_worker import (
 
 if TYPE_CHECKING:
     from tools.windows_replica_rewrite import IntentChain, Mutation, RecoveryPlan
-    from tools.windows_replica_rewrite_admission import Admission
+    from tools.windows_replica_rewrite_admission import Admission as RecoveryAdmission
+    from tools.windows_system_replicas_admission import Admission as SystemAdmission
+
+    type Admission = RecoveryAdmission | SystemAdmission
 
 SECTOR = 2048
 
@@ -41,10 +44,14 @@ def _require_admission(
     expected_identity: str,
     attempt: str,
 ) -> Admission:
-    from tools.windows_replica_rewrite_admission import Admission
+    from tools.windows_replica_rewrite_admission import Admission as RecoveryAdmission
+    from tools.windows_system_replicas_admission import Admission as SystemAdmission
 
-    if not isinstance(admission, Admission):
-        raise TypeError("Independent validated recovery admission required")
+    if isinstance(admission, RecoveryAdmission):
+        if plan.selected_tag != 0x70 or plan.initial is not None:
+            raise ValueError("Single-replica admission cannot authorize a V2 phase")
+    elif not isinstance(admission, SystemAdmission):
+        raise TypeError("Independent validated replica admission required")
     admission.validate_bound(plan, endpoint, expected_identity, attempt)
     return admission
 
@@ -87,6 +94,8 @@ class NativeSequence:
 
     def _steps(self) -> Iterator[_Step]:
         yield from self._metadata()
+        if self.plan.initial is not None:
+            yield from self._replica(self.plan.selected_tag, self.plan.initial)
         for tag, data in self.plan.peers:
             yield from self._replica(tag, data)
         yield from self._metadata()
@@ -94,11 +103,11 @@ class NativeSequence:
         yield _Step(mutation.cdb, mutation=mutation)
         # An erase CSW is not proof of erasure. Do not accept any programming
         # intent until every capacity sector has actually read back as FF.
-        yield from self._replica(0x70, b"\xff" * len(self.plan.target))
+        yield from self._replica(self.plan.selected_tag, b"\xff" * len(self.plan.target))
         for _ in range((len(self.plan.target) // SECTOR + 3) // 4):
             mutation = self.chain.next()
             yield _Step(mutation.cdb, mutation=mutation)
-        yield from self._replica(0x70, self.plan.target)
+        yield from self._replica(self.plan.selected_tag, self.plan.target)
         for tag, data in self.plan.peers:
             yield from self._replica(tag, data)
         yield from self._metadata()
@@ -145,11 +154,15 @@ class NativeSequence:
 
 
 def _mutation_packet(mutation: Mutation, address: bytes) -> ctypes.Array[ctypes.c_char]:
-    if mutation.cdb[:3] == b"\xc1\x2f\x70" and mutation.cdb[3:] == bytes(13):
+    if (
+        mutation.cdb[:2] == b"\xc1\x2f"
+        and mutation.cdb[2] in (0x70, 0x60, 0x50)
+        and mutation.cdb[3:] == bytes(13)
+    ):
         if mutation.payload:
             raise ValueError("Erase must have zero OUT payload")
         # Reuse the validated SPT/address layout, then remove the unused data
-        # range entirely. The actual request is C12F/tag70, OUT, transfer zero.
+        # range entirely. The actual request is C12F/selected-tag, OUT, transfer zero.
         seed = packet(bytes.fromhex("c00500").ljust(16, b"\0"), 2, address, 7)
         size = PassThrough.from_buffer(seed).data_offset
         result = ctypes.create_string_buffer(seed.raw[:size], size)
@@ -170,10 +183,11 @@ def _mutation_packet(mutation: Mutation, address: bytes) -> ctypes.Array[ctypes.
 
 class ReplicaStorageApi(StorageApi):
     def __init__(self, admission: Admission | None = None) -> None:
-        from tools.windows_replica_rewrite_admission import Admission
+        from tools.windows_replica_rewrite_admission import Admission as RecoveryAdmission
+        from tools.windows_system_replicas_admission import Admission as SystemAdmission
 
-        if not isinstance(admission, Admission):
-            raise TypeError("Independent validated recovery admission required")
+        if not isinstance(admission, (RecoveryAdmission, SystemAdmission)):
+            raise TypeError("Independent validated replica admission required")
         self._admission = _require_admission(
             admission,
             admission.plan,
@@ -296,6 +310,7 @@ class WindowsReplicaRewriteWorker(WindowsReadWorker):
     _attempt_directory: JournalDirectory
     _source_check: Callable[[], None]
     _parent_chain: IntentChain
+    _pending_check: Callable[[], None] | None
 
     def __init__(
         self,
@@ -305,6 +320,7 @@ class WindowsReplicaRewriteWorker(WindowsReadWorker):
         directory: JournalDirectory | None = None,
         source_check: Callable[[], None] | None = None,
         trace: EventJournal | None = None,
+        pending_check: Callable[[], None] | None = None,
         model_qualification: bytes | None = None,
         recovery_admission: bytes | None = None,
     ) -> None:
@@ -319,6 +335,11 @@ class WindowsReplicaRewriteWorker(WindowsReadWorker):
             admission.storage_identity_sha256,
             admission.attempt,
         )
+        from tools.windows_system_replicas_admission import Admission as SystemAdmission
+
+        if isinstance(admission, SystemAdmission) and pending_check is None:
+            raise ValueError("V2 requires its durable pending-state checker")
+        self._pending_check = pending_check
         source_check()
         if set(directory.names()) - {".lock"}:
             raise ValueError("A fresh independent recovery attempt directory is required")
@@ -372,6 +393,8 @@ class WindowsReplicaRewriteWorker(WindowsReadWorker):
         self._require(handle)
         try:
             self._check_attempt()
+            if self._pending_check is not None:
+                self._pending_check()
             name = f"intent-{self._parent_chain.step:08d}.json"
             if (
                 not 0 < len(mutation.raw) <= 4096

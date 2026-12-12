@@ -126,6 +126,8 @@ class RecoveryPlan:
     target: bytes
     peers: tuple[tuple[int, bytes], ...]
     drives: tuple[Drive, ...]
+    selected_tag: int = 0x70
+    initial: bytes | None = None
 
     @property
     def digest(self) -> str:
@@ -227,13 +229,15 @@ class IntentChain:
     def __init__(self, plan: RecoveryPlan, attempt: str) -> None:
         if len(bytes.fromhex(attempt)) != 16:
             raise ValueError("A fresh attempt identifier is required")
+        if type(plan.selected_tag) is not int or plan.selected_tag not in TAGS:
+            raise ValueError("Unknown selected system replica")
         self.plan, self.attempt = plan, attempt
         self.step, self.previous = 0, "0" * 64
 
     def next(self) -> Mutation:
         if self.step == 0:
             kind, start, count, payload = "erase", 0, 0, b""
-            cdb = bytes([0xC1, 0x2F, 0x70]).ljust(16, b"\0")
+            cdb = bytes([0xC1, 0x2F, self.plan.selected_tag]).ljust(16, b"\0")
         else:
             kind, start = "program", (self.step - 1) * 4
             sectors = len(self.plan.target) // SECTOR_BYTES
@@ -241,7 +245,7 @@ class IntentChain:
                 raise ValueError("Full programming sequence is already consumed")
             count = min(4, sectors - start)
             payload = self.plan.target[start * SECTOR_BYTES : (start + count) * SECTOR_BYTES]
-            cdb = bytes([0xC1, 0x23, self.plan.drive(0x70).number])
+            cdb = bytes([0xC1, 0x23, self.plan.drive(self.plan.selected_tag).number])
             cdb += struct.pack(">QI", start, count) + b"\0"
         raw = canonical(
             {

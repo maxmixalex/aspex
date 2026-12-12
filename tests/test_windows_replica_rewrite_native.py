@@ -319,6 +319,7 @@ class NativeRecoveryTests(unittest.TestCase):
                     "attempt.json", canonical({"attempt": "a" * 32, "plan_sha256": plan.digest})
                 )
                 worker = object.__new__(native.WindowsReplicaRewriteWorker)
+                worker._pending_check = None
                 worker._recovery_inputs = native._WorkerInputs(
                     ENDPOINT, sha(b"storage"), plan, "a" * 32
                 )
@@ -348,6 +349,7 @@ class NativeRecoveryTests(unittest.TestCase):
                     if fault != "missing-intent":
                         output.publish("intent-00000000.json", mutation.raw)
                     worker = object.__new__(native.WindowsReplicaRewriteWorker)
+                    worker._pending_check = None
                     worker._recovery_inputs = native._WorkerInputs(
                         ENDPOINT, sha(b"storage"), plan, attempt
                     )
@@ -381,6 +383,7 @@ class NativeRecoveryTests(unittest.TestCase):
                 mutation = chain.next()
                 output.publish("intent-00000000.json", mutation.raw)
                 worker = object.__new__(native.WindowsReplicaRewriteWorker)
+                worker._pending_check = None
                 worker._recovery_inputs = native._WorkerInputs(
                     ENDPOINT, sha(b"storage"), plan, attempt
                 )

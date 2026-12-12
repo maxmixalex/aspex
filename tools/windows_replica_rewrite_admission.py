@@ -33,6 +33,11 @@ SOURCE_FILES = tuple(
             "tools/windows_replica_rewrite_admission.py",
             "aspex_manager/replica_recovery.py",
             "aspex_manager/__main__.py",
+            "firmware/replica_image.py",
+            "tools/windows_system_replicas.py",
+            "tools/windows_system_replicas_admission.py",
+            "aspex_manager/system_replicas.py",
+            "aspex_manager/deployment.py",
         }
     )
 )

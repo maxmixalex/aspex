@@ -82,6 +82,41 @@ def run(
     loader_log: bytes | None = None,
     recover_connection: bool = False,
 ) -> dict[str, object]:
+    # V2 is explicit and cannot fall through to the forbidden V1 delta writer.
+    if (
+        decode_object(bounded_file(config, 65536)).get("schema")
+        == "aspex.windows.system-replicas-config.v2"
+    ):
+        from aspex_manager.system_replicas import run as run_v2
+
+        if target_proof is not None or restoration_selection is not None:
+            raise ValueError("V2 lifecycle proofs must be explicitly retained in its configuration")
+        if job_sha256 is None:
+            from aspex_manager.system_replicas import prepare_current
+
+            return prepare_current(
+                config,
+                admission_path,
+                admission_sha256,
+                backup_path,
+                journal_path,
+                trace_path,
+                loader_receipt=loader_receipt,
+                loader_log=loader_log,
+            )
+        return run_v2(
+            config,
+            admission_path,
+            admission_sha256,
+            backup_path,
+            journal_path,
+            trace_path,
+            job_sha256=job_sha256,
+            loader_receipt=loader_receipt,
+            loader_log=loader_log,
+            restore_archive_path=restore_archive_path,
+        )
+
     if ownership._RETAINED_DEPLOYMENTS:
         raise OSError(
             "A deployment owner is retained; wait for confirmed worker exit before another operation"
