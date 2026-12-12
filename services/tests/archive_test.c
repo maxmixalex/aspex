@@ -18,7 +18,8 @@ static ax_u8* media;
 static const ax_u32 media_bytes = AX_EXCHANGE_HEADER_BYTES + 8192u * 512u;
 static unsigned live, opened, transfers, syncs, view_draws;
 static unsigned write_calls, largest_write;
-static int record_write_fault;
+static int record_write_fault, record_write_large_only;
+static unsigned injected_write_faults;
 static int fail_allocate, fail_read, fail_write, fail_sync, corrupt_read;
 static int fail_identity_busy, after_rename_fault;
 static int quiet_owned, quiet_begin_busy, quiet_end_busy;
@@ -144,15 +145,20 @@ ax_status __wrap_ax_exchange_file_write(struct ax_exchange_file* file, const voi
   if (bytes > largest_write)
     largest_write = bytes;
   ax_u32 requested = bytes;
-  if (record_write_fault) {
-    assert(bytes == AX_MSC_ARCHIVE_FRAME_BYTES + AX_MSC_ARCHIVE_PAYLOAD_BYTES);
+  int inject =
+      record_write_fault && (!record_write_large_only ||
+                             bytes == AX_MSC_ARCHIVE_FRAME_BYTES + AX_MSC_ARCHIVE_PAYLOAD_BYTES);
+  if (inject) {
+    assert(bytes > 1);
+    assert(++injected_write_faults == 1);
     if (record_write_fault == 1)
       requested = 0;
     if (record_write_fault == 2)
-      requested = AX_MSC_ARCHIVE_FRAME_BYTES + 17;
+      requested =
+          bytes > AX_MSC_ARCHIVE_FRAME_BYTES + 17 ? AX_MSC_ARCHIVE_FRAME_BYTES + 17 : bytes - 1;
   }
   ax_status status = __real_ax_exchange_file_write(file, data, requested, written);
-  if (!status && record_write_fault == 3)
+  if (!status && inject && record_write_fault == 3)
     *written = bytes + 1;
   return status;
 }
@@ -197,7 +203,8 @@ static void setup_version(ax_u32 version) {
   quiet_begins = quiet_ends = 0;
   opened = transfers = syncs = view_draws = 0;
   write_calls = largest_write = 0;
-  record_write_fault = 0;
+  record_write_fault = record_write_large_only = 0;
+  injected_write_faults = 0;
   media = calloc(1, media_bytes);
   assert(media && ax_exchange_format(&backend, 8192) == AX_OK);
   ax_resource_scope_begin(&scope, AX_BOOT_MAINTENANCE_APP_ID, &resources);
@@ -644,24 +651,46 @@ int main(int argc, char** argv) {
     setup();
     start();
     exclusion();
-    assert(ax_exchange_stat(mounted, stream_path, &info) == AX_OK);
-    ax_u32 prefix = info.size;
+    /* begin, settings, maintenance and excluded backing are all serialized
+     * before the large record, including any still-buffered prefix. */
+    ax_u32 prefix = sizeof(*begin) + 3 * AX_MSC_ARCHIVE_FRAME_BYTES + 400 + 96;
     name_file("partial.dat", AX_MSC_ARCHIVE_PAYLOAD_BYTES);
     frame.bytes = AX_MSC_ARCHIVE_PAYLOAD_BYTES;
     record_write_fault = fault;
+    record_write_large_only = 1;
     ax_status expected = fault < 3 ? AX_E_NO_SPACE : AX_E_IO;
     assert(diagnostic.emit(diagnostic.context, &frame) == expected);
+    assert(injected_write_faults == 1);
     record_write_fault = 0;
     unsigned calls = write_calls;
     assert(diagnostic.emit(diagnostic.context, &frame) == expected && write_calls == calls);
-    assert(diagnostic.finish(diagnostic.context, AX_OK) == expected);
+    assert(diagnostic.finish(diagnostic.context, AX_OK) == expected && write_calls == calls);
     assert(diagnostic.transfer(diagnostic.context) == expected && !transfers);
     assert(ax_exchange_stat(mounted, complete_path, &info) == AX_E_NOT_FOUND);
     assert(ax_exchange_stat(mounted, stream_path, &info) == AX_OK);
     ax_u32 committed =
         fault == 1 ? 0
                    : AX_MSC_ARCHIVE_FRAME_BYTES + (fault == 2 ? 17 : AX_MSC_ARCHIVE_PAYLOAD_BYTES);
-    assert(info.size == prefix + committed);
+    assert(info.size == prefix + committed && injected_write_faults == 1);
+    cleanup(expected);
+  }
+  /* A tail short write at finish must never publish completion or retry. */
+  for (int fault = 1; fault <= 3; ++fault) {
+    setup();
+    start();
+    exclusion();
+    ordinary();
+    ending();
+    record_write_fault = fault;
+    ax_status expected = fault < 3 ? AX_E_NO_SPACE : AX_E_IO;
+    assert(diagnostic.finish(diagnostic.context, AX_OK) == expected);
+    assert(injected_write_faults == 1);
+    record_write_fault = 0;
+    unsigned calls = write_calls;
+    assert(diagnostic.finish(diagnostic.context, AX_OK) == expected && write_calls == calls);
+    assert(diagnostic.transfer(diagnostic.context) == expected && !transfers);
+    assert(injected_write_faults == 1 && write_calls == calls);
+    assert(ax_exchange_stat(mounted, complete_path, &info) == AX_E_NOT_FOUND);
     cleanup(expected);
   }
   setup();

@@ -36,10 +36,11 @@ CORE, DATA, STACK, STOP = 0x100000, 0xC00000, 0xD00000, 0xF00000
 READ, ALLOCATE, RELEASE, PUBLISH = (STOP + n for n in (16, 32, 48, 64))
 # The format4 ARM writer includes five typed directory/empty scopes, the
 # file/locator validators, pending identity, and the 8192-byte empty-chain
-# visited bitmap. Its exact production allocation is 14944 bytes; the old
-# 5784-byte layout predated the typed empty-directory and chain validators.
+# visited bitmap, plus a 1024-byte pending write buffer and its byte count.
+# Its exact production allocation is 15972 bytes. The original outer fields
+# keep their offsets; the retired parser union still supplies readback space.
 # Keep both the exact layout assertion and a separate bounded heap budget.
-ARCHIVE_WRITER_BYTES = 14944
+ARCHIVE_WRITER_BYTES = 15972
 ARCHIVE_WRITER_BUDGET = 16 * 1024
 
 

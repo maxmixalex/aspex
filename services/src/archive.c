@@ -33,7 +33,10 @@ struct archive_writer {
   ax_u32 name_bytes, alias, in_file, ended;
   ax_u16 name[260];
   ax_status error;
+  ax_u32 pending_bytes;
+  ax_u8 pending[1024];
 };
+_Static_assert(sizeof(struct archive_writer) <= 16384, "bounded archive writer");
 _Static_assert(offsetof(struct ax_uninstall_chunk, data) == AX_MSC_ARCHIVE_FRAME_BYTES,
                "archive frame header");
 _Static_assert(sizeof(struct ax_uninstall_chunk) ==
@@ -80,10 +83,40 @@ static ax_status write_all(struct ax_exchange_file* file, const void* data, ax_u
     return status;
   return written == bytes ? AX_OK : (written < bytes ? AX_E_NO_SPACE : AX_E_IO);
 }
+static ax_status flush_stream(struct archive_writer* writer) {
+  if (writer->error)
+    return writer->error;
+  if (!writer->pending_bytes)
+    return AX_OK;
+  ax_status status = write_all(writer->file, writer->pending, writer->pending_bytes);
+  if (!status)
+    writer->pending_bytes = 0;
+  return failed(writer, status);
+}
 static ax_status write_stream(struct archive_writer* writer, const void* data, ax_u32 bytes) {
   if (bytes > 0x7fffffffu - writer->stream_bytes)
     return failed(writer, AX_E_RANGE);
-  ax_status status = write_all(writer->file, data, bytes);
+  ax_status status = AX_OK;
+  if (bytes >= sizeof(writer->pending)) {
+    /* Keep a large validated record as one write after the pending prefix. */
+    status = flush_stream(writer);
+    if (!status)
+      status = write_all(writer->file, data, bytes);
+  } else {
+    const ax_u8* source = data;
+    ax_u32 left = bytes;
+    while (left && !status) {
+      ax_u32 count = sizeof(writer->pending) - writer->pending_bytes;
+      if (count > left)
+        count = left;
+      axl_copy(writer->pending + writer->pending_bytes, source, count);
+      writer->pending_bytes += count;
+      source += count;
+      left -= count;
+      if (writer->pending_bytes == sizeof(writer->pending))
+        status = flush_stream(writer);
+    }
+  }
   if (status)
     return failed(writer, status);
   ax_sha256_update(&writer->hash, data, bytes);
@@ -297,6 +330,8 @@ static ax_status finish_archive(void* context, ax_status operation) {
   failed(writer, operation);
   if (!writer->ended)
     failed(writer, AX_E_IO);
+  if (!writer->error)
+    flush_stream(writer);
   writer->phase = 2;
   if (writer->file) {
     failed(writer, ax_exchange_file_close(writer->file));
