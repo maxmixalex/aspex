@@ -164,8 +164,14 @@ def parse(data: bytes) -> Admission:
     ):
         raise ValueError("Finalizer package header/model scope")
     record = decode(data[128:640])
-    if record.phase != Phase.FINAL_PURGE_READY or record.typed or record.cursor or record.status:
-        raise ValueError("Finalizer requires a typed-zero READY template")
+    if (
+        record.phase != Phase.FINAL_PURGE_READY
+        or record.generation != 7
+        or record.typed
+        or record.cursor
+        or record.status
+    ):
+        raise ValueError("Finalizer requires the native generation-seven typed-zero READY template")
     segments = {}
     end = HEADER_BYTES
     for index, binding in enumerate(SEGMENTS):

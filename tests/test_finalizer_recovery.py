@@ -6,7 +6,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from aspex_manager.initial_cleanup import _ready
+from firmware.layout import image_layout
 from tests.test_catalog_control import ROOT
+from tests.test_manager_initial_cleanup import evidence
 
 
 def compile_command(output: Path) -> list[str]:
@@ -54,6 +57,28 @@ class FinalizerRecovery(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("preserves durable phase", result.stdout)
+            # Feed the actual host generator's bytes to the same production C
+            # recovery routine, rather than mirroring its expected generation.
+            segments, wires = evidence()
+            _, prefix = _ready(
+                segments,
+                wires,
+                original_sha256=image_layout(17818).original_sha256,
+                transaction=bytes(range(1, 17)),
+                capture_sequence=8,
+                boot_sequence=2,
+            )
+            generated = Path(directory) / "generated-prefix.bin"
+            generated.write_bytes(b"".join(prefix))
+            result = subprocess.run(
+                [str(output), str(generated)],
+                capture_output=True,
+                text=True,
+                check=False,
+                env=dict(os.environ, ASAN_OPTIONS="detect_leaks=0"),
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("Generated host READY matches", result.stdout)
 
 
 if __name__ == "__main__":

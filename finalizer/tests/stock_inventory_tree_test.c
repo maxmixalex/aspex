@@ -2,7 +2,9 @@
  * the separately tested producer/worker freshness checks are replaced. */
 #define AX_STOCK_INVENTORY_EMBEDDED
 #define ax_archive_directory_native_cwd base_directory_cwd
+#define ax_sj_name base_sj_name
 #include "stock_inventory_test.c"
+#undef ax_sj_name
 #undef ax_archive_directory_native_cwd
 #include "ax_stock_tree.h"
 #include "aspex_boot.h"
@@ -168,12 +170,160 @@ static void setup_tree(uint32_t empty) {
   disk.length = 0;
   disk.sfn = 1;
 }
+/* The native name call must expose the same one-slot LFN bytes as the raw
+ * reader, including for controls encountered while scanning another member. */
+int32_t ax_sj_name(int32_t descriptor, uint32_t index, uint16_t name[AX_SJ_NAME_UNITS]) {
+  if (index && index < 25 && disk.slots[index - 1u][11] == 15u &&
+      (!different(disk.slots[index], "AXUR0   DAT", 11) ||
+       !different(disk.slots[index], "AXUR1   DAT", 11))) {
+    reserved();
+    assert(descriptor == 3 && disk.directory_live);
+    static const uint8_t positions[13] = {1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30};
+    uint32_t ended = 0;
+    for (uint32_t i = 0; i < AX_SJ_NAME_UNITS; ++i) {
+      uint16_t unit = i < 13 ? (uint16_t)disk.slots[index - 1u][positions[i]] |
+                                   (uint16_t)disk.slots[index - 1u][positions[i] + 1u] << 8
+                             : 0;
+      if (!unit)
+        ended = 1;
+      name[i] = ended ? 0 : unit;
+    }
+    return 26;
+  }
+  return base_sj_name(descriptor, index, name);
+}
+static void control_name(uint8_t raw[32], const uint8_t sfn[32], uint32_t number) {
+  static const uint8_t positions[13] = {1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30};
+  const char* name = number ? "AXUR1.DAT" : "AXUR0.DAT";
+  fill(raw, 0xff, 32);
+  raw[0] = 0x41;
+  raw[11] = 15;
+  raw[12] = raw[26] = raw[27] = 0;
+  raw[13] = ax_archive_v2_lfn_checksum(sfn);
+  for (uint32_t i = 0; i < 13; ++i) {
+    uint16_t unit = i < 9 ? (uint8_t)name[i] : i == 9 ? 0 : 0xffff;
+    raw[positions[i]] = (uint8_t)unit;
+    raw[positions[i] + 1u] = (uint8_t)(unit >> 8);
+  }
+}
+static void setup_control_names(uint32_t empty, uint32_t controls, uint32_t lfn_mask) {
+  setup_tree(empty);
+  uint8_t raw[2][32];
+  copy(raw[0], root_raw[0], 32);
+  copy(raw[1], root_raw[2], 32);
+  root_raw[0][0] = root_raw[2][0] = 0xe5;
+  uint32_t at = 4;
+  for (uint32_t i = 0; i < controls; ++i) {
+    if (lfn_mask & (1u << i))
+      control_name(root_raw[at++], raw[i], i);
+    copy(root_raw[at++], raw[i], 32);
+  }
+  fill(root_raw[at], 0, 32);
+  copy(disk.slots, root_raw, sizeof root_raw);
+}
 static int32_t verify_tree(uint32_t n, uint32_t controls) {
   return ax_stock_inventory_verify_tree_controls(&inventory, members, 1, absent, tree, n,
                                                  &tree_producer, &tree_worker, controls, result);
 }
+static void control_names(void) {
+  for (uint32_t empty = 0; empty < 2; ++empty)
+    for (uint32_t controls = 0; controls < 3; ++controls)
+      for (uint32_t mask = 0; mask < (1u << controls); ++mask) {
+        setup_control_names(empty, controls, mask);
+        assert(!verify_tree(empty ? 1 : 2, controls));
+        assert(ax_stock_journal_quiescent(&inventory_owner) && inventory_owner.lease_owned &&
+               !disk.directory_live && !disk.file_live && !disk.gives);
+      }
+  /* Each malformed or unrelated observation must retain failure ownership and
+   * leave the output digest unpublished. No private NAND bytes are required. */
+  for (uint32_t fault = 0; fault < 22; ++fault) {
+    setup_control_names(1, 1, 1);
+    uint32_t controls = 1;
+    switch (fault) {
+    case 0:
+      root_raw[4][13] ^= 1;
+      break; /* checksum */
+    case 1:
+      root_raw[4][0] = 1;
+      break; /* missing last-slot flag */
+    case 2:
+      root_raw[4][0] = 0x42;
+      break; /* multi-slot chain */
+    case 3:
+      root_raw[4][12] = 1;
+      break; /* reserved LFN type */
+    case 4:
+      root_raw[4][26] = 1;
+      break; /* reserved cluster */
+    case 5:
+      root_raw[4][1] = 'a';
+      break; /* case alias */
+    case 6:
+      root_raw[4][1] = 'Z';
+      break; /* unknown long name */
+    case 7:
+      root_raw[4][22] = 'X';
+      break; /* missing terminator */
+    case 8:
+      root_raw[4][24] = 0;
+      break; /* bad trailing padding */
+    case 9:
+      root_raw[5][11] = 0x10;
+      break; /* directory */
+    case 10:
+      root_raw[5][11] = 0x08;
+      break; /* volume */
+    case 11:
+      root_raw[5][12] = 0x08;
+      break; /* lowercase SFN alias */
+    case 12:
+      root_raw[5][4] = '1'; /* different canonical control */
+      root_raw[4][13] = ax_archive_v2_lfn_checksum(root_raw[5]);
+      break;
+    case 13:
+      root_raw[5][0] = 'X'; /* non-control SFN */
+      root_raw[4][13] = ax_archive_v2_lfn_checksum(root_raw[5]);
+      break;
+    case 14:
+      fill(root_raw[5], 0, 32);
+      break; /* dangling at directory end */
+    case 15:
+      root_raw[5][0] = 0xe5;
+      break; /* dangling at deleted slot */
+    case 16:
+      copy(root_raw[5], root_raw[4], 32);
+      break; /* another LFN */
+    case 17:
+      copy(root_raw[6], root_raw[5], 32);
+      controls = 2;
+      break; /* duplicate SFN */
+    case 18:
+      copy(root_raw[6], root_raw[4], 32);
+      copy(root_raw[7], root_raw[5], 32);
+      controls = 2; /* duplicate complete identity */
+      break;
+    case 19:
+      controls = 0;
+      break; /* controls forbidden in this phase */
+    case 20:
+      copy(root_raw[0], root_raw[4], 32); /* LFN cannot attach to a manifest SFN */
+      root_raw[0][13] = ax_archive_v2_lfn_checksum(root_raw[1]);
+      break;
+    case 21:
+      copy(root_raw[2], root_raw[4], 32); /* LFN cannot attach to a manifest dir */
+      root_raw[2][13] = ax_archive_v2_lfn_checksum(root_raw[3]);
+      break;
+    }
+    copy(disk.slots, root_raw, sizeof root_raw);
+    assert(verify_tree(1, controls) < 0);
+    result_unchanged();
+    assert(inventory.poisoned && inventory_owner.poisoned && inventory_owner.lease_owned &&
+           !disk.gives);
+  }
+}
 int main(void) {
   assert(!inventory_fixture_main());
+  control_names();
   for (uint32_t empty = 0; empty < 2; ++empty)
     for (uint32_t controls = 0; controls < 3; ++controls) {
       setup_tree(empty);

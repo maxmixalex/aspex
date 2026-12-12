@@ -31,6 +31,7 @@ from finalizer.admission import (
     resident_layout,
     validate_control_proof,
 )
+from finalizer.control_cut import validate_cut_source, verify_native_cut_wire
 from finalizer.observe_journal_trial import seed_identity, step_past_stop
 from migration.msc_archive import verify_backup
 from migration.msc_format import sync_directory
@@ -64,6 +65,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     candidate = args.image / f"aspex-finalizer-model-only-rev{layout.revision}.sb"
     cut_controls = bool(getattr(args, "cut_before_second_control", False))
     usb_output = bool(getattr(args, "usb_output", False))
+    resume_cut = getattr(args, "resume_cut_run", None)
+    require(resume_cut is None or not cut_controls, "A resumed cut cannot request another cut")
     require(not usb_output or not cut_controls, "USB output and interruption are separate runs")
     require(not cut_controls or admission.control_proof is not None, "Control cut needs mode1")
     require(
@@ -94,7 +97,21 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         )
     sy = symbols_and_image(component / "purge-core.elf", admission)
     model = check_model(args.binary, args.binary_receipt, require_usb_inputs=True)
-    seed = seed_identity(args.seed, args.installation_report, digest(candidate))
+    seed = (
+        seed_identity(args.seed, args.installation_report, digest(candidate))
+        if resume_cut is None
+        else validate_cut_source(
+            args.seed,
+            args.installation_report,
+            resume_cut,
+            candidate=candidate,
+            admission=admission,
+            elf_path=component / "purge-core.elf",
+            binary=args.binary,
+            binary_receipt=args.binary_receipt,
+            model_identity=model,
+        )
+    )
     backup = verify_backup(args.backup)
     require(
         digest(args.backup / "receipt.json")
@@ -108,10 +125,13 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "qemu_sha256": digest(args.binary),
         "admission_sha256": admission.sha256,
         "model_identity": model,
+        "installation_report_sha256": digest(args.installation_report),
         "backup_verification": backup,
         "preflight_only": not args.execute,
         "cut_before_second_control": cut_controls,
     }
+    if resume_cut is not None:
+        report["resume_cut"] = seed
     if not args.execute:
         return report
 
@@ -258,6 +278,15 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                         # The fixed native loop reaches this call only after
                         # control0 unlink, sync and complete terminal proof.
                         # Leave the second original call wholly unexecuted.
+                        guards = {}
+                        for side in ("low", "high"):
+                            value = self.read(self.base + sy["ax_purge_stack_guard_" + side], 16)
+                            guards[side] = self.seq
+                            require(
+                                value == bytes.fromhex("53505841") * 4,
+                                "Resident stack guard changed at control cut",
+                            )
+                        report["cut_stack_guard_sequences"] = guards
                         raise ControlCutError
                     self.control_calls += 1
                     stalls: list[dict[str, Any]] = []
@@ -457,6 +486,10 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             report["status"] == "interrupted-before-second-control-unlink",
             "Requested control interruption was not reached",
         )
+        report["independent_cut"] = verify_native_cut_wire(
+            report, admission, component / "purge-core.elf", args.out / "rsp-wire.jsonl.gz"
+        )
+        atomic_json(args.out / "report.json", report)
         return report
     report["independent_wire"] = verify_native_wire(
         report,
@@ -486,6 +519,7 @@ def main() -> None:
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--cut-before-second-control", action="store_true")
     parser.add_argument("--usb-output", action="store_true")
+    parser.add_argument("--resume-cut-run", type=Path)
     result = run(parser.parse_args())
     print(json.dumps({k: result.get(k) for k in ("status", "preflight_only", "error", "closed")}))
 

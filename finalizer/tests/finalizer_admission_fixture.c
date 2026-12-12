@@ -82,7 +82,8 @@ int ax_finalizer_admission_fixture_image(struct ax_finalizer_admission_fixture* 
     copy(capsule + 32u + 32u * i, sealed->hash[capsule_indices[i]], 32);
   sha(capsule, capsule_bytes, sealed->hash[AX_REMOVAL_EXPECTED_CAPSULE]);
   struct ax_removal_record ready = *sealed;
-  --ready.generation;
+  /* The admitted READY follows both PREPARING generations and the five phases. */
+  ready.generation = 7;
   ready.phase = AX_REMOVAL_FINAL_PURGE_READY;
   ready.cursor = ready.typed = 0;
   ready.status = 0;

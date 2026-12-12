@@ -44,7 +44,7 @@ class FinalizerQualificationTests(unittest.TestCase):
         hashes = list(record.hashes)
         for binding, value in segments.items():
             hashes[binding] = bytes.fromhex(q.sha(value))
-        record = replace(record, cursor=0, typed=0, hashes=tuple(hashes))
+        record = replace(record, generation=7, cursor=0, typed=0, hashes=tuple(hashes))
         self.package = pack(
             record,
             segments,

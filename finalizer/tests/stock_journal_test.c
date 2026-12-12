@@ -517,6 +517,103 @@ static void extra_long_name(uint32_t units) {
   bytes_copy(disk.extra[count], 32, raw, 32, 32);
   disk.extra_count = count + 1u;
 }
+static void extra_directory(uint32_t long_name) {
+  if (long_name)
+    extra_long_name(9);
+  else
+    disk.extra_count = 1;
+  uint8_t* raw = disk.extra[disk.extra_count - 1u];
+  bytes_fill(raw, 32, 0, 32);
+  bytes_copy(raw, 32, "KEEPDIR    ", sizeof "KEEPDIR    ", 11);
+  raw[11] = 0x17; /* Ordinary retained hidden/system/read-only directory. */
+  raw[26] = 7;
+  if (long_name)
+    disk.extra[0][13] = ax_archive_v2_lfn_checksum(raw);
+}
+static void directory_long_alias(const char* name) {
+  static const uint8_t offsets[] = {1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30};
+  size_t units = strlen(name);
+  assert(units < 13);
+  for (uint32_t i = 0; i < 13; ++i) {
+    uint16_t unit = i < units ? (uint8_t)name[i] : i == units ? 0 : 0xffffu;
+    disk.extra[0][offsets[i]] = (uint8_t)unit;
+    disk.extra[0][offsets[i] + 1u] = (uint8_t)(unit >> 8);
+  }
+}
+static void retained_directory_namespace(void) {
+  /* Root-wide journal scans traverse these directories during initial
+   * inspect, creation, complete readback, publication and a fresh owner. */
+  for (uint32_t long_name = 0; long_name < 2; ++long_name) {
+    reset();
+    extra_directory(long_name);
+    struct ax_stock_journal adapter = {0};
+    struct ax_removal_snapshot pair, next;
+    created(&adapter, &pair);
+    struct ax_removal_record record;
+    assert(!ax_removal_decode(pair.slot[pair.selected].wire, 512, &record));
+    ++record.generation;
+    ax_removal_digest(pair.slot[pair.selected].wire, record.hash[AX_REMOVAL_PREVIOUS_RECORD]);
+    assert(!ax_removal_publish(&adapter.journal, &pair, &record, 0, &next));
+    assert(next.state == AX_REMOVAL_PAIR_CHAIN && next.selected == 0);
+    assert(!ax_stock_journal_release(&adapter));
+    struct ax_stock_journal restart = {0};
+    acquire(&restart);
+    assert(!ax_removal_inspect(&restart.journal, &pair));
+    assert(pair.state == AX_REMOVAL_PAIR_CHAIN && pair.selected == 0);
+    assert(!ax_stock_journal_release(&restart));
+  }
+  /* Nonfiles never become AXUR controls. Invalid directory/LFN/volume
+   * identities retain the same poisoned owner and unchanged output. */
+  for (uint32_t bad = 0; bad < 19; ++bad) {
+    reset();
+    extra_directory(bad >= 4);
+    uint8_t* raw = disk.extra[disk.extra_count - 1u];
+    if (bad < 4) {
+      bytes_copy(raw, 32, "AXUR0   DAT", sizeof "AXUR0   DAT", 11);
+      raw[4] += (uint8_t)(bad & 1u);
+      if (bad >= 2)
+        raw[0] = 'a';
+    } else if (bad < 8) {
+      const char* aliases[] = {"AXUR0.DAT", "AXUR1.DAT", "aXUR0.DAT", "aXUR1.DAT"};
+      directory_long_alias(aliases[bad - 4]);
+    } else if (bad == 8)
+      raw[11] = 0x08; /* A volume is never a directory or ordinary file. */
+    else if (bad == 9)
+      raw[11] = 0x18;
+    else if (bad == 10)
+      put(raw + 28, 1);
+    else if (bad == 11)
+      raw[26] = 0;
+    else if (bad == 12)
+      raw[11] |= 0x40;
+    else if (bad == 13)
+      disk.extra[0][13] ^= 1;
+    else if (bad == 14)
+      disk.extra[0][0] = 0x42;
+    else if (bad == 15)
+      disk.extra[0][12] = 1;
+    else if (bad == 16)
+      disk.extra[0][26] = 1;
+    else if (bad == 17) {
+      for (uint32_t j = disk.extra_count; j; --j)
+        bytes_copy(disk.extra[j], 32, disk.extra[j - 1u], 32, 32);
+      bytes_fill(disk.extra[0], 32, 0, 32);
+      disk.extra[0][0] = 0xe5;
+      disk.extra[0][11] = 0x0f;
+      ++disk.extra_count;
+    } else
+      disk.name_bad = 1;
+    struct ax_stock_journal adapter = {0};
+    struct ax_removal_snapshot pair = {.state = 0xdead};
+    acquire(&adapter);
+    assert(ax_removal_inspect(&adapter.journal, &pair) == AX_REMOVAL_E_IO);
+    assert(pair.state == 0xdead && !disk.calls[OPEN] && !disk.write_calls);
+    assert(adapter.first_status == AX_REMOVAL_E_CONFLICT);
+    assert(adapter.owner.first_status == AX_REMOVAL_E_CONFLICT);
+    assert(adapter.directory_close_attempted && !adapter.directory_live);
+    reject_more(&adapter);
+  }
+}
 static void original_long_name_semantics(void) {
   /* An SFN-only namespace, including exact controls, requires no LongName. */
   reset();
@@ -691,6 +788,7 @@ int main(void) {
   initial_single_continuation();
   acquisition_and_start_failures();
   namespace_conflicts();
+  retained_directory_namespace();
   original_long_name_semantics();
   unrelated_opaque_name();
   update_faults_and_transaction_conflict();

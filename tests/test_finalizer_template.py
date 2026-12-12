@@ -34,7 +34,12 @@ def transaction(revision: int, marker: int, count: int = 12) -> bytes:
         hashes[binding] = bytes.fromhex(sha(value))
     hashes[Binding.ORIGINAL_IMAGE] = bytes.fromhex(image_layout(revision).original_sha256)
     record = replace(
-        record, cursor=0, typed=0, transaction=bytes([marker]) * 16, hashes=tuple(hashes)
+        record,
+        generation=7,
+        cursor=0,
+        typed=0,
+        transaction=bytes([marker]) * 16,
+        hashes=tuple(hashes),
     )
     return pack(
         record,

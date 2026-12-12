@@ -94,7 +94,11 @@ static int resolved_name(int32_t handle, uint32_t index, const uint8_t raw[32],
   for (uint32_t i = 0; i < count; ++i)
     nearest[i] = lfn[count - 1u - i];
   struct ax_archive_v2_names derived;
-  if (ax_archive_v2_classify(raw, nearest, count, &derived))
+  /* A root scan also encounters retained directories. Parse their real
+   * attributes and identity; the AXUR match below still requires a plain file. */
+  int32_t status = (raw[11] & 0x10u) ? ax_archive_directory_classify(raw, nearest, count, &derived)
+                                     : ax_archive_v2_classify(raw, nearest, count, &derived);
+  if (status)
     return 0;
   uint32_t opaque = derived.chain_status == AX_ARCHIVE_V2_UNRESOLVED_LFN;
   /* An unrelated opaque LFN can only be traversed under its exact safe SFN.

@@ -135,6 +135,14 @@ def _ready(
     values[Binding.ORIGINAL_IMAGE] = bytes.fromhex(original_sha256)
     current = Record(1, Phase.PREPARING, transaction, 0, boot_sequence, 0, 0, tuple(values))
     prefix = [encode(current)]
+    # The native journal durably creates both PREPARING slots before capture.
+    # Match that second checkpoint without publishing capture fields early.
+    values[Binding.PREVIOUS_RECORD] = hashlib.sha256(prefix[-1]).digest()
+    following = replace(current, generation=2, hashes=tuple(values))
+    if chain(current, following) != EvidenceKind.NONE:
+        raise ValueError("Initial checkpoint cannot supply native mutation evidence")
+    prefix.append(encode(following))
+    current = following
     stages = (
         (Phase.CAPTURED, (Binding.PLAN, Binding.NATIVE_CAPTURE, Binding.SEMANTIC_HEADER)),
         (Phase.BACKUP_VERIFIED, (Binding.BACKUP_RECEIPT,)),

@@ -146,6 +146,33 @@ def symbols_and_image(elf_path: Path, admission: Admission) -> dict[str, int]:
     return symbols
 
 
+def verify_native_registers(wire: Wire, sequence: int, values: dict[str, object]) -> int:
+    """Bind every core register and explicit CPSR to either existing RSP form."""
+    wire.exact_pair(sequence, "p19", struct.pack("<I", int_value(values["cpsr"])).hex())
+    rows = {row["seq"]: row for row in wire.tail}
+    previous = rows.get(sequence - 3)
+    if previous is not None and previous["direction"] == "tx" and previous["body"] == "g":
+        reply = rows.get(sequence - 2)
+        require(reply is not None and reply["direction"] == "rx", "Missing bulk register reply")
+        assert reply is not None
+        raw = str_value(reply["body"])
+        expected = struct.pack("<16I", *(int_value(values[f"r{i}"]) for i in range(16)))
+        require(
+            len(raw) >= 128 and bytes.fromhex(raw[:128]) == expected,
+            "Bulk core register values differ",
+        )
+        wire.exact_pair(sequence - 2, "g", raw)
+        # The negotiated FPA/VFP tail is deliberately not decoded as CPSR.
+        return sequence - 3
+    for index in range(16):
+        wire.exact_pair(
+            sequence - 2 * (16 - index),
+            f"p{index:x}",
+            struct.pack("<I", int_value(values[f"r{index}"])).hex(),
+        )
+    return sequence - 33
+
+
 def verify_native_wire(
     report: dict[str, object],
     admission: Admission,
@@ -179,7 +206,7 @@ def verify_native_wire(
         and entry_seq < park_seq,
         "The model did not naturally enter and park in the resident finalizer",
     )
-    checks: list[tuple[int, str, str]] = []
+    checks: list[tuple[int, str, str | dict[str, object]]] = []
 
     def memory(sequence: int, location: int, value: bytes) -> None:
         chunks = (len(value) + 1023) // 1024
@@ -194,15 +221,7 @@ def verify_native_wire(
             )
 
     def registers(sequence: int, values: dict[str, object]) -> None:
-        for i in range(16):
-            checks.append(
-                (
-                    sequence - 2 * (16 - i),
-                    f"p{i:x}",
-                    struct.pack("<I", int_value(values[f"r{i}"])).hex(),
-                )
-            )
-        checks.append((sequence, "p19", struct.pack("<I", int_value(values["cpsr"])).hex()))
+        checks.append((sequence, "registers", values))
 
     registers(entry_seq, entry)
     registers(park_seq, park)
@@ -259,7 +278,10 @@ def verify_native_wire(
                 require(wire.next(), "Native evidence extends past the closed wire")
                 if wire.seq >= entry_seq:
                     wire.fence_started = True
-            wire.exact_pair(seq, command, value)
+            if command == "registers":
+                verify_native_registers(wire, seq, object_value(value))
+            else:
+                wire.exact_pair(seq, command, str_value(value))
             require(
                 not command.startswith("m") or not wire.physical,
                 "Resident evidence was read using physical rather than native virtual addresses",

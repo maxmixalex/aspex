@@ -120,7 +120,7 @@ static int32_t scan(struct ax_stock_inventory* s, const struct ax_stock_inventor
                     uint32_t tn, uint32_t scope, struct ax_stock_producer_fence* p,
                     struct ax_stock_worker_continuity* w, uint32_t controls) {
   uint32_t wanted = children(tree, tn, scope, 0) + children(tree, tn, scope, 1), live = 0,
-           control_mask = 0;
+           control_mask = 0, control_lfn = 0, previous_lfn = 0;
   uint32_t limit = AX_ARCHIVE_V2_MAX_FILES;
   if (scope == AX_STOCK_TREE_ROOT) {
     wanted += controls;
@@ -171,6 +171,15 @@ static int32_t scan(struct ax_stock_inventory* s, const struct ax_stock_inventor
       status = AX_REMOVAL_E_CONFLICT;
       break;
     }
+    /* A control LFN is private to this scan and must bind the very next
+     * unregistered SFN. The directory streaming reader does not use lfn or
+     * derived; reuse those owned buffers without enlarging the resident state. */
+    if (control_lfn && (expected || !slot.raw[0] || slot.raw[0] == 0xe5u || slot.raw[11] == 15u)) {
+      status = AX_REMOVAL_E_CONFLICT;
+      break;
+    }
+    uint32_t preceded_lfn = previous_lfn;
+    previous_lfn = slot.raw[11] == 15u;
     if (!slot.raw[0]) {
       hash_word(&hash, index);
       ended = 1;
@@ -179,6 +188,11 @@ static int32_t scan(struct ax_stock_inventory* s, const struct ax_stock_inventor
     if (slot.raw[0] == 0xe5u)
       continue;
     if (!expected) {
+      if (scope == AX_STOCK_TREE_ROOT && controls && slot.raw[11] == 15u && !preceded_lfn) {
+        s->reader.lfn[0] = slot;
+        control_lfn = 1;
+        continue;
+      }
       uint32_t control = 0;
       if (scope == AX_STOCK_TREE_ROOT && slot.raw[11] != 15u && !(slot.raw[11] & 0xd8u)) {
         if (same(slot.raw, "AXUR0   DAT", 11))
@@ -186,8 +200,22 @@ static int32_t scan(struct ax_stock_inventory* s, const struct ax_stock_inventor
         else if (same(slot.raw, "AXUR1   DAT", 11))
           control = 2;
       }
-      if (!control || (control_mask & control))
+      if (!control || (control_mask & control) || (preceded_lfn && !control_lfn)) {
         status = AX_REMOVAL_E_CONFLICT;
+        break;
+      }
+      if (control_lfn) {
+        const uint8_t* lfn = s->reader.lfn[0].raw;
+        if (s->reader.lfn[0].index + 1u != slot.index || slot.raw[12] ||
+            ax_archive_v2_classify(slot.raw, &lfn, 1, &s->reader.derived) ||
+            s->reader.derived.chain_status != AX_ARCHIVE_V2_VALID_LFN ||
+            s->reader.derived.long_bytes != 18u || s->reader.derived.alias_bytes != 18u ||
+            !same(s->reader.derived.long_name, s->reader.derived.alias_name, 18)) {
+          status = AX_REMOVAL_E_CONFLICT;
+          break;
+        }
+        control_lfn = 0;
+      }
       control_mask |= control;
     }
     live += slot.raw[11] != 15u;
@@ -195,7 +223,7 @@ static int32_t scan(struct ax_stock_inventory* s, const struct ax_stock_inventor
   uint8_t digest[32];
   ax_sha256_end(&hash, digest);
   if (!status &&
-      (!ended || live != wanted ||
+      (!ended || control_lfn || live != wanted ||
        (scope == AX_STOCK_TREE_ROOT &&
         (control_mask & 1u) + ((control_mask >> 1) & 1u) != controls) ||
        (scope != AX_STOCK_TREE_ROOT && !same(digest, tree[scope].member.content_sha256, 32))))

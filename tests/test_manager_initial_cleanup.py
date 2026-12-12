@@ -81,6 +81,7 @@ class InitialCleanup(unittest.TestCase):
             [decode(raw).phase for raw in prefix],
             [
                 Phase.PREPARING,
+                Phase.PREPARING,
                 Phase.CAPTURED,
                 Phase.BACKUP_VERIFIED,
                 Phase.AUTHORIZED,
@@ -93,7 +94,12 @@ class InitialCleanup(unittest.TestCase):
             self.assertEqual(
                 decode(after).hashes[Binding.PREVIOUS_RECORD], hashlib.sha256(before).digest()
             )
-        self.assertEqual(ready.generation, 6)
+        self.assertEqual([decode(raw).generation for raw in prefix], list(range(1, 8)))
+        first, second = (decode(raw) for raw in prefix[:2])
+        self.assertEqual((first.capture_sequence, first.total), (0, 0))
+        self.assertEqual((second.capture_sequence, second.total), (0, 0))
+        self.assertEqual(first.hashes[:11], second.hashes[:11])
+        self.assertEqual(ready.generation, 7)
         self.assertEqual((ready.cursor, ready.typed, ready.total), (0, 0, 2))
         self.assertEqual(ready.hashes[Binding.TERMINAL_INVENTORY], wires[-1][160:192])
         self.assertEqual(segments[Binding.EXPECTED_CAPSULE], capsule(ready, wires))
@@ -113,6 +119,44 @@ class InitialCleanup(unittest.TestCase):
         changed[-1] ^= 1
         with self.assertRaises(ValueError):
             parse(bytes(changed))
+
+    def test_generation_six_is_rejected_without_changing_bound_evidence(self) -> None:
+        segments, wires = evidence()
+        ready, _ = _ready(
+            segments,
+            wires,
+            original_sha256=image_layout(17818).original_sha256,
+            transaction=bytes(range(1, 17)),
+            capture_sequence=8,
+            boot_sequence=2,
+        )
+        original = pack(
+            ready,
+            segments,
+            original_bytes=2048,
+            installed_bytes=4096,
+            installed_sha256="d" * 64,
+            source_nand_sha256="e" * 64,
+        )
+        # Re-encode a structurally valid record, including its CRC. Only its
+        # generation differs; all evidence, extents and binding hashes remain.
+        wrong = replace(ready, generation=6)
+        encoded = encode(wrong)
+        self.assertEqual(decode(encoded).hashes, ready.hashes)
+        changed = original[:128] + encoded + original[640:]
+        self.assertEqual(changed[:128], original[:128])
+        self.assertEqual(changed[640:], original[640:])
+        with self.assertRaisesRegex(ValueError, "READY"):
+            parse(changed)
+        with self.assertRaisesRegex(ValueError, "READY"):
+            pack(
+                wrong,
+                segments,
+                original_bytes=2048,
+                installed_bytes=4096,
+                installed_sha256="d" * 64,
+                source_nand_sha256="e" * 64,
+            )
 
     def test_invalid_identity_counts_and_record_links_remain_rejected(self) -> None:
         for transaction, capture, boot, empty in (

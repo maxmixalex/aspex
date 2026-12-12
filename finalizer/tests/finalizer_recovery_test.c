@@ -26,7 +26,49 @@ static struct ax_removal_snapshot pair(const struct ax_removal_record* a,
   assert(!ax_removal_classify(&p));
   return p;
 }
-int main(void) {
+static void generated_prefix(const char* path) {
+  FILE* stream = fopen(path, "rb");
+  assert(stream);
+  struct ax_removal_record prefix[7], out;
+  const uint8_t phases[] = {1, 1, 2, 3, 4, 6, 7};
+  uint32_t count = 0;
+  while (count < 7) {
+    uint8_t wire[512];
+    size_t bytes = fread(wire, 1, sizeof wire, stream);
+    if (!bytes)
+      break;
+    assert(bytes == sizeof wire);
+    assert(!ax_removal_decode(wire, sizeof wire, prefix + count));
+    ++count;
+  }
+  assert(fgetc(stream) == EOF && !ferror(stream));
+  assert(!fclose(stream));
+  assert(count >= 2);
+  for (uint32_t i = 1; i < count; ++i) {
+    struct ax_removal_snapshot p = pair(prefix + i - 1, prefix + i);
+    assert(!ax_finalizer_recovery_record(prefix + count - 1, &p, &out));
+    assert(!memcmp(&out, prefix + i, sizeof out));
+  }
+  assert(count == 7);
+  for (uint32_t i = 0; i < count; ++i)
+    assert(prefix[i].generation == i + 1 && prefix[i].phase == phases[i]);
+  assert(!prefix[0].capture_sequence && !prefix[0].total);
+  assert(!prefix[1].capture_sequence && !prefix[1].total);
+  const struct ax_removal_record sentinel = out;
+  struct ax_removal_record wrong = prefix[6];
+  wrong.generation = 6;
+  struct ax_removal_snapshot p = pair(prefix, prefix + 1);
+  assert(ax_finalizer_recovery_record(&wrong, &p, &out));
+  assert(!memcmp(&out, &sentinel, sizeof out));
+  puts("Generated host READY matches the canonical native recovery prefix");
+}
+int main(int argc, char** argv) {
+  assert(argc == 1 || argc == 2);
+  if (argc == 2) {
+    generated_prefix(argv[1]);
+    return 0;
+  }
+
   struct ax_removal_record r = {.generation = 1, .phase = 1, .operation = 1, .boot_sequence = 3};
   fill(r.transaction, 0x42, 16);
   const uint32_t initial[] = {4, 5, 6, 8};
