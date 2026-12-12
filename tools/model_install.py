@@ -57,7 +57,9 @@ def qemu_host_command(
 
 @contextmanager
 def wire_log(out: Path) -> Iterator[TextIO]:
-    with gzip.open(out / "rsp-wire.jsonl.gz", "wt") as stream:
+    # Complete packet traces are on the transfer's critical path. Preserve
+    # every record while keeping compression work bounded and inexpensive.
+    with gzip.open(out / "rsp-wire.jsonl.gz", "wt", compresslevel=1) as stream:
         yield stream
 
 
@@ -333,7 +335,10 @@ def main(
         if raw_log.exists():
             compressed = out / "usb-session.json.gz"
             raw_digest = digest(raw_log)
-            with raw_log.open("rb") as source, gzip.open(compressed, "wb") as target:
+            with (
+                raw_log.open("rb") as source,
+                gzip.open(compressed, "wb", compresslevel=1) as target,
+            ):
                 shutil.copyfileobj(source, target)
             with gzip.open(compressed, "rb") as source:
                 if hashlib.file_digest(source, "sha256").hexdigest() != raw_digest:

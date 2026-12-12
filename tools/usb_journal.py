@@ -82,7 +82,7 @@ class EventJournal:
         compressed = self.path.with_suffix(".jsonl.gz")
         # x mode preserves earlier evidence; the raw journal survives every error.
         with self.path.open("rb") as source, compressed.open("xb") as destination:
-            with gzip.GzipFile(fileobj=destination, mode="wb", mtime=0) as target:
+            with gzip.GzipFile(fileobj=destination, mode="wb", mtime=0, compresslevel=1) as target:
                 shutil.copyfileobj(source, target, 1024 * 1024)
             destination.flush()
             os.fsync(destination.fileno())

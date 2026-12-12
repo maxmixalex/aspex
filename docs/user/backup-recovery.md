@@ -72,9 +72,62 @@ with the archive. [The full archive guide](../../migration/ARCHIVE_USER.md)
 explains guarantees and host-specific durability reporting.
 
 This proves the checked saved-file capture, not every previously unsaved edit,
-a raw NAND clone or permission to convert/delete original files. Windows users
-on an original Rev17818 calculator instead have the narrower
-[read-only USB object backup](windows-readonly.md).
+a raw NAND clone or permission to convert/delete original files. The narrower
+[read-only USB object backup](windows-readonly.md) is also available for original
+Rev17818 calculators. Completing an independent backup of the active shared-volume
+container uses the separately reviewed Windows procedure below.
+
+## Complete original data backup in Windows
+
+Use this procedure only with a **data-backup kit reviewed for this calculator**.
+Its supplied launcher opens **Create a complete backup** with the existing
+original NAND backup, verified v4 archive and USB port already selected. The
+ordinary Manager launcher and a system-image inspection kit do not enable this
+operation. Keep the supplied kit together; no Python installation or manual
+permission-file editing is needed.
+
+1. Follow the kit's instructions to enter ROM mode and run its fixed original
+   updater loader. If that loading step has already completed for this session,
+   use its existing result folder. Keep the same USB port and connection.
+2. Open the kit's data-backup launcher. Choose **Choose the loading-result
+   folder** and select the completed loader folder containing `load-receipt.json`
+   and `run.jsonl`. Manager checks those results before starting device reads.
+3. Select **Create complete backup** once. A kit that also selected a reviewed
+   removal program instead shows **Create backup and removal preparation files**.
+   Keep Manager running and the calculator connected until the final status.
+4. Use **Copy path** beside the saved output and trace folders to retain both.
+   If Manager reports that the factory return request was accepted, keep USB
+   connected and wait for the calculator's normal Home screen. Otherwise follow
+   the kit's return instructions. Do not repeat a return request that timed out
+   or failed to bring back Home.
+
+Manager independently reads the original logical data volume and checks its
+file contents and directory identities against the verified v4 archive. It
+also saves the complete active `ASPEXUSB.DAT` container. The archive running
+inside that container excludes its own backing file to avoid recursive capture.
+This does not take another raw NAND dump or replace the retained original backup.
+
+Keep the existing v4 archive and original backup together with the new output:
+
+- `capture/census/active-container.dat`, the file inventory and census report;
+- `capture/container-recovery.zip`, independently reopened and checked against
+  the archived shared-volume files;
+- the top-level `result.json`, loader results and separate trace folder. When
+  selected by the supplied launcher, `cleanup/` also contains local removal
+  preparation files; nothing is sent to the calculator for removal.
+
+Only Manager's completed status and the **top-level** `result.json` confirm the
+whole operation, including closure of the reading session. Partial capture files
+are not a completed backup. On interruption, preserve both output folders. If
+Manager is waiting for the USB worker to exit, or its browser page loses contact,
+keep the Manager process running and the calculator connected; do not start
+another operation. Wait for explicit worker-exit confirmation before closing or
+reopening Manager, then follow the kit's recovery instructions.
+
+The PC sends reads, not firmware-installation or deletion commands. The original
+updater may nevertheless maintain internal storage during startup or return.
+Successful backup and local preparation do not establish physical installation,
+uninstallation or restoration acceptance.
 
 ## Verify saved removal proof and prepare the continuation
 

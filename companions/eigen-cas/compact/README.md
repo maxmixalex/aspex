@@ -176,11 +176,26 @@ an explicit English preference remains English even when the original OS is
 Chinese. See the [product evidence](../../../docs/development/cas-product-evidence.md)
 for the separate Rev17818/Core137 and earlier Rev19148 acceptance boundaries.
 
+The current Rev17818/Core137 combination also completed a focused original-OS
+model check of `eigenvec(((2,0),(0,3)))`, `Gamma(0.5)` and `erf(1.0)`, producing
+`((1,0),(0,1))`, `1.772453851` and `0.8427007929`. The three numerical modules
+loaded with original allocation requests of 6,567, 9,567 and 7,855 bytes,
+including scope headers, then unloaded and released successfully. Their
+descriptors cleared before normal application/Core exit and SAVE/OFF. The
+normal-OFF successor SHA-256 is
+`7f08e3a668a627e732950497a53ffa2baae80be4a9aab09b46658ba30975ec45`.
+Two earlier input-plan attempts stopped before the intended calculations; the
+successful run used confirmed interface transitions and checked complete inputs.
+The linked evidence preserves those failures and the separate closing receipts.
+
 日常输入按 Enter 求精确值，先按 Shift 再按 Enter 求数值近似。计算器的 log 模板
 表示常用对数；手动输入的 `log(x)` 表示自然对数。Shift、下方向键在输入和结果间
 切换焦点，结果被选中后按 F1 切换精确值与小数显示。F6 保存会话和未完成的自然
 输入草稿后退出；保存失败时先显示错误，再次按 F6 才会放弃保存退出。语言可在
 Shell 设置中选择“跟随原系统”；原系统为中文时，显式选择的 English 不会自动改变。
+当前 Rev17818/Core137 组合还实际通过上述特征向量、Gamma 和 erf 三项，模块装入、
+释放及正常保存关机均已记录。此前两次输入计划失败仍单独保留，不能合称一次自动
+流程全通过；详情及关闭凭据见产品验收文档。
 
 The declared stack remains 16 KiB. Production engine allocation budget defaults to
 32 KiB; Tools → Memory offers an explicit 48 KiB setting for larger calculations.

@@ -29,6 +29,31 @@ zero and cleared the complete 28-byte descriptor. This checks the original small
 numeric-module allocation failure directly; a merely symbolic logarithm would
 not satisfy it. It does not establish a worst-case heap margin for other inputs.
 
+A later focused run used the same Core137 and CAS artifacts, starting from the
+normal-OFF draft-tail seed below, and checked three remaining numerical leaves:
+
+| Actual input | Actual result | Original allocation, including 16-byte scope header | Load / unload / release call IDs |
+|---|---|---:|---|
+| `eigenvec(((2,0),(0,3)))` | `((1,0),(0,1))` | 6,567 bytes | 348 / 356 / 357 |
+| `Gamma(0.5)` | `1.772453851` | 9,567 bytes | 454 / 462 / 463 |
+| `erf(1.0)` | `0.8427007929` | 7,855 bytes | 627 / 635 / 636 |
+
+Each load succeeded on its first attempt, returned a nonzero allocation, and
+paired with a successful release. All three unloads returned zero and cleared
+the complete 28-byte descriptor. Input and result assertions passed before
+normal CAS/Shell/Core retirement, original Home and normal SAVE/OFF. The model
+and wrapper exited zero, the source seed was unchanged, and no calls remained
+pending. No additional cold boot after this final OFF is claimed.
+
+The two preceding input-plan failures remain separate: the first rejected a
+misspelled expression before calculation; the second had not entered Shell and
+was rejected by the CAS-live precondition. Neither executed the intended math.
+The successful third run confirmed each actual interface transition, selected
+eigenvectors from the function menu, corrected unconsumed input keys in the live
+session, and checked each complete expression before calculating. These three
+runs are **not one uninterrupted passing automatic plan**. No product binary or
+mathematical expected value changed.
+
 The linked records retain their actual failures. The first USB audit assumed
 that the lazily created Temp directory must already exist; repair/readback and
 safe eject completed in the next run without copying the payloads again. That
@@ -51,6 +76,11 @@ claimed.
 | Final draft/exit/OFF observation | `8c7d2f771d3dcc03c2f28364714c090c4bbe0bc57b72d6fe710d39791be2057d` |
 | Final closed session | `8ba03685f8e85b05a0e86363de76d75de3e570a81fe48973fdca4bd8e42d5c75` |
 | Final normal-OFF raw NAND | `9d40829e79c9f7c50675fede0da77025997aaf1e2ee12588f790a126f8e49273` |
+| Later three-case/OFF observation | `8737be977a5d03e37bf938aa15f421348a5d0349bac46c8c724150e7eab7f3e3` |
+| Later three-case closed session | `ef65d0d76dc6a443c1845847b48ee9fb6d287507813b3e50cc0250004a804f7a` |
+| Later three-case module/owner trace | `af5f6bcfd5efef7d1cf3ab3e2f0bb46f6476c876e1eb2960fa42febc7dad3f4d` |
+| Later three-case wrapper exit receipt | `103904b202bc53840873299809484096b31539cea589658d079bebb80210e3ce` |
+| Later three-case normal-OFF raw NAND | `7f08e3a668a627e732950497a53ffa2baae80be4a9aab09b46658ba30975ec45` |
 
 All **28 module ELFs** match the earlier lazy-notebook-r2 combination below.
 Parsing and comparing every AXRT also gives identical executable payload and
@@ -58,9 +88,9 @@ relocation-table bytes; only the target-revision field and its CRC differ.
 The integral-rule resource is byte-identical. Thus the earlier `dsolve`,
 `eigenval` and Bessel-J cases exercise the same engine and numerical code.
 The earlier eigenvector, Gamma and erf advanced-flow evidence retains its own
-older engine identity; its optional numerical leaves still match. It is not
-relabeled as a complete Core137 advanced-math run. The focused Rev17818 tail
-does not repeat those functions, long matrices or independent SDK examples.
+older engine identity; the later three-case run above now directly covers those
+functions in the current Core137 combination. Long matrices and independent SDK
+examples were not repeated.
 
 Selected original LCD PNGs are the Chinese update page
 (`823d96dd3e053c3876655038a3d2649bf3169ec927c7a14d22d8eacc53814fcd`),
@@ -74,8 +104,12 @@ real-time recording. No new response-time claim is made by this short flow.
 中文：Rev17818 与 Core137 已按正常更新入口完成实际中文提示、数值 log 得到 2、
 自然分式精确/近似、未完成草稿冷恢复及 Home/HID/正常保存关机。期间三个私有
 观察器/操作计划错误均保留原失败记录，不能合称一次整段通过。28 个模块的 ELF、
-实际代码与重定位表和此前 lazy-r2 相同；高级数学沿用原有对应组合证据，不声称在
-本次短流程中重新执行，也不将模型结果当作实体机验收。
+实际代码与重定位表和此前 lazy-r2 相同。后续同一 Core137/CAS 组合又实际通过
+eigenvec、Gamma(0.5)、erf(1.0) 三项，原厂分别分配6,567／9,567／7,855字节，
+装入、卸载及释放均成功，描述符清零，最后正常保存关机。此前两次输入计划失败
+分别在算式拼写与CAS存活前置断言停止，未执行目标计算；第三轮逐界面确认并在
+同一会话修正输入后通过，不能合称三轮一次全PASS。不重复长矩阵或SDK，也不将
+模型结果当作实体机验收。
 
 ## Earlier Core33 and lazy-notebook combination
 
