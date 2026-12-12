@@ -572,6 +572,180 @@ class SourceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Extra transaction"):
             self.create()
 
+    def test_mapper_selector_rejects_a_different_updater(self) -> None:
+        put(self.dirs[0] / "native-mapper-review.json", {})
+        with self.assertRaisesRegex(ValueError, "reviewed original updater"):
+            self.create()
+
+    def test_mapper_sidecar_adds_both_retained_initialization_references(self) -> None:
+        first = self.dirs[0]
+        scope = get(first / "closed-review.json")
+        mapper = {
+            "initialization_sha256": put(first / "run/native-initialization.json", {}),
+            "source_sha256": scope["source_sha256"],
+            "closed_sha256": scope["closed_sha256"],
+            "outside_pages": [],
+        }
+        put(first / "run/nand-scope.json", {})
+        put(first / "native-mapper-review.json", mapper)
+        with (
+            patch.object(m, "MAPPER_UPDATER_SHA256", self.updater),
+            patch.object(m, "review_mapper_checkpoint", return_value=mapper) as review,
+            patch.object(m, "_initialized_mapper_scope") as retained,
+        ):
+            record = get(self.create())
+        refs = record["stages"][0]
+        self.assertEqual(refs["scope_initialization"]["sha256"], mapper["initialization_sha256"])
+        self.assertEqual(refs["scope_delta"]["sha256"], sha(b"{}\n"))
+        self.assertEqual(
+            review.call_args.kwargs["initialization"], first / "run/native-initialization.json"
+        )
+        self.assertEqual(retained.call_args.args[2], scope)
+        self.assertNotIn("initialization_sha256", scope)
+
+
+class InitializedMapperScopeTest(unittest.TestCase):
+    """Exercise retained delta binding with real raw pages, without a model or firmware."""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.patch = patch.object(m, "NAND_BYTES", 4 * 2112)
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
+        original = [bytes([n]) * 2112 for n in range(4)]
+        initialized = [b"I" * 2112, b"J" * 2112, original[2], original[3]]
+        closed = [initialized[0], initialized[1], b"T" * 2112, b"M" * 2112]
+        self.paths = {
+            key: self.root / name
+            for key, name in {
+                "source_nand": "source.bin",
+                "closed_nand": "closed.bin",
+                "scope_initialization": "init.json",
+                "scope_delta": "delta.json",
+            }.items()
+        }
+        self.paths["source_nand"].write_bytes(b"".join(original))
+        self.paths["closed_nand"].write_bytes(b"".join(closed))
+        init = {
+            "source_nand_sha256": sha(b"".join(original)),
+            "initialized_sha256": sha(b"".join(initialized)),
+            "native_initialization_is_not_host_rewrite": True,
+            "changed_pages": [
+                {"page": n, "before_sha256": sha(original[n]), "after_hex": initialized[n].hex()}
+                for n in (0, 1)
+            ],
+        }
+        outside = {
+            "page": 3,
+            "before_sha256": sha(initialized[3]),
+            "after_sha256": sha(closed[3]),
+            "before_hex": initialized[3].hex(),
+            "after_hex": closed[3].hex(),
+        }
+        delta = {
+            "selected_pages": [2, 3],
+            "changed_pages": [2, 3],
+            "data_changed_pages": [2, 3],
+            "oob_changed_pages": [2, 3],
+            "outside": [outside],
+            "outside_unchanged": False,
+            "semantic_review_needed": True,
+            "physical_admission": False,
+        }
+        self.refs = {
+            "scope_initialization": {"sha256": put(self.paths["scope_initialization"], init)},
+            "scope_delta": {"sha256": put(self.paths["scope_delta"], delta)},
+        }
+        self.mapper = {
+            "initialization_sha256": self.refs["scope_initialization"]["sha256"],
+            "source_sha256": init["source_nand_sha256"],
+            "initialized_sha256": init["initialized_sha256"],
+            "selected_pages": [2, 3],
+            "reinitialized_metadata_pages": [
+                {"page": n, "before_sha256": sha(original[n]), "after_sha256": sha(initialized[n])}
+                for n in (0, 1)
+            ],
+            "new_metadata_pages": [
+                {k: outside[k] for k in ("page", "before_sha256", "after_sha256")}
+                | {"kind": "EXMA"}
+            ],
+        }
+        self.scope = {
+            "all_mapped_user_blocks_raw_unchanged": False,
+            "all_outside_selected_pages_data_and_oob_compared": True,
+            "compared_nand_pages": 4,
+            "physical_admission": False,
+            "changed_pages": 4,
+        }
+
+    def check(self) -> None:
+        m._initialized_mapper_scope(self.paths, self.refs, self.scope, self.mapper)
+
+    def test_exact_initialized_delta_preserves_original_scope(self) -> None:
+        before = {k: p.read_bytes() for k, p in self.paths.items()}
+        self.check()
+        self.assertEqual(before, {k: p.read_bytes() for k, p in self.paths.items()})
+        self.assertIs(self.scope["all_mapped_user_blocks_raw_unchanged"], False)
+
+    def test_missing_initialization_reference(self) -> None:
+        del self.paths["scope_initialization"]
+        with self.assertRaisesRegex(ValueError, "requires its retained"):
+            self.check()
+
+    def test_independent_initialization_digest(self) -> None:
+        self.refs["scope_initialization"]["sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "original strict scope"):
+            self.check()
+
+    def test_scope_cannot_be_relabelled_strict_success(self) -> None:
+        self.scope["all_mapped_user_blocks_raw_unchanged"] = True
+        with self.assertRaisesRegex(ValueError, "original strict scope"):
+            self.check()
+
+    def test_actual_selected_change_cannot_be_omitted(self) -> None:
+        value = get(self.paths["scope_delta"])
+        value["changed_pages"] = [3]
+        put(self.paths["scope_delta"], value)
+        with self.assertRaisesRegex(ValueError, "actual media"):
+            self.check()
+
+    def test_delta_raw_bytes_hashes_range_and_duplicate_rejected(self) -> None:
+        original = self.paths["scope_delta"].read_bytes()
+        for field in (
+            "before_hex",
+            "after_hex",
+            "before_sha256",
+            "after_sha256",
+            "range",
+            "duplicate",
+        ):
+            with self.subTest(field=field):
+                self.paths["scope_delta"].write_bytes(original)
+                value = get(self.paths["scope_delta"])
+                if field == "range":
+                    value["selected_pages"] = [1, 3]
+                elif field == "duplicate":
+                    value["outside"].append(dict(value["outside"][0]))
+                elif field.endswith("_hex"):
+                    value["outside"][0][field] = "ff" * 2112
+                else:
+                    value["outside"][0][field] = "0" * 64
+                put(self.paths["scope_delta"], value)
+                with self.assertRaisesRegex(ValueError, "actual media"):
+                    self.check()
+
+    def test_changed_initialized_or_closed_media_rejected(self) -> None:
+        for key in ("source_nand", "closed_nand"):
+            with self.subTest(key=key):
+                p = self.paths[key]
+                original = p.read_bytes()
+                p.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+                with self.assertRaisesRegex(ValueError, "actual media"):
+                    self.check()
+                p.write_bytes(original)
+
 
 if __name__ == "__main__":
     unittest.main()

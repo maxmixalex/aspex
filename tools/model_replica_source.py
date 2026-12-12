@@ -26,6 +26,7 @@ CAPACITY = 7471104
 SECTOR = 2048
 NAND_BYTES = 138412032
 MAX_JSON = 2 * 1024 * 1024
+MAPPER_UPDATER_SHA256 = "471915a767d1cbe4f9c1f0f919fef84984862eeb3568094c3173d09280c062b2"
 SCOPE = "qualified mechanism only; this candidate is proved by the referenced three stages"
 JSON = dict[str, Any]
 
@@ -290,6 +291,98 @@ _NAMES = {
 }
 
 
+def _initialized_mapper_scope(
+    paths: dict[str, Path], refs: JSON, scope: JSON, mapper: JSON
+) -> None:
+    """Bind the retained initialization and raw delta without relabelling either."""
+    _require(
+        {"scope_initialization", "scope_delta"} <= set(paths),
+        "Initialized mapper requires its retained initialization and delta",
+    )
+    init = _json(paths["scope_initialization"])
+    delta = _json(paths["scope_delta"])
+    _require(
+        mapper["initialization_sha256"] == refs["scope_initialization"]["sha256"]
+        and init["source_nand_sha256"] == mapper["source_sha256"]
+        and init["initialized_sha256"] == mapper["initialized_sha256"]
+        and init["native_initialization_is_not_host_rewrite"] is True
+        and scope.get("initialization_sha256", refs["scope_initialization"]["sha256"])
+        == refs["scope_initialization"]["sha256"]
+        and scope.get("scope_sha256", refs["scope_delta"]["sha256"])
+        == refs["scope_delta"]["sha256"]
+        and scope.get("all_mapped_user_blocks_raw_unchanged") is False
+        and scope.get("all_outside_selected_pages_data_and_oob_compared") is True
+        and scope.get("compared_nand_pages") == NAND_BYTES // 2112
+        and scope.get("physical_admission") is False,
+        "Initialized mapper does not bind the original strict scope",
+    )
+    overlays = {row["page"]: bytes.fromhex(row["after_hex"]) for row in init["changed_pages"]}
+    _require(
+        len(overlays) == len(init["changed_pages"])
+        and [
+            {
+                "page": row["page"],
+                "before_sha256": row["before_sha256"],
+                "after_sha256": _sha(overlays[row["page"]]),
+            }
+            for row in init["changed_pages"]
+        ]
+        == mapper["reinitialized_metadata_pages"],
+        "Retained initialization page identities differ",
+    )
+    changed, data_changed, oob_changed, outside = [], [], [], []
+    source_changes = 0
+    initialized_hash = hashlib.sha256()
+    start, end = mapper["selected_pages"]
+    with paths["source_nand"].open("rb") as left, paths["closed_nand"].open("rb") as right:
+        for page in range(NAND_BYTES // 2112):
+            original, closed = left.read(2112), right.read(2112)
+            before = overlays.get(page, original)
+            _require(
+                len(original) == len(before) == len(closed) == 2112,
+                "Incomplete raw mapper page",
+            )
+            initialized_hash.update(before)
+            source_changes += original != closed
+            if before != closed:
+                changed.append(page)
+                if not start <= page < end:
+                    outside.append(
+                        {
+                            "page": page,
+                            "before_sha256": _sha(before),
+                            "after_sha256": _sha(closed),
+                            "before_hex": before.hex(),
+                            "after_hex": closed.hex(),
+                        }
+                    )
+            if before[:2048] != closed[:2048]:
+                data_changed.append(page)
+            if before[2048:] != closed[2048:]:
+                oob_changed.append(page)
+    _require(
+        initialized_hash.hexdigest() == mapper["initialized_sha256"]
+        and scope.get("changed_pages") == source_changes
+        and [{k: row[k] for k in ("page", "before_sha256", "after_sha256")} for row in outside]
+        == [
+            {k: row[k] for k in ("page", "before_sha256", "after_sha256")}
+            for row in mapper["new_metadata_pages"]
+        ]
+        and delta
+        == {
+            "selected_pages": mapper["selected_pages"],
+            "changed_pages": changed,
+            "data_changed_pages": data_changed,
+            "oob_changed_pages": oob_changed,
+            "outside": outside,
+            "outside_unchanged": False,
+            "semantic_review_needed": True,
+            "physical_admission": False,
+        },
+        "Retained initialized raw delta differs from the actual media",
+    )
+
+
 def create_source(
     stages: Sequence[Path], construction: Path, model_qualification: Path, output: Path
 ) -> JSON:
@@ -317,7 +410,9 @@ def create_source(
         if mapper.exists():
             refs["native_mapper"] = _reference(mapper)
         scope = _json(directory / "closed-review.json")
-        if "initialization_sha256" in scope:
+        if "initialization_sha256" in scope or (
+            mapper.exists() and "initialization_sha256" in _json(mapper)
+        ):
             refs["scope_initialization"] = _reference(directory / "run/native-initialization.json")
             refs["scope_delta"] = _reference(directory / "run/nand-scope.json")
         rows.append(refs)
@@ -611,7 +706,16 @@ def _validate(
             "Actual stage input/output scope was not preserved",
         )
         if "native_mapper" in refs:
-            mapper = review_mapper_checkpoint(paths["source_nand"], paths["closed_nand"], tag)
+            _require(
+                run["updater_sha256"] == MAPPER_UPDATER_SHA256,
+                "Native mapper selector requires the reviewed original updater",
+            )
+            mapper = review_mapper_checkpoint(
+                paths["source_nand"],
+                paths["closed_nand"],
+                tag,
+                initialization=paths.get("scope_initialization"),
+            )
             _require(
                 _json(paths["native_mapper"]) == mapper
                 and mapper["source_sha256"] == previous
@@ -619,7 +723,9 @@ def _validate(
                 and scope["outside_selected_pages_vs_source"] == mapper["outside_pages"],
                 "Native mapper scope is not the independently recomputed checkpoint",
             )
-            if "scope_initialization" in refs:
+            if "initialization_sha256" in mapper:
+                _initialized_mapper_scope(paths, refs, scope, mapper)
+            elif "scope_initialization" in refs:
                 init, delta = _json(paths["scope_initialization"]), _json(paths["scope_delta"])
                 expected_outside = {
                     row["page"]: (row["before_sha256"], row["after_sha256"])

@@ -1,4 +1,76 @@
-# SDK applications on the Rev 19148 original-OS model
+# SDK applications on original-OS models
+
+## Rev17818 / Core140 maximum paging and C++ lifecycle
+
+On 2026-12-12, an independent copy of the normally saved first-use system
+completed the maximum paging example and C++ Hello on Runtime `0x3013A`.
+This run used the v5 NAND 1→0 programming model and the Rev17818 Hynix profile.
+It entered through candidate SB RAM bootstrap; this is **model evidence, not
+ROM-to-NAND cold boot or physical-device acceptance**. The Rev19148 measurements
+in the older sections below retain their original scope.
+
+Ordinary Shell USB transfer installed the two applications, two phase modules
+and the unchanged 403,762-byte CSV. All five complete input hashes matched before
+and after execution. Both USB sessions passed `fsck.fat -n -v`, readback,
+safe eject and detach; the second session found `System/Temp` empty. Both
+applications returned to Shell with F6, followed by original Home and normal
+SAVE/OFF. All original-save checks passed, with 24 observations and no pending
+returns; observer and QEMU exited zero and the source NAND was unchanged.
+
+The actual paging LCD showed count **65,535**, minimum **−32,768**, maximum
+**32,767**, sum **−65,279**, and **32,767** values above the mean. This exercised
+131,070 record bytes in the 131,072-byte logical store and the normal
+import/analyze module sequence. The running screen displayed a 1 KiB page cache.
+The result was already visible at the first 30-guest-second observation.
+This is a sampling bound, not an exact operation time. This run did not
+instrument individual module allocations, peak RAM or I/O counters; the older
+Rev19148 measurements are not relabeled as Rev17818 measurements.
+
+C++ Hello displayed `C++17: 1 2 5 7 9` and `SAVED: CPP-HELLO.TXT`, then
+returned to Shell through F6. In the matching
+[`main.cpp`](../../sdk/examples/cpp-hello/main.cpp), that display follows a
+successful open, both complete writes, and zero returns from `fflush` and
+`fclose`; F6 takes the normal return-zero branch. These are source-path and
+actual-display facts, not independently recorded call-return samples.
+**The two USB hash checks covered the five input files, not the contents of
+`cpp-hello.txt`.** No separate cold-persistence check was added.
+
+The earlier attempts remain separate failures: r1 inherited an incorrect
+15/16-second CPU limit and was interrupted before safe eject; r2 diagnosed the
+resulting dirty FAT with read-only fsck, rejected it without repair, and closed.
+The successful r3 started from the unchanged healthy first-use seed, recopied
+only the five inputs, and verified the actual QEMU limit of 305/306 CPU seconds.
+It does not turn those earlier attempts into one uninterrupted pass.
+
+| Rev17818 artifact / receipt | SHA-256 |
+|---|---|
+| `paged-analysis-0.1.0.axf` | `26b0bcc703e9e5d2648be0e760341c0afce7e9c68ef431e8bddef3aeac8f9863` |
+| `import.axrt` | `0d74aa4396013ea6cef51bd8821285f0a6bbbc83c90500edf8b1fbca1c2dec27` |
+| `analyze.axrt` | `b8a4790ad5c7aa5c3200f5b8cf82e9b40ea7a8208c9c4f2b65dbb0401a73a134` |
+| `cpp-hello-0.1.0.axf` | `1f863967abfd5fdb6aa16e24ca41b25850ef3b25a2eca5e9b06f217c36576791` |
+| Completed run report | `b546ca15fbc1a9396d2f9a3410d136005dc0c8b5c41839f565bc50ce9e75152e` |
+| Closed session | `84dce642b8ea776dfd8fc167404dd00c40df6eb2bd322a14175340146a56bfc9` |
+| Completion summary | `4dd1867bbbc5f4fe93cee8fb7a4e8a8434fcdfc5ab5d694662e6c31289395ba9` |
+
+中文：本次 Rev17818、Core140 原厂系统模型已实际完成最大 65,535 条输入、
+128 KiB 逻辑分页、两个阶段模块及 C++ 示例，随后核对五个输入文件、确认临时目录
+为空、安全弹出、返回原厂 Home 并正常保存关机。C++ 的保存提示只有在程序确认写入、
+刷新和关闭成功后才显示；本次没有独立读回其输出文件内容，也没有逐调用采样。
+本次未测峰值内存或精确耗时，不套用下文 Rev19148 的数据。r1 的预算中断和 r2 的
+只读脏卷拒绝保留为独立失败；r3 从健康原盘副本重新开始。启动方式为 SB RAM
+bootstrap，不代表实体机或 ROM 冷启动验收。
+
+The following images are lossless LCD crops from this completed r3 session,
+with unchanged pixels and no redrawing. 中文：以下为本轮真实 LCD 裁切，像素未改绘。
+Source captures: `capture-13.png`
+(`67c9e3e94ffa74e78374ce544c667447c291ce479355dcca03d984f59bd260bd`)
+and `capture-19.png`
+(`22a7da3fb892581f22e429efcc969121620346131e674ca014bd540521001328`),
+at guest counters 120,380,742 µs and 127,968,603 µs respectively.
+
+![Rev17818 model: maximum paging result](../media/sdk-native-model/17818-core140-paged-max.png)
+
+![Rev17818 model: C++ Hello result](../media/sdk-native-model/17818-core140-cpp-hello.png)
 
 ## Current Core33 maximum-data run
 
