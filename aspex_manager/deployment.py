@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack
 from pathlib import Path
+from typing import TypedDict
 
 from aspex_manager import ownership
 from aspex_manager.ownership import (
@@ -14,7 +15,7 @@ from aspex_manager.ownership import (
 )
 from aspex_manager.recovery import bounded_file
 from tools.json_data import decode_object, object_value, str_value
-from tools.model_deploy_journal import MAX_SPAN, Journal, TargetProof, canonical
+from tools.model_deploy_journal import MAX_SPAN, Journal, TargetProof, canonical, sha
 from tools.usb_journal import EventJournal
 from tools.windows_archive import ArchiveOwner
 from tools.windows_backup import BackupOwner
@@ -23,7 +24,13 @@ from tools.windows_deploy_admission import Admission
 from tools.windows_existing_backup import ExistingBackupOwner
 from tools.windows_transaction_directory import WindowsDirectory, require_windows
 from tools.windows_updater import Endpoint
+from tools.windows_updater_transaction import RETURN_MARKER
 from tools.windows_updater_worker import UnconfirmedWorkerExitError
+
+
+class LoaderInputs(TypedDict, total=False):
+    loader_receipt: bytes
+    loader_log: bytes
 
 
 def reviewed_selection(
@@ -59,6 +66,8 @@ def run(
     target_proof: TargetProof | None = None,
     restore_archive_path: Path | None = None,
     restoration_selection: dict[str, str] | None = None,
+    loader_receipt: bytes | None = None,
+    loader_log: bytes | None = None,
 ) -> dict[str, object]:
     if ownership._RETAINED_DEPLOYMENTS:
         raise OSError(
@@ -67,6 +76,11 @@ def run(
     document, endpoint, bindings, admission, selected = reviewed_selection(
         config, admission_path, admission_sha256
     )
+    loaded = admission.loader_evidence(endpoint, bindings, loader_receipt, loader_log)
+    loading: LoaderInputs = {}
+    if loaded is not None:
+        assert loader_receipt is not None and loader_log is not None
+        loading = {"loader_receipt": loader_receipt, "loader_log": loader_log}
     base = bounded_file(Path(str_value(document.get("base_image"))), MAX_SPAN)
     target = bounded_file(Path(str_value(document.get("target_image"))), MAX_SPAN)
     archive_path = restore_archive_path
@@ -91,7 +105,29 @@ def run(
         archive = (
             owners.enter_context(ArchiveOwner(archive_path)) if archive_path is not None else None
         )
+        if loaded is not None:
+            assert loader_receipt is not None and loader_log is not None
+            trace_owner.publish("load-receipt.json", loader_receipt)
+            trace_owner.publish("loader-run.jsonl", loader_log)
+            trace.append(
+                "transactions",
+                [
+                    {
+                        "kind": "fixed-loader-evidence",
+                        "receipt_sha256": sha(loader_receipt),
+                        "log_sha256": sha(loader_log),
+                        "physical_port_sha256": endpoint.port_sha256,
+                        "ram_session_nonce_proven": False,
+                        "uninterrupted_connection_required": True,
+                    }
+                ],
+            )
         try:
+            if job_sha256 is not None and RETURN_MARKER in directory.names():
+                raise ValueError(
+                    "This saved operation already reserved its one return request. "
+                    "Do not run it again; preserve the files and confirm the calculator state."
+                )
             if job_sha256 is None:
                 proof = target_proof or TargetProof(
                     bounded_file(Path(str_value(document.get("image_receipt"))), MAX_SPAN),
@@ -108,6 +144,7 @@ def run(
                     directory,
                     trace,
                     restore_archive=archive,
+                    **loading,
                 )
             else:
                 journal = Journal.load(
@@ -121,7 +158,13 @@ def run(
                         "Saved transaction differs from the reopened terminal restoration proof"
                     )
                 result = deploy(
-                    endpoint, admission, journal, backup, trace, restore_archive=archive
+                    endpoint,
+                    admission,
+                    journal,
+                    backup,
+                    trace,
+                    restore_archive=archive,
+                    **loading,
                 )
         except UnconfirmedWorkerExitError as error:
             # The operation thread retains every owner until it can observe
@@ -135,6 +178,18 @@ def run(
             "journal": str(journal_path.resolve()),
             "job_sha256": str_value(result["job_sha256"]),
         }
+        if loaded is not None:
+            assert loader_receipt is not None and loader_log is not None
+            result["fixed_updater_load"] = {
+                "receipt_sha256": sha(loader_receipt),
+                "log_sha256": sha(loader_log),
+                "loader_sha256": loaded["loader_sha256"],
+                "fixed_updater_sb_sha256": loaded["sb_sha256"],
+                "physical_port_sha256": endpoint.port_sha256,
+                "ram_session_nonce_proven": False,
+                "uninterrupted_connection_required": True,
+                "grants_permission": False,
+            }
         if restoration_selection is not None:
             result["restoration"] = dict(restoration_selection)
         if archive_path is not None:

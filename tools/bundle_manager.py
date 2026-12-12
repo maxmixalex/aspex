@@ -33,6 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from aspex_manager import VERSION
 from aspex_manager.inspection import SOURCE_FILES as INSPECTION_SOURCE_FILES
 from aspex_manager.inspection import source_identity as inspection_source_identity
+from aspex_manager.maintenance_history import SOURCE_FILES as HISTORY_SOURCE_FILES
 from aspex_manager.original_data_backup import SOURCE_FILES as DATA_BACKUP_SOURCE_FILES
 from aspex_manager.original_data_backup import source_identity as data_backup_source_identity
 from runtime.tools.axf import ARCH, FIELDS, HEADER, MAGIC, PLATFORM, checksum, encode_metadata
@@ -397,6 +398,7 @@ def maintained_source_files() -> tuple[str, ...]:
             {
                 *INSPECTION_SOURCE_FILES,
                 *DATA_BACKUP_SOURCE_FILES,
+                *HISTORY_SOURCE_FILES,
                 *BOOTSTRAP_SOURCES,
                 *UPDATER_SOURCE_FILES,
                 *ARCHIVE_HOST_FILES,

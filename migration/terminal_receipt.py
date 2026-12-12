@@ -38,6 +38,7 @@ from tools.json_data import int_value, list_value, load_object, object_value, st
 from tools.model_checkpoint import NAND_BYTES, digest, identity, source_stream, stream_copy
 
 SCHEMA = "aspex.bootstrap-removal-model.v2"
+INITIAL_SCHEMA = "aspex.bootstrap-removal-model.v3"
 REPORT_SCHEMA = "aspex.finalizer.native-terminal.v2"
 REPORT_BYTES = 1024
 GUARD = struct.pack("<I", 0x41585053) * 4
@@ -318,10 +319,14 @@ class EvidenceFiles:
     precontrol_wire: Path
     precontrol_stopped_nand: Path
     continuation_source_nand: Path
-    semantic_report: Path
+    semantic_report: Path | None = None
 
     def items(self) -> tuple[tuple[str, Path], ...]:
-        return tuple((name, getattr(self, name)) for name in self.__dataclass_fields__)
+        return tuple(
+            (name, path)
+            for name in self.__dataclass_fields__
+            if (path := getattr(self, name)) is not None
+        )
 
 
 def semantic_source_paths(report: dict[str, object]) -> dict[str, Path]:
@@ -433,10 +438,25 @@ def _closed_medium(report: dict[str, object], path: Path) -> str:
 
 
 def create_model_receipt(
-    files: EvidenceFiles, *, stopped_nand: Path, base_image: Path, target_image: Path
+    files: EvidenceFiles,
+    *,
+    stopped_nand: Path,
+    base_image: Path,
+    target_image: Path,
+    provenance: Path | None = None,
 ) -> dict[str, object]:
     inputs = [path for name, path in files.items() if name != "backup_directory"]
-    inputs.extend(semantic_source_paths(load_object(files.semantic_report)).values())
+    from migration import terminal_provenance
+
+    require(
+        (provenance is None) != (files.semantic_report is None),
+        "Select exactly one legacy semantic or initial-cleanup provenance contract",
+    )
+    ancestry = terminal_provenance.load(provenance) if provenance is not None else None
+    if files.semantic_report is not None:
+        inputs.extend(semantic_source_paths(load_object(files.semantic_report)).values())
+    if ancestry is not None:
+        inputs.extend((ancestry.path, *ancestry.references))
     inputs.extend((stopped_nand, base_image, target_image))
     for path in inputs:
         require(path.is_file() and not path.is_symlink(), "Evidence must be a regular file")
@@ -489,9 +509,6 @@ def create_model_receipt(
     require(source_hash == admission.source_nand_sha256, "Original admitted model NAND changed")
     backup_hash = admission.ready_record.hashes[Binding.BACKUP_RECEIPT].hex()
     backup = verify_backup(files.backup_directory, backup_hash)
-    verify_semantic_header(
-        files.semantic_report, admission.segments[Binding.SEMANTIC_HEADER], files.backup_directory
-    )
     require(
         (files.backup_directory / "receipt.json").read_bytes()
         == admission.segments[Binding.BACKUP_RECEIPT],
@@ -507,13 +524,19 @@ def create_model_receipt(
         "The external control proof differs from the actual native capture",
     )
     model_hash = digest(files.model_binary)
-    _check_install(
-        files.precontrol_installation_report,
-        precontrol_report,
-        source_hash=source_hash,
-        image_hash=hashlib.sha256(precontrol_image).hexdigest(),
-        model_hash=model_hash,
-    )
+    ancestry_facts = None
+    if ancestry is None:
+        _check_install(
+            files.precontrol_installation_report,
+            precontrol_report,
+            source_hash=source_hash,
+            image_hash=hashlib.sha256(precontrol_image).hexdigest(),
+            model_hash=model_hash,
+        )
+    else:
+        ancestry_facts = terminal_provenance.verify_precontrol_chain(
+            ancestry, files, precontrol, precontrol_report
+        )
     precontrol_nand_hash = _closed_medium(precontrol_report, files.precontrol_stopped_nand)
     # A cold retry may start after a control unlink or a partial stock-image
     # transfer. The exact installed continuation and its fresh native inventory
@@ -529,13 +552,31 @@ def create_model_receipt(
         "The cold continuation did not complete its exact precontrol state",
     )
     base_hash = hashlib.sha256(base).hexdigest()
-    _check_install(
-        files.installation_report,
-        report,
-        source_hash=continuation_source_hash,
-        image_hash=base_hash,
-        model_hash=model_hash,
-    )
+    continuation_facts = None
+    if ancestry is None:
+        _check_install(
+            files.installation_report,
+            report,
+            source_hash=continuation_source_hash,
+            image_hash=base_hash,
+            model_hash=model_hash,
+        )
+    else:
+        continuation_facts = terminal_provenance.verify_continuation(
+            ancestry, files, admission, report, base_image, precontrol_nand_hash
+        )
+    initial_facts = None
+    if files.semantic_report is not None:
+        verify_semantic_header(
+            files.semantic_report,
+            admission.segments[Binding.SEMANTIC_HEADER],
+            files.backup_directory,
+        )
+    else:
+        assert ancestry is not None
+        initial_facts = terminal_provenance.verify_initial_cleanup(
+            ancestry, files, precontrol, target_image, files.installed_image
+        )
     nand_hash = _closed_medium(report, stopped_nand)
     references: dict[str, object] = {}
     for name, path in files.items():
@@ -551,9 +592,11 @@ def create_model_receipt(
         all(identity(path) == state for path, state in before.items()),
         "An evidence input changed during terminal verification",
     )
+    if ancestry is not None:
+        ancestry.unchanged()
     extent = max(admission.installed_bytes, len(precontrol_image), len(base), len(target))
-    return {
-        "schema": SCHEMA,
+    result: dict[str, object] = {
+        "schema": SCHEMA if ancestry is None else INITIAL_SCHEMA,
         "physical_device_test": False,
         "evidence": references,
         "native_precontrol": precontrol_facts,
@@ -576,15 +619,42 @@ def create_model_receipt(
         "normal_save_after_migration": False,
         "following_stock_restore_user_data_drive_writes": False,
     }
+    if ancestry is not None:
+        result["provenance"] = {
+            "path": str(ancestry.path.resolve()),
+            "bytes": ancestry.path.stat().st_size,
+            "sha256": digest(ancestry.path),
+        }
+        result["initial_cleanup"] = initial_facts
+        result["precontrol_ancestry"] = ancestry_facts
+        result["continuation_cut"] = continuation_facts
+    return result
 
 
 def validate_model_receipt(
     receipt: Path, *, stopped_nand: Path, base_image: Path, target_image: Path
 ) -> dict[str, object]:
     supplied = load_object(receipt)
-    require(supplied.get("schema") == SCHEMA, "Unsupported terminal removal receipt")
+    schema = supplied.get("schema")
+    require(schema in (SCHEMA, INITIAL_SCHEMA), "Unsupported terminal removal receipt")
     rows = object_value(supplied["evidence"])
-    require(set(rows) == set(EvidenceFiles.__dataclass_fields__), "Terminal evidence set differs")
+    expected_fields = set(EvidenceFiles.__dataclass_fields__)
+    provenance = None
+    if schema == INITIAL_SCHEMA:
+        expected_fields.remove("semantic_report")
+        row = object_value(supplied["provenance"])
+        require(set(row) == {"path", "bytes", "sha256"}, "Incomplete terminal provenance")
+        provenance = Path(str_value(row["path"]))
+        if not provenance.is_absolute():
+            provenance = receipt.parent / provenance
+        require(
+            provenance.is_file()
+            and not provenance.is_symlink()
+            and provenance.stat().st_size == row["bytes"]
+            and digest(provenance) == row["sha256"],
+            "Terminal provenance changed",
+        )
+    require(set(rows) == expected_fields, "Terminal evidence set differs")
     paths: dict[str, Path] = {}
     for name, value in rows.items():
         row = object_value(value)
@@ -603,6 +673,7 @@ def validate_model_receipt(
         stopped_nand=stopped_nand,
         base_image=base_image,
         target_image=target_image,
+        provenance=provenance,
     )
     require(supplied == expected, "Terminal receipt differs from the actual native evidence")
     return expected

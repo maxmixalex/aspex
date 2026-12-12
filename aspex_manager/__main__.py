@@ -97,6 +97,11 @@ def parser() -> argparse.ArgumentParser:
         help="retained original raw NAND and original.sb directory",
     )
     argument_parser.add_argument(
+        "--maintenance-history",
+        action="store_true",
+        help="open only the separately reviewed pre-update maintenance-history task",
+    )
+    argument_parser.add_argument(
         "--data-backup-kit", type=Path, help="independently reviewed original data-backup permit"
     )
     argument_parser.add_argument(
@@ -121,6 +126,15 @@ def parser() -> argparse.ArgumentParser:
         "--data-backup-all-aspex-resources",
         action="store_true",
         help="explicitly select all exact Aspex resources for local removal preparation",
+    )
+    argument_parser.add_argument(
+        "--data-backup-history",
+        type=Path,
+        help="maintenance history selected by the independent data-backup launcher",
+    )
+    argument_parser.add_argument(
+        "--data-backup-history-sha256",
+        help="independent SHA256 of the selected maintenance history",
     )
     argument_parser.add_argument(
         "--deployment-config",
@@ -189,6 +203,8 @@ def parser() -> argparse.ArgumentParser:
         "optional local uninstall preparation (all four required)"
     )
     cleanup.add_argument("--installed-image", type=Path)
+    cleanup.add_argument("--maintenance-history-file", dest="history_path", type=Path)
+    cleanup.add_argument("--maintenance-history-sha256", dest="expected_history_sha256")
     cleanup.add_argument("--finalizer-program", dest="cleanup_program", type=Path)
     cleanup.add_argument("--finalizer-review-sha256", dest="cleanup_review_sha256")
     cleanup.add_argument(
@@ -217,6 +233,11 @@ def parser() -> argparse.ArgumentParser:
         updater_parser.add_argument("--backup", type=Path, required=True)
         updater_parser.add_argument("--journal", type=Path, required=True)
         updater_parser.add_argument("--trace", type=Path, required=True)
+        updater_parser.add_argument(
+            "--loader-results",
+            type=Path,
+            help="explicit completed Loader run folder from this uninterrupted USB connection",
+        )
         if operation == "updater-deploy":
             updater_parser.add_argument("--job-sha256", required=True)
     restore_parser = commands.add_parser(
@@ -283,6 +304,15 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError(
                 "Data-backup preparation requires installed image, reviewed program and explicit all-resources selection together"
             )
+        history = (args.data_backup_history, args.data_backup_history_sha256)
+        if any(value is not None for value in history) and not all(
+            value is not None for value in history
+        ):
+            raise ValueError("Select the history file and its independent digest together")
+        if any(value is not None for value in history) and (
+            not args.data_backup_kit or not all(data_cleanup) or not all(finalizer)
+        ):
+            raise ValueError("Maintenance history requires the complete data-backup cleanup kit")
         maintenance = (
             args.deployment_config,
             args.deployment_admission,
@@ -325,6 +355,15 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError(
                 "A physical kit launcher only opens its desktop; do not combine it with model mode or a command"
             )
+        if args.maintenance_history:
+            from aspex_manager.inspection import PRE_UPDATE_HISTORY, load_selection
+
+            if (
+                args.inspection_kit is None
+                or load_selection(args.inspection_kit, args.inspection_kit_sha256).mode
+                != PRE_UPDATE_HISTORY
+            ):
+                raise ValueError("Select the independently reviewed pre-update history launcher")
         if args.command is None:
             from aspex_manager.web import serve
 
@@ -337,6 +376,7 @@ def main(argv: list[str] | None = None) -> int:
                 finalizer_program=finalizer if args.finalizer_program else None,
                 data_backup_kit=data_backup if args.data_backup_kit else None,
                 data_backup_cleanup=data_cleanup if args.data_backup_installed_image else None,
+                data_backup_history=history if args.data_backup_history else None,
             )
         if args.command == "send-app" and not args.model:
             raise ValueError(
@@ -375,6 +415,12 @@ def main(argv: list[str] | None = None) -> int:
             )
             if any(cleanup_fields) and not all(cleanup_fields):
                 raise ValueError("Supply all four cleanup preparation options together")
+            history_fields = (
+                args.history_path is not None,
+                args.expected_history_sha256 is not None,
+            )
+            if any(history_fields) and (not all(history_fields) or not all(cleanup_fields)):
+                raise ValueError("Maintenance history needs its digest and all cleanup inputs")
             from aspex_manager.inspection import MAX_LOADER_LOG
             from aspex_manager.original_data_backup import run as capture_original_data
             from aspex_manager.original_data_backup import wait_for_retained_exit
@@ -395,6 +441,8 @@ def main(argv: list[str] | None = None) -> int:
                     finalizer_program=args.cleanup_program,
                     finalizer_review_sha256=args.cleanup_review_sha256,
                     all_aspex_resources=args.all_aspex_resources,
+                    history_path=args.history_path,
+                    expected_history_sha256=args.expected_history_sha256,
                 )
             except UnconfirmedWorkerExitError as error:
                 wait_for_retained_exit(error)
@@ -406,10 +454,25 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError(
                     "The Windows updater requires the separately admitted physical device; omit --model"
                 )
-            from aspex_manager.deployment import run
+            from aspex_manager.deployment import LoaderInputs, run
+            from aspex_manager.inspection import MAX_LOADER_LOG
+            from aspex_manager.recovery import bounded_file
 
-            print_json(
-                run(
+            loading: LoaderInputs = (
+                {
+                    "loader_receipt": bounded_file(
+                        args.loader_results / "load-receipt.json", 65536
+                    ),
+                    "loader_log": bounded_file(args.loader_results / "run.jsonl", MAX_LOADER_LOG),
+                }
+                if args.loader_results is not None
+                else {}
+            )
+            from aspex_manager.original_data_backup import wait_for_retained_exit
+            from finalizer.windows_output import UnconfirmedWorkerExitError
+
+            try:
+                result = run(
                     args.config,
                     args.admission,
                     args.admission_sha256,
@@ -417,8 +480,12 @@ def main(argv: list[str] | None = None) -> int:
                     args.journal,
                     args.trace,
                     job_sha256=getattr(args, "job_sha256", None),
+                    **loading,
                 )
-            )
+            except UnconfirmedWorkerExitError as error:
+                wait_for_retained_exit(error)
+                raise
+            print_json(result)
             return 0
         if args.command in ("finalizer-verify", "finalizer-continue"):
             from aspex_manager.recovery import prepare_continuation, verify_recovery

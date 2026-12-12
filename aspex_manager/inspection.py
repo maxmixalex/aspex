@@ -29,6 +29,8 @@ MAX_LOADER_LOG = 8 * 1024 * 1024
 ROOT = Path(__file__).resolve().parents[1]
 FULL_INSPECTION = "full-system-inspection"
 SHORT_RETURN = "short-metadata-return"
+PRE_UPDATE_HISTORY = "pre-update-history"
+HISTORY_SOURCE_BINDING = "maintenance_history_source_sha256"
 PRIOR_SYSTEM_BINDINGS = (
     "prior_system_review_sha256",
     "prior_system_trace_sha256",
@@ -86,6 +88,7 @@ class Selection:
     return_command: str | None = None
     mode: str = FULL_INSPECTION
     prior_system_readback: PriorSystemReadback | None = None
+    history_source_sha256: str | None = None
 
 
 def load_selection(path: Path, expected_sha256: str) -> Selection:
@@ -118,8 +121,26 @@ def load_selection(path: Path, expected_sha256: str) -> Selection:
     ) or source_identity() != digest_string(bindings.get("inspection_source_sha256")):
         raise ValueError("Reviewed inspection source or firmware profile differs")
     mode = document.get("inspection_mode", FULL_INSPECTION)
-    if mode not in (FULL_INSPECTION, SHORT_RETURN):
+    if mode not in (FULL_INSPECTION, SHORT_RETURN, PRE_UPDATE_HISTORY):
         raise ValueError("Unknown reviewed inspection mode")
+    history_source = None
+    history_bindings = {name for name in bindings if name.startswith("maintenance_history_")}
+    if mode == PRE_UPDATE_HISTORY:
+        from aspex_manager.maintenance_history import source_hashes
+
+        if (
+            document.get("maintenance_history_authorized") is not True
+            or document.get("physical_device_acceptance") is not False
+            or revision != 17818
+            or return_command != "c031"
+            or history_bindings != {HISTORY_SOURCE_BINDING}
+        ):
+            raise ValueError("Separate fixed-loader pre-update history permission required")
+        history_source = digest_string(bindings[HISTORY_SOURCE_BINDING])
+        if history_source != sha(canonical(source_hashes())):
+            raise ValueError("Maintenance history capture source differs from review")
+    elif "maintenance_history_authorized" in document or history_bindings:
+        raise ValueError("History permission belongs only to the explicit pre-update mode")
     original_digest = digest_string(bindings.get("original_sb_sha256"))
     prior_names = {name for name in bindings if name.startswith("prior_system_")}
     prior = None
@@ -149,6 +170,7 @@ def load_selection(path: Path, expected_sha256: str) -> Selection:
         "c031" if return_command is not None else None,
         str(mode),
         prior,
+        history_source,
     )
 
 
@@ -180,11 +202,22 @@ def validate_loader(
         "stock_updater_may_maintain_nand": True,
         "physical_device_acceptance": False,
     }
-    if selected.revision != 17818 or any(
-        type(record.get(key)) is not type(value) or record.get(key) != value
-        for key, value in expected.items()
-    ):
-        raise ValueError("Loading result differs from the reviewed loader, fixed image or USB port")
+    if selected.revision != 17818:
+        raise ValueError("Loading-result revision differs from the reviewed Rev17818 target")
+    for key, value in expected.items():
+        if type(record.get(key)) is not type(value) or record.get(key) != value:
+            if key == "usb_port_sha256":
+                raise ValueError(
+                    "USB connection path (usb_port_sha256) does not match this reviewed package. "
+                    "Manager has not sent updater commands. Keep the calculator connected and "
+                    "preserve the loading results; do not retry or change ports. / "
+                    "当前 USB 连接路径与审定包不符。Manager 尚未发送更新器命令。"
+                    "请保持连接并保留加载结果，勿重试或换口。"
+                )
+            raise ValueError(
+                f"Loading-result field '{key}' differs from this reviewed package / "
+                f"加载结果字段 {key} 与审定包不符"
+            )
     rom_path = digest_string(record.get("rom_path_sha256"))
     # The shipped Windows supervisor preserved the worker's CR, then appended
     # its own CRLF. Split only on LF so that legacy CRCRLF remains one event;
@@ -356,6 +389,7 @@ def run(
             directory.publish("loader-run.jsonl", loader_log)
         worker: WindowsReadWorker | None = None
         session: WindowsReadOnly | None = None
+        history_raw: bytes | None = None
         try:
             if load_selection(path, expected_sha256) != selected:
                 raise ValueError("The reviewed inspection selection changed before USB")
@@ -366,7 +400,33 @@ def run(
             if loaded is not None and endpoint.port_sha256 != loaded["usb_port_sha256"]:
                 raise ValueError("The original updater is not on the loader's physical USB port")
             session = WindowsReadOnly(endpoint, trace, api=worker, owner_check=backup_owner.check)
-            if selected.mode == SHORT_RETURN:
+            if selected.mode == PRE_UPDATE_HISTORY:
+                from aspex_manager.maintenance_history import capture as capture_history
+                from aspex_manager.maintenance_history import source_hashes
+                from migration.maintenance_history import MAX_ARTIFACT
+
+                history_raw = capture_history(session, selected.revision)
+                if not isinstance(history_raw, bytes) or not 0 < len(history_raw) <= MAX_ARTIFACT:
+                    raise ValueError("Invalid bounded maintenance history capture")
+                backup_owner.check()
+                if selected.history_source_sha256 != sha(canonical(source_hashes())):
+                    raise ValueError("History capture source changed before return")
+                result = {
+                    "schema": "aspex.windows.maintenance-history-capture.v1",
+                    "inspection_mode": PRE_UPDATE_HISTORY,
+                    "endpoint": asdict(session._endpoint),
+                    "storage_identity_sha256": sha(session._identity),
+                    "system_images_read_this_run": False,
+                    "write_permission": False,
+                    "device_writes_performed": False,
+                    "physical_device_acceptance": False,
+                    "update_authorized": False,
+                    "arm_performed": False,
+                    "host_media_write_commands": 0,
+                    "full_nand_backup": False,
+                    "updater_initialization_media_writes_excluded": False,
+                }
+            elif selected.mode == SHORT_RETURN:
                 result = _metadata_return_check(
                     session, selected, directory.publish, backup_owner.check
                 )
@@ -379,7 +439,18 @@ def run(
             session.close()
             session = None
             backup_owner.check()
-            trace.seal()
+            sealed = trace.seal()
+            if history_raw is not None:
+                backup_owner.check()
+                directory.publish("maintenance-history.json", history_raw)
+                result["maintenance_history"] = {
+                    "file": "maintenance-history.json",
+                    "bytes": len(history_raw),
+                    "sha256": sha(history_raw),
+                    "source_sha256": selected.history_source_sha256,
+                    "session_closed": True,
+                    "trace": sealed,
+                }
             result.update(
                 selection_sha256=selected.digest,
                 backup_raw_sha256=selected.raw_sha256,

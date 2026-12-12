@@ -12,9 +12,9 @@ from dataclasses import replace
 from pathlib import Path
 
 from finalizer.backup_inventory import ArchivedMember, CapturedInventory, VerifiedBackup
-from finalizer.container_backup import prepare
+from finalizer.container_backup import prepare, verify_existing
 from finalizer.inventory_plan import EOF_CLUSTER, Member, encode
-from migration.container_inventory import Inventory
+from migration.container_inventory import Inventory, write_export
 from migration.msc_format import canonical_json
 from migration.msc_v2_records import OUTER, decode_identity
 from tests.test_container_inventory import fat, medium
@@ -130,6 +130,39 @@ class ContainerBackup(unittest.TestCase):
                 self.assertIn("DIRECTRY/résumé.txt", [row["path"] for row in tree["entries"]])
             with self.assertRaises(FileExistsError):
                 prepare(backup, census, base / "recovery.zip")
+
+    def test_existing_archive_reopens_without_rewriting_or_recompressing(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            backup, census, _ = fixture(base)
+            archive = base / "recovery.zip"
+            created = prepare(backup, census, archive)
+            before = archive.read_bytes(), archive.stat().st_mtime_ns
+            self.assertEqual(verify_existing(backup, census, archive), created)
+            self.assertEqual((archive.read_bytes(), archive.stat().st_mtime_ns), before)
+            (backup.root / "fat" / "00000000.dat").write_bytes(b"other")
+            with self.assertRaises(ValueError):
+                verify_existing(backup, census, archive)
+
+    def test_valid_foreign_archive_and_modified_export_payload_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            backup, census, _ = fixture(base)
+            archive = base / "recovery.zip"
+            prepare(backup, census, archive)
+            raw = bytearray(census.active_container.read_bytes())
+            raw[-1] ^= 1
+            foreign = base / "foreign.zip"
+            write_export(foreign, Inventory(bytes(raw)))
+            with self.assertRaisesRegex(ValueError, "independently read"):
+                verify_existing(backup, census, foreign)
+            damaged = base / "damaged.zip"
+            with zipfile.ZipFile(archive) as source, zipfile.ZipFile(damaged, "w") as target:
+                for name in source.namelist():
+                    data = source.read(name)
+                    target.writestr(name, b"wrong" if name.startswith("files/") else data)
+            with self.assertRaisesRegex(ValueError, "file bytes"):
+                verify_existing(backup, census, damaged)
 
     def test_missing_extra_case_alias_and_kind_changes_rejected(self) -> None:
         for change in ("missing", "extra", "case", "duplicate", "kind"):

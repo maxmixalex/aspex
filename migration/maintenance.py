@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import struct
 import zlib
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from migration.maintenance_history import MaintenanceHistory
 
 from migration.snapshot import FileRecord, validate_inventory
 from runtime.tools.axf import parse
@@ -52,7 +56,10 @@ def intent_record(data: bytes, *, revision: int | None = None) -> dict[str, int 
 
 
 def inspect_maintenance_files(
-    files: tuple[FileRecord, ...], *, revision: int | None = None
+    files: tuple[FileRecord, ...],
+    *,
+    revision: int | None = None,
+    maintenance_history: MaintenanceHistory | None = None,
 ) -> dict[str, dict[str, object]]:
     """Classify exact names and bytes; recognition never selects a file to delete.
 
@@ -135,14 +142,24 @@ def inspect_maintenance_files(
                 ):
                     raise ValueError("Maintenance bank differs from its newest valid intent")
                 row["matched_intent"] = current[0]
+            historical = None
+            if current is None and maintenance_history is not None:
+                if revision is None or len(records) != 2:
+                    raise ValueError("Historical ownership requires a valid current intent pair")
+                historical = maintenance_history.match(item, revision, tuple(records.values()))
+                row["historical_intent"] = historical
             row.update(
                 recognized=True,
                 eligible_for_explicit_cleanup=not bool(item.attributes & 0x1D),
                 classification="maintenance-helper",
                 ownership_proof="AXDG-package-and-current-intent"
                 if current is not None
-                else "reserved-AXDG-package-only",
-                historical_journal_ownership_proven=current is not None,
+                else (
+                    "AXDG-package-and-preserved-historical-intent"
+                    if historical is not None
+                    else "reserved-AXDG-package-only"
+                ),
+                historical_journal_ownership_proven=current is not None or historical is not None,
                 app_version=metadata["app_version"],
                 requires_complete_external_archive=True,
                 requires_explicit_selection=True,

@@ -383,6 +383,8 @@ footer{padding:0 18px 22px}
 <input id="transaction-file" type="file" accept=".json,application/json" hidden onchange="chooseTransaction()">
 <button data-en="Open a saved operation" data-zh="打开已保存的操作" type="button" onclick="$('transaction-file').click()" class="quiet updater-action">打开已保存的操作</button>
 </div>
+<button data-en="Choose this connection's loading results" data-zh="选择本次连接的加载结果" type="button" onclick="$('loader-folder').click()" class="quiet updater-action">选择本次连接的加载结果</button>
+<p data-en="For a package using the factory-program loader, choose its completed run folder from this uninterrupted USB connection. A saved receipt does not prove that the calculator is still in the same RAM session. After disconnection or a power cycle, stop and follow the package instructions." data-zh="安装包使用原厂程序加载器时，请选择本次持续连接期间已完成的加载结果文件夹。旧回执不能证明计算器仍处于同一次内存会话；若已断开或重新上电，请停止并按随包说明处理。" class="note">安装包使用原厂程序加载器时，请选择本次持续连接期间已完成的加载结果文件夹。旧回执不能证明计算器仍处于同一次内存会话；若已断开或重新上电，请停止并按随包说明处理。</p>
 <details class="advanced" id="updater-settings">
 <summary data-en="Advanced package and operation details" data-zh="安装包与操作的高级详情" >安装包与操作的高级详情</summary>
 <div class="detail-body">
@@ -443,7 +445,7 @@ footer{padding:0 18px 22px}
 </div>
 </div>
 </div>
-<p data-en="The complete physical-device process is still awaiting acceptance. These actions do not start or close the factory update program. Follow the supplied connection instructions and retain all backups and saved operations." data-zh="真实设备的完整流程仍待验收。这些操作不会启动或退出原厂更新程序。请按随包说明连接，并保留全部备份与已保存的操作。" class="notice">真实设备的完整流程仍待验收。这些操作不会启动或退出原厂更新程序。请按随包说明连接，并保留全部备份与已保存的操作。</p>
+<p data-en="Follow the supplied loader instructions. A package explicitly selecting return can send one factory return request only after all three system copies are verified. Keep USB connected until the normal Home screen appears. An exited USB process or accepted request alone does not confirm that it is safe to disconnect; do not repeat an uncertain return." data-zh="请按随包加载说明操作。明确选择返回流程的安装包，只会在三份系统副本全部核验后请求一次原厂返回。请保持 USB 连接直到正常主界面出现；USB 工作进程已退出或请求被接受，本身不代表可以安全拔线，结果不明时不要重发。" class="notice">请按随包加载说明操作。明确选择返回流程的安装包，只会在三份系统副本全部核验后请求一次原厂返回。请保持 USB 连接直到正常主界面出现；USB 工作进程已退出或请求被接受，本身不代表可以安全拔线，结果不明时不要重发。</p>
 </section>
 </div>
 <div id="view-recovery" class="view ordinary-only" hidden>
@@ -602,7 +604,7 @@ footer{padding:0 18px 22px}
 const token='__ASPEX_TOKEN__';
 const $=id=>document.getElementById(id);
 let packageData=null,inspectionResultData=null,loaderEvidence=null,model=false,lastJob='',busy=false,kitPrefilled=false,deploymentPrefilled=false;
-let currentView='connection',inspectionMode=false,shortReturnMode=false,dataBackupMode=false,lastState=null,localMessage=null,polling=false,lastFilesSignature='';
+let currentView='connection',inspectionMode=false,shortReturnMode=false,historyMode=false,dataBackupMode=false,lastState=null,localMessage=null,polling=false,lastFilesSignature='';
 let language='en';
 try{language=localStorage.getItem('aspex-manager-language')||(navigator.language.toLowerCase().startsWith('zh')?'zh':'en')}catch{language=navigator.language.toLowerCase().startsWith('zh')?'zh':'en'}
 if(!['en','zh'].includes(language))language='en';
@@ -750,7 +752,7 @@ async function chooseLoaderFolder(){
   const receipt=files.filter(file=>file.name==='load-receipt.json'),log=files.filter(file=>file.name==='run.jsonl');
   if(files.length!==2||receipt.length!==1||log.length!==1||receipt[0].webkitRelativePath.split('/').length!==2||log[0].webkitRelativePath.split('/').length!==2||!receipt[0].size||receipt[0].size>65536||!log[0].size||log[0].size>8*1024*1024){setLocalMessage('Choose the completed loader run folder containing only load-receipt.json and run.jsonl.','请选择加载器已完成的运行文件夹，其中应包含 load-receipt.json 和 run.jsonl 两个文件。');return}
   function encoded(file){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(Error('The loading-result file could not be read'));reader.readAsDataURL(file)})}
-  try{const data=await Promise.all([encoded(receipt[0]),encoded(log[0])]);loaderEvidence={loader_receipt:data[0],loader_log:data[1]};setLocalMessage(dataBackupMode?'Loading results selected. Create the complete backup to check the reviewed loader and the same USB port.':shortReturnMode?'Loading results selected. Choose Check metadata and request return; the reviewed loader and same USB port are checked first.':'Loading results selected. Read and save system images to check the reviewed loader and the same USB port.',dataBackupMode?'已选中加载结果。点击“创建完整备份”后，会先核对审定的加载器与同一 USB 端口。':shortReturnMode?'已选中加载结果。点击“检查元数据并请求返回”，会先核对审定的加载器与同一 USB 端口。':'已选中加载结果。点击“读取并保存系统映像”后，会先核对审定的加载器与同一 USB 端口。');if(lastState)renderState(lastState)}
+  try{const data=await Promise.all([encoded(receipt[0]),encoded(log[0])]);loaderEvidence={loader_receipt:data[0],loader_log:data[1]};setLocalMessage('Loading results selected for this uninterrupted USB connection. The selected task will check the reviewed loader and same port before opening the updater.','已选择本次持续连接的加载结果。任务会在打开更新器前核对审定的加载器及同一端口。');if(lastState)renderState(lastState)}
   catch(e){showError(e.message)}finally{$('loader-folder').value=''}
 }
 function inspectUpdater(){action('updater-inspect',loaderEvidence||{})}
@@ -779,13 +781,14 @@ function chooseTransaction(){
   reader.onerror=()=>setLocalMessage('The saved operation could not be read.','无法读取已保存的操作文件。');reader.readAsDataURL(file);
 }
 function newTransaction(){action('updater-new')}
-function updater(actionName){action(actionName,{config:$('updater-config').value,admission:$('updater-admission').value,admission_sha256:$('updater-admission-hash').value,backup:$('updater-backup').value,journal:$('updater-journal').value,trace:$('updater-trace').value,job_sha256:$('updater-job-hash').value,kit:$('lifecycle-kit').value,kit_sha256:$('lifecycle-digest').value,user_archive:$('lifecycle-backup').value,usb_output:$('lifecycle-proof').value})}
+function updater(actionName){action(actionName,{...(!actionName.startsWith('restoration-')?(loaderEvidence||{}):{}),config:$('updater-config').value,admission:$('updater-admission').value,admission_sha256:$('updater-admission-hash').value,backup:$('updater-backup').value,journal:$('updater-journal').value,trace:$('updater-trace').value,job_sha256:$('updater-job-hash').value,kit:$('lifecycle-kit').value,kit_sha256:$('lifecycle-digest').value,user_archive:$('lifecycle-backup').value,usb_output:$('lifecycle-proof').value})}
 function manage(){const operation=$('operation').value;const raw=$('app-id').value;action('manage',{operation,app_id:operation.startsWith('app-')&&raw?Number(raw):null})}
 async function input(data){try{await post('/api/input',data)}catch(e){showError(e.message)}}
 function key(k){if(!busy)input({kind:'key',key:k})}function button(name){if(!busy)input({kind:'button',name})}
 function panelClick(e){if(busy)return;const image=e.currentTarget,r=image.getBoundingClientRect();input({kind:'click',x:Math.floor((e.clientX-r.left)*image.naturalWidth/r.width),y:Math.floor((e.clientY-r.top)*image.naturalHeight/r.height)})}
 function applyResult(s){
   const v=s.job.result;if(!v)return;
+  if(v.updater_exit_command_accepted===true)loaderEvidence=null;
   if(s.job.action==='inspect'){
     const box=$('package-info');box.hidden=false;box.replaceChildren();
     const title=document.createElement('strong');title.textContent=v.name;
@@ -830,21 +833,22 @@ function renderFiles(job){
   files.forEach(([key,path])=>{const card=document.createElement('div');card.className='saved-file';const top=document.createElement('div');top.className='saved-file-top';const label=document.createElement('span');label.textContent=choose(...(FILE_LABELS[key]||['Saved output','已保存输出']));const copy=document.createElement('button');copy.type='button';copy.textContent=choose('Copy path','复制路径');copy.setAttribute('aria-label',choose('Copy ','复制')+label.textContent);copy.onclick=()=>copyPath(path);const value=document.createElement('code');value.textContent=path;top.append(label,copy);card.append(top,value);host.append(card)});
 }
 function renderState(s){
-  const job=s.job;model=s.mode==='emulator';inspectionMode=Boolean(s.inspection_selected);shortReturnMode=inspectionMode&&s.inspection_mode==='short-metadata-return';dataBackupMode=Boolean(s.data_backup_selected);const restrictedMode=inspectionMode||dataBackupMode;
+  const job=s.job;model=s.mode==='emulator';inspectionMode=Boolean(s.inspection_selected);shortReturnMode=inspectionMode&&s.inspection_mode==='short-metadata-return';historyMode=inspectionMode&&s.inspection_mode==='pre-update-history';dataBackupMode=Boolean(s.data_backup_selected);const restrictedMode=inspectionMode||dataBackupMode;
   document.body.classList.remove('loading');document.body.classList.toggle('model',model);document.body.classList.toggle('inspection-mode',restrictedMode);document.body.classList.toggle('data-backup-mode',dataBackupMode);
   $('mode').textContent=model?choose('Model environment','模型环境'):restrictedMode?choose('Selected read-only task','已选只读任务'):choose('Windows USB · Preview','Windows USB · 预览');
   busy=job.state==='running';const blocked=Boolean(job.restart_required);
   $('uninstall-program-selection').textContent=s.finalizer_program_selected?choose('Reviewed program selected; device permission remains separate.','已选定审定程序，设备操作仍需单独许可。'):choose('No independently reviewed uninstall program is selected.','尚未选择独立审定的卸载程序。');
-  $('inspection-title').textContent=shortReturnMode?choose('Check the factory return request','原厂返回短验证'):choose('Check the factory update program','原厂更新程序只读检查');
-  $('inspection-purpose').textContent=shortReturnMode?choose('Check metadata, then request return once','核对元数据，再请求一次返回'):choose('Read and preserve the evidence','读取并保留检查资料');
-  $('inspection-scope').textContent=shortReturnMode?choose('The three system images were already read and independently checked. This task keeps those earlier results bound to the reviewed launcher, checks current metadata twice on the same connection, and sends one return request. It does not reread the system images.','三份系统映像此前已完整读回并独立核验。本任务绑定这些已有证据，在同一连接上核对两次本次元数据，再请求一次返回，不重新读取系统映像。'):choose('Keep Manager open and the calculator connected while all three actual system images are saved. Each copy is checked separately; differences are preserved for review.','检查时请保持 Manager 运行、计算器连接。三份实际系统映像会分别保存与校验；发现差异也会保留供审核。');
-  $('inspection-start').textContent=shortReturnMode?choose('Check metadata and request return','检查元数据并请求返回'):choose('Read and save system images','读取并保存系统映像');
-  $('inspection-return-note').textContent=shortReturnMode?choose('Use the fresh loader results from this uninterrupted connection. Keep Manager and USB connected while waiting for the original Home screen. Do not repeat a failed or uncertain request.','请选择本次持续连接期间新生成的加载结果。保持 Manager 和 USB 连接，等待原厂主界面；失败或结果不明时不要重发。'):choose('Follow the supplied loader and return instructions. An accepted return request alone does not establish that the original Home screen has appeared.','请按随包加载及返回说明操作。返回请求被接受，不等于已经显示原厂主界面。');
+  $('inspection-title').textContent=historyMode?choose('Save maintenance history before update','更新前保存维护历史'):shortReturnMode?choose('Check the factory return request','原厂返回短验证'):choose('Check the factory update program','原厂更新程序只读检查');
+  $('inspection-purpose').textContent=historyMode?choose('Preserve existing maintenance records and archive program','保留当前维护记录及配套归档程序'):shortReturnMode?choose('Check metadata, then request return once','核对元数据，再请求一次返回'):choose('Read and preserve the evidence','读取并保留检查资料');
+  $('inspection-scope').textContent=historyMode?choose('For an existing maintenance setup, run this task before replacing the archive program. A first deployment does not need an empty history record. It independently reads the current maintenance records and their linked program, then requests return once. It does not update or arm them, and is not a complete data backup.','已有维护程序时，请在替换它前执行；首次部署无需生成空的历史记录。本任务独立读取当前维护记录及其配套程序，随后请求一次返回；不会更新或启用它们，也不能代替完整数据备份。'):shortReturnMode?choose('The three system images were already read and independently checked. This task keeps those earlier results bound to the reviewed launcher, checks current metadata twice on the same connection, and sends one return request. It does not reread the system images.','三份系统映像此前已完整读回并独立核验。本任务绑定这些已有证据，在同一连接上核对两次本次元数据，再请求一次返回，不重新读取系统映像。'):choose('Keep Manager open and the calculator connected while all three actual system images are saved. Each copy is checked separately; differences are preserved for review.','检查时请保持 Manager 运行、计算器连接。三份实际系统映像会分别保存与校验；发现差异也会保留供审核。');
+  $('inspection-start').textContent=historyMode?choose('Save maintenance history','保存维护历史'):shortReturnMode?choose('Check metadata and request return','检查元数据并请求返回'):choose('Read and save system images','读取并保存系统映像');
+  $('inspection-return-note').textContent=(shortReturnMode||historyMode)?choose('Use the fresh loader results from this uninterrupted connection. Keep Manager and USB connected while waiting for the original Home screen. Do not repeat a failed or uncertain request.','请选择本次持续连接期间新生成的加载结果。保持 Manager 和 USB 连接，等待原厂主界面；失败或结果不明时不要重发。'):choose('Follow the supplied loader and return instructions. An accepted return request alone does not establish that the original Home screen has appeared.','请按随包加载及返回说明操作。返回请求被接受，不等于已经显示原厂主界面。');
   $('inspection-loader-select').disabled=$('inspection-start').disabled=!s.inspection_available||busy||blocked;
   $('data-backup-loader-select').disabled=!s.data_backup_available||busy||blocked;
   $('data-backup-start').disabled=!s.data_backup_available||!loaderEvidence||busy||blocked;
   $('data-backup-start').textContent=s.data_backup_cleanup_selected?choose('Create backup and removal preparation files','创建备份及卸载准备文件'):choose('Create complete backup','创建完整备份');
   $('data-backup-selection').textContent=s.data_backup_cleanup_selected?choose('The reviewed launcher also selected the installed image and qualified removal program. Only local preparation files will be created.','审定启动器还已选定当前安装映像与合格的卸载程序；本次只生成电脑端准备文件。'):choose('This launcher creates the complete backup only.','本启动器仅创建完整备份。');
+  if(s.data_backup_history_selected)$('data-backup-selection').textContent+=choose(' The reviewed launcher also selected the saved maintenance history. It will be checked against this capture before removal preparation.',' 审定启动器还已选好此前保存的维护历史；生成卸载准备文件前，会将它与本次独立读取结果核对。');
   $('close-manager').disabled=busy||Boolean(job.restart_required&&!job.worker_exit_confirmed);
   $('worker-check').hidden=!job.waiting_for_worker_exit;
   document.querySelectorAll('.updater-action').forEach(b=>b.disabled=model||busy||blocked||restrictedMode);
@@ -868,9 +872,9 @@ function renderState(s){
       :choose(' Follow the supplied return instructions and preserve the connection and saved files.',' 请按随包返回说明操作，保留连接与已保存文件。');
   }
   else if(job.state==='completed'&&job.action==='updater-inspect'){
-    message=job.result?.updater_exit_command_accepted===true
+    message=(historyMode?choose('The maintenance-history file is saved in the result folder. Keep it for the later update and cleanup. ','维护历史已保存到结果目录，请保留用于后续更新及清理。'):'')+(job.result?.updater_exit_command_accepted===true
       ?choose('The original return request was accepted. Keep USB connected until the calculator shows its normal Home screen, then report the result. If it does not return, preserve the files and connection; do not repeat the request.','原厂返回请求已被接受。请保持 USB 连接，等待计算器显示正常主界面并反馈结果。若未返回，请保留文件和连接，不要重复操作。')
-      :completedMessage(job.action);
+      :completedMessage(job.action));
     if(job.result?.complete===false)message+=choose(' Some copies could not be fully captured; review the saved headers and trace.',' 部分副本未能完整采集，请审核已保存的头部和日志。');
   }
   else message=explain(job.result?.next_step||job.message,job.state,job.action);

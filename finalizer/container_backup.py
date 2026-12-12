@@ -67,12 +67,7 @@ def _match_tree(backup: VerifiedBackup, inventory: Inventory) -> str:
     return digest.hexdigest()
 
 
-def prepare(backup: VerifiedBackup, census: CapturedInventory, output: Path) -> dict[str, object]:
-    """Export only a fully matched independent C013 container; grant no mutation."""
-    if output.exists() or output.is_symlink():
-        raise FileExistsError("Choose a new container recovery ZIP")
-    if output.resolve().is_relative_to(backup.root.resolve()):
-        raise ValueError("Keep container recovery outside the immutable logical backup")
+def _inspect(backup: VerifiedBackup, census: CapturedInventory) -> tuple[Inventory, str]:
     summary = census.summary
     encoded = encode(census.roots, tree=census.tree)
     if (
@@ -116,6 +111,16 @@ def prepare(backup: VerifiedBackup, census: CapturedInventory, output: Path) -> 
     if inventory.header["sectors"] != int_value(native["active_sectors"]):
         raise ValueError("Container geometry differs from the archived shared volume")
     manifest_hash = _match_tree(backup, inventory)
+    return inventory, manifest_hash
+
+
+def prepare(backup: VerifiedBackup, census: CapturedInventory, output: Path) -> dict[str, object]:
+    """Export only a fully matched independent C013 container; grant no mutation."""
+    if output.exists() or output.is_symlink():
+        raise FileExistsError("Choose a new container recovery ZIP")
+    if output.resolve().is_relative_to(backup.root.resolve()):
+        raise ValueError("Keep container recovery outside the immutable logical backup")
+    inventory, manifest_hash = _inspect(backup, census)
     exported = write_export(output, inventory)
     reopened = verify_export(output)
     size, digest = hash_file(output)
@@ -125,14 +130,52 @@ def prepare(backup: VerifiedBackup, census: CapturedInventory, output: Path) -> 
         if key not in ("archive_bytes", "archive_sha256")
     } or (size, digest) != (exported["archive_bytes"], exported["archive_sha256"]):
         raise ValueError("Published container recovery failed independent reopening")
+    return _result(backup, census, output, reopened, manifest_hash, size, digest)
+
+
+def verify_existing(
+    backup: VerifiedBackup, census: CapturedInventory, archive: Path
+) -> dict[str, object]:
+    """Reopen an existing full export without replacing its exact ZIP identity."""
+    inventory, manifest_hash = _inspect(backup, census)
+    before = hash_file(archive)
+    reopened = verify_export(archive)
+    manifest = inventory.manifest()
+    expected = {
+        "schema": "aspex.container-export-verification.v1",
+        "verified": True,
+        "container": inventory.header,
+        "inventory_sha256": hashlib.sha256(
+            (json.dumps(manifest, indent=2) + "\n").encode()
+        ).hexdigest(),
+        "files": manifest["files"],
+        "directories": manifest["directories"],
+        "unreferenced_allocated_clusters": list(inventory.orphans),
+        "raw_container_and_every_file_reopened": True,
+        "deletion_authorized": False,
+    }
+    if reopened != expected or hash_file(archive) != before:
+        raise ValueError("Existing export differs from the independently read full container")
+    return _result(backup, census, archive, reopened, manifest_hash, *before)
+
+
+def _result(
+    backup: VerifiedBackup,
+    census: CapturedInventory,
+    archive: Path,
+    reopened: dict[str, object],
+    manifest_hash: str,
+    size: int,
+    digest: str,
+) -> dict[str, object]:
     return {
         **reopened,
-        "archive": str(output.resolve(strict=True)),
+        "archive": str(archive.resolve(strict=True)),
         "archive_bytes": size,
         "archive_sha256": digest,
         "backup_receipt_sha256": backup.receipt_sha256,
         "logical_fat_manifest_sha256": manifest_hash,
-        "native_inventory_sha256": summary["inventory_sha256"],
+        "native_inventory_sha256": census.summary["inventory_sha256"],
         "container_source": "independent-original-updater-logical-read",
         "active_self_exclusion_used_as_raw_backup": False,
         "complete_logical_tree_matches_container": True,

@@ -15,6 +15,7 @@ from aspex_manager.recovery import bounded_file
 from finalizer.backup_inventory import from_verified
 from finalizer.windows_output import UnconfirmedWorkerExitError
 from firmware.compatibility import profile_path
+from migration.maintenance_history import MAX_ARTIFACT, load_history
 from migration.resource_ownership import RESOURCE_NAMES
 from tools.json_data import decode_object, int_value, object_value
 from tools.model_deploy_journal import canonical, sha
@@ -33,6 +34,8 @@ SOURCE_FILES = tuple(
             *inspection.SOURCE_FILES,
             "aspex_manager/original_data_backup.py",
             "aspex_manager/native_backup.py",
+            "aspex_manager/maintenance_history.py",
+            "migration/maintenance_history.py",
             "tools/windows_data_volume.py",
             "tools/windows_archive.py",
             "finalizer/backup_inventory.py",
@@ -105,6 +108,7 @@ def source_identity() -> str:
 class Selection:
     updater: inspection.Selection
     archive_receipt_sha256: str
+    history_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -146,16 +150,57 @@ def select_cleanup(
     )
 
 
+@dataclass(frozen=True)
+class HistorySelection:
+    path: Path
+    sha256: str
+
+    def check(self) -> None:
+        if sha(bounded_file(self.path, MAX_ARTIFACT)) != self.sha256:
+            raise ValueError("Selected maintenance history changed")
+
+
+def select_history(
+    selected: Selection,
+    cleanup: CleanupSelection | None,
+    history_path: Path | None,
+    expected_history_sha256: str | None,
+) -> HistorySelection | None:
+    """Require an explicit artifact and independent reviewed permit binding."""
+    if history_path is None and expected_history_sha256 is None:
+        if selected.history_sha256 is not None:
+            raise ValueError("Explicitly select the maintenance history bound by this permit")
+        return None
+    if history_path is None or expected_history_sha256 is None or cleanup is None:
+        raise ValueError(
+            "Maintenance history requires its path, independent SHA and cleanup selection"
+        )
+    expected = digest_string(expected_history_sha256)
+    if selected.history_sha256 is None or expected != selected.history_sha256:
+        raise ValueError(
+            "Maintenance history is not authorized by this reviewed data-backup permit"
+        )
+    if history_path.is_symlink() or not history_path.is_file():
+        raise ValueError("Maintenance history must be an explicit regular file")
+    history = HistorySelection(history_path.resolve(strict=True), expected)
+    history.check()
+    return history
+
+
 def prepare_cleanup(
     selected: CleanupSelection,
     captured: native_backup.NativeBackup,
     original_backup: Path,
     output: Path,
+    *,
+    history: HistorySelection | None = None,
 ) -> dict[str, object]:
     """Pass this operation's actual capture to local preparation, never saved JSON."""
     program = selected.program
 
     def check_selection() -> None:
+        if history is not None:
+            history.check()
         if (
             uninstall_program.select(program.path, program.review_sha256) != program
             or sha(bounded_file(selected.installed_image, initial_cleanup.MAX_IMAGE_BYTES))
@@ -164,6 +209,16 @@ def prepare_cleanup(
             raise ValueError("Selected cleanup program or installed image changed")
 
     check_selection()
+    historical = (
+        load_history(
+            history.path,
+            history.sha256,
+            revision=captured.backup.revision,
+            census_summary=captured.census.summary,
+        )
+        if history is not None
+        else None
+    )
     transaction = uuid.uuid4()
     names = {member.name for member in captured.census.roots}
     resources = [name for name in RESOURCE_NAMES if name.encode("utf-16le") in names]
@@ -177,12 +232,13 @@ def prepare_cleanup(
         component=program.component,
         recovery_nand=original / f"Rev{captured.backup.revision}.bin",
         selected_resources=resources,
+        maintenance_history=historical,
         transaction=transaction.bytes,
         boot_sequence=1,
         output=output,
     )
     check_selection()
-    return {
+    result: dict[str, object] = {
         "preparation": prepared,
         "directory": str(output.resolve()),
         "program_sha256": program.program_sha256,
@@ -195,6 +251,9 @@ def prepare_cleanup(
         "files_only": True,
         "separate_deployment_admission_required": True,
     }
+    if history is not None:
+        result["maintenance_history"] = {"path": str(history.path), "sha256": history.sha256}
+    return result
 
 
 def load_selection(path: Path, expected_sha256: str) -> Selection:
@@ -220,6 +279,15 @@ def load_selection(path: Path, expected_sha256: str) -> Selection:
         or digest_string(bindings.get("data_backup_source_sha256")) != source_identity()
     ):
         raise ValueError("Data-backup source or exact original profile differs from review")
+    history_authorized = document.get("maintenance_history_authorized", False)
+    history_binding = bindings.get("maintenance_history_sha256")
+    if type(history_authorized) is not bool:
+        raise ValueError("Maintenance-history permission must be explicit")
+    history_sha = None
+    if history_authorized:
+        history_sha = digest_string(history_binding)
+    elif history_binding is not None:
+        raise ValueError("A history digest alone does not authorize its consumption")
     returned = document.get("return_command")
     if returned not in (None, "c031"):
         raise ValueError("Only an explicitly selected fixed C031 return is supported")
@@ -233,7 +301,7 @@ def load_selection(path: Path, expected_sha256: str) -> Selection:
         digest_string(bindings.get("fixed_updater_loader_sha256")),
         "c031" if returned is not None else None,
     )
-    return Selection(updater, digest_string(bindings.get("v4_archive_receipt_sha256")))
+    return Selection(updater, digest_string(bindings.get("v4_archive_receipt_sha256")), history_sha)
 
 
 def wait_for_retained_exit(error: UnconfirmedWorkerExitError) -> None:
@@ -278,6 +346,8 @@ def run(
     finalizer_program: Path | None = None,
     finalizer_review_sha256: str | None = None,
     all_aspex_resources: bool = False,
+    history_path: Path | None = None,
+    expected_history_sha256: str | None = None,
 ) -> dict[str, object]:
     """Read only after independent admission; publish success after confirmed close."""
     if ownership._RETAINED_DEPLOYMENTS:
@@ -290,10 +360,13 @@ def run(
         all_aspex_resources,
         selected.updater.revision,
     )
+    history = select_history(selected, cleanup, history_path, expected_history_sha256)
     loaded = inspection.validate_loader(selected.updater, loader_receipt, loader_log)
     if loaded is None:
         raise ValueError("The separately reviewed fixed-loader result is required")
-    inputs = (original_backup.resolve(), archive.resolve())
+    inputs: tuple[Path, ...] = (original_backup.resolve(), archive.resolve())
+    if history is not None:
+        inputs += (history.path,)
     outputs = (output.resolve(), trace_path.resolve())
     if (
         any(
@@ -330,6 +403,8 @@ def run(
         def check_owners() -> None:
             check_retained_owners()
             archive_owner.check()
+            if history is not None:
+                history.check()
 
         worker: WindowsReadWorker | None = None
         session: WindowsReadOnly | None = None
@@ -387,7 +462,7 @@ def run(
             }
             if cleanup is not None:
                 result["cleanup_preparation"] = prepare_cleanup(
-                    cleanup, captured, original_backup, output / "cleanup"
+                    cleanup, captured, original_backup, output / "cleanup", history=history
                 )
                 check_owners()
             directory.publish("result.json", canonical(result))

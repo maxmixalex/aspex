@@ -101,6 +101,63 @@ class LoaderReceiptTests(unittest.TestCase):
             ):
                 inspection.validate_loader(choice, left, right)
 
+    def test_receipt_mismatch_reports_the_exact_field_without_relaxing_types(self) -> None:
+        selected, receipt, events = evidence()
+        for field, value in (
+            ("loader_sha256", "f" * 64),
+            ("sb_sha256", "f" * 64),
+            ("sb_bytes", True),
+            ("port_scheme", "unreviewed"),
+            ("worker_exit_code", False),
+            ("updater_cdbs_sent", False),
+            ("rom_status_accepted", 1),
+            ("worker_exit_observed", None),
+        ):
+            raw, log = encoded({**receipt, field: value}, events)
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, field):
+                inspection.validate_loader(selected, raw, log)
+        raw, log = encoded(receipt, events)
+        with self.assertRaisesRegex(ValueError, "revision"):
+            inspection.validate_loader(replace(selected, revision=19148), raw, log)
+
+    def test_moved_rom_port_is_diagnosed_before_manager_opens_any_worker(self) -> None:
+        selected, receipt, events = evidence()
+        # Match the observed failure shape: the fixed loader/image and port
+        # algorithm agree, but both ROM result records name another connection.
+        moved_port = "f" * 64
+        changed = copy.deepcopy(events)
+        for event in changed:
+            if event.get("event") == "result":
+                event["usb_port_sha256"] = moved_port
+        raw, log = encoded({**receipt, "usb_port_sha256": moved_port}, changed)
+        self.assertEqual(decode_object(raw)["log_sha256"], sha(log))
+        with (
+            patch.object(inspection, "load_selection", return_value=selected),
+            patch.object(inspection, "require_windows") as windows,
+            patch.object(inspection, "open_backup") as backup,
+            patch.object(inspection, "WindowsReadWorker") as reader,
+            patch.object(inspection, "WindowsReturnWorker") as returned,
+            self.assertRaisesRegex(ValueError, "USB connection path") as failure,
+        ):
+            inspection.run(
+                Path("permit"),
+                "a" * 64,
+                Path("backup"),
+                Path("output"),
+                Path("trace"),
+                loader_receipt=raw,
+                loader_log=log,
+            )
+        message = str(failure.exception)
+        self.assertIn("usb_port_sha256", message)
+        self.assertIn("Manager has not sent updater commands", message)
+        self.assertIn("Keep the calculator connected", message)
+        self.assertIn("preserve the loading results", message)
+        windows.assert_not_called()
+        backup.assert_not_called()
+        reader.assert_not_called()
+        returned.assert_not_called()
+
     def test_all_receipt_bindings_and_last_supervised_exit_are_checked(self) -> None:
         selected, receipt, events = evidence()
         for field, value in (

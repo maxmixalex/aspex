@@ -25,6 +25,10 @@ SOURCE_FILES = (
     "firmware/build_image.py",
     "aspex_manager/ownership.py",
     "aspex_manager/deployment.py",
+    "aspex_manager/inspection.py",
+    "aspex_manager/original_data_backup.py",
+    "tools/windows_updater_inspection.py",
+    "tools/windows_updater_return.py",
     "aspex_manager/restoration.py",
     "tools/windows_archive.py",
     "migration/msc_archive.py",
@@ -116,6 +120,20 @@ class Admission:
             raise ValueError("Physical firmware profile differs")
         if not re.fullmatch(r"[0-9a-f]{16}", str_value(document.get("nand_id"))):
             raise ValueError("Exact NAND identity required")
+        fixed_names = {key for key in bindings if key.startswith("fixed_updater_")}
+        command = document.get("return_command")
+        if command is not None:
+            from aspex_manager.inspection import FIXED_UPDATER_SHA256
+
+            if (
+                command != "c031"
+                or revision != 17818
+                or fixed_names != {"fixed_updater_loader_sha256", "fixed_updater_sb_sha256"}
+                or bindings["fixed_updater_sb_sha256"] != FIXED_UPDATER_SHA256
+            ):
+                raise ValueError("A fixed Rev17818 loader and SRAM image are required for C031")
+        elif fixed_names:
+            raise ValueError("Fixed-loader scope requires an independently selected C031 return")
         kind = document.get("backup_kind", "reader-two-pass")
         if kind == "reader-two-pass":
             if not re.fullmatch(r"[0-9a-f]{32}", str_value(document.get("reader_build_id"))):
@@ -131,6 +149,35 @@ class Admission:
         else:
             raise ValueError("Unknown backup provenance")
         return document
+
+    def loader_evidence(
+        self,
+        endpoint: Endpoint,
+        bindings: dict[str, str],
+        receipt: bytes | None,
+        log: bytes | None,
+    ) -> dict[str, object] | None:
+        """Verify actual loader files, without claiming a RAM-session nonce."""
+        document = self.inspect(endpoint, bindings)
+        if document.get("return_command") is None:
+            if receipt is not None or log is not None:
+                raise ValueError("This admission has no fixed-loader evidence scope")
+            return None
+        from aspex_manager.inspection import Selection, validate_loader
+
+        # validate_loader uses the reviewed revision, port and loader identity.
+        # The base image remains the deployment base, not a claimed loader input.
+        selection = Selection(
+            Path("physical-deployment-admission"),
+            self.expected_sha256,
+            int_value(document["revision"]),
+            endpoint.port_sha256,
+            bindings["backup_raw_sha256"],
+            bindings["base_sha256"],
+            loader_sha256=bindings["fixed_updater_loader_sha256"],
+            return_command="c031",
+        )
+        return validate_loader(selection, receipt, log)
 
     def deployment(self, endpoint: Endpoint, job: BoundJob) -> None:
         record = decode_object(job.data)

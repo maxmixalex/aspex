@@ -24,7 +24,12 @@ from tools.windows_backup import BackupOwner
 from tools.windows_deploy_admission import Admission
 from tools.windows_existing_backup import bind_restore_to_job
 from tools.windows_updater import Endpoint, ReadApi, read_command
-from tools.windows_updater_transaction import WindowsTransactionWorker, WriteIntent
+from tools.windows_updater_transaction import (
+    RETURN_MARKER,
+    WindowsTransactionWorker,
+    WriteIntent,
+    return_record,
+)
 from tools.windows_updater_worker import WindowsReadWorker
 
 
@@ -220,8 +225,11 @@ def prepare(
     trace: EventJournal,
     *,
     restore_archive: RestoreArchive | None = None,
+    loader_receipt: bytes | None = None,
+    loader_log: bytes | None = None,
 ) -> dict[str, object]:
     selected = admission.inspect(endpoint, bindings)
+    admission.loader_evidence(endpoint, bindings, loader_receipt, loader_log)
     if selected["operation"] != "inspect-system-replicas" or "job_sha256" in selected:
         raise ValueError("Separate read admission required")
     if sha(base) != bindings["base_sha256"] or sha(target) != bindings["target_sha256"]:
@@ -304,11 +312,19 @@ def deploy(
     trace: EventJournal,
     *,
     restore_archive: RestoreArchive | None = None,
+    loader_receipt: bytes | None = None,
+    loader_log: bytes | None = None,
 ) -> dict[str, object]:
+    if RETURN_MARKER in journal.directory.names():
+        raise ValueError(
+            "A return attempt is already reserved for this operation; do not repeat it. "
+            "Keep the transaction and confirm the calculator state."
+        )
     admission.deployment(endpoint, journal.job)
     document = decode_object(journal.job.data)
     bindings = {key: str_value(value) for key, value in object_value(document["bindings"]).items()}
     selected = admission.inspect(endpoint, bindings)
+    loaded = admission.loader_evidence(endpoint, bindings, loader_receipt, loader_log)
     saved = _backup(backup, selected, bindings)
     check = restoration_guard(
         backup,
@@ -333,9 +349,47 @@ def deploy(
     except BaseException:
         worker.abort()
         raise
+    returned: dict[str, object] = {}
     try:
         execute(host, journal)
         host.finish()
+        check()
+        if selected.get("return_command") == "c031":
+            if loaded is None:
+                raise ValueError("The completed deployment lacks its actual fixed-loader result")
+            marker = return_record(admission, journal, endpoint)
+            journal.directory.publish(RETURN_MARKER, marker)
+            host.check()
+            request = {
+                "kind": "windows-deployment-return",
+                "cdb_hex": (b"\xc0\x31" + bytes(14)).hex(),
+                "requested_bytes": 0,
+                "direction": "IN",
+                "marker_sha256": sha(marker),
+            }
+            trace.append("transactions", [{**request, "phase": "issued"}])
+            assert host.handle is not None
+            # No later command can reuse this transport, including on an unknown reply.
+            host.failed = True
+            worker.return_to_stock(host.handle)
+            host.handle = None
+            trace.append("transactions", [{**request, "phase": "accepted"}])
+            returned = {
+                "updater_exit_command_accepted": True,
+                "updater_exit_cdb": request["cdb_hex"],
+                "updater_exit_worker_closed": True,
+                "updater_exit_verified": False,
+                "normal_stock_restart_verified": False,
+                "safe_to_disconnect_established": False,
+                "terminal_return_marker_sha256": sha(marker),
+                "next_step": (
+                    "The system copies were verified and the original return request was accepted. "
+                    "Keep USB connected until the calculator shows its normal Home screen. "
+                    "If it does not return, preserve the files and connection; do not repeat the request. / "
+                    "系统副本已核验，原厂返回请求已被接受。请保持 USB 连接，等待计算器显示正常主界面。"
+                    "若未返回，请保留文件和连接，不要重复操作。"
+                ),
+            }
     finally:
         host.close()
     check()
@@ -348,6 +402,7 @@ def deploy(
         "worker_closed_successfully": True,
         "original_system_restart_observed": False,
         "user_data_drive_writes": False,
+        **returned,
     }
     trace.append("transactions", [result])
     return result

@@ -62,7 +62,14 @@ def capture(session: WindowsReadOnly | Host, backup: VerifiedBackup, output: Pat
     volume = Fat16Volume(
         data.read_sectors, sector_bytes=data.sector_bytes, capacity_bytes=data.capacity_bytes
     )
-    census = backup_inventory.capture(volume, backup, output / "census")
+    maintenance_source = None
+    if isinstance(session, WindowsReadOnly):
+        from aspex_manager.maintenance_history import source_identity
+
+        maintenance_source = source_identity(session)
+    census = backup_inventory.capture(
+        volume, backup, output / "census", maintenance_source=maintenance_source
+    )
     # No final recovery result may precede the same-session C005/C012 recheck.
     data.finish()
     container = container_backup.prepare(backup, census, output / "container-recovery.zip")

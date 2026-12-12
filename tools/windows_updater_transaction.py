@@ -19,6 +19,8 @@ from tools.windows_deploy_admission import Admission
 from tools.windows_updater import SPT, Endpoint, PassThrough, StorageApi, packet, read_command
 from tools.windows_updater_worker import MAX_IDENTITY, WindowsReadWorker
 
+RETURN_MARKER = "terminal-return-issued.json"
+
 
 @dataclass(frozen=True)
 class WriteIntent:
@@ -149,6 +151,28 @@ class TransactionStorageApi(StorageApi):
         write_response(buffer, request, returned.value)
 
 
+def return_record(admission: Admission, journal: Journal, endpoint: Endpoint) -> bytes:
+    """Reserve the one terminal attempt outside the reusable journal state chain."""
+    admission.deployment(endpoint, journal.job)
+    if (
+        decode_object(admission.raw).get("return_command") != "c031"
+        or not journal.state.complete
+        or journal.state.pending
+        or journal.state.cursor != len(journal.job.batches)
+    ):
+        raise ValueError("A completed independently admitted transaction is required for return")
+    return canonical(
+        {
+            "schema": "aspex.windows.deployment-return-attempt.v1",
+            "job_sha256": journal.job.digest,
+            "admission_sha256": admission.expected_sha256,
+            "generation": journal.state.generation,
+            "state_sha256": journal.state.digest,
+            "cdb_hex": (b"\xc0\x31" + bytes(14)).hex(),
+        }
+    )
+
+
 class _NoDirectory:
     def read(self, name: str) -> bytes:
         raise OSError("No child filesystem authority")
@@ -261,6 +285,23 @@ def _transaction_worker(
             elif len(message) == 33 and message[:1] == b"W" and handle is not None:
                 api.write_intent(handle, guard.request(message[1:]), job)
                 pipe.send_bytes(b"0")
+            elif message == b"X" and handle is not None:
+                if (
+                    decode_object(admission.raw).get("return_command") != "c031"
+                    or not guard.journal.state.complete
+                    or guard.journal.state.pending
+                    or guard.journal.state.cursor != len(job.batches)
+                ):
+                    raise OSError("Return requires the complete synchronized admitted transaction")
+                from tools.windows_updater_return import request_return
+
+                owned, handle = handle, None
+                try:
+                    request_return(api, owned)
+                finally:
+                    api.close(owned)  # An uncertain native close is never attempted twice.
+                pipe.send_bytes(b"0")
+                return
             elif len(message) == 21 and message[:1] == b"R" and handle is not None:
                 cdb, count = message[1:17], struct.unpack_from("<I", message, 17)[0]
                 read_command(cdb, count)
@@ -314,3 +355,14 @@ class WindowsTransactionWorker(WindowsReadWorker):
         intent = WriteIntent.current(self._transaction)
         self.synchronize(handle)
         self._exchange(b"W" + bytes.fromhex(sha(intent.record)), 0)
+
+    def return_to_stock(self, handle: int) -> None:
+        self._require(handle)
+        if self._endpoint is None or self._generation != self._transaction.state.generation:
+            raise ValueError("Return requires the same synchronized deployment worker")
+        expected = return_record(self._admission, self._transaction, self._endpoint)
+        if self._transaction.directory.read(RETURN_MARKER) != expected:
+            raise ValueError("The durable one-attempt return marker differs")
+        self._opened = False
+        self._exchange(b"X", 0)
+        self._shutdown(True)

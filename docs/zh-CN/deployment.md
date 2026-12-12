@@ -81,9 +81,33 @@ Bootstrap 变更仍是特定固件版本的系统部署。USB 身份匹配或原
 数据保全、安装和恢复验收。旧格式只读工具及历史 Program 工作流可供分析/迁移，
 不是 3.1 正常启动或更新路径。
 
+替换或再次启用已有维护／归档程序前，先完成
+[替换维护程序前保存历史](backup-recovery.md#替换维护程序前保存历史)。
+这是显式的更新前步骤，不会随 AXRT 更新或归档导出自动完成。首次部署且没有旧维护
+程序时，不生成空的归属历史。
+
+审定的历史保存启动器在已有检查包参数后增加 `--maintenance-history`：
+
+```text
+AspexManager --inspection-kit 审定历史包 --inspection-kit-sha256 审定SHA --inspection-backup 原始备份目录 --maintenance-history
+```
+
+使用包内给定的工具包和独立摘要。许可必须明确授权为所选计算器保存更新前历史；给普通
+检查许可加这个选项不会获得数据卷读取权限。界面名称为**更新前保存维护历史**／
+**保存维护历史**。确认新程序的启动归档提示前，保留已经完成的
+`maintenance-history.json`、输出／日志文件夹和 Loader 加载结果。
+
+审定的数据备份／卸载启动器通过
+`--data-backup-history 文件 --data-backup-history-sha256 SHA` 传入配套历史，
+并同时提供数据备份工具包和完整的卸载准备参数组；
+直接使用 `original-data-backup` 命令时，对应选项为
+`--maintenance-history-file 文件 --maintenance-history-sha256 SHA`，
+且必须同时提供完整的卸载准备参数组。两种方式都要求独立的数据备份许可明确授权并绑定
+这份历史，不会搜索旧文件或产生新权限。普通用户使用包内启动器即可。
+
 ## 经审定的 Windows 更新事务
 
-Manager 的 `updater-prepare` 与 `updater-deploy` 是实体更新器入口，需要独立审定的配置和准入文件，绑定具体设备、物理端口、固件 profile、备份及目标字节。它们不会自行进入更新模式、复位计算器、擦除 NAND，或接受任意 SCSI 命令。实体安装仍须通过设备适配、原厂恢复证明及真实 Windows 传输验收。
+Manager 的 `updater-prepare` 与 `updater-deploy` 是实体更新器入口，需要独立审定的配置和准入文件，绑定具体设备、物理端口、固件 profile、备份及目标字节。它们不会自行进入更新模式、擦除 NAND，或接受任意 SCSI 命令；返回原厂系统使用下文另行绑定的固定 Loader 流程。实体安装仍须通过设备适配、原厂恢复证明及真实 Windows 传输验收。
 
 复用已经保留的原始备份。用户确认已有的 Rev17818 备份目录严格包含 `provenance.json`、`Rev17818.bin`、`original.sb`、`restore-proof.json` 四个文件。程序完整读取本地 BIN 并核对独立 SHA-256；来源记录如实保留“无采集日志、无独立双遍证据”，不会补造证明。原厂 SB 必须通过完整性和固件 profile 核验。恢复证明仍为 pending 时不能授权部署。仅供模型使用的 normalized NAND 不是实体恢复材料。
 
@@ -91,7 +115,7 @@ Manager 的 `updater-prepare` 与 `updater-deploy` 是实体更新器入口，�
 
 检查会自动保存实际 endpoint、storage identity 原始字节、逻辑盘表，以及三份实际 SB 和完整扇区读回，并分别运行 SB 完整性和固件 profile 校验。三份内容不同也会完整保留，交由独立审核，不自动修复或授予写入许可。传输或设备身份错误会立即停止，不自动重试。请保留界面显示的输出和日志目录；不要为补偿检查失败而重新获取全 NAND。后台 USB 进程尚未确认退出时，请保持 Manager 运行。
 
-双击 **AspexManager.exe**，在 **Reviewed Windows updater** 中选择审定的部署配置、读取准入文件及其独立保留的哈希、原始备份目录。事务目录和日志目录可以留空；点击 **Read system copies and prepare update** 后，Manager 会创建新目录并保留精确事务身份。准备阶段不会写入计算器。
+双击 **AspexManager.exe**，在 **Reviewed Windows updater** 中选择审定的部署配置、读取准入文件及其独立保留的哈希、原始备份目录。事务目录和日志目录可以留空；点击 **Read system copies and prepare update** 后，Manager 会创建新目录并保留精确事务身份。准备阶段不会写入系统映像。
 
 准备完成后，Manager 自动填入事务身份并清空读取准入。选择绑定该事务的独立写入准入，再点击 **Write or resume reviewed system update**；每次尝试都会创建新日志。日志目录中的 `result.json` 保留必要路径和事务身份。重新启动 Manager 后，用 **Reopen saved transaction** 选择这个结果文件即可恢复选择；它不会代替写入准入，也不会跳过日志和备份检查。
 
@@ -102,9 +126,19 @@ AspexManager updater-prepare --config deployment.json --admission inspect-admiss
 AspexManager updater-deploy --config deployment.json --admission job-admission.json --admission-sha256 审定SHA --backup 原始备份目录 --journal 已保留事务目录 --trace 另一个新日志目录 --job-sha256 准备阶段给出的精确任务SHA
 ```
 
-准备阶段只读取三个逻辑系统副本并保存精确原像，不会重新采集整片 NAND。进入原厂更新模式须遵循单独审定的流程；这里的准备命令仅发送主机读取请求。部署还需绑定该任务的单独准入；按次副本到主副本顺序写入由目标文件推导的有限范围，每次先持久化 pending 记录，再写入并完整读回。系统逻辑扇区为 2048 字节；原厂恢复证明必须覆盖三个精确逻辑盘上曾修改的最大范围，验证原厂 SB 后的全部 FF 填充。
+仅在工具包明确启用固定 Loader 返回流程时，点击**选择本次连接的加载结果**，
+选择本次会话已经完成的 Loader 运行目录，其中应保留 `load-receipt.json` 和
+`run.jsonl`。命令行等价选项是在 `updater-prepare` 或 `updater-deploy` 后加
+`--loader-results 本次已完成的Loader目录`，保持同一审定 USB 端口。不要默认选用旧
+目录，也不要只为取得新目录而重新运行 Loader。准备阶段仅读取并保存事务。部署完成三份系统副本完整读回、同步和所有权检查后，
+才至多发送一次原厂返回请求（C031）；发送前先持久保存返回标记，已有该标记的事务
+会拒绝重新打开或重发返回。请求被接受或后台进程已退出，都不等于已经
+返回 Home 或可以安全拔线。保持 USB 连接，等待实际原厂 Home 主界面。返回状态或
+后台进程状态不明时，保留连接、Manager 和日志，不重发请求，也不启动另一操作。
 
-中断后保留备份、事务目录和日志，先确认写入子进程已经结束，再使用同一任务 SHA 及新的日志目录继续。程序先检查 pending 范围，再决定是否重放完全相同的目标字节；不要删除日志或换入另一个镜像。
+准备阶段读取三个逻辑系统副本并保存精确原像，不会重新采集整片 NAND。进入原厂更新模式须遵循单独审定的流程；准备只读系统映像，不写入它们；启用的原厂返回另行绑定本次已完成的 Loader 结果。部署还需绑定该任务的单独准入；按次副本到主副本顺序写入由目标文件推导的有限范围，每次先持久化 pending 记录，再写入并完整读回。系统逻辑扇区为 2048 字节；原厂恢复证明必须覆盖三个精确逻辑盘上曾修改的最大范围，验证原厂 SB 后的全部 FF 填充。
+
+中断后保留备份、事务目录和日志，先确认写入子进程已经结束，再使用同一任务 SHA 及新的日志目录继续。程序先检查 pending 范围，再决定是否重放完全相同的目标字节；不要删除日志或换入另一个镜像。若已保存返回标记，应遵循上面的一次返回边界，不再重新打开该事务。
 
 如果仍无法确认写入子进程已退出，应停止后续操作，保持计算器连接和 Manager 程序运行。Manager 会保留备份和事务句柄，拒绝启动另一项操作。Manager 会在原操作线程上自动检查子进程退出状态，也可点击 **Check worker exit now** 立即检查；检查不会重发设备命令或取消请求。只有实际观察到子进程退出后，才释放备份和事务句柄并重新允许继续事务或关闭。时间过去多久都不算退出证明。保留日志，等待界面明确显示退出和句柄释放完成。关闭浏览器标签页并不会停止 Manager 程序或其写入子进程。传输完成收据本身不等于原厂系统已成功重启。
 

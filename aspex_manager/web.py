@@ -18,7 +18,7 @@ from aspex_manager import VERSION, inspection, lifecycle, original_data_backup
 from aspex_manager.__main__ import connect, probe
 from aspex_manager.archive import copy_archive, verify_archive
 from aspex_manager.backup import backup_device
-from aspex_manager.deployment import reviewed_selection
+from aspex_manager.deployment import LoaderInputs, reviewed_selection
 from aspex_manager.deployment import run as run_deployment
 from aspex_manager.model import Model, ModelConfig
 from aspex_manager.operations import install_package, prepare_stream_packages
@@ -42,6 +42,7 @@ class Desktop:
         finalizer_program: tuple[Path, str] | None = None,
         data_backup_kit: tuple[Path, str, Path, Path] | None = None,
         data_backup_cleanup: tuple[Path, bool] | None = None,
+        data_backup_history: tuple[Path, str] | None = None,
     ) -> None:
         kits = sum(
             value is not None
@@ -55,8 +56,18 @@ class Desktop:
 
         if data_backup_cleanup is not None and data_backup_kit is None:
             raise ValueError("Data-backup preparation requires its independently selected kit")
+        if data_backup_history is not None and (
+            data_backup_kit is None or data_backup_cleanup is None or finalizer_program is None
+        ):
+            raise ValueError("Maintenance history requires the complete fixed cleanup selection")
         if data_backup_kit is not None:
             selected_data = original_data_backup.load_selection(*data_backup_kit[:2])
+            if selected_data.history_sha256 != (
+                data_backup_history[1] if data_backup_history else None
+            ):
+                raise ValueError("Selected maintenance history differs from the data-backup permit")
+            if selected_data.history_sha256 is not None and data_backup_cleanup is None:
+                raise ValueError("Maintenance history is only consumed during cleanup preparation")
             original_data_backup.select_cleanup(
                 data_backup_cleanup[0] if data_backup_cleanup else None,
                 finalizer_program[0] if finalizer_program else None,
@@ -67,6 +78,7 @@ class Desktop:
         self.finalizer_program = select_program(*finalizer_program) if finalizer_program else None
         self.data_backup_kit = data_backup_kit
         self.data_backup_cleanup = data_backup_cleanup
+        self.data_backup_history = data_backup_history
         self.data_backup_program = finalizer_program if data_backup_kit is not None else None
         self.data_backup_started = False
         self.deployment_inputs = (
@@ -117,6 +129,7 @@ class Desktop:
             "data_backup_available": self.data_backup_kit is not None
             and not self.data_backup_started,
             "data_backup_cleanup_selected": self.data_backup_cleanup is not None,
+            "data_backup_history_selected": self.data_backup_history is not None,
             "finalizer_program_selected": self.finalizer_program is not None,
         }
 
@@ -135,14 +148,18 @@ class Desktop:
         return base64.b64decode(str_value(request["data"], "package"), validate=True)
 
     @staticmethod
-    def loading_results(request: dict[str, object]) -> dict[str, bytes]:
-        loading: dict[str, bytes] = {}
-        for name, limit in (("loader_receipt", 65536), ("loader_log", inspection.MAX_LOADER_LOG)):
-            if request.get(name) is not None:
-                encoded = str_value(request[name])
-                if len(encoded) > 2 * limit:
-                    raise ValueError("The loading-result file is too large")
-                loading[name] = Desktop.package({"data": encoded})
+    def loading_results(request: dict[str, object]) -> LoaderInputs:
+        def decoded(name: str, limit: int) -> bytes:
+            encoded = str_value(request[name])
+            if len(encoded) > 2 * limit:
+                raise ValueError("The loading-result file is too large")
+            return Desktop.package({"data": encoded})
+
+        loading: LoaderInputs = {}
+        if request.get("loader_receipt") is not None:
+            loading["loader_receipt"] = decoded("loader_receipt", 65536)
+        if request.get("loader_log") is not None:
+            loading["loader_log"] = decoded("loader_log", inspection.MAX_LOADER_LOG)
         return loading
 
     def start(self, request: dict[str, object]) -> dict[str, object]:
@@ -292,6 +309,10 @@ class Desktop:
                 finalizer_review_sha256=self.data_backup_program[1]
                 if self.data_backup_program
                 else None,
+                history_path=self.data_backup_history[0] if self.data_backup_history else None,
+                expected_history_sha256=self.data_backup_history[1]
+                if self.data_backup_history
+                else None,
             )
         if action == "updater-inspect":
             if set(request) - {"action", "loader_receipt", "loader_log"}:
@@ -319,7 +340,9 @@ class Desktop:
             with self.lock:
                 self.job["saved_files"] = {"output": str(output), "trace": str(trace)}
             self.progress(
-                "Checking the retained backup and current metadata before one return request; prior system images are not reread / 正在核对原始备份及本次元数据，随后仅请求一次返回；不重读已核验的系统映像"
+                "Saving current maintenance records and their archive program before update / 正在更新前保存当前维护记录及配套归档程序"
+                if selected_inspection.mode == inspection.PRE_UPDATE_HISTORY
+                else "Checking the retained backup and current metadata before one return request; prior system images are not reread / 正在核对原始备份及本次元数据，随后仅请求一次返回；不重读已核验的系统映像"
                 if selected_inspection.mode == inspection.SHORT_RETURN
                 else "Checking the retained original backup, then reading the three actual system images / 正在核对原始备份并只读检查三份系统映像"
             )
@@ -602,6 +625,7 @@ class Desktop:
                         journal,
                         trace,
                         job_sha256=job_hash,
+                        **self.loading_results(request),
                     )
             finally:
                 saved_files = {}
@@ -630,7 +654,7 @@ class Desktop:
                     "transaction": self.deployment,
                     "trace": str(trace.resolve()),
                     "next_step": result["next_step"]
-                    if restoring
+                    if restoring or result.get("updater_exit_command_accepted") is True
                     else (
                         "The three system copies were read and the transaction was saved. "
                         "Select the separate write admission for this exact transaction, "
@@ -840,6 +864,7 @@ def serve(
     finalizer_program: tuple[Path, str] | None = None,
     data_backup_kit: tuple[Path, str, Path, Path] | None = None,
     data_backup_cleanup: tuple[Path, bool] | None = None,
+    data_backup_history: tuple[Path, str] | None = None,
 ) -> int:
     desktop = Desktop(
         model,
@@ -849,6 +874,7 @@ def serve(
         finalizer_program,
         data_backup_kit,
         data_backup_cleanup,
+        data_backup_history,
     )
     if inspection_kit is not None:
         desktop.inspection_mode = inspection.load_selection(*inspection_kit[:2]).mode

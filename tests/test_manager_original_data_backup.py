@@ -19,9 +19,12 @@ from aspex_manager.__main__ import main
 from finalizer.backup_inventory import CapturedInventory, VerifiedBackup, from_verified
 from finalizer.windows_output import UnconfirmedWorkerExitError
 from firmware.compatibility import profile_path
+from migration.maintenance_history import MaintenanceHistory
 from migration.msc_archive import verify_backup
+from migration.msc_format import canonical_json
 from tests.test_backup_inventory import fixture
 from tests.test_finalizer_inventory_plan import member
+from tests.test_maintenance_history import fixture as history_fixture
 from tests.test_manager_uninstall_program import package, put
 from tests.test_updater_loader_receipt import encoded, evidence
 from tests.test_windows_updater import ENDPOINT, FakeStorage
@@ -232,6 +235,59 @@ class SelectionTests(unittest.TestCase):
                     )
                 windows.assert_not_called()
 
+    def test_history_permit_requires_explicit_authorization_and_independent_digest(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root / "permit.json"
+            row, _summary, _ = history_fixture(17818)
+            artifact = root / "maintenance-history.json"
+            artifact.write_bytes(canonical_json(row) + b"\n")
+            digest = sha(artifact.read_bytes())
+            data = document()
+            path.write_bytes(canonical(data))
+            original = runner.load_selection(path, sha(path.read_bytes()))
+            self.assertIsNone(original.history_sha256)
+            self.assertIsNone(runner.select_history(original, None, None, None))
+            for authorized, binding in ((True, None), (False, digest), ("yes", digest)):
+                bad = {
+                    **data,
+                    "maintenance_history_authorized": authorized,
+                    "bindings": {
+                        **object_value(data["bindings"]),
+                        "maintenance_history_sha256": binding,
+                    },
+                }
+                path.write_bytes(canonical(bad))
+                with (
+                    self.subTest(authorized=authorized),
+                    self.assertRaises((ValueError, TypeError)),
+                ):
+                    runner.load_selection(path, sha(path.read_bytes()))
+            data["maintenance_history_authorized"] = True
+            object_value(data["bindings"])["maintenance_history_sha256"] = digest
+            path.write_bytes(canonical(data))
+            selected = runner.load_selection(path, sha(path.read_bytes()))
+            self.assertEqual(selected.history_sha256, digest)
+            cleanup = cast(runner.CleanupSelection, object())
+            for permit, group, file, expected in (
+                (original, cleanup, artifact, digest),
+                (selected, None, artifact, digest),
+                (selected, cleanup, None, digest),
+                (selected, cleanup, artifact, None),
+                (selected, cleanup, artifact, "f" * 64),
+                (selected, cleanup, None, None),
+            ):
+                with self.subTest(expected=expected), self.assertRaises(ValueError):
+                    runner.select_history(permit, group, file, expected)
+            history = runner.select_history(selected, cleanup, artifact, digest)
+            assert history is not None
+            history.check()
+            artifact.write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                history.check()
+            self.assertIn("migration/maintenance_history.py", runner.SOURCE_FILES)
+            self.assertIn("aspex_manager/maintenance_history.py", runner.SOURCE_FILES)
+
     def test_held_verified_archive_is_parsed_without_a_second_writable_flush(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             _, path, digest = fixture(Path(temp))
@@ -248,7 +304,13 @@ class SelectionTests(unittest.TestCase):
 
 class LifecycleTests(unittest.TestCase):
     def exercise(
-        self, fault: str = "", *, returned: bool = False, reads: int = 1, cleanup: bool = False
+        self,
+        fault: str = "",
+        *,
+        returned: bool = False,
+        reads: int = 1,
+        cleanup: bool = False,
+        history: bool = False,
     ) -> tuple[list[str], Owner, Worker]:
         events: list[str] = []
         raw_owner, archive_owner = Owner("raw", events), Owner("archive", events)
@@ -262,6 +324,15 @@ class LifecycleTests(unittest.TestCase):
             archive_owner.directory = archive
             permit = base / "permit.json"
             data = document(digest)
+            history_path = base / "maintenance-history.json"
+            history_sha: str | None = None
+            history_summary: dict[str, object] = {}
+            if history:
+                history_row, history_summary, _ = history_fixture(17818)
+                history_path.write_bytes(canonical_json(history_row) + b"\n")
+                history_sha = sha(history_path.read_bytes())
+                data["maintenance_history_authorized"] = True
+                object_value(data["bindings"])["maintenance_history_sha256"] = history_sha
             if returned:
                 data["return_command"] = "c031"
             permit.write_bytes(canonical(data))
@@ -315,11 +386,20 @@ class LifecycleTests(unittest.TestCase):
                         (),
                         destination / "active-container.dat",
                         b"actual captured inventory",
-                        {},
+                        history_summary,
                     )
                     captured = native_backup.NativeBackup(
                         backup, census, {"actual": "export result"}, {"recovery_complete": True}
                     )
+                    if history:
+                        census.summary["backup_receipt_sha256"] = backup.receipt_sha256
+                        if fault == "history-source":
+                            census.summary["maintenance_source"] = {
+                                **object_value(census.summary["maintenance_source"]),
+                                "port_sha256": "f" * 64,
+                            }
+                        elif fault == "history-changed":
+                            history_path.write_bytes(b"changed after selection")
                     current.append(captured)
                     return captured
                 return Mock(summary={"recovery_complete": True})
@@ -348,6 +428,14 @@ class LifecycleTests(unittest.TestCase):
                 self.assertIsInstance(kwargs["transaction"], bytes)
                 self.assertEqual(len(cast(bytes, kwargs["transaction"])), 16)
                 self.assertEqual(kwargs["output"], base / "output/cleanup")
+                actual_history = kwargs["maintenance_history"]
+                if history:
+                    self.assertIsInstance(actual_history, MaintenanceHistory)
+                    assert isinstance(actual_history, MaintenanceHistory)
+                    actual_history.check_capture(backup.revision, census.summary)
+                    self.assertEqual(actual_history.sha256, history_sha)
+                else:
+                    self.assertIsNone(actual_history)
                 events.append("cleanup-prepare")
                 if fault == "cleanup":
                     raise ValueError("preparation rejected")
@@ -407,9 +495,11 @@ class LifecycleTests(unittest.TestCase):
                             finalizer_program=program.path if cleanup else None,
                             finalizer_review_sha256=program.review_sha256 if cleanup else None,
                             all_aspex_resources=cleanup,
+                            history_path=history_path if history else None,
+                            expected_history_sha256=history_sha,
                         )
                     self.assertNotIn("result.json", output_owner.saved)
-                    if fault not in ("seal", "cleanup"):
+                    if fault not in ("seal", "cleanup", "history-source"):
                         trace.seal.assert_not_called()
                 else:
                     result = runner.run(
@@ -420,6 +510,8 @@ class LifecycleTests(unittest.TestCase):
                         finalizer_program=program.path if cleanup else None,
                         finalizer_review_sha256=program.review_sha256 if cleanup else None,
                         all_aspex_resources=cleanup,
+                        history_path=history_path if history else None,
+                        expected_history_sha256=history_sha,
                     )
                     self.assertTrue(object_value(result["transport"])["session_closed"])
                     self.assertFalse(result["physical_device_acceptance"])
@@ -472,6 +564,17 @@ class LifecycleTests(unittest.TestCase):
         failed, output, _ = self.exercise("cleanup", cleanup=True)
         self.assertIn("trace-seal", failed)
         self.assertNotIn("result.json", output.saved)
+
+    def test_history_is_loaded_against_current_capture_only_after_confirmed_close(self) -> None:
+        events, output, _ = self.exercise(cleanup=True, history=True)
+        self.assertLess(events.index("worker-close"), events.index("cleanup-prepare"))
+        result = json.loads(output.saved["result.json"])
+        self.assertIn("maintenance_history", result["cleanup_preparation"])
+        for fault in ("history-source", "history-changed"):
+            with self.subTest(fault=fault):
+                failed, saved, _ = self.exercise(fault, cleanup=True, history=True)
+                self.assertNotIn("cleanup-prepare", failed)
+                self.assertNotIn("result.json", saved.saved)
 
     def test_large_read_stream_keeps_full_archive_checks_at_boundaries(self) -> None:
         short, _, _ = self.exercise(reads=1)

@@ -217,7 +217,13 @@ def _save_active(volume: Fat16Volume, member: ArchivedMember, destination: Path)
     return digest.digest()
 
 
-def capture(volume: Fat16Volume, backup: VerifiedBackup, output: Path) -> CapturedInventory:
+def capture(
+    volume: Fat16Volume,
+    backup: VerifiedBackup,
+    output: Path,
+    *,
+    maintenance_source: dict[str, object] | None = None,
+) -> CapturedInventory:
     """Bind all retained files and directories before producing any purge plan.
 
     The caller owns the updater transport and must also finish its drive-table
@@ -307,6 +313,10 @@ def capture(volume: Fat16Volume, backup: VerifiedBackup, output: Path) -> Captur
         "device_writes_performed": False,
         "removal_authorized": False,
     }
+    if maintenance_source is not None:
+        from migration.maintenance_history import source_identity
+
+        summary["maintenance_source"] = source_identity(maintenance_source)
     with (output / "census.json").open("xb") as stream:
         data = canonical_json(summary) + b"\n"
         if stream.write(data) != len(data):

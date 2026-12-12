@@ -30,8 +30,39 @@ compatible application/data pair; do not copy an old system or maintenance
 directory wholesale over current metadata. Reopen the application and inspect
 the actual restored data. This does not restore original-OS Programs or settings.
 
+## Save maintenance history before replacing a helper
+
+If this calculator already has a maintenance/archive helper, save its ownership
+history **before selecting a replacement helper in Shell or confirming its
+startup archive prompt**. Arming a helper changes its intent records. Runtime
+updates and archive export do not automatically preserve older helper history.
+
+Use a separately reviewed kit that explicitly enables **Save maintenance history
+before update** for this calculator. Run the kit's fixed original Loader and
+keep the completed loading-result folder for this connection; then open its
+history launcher and choose **Save maintenance history** once. Keep Manager
+running and the calculator connected until the reading session has closed and
+the saved output is complete. Follow the kit's return instructions and wait for
+the actual original Home screen before continuing on the calculator.
+
+Retain `maintenance-history.json`, the complete output and trace folders, and
+the loading results with your external backup. Only then select or arm the new
+helper. This small file records the original intent and matching helper bytes;
+it is not another full NAND backup and grants no update or deletion permission.
+A first deployment with no previous maintenance helper does not need an invented
+empty history file.
+
+If capture fails, the helper differs, or the later backup/removal preparation
+cannot verify the old helper's ownership, stop and preserve the files and logs.
+Do not delete the old helper, edit the history, substitute another calculator's
+artifact, or confirm another startup archive prompt to clear the error. History
+cannot override conflicting current records. Selecting the helper on the
+calculator is not automatically blocked by a missing PC artifact: complete this
+step first.
+
 ## Saved original data and the FAT tree
 
+Before replacing an existing helper, complete the maintenance-history step above.
 The separate archive helper captures saved original-system files plus the
 ordinary FAT tree. In a compatible environment, copy the supplied
 `aspex-original-archive.axf`, safely eject and select it in Shell. Confirm the
@@ -107,7 +138,8 @@ also saves the complete active `ASPEXUSB.DAT` container. The archive running
 inside that container excludes its own backing file to avoid recursive capture.
 This does not take another raw NAND dump or replace the retained original backup.
 
-Keep the existing v4 archive and original backup together with the new output:
+Keep any required verified pre-update maintenance history with the existing v4
+archive, original backup and the following new outputs:
 
 - `capture/census/active-container.dat`, the file inventory and census report;
 - `capture/container-recovery.zip`, independently reopened and checked against
@@ -128,6 +160,15 @@ The PC sends reads, not firmware-installation or deletion commands. The original
 updater may nevertheless maintain internal storage during startup or return.
 Successful backup and local preparation do not establish physical installation,
 uninstallation or restoration acceptance.
+
+For later removal preparation, use a reviewed complete-backup/removal kit whose
+launcher explicitly selects your saved `maintenance-history.json` and binds its
+independently retained digest. These selections are fixed by the launcher; the
+page cannot replace them. Keep that file with the kit and backup; the ordinary
+launcher does not search for it. Manager checks the history against the
+newly read census before preparing removal. A missing, mismatched or conflicting
+history stops preparation without deleting anything. Do not edit a permit to
+force acceptance or treat a helper filename as ownership evidence.
 
 ## Verify saved removal proof and prepare the continuation
 

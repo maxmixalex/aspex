@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import struct
 import zlib
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from migration.maintenance_history import MaintenanceHistory
 
 from migration.container_inventory import Inventory, require
 from migration.maintenance import (
@@ -137,7 +140,10 @@ def migration_receipt(container: Inventory) -> dict[str, Any]:
 
 
 def inspect_resources(
-    files: tuple[FileRecord, ...], *, revision: int | None = None
+    files: tuple[FileRecord, ...],
+    *,
+    revision: int | None = None,
+    maintenance_history: MaintenanceHistory | None = None,
 ) -> dict[str, Any]:
     validate_inventory(files)
     named = {item.name: item for item in files}
@@ -220,7 +226,9 @@ def inspect_resources(
         and max(migration_records, key=lambda row: row["generation"])["state"] == 2,
         "Migration is not durably complete in the captured pair",
     )
-    maintenance = inspect_maintenance_files(files, revision=runtime_revision)
+    maintenance = inspect_maintenance_files(
+        files, revision=runtime_revision, maintenance_history=maintenance_history
+    )
     records = []
     for name in INTENT_NAMES:
         require(

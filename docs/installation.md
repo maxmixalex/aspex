@@ -100,6 +100,36 @@ until their separate preservation, installation and recovery requirements pass.
 The read-only old-format tools and historical Program workflows remain useful
 for analysis and migration. They are not the normal 3.1 launch/update route.
 
+Before replacing or rearming an existing maintenance/archive helper, complete
+[Save maintenance history before replacing a helper](user/backup-recovery.md#save-maintenance-history-before-replacing-a-helper).
+This is an explicit pre-update step, not an automatic consequence of an AXRT
+update or archive export. A first deployment with no old helper does not create
+empty ownership history.
+
+The reviewed history launcher uses the existing inspection-kit arguments plus
+`--maintenance-history`:
+
+```text
+AspexManager --inspection-kit REVIEWED_HISTORY_KIT --inspection-kit-sha256 REVIEWED_SHA --inspection-backup ORIGINAL_BACKUP --maintenance-history
+```
+
+Use the supplied kit and its independent digest. The kit must explicitly permit
+pre-update history capture for the selected calculator; an ordinary inspection
+permit does not gain data-volume access by adding this option. The interface is
+**Save maintenance history before update** / **Save maintenance history**.
+Retain the completed `maintenance-history.json`, output/trace folders and
+Loader results before confirming a new helper's startup archive prompt.
+
+A reviewed data-backup/removal launcher supplies the matching history through
+`--data-backup-history FILE --data-backup-history-sha256 SHA`, together with the
+data-backup kit and complete cleanup argument group. The direct
+`original-data-backup` command uses
+`--maintenance-history-file FILE --maintenance-history-sha256 SHA` with its
+complete cleanup argument group. Both forms require the independent data-backup
+permit to authorize and bind that exact history. These options do not search
+for older artifacts or create a new permission; ordinary users should use the
+supplied launcher.
+
 ## Reviewed Windows updater transaction
 
 For the first independently authorized inspection of an already-running original
@@ -119,11 +149,11 @@ named output and trace directories shown by Manager; do not start another NAND
 acquisition to compensate for an inspection failure. Keep Manager open while it
 waits for any delayed USB worker exit.
 
-The Manager commands below are the physical updater entry points. They require an independently reviewed configuration and admission file for the exact device, physical port, firmware profile, backup and target bytes. They do not enter updater mode, reset the calculator, erase NAND, or accept arbitrary SCSI commands. Physical installation remains gated until the device profile, restoration proof and actual Windows transport have been accepted.
+The Manager commands below are the physical updater entry points. They require an independently reviewed configuration and admission file for the exact device, physical port, firmware profile, backup and target bytes. They do not enter updater mode, erase NAND, or accept arbitrary SCSI commands. A factory return uses the separately bound fixed-Loader path described below. Physical installation remains gated until the device profile, restoration proof and actual Windows transport have been accepted.
 
 Use the retained original backup. For a user-confirmed existing Rev17818 dump, the backup directory contains exactly `provenance.json`, `Rev17818.bin`, `original.sb` and `restore-proof.json`. The original BIN is checked in full against its independent SHA-256. This provenance records that an acquisition log and independent two-pass evidence are unavailable; it never invents them. The original SB must pass the complete firmware integrity/profile checks. A pending restoration proof cannot authorize deployment. Normalized NAND made for a model is not physical restoration material.
 
-Open **AspexManager.exe** and use **Reviewed Windows updater**. Select the reviewed deployment configuration, read admission and its independently retained hash, and the original backup directory. Leave the transaction and trace fields empty; **Read system copies and prepare update** creates fresh directories and retains their exact identity. Preparation does not write the calculator.
+Open **AspexManager.exe** and use **Reviewed Windows updater**. Select the reviewed deployment configuration, read admission and its independently retained hash, and the original backup directory. Leave the transaction and trace fields empty; **Read system copies and prepare update** creates fresh directories and retains their exact identity. Preparation does not write system images.
 
 When preparation finishes, Manager fills in the transaction identity and clears the read admission. Select the separate write admission for that exact job and choose **Write or resume reviewed system update**. A fresh trace is created for each attempt. Manager saves `result.json` in the trace directory. After restarting Manager, use **Reopen saved transaction** with that file to recover the selected paths and identity. Reopening a result does not grant write permission; the write admission and every journal/backup check still run.
 
@@ -134,9 +164,23 @@ AspexManager updater-prepare --config deployment.json --admission inspect-admiss
 AspexManager updater-deploy --config deployment.json --admission job-admission.json --admission-sha256 REVIEWED_SHA --backup ORIGINAL_BACKUP --journal RETAINED_TRANSACTION_DIR --trace ANOTHER_NEW_TRACE_DIR --job-sha256 EXACT_PREPARED_JOB_SHA
 ```
 
-Preparation reads the three logical system copies and retains their exact preimages. It does not acquire another full NAND dump. Entering the original updater requires its own reviewed procedure; the preparation command uses host read requests only. Deployment requires a separate admission bound to the prepared job. It writes only derived system extents, secondary copies before the primary, with durable pending records and complete readback. The system sector size is 2048 bytes. Restoration evidence must cover the maximum modified span in all three exact logical drives, with the original SB followed by verified FF padding.
+For a kit that explicitly enables the fixed Loader return path, select
+**Choose this connection's loading results** and use this session's
+completed Loader directory, containing `load-receipt.json` and `run.jsonl`.
+The optional CLI form is `--loader-results ACTUAL_COMPLETED_LOADER_DIRECTORY`
+on `updater-prepare` or `updater-deploy`; keep the same reviewed USB port.
+Do not select an older run by default or restart the Loader merely to obtain a
+new result folder. Preparation only reads and saves the transaction. Deployment sends at most one
+original return request (C031), after all three complete system-copy readbacks,
+synchronization and ownership checks. It first saves a durable return marker;
+once that marker exists, reopening the same job or resending return is refused. An accepted request or confirmed worker exit is not proof of Home or
+safe disconnection. Keep USB connected and wait for the actual original Home
+screen. If return or worker state is unknown, preserve the connection, Manager
+and logs; do not repeat the request or start another operation.
 
-Keep the original backup, transaction directory and trace. After an interruption, first confirm that the write worker has ended. Then reuse that transaction and job hash with a fresh trace directory; the worker reads and validates the pending extent before replaying exact target bytes. Never delete the pending record or substitute another image.
+Preparation reads the three logical system copies and retains their exact preimages. It does not acquire another full NAND dump. Entering the original updater requires its own reviewed procedure; preparation reads the system images without writing them; an enabled factory return is separately bound to the completed Loader results. Deployment requires a separate admission bound to the prepared job. It writes only derived system extents, secondary copies before the primary, with durable pending records and complete readback. The system sector size is 2048 bytes. Restoration evidence must cover the maximum modified span in all three exact logical drives, with the original SB followed by verified FF padding.
+
+Keep the original backup, transaction directory and trace. After an interruption, first confirm that the write worker has ended. Then reuse that transaction and job hash with a fresh trace directory; the worker reads and validates the pending extent before replaying exact target bytes. Never delete the pending record or substitute another image. If the return marker has already been saved, follow the one-time return boundary above instead of reopening that job.
 
 If writer exit is unconfirmed, stop further operations and keep the calculator connected and the Manager process running. Manager retains the backup and transaction handles and refuses another operation. Manager keeps the original operation thread alive and observes the child automatically; **Check worker exit now** requests an immediate observation. These checks never repeat a device command or cancellation. Only an observed process exit releases the backup and transaction handles and enables resume or quit. Elapsed time is not exit evidence. Preserve the logs and wait for the explicit exit-and-release status. Closing the browser tab does not stop Manager or its worker. A completed transfer receipt does not itself prove a successful stock-system restart.
 

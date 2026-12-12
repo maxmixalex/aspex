@@ -19,6 +19,7 @@ from finalizer.inventory_plan import actions, capsule
 from finalizer.inventory_plan import encode as encode_inventory
 from finalizer.loader_template import _component
 from migration.maintenance import INTENT_NAMES, intent_record
+from migration.maintenance_history import MaintenanceHistory
 from migration.msc_format import (
     canonical_json,
     context_record,
@@ -199,6 +200,7 @@ def prepare(
     transaction: bytes,
     boot_sequence: int,
     output: Path,
+    maintenance_history: MaintenanceHistory | None = None,
 ) -> dict[str, object]:
     """Create immutable input for separately admitted first-stage execution."""
     if output.exists() or output.is_symlink():
@@ -231,7 +233,11 @@ def prepare(
     ):
         raise ValueError("Complete actual logical inventory must match the selected backup")
     files = _resource_files(backup, census)
-    ownership = inspect_resources(files, revision=backup.revision)
+    if maintenance_history is not None:
+        maintenance_history.check_capture(backup.revision, summary)
+    ownership = inspect_resources(
+        files, revision=backup.revision, maintenance_history=maintenance_history
+    )
     resources = [object_value(item) for item in list_value(ownership["resources"])]
     selected = {str_value(item["name"]) for item in resources}
     if set(selected_resources) != selected or len(selected_resources) != len(selected):
