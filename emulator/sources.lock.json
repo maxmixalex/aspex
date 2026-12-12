@@ -1,5 +1,5 @@
 {
-  "model_revision": "explicit-chip-nand-profiles-v4",
+  "model_revision": "nand-program-bits-v5",
   "source_pins": {
     "EmuGII": "c1d2400d5bf5b6b5868792f61bdf2fe25be5dc99",
     "QEMU": "29e39cbdfe8432ac9d2b3bfb944a32c76afe33b8"
@@ -101,6 +101,10 @@
     {
       "path": "patches/19-explicit-chip-nand-profiles.patch",
       "sha256": "014fb071e75965a6cd5a5fb5077e041e9fdb903beb65c2154f722cd9aad773f2"
+    },
+    {
+      "path": "patches/20-nand-program-bits.patch",
+      "sha256": "393b78f9e8b6160ebbdf511257db04838db4f93566bc2e84e59d0ea4b13b6cf8"
     }
   ],
   "critical_model_files": [
@@ -130,7 +134,7 @@
     },
     {
       "path": "hw/block/stmp3770_gpmi.c",
-      "sha256": "00df0ac873e9dfbe2e1ed446ca30576a2c10b8e84dc077e70ca9a47ec91f6a23"
+      "sha256": "77f0b1340013560a1faf4d663edbb24f99cbd63497fb7a20071fd66e3005be4c"
     },
     {
       "path": "hw/display/hp39gii_frontpanel.c",

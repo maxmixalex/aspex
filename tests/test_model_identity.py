@@ -1,4 +1,4 @@
-"""Source-bound model receipts retain all checks when enabling the v4 profile."""
+"""Source-bound model receipts retain all checks when enabling the v5 profile."""
 
 import hashlib
 import json
@@ -35,10 +35,10 @@ class ModelIdentity(unittest.TestCase):
     def write_receipt(self, changes: dict[str, object] | None = None) -> None:
         self.receipt.write_text(json.dumps(self.record | (changes or {})))
 
-    def test_v4_requires_the_complete_matching_receipt(self) -> None:
+    def test_v5_requires_the_complete_matching_receipt(self) -> None:
         self.write_receipt()
         result = model_identity.check_model(self.binary, self.receipt, require_usb_inputs=True)
-        self.assertEqual(result["model_revision"], "explicit-chip-nand-profiles-v4")
+        self.assertEqual(result["model_revision"], "nand-program-bits-v5")
         self.assertEqual(result["classification"], "source-bound-rebuild")
         self.assertIs(result["retained_binary_hash"], False)
         self.assertIs(result["dynamic_acceptance_performed"], False)
@@ -69,11 +69,11 @@ class ModelIdentity(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not match"):
             model_identity.check_model(self.binary, self.receipt)
 
-    def test_v4_patch_is_part_of_the_checked_rebuild_order(self) -> None:
+    def test_v5_patch_is_part_of_the_checked_rebuild_order(self) -> None:
         vendor = json.loads(model_identity.VENDOR.read_text())
-        self.assertEqual(vendor["model_revision"], "explicit-chip-nand-profiles-v4")
+        self.assertEqual(vendor["model_revision"], "nand-program-bits-v5")
         rows = vendor["aspex_patch_order"]
-        self.assertEqual(rows[-1]["path"], "patches/19-explicit-chip-nand-profiles.patch")
+        self.assertEqual(rows[-1]["path"], "patches/20-nand-program-bits.patch")
         for row in rows:
             path = model_identity.VENDOR.parent / row["path"]
             with self.subTest(patch=row["path"]):

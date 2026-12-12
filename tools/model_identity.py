@@ -73,6 +73,7 @@ def check_model(
             "external-physical-inputs-rtc-v2",
             "external-physical-inputs-usb-setup-v3",
             "explicit-chip-nand-profiles-v4",
+            "nand-program-bits-v5",
         )
         and vendor.get("reference_binary_sha256") == USB_QEMU,
         "the source lock is not the supported physical-input model",

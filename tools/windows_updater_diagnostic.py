@@ -14,7 +14,15 @@ from tools.model_deploy_journal import canonical, command, geometry, read_extent
 from tools.usb_journal import EventJournal
 from tools.windows_deploy import Host
 from tools.windows_transaction_directory import WindowsDirectory
-from tools.windows_updater import SCSI_ADDRESS, SPT, Endpoint, StorageApi, packet, response_fields
+from tools.windows_updater import (
+    SCSI_ADDRESS,
+    SPT,
+    Endpoint,
+    StorageApi,
+    logical_table,
+    packet,
+    response_fields,
+)
 from tools.windows_updater_worker import WindowsReadWorker, _worker
 
 DRIVES = (0x70, 0x60, 0x50)
@@ -170,6 +178,16 @@ def capture(
 
 HEALTHY_DRIVES = (0x50, 0x60)
 HEALTHY_SPAN = 6545408
+HEALTHY_CAPACITY = 7471104
+
+
+def _capacity_scope(frozen_table: bytes) -> None:
+    systems = {drive.tag: drive for drive in logical_table(frozen_table)}
+    if any(
+        systems[tag].number != tag or systems[tag].capacity != HEALTHY_CAPACITY
+        for tag in HEALTHY_DRIVES
+    ):
+        raise ValueError("The reviewed healthy capacities differ from the frozen drive table")
 
 
 def _healthy_metadata(host: Host, frozen_table: bytes) -> None:
@@ -196,12 +214,17 @@ def capture_healthy(
     output: WindowsDirectory,
     trace: EventJournal,
     owner_check: Callable[[], None],
+    *,
+    complete_capacity: bool = False,
 ) -> dict[str, object]:
-    """Read only the exact two frozen spans; stop at the first failed block."""
+    """Verify the frozen prefixes; a separately permitted capacity read saves new tails."""
     if set(preimages) != set(HEALTHY_DRIVES) or any(
         len(data) != HEALTHY_SPAN for data in preimages.values()
     ):
         raise ValueError("The two complete frozen healthy preimages are required")
+    if complete_capacity:
+        _capacity_scope(frozen_table)
+    read_bytes = HEALTHY_CAPACITY if complete_capacity else HEALTHY_SPAN
     owner_check()
     worker = WindowsReadWorker(endpoint, trace)
     records: list[dict[str, object]] = []
@@ -216,13 +239,18 @@ def capture_healthy(
         )
         for tag in HEALTHY_DRIVES:
             expected = preimages[tag]
-            issued = {"tag": tag, "start_sector": 0, "sector_count": HEALTHY_SPAN // 2048}
+            issued = {"tag": tag, "start_sector": 0, "sector_count": read_bytes // 2048}
             output.publish(f"issued-{tag:02x}-full.json", canonical(issued))
             data = bytearray()
-            for start in range(0, HEALTHY_SPAN // 2048, 4):
-                take = min(4, HEALTHY_SPAN // 2048 - start)
+            for start in range(0, read_bytes // 2048, 4):
+                take = min(4, read_bytes // 2048 - start)
                 block = read_extent(host, tag, start, take)
-                matches = block == expected[start * 2048 : (start + take) * 2048]
+                prefix_bytes = max(0, min(len(block), HEALTHY_SPAN - start * 2048))
+                matches = (
+                    block[:prefix_bytes] == expected[start * 2048 : start * 2048 + prefix_bytes]
+                    if prefix_bytes
+                    else None
+                )
                 trace.append(
                     "transactions",
                     [
@@ -233,29 +261,53 @@ def capture_healthy(
                             "sector_count": take,
                             "response_sha256": sha(block),
                             "matches_frozen_preimage": matches,
+                            "prefix_verified_bytes": prefix_bytes,
+                            "new_tail_bytes": len(block) - prefix_bytes,
                         }
                     ],
                 )
-                if not matches:
+                if matches is False:
                     raise OSError(f"Healthy tag {tag:02x} differs at sector {start}; no retry")
                 data.extend(block)
             observed = bytes(data)
-            if len(observed) != HEALTHY_SPAN or sha(observed) != sha(expected):
-                raise OSError("Complete healthy preimage length or digest differs")
-            filename = f"system-{tag:02x}-full.bin"
+            if len(observed) != read_bytes or observed[:HEALTHY_SPAN] != expected:
+                raise OSError("Healthy capacity length or frozen prefix differs")
+            filename = f"system-{tag:02x}-{'capacity' if complete_capacity else 'full'}.bin"
             output.publish(filename, observed)
             if output.read(filename) != observed:
                 raise OSError("Saved healthy preimage failed independent local readback")
-            records.append(
-                {
-                    "tag": tag,
-                    "bytes": len(observed),
-                    "expected_sha256": sha(expected),
-                    "observed_sha256": sha(observed),
-                    "matches_frozen_preimage": True,
-                    "file": filename,
-                }
-            )
+            if complete_capacity:
+                tail = observed[HEALTHY_SPAN:]
+                tail_file = f"system-{tag:02x}-tail.bin"
+                output.publish(tail_file, tail)
+                if output.read(tail_file) != tail:
+                    raise OSError("Saved new healthy tail failed independent local readback")
+                records.append(
+                    {
+                        "tag": tag,
+                        "capacity_bytes": read_bytes,
+                        "prefix_verified_bytes": HEALTHY_SPAN,
+                        "expected_prefix_sha256": sha(expected),
+                        "observed_prefix_sha256": sha(observed[:HEALTHY_SPAN]),
+                        "tail_bytes": len(tail),
+                        "tail_sha256": sha(tail),
+                        "tail_has_prior_baseline": False,
+                        "capacity_sha256": sha(observed),
+                        "capacity_file": filename,
+                        "tail_file": tail_file,
+                    }
+                )
+            else:
+                records.append(
+                    {
+                        "tag": tag,
+                        "bytes": len(observed),
+                        "expected_sha256": sha(expected),
+                        "observed_sha256": sha(observed),
+                        "matches_frozen_preimage": True,
+                        "file": filename,
+                    }
+                )
         _healthy_metadata(host, frozen_table)
         host.finish()
         output.publish(
@@ -268,7 +320,7 @@ def capture_healthy(
         worker.abort()
         raise
     owner_check()
-    return {
+    result: dict[str, object] = {
         "schema": "aspex.windows.healthy-system-preimage-verification.v1",
         "success": True,
         "healthy_preimages_verified": True,
@@ -284,3 +336,15 @@ def capture_healthy(
         "journal_state_changed": False,
         "safe_to_disconnect_established": False,
     }
+    if complete_capacity:
+        result.update(
+            schema="aspex.windows.healthy-system-capacity-capture.v1",
+            complete_capacities_captured=True,
+            healthy_prefixes_verified=True,
+            prefix_verified_bytes=HEALTHY_SPAN,
+            capacity_bytes=HEALTHY_CAPACITY,
+            tail_has_prior_baseline=False,
+        )
+        del result["span_bytes"]
+        del result["healthy_preimages_verified"]
+    return result

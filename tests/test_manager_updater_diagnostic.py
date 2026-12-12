@@ -25,7 +25,7 @@ from tools.model_deploy_journal import Directory, canonical, sha
 from tools.usb_journal import EventJournal
 from tools.windows_transaction_directory import WindowsDirectory
 from tools.windows_updater import Endpoint
-from tools.windows_updater_diagnostic import HEALTHY_SPAN
+from tools.windows_updater_diagnostic import HEALTHY_CAPACITY, HEALTHY_SPAN
 
 Store = Directory | WindowsDirectory
 
@@ -283,7 +283,13 @@ class CommandTests(unittest.TestCase):
 
 class HealthyAdmissionTests(unittest.TestCase):
     def documents(
-        self, path: Path, job: str, state: str, bindings: dict[str, object]
+        self,
+        path: Path,
+        job: str,
+        state: str,
+        bindings: dict[str, object],
+        *,
+        capacity: bool = False,
     ) -> tuple[bytes, bytes, bytes, bytes]:
         permit, config, review = AdmissionTests().materials(path, job, state, bindings)
         previous = canonical(
@@ -307,6 +313,15 @@ class HealthyAdmissionTests(unittest.TestCase):
             span_bytes=HEALTHY_SPAN,
             previous_diagnostic_sha256=sha(previous),
         )
+        if capacity:
+            fields.update(
+                operation=diagnostic.CAPACITY_OPERATION,
+                requests=diagnostic.CAPACITY_REQUESTS,
+                capacity_bytes=diagnostic.CAPACITY_BYTES,
+                prefix_verified_bytes=HEALTHY_SPAN,
+                tail_has_prior_baseline=False,
+            )
+            del fields["span_bytes"]
         return canonical(fields), config, review, previous
 
     def test_distinct_scope_and_closed_previous_diagnostic_are_required(self) -> None:
@@ -348,7 +363,7 @@ class HealthyAdmissionTests(unittest.TestCase):
                 with self.subTest(previous_field=key), self.assertRaises(ValueError):
                     diagnostic.select(raw, sha(raw), config, review, receipt, log, prior)
 
-    def exercise(self, fault: str = "") -> None:
+    def exercise(self, fault: str = "", *, capacity: bool = False) -> None:
         original, _target, _table, _before = fixture_bytes()
         base = original.ljust(HEALTHY_SPAN, b"\xff")
         changed = bytearray(base)
@@ -356,7 +371,8 @@ class HealthyAdmissionTests(unittest.TestCase):
             changed[sector * 2048 + 100] ^= 1
         target = bytes(changed)
         table = struct.pack(">H", 3) + b"".join(
-            struct.pack(">BBBQ", tag, 1, tag, len(base)) for tag in (0x70, 0x60, 0x50)
+            struct.pack(">BBBQ", tag, 1, tag, HEALTHY_CAPACITY if capacity else len(base))
+            for tag in (0x70, 0x60, 0x50)
         )
         with (
             patch.object(
@@ -372,6 +388,7 @@ class HealthyAdmissionTests(unittest.TestCase):
                 record.job.digest,
                 record.state.digest,
                 json.loads(record.job.data)["bindings"],
+                capacity=capacity,
             )
             for name, data in (
                 ("base.sb", base),
@@ -409,7 +426,10 @@ class HealthyAdmissionTests(unittest.TestCase):
                 destination: WindowsDirectory,
                 trace: EventJournal,
                 check: Callable[[], None],
+                *,
+                complete_capacity: bool = False,
             ) -> dict[str, object]:
+                self.assertEqual(complete_capacity, capacity)
                 self.assertEqual(endpoint, ENDPOINT)
                 self.assertEqual(frozen_table, table)
                 self.assertEqual(set(preimages), {0x50, 0x60})
@@ -421,7 +441,9 @@ class HealthyAdmissionTests(unittest.TestCase):
                     raise OSError("Read mismatch; no retry")
                 trace.append("transactions", [{"kind": "healthy-capture-boundary"}])
                 return {
-                    "healthy_preimages_verified": True,
+                    "healthy_preimages_verified": not capacity,
+                    "complete_capacities_captured": capacity,
+                    "healthy_prefixes_verified": True,
                     "worker_closed_successfully": True,
                     "actual_device_writes": False,
                 }
@@ -454,7 +476,8 @@ class HealthyAdmissionTests(unittest.TestCase):
                         self.assertFalse(saved["healthy_preimages_verified"])
                 else:
                     result = diagnostic.run(*args, previous_diagnostic_path=path / "previous.json")
-                    self.assertTrue(result["healthy_preimages_verified"])
+                    self.assertEqual(result["complete_capacities_captured"], capacity)
+                    self.assertTrue(result["healthy_prefixes_verified"])
                     self.assertEqual(result["previous_diagnostic_sha256"], sha(previous))
                 capture.assert_called_once()
                 old_capture.assert_not_called()
@@ -483,3 +506,47 @@ class HealthyAdmissionTests(unittest.TestCase):
                 0,
             )
         self.assertEqual(run.call_args.kwargs, {"previous_diagnostic_path": Path("prior.json")})
+
+    def test_capacity_scope_never_mutates_original_job_or_uses_head_diagnostic(self) -> None:
+        self.exercise(capacity=True)
+
+    def test_capacity_failure_or_unknown_exit_never_publishes_success(self) -> None:
+        for fault in ("mismatch", "unknown"):
+            with self.subTest(fault=fault):
+                self.exercise(fault, capacity=True)
+
+    def test_capacity_permission_cannot_be_inferred_from_old_span_scope(self) -> None:
+        with fixture(current=True) as (record, _media, _base, _target, path, _admission):
+            record.append("intent")
+            permit, config, review, previous = self.documents(
+                path,
+                record.job.digest,
+                record.state.digest,
+                json.loads(record.job.data)["bindings"],
+                capacity=True,
+            )
+            receipt, log = loader()
+            selected = diagnostic.select(
+                permit, sha(permit), config, review, receipt, log, previous
+            )
+            self.assertEqual(selected.document["operation"], diagnostic.CAPACITY_OPERATION)
+            for key, value in (
+                ("operation", diagnostic.HEALTHY_OPERATION),
+                ("operation", "read-system-first-block-autosense"),
+                ("requests", diagnostic.HEALTHY_REQUESTS),
+                ("capacity_bytes", {"50": HEALTHY_SPAN, "60": HEALTHY_CAPACITY}),
+                ("prefix_verified_bytes", HEALTHY_CAPACITY),
+                ("tail_has_prior_baseline", True),
+                ("span_bytes", HEALTHY_SPAN),
+            ):
+                fields = json.loads(permit)
+                fields[key] = value
+                raw = canonical(fields)
+                with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                    diagnostic.select(raw, sha(raw), config, review, receipt, log, previous)
+            for missing in ("capacity_bytes", "prefix_verified_bytes", "tail_has_prior_baseline"):
+                fields = json.loads(permit)
+                del fields[missing]
+                raw = canonical(fields)
+                with self.subTest(missing=missing), self.assertRaises(ValueError):
+                    diagnostic.select(raw, sha(raw), config, review, receipt, log, previous)

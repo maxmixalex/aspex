@@ -1,0 +1,21 @@
+diff --git a/hw/block/stmp3770_gpmi.c b/hw/block/stmp3770_gpmi.c
+--- a/hw/block/stmp3770_gpmi.c
++++ b/hw/block/stmp3770_gpmi.c
+@@ -748,6 +748,17 @@
+         return false;
+     }
+ 
++    /* Page programming can only clear bits. Only block erase can restore
++     * them to one. Preserve this for data and spare bytes and persist the
++     * programmed result, not the requested buffer. ECC remains decoded;
++     * this does not emulate physical ECC8 parity or partial-program limits.
++     */
++    for (unsigned i = 0; i < s->page_size; i++) {
++        s->page_buf[i] &= s->storage[data_offset + i];
++    }
++    for (unsigned i = 0; i < s->oob_size; i++) {
++        s->page_buf[s->page_size + i] &= s->storage[oob_offset + i];
++    }
+     memcpy(s->storage + data_offset, s->page_buf, s->page_size);
+     memcpy(s->storage + oob_offset, s->page_buf + s->page_size, s->oob_size);
+ 

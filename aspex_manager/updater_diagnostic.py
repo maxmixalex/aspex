@@ -19,6 +19,7 @@ from tools.windows_transaction_directory import WindowsDirectory, require_window
 from tools.windows_updater import Endpoint
 from tools.windows_updater_diagnostic import (
     DRIVES,
+    HEALTHY_CAPACITY,
     HEALTHY_DRIVES,
     HEALTHY_SPAN,
     capture,
@@ -39,6 +40,12 @@ SOURCE_FILES = tuple(
 )
 REQUESTS = [{"drive": tag, "start_sector": 0, "sector_count": 4} for tag in DRIVES]
 HEALTHY_OPERATION = "verify-healthy-system-preimages"
+CAPACITY_OPERATION = "capture-healthy-system-capacities"
+CAPACITY_BYTES = {f"{tag:02x}": HEALTHY_CAPACITY for tag in HEALTHY_DRIVES}
+CAPACITY_REQUESTS = [
+    {"drive": tag, "start_sector": 0, "sector_count": HEALTHY_CAPACITY // 2048}
+    for tag in HEALTHY_DRIVES
+]
 HEALTHY_REQUESTS = [
     {"drive": tag, "start_sector": 0, "sector_count": HEALTHY_SPAN // 2048}
     for tag in HEALTHY_DRIVES
@@ -70,15 +77,31 @@ def select(
     if not 0 < len(raw) <= 65536 or sha(raw) != digest_string(expected_sha256):
         raise ValueError("Independent diagnostic permission SHA differs")
     document = decode_object(raw)
-    healthy = document.get("operation") == HEALTHY_OPERATION
+    capacity = document.get("operation") == CAPACITY_OPERATION
+    healthy = document.get("operation") in (HEALTHY_OPERATION, CAPACITY_OPERATION)
+    requests = CAPACITY_REQUESTS if capacity else HEALTHY_REQUESTS if healthy else REQUESTS
+    if capacity:
+        if (
+            document.get("capacity_bytes") != CAPACITY_BYTES
+            or document.get("prefix_verified_bytes") != HEALTHY_SPAN
+            or document.get("tail_has_prior_baseline") is not False
+            or "span_bytes" in document
+        ):
+            raise ValueError("Full capacities and the separately verified prefix must be explicit")
+    elif any(
+        key in document
+        for key in ("capacity_bytes", "prefix_verified_bytes", "tail_has_prior_baseline")
+    ):
+        raise ValueError("An older diagnostic scope cannot authorize capacity or tail reads")
     if (
         document.get("schema") != "aspex.windows.system-read-diagnostic-permit.v1"
-        or document.get("operation") not in ("read-system-first-block-autosense", HEALTHY_OPERATION)
+        or document.get("operation")
+        not in ("read-system-first-block-autosense", HEALTHY_OPERATION, CAPACITY_OPERATION)
         or document.get("predeployment_authorized") is not True
         or document.get("revision") != 17818
         or document.get("firmware_writes_permitted") is not False
         or document.get("return_command_permitted") is not False
-        or document.get("requests") != (HEALTHY_REQUESTS if healthy else REQUESTS)
+        or document.get("requests") != requests
         or document.get("diagnostic_source_sha256") != source_identity()
         or document.get("config_sha256") != sha(config)
         or document.get("owner_exit_review_sha256") != sha(exit_review)
@@ -136,7 +159,7 @@ def select(
             previous_diagnostic is None
             or not 0 < len(previous_diagnostic) <= 65536
             or sha(previous_diagnostic) != digest_string(document.get("previous_diagnostic_sha256"))
-            or document.get("span_bytes") != HEALTHY_SPAN
+            or (not capacity and document.get("span_bytes") != HEALTHY_SPAN)
         ):
             raise ValueError("The independently selected completed diagnostic is required")
         previous = decode_object(previous_diagnostic)
@@ -237,7 +260,8 @@ def run(
             or journal.state.cursor != 0
         ):
             raise ValueError("Only the independently reviewed first pending intent is diagnostic")
-        healthy = selected.document["operation"] == HEALTHY_OPERATION
+        capacity = selected.document["operation"] == CAPACITY_OPERATION
+        healthy = selected.document["operation"] in (HEALTHY_OPERATION, CAPACITY_OPERATION)
         if healthy and (
             len(journal.job.desired) != HEALTHY_SPAN
             or any(len(journal.job.before[tag]) != HEALTHY_SPAN for tag in HEALTHY_DRIVES)
@@ -276,6 +300,7 @@ def run(
                     output,
                     trace,
                     check,
+                    **({"complete_capacity": True} if capacity else {}),
                 )
             else:
                 result = capture(
@@ -301,6 +326,8 @@ def run(
                     {
                         "success": False,
                         "healthy_preimages_verified": False,
+                        "complete_capacities_captured": False,
+                        "healthy_prefixes_verified": False,
                         "job_sha256": selected.job_sha256,
                         "error": str(error),
                         "actual_device_writes": False,
