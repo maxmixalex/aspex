@@ -10,6 +10,7 @@ import unittest
 import zipfile
 from dataclasses import asdict
 from pathlib import Path
+from unittest.mock import patch
 
 from catalog.tools.hpapp import package as app_distribution
 from tests.test_axrt import package
@@ -18,7 +19,14 @@ from tests.test_native_licenses import native_fixture
 from tools.axrt import parse as parse_runtime
 from tools.bundle_platform import LICENSE_FILES, SDK_FILES
 from tools.json_data import decode_object, list_value
-from tools.release import Release, assemble, check_tag, expected_packages, verify_download
+from tools.release import (
+    Release,
+    assemble,
+    check_tag,
+    expected_packages,
+    inspect_bundle,
+    verify_download,
+)
 
 
 class ReleasePackages(unittest.TestCase):
@@ -236,6 +244,32 @@ assemble(Path(sys.argv[1]), Path(sys.argv[2]), Release(**json.loads(sys.argv[4])
                 with self.assertRaisesRegex(ValueError, "private"):
                     assemble(self.incoming, self.output, self.release, self.root)
                 self.assertFalse(self.output.exists())
+
+    def test_finalizer_template_requires_complete_platform_verification(self) -> None:
+        name = "aspex-platform-2.1.1.zip"
+        self.bundle(name, "platform", extra={"finalizer/template/addon.bin": b"template"})
+        path = self.incoming / name
+        with patch("tools.release.verify_platform_archive", autospec=True) as verify:
+            inspect_bundle(path, "platform", self.release, self.lock)
+        verify.assert_called_once_with(path)
+        with self.assertRaisesRegex(KeyError, "finalizer/program-qualification.json"):
+            inspect_bundle(path, "platform", self.release, self.lock)
+
+    def test_finalizer_binary_exception_is_exact_and_platform_only(self) -> None:
+        for relative in (
+            "finalizer/template/other.bin",
+            "finalizer/template/addon.BIN",
+            "finalizer/addon.bin",
+        ):
+            with self.subTest(relative=relative):
+                name = "aspex-platform-2.1.1.zip"
+                self.bundle(name, "platform", extra={relative: b"not an allowed template"})
+                with self.assertRaisesRegex(ValueError, "private"):
+                    inspect_bundle(self.incoming / name, "platform", self.release, self.lock)
+        name = "aspex-manager-2.1.1-windows-x86_64.zip"
+        self.bundle(name, "windows", extra={"finalizer/template/addon.bin": b"not a platform"})
+        with self.assertRaisesRegex(ValueError, "private"):
+            inspect_bundle(self.incoming / name, "windows", self.release, self.lock)
 
     def test_version_source_lock_and_failed_smoke_cannot_be_mixed(self) -> None:
         name = "aspex-manager-2.1.1-linux-x86_64.zip"

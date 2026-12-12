@@ -5,6 +5,8 @@ on:
     branches: ['**']
     paths:
       - 'hardware/reader/**'
+      - 'tools/release.py'
+      - 'tests/test_release.py'
       - 'tools/release_reader.py'
       - 'tests/test_reader_source_package.py'
       - 'tests/test_release_reader.py'
@@ -14,6 +16,8 @@ on:
   pull_request:
     paths:
       - 'hardware/reader/**'
+      - 'tools/release.py'
+      - 'tests/test_release.py'
       - 'tools/release_reader.py'
       - 'tests/test_reader_source_package.py'
       - 'tests/test_release_reader.py'

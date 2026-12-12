@@ -148,7 +148,13 @@ def inspect_bundle(path: Path, kind: str, release: Release, lock_digest: str) ->
                 or stat.S_ISLNK(item.external_attr >> 16)
                 or {".git", "__pycache__", "sysroot"}.intersection(relative.parts)
                 or name.lower().endswith((".sb", ".bin.gz", ".nand", ".deb", ".o", ".a", ".log"))
-                or (name.lower().endswith(".bin") and name != prefix + "/bootstrap/addon.bin")
+                or (
+                    name.lower().endswith(".bin")
+                    and name != prefix + "/bootstrap/addon.bin"
+                    and not (
+                        kind == "platform" and name == prefix + "/finalizer/template/addon.bin"
+                    )
+                )
             ):
                 raise ValueError(f"Unexpected or private release member: {name}")
         record = decode_object(archive.read(prefix + "/build.json"), "release package receipt")
