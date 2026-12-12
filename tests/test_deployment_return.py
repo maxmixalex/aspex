@@ -455,31 +455,34 @@ class DeploymentReturnTests(unittest.TestCase):
             with patch.object(deployment, "run") as running, redirect_stderr(io.StringIO()):
                 self.assertEqual(entry.main(argv), 1)
                 running.assert_not_called()
-        desktop = Desktop(None)
-        request: dict[str, object] = {
-            "action": "updater-deploy",
-            "config": "config",
-            "admission": "admission",
-            "admission_sha256": "a" * 64,
-            "backup": "backup",
-            "journal": "journal",
-            "trace": "trace",
-            "job_sha256": "b" * 64,
-            "loader_receipt": base64.b64encode(raw).decode(),
-            "loader_log": base64.b64encode(log).decode(),
-        }
-        with patch(
-            "aspex_manager.web.run_deployment",
-            return_value={
+        with tempfile.TemporaryDirectory() as temporary:
+            config = Path(temporary) / "deployment.json"
+            config.write_text(json.dumps({"schema": "aspex.windows.deployment-input.v1"}))
+            desktop = Desktop(None)
+            request: dict[str, object] = {
+                "action": "updater-deploy",
+                "config": str(config),
+                "admission": "admission",
+                "admission_sha256": "a" * 64,
+                "backup": "backup",
+                "journal": "journal",
+                "trace": "trace",
                 "job_sha256": "b" * 64,
-                "updater_exit_command_accepted": True,
-                "next_step": "Keep this connection until Home",
-            },
-        ) as running:
-            result = cast(dict[str, object], desktop.perform(request))
-            self.assertEqual(running.call_args.kwargs["loader_receipt"], raw)
-            self.assertEqual(running.call_args.kwargs["loader_log"], log)
-            self.assertEqual(result["next_step"], "Keep this connection until Home")
+                "loader_receipt": base64.b64encode(raw).decode(),
+                "loader_log": base64.b64encode(log).decode(),
+            }
+            with patch(
+                "aspex_manager.web.run_deployment",
+                return_value={
+                    "job_sha256": "b" * 64,
+                    "updater_exit_command_accepted": True,
+                    "next_step": "Keep this connection until Home",
+                },
+            ) as running:
+                result = cast(dict[str, object], desktop.perform(request))
+                self.assertEqual(running.call_args.kwargs["loader_receipt"], raw)
+                self.assertEqual(running.call_args.kwargs["loader_log"], log)
+                self.assertEqual(result["next_step"], "Keep this connection until Home")
 
     def test_manager_rejects_wrong_loader_before_any_native_owner_or_worker(self) -> None:
         with fixture() as (record, _media, _base, _target, path, permitted):

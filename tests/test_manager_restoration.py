@@ -231,6 +231,7 @@ class ManagerRestorationTests(unittest.TestCase):
         self.assertFalse(result["physical_device_acceptance"])
 
     def test_desktop_uses_same_transaction_and_distinguishes_both_backups(self) -> None:
+        self.config.write_text(json.dumps(self.document))
         desktop = Desktop(None, (self.kit.path, self.kit.digest, self.root / "archive"))
         desktop.output = self.root / "saved"
         desktop.read_kit = {

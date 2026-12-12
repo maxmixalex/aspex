@@ -11,7 +11,7 @@ in the project: an emulator build is not a verified hardware installer.
 | Target | What is established | What is still needed |
 | --- | --- | --- |
 | Rev 19148, 30 October 2013, ARM | The complete original image is pinned; Bootstrap, AXRT, AXF, Catalog and persistent files have model acceptance. | Physical boot/update acceptance, storage layout, cache behavior, durability and recovery. |
-| Rev 17818, 4 September 2012, ARM | Physical Windows SRAM INFO/STOP and retained original NAND; validated original SB. The historical `0x30135` model candidate completed ordinary Runtime update, Hello/Files, return to original Home/HID and normal OFF. The fixed original updater's C031 exit also has separate model evidence. | Acceptance of the current `0x30137` combination, physical original-updater entry/read/return, native installation and recovery. |
+| Rev 17818, 4 September 2012, ARM | Physical Windows SRAM INFO/STOP, retained original NAND, original-updater entry and complete reads of the healthy system replicas. Runtime 3.1.58 has current original-OS model first-use evidence, including CAS, ordinary USB and normal SAVE/OFF. | Completion of the physical system-copy recovery, candidate boot, installation/update/uninstall and independent data-retention acceptance. Complete current model removal and the combined release candidate also remain open. |
 | 31 January 2012 ARM sample | The existing sample has a distinct pinned identity. | Its numeric revision is unconfirmed; it cannot stand in for Rev 17818. |
 | Windows Virtual Calculator | Useful for studying PC software and file formats. | It is x86 software, not a calculator ARM image or hardware compatibility test. |
 
@@ -105,15 +105,50 @@ The ordinary `0x30135` Runtime candidate completed an ordinary update, Hello and
 Files use, return to the original Home screen, original HID communication and
 the original SAVE/OFF path. Its Core remains within 15 pages, with separate
 Shell and maintenance modules. These results and the separate `0x30136` archive
-work belong to their recorded binaries; they do not certify the current
-3.1.55 (`0x30137`) integration candidate or a physical installation.
+work belong to their recorded binaries. Later focused Core137 CAS runs are
+recorded separately in the [CAS evidence](../development/cas-product-evidence.md).
+
+The current Runtime is 3.1.58 (`0x3013a`). Its maintained NAND program model
+completed full-capacity system-copy erase, write and independent readback. The
+same Runtime then created the default 32 MiB volume, received CAS through
+ordinary USB, returned 2 for LOG(100), saved/reopened its session and completed
+normal original SAVE/OFF. The [actual LCDs and identities](../media/cas-native-model/first-use-runtime140/README.md)
+bind that scope to its binaries. This run used SB RAM bootstrap; it does not
+establish physical ROM cold boot, a new worst-case memory margin, or complete
+uninstall.
 
 The Windows inspection package now has a fixed original SRAM loader and a
 supervised backend for the updater's own `066f:37ff` interface. Its exact
 device/port and retained-backup checks precede system-image reads. The accepted
 ROM Reader `066f:3770` identity cannot substitute for that updater identity.
-Actual physical entry, readback and return are still awaiting their own result;
-passing Windows process and file-ownership tests does not establish them.
+Physical updater entry and complete logical reads of the healthy `0x50` and
+`0x60` replicas have since been observed. Return after the current write-error
+recovery has no accepted completion. Passing Windows process and file-ownership
+tests cannot substitute for that result.
+
+## Current physical recovery boundary
+
+A retained physical run exposed an unsafe assumption in the former system-copy
+writer: programming the first range of replica `0x70` without erasing its full
+capacity led to a C013/ECC read error. That attempt remains a failure, and the
+old write entry is disabled. Subsequent complete reads preserved the healthy
+`0x50` and `0x60` originals, each 7,471,104 bytes. A separately bound packet
+for restoring the complete original `0x70` replica has been delivered; its
+physical completion and subsequent return have not been verified.
+
+The replacement transaction requires complete retained originals, an exact
+capacity/table/identity binding, full-capacity erase and write, and independent
+readback before completion. Returning to the original system is a separate
+operation with its own reviewed permission. A failed or unknown result cannot
+silently retry, restart the loader, or be reported as a successful return.
+These production and model checks do not turn the pending physical recovery
+into installation approval. Private device paths, backups and permits are not
+included in the public repository.
+
+中文：原写入器未先擦除完整系统副本，实体机 `0x70` 副本随后出现 C013/ECC 读取错误；
+该次操作保留失败状态，旧写入入口已停用。健康的 `0x50`、`0x60` 完整原件已保留，
+专用 `0x70` 恢复包已交付，但尚未收到恢复完成及返回原厂系统的有效结果。
+当前模型首次使用通过，不代表实体机安装、更新、卸载与数据保持已经通过。
 
 ## Earlier firmware acquisition leads
 

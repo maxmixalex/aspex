@@ -198,8 +198,8 @@ class V2DesktopTests(unittest.TestCase):
                 "all_three_replicas_verified": True,
                 "worker_closed_successfully": True,
             }
-            (path / "output").mkdir()
-            (path / "output/result.json").write_bytes(canonical(fake))
+            with directory(path / "output", create=True) as output:
+                output.publish("result.json", canonical(fake))
             with (
                 patch.object(web, "run_deployment", return_value=fake),
                 patch.object(returning, "require_windows"),
