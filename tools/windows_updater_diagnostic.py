@@ -10,8 +10,9 @@ from dataclasses import asdict
 from aspex_manager.windows import U32, integer
 from finalizer.windows_output import _Pipe
 from tools.json_data import decode_object, int_value, str_value
-from tools.model_deploy_journal import canonical, sha
+from tools.model_deploy_journal import canonical, command, geometry, read_extent, sha
 from tools.usb_journal import EventJournal
+from tools.windows_deploy import Host
 from tools.windows_transaction_directory import WindowsDirectory
 from tools.windows_updater import SCSI_ADDRESS, SPT, Endpoint, StorageApi, packet, response_fields
 from tools.windows_updater_worker import WindowsReadWorker, _worker
@@ -164,4 +165,122 @@ def capture(
         "return_command_sent": False,
         "safe_to_disconnect_established": False,
         "journal_state_changed": False,
+    }
+
+
+HEALTHY_DRIVES = (0x50, 0x60)
+HEALTHY_SPAN = 6545408
+
+
+def _healthy_metadata(host: Host, frozen_table: bytes) -> None:
+    count = int.from_bytes(command(host, b"\xc0\x05" + bytes(14), 2), "big")
+    if not 0 < count <= 8:
+        raise ValueError("Invalid complete logical-drive count")
+    table = command(host, bytes((0xC0, 5, count)) + bytes(13), 2 + 11 * count)
+    if table != frozen_table:
+        raise ValueError("Current complete logical-drive table differs from the frozen job")
+    drives = geometry(table, HEALTHY_SPAN)
+    for tag in HEALTHY_DRIVES:
+        if drives[tag] != tag:
+            raise ValueError("This fixed healthy-drive scope requires the reviewed drive numbers")
+        sector = command(host, bytes((0xC0, 0x12, tag)) + bytes(13), 4)
+        if int.from_bytes(sector, "big") != 2048:
+            raise ValueError("Healthy system-sector geometry changed")
+
+
+def capture_healthy(
+    endpoint: Endpoint,
+    storage_sha256: str,
+    frozen_table: bytes,
+    preimages: dict[int, bytes],
+    output: WindowsDirectory,
+    trace: EventJournal,
+    owner_check: Callable[[], None],
+) -> dict[str, object]:
+    """Read only the exact two frozen spans; stop at the first failed block."""
+    if set(preimages) != set(HEALTHY_DRIVES) or any(
+        len(data) != HEALTHY_SPAN for data in preimages.values()
+    ):
+        raise ValueError("The two complete frozen healthy preimages are required")
+    owner_check()
+    worker = WindowsReadWorker(endpoint, trace)
+    records: list[dict[str, object]] = []
+    try:
+        host = Host(
+            endpoint, worker, {"storage_identity_sha256": storage_sha256}, owner_check, trace
+        )
+        _healthy_metadata(host, frozen_table)
+        output.publish(
+            "metadata-before.json",
+            canonical({"logical_table_hex": frozen_table.hex(), "sector_bytes": 2048}),
+        )
+        for tag in HEALTHY_DRIVES:
+            expected = preimages[tag]
+            issued = {"tag": tag, "start_sector": 0, "sector_count": HEALTHY_SPAN // 2048}
+            output.publish(f"issued-{tag:02x}-full.json", canonical(issued))
+            data = bytearray()
+            for start in range(0, HEALTHY_SPAN // 2048, 4):
+                take = min(4, HEALTHY_SPAN // 2048 - start)
+                block = read_extent(host, tag, start, take)
+                matches = block == expected[start * 2048 : (start + take) * 2048]
+                trace.append(
+                    "transactions",
+                    [
+                        {
+                            "kind": "healthy-system-preimage-block",
+                            "tag": tag,
+                            "start_sector": start,
+                            "sector_count": take,
+                            "response_sha256": sha(block),
+                            "matches_frozen_preimage": matches,
+                        }
+                    ],
+                )
+                if not matches:
+                    raise OSError(f"Healthy tag {tag:02x} differs at sector {start}; no retry")
+                data.extend(block)
+            observed = bytes(data)
+            if len(observed) != HEALTHY_SPAN or sha(observed) != sha(expected):
+                raise OSError("Complete healthy preimage length or digest differs")
+            filename = f"system-{tag:02x}-full.bin"
+            output.publish(filename, observed)
+            if output.read(filename) != observed:
+                raise OSError("Saved healthy preimage failed independent local readback")
+            records.append(
+                {
+                    "tag": tag,
+                    "bytes": len(observed),
+                    "expected_sha256": sha(expected),
+                    "observed_sha256": sha(observed),
+                    "matches_frozen_preimage": True,
+                    "file": filename,
+                }
+            )
+        _healthy_metadata(host, frozen_table)
+        host.finish()
+        output.publish(
+            "metadata-after.json",
+            canonical({"logical_table_hex": frozen_table.hex(), "sector_bytes": 2048}),
+        )
+        host.close()
+    except BaseException:
+        # Host child termination only: no retry, reset, return or media command.
+        worker.abort()
+        raise
+    owner_check()
+    return {
+        "schema": "aspex.windows.healthy-system-preimage-verification.v1",
+        "success": True,
+        "healthy_preimages_verified": True,
+        "endpoint": asdict(endpoint),
+        "storage_identity_sha256": storage_sha256,
+        "logical_table_sha256": sha(frozen_table),
+        "span_bytes": HEALTHY_SPAN,
+        "replicas": records,
+        "worker_closed_successfully": True,
+        "actual_device_writes": False,
+        "return_command_sent": False,
+        "drive70_read": False,
+        "journal_state_changed": False,
+        "safe_to_disconnect_established": False,
     }

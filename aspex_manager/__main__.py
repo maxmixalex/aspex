@@ -248,11 +248,16 @@ def parser() -> argparse.ArgumentParser:
             recovery_parser.add_argument("--out", type=Path, required=True)
     diagnostic = commands.add_parser(
         "updater-diagnose",
-        help="read the three reviewed system first blocks without writes or return",
+        help="perform independently scoped system reads without writes or return",
     )
     for name in ("permit", "config", "journal", "out", "owner-exit-review", "loader-results"):
         diagnostic.add_argument("--" + name, type=Path, required=True)
     diagnostic.add_argument("--permit-sha256", required=True)
+    diagnostic.add_argument(
+        "--previous-diagnostic",
+        type=Path,
+        help="exact closed diagnostic result required by a complete healthy-read permit",
+    )
     for operation in ("updater-prepare", "updater-deploy", "updater-recover"):
         updater_parser = commands.add_parser(
             operation, help="execute an independently reviewed physical updater transaction"
@@ -535,6 +540,11 @@ def main(argv: list[str] | None = None) -> int:
                     args.out,
                     args.owner_exit_review,
                     args.loader_results,
+                    **(
+                        {"previous_diagnostic_path": args.previous_diagnostic}
+                        if args.previous_diagnostic is not None
+                        else {}
+                    ),
                 )
             except UnconfirmedWorkerExitError as error:
                 wait_for_retained_exit(error)

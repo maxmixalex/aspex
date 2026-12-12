@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import struct
 import sys
 import unittest
 from collections.abc import Callable
@@ -16,12 +17,15 @@ from aspex_manager import __main__ as command
 from aspex_manager import ownership
 from aspex_manager import updater_diagnostic as diagnostic
 from finalizer.windows_output import UnconfirmedWorkerExitError
+from tests import test_windows_physical_transaction as physical
 from tests.test_deployment_return import loader
+from tests.test_model_deploy_journal import fixture_bytes
 from tests.test_preparation_cancel import ENDPOINT, fixture
 from tools.model_deploy_journal import Directory, canonical, sha
 from tools.usb_journal import EventJournal
 from tools.windows_transaction_directory import WindowsDirectory
 from tools.windows_updater import Endpoint
+from tools.windows_updater_diagnostic import HEALTHY_SPAN
 
 Store = Directory | WindowsDirectory
 
@@ -275,3 +279,207 @@ class CommandTests(unittest.TestCase):
         ):
             self.assertEqual(command.main(self.arguments()), 1)
         waiting.assert_called_once_with(error)
+
+
+class HealthyAdmissionTests(unittest.TestCase):
+    def documents(
+        self, path: Path, job: str, state: str, bindings: dict[str, object]
+    ) -> tuple[bytes, bytes, bytes, bytes]:
+        permit, config, review = AdmissionTests().materials(path, job, state, bindings)
+        previous = canonical(
+            {
+                "schema": "aspex.windows.system-read-diagnostic.v1",
+                "worker_closed_successfully": True,
+                "job_sha256": job,
+                "state_sha256": state,
+                "endpoint": asdict(ENDPOINT),
+                "storage_identity_sha256": bindings["storage_identity_sha256"],
+                "actual_device_writes": False,
+                "return_command_sent": False,
+                "journal_state_changed": False,
+                "diagnostic_reads_attempted": 3,
+            }
+        )
+        fields = json.loads(permit)
+        fields.update(
+            operation=diagnostic.HEALTHY_OPERATION,
+            requests=diagnostic.HEALTHY_REQUESTS,
+            span_bytes=HEALTHY_SPAN,
+            previous_diagnostic_sha256=sha(previous),
+        )
+        return canonical(fields), config, review, previous
+
+    def test_distinct_scope_and_closed_previous_diagnostic_are_required(self) -> None:
+        with fixture(current=True) as (record, _media, _base, _target, path, _admission):
+            record.append("intent")
+            permit, config, review, previous = self.documents(
+                path,
+                record.job.digest,
+                record.state.digest,
+                json.loads(record.job.data)["bindings"],
+            )
+            receipt, log = loader()
+            diagnostic.select(permit, sha(permit), config, review, receipt, log, previous)
+            for key, value in (
+                ("operation", "read-system-first-block-autosense"),
+                ("requests", diagnostic.REQUESTS),
+                ("span_bytes", HEALTHY_SPAN + 2048),
+                ("previous_diagnostic_sha256", "0" * 64),
+            ):
+                fields = json.loads(permit)
+                fields[key] = value
+                raw = canonical(fields)
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    diagnostic.select(raw, sha(raw), config, review, receipt, log, previous)
+            with self.assertRaises(ValueError):
+                diagnostic.select(permit, sha(permit), config, review, receipt, log)
+            for key, value in (
+                ("worker_closed_successfully", False),
+                ("state_sha256", "0" * 64),
+                ("storage_identity_sha256", "0" * 64),
+                ("actual_device_writes", True),
+            ):
+                altered = json.loads(previous)
+                altered[key] = value
+                prior = canonical(altered)
+                fields = json.loads(permit)
+                fields["previous_diagnostic_sha256"] = sha(prior)
+                raw = canonical(fields)
+                with self.subTest(previous_field=key), self.assertRaises(ValueError):
+                    diagnostic.select(raw, sha(raw), config, review, receipt, log, prior)
+
+    def exercise(self, fault: str = "") -> None:
+        original, _target, _table, _before = fixture_bytes()
+        base = original.ljust(HEALTHY_SPAN, b"\xff")
+        changed = bytearray(base)
+        for sector in range(4):
+            changed[sector * 2048 + 100] ^= 1
+        target = bytes(changed)
+        table = struct.pack(">H", 3) + b"".join(
+            struct.pack(">BBBQ", tag, 1, tag, len(base)) for tag in (0x70, 0x60, 0x50)
+        )
+        with (
+            patch.object(
+                physical,
+                "fixture_bytes",
+                return_value=(base, target, table, dict.fromkeys((0x70, 0x60, 0x50), base)),
+            ),
+            fixture(current=True) as (record, _media, base, target, path, _admission),
+        ):
+            record.append("intent")
+            permit, config, review, previous = self.documents(
+                path,
+                record.job.digest,
+                record.state.digest,
+                json.loads(record.job.data)["bindings"],
+            )
+            for name, data in (
+                ("base.sb", base),
+                ("target.sb", target),
+                ("permit.json", permit),
+                ("config.json", config),
+                ("exit.json", review),
+                ("previous.json", previous),
+            ):
+                (path / name).write_bytes(data)
+            (path / "loading").mkdir()
+            receipt, log = loader()
+            (path / "loading" / "load-receipt.json").write_bytes(receipt)
+            (path / "loading" / "run.jsonl").write_bytes(log)
+            names = record.directory.names()
+            contents = {n: record.directory.read(n) for n in names if n != ".lock"}
+            journal_path = path / "journal"
+            output: Store | None = None
+
+            def directories(name: Path, *, create: bool) -> AbstractContextManager[Store]:
+                nonlocal output
+                if name == journal_path:
+                    self.assertFalse(create)
+                    return nullcontext(cast(Store, record.directory))
+                self.assertTrue(create)
+                kind = WindowsDirectory if sys.platform == "win32" else Directory
+                output = kind(name, create=True)
+                return output
+
+            def captured(
+                endpoint: Endpoint,
+                identity: str,
+                frozen_table: bytes,
+                preimages: dict[int, bytes],
+                destination: WindowsDirectory,
+                trace: EventJournal,
+                check: Callable[[], None],
+            ) -> dict[str, object]:
+                self.assertEqual(endpoint, ENDPOINT)
+                self.assertEqual(frozen_table, table)
+                self.assertEqual(set(preimages), {0x50, 0x60})
+                self.assertTrue(all(v == base for v in preimages.values()))
+                check()
+                if fault == "unknown":
+                    raise UnconfirmedWorkerExitError(Mock())
+                if fault:
+                    raise OSError("Read mismatch; no retry")
+                trace.append("transactions", [{"kind": "healthy-capture-boundary"}])
+                return {
+                    "healthy_preimages_verified": True,
+                    "worker_closed_successfully": True,
+                    "actual_device_writes": False,
+                }
+
+            with (
+                patch.object(diagnostic, "require_windows"),
+                patch.object(diagnostic, "WindowsDirectory", side_effect=directories),
+                patch.object(diagnostic, "capture_healthy", side_effect=captured) as capture,
+                patch.object(diagnostic, "capture") as old_capture,
+            ):
+                args = (
+                    path / "permit.json",
+                    sha(permit),
+                    path / "config.json",
+                    journal_path,
+                    path / "diagnostic",
+                    path / "exit.json",
+                    path / "loading",
+                )
+                if fault:
+                    with self.assertRaises(OSError):
+                        diagnostic.run(*args, previous_diagnostic_path=path / "previous.json")
+                    self.assertFalse((path / "diagnostic" / "result.json").exists())
+                    if fault == "unknown":
+                        retained = ownership._RETAINED_DEPLOYMENTS.pop()
+                        self.assertIn(output, retained.resources)
+                        retained.stack.close()
+                    else:
+                        saved = json.loads((path / "diagnostic" / "failure.json").read_bytes())
+                        self.assertFalse(saved["healthy_preimages_verified"])
+                else:
+                    result = diagnostic.run(*args, previous_diagnostic_path=path / "previous.json")
+                    self.assertTrue(result["healthy_preimages_verified"])
+                    self.assertEqual(result["previous_diagnostic_sha256"], sha(previous))
+                capture.assert_called_once()
+                old_capture.assert_not_called()
+            self.assertEqual(record.directory.names(), names)
+            self.assertEqual({n: record.directory.read(n) for n in names if n != ".lock"}, contents)
+            self.assertEqual(record.state.generation, 1)
+            self.assertTrue(record.state.pending)
+            self.assertEqual(record.state.cursor, 0)
+
+    def test_complete_mode_never_updates_pending_journal(self) -> None:
+        self.exercise()
+
+    def test_failed_full_read_cannot_publish_success(self) -> None:
+        self.exercise("mismatch")
+
+    def test_unknown_full_read_exit_retains_owners(self) -> None:
+        self.exercise("unknown")
+
+    def test_cli_passes_previous_result_only_when_explicit(self) -> None:
+        with (
+            patch.object(diagnostic, "run", return_value={}) as run,
+            patch.object(command, "print_json"),
+        ):
+            self.assertEqual(
+                command.main([*CommandTests().arguments(), "--previous-diagnostic", "prior.json"]),
+                0,
+            )
+        self.assertEqual(run.call_args.kwargs, {"previous_diagnostic_path": Path("prior.json")})

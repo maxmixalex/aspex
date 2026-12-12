@@ -10,12 +10,13 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import cast
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from aspex_manager.windows import U32
 from finalizer.windows_output import UnconfirmedWorkerExitError, _Pipe
 from tests.test_finalizer_windows_output import FakeProcess, WorkerPipe
 from tests.test_windows_updater_worker import ENDPOINT, Context, ParentPipe
+from tools import windows_updater_diagnostic as healthy
 from tools.model_deploy_journal import Directory, sha
 from tools.usb_journal import EventJournal
 from tools.windows_transaction_directory import WindowsDirectory
@@ -279,3 +280,144 @@ class DiagnosticTests(unittest.TestCase):
                     worker.first_block(2, 0x70)
                 self.assertEqual(context.parent.sent, before)
                 worker.close(1)
+
+
+class HealthyReadWorker:
+    def __init__(self, fault: str = "") -> None:
+        self.fault = fault
+        self.closed = False
+        self.aborted = False
+        self.requests: list[bytes] = []
+        self.table_reads = 0
+        self.table = struct.pack(">H", 3) + b"".join(
+            struct.pack(">BBBQ", tag, 1, tag, healthy.HEALTHY_SPAN) for tag in (0x50, 0x60, 0x70)
+        )
+
+    def endpoints(self) -> tuple[Endpoint, ...]:
+        return (ENDPOINT,)
+
+    def open(self, endpoint: Endpoint) -> int:
+        assert endpoint == ENDPOINT
+        return 1
+
+    def identity(self, handle: int) -> bytes:
+        assert handle == 1
+        if self.fault == "identity" and any(c[:2] == b"\xc0\x13" for c in self.requests):
+            return b"changed"
+        return b"identity"
+
+    def read(self, handle: int, cdb: bytes, length: int) -> bytes:
+        assert handle == 1
+        self.requests.append(cdb)
+        if cdb[:2] == b"\xc0\x05":
+            if cdb[2] == 0:
+                return self.table[:2]
+            self.table_reads += 1
+            if self.fault == "metadata" and self.table_reads == 2:
+                return self.table[:-1] + bytes((self.table[-1] ^ 1,))
+            return self.table
+        assert cdb[2] in (0x50, 0x60)
+        if cdb[:2] == b"\xc0\x12":
+            return (1024 if self.fault == "sector" else 2048).to_bytes(4, "big")
+        assert cdb[:2] == b"\xc0\x13" and cdb[15] == 0
+        start, count = struct.unpack(">QI", cdb[3:15])
+        assert 1 <= count <= 4 and length == count * 2048
+        assert (start + count) * 2048 <= healthy.HEALTHY_SPAN
+        if self.fault == "read":
+            raise OSError("Read failed with preserved autosense")
+        if self.fault == "short":
+            return bytes(length - 1)
+        data = bytes((cdb[2],)) * length
+        return b"!" + data[1:] if self.fault == "mismatch" else data
+
+    def close(self, handle: int) -> None:
+        assert handle == 1
+        if self.fault == "unknown":
+            raise UnconfirmedWorkerExitError(Mock())
+        self.closed = True
+
+    def abort(self) -> None:
+        self.aborted = True
+        if self.fault == "unknown":
+            raise UnconfirmedWorkerExitError(Mock())
+        self.closed = True
+
+
+class HealthyCaptureTests(unittest.TestCase):
+    def exercise(self, fault: str = "") -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            trace = EventJournal(root)
+            worker = HealthyReadWorker(fault)
+            before = {tag: bytes((tag,)) * healthy.HEALTHY_SPAN for tag in (0x50, 0x60)}
+            kind = WindowsDirectory if sys.platform == "win32" else Directory
+            with (
+                kind(root / "out", create=True) as output,
+                patch.object(healthy, "WindowsReadWorker", return_value=worker),
+            ):
+                args = (
+                    ENDPOINT,
+                    sha(b"identity"),
+                    worker.table,
+                    before,
+                    cast(WindowsDirectory, output),
+                    trace,
+                    lambda: None,
+                )
+                if fault:
+                    with self.assertRaises((OSError, ValueError)):
+                        healthy.capture_healthy(*args)
+                else:
+                    result = healthy.capture_healthy(*args)
+                    self.assertTrue(result["healthy_preimages_verified"])
+                    self.assertTrue(result["worker_closed_successfully"])
+                    self.assertFalse(result["actual_device_writes"])
+                    self.assertFalse(result["return_command_sent"])
+                    for tag in (0x50, 0x60):
+                        self.assertEqual(output.read(f"system-{tag:02x}-full.bin"), before[tag])
+                reads = [c for c in worker.requests if c[:2] == b"\xc0\x13"]
+                self.assertTrue(
+                    all(c[:2] in (b"\xc0\x05", b"\xc0\x12", b"\xc0\x13") for c in worker.requests)
+                )
+                self.assertTrue(all(c[2] != 0x70 for c in worker.requests if c[:2] != b"\xc0\x05"))
+                if not fault or fault in ("metadata", "unknown"):
+                    self.assertEqual(
+                        [(c[2], *struct.unpack(">QI", c[3:15])) for c in reads],
+                        [(tag, start, 4) for tag in (0x50, 0x60) for start in range(0, 3196, 4)],
+                    )
+                elif fault == "sector":
+                    self.assertEqual(reads, [])
+                else:
+                    self.assertEqual(len(reads), 1)
+                self.assertEqual(worker.aborted, bool(fault))
+                self.assertEqual(worker.closed, fault != "unknown")
+                if fault in ("read", "short", "mismatch", "identity", "sector"):
+                    self.assertFalse((root / "out" / "system-50-full.bin").exists())
+
+    def test_exact_two_complete_frozen_spans_and_no_tag70_or_write(self) -> None:
+        self.exercise()
+
+    def test_first_read_mismatch_short_or_identity_failure_stops(self) -> None:
+        for fault in ("read", "short", "mismatch", "identity", "sector"):
+            with self.subTest(fault=fault):
+                self.exercise(fault)
+
+    def test_changed_final_metadata_cannot_complete(self) -> None:
+        self.exercise("metadata")
+
+    def test_unknown_close_cannot_complete(self) -> None:
+        self.exercise("unknown")
+
+    def test_wrong_frozen_span_is_rejected_before_worker(self) -> None:
+        with patch.object(healthy, "WindowsReadWorker") as worker:
+            with self.assertRaises(ValueError):
+                healthy.capture_healthy(
+                    ENDPOINT,
+                    sha(b"identity"),
+                    b"",
+                    {0x50: b"", 0x60: b""},
+                    cast(WindowsDirectory, None),
+                    cast(EventJournal, None),
+                    lambda: None,
+                )
+        worker.assert_not_called()

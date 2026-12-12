@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from aspex_manager import ownership
@@ -17,7 +17,13 @@ from tools.windows_backup import digest_string
 from tools.windows_deploy_admission import SOURCE_FILES as DEPLOYMENT_SOURCES
 from tools.windows_transaction_directory import WindowsDirectory, require_windows
 from tools.windows_updater import Endpoint
-from tools.windows_updater_diagnostic import DRIVES, capture
+from tools.windows_updater_diagnostic import (
+    DRIVES,
+    HEALTHY_DRIVES,
+    HEALTHY_SPAN,
+    capture,
+    capture_healthy,
+)
 from tools.windows_updater_transaction import RETURN_MARKER
 from tools.windows_updater_worker import UnconfirmedWorkerExitError
 
@@ -32,6 +38,11 @@ SOURCE_FILES = tuple(
     )
 )
 REQUESTS = [{"drive": tag, "start_sector": 0, "sector_count": 4} for tag in DRIVES]
+HEALTHY_OPERATION = "verify-healthy-system-preimages"
+HEALTHY_REQUESTS = [
+    {"drive": tag, "start_sector": 0, "sector_count": HEALTHY_SPAN // 2048}
+    for tag in HEALTHY_DRIVES
+]
 
 
 def source_identity() -> str:
@@ -54,18 +65,20 @@ def select(
     exit_review: bytes,
     loader_receipt: bytes,
     loader_log: bytes,
+    previous_diagnostic: bytes | None = None,
 ) -> DiagnosticSelection:
     if not 0 < len(raw) <= 65536 or sha(raw) != digest_string(expected_sha256):
         raise ValueError("Independent diagnostic permission SHA differs")
     document = decode_object(raw)
+    healthy = document.get("operation") == HEALTHY_OPERATION
     if (
         document.get("schema") != "aspex.windows.system-read-diagnostic-permit.v1"
-        or document.get("operation") != "read-system-first-block-autosense"
+        or document.get("operation") not in ("read-system-first-block-autosense", HEALTHY_OPERATION)
         or document.get("predeployment_authorized") is not True
         or document.get("revision") != 17818
         or document.get("firmware_writes_permitted") is not False
         or document.get("return_command_permitted") is not False
-        or document.get("requests") != REQUESTS
+        or document.get("requests") != (HEALTHY_REQUESTS if healthy else REQUESTS)
         or document.get("diagnostic_source_sha256") != source_identity()
         or document.get("config_sha256") != sha(config)
         or document.get("owner_exit_review_sha256") != sha(exit_review)
@@ -118,6 +131,32 @@ def select(
         or digest_string(review.get("evidence_sha256")) == "0" * 64
     ):
         raise ValueError("Independent previous-worker exit review required before USB")
+    if healthy:
+        if (
+            previous_diagnostic is None
+            or not 0 < len(previous_diagnostic) <= 65536
+            or sha(previous_diagnostic) != digest_string(document.get("previous_diagnostic_sha256"))
+            or document.get("span_bytes") != HEALTHY_SPAN
+        ):
+            raise ValueError("The independently selected completed diagnostic is required")
+        previous = decode_object(previous_diagnostic)
+        if (
+            previous.get("schema") != "aspex.windows.system-read-diagnostic.v1"
+            or previous.get("worker_closed_successfully") is not True
+            or previous.get("job_sha256") != job_sha256
+            or previous.get("state_sha256") != state_sha256
+            or previous.get("endpoint") != asdict(endpoint)
+            or previous.get("storage_identity_sha256") != bindings["storage_identity_sha256"]
+            or previous.get("actual_device_writes") is not False
+            or previous.get("return_command_sent") is not False
+            or previous.get("journal_state_changed") is not False
+            or previous.get("diagnostic_reads_attempted") != 3
+        ):
+            raise ValueError(
+                "Previous diagnostic does not prove this closed unchanged read session"
+            )
+    elif previous_diagnostic is not None or "previous_diagnostic_sha256" in document:
+        raise ValueError("A first-block permit cannot authorize complete healthy reads")
     # The review is independently selected evidence, not a deduction from
     # failed/waiting UI flags or a claim of a device-side session nonce.
     validate_loader(
@@ -144,6 +183,8 @@ def run(
     output_path: Path,
     exit_review_path: Path,
     loader_results: Path,
+    *,
+    previous_diagnostic_path: Path | None = None,
 ) -> dict[str, object]:
     if ownership._RETAINED_DEPLOYMENTS:
         raise OSError("A previous USB worker still retains its owners")
@@ -152,6 +193,11 @@ def run(
     loader_log = bounded_file(loader_results / "run.jsonl", MAX_LOADER_LOG)
     exit_review = bounded_file(exit_review_path, 65536)
     permit_raw = bounded_file(permit_path, 65536)
+    previous_raw = (
+        bounded_file(previous_diagnostic_path, 65536)
+        if previous_diagnostic_path is not None
+        else None
+    )
     selected = select(
         permit_raw,
         permit_sha256,
@@ -159,6 +205,7 @@ def run(
         exit_review,
         receipt,
         loader_log,
+        previous_raw,
     )
     if (
         Path(str_value(selected.document.get("output_directory"))).resolve()
@@ -190,12 +237,24 @@ def run(
             or journal.state.cursor != 0
         ):
             raise ValueError("Only the independently reviewed first pending intent is diagnostic")
+        healthy = selected.document["operation"] == HEALTHY_OPERATION
+        if healthy and (
+            len(journal.job.desired) != HEALTHY_SPAN
+            or any(len(journal.job.before[tag]) != HEALTHY_SPAN for tag in HEALTHY_DRIVES)
+            or not journal.job.batches
+            or journal.job.batches[0].tag != 0x70
+            or journal.job.batches[0].start != 0
+            or journal.job.batches[0].count != 4
+        ):
+            raise ValueError("Complete healthy reads require the frozen first tag70 pending extent")
         output = owners.enter_context(WindowsDirectory(output_path, create=True))
         trace = EventJournal(output_path)
         output.publish("diagnostic-permit.json", permit_raw)
         output.publish("owner-exit-review.json", exit_review)
         output.publish("load-receipt.json", receipt)
         output.publish("loader-run.jsonl", loader_log)
+        if previous_raw is not None:
+            output.publish("previous-diagnostic.json", previous_raw)
 
         def check() -> None:
             if (
@@ -208,13 +267,24 @@ def run(
 
         try:
             check()
-            result = capture(
-                selected.endpoint,
-                selected.bindings["storage_identity_sha256"],
-                output,
-                trace,
-                check,
-            )
+            if healthy:
+                result = capture_healthy(
+                    selected.endpoint,
+                    selected.bindings["storage_identity_sha256"],
+                    journal.job.table,
+                    {tag: journal.job.before[tag] for tag in HEALTHY_DRIVES},
+                    output,
+                    trace,
+                    check,
+                )
+            else:
+                result = capture(
+                    selected.endpoint,
+                    selected.bindings["storage_identity_sha256"],
+                    output,
+                    trace,
+                    check,
+                )
             check()
             reopened = Journal.load(
                 directory, base, target, selected.bindings, selected.job_sha256, context="windows"
@@ -230,6 +300,7 @@ def run(
                 canonical(
                     {
                         "success": False,
+                        "healthy_preimages_verified": False,
                         "job_sha256": selected.job_sha256,
                         "error": str(error),
                         "actual_device_writes": False,
@@ -251,5 +322,7 @@ def run(
                 "event_log": trace.seal(),
             }
         )
+        if previous_raw is not None:
+            result["previous_diagnostic_sha256"] = sha(previous_raw)
         output.publish("result.json", canonical(result))
         return result

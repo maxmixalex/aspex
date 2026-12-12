@@ -29,6 +29,11 @@ from tools.windows_updater_worker import MAX_IDENTITY, WindowsReadWorker
 
 RETURN_MARKER = "terminal-return-issued.json"
 
+_SYSTEM_WRITE_DISABLED = (
+    "Physical V1 system writes are disabled: erase-before-program is required; "
+    "a sector journal does not prove an erased-replica full rewrite."
+)
+
 
 @dataclass(frozen=True)
 class WriteIntent:
@@ -153,6 +158,11 @@ def write_response(buffer: ctypes.Array[ctypes.c_char], request: bytes, returned
 class TransactionStorageApi(StorageApi):
     def write_intent(self, handle: int, intent: WriteIntent, job: BoundJob) -> None:
         intent.validate(job)
+        # SystemDrive::writeSector requires an erased, never-programmed sector.
+        # V1 has no erase epoch or full-replica rewrite protocol; no physical
+        # pending intent may reach SPT, even if the parent worker is bypassed.
+        if job.context == "windows":
+            raise ValueError(_SYSTEM_WRITE_DISABLED)
         address = self.query(handle, 0x41018, b"", 8)
         buffer = write_packet(intent, job, address)
         request, returned = buffer.raw, U32()
@@ -402,6 +412,10 @@ class WindowsTransactionWorker(WindowsReadWorker):
             )
             if endpoint != recovery.endpoint:
                 raise ValueError("Recovery parent endpoint differs from its explicit request")
+        # Preserve all old journal bytes for read-only diagnosis. Refuse before
+        # spawning a native owner or publishing another journal generation.
+        if journal.job.batches:
+            raise ValueError(_SYSTEM_WRITE_DISABLED)
         self._recovery = recovery
         self._admission, self._transaction = admission, journal
         self._generation = journal.state.generation
