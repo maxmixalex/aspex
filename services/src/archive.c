@@ -36,7 +36,12 @@ struct archive_writer {
   ax_u32 pending_bytes;
   ax_u8 pending[1024];
 };
+#define ARCHIVE_WRITE_BYTES 8192u
 _Static_assert(sizeof(struct archive_writer) <= 16384, "bounded archive writer");
+_Static_assert(sizeof(((struct ax_archive_tree_writer*)0)->empty_visited) == ARCHIVE_WRITE_BYTES,
+               "idle empty-chain bitmap is the bounded stream buffer");
+_Static_assert(AX_MSC_ARCHIVE_FRAME_BYTES + AX_MSC_ARCHIVE_PAYLOAD_BYTES <= ARCHIVE_WRITE_BYTES,
+               "each wire record fits the bounded storage write");
 _Static_assert(offsetof(struct ax_uninstall_chunk, data) == AX_MSC_ARCHIVE_FRAME_BYTES,
                "archive frame header");
 _Static_assert(sizeof(struct ax_uninstall_chunk) ==
@@ -72,23 +77,39 @@ static ax_status make_parent(struct ax_exchange* volume, const char* path) {
   return status;
 }
 static ax_status write_all(struct ax_exchange_file* file, const void* data, ax_u32 bytes) {
-  if (bytes > AX_MSC_ARCHIVE_FRAME_BYTES + AX_MSC_ARCHIVE_PAYLOAD_BYTES)
+  if (bytes > ARCHIVE_WRITE_BYTES)
     return AX_E_RANGE;
-  /* The exchange layer commits every write. Keep a validated frame together,
-   * without another buffer, instead of syncing each 512-byte fragment. A short
-   * committed prefix still fails the capture; it is never retried or published. */
+  /* Each bounded batch retains the complete exchange transaction. A short
+   * committed prefix still fails capture; it is never retried or published. */
   ax_u32 written = 0;
   ax_status status = ax_exchange_file_write(file, data, bytes, &written);
   if (status)
     return status;
   return written == bytes ? AX_OK : (written < bytes ? AX_E_NO_SPACE : AX_E_IO);
 }
+static ax_u8* stream_buffer(struct archive_writer* writer, ax_u32* capacity) {
+  *capacity = sizeof(writer->pending);
+  if (writer->begin.format == 4) {
+    const struct ax_archive_tree_writer* tree = &writer->records.tree;
+    if (tree->depth > AX_ARCHIVE_TREE_MAX_DEPTH + 1u)
+      return 0;
+    if (!tree->depth || !tree->nodes[tree->depth - 1u].is_empty) {
+      *capacity = sizeof(writer->records.tree.empty_visited);
+      return writer->records.tree.empty_visited;
+    }
+  }
+  return writer->pending;
+}
 static ax_status flush_stream(struct archive_writer* writer) {
   if (writer->error)
     return writer->error;
   if (!writer->pending_bytes)
     return AX_OK;
-  ax_status status = write_all(writer->file, writer->pending, writer->pending_bytes);
+  ax_u32 capacity;
+  ax_u8* buffer = stream_buffer(writer, &capacity);
+  if (!buffer || writer->pending_bytes > capacity)
+    return failed(writer, AX_E_TYPE);
+  ax_status status = write_all(writer->file, buffer, writer->pending_bytes);
   if (!status)
     writer->pending_bytes = 0;
   return failed(writer, status);
@@ -96,8 +117,12 @@ static ax_status flush_stream(struct archive_writer* writer) {
 static ax_status write_stream(struct archive_writer* writer, const void* data, ax_u32 bytes) {
   if (bytes > 0x7fffffffu - writer->stream_bytes)
     return failed(writer, AX_E_RANGE);
+  ax_u32 capacity;
+  ax_u8* buffer = stream_buffer(writer, &capacity);
+  if (!buffer || writer->pending_bytes > capacity)
+    return failed(writer, AX_E_TYPE);
   ax_status status = AX_OK;
-  if (bytes >= sizeof(writer->pending)) {
+  if (bytes >= capacity) {
     /* Keep a large validated record as one write after the pending prefix. */
     status = flush_stream(writer);
     if (!status)
@@ -106,14 +131,14 @@ static ax_status write_stream(struct archive_writer* writer, const void* data, a
     const ax_u8* source = data;
     ax_u32 left = bytes;
     while (left && !status) {
-      ax_u32 count = sizeof(writer->pending) - writer->pending_bytes;
+      ax_u32 count = capacity - writer->pending_bytes;
       if (count > left)
         count = left;
-      axl_copy(writer->pending + writer->pending_bytes, source, count);
+      axl_copy(buffer + writer->pending_bytes, source, count);
       writer->pending_bytes += count;
       source += count;
       left -= count;
-      if (writer->pending_bytes == sizeof(writer->pending))
+      if (writer->pending_bytes == capacity)
         status = flush_stream(writer);
     }
   }
@@ -274,7 +299,17 @@ static ax_status emit_frame(void* context, const struct ax_uninstall_chunk* fram
     return AX_E_ARGUMENT;
   if (writer->error)
     return writer->error;
-  if (writer->phase != 1 || !writer->file || !accept_frame(writer, frame))
+  if (writer->phase != 1 || !writer->file)
+    return failed(writer, AX_E_TYPE);
+  /* The parser claims its bitmap on empty-scope entry and retires it on exit.
+   * Drain the current buffer before either transition, even for a rejected
+   * boundary frame. Only the already-validated prefix can be committed here. */
+  if (writer->begin.format == 4 && (frame->type == 19 || frame->type == 20)) {
+    ax_status status = flush_stream(writer);
+    if (status)
+      return status;
+  }
+  if (!accept_frame(writer, frame))
     return failed(writer, AX_E_TYPE);
   ax_status status = write_stream(writer, frame, AX_MSC_ARCHIVE_FRAME_BYTES + frame->bytes);
   if (!status)

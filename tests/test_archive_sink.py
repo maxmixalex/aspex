@@ -247,6 +247,109 @@ class NativeArchiveSink(unittest.TestCase):
                 self.assertFalse(report["deletion_authorized"])
                 self.assertEqual((case / "readback/00000002.dat").read_bytes(), b"desktop")
 
+    def test_v4_idle_bitmap_batches_and_empty_scope_flush_failures(self) -> None:
+        from tests.test_msc_v2 import seal_record
+        from tests.test_msc_v4 import ending, fixture, frame, member, raw
+        from tests.test_msc_v4_empty import fixture as empty_fixture
+
+        packets = empty_fixture(19148)
+        backing = 4096 + 8192 * 512
+        directory = next(p[560:] for p in packets if u32(p, 4) == 14)
+        active = member(1, 1, b"ASPEXUSB.DAT", backing, 120, 100, directory[112:144])
+        parent = next(p[560:] for p in packets if u32(p, 4) == 15)
+        roots = [
+            raw(0, 100, directory[112:144]),
+            raw(1, 100, active[112:144]),
+            raw(2, 100, bytes(32)),
+        ]
+        for i, packet in enumerate(packets):
+            kind, index = u32(packet, 4), u32(packet, 8)
+            if kind in (17, 18) and index == 0 and u32(packet, 560) == 1:
+                packets[i] = frame(kind, 0, roots[1], offset=1, attributes=0)
+            elif kind == 9 and index == 1:
+                packets[i] = frame(9, 1, active, total=backing)
+            elif kind == 8:
+                packets[i] = frame(8, 1, total=backing)
+            elif kind == 11:
+                packets[i] = frame(11, 1, seal_record(active, b"", excluded=True), total=backing)
+            elif kind == 2:
+                packets[i] = frame(2, 0, ending(parent, roots, 2, 1, 19148), attributes=0)
+
+        with tempfile.TemporaryDirectory(prefix="aspex-archive-bitmap-sink-") as temporary:
+            root = Path(temporary)
+            executable = root / "sink"
+            built = subprocess.run(
+                archive_compile_command(executable), check=False, capture_output=True, text=True
+            )
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+
+            def run(name: str, rows: list[bytes], mode: str) -> bytes:
+                case = root / name
+                case.mkdir()
+                source = case / "frames"
+                expected = b"".join(
+                    p[:36] + struct.pack("<I", sequence) + p[40:]
+                    for sequence, p in enumerate(rows[2:], 2)
+                )
+                source.write_bytes(expected)
+                stream, complete = case / "native.axs", case / "complete.axc"
+                old_stream, old_complete = case / "old.axs", case / "old.axc"
+                checked = subprocess.run(
+                    [
+                        str(executable),
+                        mode,
+                        str(source),
+                        str(stream),
+                        str(complete),
+                        str(old_stream),
+                        str(old_complete),
+                    ],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    env=dict(
+                        os.environ, ASAN_OPTIONS="detect_leaks=0", UBSAN_OPTIONS="halt_on_error=1"
+                    ),
+                )
+                self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+                self.assertEqual(
+                    hashlib.sha256(old_stream.read_bytes()).hexdigest(), LEGACY_STREAM_SHA256
+                )
+                self.assertEqual(
+                    hashlib.sha256(old_complete.read_bytes()).hexdigest(), LEGACY_COMPLETE_SHA256
+                )
+                if mode == "--v4":
+                    self.assertEqual(stream.read_bytes()[256 + 2 * 560 + 400 + 96 :], expected)
+                    result = scan_native(
+                        io.BytesIO(stream.read_bytes()), decode_complete(complete.read_bytes())
+                    )
+                    self.assertTrue(result["raw_directory_end_proven"])
+                    self.assertFalse(result["deletion_authorized"])
+                else:
+                    self.assertFalse(complete.exists())
+                return stream.read_bytes()
+
+            run("empty-roundtrip", packets, "--v4")
+            # The idle bitmap is filled with stream bytes, then cleared for a
+            # real two-cluster proof. After empty-end it becomes a buffer again.
+            for kind in (19, 20, 8192):
+                rows = packets if kind != 8192 else fixture(backing_bytes=backing)
+                for fault in (1, 2, 3):
+                    run(f"fault-{kind}-{fault}", rows, f"--v4-fault-{kind}-{fault}")
+            link = [i for i, p in enumerate(packets) if u32(p, 4) == 21][1]
+            cycle = bytearray(packets[link])
+            struct.pack_into("<I", cycle, 564, 111)
+            run("cycle", [*packets[:link], bytes(cycle), *packets[link + 1 :]], "--v4-reject")
+            for kind, offset in ((19, 48), (20, 28)):
+                at = next(i for i, p in enumerate(packets) if u32(p, 4) == kind)
+                bad = bytearray(packets[at])
+                bad[560 + offset] ^= 1
+                run(
+                    f"invalid-boundary-{kind}",
+                    [*packets[:at], bytes(bad), *packets[at + 1 :]],
+                    "--v4-reject",
+                )
+
     def test_v3_fatfs_seals_bound_records_and_preserves_old_archive_on_rejection(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aspex-archive-v3-sink-") as temporary:
             root = Path(temporary)

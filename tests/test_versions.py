@@ -16,8 +16,8 @@ class VersionIdentity(unittest.TestCase):
         versions = project_versions(Path(__file__).resolve().parents[1])
         self.assertEqual(VERSION, versions.distribution)
         self.assertEqual(versions.distribution, "3.1.0")
-        self.assertEqual(versions.runtime, "3.1.57")
-        self.assertEqual(versions.runtime_module, 0x30139)
+        self.assertEqual(versions.runtime, "3.1.58")
+        self.assertEqual(versions.runtime_module, 0x3013A)
         header = (
             Path(__file__).resolve().parents[1] / "bootstrap/include/aspex_boot.h"
         ).read_text()

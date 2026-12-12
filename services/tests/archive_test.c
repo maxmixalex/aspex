@@ -17,7 +17,9 @@
 static ax_u8* media;
 static const ax_u32 media_bytes = AX_EXCHANGE_HEADER_BYTES + 8192u * 512u;
 static unsigned live, opened, transfers, syncs, view_draws;
-static unsigned write_calls, largest_write;
+static unsigned write_calls, largest_write, backend_reads, backend_writes;
+static unsigned buffer_fault_kind, buffer_fault_bytes, buffer_fault_prefix;
+static int buffer_fault_mode;
 static int record_write_fault, record_write_large_only;
 static unsigned injected_write_faults;
 static int fail_allocate, fail_read, fail_write, fail_sync, corrupt_read;
@@ -53,6 +55,7 @@ static void release(void* pointer) {
 static ax_status read_at(void* context, ax_u32 offset, void* data, ax_u32 bytes) {
   (void)context;
   assert(offset <= media_bytes && bytes <= media_bytes - offset);
+  backend_reads++;
   if (fail_read)
     return AX_E_IO;
   axl_copy(data, media + offset, bytes);
@@ -63,6 +66,7 @@ static ax_status read_at(void* context, ax_u32 offset, void* data, ax_u32 bytes)
 static ax_status write_at(void* context, ax_u32 offset, const void* data, ax_u32 bytes) {
   (void)context;
   assert(offset <= media_bytes && bytes <= media_bytes - offset);
+  backend_writes++;
   if (fail_write)
     return AX_E_IO;
   axl_copy(media + offset, data, bytes);
@@ -140,7 +144,7 @@ ax_status __real_ax_exchange_rename(struct ax_exchange*, const char*, const char
 ax_status __real_ax_exchange_file_write(struct ax_exchange_file*, const void*, ax_u32, ax_u32*);
 ax_status __wrap_ax_exchange_file_write(struct ax_exchange_file* file, const void* data,
                                         ax_u32 bytes, ax_u32* written) {
-  assert(bytes <= AX_MSC_ARCHIVE_FRAME_BYTES + AX_MSC_ARCHIVE_PAYLOAD_BYTES);
+  assert(bytes <= 8192);
   write_calls++;
   if (bytes > largest_write)
     largest_write = bytes;
@@ -148,7 +152,11 @@ ax_status __wrap_ax_exchange_file_write(struct ax_exchange_file* file, const voi
   int inject =
       record_write_fault && (!record_write_large_only ||
                              bytes == AX_MSC_ARCHIVE_FRAME_BYTES + AX_MSC_ARCHIVE_PAYLOAD_BYTES);
+  if (buffer_fault_kind == 8192 && bytes != 8192)
+    inject = 0;
   if (inject) {
+    if (buffer_fault_kind)
+      assert(bytes == buffer_fault_bytes);
     assert(bytes > 1);
     assert(++injected_write_faults == 1);
     if (record_write_fault == 1)
@@ -202,7 +210,9 @@ static void setup_version(ax_u32 version) {
   quiet_begin_busy = quiet_end_busy = 0;
   quiet_begins = quiet_ends = 0;
   opened = transfers = syncs = view_draws = 0;
-  write_calls = largest_write = 0;
+  write_calls = largest_write = backend_reads = backend_writes = 0;
+  buffer_fault_kind = buffer_fault_bytes = buffer_fault_prefix = 0;
+  buffer_fault_mode = 0;
   record_write_fault = record_write_large_only = 0;
   injected_write_faults = 0;
   media = calloc(1, media_bytes);
@@ -328,6 +338,8 @@ static ax_status replay_frames(const char* input) {
   FILE* source = fopen(input, "rb");
   assert(source);
   ax_status status = AX_OK;
+  ax_u32 serialized = sizeof(*begin) + 2 * AX_MSC_ARCHIVE_FRAME_BYTES + 400 + 96;
+  ax_u32 empty_start = 0;
   while (!status && !feof(source) && !ferror(source)) {
     axl_zero(&frame, sizeof(frame));
     size_t bytes = fread(&frame, 1, AX_MSC_ARCHIVE_FRAME_BYTES, source);
@@ -337,10 +349,30 @@ static ax_status replay_frames(const char* input) {
     if (frame.bytes && frame.bytes <= sizeof(frame.data))
       assert(fread(frame.data, 1, frame.bytes, source) == frame.bytes);
     unsigned before = write_calls;
+    if (buffer_fault_kind == frame.type) {
+      ax_u32 capacity = frame.type == 19 ? 8192 : 1024;
+      ax_u32 first = frame.type == 19 ? 0 : empty_start;
+      buffer_fault_bytes = (serialized - first) % capacity;
+      buffer_fault_prefix = serialized - buffer_fault_bytes;
+      assert(buffer_fault_bytes > 1);
+      record_write_fault = buffer_fault_mode;
+    }
+    if (frame.type == 19)
+      empty_start = serialized;
     status = diagnostic.emit(diagnostic.context, &frame);
     if (status == AX_E_TYPE) {
-      assert(write_calls == before);
-    } /* Validation rejects before any FAT write. */
+      if (diagnostic.format == 4 && (frame.type == 19 || frame.type == 20)) {
+        /* A scope boundary may flush only its previously accepted prefix. */
+        struct ax_exchange_info info;
+        assert(write_calls - before <= 1);
+        assert(ax_exchange_stat(mounted, v3_stream_path, &info) == AX_OK);
+        assert(info.size <= serialized);
+      } else {
+        assert(write_calls == before);
+      }
+    }
+    if (!status)
+      serialized += AX_MSC_ARCHIVE_FRAME_BYTES + frame.bytes;
   }
   assert(!ferror(source) && !fclose(source));
   return status;
@@ -404,6 +436,27 @@ static void same_file_identity(const char* path, const struct file_identity* exp
 }
 static int replay_v3(char** arguments) {
   const char* mode = arguments[1];
+  unsigned fault_kind = 0;
+  int fault_mode = 0;
+  const char prefix[] = "--v4-fault-";
+  int fault = !strncmp(mode, prefix, sizeof(prefix) - 1);
+  if (fault) {
+    const char* value = mode + sizeof(prefix) - 1;
+    if (!strncmp(value, "19-", 3)) {
+      fault_kind = 19;
+      value += 3;
+    } else if (!strncmp(value, "20-", 3)) {
+      fault_kind = 20;
+      value += 3;
+    } else {
+      assert(!strncmp(value, "8192-", 5));
+      fault_kind = 8192;
+      value += 5;
+    }
+    assert(value[0] >= '1' && value[0] <= '3' && !value[1]);
+    fault_mode = value[0] - '0';
+    mode = "--v4";
+  }
   int tree = !strncmp(mode, "--v4", 4);
   if (tree)
     mode = !strcmp(mode, "--v4")              ? "--v3"
@@ -433,21 +486,50 @@ static int replay_v3(char** arguments) {
   assert(ax_platform_archive_context(&scope, &cold, &diagnostic) == AX_OK);
   assert(diagnostic.bytes == sizeof(diagnostic) && diagnostic.format == (tree ? 4u : 3u) &&
          diagnostic.transfer_view);
+  unsigned first_write = write_calls, first_read = backend_reads;
+  unsigned first_backend_write = backend_writes, first_sync = syncs;
+  largest_write = 0;
   start();
+  if (fault) {
+    buffer_fault_kind = fault_kind;
+    buffer_fault_mode = fault_mode;
+    if (fault_kind == 8192) {
+      buffer_fault_bytes = 8192;
+      record_write_fault = fault_mode;
+    }
+  }
   assert(begin->format == (tree ? 4u : 3u) &&
          !memcmp(begin->magic, tree ? "AXMSCAP4" : "AXMSCAP3", 8));
   ax_status status = replay_frames(arguments[2]);
-  ax_status expected = reject ? AX_E_TYPE : cancel ? AX_E_CANCELLED : AX_E_IO;
+  ax_status expected = fault    ? (fault_mode < 3 ? AX_E_NO_SPACE : AX_E_IO)
+                       : reject ? AX_E_TYPE
+                       : cancel ? AX_E_CANCELLED
+                                : AX_E_IO;
   const struct ax_storage_presenter presenter = {sizeof(presenter), &view_draws, presented};
   struct ax_exchange_info info;
-  if (reject || incomplete || cancel || abandon) {
-    assert(status == (reject ? AX_E_TYPE : AX_OK));
-    if (reject) {
+  if (fault || reject || incomplete || cancel || abandon) {
+    assert(status == (fault ? expected : reject ? AX_E_TYPE : AX_OK));
+    if (fault) {
+      assert(injected_write_faults == 1);
+      record_write_fault = 0;
+      ax_u32 committed = fault_mode == 1   ? 0
+                         : fault_mode == 3 ? buffer_fault_bytes
+                         : buffer_fault_bytes > AX_MSC_ARCHIVE_FRAME_BYTES + 17
+                             ? AX_MSC_ARCHIVE_FRAME_BYTES + 17
+                             : buffer_fault_bytes - 1;
+      assert(ax_exchange_stat(mounted, v3_stream_path, &info) == AX_OK);
+      assert(info.size == buffer_fault_prefix + committed);
+    }
+    if (reject || fault) {
       unsigned before = write_calls;
       assert(diagnostic.emit(diagnostic.context, &frame) == expected && write_calls == before);
     }
-    if (!abandon)
+    if (!abandon) {
+      unsigned before = write_calls;
       assert(diagnostic.finish(diagnostic.context, cancel ? AX_E_CANCELLED : AX_OK) == expected);
+      if (fault)
+        assert(write_calls == before && injected_write_faults == 1);
+    }
     ax_status denied = abandon ? AX_E_BUSY : expected;
     assert(diagnostic.transfer(diagnostic.context) == denied && !transfers);
     assert(diagnostic.transfer_view(diagnostic.context, &presenter) == denied && !view_draws);
@@ -459,6 +541,9 @@ static int replay_v3(char** arguments) {
     assert(diagnostic.transfer_view(diagnostic.context, &presenter) == AX_OK);
     assert(transfers == 1 && view_draws == 1);
   }
+  printf("archive metrics: writes=%u reads=%u backend_writes=%u syncs=%u largest=%u\n",
+         write_calls - first_write, backend_reads - first_read,
+         backend_writes - first_backend_write, syncs - first_sync, largest_write);
   same_file_identity(stream_path, &old_stream);
   same_file_identity(complete_path, &old_complete);
   /* Discard every owned handle/cache, then mount the same backing bytes again.
