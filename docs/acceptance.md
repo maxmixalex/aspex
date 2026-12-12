@@ -35,6 +35,63 @@ the actual changed binaries, shared state and product lifecycle.
 Rev17818 当前模型与实体边界见[硬件状态](hardware/readiness.md)。最终验收覆盖实际变更的
 二进制、共享状态与产品生命周期，不要求机械重复旧版 104 次启动流程。
 
+## Rev17818 Runtime 3.1.58 removal and stock recovery / 卸载与原厂恢复
+
+The recorded Runtime 140 (`0x3013a`, 3.1.58) first-use descendant completed
+archive export and a matching complete NativeBackup before native removal. On
+2026-12-12 UTC, the following sequence closed on independent NAND copies using
+the corrected `nand-program-bits-v5` model:
+
+1. Stage 7 was interrupted by `SIGXCPU`. Its failed report remains unchanged.
+   The actual native journal selected generation 19, `FINAL_PURGING`, cursor
+   6/9, with no pending action. Same-candidate zero-write revalidation preceded
+   a real native resume. The finalizer checked 149 inventory members and
+   completed nine owned-resource actions; Stage 9 removed both control files.
+2. Original System replicas were restored in order 70 → 60 → 50. Each used
+   its own preserved **7,471,104-byte original image**, including its original
+   suffix: erase, full-capacity blank read, ordered full programming, then full
+   target and protected-peer readback. These were not V1 differential writes.
+   Stage 70's native mapper relocation was independently recomputed with all
+   mapped user blocks unchanged; its strict raw-difference record remains
+   false. Stages 60/50 had no raw data or OOB changes outside the selected System.
+3. The original UI showed exactly 15 stock Apps and no Aspex entry, ASPEX5
+   returned 5, Note remained empty, and newly entered 2+3 returned 5. Original
+   USB HID completed, followed by normal SAVE/OFF with every save check true
+   and both global flushes and close returning zero.
+4. A separate restart from that saved copy retained Home 2+3=5, the 15 Apps
+   and ASPEX5=5. It closed normally without repeating HID or SAVE. Both UI
+   sessions exited zero and their input copies remained unchanged. The original
+   SAVE report's `cold_persistence_verified=false` was retained; the later
+   completion binds the independent restart evidence instead of editing it.
+
+Runtime 140 首次使用后继先完成归档和与完整导出匹配的 NativeBackup，再执行原生卸载。
+Stage 7 的 `SIGXCPU` 中断原样保留；真实 journal 为 gen19、`FINAL_PURGING`、cursor6/9、
+无 pending，经同候选零写重核后实际续接。最终器核验 149 项清单、完成 9 项所属资源处理，
+Stage 9 移除 2 个控制文件。随后按 70 → 60 → 50 逐份擦除、全容量空白检查、完整顺序写入
+和目标／保护副本读回，恢复各自保留的 7,471,104 字节原件及原始后缀，不使用 V1 差分覆盖。
+第 70 份的原厂映射迁移经独立重算，全部映射用户块不变；严格 raw 差异的 false 记录保留。
+第 60、50 份系统范围外的 data/OOB 全等。原厂 Apps15／无 Aspex、ASPEX5=5、空 Note、
+新计算 2+3=5、HID 和正常 SAVE/OFF 均通过；独立短重启再次看到保存的 2+3=5、Apps15
+和 ASPEX5=5，随后正常关闭，不重复 HID／SAVE，也不改写原 SAVE 报告。
+
+Private audit locators under `aspex-v5-lifecycle-r1` / 私有审计根下的小回执定位：
+
+| Receipt / 回执 | SHA-256 |
+|---|---|
+| `terminal-v3/terminal-receipt.json` | `3217d5f1ffc6d736f4013ff933245cd3938facf244ad26ce23e12625068908c6` |
+| `stock-restore-full/overall-restoration.json` | `06e2fdc7f3e92988777653e3035d115bce7da632bb55d7953ce2e62e6e7e2cb5` |
+| `stock-ui/completion.json` | `52f8e038b8df37a0e5bcb2fd6084d92ade572ca8197f98b5618ad44c75fde1a0` |
+
+This is exact-build, model-only lifecycle evidence using **SB RAM bootstrap,
+not ROM cold boot**. It neither authorizes physical writes nor establishes
+physical-device acceptance, every original object type, another Runtime/revision,
+or a complete 3.1 release. No firmware, NAND, disassembly or raw trace is included
+in this documentation update.
+
+本记录只覆盖上述精确构建的模型生命周期。**SB RAM 引导不等于 ROM 冷启动**；它不授权
+实机写入，不证明实体机、全部原厂对象类型、其他 Runtime／revision 或完整 3.1 发行已通过。
+此文档更新不包含固件、NAND、反汇编或原始日志。
+
 ## Earlier 3.1 original-OS runs / 较早的 3.1 原厂系统运行
 
 These records execute the original Rev19148 ARM OS in the maintained EmuGII

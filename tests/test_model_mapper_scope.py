@@ -74,9 +74,7 @@ def fixture() -> tuple[dict[int, bytes], dict[int, bytes]]:
     return before, after
 
 
-def run(
-    before: dict[int, bytes], after: dict[int, bytes], tag: int = 0x70
-) -> dict[str, object]:
+def run(before: dict[int, bytes], after: dict[int, bytes], tag: int = 0x70) -> dict[str, object]:
     return _inspect(SparseMedium(before).read, SparseMedium(after).read, tag)
 
 
@@ -111,9 +109,7 @@ def initialization_record(
         "changed_pages": [
             {
                 "page": page,
-                "before_sha256": hashlib.sha256(
-                    before.get(page, ERASED_PAGE)
-                ).hexdigest(),
+                "before_sha256": hashlib.sha256(before.get(page, ERASED_PAGE)).hexdigest(),
                 "after_hex": initialized.get(page, ERASED_PAGE).hex(),
             }
             for page in sorted(before.keys() | initialized.keys())
@@ -132,9 +128,7 @@ def initialized_fixture() -> tuple[
     before[193 * 64] = zone(1012, 0, 200)
     before[193 * 64 + 1] = bytes(old_section_one)
     # Existing EXMA padding is unrelated metadata, unlike the new checkpoint.
-    before[old_phys] = physical_map(
-        set(range(193, 1024)) - {193, 195, 200}, b"\xa5" * (2048 - 152)
-    )
+    before[old_phys] = physical_map(set(range(193, 1024)) - {193, 195, 200}, b"\xa5" * (2048 - 152))
     initialized = {
         **before,
         193 * 64: zone(1012, 0),
@@ -144,9 +138,7 @@ def initialized_fixture() -> tuple[
     after = {
         **initialized,
         ZONE: before[193 * 64],
-        PHYS: physical_map(
-            set(range(193, 1024)) - {193, 194, 200}, before[193 * 64][152:2048]
-        ),
+        PHYS: physical_map(set(range(193, 1024)) - {193, 194, 200}, before[193 * 64][152:2048]),
     }
     return before, initialized, after, initialization_record(before, initialized)
 
@@ -154,9 +146,7 @@ def initialized_fixture() -> tuple[
 def run_initialized(
     before: dict[int, bytes], after: dict[int, bytes], initialization: dict[str, Any]
 ) -> dict[str, object]:
-    return _inspect(
-        SparseMedium(before).read, SparseMedium(after).read, 0x70, initialization
-    )
+    return _inspect(SparseMedium(before).read, SparseMedium(after).read, 0x70, initialization)
 
 
 class MapperCheckpoint(unittest.TestCase):
@@ -257,12 +247,8 @@ class InitializedMapperCheckpoint(unittest.TestCase):
             [record["page"] for record in initialization["changed_pages"]],
             [193 * 64, 193 * 64 + 1, 195 * 64],
         )
-        self.assertEqual(
-            _active_zone_pages(SparseMedium(initialized).read), {0: 12352, 1: 12353}
-        )
-        self.assertEqual(
-            _active_zone_pages(SparseMedium(after).read), {0: 12354, 1: 12353}
-        )
+        self.assertEqual(_active_zone_pages(SparseMedium(initialized).read), {0: 12352, 1: 12353})
+        self.assertEqual(_active_zone_pages(SparseMedium(after).read), {0: 12354, 1: 12353})
         result = run_initialized(before, after, initialization)
         self.assertEqual(result["outside_pages"], [12352, 12353, 12354, 12416, 12480])
         self.assertEqual(result["mapped_user_blocks"], 1)
@@ -358,9 +344,7 @@ class InitializedMapperCheckpoint(unittest.TestCase):
             12354: zone(1012, 0, 201),
             12355: zone(12, 1012),
         }
-        self.assertEqual(
-            _active_zone_pages(SparseMedium(pages).read), {0: 12354, 1: 12355}
-        )
+        self.assertEqual(_active_zone_pages(SparseMedium(pages).read), {0: 12354, 1: 12355})
         pages[12356] = pages.pop(12355)
         with self.assertRaises(ValueError):
             _active_zone_pages(SparseMedium(pages).read)
@@ -372,6 +356,92 @@ class InitializedMapperCheckpoint(unittest.TestCase):
         after[PHYS] = bytes(changed)
         with self.assertRaises(ValueError):
             run_initialized(before, after, initialization)
+
+
+def migrated_fixture() -> tuple[
+    dict[int, bytes], dict[int, bytes], dict[int, bytes], dict[str, Any]
+]:
+    before, _, _, _ = initialized_fixture()
+    old_zone = 194 * 64
+    before[old_zone] = before.pop(193 * 64)
+    before[old_zone + 1] = before.pop(193 * 64 + 1)
+    before[195 * 64] = physical_map(set(range(193, 1024)) - {194, 195, 200}, b"\xa5" * (2048 - 152))
+    initialized = {
+        **before,
+        193 * 64: zone(1012, 0),
+        193 * 64 + 1: zone(12, 1012),
+        old_zone: ERASED_PAGE,
+        old_zone + 1: ERASED_PAGE,
+        195 * 64: ERASED_PAGE,
+    }
+    after = {
+        **initialized,
+        ZONE: before[old_zone],
+        PHYS: physical_map(set(range(193, 1024)) - {193, 194, 200}, before[old_zone][152:2048]),
+    }
+    return before, initialized, after, initialization_record(before, initialized)
+
+
+class MigratedMapperCheckpoint(unittest.TestCase):
+    def test_five_page_initialization_preserves_mapping_across_six_page_change(self) -> None:
+        before, initialized, after, initialization = migrated_fixture()
+        self.assertEqual(
+            [row["page"] for row in initialization["changed_pages"]],
+            [12352, 12353, 12416, 12417, 12480],
+        )
+        self.assertEqual(SparseMedium(before).read(193 * BLOCK_BYTES, BLOCK_BYTES), ERASED_BLOCK)
+        self.assertEqual(after[12354], before[12416])
+        self.assertEqual(_active_zone_pages(SparseMedium(initialized).read), {0: 12352, 1: 12353})
+        self.assertEqual(_active_zone_pages(SparseMedium(after).read), {0: 12354, 1: 12353})
+        result = run_initialized(before, after, initialization)
+        self.assertEqual(result["outside_pages"], [12352, 12353, 12354, 12416, 12417, 12480])
+        self.assertEqual(
+            result["reinitialized_metadata_pages"],
+            [
+                {
+                    "page": row["page"],
+                    "before_sha256": row["before_sha256"],
+                    "after_sha256": hashlib.sha256(initialized[row["page"]]).hexdigest(),
+                }
+                for row in initialization["changed_pages"]
+            ],
+        )
+        self.assertEqual(result["mapped_user_blocks"], 1)
+        self.assertEqual(result["source_free_blocks"], 828)
+        self.assertEqual(result["free_blocks"], 828)
+        self.assertIs(result["persisted_zone_contents_unchanged"], True)
+        self.assertIs(result["all_original_oob_owners_matched"], True)
+        self.assertIs(result["all_mapped_blocks_whole_raw_unchanged"], True)
+        self.assertIs(result["raw_outside_unchanged"], False)
+        self.assertIs(result["physical_admission"], False)
+        with self.assertRaises(ValueError):
+            run(before, after)
+
+    def test_competing_source_zone_is_rejected_with_consistent_bitmap(self) -> None:
+        before, initialized, after, _ = migrated_fixture()
+        before[193 * 64] = before[194 * 64]
+        before[195 * 64] = physical_map(
+            set(range(193, 1024)) - {193, 194, 195, 200}, b"\xa5" * (2048 - 152)
+        )
+        with self.assertRaisesRegex(ValueError, "Competing or unsupported original zone"):
+            run_initialized(before, after, initialization_record(before, initialized))
+
+    def test_nonempty_destination_is_rejected_with_consistent_bitmap(self) -> None:
+        before, initialized, after, _ = migrated_fixture()
+        occupied = b"\x00" + ERASED_PAGE[1:]
+        before[12359] = initialized[12359] = after[12359] = occupied
+        before[195 * 64] = physical_map(
+            set(range(193, 1024)) - {193, 194, 195, 200}, b"\xa5" * (2048 - 152)
+        )
+        with self.assertRaisesRegex(ValueError, "destination was not wholly erased"):
+            run_initialized(before, after, initialization_record(before, initialized))
+
+    def test_extra_source_zone_page_cannot_be_retired(self) -> None:
+        before, initialized, after, _ = migrated_fixture()
+        occupied = b"\x00" + ERASED_PAGE[1:]
+        before[12418] = initialized[12418] = after[12418] = occupied
+        with self.assertRaisesRegex(ValueError, "qualified populated zone/TTPN state"):
+            run_initialized(before, after, initialization_record(before, initialized))
 
 
 if __name__ == "__main__":

@@ -187,30 +187,42 @@ def _inspect(
         )
         return _inspect_checkpoint(before, after, selected_tag)
     zone0, zone1, old_phys = 12352, 12353, 12480
+    source_zones = _metadata_blocks(before, b"LBAM")
     _require(
-        isinstance(changes, list)
-        and len(changes) == 3
-        and all(isinstance(row, dict) for row in changes)
-        and [row.get("page") for row in changes] == [zone0, zone1, old_phys],
-        "Initialization is not the qualified three metadata pages",
+        source_zones in ([193], [194]),
+        "Competing or unsupported original zone blocks",
     )
-    originals = _page(before, zone0), _page(before, zone1)
+    source_zone = source_zones[0] * PAGES_PER_BLOCK
+    originals = _page(before, source_zone), _page(before, source_zone + 1)
     mapping = _zone(originals[0], 1012, 0)
     _require(
         bool(mapping)
         and originals[0][DATA_BYTES:] == _model_oob(b"LBAM")
         and not _zone(originals[1], 12, 1012)
         and originals[1][DATA_BYTES:] == _model_oob(b"TTPN")
-        and _metadata_blocks(before, b"LBAM") == [193]
-        and all(_page(before, zone0 + i) == b"\xff" * PAGE_BYTES for i in range(2, 64)),
+        and all(_page(before, source_zone + i) == b"\xff" * PAGE_BYTES for i in range(2, 64)),
         "Source is not the qualified populated zone/TTPN state",
     )
-    old_bitmap, old_free = _bitmap(before, old_phys, mapping, {193, 195})
+    old_bitmap, old_free = _bitmap(before, old_phys, mapping, {source_zones[0], 195})
     expected = {
         zone0: _empty_zone(1012, 0),
         zone1: _empty_zone(12, 1012),
         old_phys: b"\xff" * PAGE_BYTES,
     }
+    if source_zone != zone0:
+        _require(
+            _read(before, zone0 * PAGE_BYTES, BLOCK_BYTES) == b"\xff" * BLOCK_BYTES,
+            "Relocated zone destination was not wholly erased",
+        )
+        expected[source_zone] = b"\xff" * PAGE_BYTES
+        expected[source_zone + 1] = b"\xff" * PAGE_BYTES
+    _require(
+        isinstance(changes, list)
+        and len(changes) == len(expected)
+        and all(isinstance(row, dict) for row in changes)
+        and [row.get("page") for row in changes] == sorted(expected),
+        "Initialization is not the qualified native metadata pages",
+    )
     records = []
     for row in changes:
         page = row["page"]
@@ -241,7 +253,7 @@ def _inspect(
         {
             "source_sha256": source_sha,
             "initialized_sha256": initialized_sha,
-            "outside_pages": [12352, 12353, 12354, 12416, 12480],
+            "outside_pages": sorted(set(expected) | set(result["outside_pages"])),
             "old_zone_pages_unchanged": False,
             "reinitialized_metadata_pages": records,
             "source_physical_bitmap_sha256": _sha(old_bitmap),

@@ -55,6 +55,26 @@ The selected pages are therefore 12354 for section 0 and 12353 for section 1;
 the sole EXMA is page 12416. A preceding TTPN/rebuild state must not be
 described as the same clean-map loading state.
 
+A later completed stock-restoration stage had its unique source zone in block
+194 and a wholly erased destination block 193. Only the two declared source
+zone pages and the one EXMA page in block 195 were non-erased in those old
+metadata blocks. Initialization retired them and wrote two canonical empty
+zone pages in block 193: five initialized pages and six source-to-closed
+changes. The complete source section-0 page equals final page 12354. The
+287 unique user owners and every mapped raw block are unchanged; the exact
+free set loses block 193 and gains block 195. Reject a competing source zone,
+a non-erased destination, or any extra non-erased old-zone page.
+
+The fixed updater's rebuild entry is conditional. At 0x10386..0x103be, RTC
+field 42 and both map-load return values determine whether existing maps are
+loaded; the alternative reaches 0x10e46. Its 0x10e72 call to 0x10cb8 discovers
+old LBAM/EXMA blocks and calls 0x1004e. After chip/block bounds checks, that
+routine invokes the NAND object's vtable slot +0x6c at 0x10078..0x1007a.
+The retained whole-block results, not a guessed low-level function name,
+establish the observed retirement. No independent RTC snapshot identifies
+which branch condition caused this particular rebuild; TTPN alone is not
+treated as that condition.
+
 For either form, verification must recompute complete section coverage,
 unique OOB ownership, every mapped user's complete raw block, absence of
 metadata/user aliases, the exact free-block set, and defined padding.
@@ -87,3 +107,9 @@ that its implementation is byte-identical to this updater.
 EXMA 使用不同的读取路径。追加形态和初始化后追加形态必须分别核对来源、完整
 用户块、唯一映射、空闲集合及全部差异。签名或页号较大本身不能证明安全，也不
 构成实机写入许可或实机验收通过。
+
+
+补充：完整原厂恢复还验证了旧 zone 位于块 194、目的块 193 全部为空的迁移形态。
+旧区只有两张 zone 页和一张 EXMA 页，原始记录准确覆盖五页初始化及六页最终差异；
+用户块逐字不变，最终活动映射与完整空闲块集合重新核验。竞争源表、非空目的块或
+旧区额外非空页仍被拒绝。原厂重建由 RTC/装载返回值控制，不能只凭 TTPN 标签推断。
