@@ -33,7 +33,7 @@ on:
         default: ''
 
 env:
-  ASPEX_READER_SOURCE_COMMIT: ${{ inputs.source_commit || github.sha }}
+  ASPEX_READER_SOURCE_COMMIT: ${{ inputs.source_commit || github.event.pull_request.head.sha || github.sha }}
 
 permissions:
   contents: read
@@ -47,7 +47,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          ref: ${{ inputs.source_commit || github.sha }}
+          ref: ${{ inputs.source_commit || github.event.pull_request.head.sha || github.sha }}
       - name: Pin .NET Framework 4.5.2 reference assemblies
         shell: pwsh
         run: ./hardware/reader/csharp-reader-v2/prepare-framework-references.ps1
@@ -96,7 +96,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          ref: ${{ inputs.source_commit || github.sha }}
+          ref: ${{ inputs.source_commit || github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
@@ -147,7 +147,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          ref: ${{ inputs.source_commit || github.sha }}
+          ref: ${{ inputs.source_commit || github.event.pull_request.head.sha || github.sha }}
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
         id: arm_inputs
         with:

@@ -159,7 +159,9 @@ def facts_from(
         or component.get("axrt") != admission.code
         or component.get("data_bytes") != 0
         or component.get("firmware_revision", 19148) != revision
-        or evidence.get("schema") != "aspex.bootstrap-removal-model.v2"
+        # Both receipt families pass the full terminal validator before qualification.
+        or evidence.get("schema")
+        not in ("aspex.bootstrap-removal-model.v2", "aspex.bootstrap-removal-model.v3")
         or evidence.get("physical_device_test") is not False
         or model_image != model.get("candidate_sha256")
         or model_admission != admission.sha256

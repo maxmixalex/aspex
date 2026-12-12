@@ -148,6 +148,34 @@ class FinalizerQualificationTests(unittest.TestCase):
             bytes.fromhex(str(self.proof["model_candidate_hex"])), self.raw["model_candidate"]
         )
 
+    def test_initial_cleanup_receipt_keeps_exact_review_and_backup_bindings(self) -> None:
+        evidence = {**self.evidence, "schema": "aspex.bootstrap-removal-model.v3"}
+        raw = q.canonical(evidence)
+        facts = q.facts_from(
+            self.raw["model_candidate"], self.raw["component_receipt"], raw, self.admission
+        )
+        self.assertEqual(facts, {**self.facts, "model_receipt_sha256": q.sha(raw)})
+        proof = {**self.proof, "model_receipt_hex": raw.hex()}
+        candidate = q.qualified_candidate(self.model, proof)
+        with self.assertRaisesRegex(ValueError, "verified finalizer facts"):
+            q.validate_candidate(candidate, self.admission, self.review_hash)
+        reviewed = q.canonical({**self.review, "bindings": facts})
+        proof["review_hex"] = reviewed.hex()
+        candidate = q.qualified_candidate(self.model, proof)
+        self.assertEqual(q.validate_candidate(candidate, self.admission, q.sha(reviewed)), facts)
+        for field, value in (
+            ("schema", "aspex.bootstrap-removal-model.v4"),
+            ("precontrol_admission_sha256", "1" * 64),
+            ("backup_receipt_sha256", "1" * 64),
+        ):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "exact model image"):
+                q.facts_from(
+                    self.raw["model_candidate"],
+                    self.raw["component_receipt"],
+                    q.canonical({**evidence, field: value}),
+                    self.admission,
+                )
+
     def test_schema_flip_and_self_selected_review_fail(self) -> None:
         flipped = {**self.model, "schema": "aspex.finalizer.native-image.v1", "model_only": False}
         with self.assertRaises((ValueError, TypeError)):
@@ -448,19 +476,25 @@ class FinalizerQualificationTests(unittest.TestCase):
                 side_effect=ValueError("actual native trace failed"),
             ) as replay,
         ):
-            with self.assertRaisesRegex(ValueError, "actual native trace failed"):
-                q.inspect_evidence(
-                    self.root,
-                    component,
-                    original,
-                    model_receipt,
-                    stopped,
-                    terminal,
-                    image_name="model.sb",
+            for schema in ("aspex.bootstrap-removal-model.v2", "aspex.bootstrap-removal-model.v3"):
+                model_receipt.write_bytes(q.canonical({**self.evidence, "schema": schema}))
+                replay.reset_mock()
+                with (
+                    self.subTest(schema=schema),
+                    self.assertRaisesRegex(ValueError, "actual native trace failed"),
+                ):
+                    q.inspect_evidence(
+                        self.root,
+                        component,
+                        original,
+                        model_receipt,
+                        stopped,
+                        terminal,
+                        image_name="model.sb",
+                    )
+                replay.assert_called_once_with(
+                    model_receipt, stopped_nand=stopped, base_image=terminal, target_image=original
                 )
-            replay.assert_called_once_with(
-                model_receipt, stopped_nand=stopped, base_image=terminal, target_image=original
-            )
 
     def test_publication_requires_existing_model_verification_and_keeps_receipts(self) -> None:
         review = self.root / "review.json"
