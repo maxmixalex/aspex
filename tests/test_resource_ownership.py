@@ -9,6 +9,8 @@ import zlib
 from migration.container_inventory import Inventory
 from migration.msc_v2_records import LFN_OFFSETS, lfn_checksum
 from migration.resource_ownership import (
+    InitialRuntimePublication,
+    initial_runtime_publication,
     inspect_resources,
     migration_journal,
     runtime_journal,
@@ -124,7 +126,95 @@ def replace(files: tuple[FileRecord, ...], name: str, payload: bytes) -> tuple[F
     return tuple(FileRecord(name, payload) if item.name == name else item for item in files)
 
 
+def initial_resources(*, revision: int = 19148) -> tuple[FileRecord, ...]:
+    files = tuple(
+        item for item in resources(revision=revision) if item.name not in ("AXRT1.bin", "AXRJ1.dat")
+    )
+    bank = next(item.data for item in files if item.name == "AXRT0.bin")
+    files = replace(files, "AXRTSTG.bin", bank)
+    return replace(
+        files,
+        "AXRJ0.dat",
+        record(0x4A525841, 1, 1, 0, 0x30127, struct.unpack_from("<I", bank, 40)[0], len(bank)),
+    )
+
+
 class ResourceOwnership(unittest.TestCase):
+    def test_initial_publication_is_explicit_and_bound_through_typed_plan(self) -> None:
+        for revision in (17818, 19148):
+            files = initial_resources(revision=revision)
+            proof = initial_runtime_publication(files, revision=revision)
+            self.assertIsNotNone(proof)
+            with self.assertRaisesRegex(ValueError, "Both runtime banks"):
+                inspect_resources(files, revision=revision)
+            ownership = inspect_resources(files, revision=revision, initial_runtime=proof)
+            self.assertEqual(len(ownership["resources"]), 9)
+            journal = next(row for row in ownership["resources"] if row["name"] == "AXRJ0.dat")
+            self.assertEqual(journal["proof"]["initial_publication"]["record"]["sequence"], 1)
+            container = Inventory(files[-1].data)
+            exported = {
+                "schema": "aspex.container-export-verification.v1",
+                "verified": True,
+                "raw_container_and_every_file_reopened": True,
+                "unreferenced_allocated_clusters": [],
+                "container": container.header,
+            }
+            planned = typed_zero_plan(files, profile(revision), exported, initial_runtime=proof)
+            self.assertEqual(planned["resource_count"], 9)
+            self.assertFalse(planned["deletion_authorized"])
+        self.assertIsNone(initial_runtime_publication(resources(), revision=19148))
+
+    def test_partial_or_changed_initial_publication_is_rejected(self) -> None:
+        files = initial_resources()
+        proof = initial_runtime_publication(files, revision=19148)
+        assert proof is not None
+        bank = next(item.data for item in files if item.name == "AXRT0.bin")
+        crc = struct.unpack_from("<I", bank, 40)[0]
+        variants = [
+            tuple(item for item in files if item.name != name)
+            for name in ("AXRT0.bin", "AXRTSTG.bin", "AXRJ0.dat")
+        ]
+        variants += [
+            (*files, next(item for item in resources() if item.name == name))
+            for name in ("AXRT1.bin", "AXRJ1.dat")
+        ]
+        variants += [
+            replace(files, "AXRJ0.dat", record(0x4A525841, 1, seq, slot, ver, value, size))
+            for seq, slot, ver, value, size in (
+                (2, 0, 0x30127, crc, len(bank)),
+                (1, 1, 0x30127, crc, len(bank)),
+                (1, 0, 0x30128, crc, len(bank)),
+                (1, 0, 0x30127, crc ^ 1, len(bank)),
+                (1, 0, 0x30127, crc, len(bank) + 1),
+            )
+        ]
+        variants += [
+            replace(
+                files,
+                "AXRTSTG.bin",
+                next(item.data for item in resources() if item.name == "AXRT1.bin"),
+            ),
+            replace(files, "AXRJ0.dat", bytes(32)),
+        ]
+        for changed in variants:
+            with self.subTest(names=[item.name for item in changed]):
+                with self.assertRaises(ValueError):
+                    initial_runtime_publication(changed, revision=19148)
+                with self.assertRaises(ValueError):
+                    inspect_resources(changed, revision=19148, initial_runtime=proof)
+        for changed_proof in (
+            InitialRuntimePublication(proof.journal, "00" * 32, proof.revision),
+            InitialRuntimePublication(proof.journal, proof.runtime_sha256, 17818),
+            InitialRuntimePublication(bytes(32), proof.runtime_sha256, proof.revision),
+        ):
+            with self.assertRaises(ValueError):
+                inspect_resources(files, revision=19148, initial_runtime=changed_proof)
+        for name in ("AX3MIG0.DAT", "AX3MIG1.DAT"):
+            with self.assertRaisesRegex(ValueError, "Complete migration journal"):
+                inspect_resources(
+                    tuple(item for item in files if item.name != name), initial_runtime=proof
+                )
+
     def test_resource_banks_and_maintenance_share_the_archive_target(self) -> None:
         for revision, other in ((17818, 19148), (19148, 17818)):
             files = resources(revision=revision)

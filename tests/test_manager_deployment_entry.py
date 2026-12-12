@@ -13,11 +13,26 @@ from pathlib import Path
 from unittest.mock import patch
 
 from aspex_manager.__main__ import main
+from aspex_manager.recovery import bounded_file
 from aspex_manager.web import Desktop
 from tools.windows_updater_worker import UnconfirmedWorkerExitError, WindowsReadWorker
 
 
 class DeploymentEntryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # These dispatch fixtures deliberately replace the device entry. Give
+        # their selected config paths a valid legacy schema for local routing.
+        def read(path: Path, maximum: int) -> bytes:
+            if path.resolve() in {
+                Path(name).resolve() for name in ("config", "config.json", "input.json")
+            }:
+                return b'{"schema":"aspex.windows.deployment-input.v1"}'
+            return bounded_file(path, maximum)
+
+        selected = patch("aspex_manager.web.bounded_file", side_effect=read)
+        selected.start()
+        self.addCleanup(selected.stop)
+
     def test_maintenance_launcher_prefills_existing_inputs_without_device_action(self) -> None:
         args = [
             "--no-browser",

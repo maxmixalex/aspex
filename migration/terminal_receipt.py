@@ -396,6 +396,22 @@ def _check_install(
     model_hash: str,
 ) -> None:
     installed = load_object(report_path)
+    if installed.get("schema") == "aspex.model-replica-install-source.v1":
+        from tools.model_replica_source import validate_source
+
+        verified = validate_source(
+            report_path,
+            candidate_sha256=image_hash,
+            model_sha256=model_hash,
+            source_sha256=source_hash,
+        )
+        require(
+            native["candidate_sha256"] == image_hash
+            and native["seed_sha256"] == verified["final_nand_sha256"]
+            and native["qemu_sha256"] == model_hash,
+            "Native finalizer does not match its completed full-replica installation",
+        )
+        return
     nand = object_value(installed["nand"])
     copies = [
         object_value(row)

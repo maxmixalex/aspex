@@ -21,6 +21,7 @@ deployment still need their own acceptance.
 
 | Area / 范围 | Completed observation / 已完成观测 | Record / 记录 |
 |---|---|---|
+| Current Rev17818 first use / 当前 Rev17818 首次使用 | Runtime 3.1.58: default 32 MiB creation, ordinary USB copy, CAS LOG(100)=2, same-run session save/reopen and normal SAVE/OFF; SB RAM bootstrap model / 默认容量创建、普通 USB、对数与会话保存重开、正常关机；SB RAM 引导模型 | [Actual LCDs and exact scope](media/cas-native-model/first-use-runtime140/README.md) |
 | CAS and natural input / CAS 与自然输入 | Core33: decimal logarithm, exact/approximate fractions, history, ODE/eigensystem/special functions, saved draft, Ans, Chinese UI and normal OFF / 对数、分数切换、历史、高级数学、草稿、Ans、中文及正常关机 | [Exact combinations and limits](development/cas-product-evidence.md) |
 | Matrix policies / 矩阵策略 | Actual 24 × 24 RAM, optimized paged and legacy paged computation, guest timing, memory and I/O / 三策略实际计算、Guest 时间、内存及读写 | [Three-policy measurements](development/cas-product-evidence.md#three-policy-24--24-matrix-measurements) |
 | Large SDK application / 大型 SDK 应用 | 65,535-record input, 128 KiB logical store, successive code modules, USB readback, cleanup and OFF / 最大输入、分页数据、连续覆盖模块、USB 读回及退出 | [Core33 SDK run](development/sdk-original-model-3.1.md) |

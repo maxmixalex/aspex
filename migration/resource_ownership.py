@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import struct
 import zlib
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -63,6 +64,70 @@ def runtime_journal(data: bytes) -> dict[str, int]:
         "crc32": crc,
         "file_bytes": size,
     }
+
+
+@dataclass(frozen=True)
+class InitialRuntimePublication:
+    """Exact first seal source, rechecked against the complete captured files."""
+
+    journal: bytes
+    runtime_sha256: str
+    revision: int
+
+    def check(self, files: tuple[FileRecord, ...], revision: int | None) -> dict[str, Any]:
+        validate_inventory(files)
+        named = {item.name: item for item in files}
+        names = {"AXRTSTG.bin", "AXRT0.bin", "AXRT1.bin", "AXRJ0.dat", "AXRJ1.dat"}
+        require(
+            names.intersection(named) == {"AXRTSTG.bin", "AXRT0.bin", "AXRJ0.dat"},
+            "Initial Runtime publication requires only bank zero and journal slot zero",
+        )
+        bank, staged, journal = (named[name] for name in ("AXRT0.bin", "AXRTSTG.bin", "AXRJ0.dat"))
+        metadata = parse_runtime(bank.data)
+        record = runtime_journal(journal.data)
+        require(
+            metadata["format"] == 2
+            and metadata["module_version"] >= 0x30000
+            and metadata["firmware_revision"] == self.revision
+            and (revision is None or revision == self.revision)
+            and bank.data == staged.data
+            and bank.sha256 == self.runtime_sha256
+            and journal.data == self.journal
+            and record["sequence"] == 1
+            and record["bank"] == 0
+            and all(
+                record[key] == metadata[key] for key in ("module_version", "crc32", "file_bytes")
+            ),
+            "Initial Runtime publication is not bound to its first committed bank",
+        )
+        return {
+            "schema": "aspex.initial-runtime-publication.v1",
+            "journal_name": "AXRJ0.dat",
+            "journal_hex": self.journal.hex(),
+            "journal_sha256": journal.sha256,
+            "runtime_sha256": self.runtime_sha256,
+            "revision": self.revision,
+            "record": record,
+            "absent": ["AXRT1.bin", "AXRJ1.dat"],
+        }
+
+
+def initial_runtime_publication(
+    files: tuple[FileRecord, ...], *, revision: int
+) -> InitialRuntimePublication | None:
+    """Recognize only the exact first seal; never infer ownership from absence."""
+    validate_inventory(files)
+    named = {item.name: item for item in files}
+    names = {"AXRTSTG.bin", "AXRT0.bin", "AXRT1.bin", "AXRJ0.dat", "AXRJ1.dat"}
+    if names.issubset(named):
+        return None
+    require(
+        names.intersection(named) == {"AXRTSTG.bin", "AXRT0.bin", "AXRJ0.dat"},
+        "Incomplete Runtime publication is not the first committed state",
+    )
+    proof = InitialRuntimePublication(named["AXRJ0.dat"].data, named["AXRT0.bin"].sha256, revision)
+    proof.check(files, revision)
+    return proof
 
 
 def migration_journal(data: bytes) -> dict[str, int]:
@@ -144,6 +209,7 @@ def inspect_resources(
     *,
     revision: int | None = None,
     maintenance_history: MaintenanceHistory | None = None,
+    initial_runtime: InitialRuntimePublication | None = None,
 ) -> dict[str, Any]:
     validate_inventory(files)
     named = {item.name: item for item in files}
@@ -158,8 +224,12 @@ def inspect_resources(
         "Selected platform resource has protected or unexpected attributes",
     )
     proofs: dict[str, dict[str, Any]] = {}
+    initial = initial_runtime.check(files, revision) if initial_runtime is not None else None
     runtime = {}
-    for name in ("AXRT0.bin", "AXRT1.bin", "AXRTSTG.bin"):
+    runtime_names = (
+        ("AXRT0.bin", "AXRTSTG.bin") if initial else ("AXRT0.bin", "AXRT1.bin", "AXRTSTG.bin")
+    )
+    for name in runtime_names:
         require(name in selected, "Both runtime banks and the exact staged package are required")
         runtime[name] = parse_runtime(selected[name].data)
         require(
@@ -176,11 +246,11 @@ def inspect_resources(
     )
     require(
         selected["AXRTSTG.bin"].sha256
-        in {selected["AXRT0.bin"].sha256, selected["AXRT1.bin"].sha256},
+        in {selected[name].sha256 for name in runtime if name != "AXRTSTG.bin"},
         "Staged runtime is not an exact captured bank",
     )
     runtime_records = []
-    for name in ("AXRJ0.dat", "AXRJ1.dat"):
+    for name in ("AXRJ0.dat",) if initial else ("AXRJ0.dat", "AXRJ1.dat"):
         require(name in selected, "Complete runtime journal pair is required")
         record = runtime_journal(selected[name].data)
         bank = f"AXRT{record['bank']}.bin"
@@ -197,10 +267,13 @@ def inspect_resources(
             "bank_sha256": selected[bank].sha256,
         }
         runtime_records.append(record)
-    require(
-        abs(runtime_records[0]["sequence"] - runtime_records[1]["sequence"]) == 1,
-        "Runtime journal sequences do not identify adjacent publications",
-    )
+    if initial is None:
+        require(
+            abs(runtime_records[0]["sequence"] - runtime_records[1]["sequence"]) == 1,
+            "Runtime journal sequences do not identify adjacent publications",
+        )
+    else:
+        proofs["AXRJ0.dat"]["initial_publication"] = initial
     container = Inventory(selected["ASPEXUSB.DAT"].data)
     require(not container.orphans, "Unreferenced FAT allocation requires separate recovery")
     receipt = migration_receipt(container)
@@ -275,7 +348,11 @@ def inspect_resources(
 
 
 def typed_zero_plan(
-    files: tuple[FileRecord, ...], profile: StockProfile, container_receipt: dict[str, Any]
+    files: tuple[FileRecord, ...],
+    profile: StockProfile,
+    container_receipt: dict[str, Any],
+    *,
+    initial_runtime: InitialRuntimePublication | None = None,
 ) -> dict[str, Any]:
     """Reviewable complete resource selection after a separately verified SAVE."""
     plan = make_plan(files, profile)
@@ -300,7 +377,7 @@ def typed_zero_plan(
     )
     revision = stock_revision(profile.image_sha256)
     require(revision is not None, "Resource planning requires an exact original firmware profile")
-    ownership = inspect_resources(files, revision=revision)
+    ownership = inspect_resources(files, revision=revision, initial_runtime=initial_runtime)
     require(ownership["maintenance_terminal"], "Maintenance is still armed, entered or incomplete")
     require(
         container_receipt.get("schema") == "aspex.container-export-verification.v1"

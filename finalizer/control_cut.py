@@ -238,31 +238,42 @@ def validate_cut_source(
     ancestor = load_object(installation_report)
     candidate_sha = before[candidate][1]
     model_sha = before[binary][1]
-    require(
-        ancestor.get("schema") == "aspex.runtime.model-install.v1"
-        and ancestor.get("status") == "installed-and-readback-verified"
-        and ancestor.get("error") is None
-        and int_value(ancestor["exit_code"]) == 0
-        and ancestor.get("seed_unchanged") is True
-        and ancestor.get("physical_device_test") is False
-        and ancestor.get("candidate_sha256") == candidate_sha
-        and ancestor.get("qemu_sha256") == model_sha,
-        "Cut ancestor is not the exact completed model installation",
-    )
-    copies = [
-        object_value(row)
-        for row in list_value(object_value(ancestor["usb_session"])["firmware_transfers"])
-    ]
-    require(
-        len(copies) == 3
-        and {str_value(row["tag"]) for row in copies} == {"0x50", "0x60", "0x70"}
-        and all(
-            row.get("matches_input") is True and row.get("original_bytes_sha256") == candidate_sha
-            for row in copies
-        ),
-        "Cut ancestor lacks all three exact system readbacks",
-    )
-    ancestor_model = object_value(ancestor["qemu_identity"])
+    if ancestor.get("schema") == "aspex.model-replica-install-source.v1":
+        from tools.model_replica_source import validate_source
+
+        verified = validate_source(
+            installation_report, candidate_sha256=candidate_sha, model_sha256=model_sha
+        )
+        ancestor_model = object_value(verified["model_identity"])
+        ancestor_after = str_value(verified["final_nand_sha256"])
+    else:
+        require(
+            ancestor.get("schema") == "aspex.runtime.model-install.v1"
+            and ancestor.get("status") == "installed-and-readback-verified"
+            and ancestor.get("error") is None
+            and int_value(ancestor["exit_code"]) == 0
+            and ancestor.get("seed_unchanged") is True
+            and ancestor.get("physical_device_test") is False
+            and ancestor.get("candidate_sha256") == candidate_sha
+            and ancestor.get("qemu_sha256") == model_sha,
+            "Cut ancestor is not the exact completed model installation",
+        )
+        copies = [
+            object_value(row)
+            for row in list_value(object_value(ancestor["usb_session"])["firmware_transfers"])
+        ]
+        require(
+            len(copies) == 3
+            and {str_value(row["tag"]) for row in copies} == {"0x50", "0x60", "0x70"}
+            and all(
+                row.get("matches_input") is True
+                and row.get("original_bytes_sha256") == candidate_sha
+                for row in copies
+            ),
+            "Cut ancestor lacks all three exact system readbacks",
+        )
+        ancestor_model = object_value(ancestor["qemu_identity"])
+        ancestor_after = str_value(object_value(ancestor["nand"]).get("after_sha256"))
     require(
         object_value(ancestor_model["receipt"]).get("sha256") == before[binary_receipt][1]
         and ancestor_model.get("binary_sha256") == model_sha
@@ -281,7 +292,7 @@ def validate_cut_source(
         and report.get("candidate_sha256") == candidate_sha
         and report.get("qemu_sha256") == model_sha
         and report.get("installation_report_sha256") == before[installation_report][1]
-        and report.get("seed_sha256") == object_value(ancestor["nand"]).get("after_sha256"),
+        and report.get("seed_sha256") == ancestor_after,
         "Cut candidate, admission or installation ancestry differs",
     )
     closed = object_value(report["closed"])

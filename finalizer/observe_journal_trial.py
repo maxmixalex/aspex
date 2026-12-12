@@ -73,9 +73,17 @@ def step_past_stop(reader: ObserverRSP, pc: int, stalls: list[dict[str, Any]]) -
 
 def seed_identity(seed: Path, provenance: Path, candidate_sha: str) -> dict[str, Any]:
     prior = json.loads(provenance.read_text())
-    if prior["candidate_sha256"] != candidate_sha:
+    if (
+        prior["schema"] != "aspex.model-replica-install-source.v1"
+        and prior["candidate_sha256"] != candidate_sha
+    ):
         raise ValueError("Seed was produced by a different candidate")
-    if prior["schema"] == "aspex.runtime.model-install.v1":
+    if prior["schema"] == "aspex.model-replica-install-source.v1":
+        from tools.model_replica_source import validate_source
+
+        verified = validate_source(provenance, candidate_sha256=candidate_sha, stopped_nand=seed)
+        expected = verified["final_nand_sha256"]
+    elif prior["schema"] == "aspex.runtime.model-install.v1":
         copies = prior["usb_session"]["firmware_transfers"]
         if (
             prior["status"] != "installed-and-readback-verified"

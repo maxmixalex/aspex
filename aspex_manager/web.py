@@ -38,6 +38,103 @@ from tools.windows_updater_worker import UnconfirmedWorkerExitError
 LOGGER = logging.getLogger(__name__)
 
 
+def v2_selection(
+    config: Path,
+    admission_path: Path,
+    admission_sha256: str,
+    loading: LoaderInputs,
+    journal: Path | None = None,
+    transaction_sha256: str | None = None,
+) -> tuple[dict[str, object], str | None]:
+    """Reopen the production V2 selection locally; no device or output is opened."""
+    from tools.windows_deploy_admission import CONNECTION_BINDINGS, CURRENT_CONNECTION, Admission
+    from tools.windows_system_replicas import Transaction
+    from tools.windows_system_replicas_admission import (
+        CAPACITY,
+        Evidence,
+        inspect_bundle,
+        source_identity,
+    )
+    from tools.windows_system_replicas_admission import (
+        inspect as inspect_phase,
+    )
+
+    document = decode_object(bounded_file(config, 65536))
+    if document.get("schema") != "aspex.windows.system-replicas-config.v2":
+        raise ValueError("Explicit full-replica configuration required")
+    receipt, log = loading.get("loader_receipt"), loading.get("loader_log")
+    if receipt is None or log is None:
+        raise ValueError("Select this connection's complete loading results")
+    permission = bounded_file(admission_path, 65536)
+    if journal is None:
+        bindings = {
+            key: str_value(value) for key, value in object_value(document.get("bindings")).items()
+        }
+        admitted = Admission(permission, admission_sha256)
+        selected = admitted.inspect(None, bindings)
+        if (
+            document.get("operation") != "install"
+            or document.get("endpoint") is not None
+            or CONNECTION_BINDINGS.intersection(bindings)
+            or selected.get("operation") != "inspect-system-replicas"
+            or selected.get("connection_binding") != CURRENT_CONNECTION
+            or "job_sha256" in selected
+            or selected.get("complete_system_capacity_capture_authorized") is not True
+            or selected.get("system_replicas_source_sha256") != source_identity()
+            or type(selected.get("system_capacity_bytes")) is not int
+            or selected.get("system_capacity_bytes") != CAPACITY
+        ):
+            raise ValueError("The separate read permission must authorize complete V2 preparation")
+        if admitted.loader_evidence(None, bindings, receipt, log) is None:
+            raise ValueError("This connection's fixed loading result is required")
+        return document, None
+    if transaction_sha256 is None or document.get("transaction_sha256") != transaction_sha256:
+        raise ValueError("The selected complete-replica transaction differs")
+
+    def read(name: str, maximum: int = 65536) -> bytes:
+        return bounded_file(Path(str_value(document.get(name))), maximum)
+
+    evidence = Evidence(
+        read("model_qualification"),
+        read("current_image_receipt"),
+        read("original_replica_receipt"),
+        read("image_receipt", MAX_SPAN),
+        read("bootstrap_receipt", MAX_SPAN),
+        receipt,
+        log,
+        read("backup_contract"),
+        read("restart_review") if document.get("restart_review") is not None else None,
+    )
+    with WindowsDirectory(journal, create=False) as directory:
+        transaction = Transaction.open(directory, transaction_sha256)
+        history = tuple(
+            directory.read(f"state-{n:08d}.json") for n in range(transaction.state.generation + 1)
+        )
+        bundle = inspect_bundle(permission, admission_sha256, transaction.plan, history)
+        raw, digest = bundle.phase_permits[0]
+        inspect_phase(raw, digest, evidence, transaction.plan, history)
+        document = {**document, "operation": decode_object(transaction.plan.raw)["operation"]}
+    return document, bundle.output_directory
+
+
+def completed_return_selection(document: dict[str, object]) -> tuple[Path, str, Path] | None:
+    """Pin only the separately supplied return files; runtime admission remains authoritative."""
+    value = document.get("completed_system_return")
+    if value is None:
+        return None
+    selected = object_value(value)
+    if set(selected) != {"permit", "permit_sha256", "out"}:
+        raise ValueError("The separate return selection must specify its file, digest and output")
+    permit = Path(str_value(selected["permit"]))
+    digest = str_value(selected["permit_sha256"])
+    if sha(bounded_file(permit, 65536)) != digest:
+        raise ValueError("The independent return permission differs")
+    output = Path(str_value(selected["out"]))
+    if output.exists():
+        raise ValueError("The separate return output already exists; do not retry")
+    return permit, digest, output
+
+
 class Desktop:
     def __init__(
         self,
@@ -118,6 +215,8 @@ class Desktop:
         self.inspection_mode = inspection.FULL_INSPECTION
         self.connection_ended = False
         self.loading_consumed = False
+        self.v2_attempt_started = False
+        self.fixed_loading_directory: Path | None = None
         self.fixed_loading: LoaderInputs | None = None
         self.fixed_loading_name: str | None = None
         self.cancellation: tuple[dict[str, str], LoaderInputs] | None = None
@@ -132,10 +231,18 @@ class Desktop:
                     selected, loading["loader_receipt"], loading["loader_log"]
                 )
             elif deployment_inputs is not None:
-                _, endpoint, bindings, admission, _ = reviewed_selection(*deployment_inputs[:3])
-                admission.loader_evidence(
-                    endpoint, bindings, loading["loader_receipt"], loading["loader_log"]
-                )
+                if decode_object(bounded_file(deployment_inputs[0], 65536)).get("schema") == (
+                    "aspex.windows.system-replicas-config.v2"
+                ):
+                    # A preselected transaction is reopened below after the
+                    # same loading bytes have been retained on this Desktop.
+                    if deployment_transaction is None:
+                        v2_selection(*deployment_inputs[:3], loading)
+                else:
+                    _, endpoint, bindings, admission, _ = reviewed_selection(*deployment_inputs[:3])
+                    admission.loader_evidence(
+                        endpoint, bindings, loading["loader_receipt"], loading["loader_log"]
+                    )
             elif data_backup_kit is not None:
                 selected = original_data_backup.load_selection(*data_backup_kit[:2]).updater
                 inspection.validate_loader(
@@ -144,13 +251,20 @@ class Desktop:
             else:
                 raise ValueError("Loading results require the matching physical kit launcher")
             self.fixed_loading = loading
+            self.fixed_loading_directory = loader_results
             self.fixed_loading_name = loader_results.name
 
         if deployment_transaction is not None:
             if self.deployment_inputs is None:
                 raise ValueError("A saved transaction requires the deployment kit")
             journal, digest = deployment_transaction
-            raw = bounded_file(journal / "job.json", 32 * 1024 * 1024)
+            document = decode_object(bounded_file(Path(self.deployment_inputs["config"]), 65536))
+            name = (
+                "transaction.json"
+                if document.get("schema") == "aspex.windows.system-replicas-config.v2"
+                else "job.json"
+            )
+            raw = bounded_file(journal / name, 32 * 1024 * 1024)
             if hashlib.sha256(raw).hexdigest() != digest:
                 raise ValueError("Saved transaction differs from the independent launcher digest")
             selected_operation = {key: self.deployment_inputs[key] for key in ("config", "backup")}
@@ -243,8 +357,29 @@ class Desktop:
         admission_selection: dict[str, str] | None = None
         if self.deployment_inputs is not None:
             supplied = self.deployment_inputs
+            config = Path(selected["config"])
+            admitted: dict[str, object]
+            if decode_object(bounded_file(config, 65536)).get("schema") == (
+                "aspex.windows.system-replicas-config.v2"
+            ):
+                document, output = v2_selection(
+                    config,
+                    Path(supplied["admission"]),
+                    supplied["admission_sha256"],
+                    self.fixed_loading or {},
+                    Path(selected["journal"]),
+                    selected["job_sha256"],
+                )
+                completed_return_selection(document)
+                assert output is not None
+                self.deployment = {
+                    **selected,
+                    "trace": output,
+                    "operation": str_value(document["operation"]),
+                }
+                return {key: supplied[key] for key in ("admission", "admission_sha256")}
             _, _, _, _, admitted = reviewed_selection(
-                Path(selected["config"]), Path(supplied["admission"]), supplied["admission_sha256"]
+                config, Path(supplied["admission"]), supplied["admission_sha256"]
             )
             if admitted.get("operation") in ("install-or-update", "restore-stock"):
                 if admitted.get("job_sha256") != selected["job_sha256"]:
@@ -271,6 +406,7 @@ class Desktop:
             "deployment": self.deployment,
             "connection_ended": self.connection_ended,
             "loading_results_consumed": self.loading_consumed,
+            "deployment_attempt_started": self.v2_attempt_started,
             "cancellation_available": self.cancellation is not None,
             "loading_results_selected": self.fixed_loading is not None,
             "loading_results_name": self.fixed_loading_name,
@@ -317,6 +453,10 @@ class Desktop:
         return loading
 
     def selected_loading_results(self, request: dict[str, object]) -> LoaderInputs:
+        if self.v2_attempt_started:
+            raise ValueError(
+                "This complete-replica attempt has already started; preserve its result without retry"
+            )
         if self.loading_consumed:
             raise ValueError("These loading results were used for a return attempt; do not retry")
         if self.connection_ended:
@@ -680,14 +820,28 @@ class Desktop:
             if saved.get("schema") not in {
                 "aspex.windows.deployment-prepared.v1",
                 "aspex.windows.deployment-complete.v1",
+                "aspex.manager.system-replicas-prepared.v2",
+                "aspex.manager.system-replicas-complete.v2",
             }:
                 raise ValueError("Select a saved Manager transaction result")
-            transaction = object_value(saved.get("transaction"))
+            transaction_fields = saved.get("transaction")
+            if transaction_fields is None and saved.get("schema") in {
+                "aspex.manager.system-replicas-prepared.v2",
+                "aspex.manager.system-replicas-complete.v2",
+            }:
+                if self.deployment is None:
+                    raise ValueError(
+                        "Open the supplied continuation launcher for this exact saved operation"
+                    )
+                # V2's backend receipt is unchanged. Reuse only the transaction
+                # already selected by this window/launcher, never infer a path.
+                transaction_fields = self.deployment
+            transaction = object_value(transaction_fields)
             selected = {
                 key: str_value(transaction[key])
                 for key in ("config", "backup", "journal", "job_sha256")
             }
-            if selected["job_sha256"] != saved.get("job_sha256"):
+            if selected["job_sha256"] != saved.get("job_sha256", saved.get("transaction_sha256")):
                 raise ValueError("Saved transaction identity differs from its result")
             admission_selection = self.select_operation(selected)
             if saved.get("restoration") is not None:
@@ -786,13 +940,39 @@ class Desktop:
             else:
                 journal = Path(selected_value("journal"))
                 job_hash = selected_value("job_sha256")
+            v2 = decode_object(bounded_file(config, 65536)).get("schema") == (
+                "aspex.windows.system-replicas-config.v2"
+            )
+            return_selection = None
+            admitted_output = None
+            if v2:
+                document, admitted_output = v2_selection(
+                    config,
+                    Path(str_value(request["admission"])),
+                    str_value(request["admission_sha256"]),
+                    loading,
+                    None if preparing else journal,
+                    job_hash,
+                )
+                if restoring and document.get("operation") != "restore-original":
+                    raise ValueError("The selected full-replica operation is not stock restoration")
+                if not preparing:
+                    return_selection = completed_return_selection(document)
+                    if return_selection is not None and self.fixed_loading_directory is None:
+                        raise ValueError(
+                            "Automatic return requires the launcher-selected loading directory"
+                        )
             trace = (
                 Path(str_value(request["trace"]))
                 if request.get("trace")
+                else Path(admitted_output)
+                if admitted_output is not None
                 else self.destination("trace")
             )
+            if v2 and not preparing:
+                self.v2_attempt_started = True
             try:
-                if restoring:
+                if restoring and not v2:
                     read_kit = dict(self.read_kit or {})
                     for key in ("kit", "kit_sha256", "usb_output"):
                         if request.get(key):
@@ -845,15 +1025,62 @@ class Desktop:
                         continue
                 with self.lock:
                     self.job["saved_files"] = saved_files
+            if v2 and not preparing:
+                if (
+                    result.get("schema") != "aspex.manager.system-replicas-complete.v2"
+                    or result.get("transaction_sha256") != job_hash
+                    or result.get("all_three_replicas_verified") is not True
+                    or result.get("worker_closed_successfully") is not True
+                ):
+                    raise ValueError(
+                        "The complete-replica operation did not produce a closed completion"
+                    )
+                result = {**result, "job_sha256": job_hash}
+                if return_selection is not None:
+                    from aspex_manager.system_replicas_return import run as return_system
+
+                    return_path, return_digest, return_output = return_selection
+                    assert self.fixed_loading_directory is not None and job_hash is not None
+                    self.loading_consumed = True
+                    with self.lock:
+                        saved_files["return_output"] = str(return_output)
+                        self.job["saved_files"] = saved_files
+                    self.progress(
+                        "Checking the completed system operation before the separate return / 正在核对完整系统操作并执行独立返回"
+                    )
+                    # The production entry reopens the actual deep cursor-3 state,
+                    # completion, retained backup and Loader; it alone may send X.
+                    returned = return_system(
+                        return_path,
+                        return_digest,
+                        journal,
+                        job_hash,
+                        trace / "result.json",
+                        return_output,
+                        backup,
+                        Path(str_value(document.get("backup_contract"))),
+                        self.fixed_loading_directory,
+                    )
+                    result = {**result, "transport": returned, "next_step": returned["next_step"]}
+                else:
+                    result = {
+                        **result,
+                        "next_step": "All three copies are verified. Keep the connection and await the independently reviewed return step. / 三份系统副本已核验。请保持连接，等待独立审定的返回步骤。",
+                    }
             digest = result.get("job_sha256")
             if isinstance(digest, str):
                 if preparing:
                     self.deployment_inputs = None
                 self.deployment = {
-                    "config": str(config.resolve()),
+                    "config": str(
+                        Path(str_value(result["deployment_config"])).resolve()
+                        if v2 and preparing
+                        else config.resolve()
+                    ),
                     "backup": str(backup.resolve()),
                     "journal": str(journal.resolve()),
                     "job_sha256": digest,
+                    **({"operation": str_value(document["operation"])} if v2 else {}),
                 }
                 if (
                     preparing
@@ -886,7 +1113,9 @@ class Desktop:
                     "transaction": self.deployment,
                     "trace": str(trace.resolve()),
                     "next_step": result["next_step"]
-                    if restoring or result.get("updater_exit_command_accepted") is True
+                    if (restoring and not v2)
+                    or (v2 and not preparing)
+                    or result.get("updater_exit_command_accepted") is True
                     else (
                         "The three system copies were read and the transaction was saved. "
                         "Select the separate write admission for this exact transaction, "

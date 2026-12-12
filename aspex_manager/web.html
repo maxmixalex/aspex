@@ -454,7 +454,7 @@ footer{padding:0 18px 22px}
 </div>
 </div>
 </div>
-<p data-en="After Manager confirms the return operation has finished: disconnect USB, insert batteries, then press ON/C. If an error occurs, keep the connection and do not retry." data-zh="Manager 确认返回操作结束后：先拔 USB，再装电池，按 ON/C。出错时保持连接，不要重试。" class="notice">Manager 确认返回操作结束后：先拔 USB，再装电池，按 ON/C。出错时保持连接，不要重试。</p>
+<p data-en="Follow the completion steps shown for this operation. Finishing a write alone does not authorize disconnecting or restarting. On failure, keep the connection and do not retry." data-zh="请按本次结果中的完成步骤操作。写入完成本身不代表可以拔线或重启；失败时保持连接，不要重试。" class="notice">请按本次结果中的完成步骤操作。写入完成本身不代表可以拔线或重启；失败时保持连接，不要重试。</p>
 </section>
 </div>
 <div id="view-recovery" class="view ordinary-only" hidden>
@@ -829,7 +829,7 @@ function applyResult(s){
   if(s.job.action==='lifecycle-collect'&&v.usb_output)$('lifecycle-proof').value=v.usb_output;
 }
 function renderSelections(){
-  $('updater-selection').textContent=$('updater-job-hash').value?choose('A saved operation is selected. Its files are retained for continuing.','已选中保存的操作，继续所需的文件已保留。'):$('updater-config').value?choose('An installation package is selected. Checks run before any device operation.','已选中安装包，设备操作前会先核对文件和备份。'):choose('Open the supplied installation package or choose a saved operation.','请打开提供的安装包，或选择已保存的操作。');
+  $('updater-selection').textContent=lastState?.deployment?.operation==='restore-original'?choose('Restore original system is selected. The complete retained originals will be checked.','已选中恢复原厂系统，将核对保留的完整原件。'):$('updater-job-hash').value?choose('A saved operation is selected. Its files are retained for continuing.','已选中保存的操作，继续所需的文件已保留。'):$('updater-config').value?choose('An installation package is selected. Checks run before any device operation.','已选中安装包，设备操作前会先核对文件和备份。'):choose('Open the supplied installation package or choose a saved operation.','请打开提供的安装包，或选择已保存的操作。');
   $('lifecycle-selection').textContent=$('lifecycle-kit').value?choose('An uninstall package is selected. It and the complete backup will be checked.','已选中卸载包，将核对其内容和完整备份。'):choose('Open the supplied uninstall package before continuing.','请先打开提供的卸载包，再继续操作。');
 }
 function savedPaths(job){
@@ -858,7 +858,7 @@ function renderState(s){
   const job=s.job;fixedLoading=Boolean(s.loading_results_selected);model=s.mode==='emulator';inspectionMode=Boolean(s.inspection_selected);shortReturnMode=inspectionMode&&s.inspection_mode==='short-metadata-return';historyMode=inspectionMode&&s.inspection_mode==='pre-update-history';dataBackupMode=Boolean(s.data_backup_selected);const restrictedMode=inspectionMode||dataBackupMode;
   document.body.classList.remove('loading');document.body.classList.toggle('model',model);document.body.classList.toggle('inspection-mode',restrictedMode);document.body.classList.toggle('data-backup-mode',dataBackupMode);
   $('mode').textContent=model?choose('Model environment','模型环境'):restrictedMode?choose('Selected read-only task','已选只读任务'):choose('Windows USB · Preview','Windows USB · 预览');
-  busy=job.state==='running';const blocked=Boolean(job.restart_required||s.connection_ended||s.loading_results_consumed);
+  busy=job.state==='running';const blocked=Boolean(job.restart_required||s.connection_ended||s.loading_results_consumed||s.deployment_attempt_started);
   $('uninstall-program-selection').textContent=s.finalizer_program_selected?choose('Reviewed program selected; device permission remains separate.','已选定审定程序，设备操作仍需单独许可。'):choose('No independently reviewed uninstall program is selected.','尚未选择独立审定的卸载程序。');
   $('inspection-title').textContent=historyMode?choose('Save maintenance history before update','更新前保存维护历史'):shortReturnMode?choose('Check the factory return request','原厂返回短验证'):choose('Check the factory update program','原厂更新程序只读检查');
   $('inspection-purpose').textContent=historyMode?choose('Preserve existing maintenance records and archive program','保留当前维护记录及配套归档程序'):shortReturnMode?choose('Check metadata, then request return once','核对元数据，再请求一次返回'):choose('Read and preserve the evidence','读取并保留检查资料');
@@ -879,11 +879,15 @@ function renderState(s){
   ['inspection-loader-select','data-backup-loader-select','deployment-loader-select'].forEach(id=>$(id).hidden=fixedLoading);
   $('updater-cancel').hidden=!s.cancellation_available;
   $('updater-prepare-button').hidden=Boolean(s.deployment);
+  const restoreOriginal=s.deployment?.operation==='restore-original';
+  $('updater-deploy-button').textContent=restoreOriginal?choose('Restore original system','恢复原厂系统'):choose('Install, update or continue','安装、更新或继续');
+  $('updater-deploy-button').onclick=()=>updater(restoreOriginal?'restoration-deploy':'updater-deploy');
+  $('updater-recover-button').onclick=()=>updater(restoreOriginal?'restoration-recover':'updater-recover');
   $('updater-deploy-button').classList.toggle('primary',Boolean(s.deployment));
   const writeSelected=Boolean(s.deployment&&$('updater-admission').value&&/^[a-f0-9]{64}$/.test($('updater-admission-hash').value));
   $('updater-deploy-button').disabled=$('updater-recover-button').disabled=!writeSelected||model||busy||blocked||restrictedMode;
   $('selected-operation-ready').hidden=!s.deployment;
-  $('selected-operation-ready').textContent=choose('Saved operation selected. Continue when ready.','已选中保存的操作，可直接继续。');
+  $('selected-operation-ready').textContent=restoreOriginal?choose('Restore original system is selected. Continue when ready.','已选中恢复原厂系统，可直接继续。'):choose('Saved operation selected. Continue when ready.','已选中保存的操作，可直接继续。');
   $('manage-button').textContent=model?choose('Run management operation','执行管理操作'):choose('Prepare management Program','准备管理程序');
   $('install').disabled=!model||!packageData||busy||blocked||restrictedMode;$('prepare').disabled=!packageData||busy||blocked||restrictedMode;
   const labels={idle:['Ready','就绪'],running:['In progress','进行中'],waiting:['Waiting','等待中'],completed:['Finished','已结束'],failed:['Stopped','已停止']};
@@ -892,8 +896,12 @@ function renderState(s){
   $('current-task').textContent=shortReturnMode?choose('Factory return short check','原厂返回短验证'):job.action?choose(...(TASKS[job.action]||['Current operation','当前操作'])):dataBackupMode?choose('Complete original data backup','完整原厂数据备份'):inspectionMode?choose('Original updater inspection','原厂更新程序检查'):choose('Choose a task','请选择任务');
   let message;
   if(job.waiting_for_worker_exit)message=choose('Waiting for actual USB worker exit. Keep Manager running and the calculator connected. Observation is automatic; no device command is repeated.','正在等待 USB 后台进程实际退出。请保持 Manager 运行和计算器连接。状态会自动检查，不会重复发送设备命令。');
+  else if(job.state==='failed'&&s.deployment_attempt_started)message=choose('The system operation stopped. Keep USB connected and preserve all files. Wait for a new recovery review; do not retry or rerun Loader.','系统操作已停止。请保持连接、保留全部文件，等待新的恢复审定；不要重试或重跑 Loader。');
   else if(job.worker_exit_confirmed&&job.state==='failed')message=job.restart_required?choose('Worker exit is confirmed, but local cleanup failed. Preserve the files and close Manager before reopening the saved operation.','后台进程已确认退出，但本地清理失败。请保留文件，关闭 Manager 后再重新打开已保存操作。'):choose('The USB worker has exited and its handles were released. The operation did not complete. Preserve the files before reopening the same operation or closing Manager.','USB 后台进程已退出并释放句柄。本次操作未完成；重新打开同一操作或关闭 Manager 前，请保留文件。');
+  else if(job.state==='completed'&&job.result?.transport?.schema==='aspex.windows.completed-system-return-result.v2')message=choose('The separate return request has finished. Keep USB connected and report the screen state; normal boot has not yet been confirmed.','独立返回请求已结束。请保持 USB 连接并反馈屏幕状态；尚未确认正常启动。');
   else if(job.state==='completed'&&returnCompleted(job.result?.transport||job.result))message=returnInstructions();
+  else if(job.state==='completed'&&job.result?.schema==='aspex.manager.system-replicas-complete.v2')message=choose('All three system copies are verified. Keep USB connected and await the separately reviewed return step.','三份系统副本已核验。请保持 USB 连接，等待独立审定的返回步骤。');
+  else if(job.state==='completed'&&job.result?.schema==='aspex.manager.system-replicas-prepared.v2')message=choose('All three original copies are saved. Installation needs the separate review for this saved operation.','三份完整原件已保存。安装仍需这份已保存操作的独立审核。');
   else if(job.state==='completed'&&job.action==='updater-select'&&job.result?.admission_selection)message=choose('The saved operation matches the supplied maintenance package. You can choose Install, update or continue.','已保存的操作与所提供的维护包匹配，可以选择安装、更新或继续。');
   else if(job.state==='completed'&&job.action==='original-data-backup'){
     message=job.result?.cleanup_preparation

@@ -29,7 +29,11 @@ from migration.msc_format import (
 )
 from migration.plan import StockProfile
 from migration.removal_protocol import ZERO, Binding, EvidenceKind, Phase, Record, chain, encode
-from migration.resource_ownership import RESOURCE_NAMES, inspect_resources
+from migration.resource_ownership import (
+    RESOURCE_NAMES,
+    initial_runtime_publication,
+    inspect_resources,
+)
 from migration.snapshot import FileRecord
 from tools.json_data import int_value, list_value, object_value, str_value
 
@@ -236,7 +240,10 @@ def prepare(
     if maintenance_history is not None:
         maintenance_history.check_capture(backup.revision, summary)
     ownership = inspect_resources(
-        files, revision=backup.revision, maintenance_history=maintenance_history
+        files,
+        revision=backup.revision,
+        maintenance_history=maintenance_history,
+        initial_runtime=initial_runtime_publication(files, revision=backup.revision),
     )
     resources = [object_value(item) for item in list_value(ownership["resources"])]
     selected = {str_value(item["name"]) for item in resources}

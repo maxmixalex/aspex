@@ -211,6 +211,22 @@ def system_link(
     zero_write: bool = False,
 ) -> str:
     report = load_object(report_path)
+    if report.get("schema") == "aspex.model-replica-install-source.v1":
+        from tools.model_replica_source import validate_source
+
+        verified = validate_source(
+            report_path,
+            candidate_sha256=digest(target),
+            model_sha256=model_sha,
+            source_sha256=source_sha,
+            stopped_nand=nand,
+            zero_write=zero_write,
+        )
+        require(
+            verified["base_image_sha256"] == digest(base),
+            "Full-replica installation has a different complete base image",
+        )
+        return str_value(verified["final_nand_sha256"])
     medium = object_value(report["nand"])
     copies = [
         object_value(row)
@@ -366,19 +382,27 @@ def verify_precontrol_chain(
     links = list_value(proof.record["install_chain"])
     last_report = files.precontrol_installation_report
     last_source = source_sha
+    full_replica_verified = False
+    report_sha: str | None = None
     for item in links:
         row = object_value(item)
         base, target = proof.ref(row["base_image"]), proof.ref(row["target_image"])
         require(digest(base) == image_sha, "Installation ancestry changed its preceding image")
         last_report = proof.ref(row["report"])
+        report_sha = digest(last_report)
         last_source = source_sha
         source_sha = system_link(
             last_report, proof.ref(row["nand"]), base, target, source_sha, model_sha
         )
+        full_replica_verified = (
+            load_object(last_report).get("schema") == "aspex.model-replica-install-source.v1"
+        )
+        require(digest(last_report) == report_sha, "Verified installation source changed")
         image_sha = digest(target)
     require(image_sha == digest(files.precontrol_image), "Ancestry ends at another finalizer")
     interruption: dict[str, object] | None = None
     if proof.record["interrupted"] is not None:
+        full_replica_verified = False
         row = object_value(proof.record["interrupted"])
         report_path, medium = proof.ref(row["report"]), proof.ref(row["nand"])
         report = load_object(report_path)
@@ -422,9 +446,17 @@ def verify_precontrol_chain(
         and native.get("installation_report_sha256") == digest(last_report),
         "Successful precontrol run is not the exact verified successor",
     )
-    _check_install(
-        last_report, native, source_hash=last_source, image_hash=image_sha, model_hash=model_sha
-    )
+    if full_replica_verified:
+        require(
+            native.get("candidate_sha256") == image_sha
+            and native.get("qemu_sha256") == model_sha
+            and digest(last_report) == report_sha,
+            "Native finalizer differs from its verified full-replica installation",
+        )
+    else:
+        _check_install(
+            last_report, native, source_hash=last_source, image_hash=image_sha, model_hash=model_sha
+        )
     return {
         "system_install_links": len(links),
         "interrupted_attempt": interruption,
