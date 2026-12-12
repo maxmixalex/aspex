@@ -35,8 +35,8 @@ from tools.model_deploy_journal import (
     Journal,
     TargetProof,
     canonical,
+    create_and_execute,
     execute,
-    inventory,
     validate_target_proof,
 )
 from tools.model_install import main as install
@@ -442,15 +442,13 @@ def main() -> int:
                         or args.journal_bootstrap_receipt.read_bytes() != proof.bootstrap_receipt
                     ):
                         raise ValueError("Target proof inputs changed before initial publication")
-                    table, before = inventory(h, proposed["span_sectors"] * SECTOR_BYTES)
                     report = load_object(out / "run.json")
                     nand = object_value(report["nand"], "working NAND")
-                    journal = Journal.create(
+                    journal = create_and_execute(
+                        h,
                         directory,
                         base,
                         target,
-                        table,
-                        before,
                         bindings,
                         {
                             "source_sha256": str_value(report["seed_sha256"]),
@@ -458,8 +456,9 @@ def main() -> int:
                         },
                         proof,
                     )
-                print(json.dumps({"journal_job_sha256": journal.job.digest}), flush=True)
-                execute(h, journal)
+                else:
+                    print(json.dumps({"journal_job_sha256": journal.job.digest}), flush=True)
+                    execute(h, journal)
             else:
                 transfer(h, base, target, proposed)
             h.log["first_failure"] = None

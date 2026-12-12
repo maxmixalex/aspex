@@ -10,7 +10,7 @@ import sys
 import tempfile
 import unittest
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, redirect_stderr
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
@@ -148,6 +148,194 @@ def reload_record(record: journal.Journal, base: bytes, target: bytes) -> journa
 
 
 class JournalTests(unittest.TestCase):
+    def test_new_job_durable_publication_or_log_failure_resumes_fresh(self) -> None:
+        for failure in ("published-start", "forced-log"):
+            with self.subTest(failure=failure), fixture() as (path, _, media, base, target):
+                with journal.Directory(path.parent / "fresh", create=True) as directory:
+                    publish = directory.publish
+
+                    def interrupted_publish(
+                        name: str,
+                        data: bytes,
+                        saved: Callable[[str, bytes], None] = publish,
+                        mode: str = failure,
+                    ) -> None:
+                        saved(name, data)
+                        if mode == "published-start" and name == "state-00000000.json":
+                            raise OSError("failure after durable start publication")
+
+                    def interrupted_save(*, force: bool = False, mode: str = failure) -> None:
+                        if mode == "forced-log" and force:
+                            raise OSError("failure saving host progress")
+
+                    with (
+                        patch.object(directory, "publish", interrupted_publish),
+                        patch.object(media, "save", interrupted_save),
+                        redirect_stdout(io.StringIO()),
+                        self.assertRaises(OSError),
+                    ):
+                        journal.create_and_execute(
+                            media, directory, base, target, BINDINGS, SEED, PROOF
+                        )
+                    self.assertEqual(media.writes, [])
+                    identity = journal.sha(directory.read("job.json"))
+                    if failure == "forced-log":
+                        self.assertEqual(media.log["journal_job_sha256"], identity)
+                    loaded = journal.Journal.load(directory, base, target, BINDINGS, identity)
+                    self.assertEqual(loaded.state.generation, 0)
+                    with patch.object(journal, "read_extent", wraps=journal.read_extent) as reads:
+                        journal.execute(media, loaded)
+                    self.assertEqual(
+                        [
+                            (call.args[1], call.args[2], call.args[3])
+                            for call in reads.call_args_list[:3]
+                        ],
+                        [(loaded.job.drives[tag], 0, 12) for tag in journal.TAGS],
+                    )
+                    self.assertTrue(loaded.state.complete)
+
+    def test_new_job_reuses_only_its_own_complete_inventory(self) -> None:
+        with fixture() as (path, template, media, base, target):
+            with (
+                journal.Directory(path.parent / "fresh", create=True) as directory,
+                patch.object(journal, "read_extent", wraps=journal.read_extent) as reads,
+                patch.object(media, "scsi", wraps=media.scsi) as scsi,
+                redirect_stdout(io.StringIO()),
+            ):
+                record = journal.create_and_execute(
+                    media, directory, base, target, BINDINGS, SEED, PROOF
+                )
+            full_reads = [call.args[1] for call in reads.call_args_list if call.args[2:] == (0, 12)]
+            self.assertEqual(
+                full_reads,
+                [
+                    template.job.drives[tag]
+                    for tag in (*journal.TAGS, 0x70, 0x60, 0x70, 0x50, 0x70, 0x60)
+                ],
+            )
+            operations = [int.from_bytes(call.args[0][:2], "big") for call in scsi.call_args_list]
+            self.assertEqual(operations.count(0xC005), 4)
+            self.assertEqual(operations.count(0xC012), 6)
+            self.assertTrue(record.state.complete)
+            self.assertEqual(media.writes, list(record.job.batches))
+            last_write = max(i for i, event in enumerate(media.events) if event[0] == 0xC123)
+            for tag in journal.TAGS:
+                sectors = {
+                    sector
+                    for event in media.events[last_write + 1 :]
+                    if event[:2] == (0xC013, tag)
+                    for sector in range(event[2], event[2] + event[3])
+                }
+                self.assertEqual(sectors, set(range(12)))
+                self.assertEqual(bytes(media.media[tag]), record.job.desired)
+
+            legacy = Media(template.job)
+            with (
+                journal.Directory(path.parent / "old-sequence", create=True) as directory,
+                patch.object(journal, "read_extent", wraps=journal.read_extent) as legacy_reads,
+            ):
+                table, before = journal.inventory(legacy, len(template.job.desired))
+                old_record = journal.Journal.create(
+                    directory, base, target, table, before, BINDINGS, SEED, PROOF
+                )
+                journal.execute(legacy, old_record)
+            old_full_reads = [
+                call.args[1] for call in legacy_reads.call_args_list if call.args[2:] == (0, 12)
+            ]
+            self.assertEqual(old_full_reads, list(template.job.drives.values()) + full_reads)
+            self.assertEqual(len(old_full_reads) - len(full_reads), 3)
+
+    def test_new_job_rechecks_table_geometry_and_csw_after_publication(self) -> None:
+        for change in ("table", "geometry", "csw"):
+            with self.subTest(change=change), fixture() as (path, _, media, base, target):
+                with journal.Directory(path.parent / "fresh", create=True) as directory:
+                    publish = directory.publish
+
+                    def changed_after_publication(
+                        name: str,
+                        data: bytes,
+                        saved: Callable[[str, bytes], None] = publish,
+                        mode: str = change,
+                    ) -> None:
+                        saved(name, data)
+                        if name == "state-00000000.json":
+                            if mode == "table":
+                                media.table = media.table[:-1] + bytes([media.table[-1] ^ 1])
+                            elif mode == "geometry":
+                                media.sector_size = 512
+                            else:
+                                media.status = 1
+
+                    progress = io.StringIO()
+                    with (
+                        patch.object(directory, "publish", changed_after_publication),
+                        redirect_stdout(progress),
+                        self.assertRaises((ValueError, RuntimeError)),
+                    ):
+                        journal.create_and_execute(
+                            media, directory, base, target, BINDINGS, SEED, PROOF
+                        )
+                    identity = journal.sha(directory.read("job.json"))
+                    self.assertEqual(media.log["journal_job_sha256"], identity)
+                    self.assertEqual(
+                        json.loads(progress.getvalue())["journal_job_sha256"], identity
+                    )
+                    self.assertEqual(media.writes, [])
+                    self.assertNotIn("preflight_complete_before_writes", media.log)
+
+    def test_new_job_failure_retains_identity_and_resume_reads_all_replicas(self) -> None:
+        with fixture() as (path, _, media, base, target):
+            with journal.Directory(path.parent / "fresh", create=True) as directory:
+                media.fail_write, media.cut = 0, 37
+                with redirect_stdout(io.StringIO()), self.assertRaises(OSError):
+                    journal.create_and_execute(
+                        media, directory, base, target, BINDINGS, SEED, PROOF
+                    )
+                identity = journal.sha(directory.read("job.json"))
+                self.assertEqual(media.log["journal_job_sha256"], identity)
+                loaded = journal.Journal.load(directory, base, target, BINDINGS, identity)
+                self.assertTrue(loaded.state.pending)
+                media.fail_write = -1
+                with patch.object(journal, "read_extent", wraps=journal.read_extent) as reads:
+                    journal.execute(media, loaded)
+                self.assertEqual(
+                    [
+                        (call.args[1], call.args[2], call.args[3])
+                        for call in reads.call_args_list[:3]
+                    ],
+                    [(loaded.job.drives[tag], 0, 12) for tag in journal.TAGS],
+                )
+                self.assertTrue(loaded.state.complete)
+
+    def test_new_job_write_invalidates_all_replica_readbacks(self) -> None:
+        with fixture() as (path, template, media, base, target):
+            scsi = media.scsi
+            corrupted = False
+
+            def corrupt_other_drive(
+                cdb: bytes,
+                length: int = 0,
+                data: bytes | None = None,
+                timeout: float = 3,
+                allow_failure: bool = False,
+            ) -> ScsiEvent:
+                nonlocal corrupted
+                event = scsi(cdb, length, data, timeout, allow_failure)
+                if data is not None and cdb[2] == template.job.drives[0x60] and not corrupted:
+                    media.media[0x70][19] ^= 1
+                    corrupted = True
+                return event
+
+            with (
+                journal.Directory(path.parent / "fresh", create=True) as directory,
+                patch.object(media, "scsi", corrupt_other_drive),
+                redirect_stdout(io.StringIO()),
+                self.assertRaisesRegex(RuntimeError, "Completed replica changed"),
+            ):
+                journal.create_and_execute(media, directory, base, target, BINDINGS, SEED, PROOF)
+            self.assertTrue(corrupted)
+            self.assertTrue(all(batch.tag != 0x50 for batch in media.writes))
+
     def test_normal_transfer_and_completed_resume(self) -> None:
         with fixture() as (path, record, media, base, target):
             originals = {
@@ -164,6 +352,7 @@ class JournalTests(unittest.TestCase):
             self.assertTrue(record.state.complete)
             self.assertEqual(media.writes, list(record.job.batches))
             self.assertEqual(len(media.log["firmware_transfers"]), 3)  # type: ignore[arg-type]
+            self.assertEqual(media.log["logical_table_hex"], record.job.table.hex())
             for tag in journal.TAGS:
                 self.assertEqual(bytes(media.media[tag]), record.job.desired)
             self.assertEqual(
@@ -171,7 +360,10 @@ class JournalTests(unittest.TestCase):
                 sorted([batch.tag for batch in media.writes], reverse=True),
             )
             before_writes = len(media.writes)
+            # A resumed controller starts a new session log, not a cached table.
+            media.log.clear()
             journal.execute(media, reload_record(record, base, target))
+            self.assertEqual(media.log["logical_table_hex"], record.job.table.hex())
             self.assertEqual(len(media.writes), before_writes)
             for name, value in originals.items():
                 self.assertEqual((path / name).read_bytes(), value)

@@ -745,9 +745,9 @@ def read_extent(host: Transport, drive: int, start: int, count: int) -> bytes:
     return bytes(data)
 
 
-def inventory(
+def _inventory_geometry(
     host: Transport, span: int, *, expected_table: bytes | None = None
-) -> tuple[bytes, dict[int, bytes]]:
+) -> tuple[bytes, dict[int, int]]:
     if not 0 < span <= MAX_SPAN or span % SECTOR_BYTES:
         raise ValueError("Unsupported journal span")
     count = int.from_bytes(command(host, bytes.fromhex("c00500").ljust(16, b"\0"), 2), "big")
@@ -757,13 +757,50 @@ def inventory(
     if expected_table is not None and table != expected_table:
         raise ValueError("Current complete logical-drive table differs from frozen table")
     drives = geometry(table, span)
-    before: dict[int, bytes] = {}
+    # Keep the exact observed table in both fresh and resumed session receipts.
+    host.log["logical_table_hex"] = table.hex()
     for tag in TAGS:
         size = command(host, bytes([0xC0, 0x12, drives[tag], 0]).ljust(16, b"\0"), 4)
         if int.from_bytes(size, "big") != SECTOR_BYTES:
             raise ValueError("Original drive sector size changed")
-        before[tag] = read_extent(host, drives[tag], 0, span // SECTOR_BYTES)
+    return table, drives
+
+
+def inventory(
+    host: Transport, span: int, *, expected_table: bytes | None = None
+) -> tuple[bytes, dict[int, bytes]]:
+    table, drives = _inventory_geometry(host, span, expected_table=expected_table)
+    before = {tag: read_extent(host, drives[tag], 0, span // SECTOR_BYTES) for tag in TAGS}
     return table, before
+
+
+def create_and_execute(
+    host: Transport,
+    directory: JournalDirectory,
+    base: bytes,
+    target: bytes,
+    bindings: dict[str, str],
+    seed: dict[str, str],
+    proof: TargetProof,
+) -> Journal:
+    """Create and execute a model job within one exclusive synchronous session.
+
+    The complete inventory never leaves this call. Only local publication occurs
+    before the same transport rechecks its complete table and sector geometry.
+    There is no callback, reconnect, persisted inventory ticket, or resume route.
+    """
+    host.compact, host.delay = True, 0.001
+    span = ((max(len(base), len(target)) + SECTOR_BYTES - 1) // SECTOR_BYTES) * SECTOR_BYTES
+    table, before = inventory(host, span)
+    journal = Journal.create(directory, base, target, table, before, bindings, seed, proof)
+    host.log["write_input"] = {"sha256": sha(target), "bytes": len(target)}
+    host.log["journal_job_sha256"] = journal.job.digest
+    # Publication succeeded: preserve recovery identity even if execution fails.
+    print(json.dumps({"journal_job_sha256": journal.job.digest}), flush=True)
+    host.save(force=True)
+    _inventory_geometry(host, len(journal.job.desired), expected_table=journal.job.table)
+    _execute_current(host, journal, before)
+    return journal
 
 
 def validate_media(job: BoundJob, state: State, observed: dict[int, bytes]) -> None:
@@ -803,6 +840,11 @@ def execute(host: Transport, journal: Journal) -> None:
     host.log["write_input"] = {"sha256": sha(job.target), "bytes": len(job.target)}
     host.log["journal_job_sha256"] = job.digest
     _, current = inventory(host, len(job.desired), expected_table=job.table)
+    _execute_current(host, journal, current)
+
+
+def _execute_current(host: Transport, journal: Journal, current: dict[int, bytes]) -> None:
+    job = journal.job
     validate_media(job, journal.state, current)
     host.log["preflight_complete_before_writes"] = True
     writes = dict.fromkeys(TAGS, 0)
