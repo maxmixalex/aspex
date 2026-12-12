@@ -495,7 +495,8 @@ class StockRestoreTests(unittest.TestCase):
         with self.model_source() as paths:
             report_path = paths["run"] / "report.json"
             original_report = report_path.read_bytes()
-            for value in ({}, {"usb_receipt": {}}):
+            invalid_outputs: tuple[dict[str, object], ...] = ({}, {"usb_receipt": {}})
+            for value in invalid_outputs:
                 record = decode_object(original_report)
                 record["usb_output"] = value
                 report_path.write_bytes(restore.canonical(record))

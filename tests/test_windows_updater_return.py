@@ -44,6 +44,53 @@ class ReturnPackets(unittest.TestCase):
         with self.assertRaises(ValueError):
             return_packet(address[:-1] + b"\x01")
 
+    def test_zero_payload_requires_only_complete_actual_output_ranges(self) -> None:
+        size = ctypes.sizeof(PassThrough)
+        capacity = len(return_packet(struct.pack("<IBBBB", 8, 0, 2, 3, 0)))
+        for returned, sense_length, accepted in (
+            (size, 0, True),
+            (capacity, 0, True),
+            (size + 8, 8, True),
+            (size - 1, 0, False),
+            (capacity + 1, 0, False),
+            (size, 32, False),
+            (size + 7, 8, False),
+        ):
+            native = Mock(spec=StorageApi)
+            native.query.return_value = struct.pack("<IBBBB", 8, 0, 2, 3, 0)
+
+            def control(
+                handle: int,
+                code: int,
+                incoming: ctypes.Array[ctypes.c_char],
+                incoming_bytes: int,
+                outgoing: ctypes.Array[ctypes.c_char],
+                outgoing_bytes: int,
+                result: object,
+                overlapped: object,
+                returned: int = returned,
+                sense_length: int = sense_length,
+            ) -> int:
+                self.assertEqual((handle, code, overlapped), (42, 0x4D004, None))
+                self.assertIs(incoming, outgoing)
+                self.assertEqual((incoming_bytes, outgoing_bytes), (len(outgoing), len(outgoing)))
+                header = PassThrough.from_buffer(outgoing)
+                self.assertEqual(
+                    (header.length, header.transfer, bytes(header.cdb)), (size, 0, CDB)
+                )
+                header.sense_length = sense_length
+                ctypes.cast(cast(ctypes.c_void_p, result), ctypes.POINTER(U32))[0] = returned
+                return 1
+
+            native.control = Mock(side_effect=control)
+            with self.subTest(returned=returned, sense_length=sense_length):
+                if accepted:
+                    request_return(cast(StorageApi, native), 42)
+                else:
+                    with self.assertRaises(OSError):
+                        request_return(cast(StorageApi, native), 42)
+                self.assertEqual(native.control.call_count, 1)
+
     def test_native_error_short_reply_status_and_changed_fields_never_succeed(self) -> None:
         for fault in ("", "native", "short", "status", "sense", "transfer", "cdb", "direction"):
             native = Mock(spec=StorageApi)

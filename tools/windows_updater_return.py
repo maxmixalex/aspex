@@ -49,8 +49,8 @@ def request_return(api: StorageApi, handle: int) -> None:
         handle, SPT, buffer, len(buffer), buffer, len(buffer), ctypes.byref(returned), None
     ):
         raise api.error("Original-updater return request; do not retry")
-    # Zero payload still requires the complete fixed header/sense envelope.
-    # A disconnect or short reply is never translated to successful return.
+    # Zero payload requires the full native header and any actual returned
+    # sense bytes, not unused reserved capacity. Disconnects still fail.
     if response(buffer, before, returned.value) != b"":
         raise OSError("Original-updater return unexpectedly supplied data")
 

@@ -202,6 +202,9 @@ def packet(cdb: bytes, length: int, address: bytes, alignment: int) -> ctypes.Ar
 
 
 def response(buffer: ctypes.Array[ctypes.c_char], request: bytes, returned: int) -> bytes:
+    size = ctypes.sizeof(PassThrough)
+    if not size <= returned <= len(buffer):
+        raise OSError(f"SCSI reply lacks its complete native header: returned={returned}")
     before = PassThrough.from_buffer_copy(request)
     after = PassThrough.from_buffer(buffer)
     # The driver may update status, transfer and sense length. No returned
@@ -223,14 +226,24 @@ def response(buffer: ctypes.Array[ctypes.c_char], request: bytes, returned: int)
         raise OSError("SCSI reply changed CDB")
     if after.sense_length > before.sense_length or after.status:
         raise OSError(f"SCSI failure status={after.status} sense_length={after.sense_length}")
-    sense = buffer.raw[before.sense_offset : before.sense_offset + after.sense_length]
+    # BytesReturned describes actual output, not the allocated sense/data
+    # capacity. With no payload and no returned sense, the full header is
+    # sufficient; never inspect an unreturned, merely zero-initialized range.
+    sense_end = before.sense_offset + after.sense_length
+    end = before.data_offset + before.transfer
+    required = max(
+        size,
+        sense_end if after.sense_length else size,
+        end if before.transfer else size,
+    )
+    if after.transfer != before.transfer or returned < required:
+        raise OSError(
+            f"SCSI short/invalid transfer: {after.transfer}/{before.transfer}, "
+            f"returned={returned}, sense_length={after.sense_length}, required={required}"
+        )
+    sense = buffer.raw[before.sense_offset : sense_end]
     if any(sense):
         raise OSError(f"Unexpected SCSI sense data {sense.hex()}")
-    end = before.data_offset + before.transfer
-    if after.transfer != before.transfer or not end <= returned <= len(buffer):
-        raise OSError(
-            f"SCSI short/invalid transfer: {after.transfer}/{before.transfer}, returned={returned}"
-        )
     return buffer.raw[before.data_offset : end]
 
 
