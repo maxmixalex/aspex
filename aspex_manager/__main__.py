@@ -168,6 +168,15 @@ def parser() -> argparse.ArgumentParser:
     argument_parser.add_argument(
         "--deployment-job-sha256", help="independently selected immutable transaction digest"
     )
+    argument_parser.add_argument(
+        "--deployment-cancel-admission",
+        type=Path,
+        help="original read-only admission for cancelling the selected unwritten job",
+    )
+    argument_parser.add_argument(
+        "--deployment-cancel-admission-sha256",
+        help="independently selected original read-admission digest",
+    )
     commands = argument_parser.add_subparsers(dest="command")
     inspect_parser = commands.add_parser(
         "inspect", help="validate an AXF, AXRT or complete AXAPP distribution"
@@ -384,6 +393,18 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError(
                 "Saved transaction directory and independent digest require the deployment kit"
             )
+        cancel_selection = (
+            args.deployment_cancel_admission,
+            args.deployment_cancel_admission_sha256,
+        )
+        if any(value is not None for value in cancel_selection) and (
+            not all(value is not None for value in cancel_selection)
+            or args.deployment_journal is None
+            or args.launcher_loader_results is None
+        ):
+            raise ValueError(
+                "Cancellation selection requires its original read admission, digest, saved transaction and current loading results"
+            )
         if args.maintenance_history:
             from aspex_manager.inspection import PRE_UPDATE_HISTORY, load_selection
 
@@ -410,6 +431,11 @@ def main(argv: list[str] | None = None) -> int:
                 deployment_transaction=(
                     (args.deployment_journal, args.deployment_job_sha256)
                     if args.deployment_journal is not None
+                    else None
+                ),
+                cancellation_admission=(
+                    (args.deployment_cancel_admission, args.deployment_cancel_admission_sha256)
+                    if args.deployment_cancel_admission is not None
                     else None
                 ),
             )

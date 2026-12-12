@@ -21,6 +21,7 @@ from tools.bundle_platform import verify_archive as verify_platform_archive
 from tools.bundle_platform import verify_sdk_archive
 from tools.json_data import decode_object, object_value, str_value
 from tools.native_licenses import verify_archive_licenses
+from tools.platform_finalizer import FIXED_MEMBERS as FINALIZER_MEMBERS
 from tools.release_companion import inspect_companion
 from tools.release_reader import inspect_reader
 from tools.versions import module_version, project_versions
@@ -192,6 +193,19 @@ def inspect_bundle(path: Path, kind: str, release: Release, lock_digest: str) ->
                 or (revision is not None and int.from_bytes(raw[12:16], "little") != revision)
             ):
                 raise ValueError("Native Runtime version, binary and receipt do not agree")
+            if tuple(int(part) for part in release.version.split(".")) >= (3, 1, 0):
+                if any(
+                    prefix + "/" + member not in names or not archive.read(prefix + "/" + member)
+                    for member in FINALIZER_MEMBERS
+                ):
+                    raise ValueError(
+                        "A 3.1 release platform requires its complete reviewed finalizer"
+                    )
+                program = decode_object(archive.read(prefix + "/" + FINALIZER_MEMBERS[0]))
+                if object_value(program.get("facts")).get("revision") != int.from_bytes(
+                    raw[12:16], "little"
+                ):
+                    raise ValueError("The release finalizer must match the platform revision")
             verify_platform_archive(path)
             required = (
                 "LICENSE",

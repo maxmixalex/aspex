@@ -7,7 +7,7 @@ import io
 import tempfile
 import unittest
 from collections.abc import Iterator
-from contextlib import contextmanager, redirect_stderr
+from contextlib import contextmanager, nullcontext, redirect_stderr
 from dataclasses import asdict
 from pathlib import Path
 from unittest.mock import patch
@@ -17,9 +17,11 @@ from aspex_manager.web import Desktop
 from tests import test_updater_inspection as inspection_tests
 from tests.test_deployment_return import ENDPOINT, fixture, loader
 from tests.test_manager_original_data_backup import document as data_document
+from tests.test_preparation_cancel import fixture as cancellation_fixture
 from tests.test_updater_loader_receipt import encoded, evidence
 from tools.json_data import decode_object, object_value
-from tools.model_deploy_journal import canonical, sha
+from tools.model_deploy_journal import Journal, canonical, sha
+from tools.windows_updater_transaction import RETURN_MARKER
 
 
 def loading_folder(path: Path) -> tuple[bytes, bytes]:
@@ -55,6 +57,48 @@ def operation(
         raw, log = loading_folder(folder)
         inputs = config, permit, sha(permit.read_bytes()), path / "backup"
         yield folder, inputs, path / "journal", record.job.digest, raw, log
+
+
+@contextmanager
+def continued_operation() -> Iterator[
+    tuple[Journal, tuple[Path, Path, str, Path], Path, tuple[Path, str], Path]
+]:
+    with cancellation_fixture(current=True) as (
+        record,
+        _media,
+        _base,
+        _target,
+        path,
+        read_permission,
+    ):
+        read = path / "read.json"
+        read.write_bytes(read_permission.raw)
+        document = decode_object(read_permission.raw)
+        document["operation"] = "install-or-update"
+        document["job_sha256"] = record.job.digest
+        write = path / "write.json"
+        write.write_bytes(canonical(document))
+        journal = path / "journal"
+        config = path / "config.json"
+        config.write_bytes(
+            canonical(
+                {
+                    "schema": "aspex.windows.deployment-input.v1",
+                    "bindings": object_value(document["bindings"]),
+                    "base_image": str(journal / "base.bin"),
+                    "target_image": str(journal / "target.bin"),
+                }
+            )
+        )
+        folder = path / "current-loader"
+        loading_folder(folder)
+        yield (
+            record,
+            (config, write, sha(write.read_bytes()), path / "backup"),
+            folder,
+            (read, read_permission.expected_sha256),
+            journal,
+        )
 
 
 class FixedLauncherTests(unittest.TestCase):
@@ -95,6 +139,151 @@ class FixedLauncherTests(unittest.TestCase):
             ):
                 self.assertEqual(main(bad), 1)
                 no_start.assert_not_called()
+
+    def test_launcher_cancellation_selection_is_a_complete_independent_pair(self) -> None:
+        args = [
+            "--deployment-config",
+            "config",
+            "--deployment-admission",
+            "write",
+            "--deployment-admission-sha256",
+            "a" * 64,
+            "--deployment-backup",
+            "backup",
+            "--deployment-journal",
+            "journal",
+            "--deployment-job-sha256",
+            "b" * 64,
+            "--loader-results",
+            "current",
+            "--deployment-cancel-admission",
+            "read",
+            "--deployment-cancel-admission-sha256",
+            "c" * 64,
+        ]
+        with patch("aspex_manager.web.serve", return_value=0) as serve:
+            self.assertEqual(main(args), 0)
+        self.assertEqual(serve.call_args.kwargs["cancellation_admission"], (Path("read"), "c" * 64))
+        for key in (
+            "--deployment-cancel-admission",
+            "--deployment-cancel-admission-sha256",
+            "--loader-results",
+        ):
+            bad = list(args)
+            index = bad.index(key)
+            del bad[index : index + 2]
+            with (
+                self.subTest(key=key),
+                patch("aspex_manager.web.serve") as server,
+                redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(main(bad), 1)
+                server.assert_not_called()
+
+    def test_continued_window_restores_read_cancel_without_changing_saved_job(self) -> None:
+        with continued_operation() as (record, inputs, folder, read, journal):
+            before = {name: record.directory.read(name) for name in record.directory.names()}
+            # Only the platform directory boundary and synthetic fixture's base
+            # classification are substituted; production Journal.load stays real.
+            with (
+                patch(
+                    "aspex_manager.web.WindowsDirectory", return_value=nullcontext(record.directory)
+                ) as opening,
+                patch("aspex_manager.web.check_image", return_value={"exact_original_image": True}),
+                patch("aspex_manager.web.run_deployment") as device,
+            ):
+                desktop = Desktop(
+                    None,
+                    deployment_inputs=inputs,
+                    deployment_transaction=(journal, record.job.digest),
+                    loader_results=folder,
+                    cancellation_admission=read,
+                )
+            opening.assert_called_once_with(journal, create=False)
+            device.assert_not_called()
+            self.assertEqual(
+                before, {name: record.directory.read(name) for name in record.directory.names()}
+            )
+            self.assertTrue(desktop.snapshot()["cancellation_available"])
+            desktop.output = journal.parent / "outputs"
+            with patch(
+                "aspex_manager.web.cancel_deployment", return_value={"cancelled": True}
+            ) as cancel:
+                desktop.perform({"action": "updater-cancel"})
+                self.assertEqual(cancel.call_args.args[1:3], read)
+                self.assertEqual(cancel.call_args.kwargs["job_sha256"], record.job.digest)
+
+    def test_continued_cancellation_rejects_invalid_inputs_but_preserves_recovery(self) -> None:
+        for fault in (
+            "sha",
+            "write-permit",
+            "pending",
+            "advanced",
+            "marker",
+            "base",
+            "archive",
+            "corrupt",
+        ):
+            with (
+                self.subTest(fault=fault),
+                continued_operation() as (record, inputs, folder, read, journal),
+            ):
+                if fault == "sha":
+                    read = (read[0], "0" * 64)
+                elif fault == "write-permit":
+                    read = (inputs[1], inputs[2])
+                elif fault in ("pending", "advanced"):
+                    record.append("intent")
+                    if fault == "advanced":
+                        record.append("verified")
+                elif fault == "marker":
+                    record.directory.publish(RETURN_MARKER, b"{}")
+                elif fault == "corrupt":
+                    record.directory.publish("state-00000001.json", b"{}\n")
+                elif fault == "archive":
+                    config = decode_object(inputs[0].read_bytes())
+                    config["user_archive"] = "archive"
+                    inputs[0].write_bytes(canonical(config))
+                before = {name: record.directory.read(name) for name in record.directory.names()}
+                with (
+                    patch(
+                        "aspex_manager.web.WindowsDirectory",
+                        return_value=nullcontext(record.directory),
+                    ),
+                    patch(
+                        "aspex_manager.web.check_image",
+                        return_value={"exact_original_image": fault != "base"},
+                    ),
+                    patch("aspex_manager.web.cancel_deployment") as device,
+                    patch("aspex_manager.web.run_deployment") as deployment,
+                ):
+                    if fault in ("pending", "advanced"):
+                        desktop = Desktop(
+                            None,
+                            deployment_inputs=inputs,
+                            deployment_transaction=(journal, record.job.digest),
+                            loader_results=folder,
+                            cancellation_admission=read,
+                        )
+                        self.assertIsNone(desktop.cancellation)
+                        assert desktop.deployment is not None
+                        self.assertEqual(desktop.deployment["journal"], str(journal.resolve()))
+                        self.assertEqual(desktop.deployment["job_sha256"], record.job.digest)
+                        self.assertIsNotNone(desktop.fixed_loading)
+                    else:
+                        with self.assertRaises((ValueError, OSError, TypeError)):
+                            Desktop(
+                                None,
+                                deployment_inputs=inputs,
+                                deployment_transaction=(journal, record.job.digest),
+                                loader_results=folder,
+                                cancellation_admission=read,
+                            )
+                device.assert_not_called()
+                deployment.assert_not_called()
+                self.assertEqual(
+                    before, {name: record.directory.read(name) for name in record.directory.names()}
+                )
 
     def test_fixed_inspection_and_data_backup_use_actual_loader_validator(self) -> None:
         selected, receipt, events = evidence()

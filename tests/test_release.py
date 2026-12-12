@@ -19,6 +19,9 @@ from tests.test_native_licenses import native_fixture
 from tools.axrt import parse as parse_runtime
 from tools.bundle_platform import LICENSE_FILES, SDK_FILES
 from tools.json_data import decode_object, list_value
+from tools.platform_finalizer import FIXED_MEMBERS as FINALIZER_MEMBERS
+from tools.platform_finalizer import members as finalizer_members
+from tools.platform_finalizer import validate as validate_finalizer
 from tools.release import (
     Release,
     assemble,
@@ -254,6 +257,95 @@ assemble(Path(sys.argv[1]), Path(sys.argv[2]), Release(**json.loads(sys.argv[4])
         verify.assert_called_once_with(path)
         with self.assertRaisesRegex(KeyError, "finalizer/program-qualification.json"):
             inspect_bundle(path, "platform", self.release, self.lock)
+
+    def test_31_release_requires_complete_matching_finalizers(self) -> None:
+        self.release = Release(
+            "v3.1.0", "3.1.0", "a" * 40, "docs/releases/3.1.0.md", runtime_version="3.1.58"
+        )
+        for revision in (17818, 19148):
+            name = f"aspex-platform-3.1.0-rev{revision}.zip"
+            raw = bytes(package(module_version=0x3013A, revision=revision))
+            overrides: dict[str, object] = {
+                "runtime_version": "3.1.58",
+                "runtime": parse_runtime(raw),
+            }
+            complete = dict.fromkeys(FINALIZER_MEMBERS, b"preserved member")
+            complete[FINALIZER_MEMBERS[0]] = json.dumps({"facts": {"revision": revision}}).encode()
+            cases: list[tuple[str, dict[str, bytes]]] = [("absent directory", {})]
+            for member in FINALIZER_MEMBERS:
+                cases.append(
+                    ("missing " + member, {k: v for k, v in complete.items() if k != member})
+                )
+                cases.append(("empty " + member, {**complete, member: b""}))
+            for description, selected in cases:
+                with self.subTest(revision=revision, case=description):
+                    self.bundle(
+                        name,
+                        "platform",
+                        overrides,
+                        {
+                            "runtime/aspex-runtime.axrt": raw,
+                            **selected,
+                        },
+                    )
+                    with patch("tools.release.verify_platform_archive", autospec=True) as verify:
+                        with self.assertRaisesRegex(ValueError, "complete reviewed finalizer"):
+                            inspect_bundle(
+                                self.incoming / name,
+                                f"platform-{revision}",
+                                self.release,
+                                self.lock,
+                            )
+                        verify.assert_not_called()
+            self.bundle(
+                name,
+                "platform",
+                overrides,
+                {
+                    "runtime/aspex-runtime.axrt": raw,
+                    **complete,
+                },
+            )
+            with patch("tools.release.verify_platform_archive", autospec=True) as verify:
+                inspect_bundle(
+                    self.incoming / name, f"platform-{revision}", self.release, self.lock
+                )
+                verify.assert_called_once_with(self.incoming / name)
+            complete[FINALIZER_MEMBERS[0]] = json.dumps(
+                {"facts": {"revision": 19148 if revision == 17818 else 17818}}
+            ).encode()
+            self.bundle(
+                name,
+                "platform",
+                overrides,
+                {
+                    "runtime/aspex-runtime.axrt": raw,
+                    **complete,
+                },
+            )
+            with self.assertRaisesRegex(ValueError, "match the platform revision"):
+                inspect_bundle(
+                    self.incoming / name, f"platform-{revision}", self.release, self.lock
+                )
+
+    def test_reviewed_finalizer_inputs_match_the_release_source(self) -> None:
+        directory = Path(__file__).resolve().parents[1] / "release/reviewed-finalizers"
+        selected: dict[str, str] = {}
+        for line in (directory / "SHA256SUMS").read_text().splitlines():
+            digest, name = line.split("  ", 1)
+            self.assertNotIn(name, selected)
+            selected[name] = digest
+        self.assertEqual(set(selected), {"rev17818.zip", "rev19148.zip"})
+        for revision in (17818, 19148):
+            path = directory / f"rev{revision}.zip"
+            with self.subTest(revision=revision):
+                self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), selected[path.name])
+                with zipfile.ZipFile(path) as archive:
+                    self.assertIsNone(archive.testzip())
+                    self.assertEqual(len(archive.namelist()), len(set(archive.namelist())))
+                    self.assertEqual(set(archive.namelist()), set(finalizer_members(archive.read)))
+                    facts = validate_finalizer(archive.read)
+                    self.assertEqual(facts["revision"], revision)
 
     def test_finalizer_binary_exception_is_exact_and_platform_only(self) -> None:
         for relative in (

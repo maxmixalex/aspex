@@ -91,12 +91,24 @@ jobs:
           runtime_version="$(poetry run python -c 'from pathlib import Path; from tools.versions import project_versions; print(hex(project_versions(Path(".")).runtime_module))')"
           poetry run python reproduce.py --revision 17818 --profile native-qualification \
             --runtime-version "$runtime_version" --out build/release-17818
+      - name: Verify and extract the reviewed firmware-free finalizers
+        run: |
+          (cd release/reviewed-finalizers && sha256sum --check SHA256SUMS)
+          for revision in 17818 19148; do
+            python -m zipfile -e "release/reviewed-finalizers/rev$revision.zip" "build/reviewed-finalizers/rev$revision"
+          done
       - name: Package both verified platforms and the standalone SDK
         env:
           RELEASE_VERSION: ${{ needs.identity.outputs.version }}
         run: |
-          poetry run python tools/bundle_platform.py --build-dir build/release --out dist/platform-19148
-          poetry run python tools/bundle_platform.py --build-dir build/release-17818 --out dist/platform-17818
+          poetry run python tools/bundle_platform.py --build-dir build/release --out dist/platform-19148 \
+            --finalizer-component build/reviewed-finalizers/rev19148/finalizer/component \
+            --finalizer-template build/reviewed-finalizers/rev19148/finalizer/template \
+            --finalizer-program build/reviewed-finalizers/rev19148/finalizer/program-qualification.json
+          poetry run python tools/bundle_platform.py --build-dir build/release-17818 --out dist/platform-17818 \
+            --finalizer-component build/reviewed-finalizers/rev17818/finalizer/component \
+            --finalizer-template build/reviewed-finalizers/rev17818/finalizer/template \
+            --finalizer-program build/reviewed-finalizers/rev17818/finalizer/program-qualification.json
           poetry run python tools/bundle_platform.py --sdk-only --out dist/sdk
           mkdir -p dist/platform
           mv "dist/platform-19148/aspex-platform-$RELEASE_VERSION.zip" "dist/platform/aspex-platform-$RELEASE_VERSION-rev19148.zip"

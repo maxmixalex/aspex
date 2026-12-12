@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import queue
 import shutil
@@ -27,6 +28,7 @@ class Probe {
         string root = Environment.GetEnvironmentVariable("ASPEX_LAUNCH_TEST_ROOT");
         if (args.Length != 0) {
             File.WriteAllLines(Path.Combine(root, "manager-args.txt"), args, new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(root, "manager-cwd.txt"), Environment.CurrentDirectory, new UTF8Encoding(false));
             return 0;
         }
         File.WriteAllText(Path.Combine(root, "loader-started.txt"), "started");
@@ -180,3 +182,129 @@ class SetupLauncherTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.root / "loader-started.txt").exists())
         self.assertFalse((self.root / "manager-args.txt").exists())
+
+    def continuation(self) -> list[str]:
+        journal = self.root / "saved transaction"
+        loading = self.root / "current loading"
+        journal.mkdir()
+        loading.mkdir()
+        (loading / "load-receipt.json").write_text("{}", encoding="ascii")
+        (loading / "run.jsonl").write_text("{}\n", encoding="ascii")
+        job = journal / "job.json"
+        job.write_text(
+            json.dumps(
+                {
+                    "bindings": {
+                        "loader_receipt_sha256": digest(loading / "load-receipt.json"),
+                        "loader_log_sha256": digest(loading / "run.jsonl"),
+                    }
+                }
+            ),
+            encoding="ascii",
+        )
+        permit = self.root / "write.json"
+        permit.write_text(
+            json.dumps({"operation": "install-or-update", "job_sha256": digest(job)}),
+            encoding="ascii",
+        )
+        args = self.command()
+        args[-1] = digest(permit)
+        args.extend(
+            [
+                "-ContinueAdmission",
+                str(permit),
+                "-Journal",
+                str(journal),
+                "-JobSha256",
+                digest(job),
+                "-LoaderResults",
+                str(loading),
+            ]
+        )
+        return args
+
+    def test_continuation_uses_exact_saved_inputs_without_starting_loader(self) -> None:
+        args = self.continuation()
+        result = subprocess.run(
+            args, capture_output=True, check=False, env=self.environment, timeout=20
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((self.root / "loader-started.txt").exists())
+        actual = (self.root / "manager-args.txt").read_text(encoding="utf-8").splitlines()
+        fields = dict(zip(actual[::2], actual[1::2], strict=True))
+        self.assertEqual(fields["--deployment-admission"], str(self.root / "write.json"))
+        self.assertEqual(fields["--deployment-journal"], str(self.root / "saved transaction"))
+        self.assertEqual(
+            fields["--deployment-job-sha256"], digest(self.root / "saved transaction/job.json")
+        )
+        self.assertEqual(fields["--loader-results"], str(self.root / "current loading"))
+        self.assertEqual(
+            Path((self.root / "manager-cwd.txt").read_text(encoding="utf-8")), self.root
+        )
+        self.assertNotIn("按住 ON/C".encode(), result.stdout)
+
+    def test_partial_continuation_never_falls_back_to_loader(self) -> None:
+        complete = self.continuation()
+        for field in ("-ContinueAdmission", "-Journal", "-JobSha256", "-LoaderResults"):
+            args = list(complete)
+            index = args.index(field)
+            del args[index : index + 2]
+            with self.subTest(field=field):
+                result = subprocess.run(
+                    args, capture_output=True, check=False, env=self.environment, timeout=20
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse((self.root / "loader-started.txt").exists())
+                self.assertFalse((self.root / "manager-args.txt").exists())
+
+    def test_marker_or_changed_saved_input_blocks_both_processes(self) -> None:
+        args = self.continuation()
+        job = self.root / "saved transaction/job.json"
+        log = self.root / "current loading/run.jsonl"
+        marker = self.root / "saved transaction/terminal-return-issued.json"
+        for path in (job, log, marker):
+            original = path.read_bytes() if path.exists() else None
+            try:
+                path.write_bytes(b"changed")
+                with self.subTest(path=path.name):
+                    result = subprocess.run(
+                        args, capture_output=True, check=False, env=self.environment, timeout=20
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse((self.root / "loader-started.txt").exists())
+                    self.assertFalse((self.root / "manager-args.txt").exists())
+            finally:
+                if original is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(original)
+
+    def test_original_read_permission_is_independently_pinned_for_cancellation(self) -> None:
+        args = [
+            *self.continuation(),
+            "-CancelAdmission",
+            str(self.admission),
+            "-CancelAdmissionSha256",
+            digest(self.admission),
+        ]
+        wrong = [*args[:-1], "0" * 64]
+        result = subprocess.run(
+            wrong, capture_output=True, check=False, env=self.environment, timeout=20
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / "manager-args.txt").exists())
+        result = subprocess.run(
+            args, capture_output=True, check=False, env=self.environment, timeout=20
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((self.root / "loader-started.txt").exists())
+        actual = (self.root / "manager-args.txt").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(
+            actual[-4:],
+            [
+                "--deployment-cancel-admission",
+                str(self.admission),
+                "--deployment-cancel-admission-sha256",
+                digest(self.admission),
+            ],
+        )

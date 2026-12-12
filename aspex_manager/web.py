@@ -28,7 +28,11 @@ from aspex_manager.ownership import confirm_retained_exit
 from aspex_manager.packages import control_source, inspect
 from aspex_manager.recovery import bounded_file, prepare_continuation, verify_recovery
 from aspex_manager.restoration import run as run_restoration
-from tools.json_data import decode_object, object_value, str_value
+from firmware.compatibility import check as check_image
+from tools.json_data import decode_object, int_value, object_value, str_value
+from tools.model_deploy_journal import MAX_SPAN, Journal, sha
+from tools.windows_transaction_directory import WindowsDirectory
+from tools.windows_updater_transaction import RETURN_MARKER
 from tools.windows_updater_worker import UnconfirmedWorkerExitError
 
 LOGGER = logging.getLogger(__name__)
@@ -47,6 +51,7 @@ class Desktop:
         data_backup_history: tuple[Path, str] | None = None,
         loader_results: Path | None = None,
         deployment_transaction: tuple[Path, str] | None = None,
+        cancellation_admission: tuple[Path, str] | None = None,
     ) -> None:
         kits = sum(
             value is not None
@@ -152,6 +157,86 @@ class Desktop:
             selected_operation.update(journal=str(journal), job_sha256=digest)
             if self.select_operation(selected_operation) is None:
                 raise ValueError("Saved transaction requires its matching write admission")
+
+        if cancellation_admission is not None:
+            if deployment_transaction is None or self.fixed_loading is None:
+                raise ValueError(
+                    "Cancellation selection requires the exact saved transaction and current loading results"
+                )
+            self.select_cancellation(*cancellation_admission)
+
+    def select_cancellation(self, path: Path, digest: str) -> None:
+        """Restore a UI choice from a separately reviewed, still-unwritten local job."""
+        if self.deployment is None or self.fixed_loading is None:
+            raise ValueError("Select the transaction and loading results before cancellation")
+        original = self.deployment
+        loading = self.fixed_loading
+        config, endpoint, _bindings, admission, selected = reviewed_selection(
+            Path(original["config"]), path, digest
+        )
+        if (
+            selected.get("operation") != "inspect-system-replicas"
+            or selected.get("return_command") != "c031"
+            or "job_sha256" in selected
+            or config.get("user_archive") is not None
+        ):
+            raise ValueError(
+                "Cancellation requires the separately reviewed original read admission"
+            )
+        base = bounded_file(Path(str_value(config.get("base_image"))), MAX_SPAN)
+        target = bounded_file(Path(str_value(config.get("target_image"))), MAX_SPAN)
+        with WindowsDirectory(Path(original["journal"]), create=False) as directory:
+            if RETURN_MARKER in directory.names():
+                raise ValueError(
+                    "A return attempt is already reserved; do not reuse this connection"
+                )
+            data = directory.read("job.json")
+            if sha(data) != original["job_sha256"]:
+                raise ValueError("The saved cancellation transaction changed")
+            document = decode_object(data)
+            if "stock_restoration" in document or "finalizer_installation" in document:
+                raise ValueError(
+                    "Only an original-system installation preparation can be cancelled"
+                )
+            bindings = {
+                key: str_value(value) for key, value in object_value(document["bindings"]).items()
+            }
+            admission.inspect(endpoint, bindings)
+            loaded = admission.loader_evidence(
+                endpoint, bindings, loading["loader_receipt"], loading["loader_log"]
+            )
+            if (
+                loaded is None
+                or bindings.get("loader_receipt_sha256") != sha(loading["loader_receipt"])
+                or bindings.get("loader_log_sha256") != sha(loading["loader_log"])
+            ):
+                raise ValueError(
+                    "Cancellation must use the loading results stored with this transaction"
+                )
+            journal = Journal.load(
+                directory, base, target, bindings, original["job_sha256"], context="windows"
+            )
+            if (
+                check_image(base, revision=int_value(selected["revision"]))["exact_original_image"]
+                is not True
+            ):
+                raise ValueError("Cancellation requires the exact original system base")
+            state = journal.state
+            if state.generation != 0 or state.cursor != 0 or state.pending or state.complete:
+                # A valid progressed job can still be continued or recovered.
+                # Optional cancellation must not prevent opening that selection.
+                self.cancellation = None
+                return
+        # No journal state is changed. The existing backend repeats every check
+        # while retaining the real owners before it may send a device command.
+        self.cancellation = (
+            {
+                **original,
+                "admission": str(path.resolve()),
+                "admission_sha256": digest,
+            },
+            loading.copy(),
+        )
 
     def select_operation(self, selected: dict[str, str]) -> dict[str, str] | None:
         """Select saved inputs only; the device entry reopens and verifies the journal."""
@@ -1014,6 +1099,7 @@ def serve(
     data_backup_history: tuple[Path, str] | None = None,
     loader_results: Path | None = None,
     deployment_transaction: tuple[Path, str] | None = None,
+    cancellation_admission: tuple[Path, str] | None = None,
 ) -> int:
     desktop = Desktop(
         model,
@@ -1026,6 +1112,7 @@ def serve(
         data_backup_history,
         loader_results,
         deployment_transaction,
+        cancellation_admission,
     )
     if inspection_kit is not None:
         desktop.inspection_mode = inspection.load_selection(*inspection_kit[:2]).mode
