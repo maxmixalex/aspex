@@ -56,7 +56,7 @@ class SetupLauncherTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name) / "Aspex space \u6d4b\u8bd5"
+        self.root = Path(self.temporary.name).resolve() / "Aspex space \u6d4b\u8bd5"
         self.root.mkdir()
         compiler = Path(os.environ["SYSTEMROOT"]) / ("Microsoft.NET/Framework64/v4.0.30319/csc.exe")
         if not compiler.is_file():

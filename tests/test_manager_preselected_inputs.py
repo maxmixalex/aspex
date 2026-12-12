@@ -37,6 +37,7 @@ def operation(
     *, prepared: bool = False
 ) -> Iterator[tuple[Path, tuple[Path, Path, str, Path], Path, str, bytes, bytes]]:
     with fixture() as (record, _media, _base, _target, path, permission):
+        path = path.resolve()
         config = path / "config.json"
         config.write_bytes(
             canonical(
@@ -71,6 +72,7 @@ def continued_operation() -> Iterator[
         path,
         read_permission,
     ):
+        path = path.resolve()
         read = path / "read.json"
         read.write_bytes(read_permission.raw)
         document = decode_object(read_permission.raw)
@@ -182,7 +184,9 @@ class FixedLauncherTests(unittest.TestCase):
 
     def test_continued_window_restores_read_cancel_without_changing_saved_job(self) -> None:
         with continued_operation() as (record, inputs, folder, read, journal):
-            before = {name: record.directory.read(name) for name in record.directory.names()}
+            before_names = record.directory.names()
+            # The lock is control state, not an immutable journal payload.
+            before = {name: record.directory.read(name) for name in before_names if name != ".lock"}
             # Only the platform directory boundary and synthetic fixture's base
             # classification are substituted; production Journal.load stays real.
             with (
@@ -201,8 +205,14 @@ class FixedLauncherTests(unittest.TestCase):
                 )
             opening.assert_called_once_with(journal, create=False)
             device.assert_not_called()
+            self.assertEqual(before_names, record.directory.names())
             self.assertEqual(
-                before, {name: record.directory.read(name) for name in record.directory.names()}
+                before,
+                {
+                    name: record.directory.read(name)
+                    for name in record.directory.names()
+                    if name != ".lock"
+                },
             )
             self.assertTrue(desktop.snapshot()["cancellation_available"])
             desktop.output = journal.parent / "outputs"
@@ -244,7 +254,11 @@ class FixedLauncherTests(unittest.TestCase):
                     config = decode_object(inputs[0].read_bytes())
                     config["user_archive"] = "archive"
                     inputs[0].write_bytes(canonical(config))
-                before = {name: record.directory.read(name) for name in record.directory.names()}
+                before_names = record.directory.names()
+                # The lock is control state, not an immutable journal payload.
+                before = {
+                    name: record.directory.read(name) for name in before_names if name != ".lock"
+                }
                 with (
                     patch(
                         "aspex_manager.web.WindowsDirectory",
@@ -281,8 +295,14 @@ class FixedLauncherTests(unittest.TestCase):
                             )
                 device.assert_not_called()
                 deployment.assert_not_called()
+                self.assertEqual(before_names, record.directory.names())
                 self.assertEqual(
-                    before, {name: record.directory.read(name) for name in record.directory.names()}
+                    before,
+                    {
+                        name: record.directory.read(name)
+                        for name in record.directory.names()
+                        if name != ".lock"
+                    },
                 )
 
     def test_fixed_inspection_and_data_backup_use_actual_loader_validator(self) -> None:
