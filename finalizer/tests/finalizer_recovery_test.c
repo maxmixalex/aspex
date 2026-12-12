@@ -35,8 +35,6 @@ static void generated_prefix(const char* path) {
   while (count < 7) {
     uint8_t wire[512];
     size_t bytes = fread(wire, 1, sizeof wire, stream);
-    if (!bytes)
-      break;
     assert(bytes == sizeof wire);
     assert(!ax_removal_decode(wire, sizeof wire, prefix + count));
     ++count;

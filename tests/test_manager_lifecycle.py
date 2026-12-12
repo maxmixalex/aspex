@@ -20,6 +20,7 @@ from migration.removal_protocol import Binding
 from tests.test_finalizer_windows_output import ENDPOINT, FakeContext
 from tests.test_manager_deployment_ownership import Owner
 from tools.usb_journal import EventJournal
+from tools.windows_deploy_admission import CONNECTION_BINDINGS
 
 
 def sha(data: bytes) -> str:
@@ -226,6 +227,65 @@ class ReadKitTests(unittest.TestCase):
                 self.assertTrue(deployment.confirm_retained_exit(caught.exception))
                 self.assertEqual(closed, ["trace", "output"])
                 self.assertEqual(retained, [])
+
+    def test_current_read_kit_requires_explicit_mode_without_session_pins(self) -> None:
+        self.document["connection_binding"] = "current-loader-connection"
+        self.document.pop("endpoint")
+        kit = self.load()
+        self.assertIsNone(kit.endpoint)
+        self.assertEqual(kit.connection_binding, "current-loader-connection")
+        bindings = self.document["bindings"]
+        assert isinstance(bindings, dict)
+        for key in CONNECTION_BINDINGS:
+            with self.subTest(key=key):
+                bindings[key] = "f" * 64
+                with self.assertRaisesRegex(ValueError, "preselect"):
+                    self.load()
+                del bindings[key]
+        self.document["endpoint"] = asdict(ENDPOINT)
+        with self.assertRaisesRegex(ValueError, "preselect"):
+            self.load()
+        self.document["connection_binding"] = "unknown"
+        with self.assertRaisesRegex(ValueError, "Unknown"):
+            self.load()
+        self.document["connection_binding"] = "fixed"
+        self.document.pop("endpoint")
+        with self.assertRaises((ValueError, TypeError)):
+            self.load()
+
+    def test_current_collection_records_actual_connection_without_rewriting_kit(self) -> None:
+        self.document["connection_binding"] = "current-loader-connection"
+        self.document.pop("endpoint")
+        kit = self.load()
+        before = kit.path.read_bytes()
+        directory, trace_owner = Mock(), Mock()
+        directory.__enter__ = Mock(return_value=directory)
+        directory.__exit__ = Mock(return_value=False)
+        trace_owner.__enter__ = Mock(return_value=trace_owner)
+        trace_owner.__exit__ = Mock(return_value=False)
+        directory.read.return_value = b"actual receipt"
+        worker = Mock(spec=WindowsFeatures)
+        worker.endpoint = ENDPOINT
+        worker._failed, worker._exit_confirmed = False, True
+        with (
+            patch.object(lifecycle, "load_kit", return_value=kit),
+            patch.object(lifecycle, "describe", return_value={}),
+            patch.object(lifecycle, "require_windows"),
+            patch.object(lifecycle, "check_backup"),
+            patch.object(lifecycle, "WindowsDirectory", side_effect=[directory, trace_owner]),
+            patch.object(lifecycle, "EventJournal", return_value=Mock(seal=Mock(return_value={}))),
+            patch.object(lifecycle, "WindowsFeatures", return_value=worker) as factory,
+            patch.object(lifecycle, "read_owned_output", return_value={"verified": True}) as read,
+        ):
+            result = lifecycle.collect(
+                kit.path, kit.digest, self.root, self.root / "out", self.root / "trace"
+            )
+        self.assertIsNone(factory.call_args.args[0])
+        read.assert_called_once_with(worker, kit.admission, directory)
+        worker.close.assert_called_once()
+        self.assertEqual(result["actual_endpoint"], asdict(ENDPOINT))
+        self.assertEqual(kit.path.read_bytes(), before)
+        self.assertIsNone(kit.endpoint)
 
 
 if __name__ == "__main__":

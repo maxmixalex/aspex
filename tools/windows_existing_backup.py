@@ -202,9 +202,17 @@ def verify_existing_content(
         or provenance["two_independent_reads_proven"] is not False
     ):
         raise ValueError("Existing backup identity or provenance claim differs")
-    for key in HASH_KEYS:
-        if nonzero_sha(provenance[key]) != bindings[key]:
-            raise ValueError("Backup device, port, or profile differs")
+    # Admission.inspect validates the explicit current-Loader mode before this
+    # retained-content check. Historical origin is not a permanent USB socket.
+    mode = admission.get("connection_binding", "fixed")
+    if mode not in ("fixed", "current-loader-connection"):
+        raise ValueError("Unknown backup connection binding")
+    origin = {key: nonzero_sha(provenance[key]) for key in HASH_KEYS}
+    current = {key: nonzero_sha(bindings[key]) for key in HASH_KEYS}
+    if origin["physical_profile_sha256"] != current["physical_profile_sha256"] or (
+        mode == "fixed" and origin != current
+    ):
+        raise ValueError("Backup device, port, or profile differs")
     for key, binding in (
         ("raw_sha256", "backup_raw_sha256"),
         ("user_confirmation_sha256", "acquisition_evidence_sha256"),
@@ -269,6 +277,8 @@ def verify_existing_content(
         "logical_table_hex": proof["logical_table_hex"],
         "maximum_modified_span_bytes": proof["maximum_modified_span_bytes"],
         "restore_span_bytes": proof["restore_span_bytes"],
+        "acquisition_origin": origin,
+        "current_connection": {"binding": mode, **current},
         "user_confirmed_existing_backup": True,
         "two_independent_reads_proven": False,
         "physical_acquisition_independently_proven": False,

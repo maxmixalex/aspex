@@ -112,17 +112,21 @@ container uses the separately reviewed Windows procedure below.
 
 Use this procedure only with a **data-backup kit reviewed for this calculator**.
 Its supplied launcher opens **Create a complete backup** with the existing
-original NAND backup, verified v4 archive and USB port already selected. The
+original NAND backup and verified v4 archive already selected. Current-connection
+kits obtain the actual USB connection from this session's fully checked Loader
+results; they do not permanently lock the backup to one PC socket. The
 ordinary Manager launcher and a system-image inspection kit do not enable this
 operation. Keep the supplied kit together; no Python installation or manual
 permission-file editing is needed.
 
 1. Follow the kit's instructions to enter ROM mode and run its fixed original
    updater loader. If that loading step has already completed for this session,
-   use its existing result folder. Keep the same USB port and connection.
+   use its existing result folder. A new session may use another PC socket;
+   keep that session's connection unchanged until the operation finishes.
 2. Open the kit's data-backup launcher. Choose **Choose the loading-result
    folder** and select the completed loader folder containing `load-receipt.json`
-   and `run.jsonl`. Manager checks those results before starting device reads.
+   and `run.jsonl`. Manager checks both files and the actual connection before
+   starting device reads. Do not select results from an older connection.
 3. Select **Create complete backup** once. A kit that also selected a reviewed
    removal program instead shows **Create backup and removal preparation files**.
    Keep Manager running and the calculator connected until the final status.
@@ -137,6 +141,11 @@ file contents and directory identities against the verified v4 archive. It
 also saves the complete active `ASPEXUSB.DAT` container. The archive running
 inside that container excludes its own backing file to avoid recursive capture.
 This does not take another raw NAND dump or replace the retained original backup.
+The original acquisition port and device-instance records remain unchanged;
+Manager still verifies the complete local raw backup and restoration proof.
+Changing sockets does not turn missing acquisition logs or two-pass evidence
+into proven evidence. Legacy fixed-port kits keep their existing restriction;
+do not edit a permit to change it.
 
 Keep any required verified pre-update maintenance history with the existing v4
 archive, original backup and the following new outputs:
@@ -172,10 +181,19 @@ force acceptance or treat a helper filename as ownership evidence.
 
 ## Verify saved removal proof and prepare the continuation
 
+When a reviewed kit offers **Collect USB proof** for an already-running finalizer,
+do not run the Loader again. In current-connection mode, Manager finds exactly
+one trusted finalizer HID endpoint and checks its full profile, INFO and
+transaction identity while retaining the same handle. Preserve the connection
+until proof collection and worker closure complete. The Loader procedure applies
+when separately entering the original updater, not to this resident HID stage.
+
+
 Manager's **Verify saved removal proof** section connects the existing two-stage
-removal evidence workflow. Use the exact reviewed finalizer image directory,
-its independently retained image SHA-256, the saved USB output directory and
-the complete external backup. The image directory must contain `candidate.json`,
+removal evidence workflow. Ordinary users use the supplied reviewed removal
+launcher and retain the saved proof and complete external backup; do not create
+review hashes or edit permits. The optional saved-file commands below are for
+maintainers using the exact reviewed image and its independently retained digest. The image directory must contain `candidate.json`,
 `admission.bin` and the reviewed SB; the USB output directory must retain all
 five files produced by the proof reader.
 
@@ -203,6 +221,23 @@ and complete backup admission. Rev17818 physical finalizer admission remains pen
 records the two stages and the Manager check using their actual exported files.
 
 ## Recovery boundaries
+
+For an interrupted system update, keep the complete old job, journal, traces and
+backups. After confirmed worker exit, follow the kit's procedure for the new
+connection and select its completed Loader results. Reopen the saved operation
+and choose **Recover on this connection**, or **Recover factory restoration on
+this connection** for stock restoration, with the supplied authorization for that job.
+Manager checks the full current system state against the old frozen plan before
+continuing; ordinary Write/resume does not bypass that check after reconnecting.
+Do not delete pending records, replace the target, enter made-up hashes or edit
+permissions. A previously saved return marker still prevents another return
+request. Unknown worker or return state means keep Manager, the connection and
+logs intact and stop further operations.
+
+These controls do not establish physical acceptance. The optional maintainer
+CLI is `updater-recover`, with the original job inputs and required
+`--loader-results`; ordinary users use the supplied launcher and recovery buttons.
+
 
 | Situation | Supported next step |
 |---|---|

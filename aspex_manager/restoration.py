@@ -8,13 +8,11 @@ from aspex_manager import deployment, lifecycle
 from aspex_manager.recovery import bounded_file
 from finalizer.admission import MAX_PACKAGE
 from finalizer.output_host import verify_owned_output
-from tools.json_data import decode_object, int_value, object_value, str_value
+from tools.json_data import decode_object, int_value, str_value
 from tools.model_deploy_journal import MAX_SPAN, TargetProof
 from tools.stock_restore import create, sha
-from tools.windows_deploy_admission import Admission
 from tools.windows_existing_backup import restore_proof
 from tools.windows_transaction_directory import WindowsDirectory
-from tools.windows_updater import Endpoint
 
 
 def prepare_proof(
@@ -30,24 +28,22 @@ def prepare_proof(
     kit = lifecycle.load_kit(kit_path, kit_sha256)
     if kit.admission.control_proof is None:
         raise ValueError("Complete both cleanup stages before preparing stock restoration")
-    document = decode_object(bounded_file(config, 65536))
-    if document.get("schema") != "aspex.windows.deployment-input.v1":
-        raise ValueError("The reviewed original-updater configuration is required")
-    device = object_value(document.get("endpoint"))
-    endpoint = Endpoint(
-        str_value(device["path"]),
-        str_value(device["instance_sha256"]),
-        str_value(device["port_sha256"]),
+    document, endpoint, bindings, _, selected = deployment.reviewed_selection(
+        config, admission_path, admission_sha256
     )
-    bindings = {
-        key: str_value(value) for key, value in object_value(document.get("bindings")).items()
-    }
-    selected = Admission(bounded_file(admission_path, 65536), admission_sha256).inspect(
-        endpoint, bindings
-    )
+    mode = selected.get("connection_binding", "fixed")
+    if mode not in ("fixed", "current-loader-connection"):
+        raise ValueError("Unknown restoration connection binding")
     if (
         selected["revision"] != kit.admission.code["firmware_revision"]
-        or endpoint.port_sha256 != kit.endpoint.port_sha256
+        or (
+            mode == "fixed"
+            and (
+                endpoint is None
+                or kit.endpoint is None
+                or endpoint.port_sha256 != kit.endpoint.port_sha256
+            )
+        )
         or selected.get("backup_kind") != "existing-user-backup"
         or kit.predeployment_review_sha256 is None
         or bindings.get("predeployment_review_sha256") != kit.predeployment_review_sha256
@@ -123,6 +119,9 @@ def run(
     user_archive: Path,
     usb_output: Path,
     job_sha256: str | None = None,
+    loader_receipt: bytes | None = None,
+    loader_log: bytes | None = None,
+    recover_connection: bool = False,
 ) -> dict[str, object]:
     proof = prepare_proof(
         config,
@@ -151,6 +150,9 @@ def run(
         target_proof=proof,
         restore_archive_path=user_archive,
         restoration_selection=selection,
+        loader_receipt=loader_receipt,
+        loader_log=loader_log,
+        recover_connection=recover_connection,
     )
     return {
         **result,

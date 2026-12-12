@@ -80,6 +80,78 @@ def encoded(receipt: dict[str, object], events: list[dict[str, object]]) -> tupl
 
 
 class LoaderReceiptTests(unittest.TestCase):
+    def test_current_connection_comes_only_from_the_complete_verified_loader_log(self) -> None:
+        legacy, receipt, events = evidence()
+        selected = replace(
+            legacy, port_sha256=None, connection_binding=inspection.CURRENT_CONNECTION
+        )
+        for port in (legacy.port_sha256, "f" * 64):
+            changed = copy.deepcopy(events)
+            for event in changed:
+                if event.get("event") == "result":
+                    event["usb_port_sha256"] = port
+            raw, log = encoded({**receipt, "usb_port_sha256": port}, changed)
+            verified, actual = inspection.validate_connection(selected, raw, log)
+            self.assertEqual(actual, port)
+            self.assertEqual(verified, decode_object(raw))
+            for field, value in (
+                ("loader_sha256", "0" * 64),
+                ("sb_sha256", "0" * 64),
+                ("worker_exit_code", 1),
+                ("rom_status_accepted", False),
+            ):
+                bad, bad_log = encoded({**receipt, "usb_port_sha256": port, field: value}, changed)
+                with self.subTest(port=port, field=field), self.assertRaises(ValueError):
+                    inspection.validate_connection(selected, bad, bad_log)
+            changed[0]["usb_port_sha256"] = "0" * 64
+            bad, bad_log = encoded({**receipt, "usb_port_sha256": port}, changed)
+            with self.assertRaises(ValueError):
+                inspection.validate_connection(selected, bad, bad_log)
+        for invalid in (
+            replace(selected, port_sha256=legacy.port_sha256),
+            replace(selected, loader_sha256=None),
+            replace(selected, connection_binding="automatic"),
+        ):
+            raw, log = encoded(receipt, events)
+            with self.assertRaises(ValueError):
+                inspection.validate_connection(invalid, raw, log)
+        with self.assertRaises(ValueError):
+            inspection.validate_connection(selected, None, None)
+
+    def test_current_connection_permission_is_explicit_and_never_overrides_a_legacy_pin(
+        self,
+    ) -> None:
+        from aspex_manager import original_data_backup
+        from tests.test_manager_original_data_backup import document as data_document
+
+        for document, read in (
+            (inspection_tests.SelectionTests().document(), inspection.load_selection),
+            (data_document(), original_data_backup.load_selection),
+        ):
+            bound = object_value(document["bindings"])
+            bound["fixed_updater_loader_sha256"] = "d" * 64
+            document["connection_binding"] = inspection.CURRENT_CONNECTION
+            with tempfile.TemporaryDirectory() as temporary:
+                path = Path(temporary) / "permit.json"
+                path.write_bytes(canonical(document))
+                with self.assertRaisesRegex(ValueError, "must not also pin"):
+                    read(path, sha(path.read_bytes()))
+                del bound["physical_port_sha256"]
+                path.write_bytes(canonical(document))
+                selected = read(path, sha(path.read_bytes()))
+                updater = (
+                    selected.updater
+                    if isinstance(selected, original_data_backup.Selection)
+                    else selected
+                )
+                self.assertIsNone(updater.port_sha256)
+                self.assertEqual(updater.connection_binding, inspection.CURRENT_CONNECTION)
+                for mode in ("fixed", "automatic", None):
+                    document["connection_binding"] = mode
+                    path.write_bytes(canonical(document))
+                    with self.assertRaises(ValueError):
+                        read(path, sha(path.read_bytes()))
+
     def test_independent_loader_binding_is_optional_but_never_self_selected(self) -> None:
         selected, receipt, events = evidence()
         raw, log = encoded(receipt, events)
@@ -282,7 +354,19 @@ class LoaderReceiptTests(unittest.TestCase):
     ) -> None:
         selected, receipt, events = evidence()
         raw, log = encoded(receipt, events)
-        for port in (selected.port_sha256, "f" * 64):
+        assert selected.port_sha256 is not None
+        for current, port in (
+            (False, selected.port_sha256),
+            (False, "f" * 64),
+            (True, selected.port_sha256),
+        ):
+            choice = (
+                replace(
+                    selected, port_sha256=None, connection_binding=inspection.CURRENT_CONNECTION
+                )
+                if current
+                else selected
+            )
             saved: dict[str, bytes] = {}
             owner = Mock()
             owner.__enter__ = Mock(return_value=owner)
@@ -294,8 +378,8 @@ class LoaderReceiptTests(unittest.TestCase):
             worker._closed = False
             worker.endpoints.return_value = (replace(ENDPOINT, port_sha256=port),)
             with (
-                self.subTest(port=port),
-                patch.object(inspection, "load_selection", return_value=selected),
+                self.subTest(port=port, current=current),
+                patch.object(inspection, "load_selection", return_value=choice),
                 patch.object(inspection, "require_windows"),
                 patch.object(inspection, "open_backup", return_value=owner),
                 patch.object(inspection, "verify_backup", return_value=b"original"),

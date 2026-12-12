@@ -18,7 +18,7 @@ from aspex_manager import VERSION, inspection, lifecycle, original_data_backup
 from aspex_manager.__main__ import connect, probe
 from aspex_manager.archive import copy_archive, verify_archive
 from aspex_manager.backup import backup_device
-from aspex_manager.deployment import LoaderInputs, reviewed_selection
+from aspex_manager.deployment import LoaderInputs, RecoveryInputs, reviewed_selection
 from aspex_manager.deployment import run as run_deployment
 from aspex_manager.model import Model, ModelConfig
 from aspex_manager.operations import install_package, prepare_stream_packages
@@ -550,8 +550,10 @@ class Desktop:
         if action in (
             "updater-prepare",
             "updater-deploy",
+            "updater-recover",
             "restoration-prepare",
             "restoration-deploy",
+            "restoration-recover",
         ):
             if self.model is not None:
                 raise ValueError("The reviewed Windows updater cannot run in model mode")
@@ -561,6 +563,9 @@ class Desktop:
             # independently reviewed admission and exact admission hash.
             preparing = action.endswith("-prepare")
             restoring = action.startswith("restoration-")
+            recovery: RecoveryInputs = (
+                {"recover_connection": True} if action.endswith("-recover") else {}
+            )
             previous = self.deployment if not preparing else None
 
             def selected_value(key: str) -> str:
@@ -614,6 +619,8 @@ class Desktop:
                         kit_sha256=read_kit["kit_sha256"],
                         user_archive=Path(read_kit["backup"]),
                         usb_output=Path(read_kit["usb_output"]),
+                        **self.loading_results(request),
+                        **recovery,
                     )
                     self.read_kit = read_kit
                 else:
@@ -626,6 +633,7 @@ class Desktop:
                         trace,
                         job_sha256=job_hash,
                         **self.loading_results(request),
+                        **recovery,
                     )
             finally:
                 saved_files = {}

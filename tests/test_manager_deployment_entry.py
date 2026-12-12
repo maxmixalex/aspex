@@ -428,3 +428,92 @@ class DeploymentEntryTests(unittest.TestCase):
         )
         source = Path("aspex_manager/__main__.py").read_text()
         self.assertIn("multiprocessing.freeze_support()", source)
+
+    def test_recovery_cli_requires_current_loading_results_and_passes_original_job(self) -> None:
+        args = [
+            "updater-recover",
+            "--config",
+            "config.json",
+            "--admission",
+            "job-admission.json",
+            "--admission-sha256",
+            "a" * 64,
+            "--backup",
+            "backup",
+            "--journal",
+            "old-journal",
+            "--trace",
+            "new-trace",
+            "--job-sha256",
+            "b" * 64,
+        ]
+        with patch("aspex_manager.deployment.run") as run, redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                main(args)
+            run.assert_not_called()
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            (folder / "load-receipt.json").write_bytes(b"selected receipt")
+            (folder / "run.jsonl").write_bytes(b"selected log")
+            with (
+                patch("aspex_manager.deployment.run", return_value={"complete": True}) as run,
+                redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(main([*args, "--loader-results", str(folder)]), 0)
+            run.assert_called_once_with(
+                Path("config.json"),
+                Path("job-admission.json"),
+                "a" * 64,
+                Path("backup"),
+                Path("old-journal"),
+                Path("new-trace"),
+                job_sha256="b" * 64,
+                loader_receipt=b"selected receipt",
+                loader_log=b"selected log",
+                recover_connection=True,
+            )
+
+    def test_recovery_buttons_use_saved_job_and_explicit_current_loading_results(self) -> None:
+        for action, target in (
+            ("updater-recover", "run_deployment"),
+            ("restoration-recover", "run_restoration"),
+        ):
+            with self.subTest(action=action), tempfile.TemporaryDirectory() as temporary:
+                desktop = Desktop(None)
+                desktop.output = Path(temporary)
+                desktop.deployment = {
+                    "config": "config.json",
+                    "backup": "backup",
+                    "journal": "old-journal",
+                    "job_sha256": "b" * 64,
+                }
+                desktop.read_kit = {
+                    "kit": "kit.json",
+                    "kit_sha256": "c" * 64,
+                    "backup": "archive",
+                    "usb_output": "stage-nine",
+                }
+                request: dict[str, object] = {
+                    "action": action,
+                    "admission": "job-admission.json",
+                    "admission_sha256": "a" * 64,
+                    "loader_receipt": base64.b64encode(b"selected receipt").decode(),
+                    "loader_log": base64.b64encode(b"selected log").decode(),
+                }
+                with patch("aspex_manager.web." + target, return_value={"complete": True}) as run:
+                    desktop.perform(request)
+                self.assertEqual(
+                    run.call_args.args[:5],
+                    (
+                        Path("config.json"),
+                        Path("job-admission.json"),
+                        "a" * 64,
+                        Path("backup"),
+                        Path("old-journal"),
+                    ),
+                )
+                self.assertEqual(run.call_args.kwargs["job_sha256"], "b" * 64)
+                self.assertEqual(run.call_args.kwargs["loader_receipt"], b"selected receipt")
+                self.assertEqual(run.call_args.kwargs["loader_log"], b"selected log")
+                self.assertIs(run.call_args.kwargs["recover_connection"], True)
+                self.assertNotEqual(run.call_args.args[5], Path("old-journal"))

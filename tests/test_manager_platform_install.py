@@ -357,6 +357,40 @@ class LocalPreparationTests(unittest.TestCase):
                     install.saved_base(
                         canonical(result), {**bindings, "base_sha256": "f" * 64}, 17818
                     )
+                saved_raw = canonical(result)
+                current = {
+                    "base_sha256": bindings["base_sha256"],
+                    "backup_raw_sha256": bindings["backup_raw_sha256"],
+                    "saved_inspection_sha256": sha(saved_raw),
+                }
+                self.assertEqual(
+                    install.saved_base(
+                        saved_raw, current, 17818, connection_binding="current-loader-connection"
+                    ),
+                    image,
+                )
+                for altered in (
+                    {**current, "saved_inspection_sha256": "f" * 64},
+                    {
+                        key: value
+                        for key, value in current.items()
+                        if key != "saved_inspection_sha256"
+                    },
+                ):
+                    with self.assertRaises(ValueError):
+                        install.saved_base(
+                            saved_raw,
+                            altered,
+                            17818,
+                            connection_binding="current-loader-connection",
+                        )
+                with self.assertRaises(ValueError):
+                    install.saved_base(
+                        canonical({**result, "storage_identity_sha256": "e" * 64}),
+                        current,
+                        17818,
+                        connection_binding="current-loader-connection",
+                    )
                 (root / "system-60.sb").write_bytes(b"changed")
                 with self.assertRaisesRegex(ValueError, "differs"):
                     install.saved_base(canonical(result), bindings, 17818)

@@ -156,8 +156,14 @@ class Files(Boundary):
 
 
 class ExistingBackupTests(unittest.TestCase):
-    def verify(self, verified: bool = False) -> dict[str, object]:
+    def verify(
+        self, verified: bool = False, *, connection_binding: str | None = None
+    ) -> dict[str, object]:
         provenance, proof, bindings, admission = fixture(verified)
+        if connection_binding is not None:
+            admission["connection_binding"] = connection_binding
+            bindings["device_instance_sha256"] = sha(b"current device")
+            bindings["physical_port_sha256"] = sha(b"current port")
         total = 0
 
         def read(size: int) -> bytes:
@@ -435,3 +441,176 @@ class ExistingBackupTests(unittest.TestCase):
                 b"stock SB",
                 lambda size: self.fail("raw stream must not start"),
             )
+
+    def test_current_loader_connection_preserves_origin_on_port_and_instance_change(self) -> None:
+        result = self.verify(True, connection_binding="current-loader-connection")
+        self.assertEqual(result["restore_status"], "verified")
+        self.assertEqual(
+            result["acquisition_origin"],
+            {
+                "device_instance_sha256": sha(b"device"),
+                "physical_port_sha256": sha(b"port"),
+                "physical_profile_sha256": sha(b"profile"),
+            },
+        )
+        self.assertEqual(
+            result["current_connection"],
+            {
+                "binding": "current-loader-connection",
+                "device_instance_sha256": sha(b"current device"),
+                "physical_port_sha256": sha(b"current port"),
+                "physical_profile_sha256": sha(b"profile"),
+            },
+        )
+        self.assertFalse(result["two_independent_reads_proven"])
+        self.assertFalse(result["physical_acquisition_independently_proven"])
+
+    def test_legacy_and_unknown_mode_cannot_rebind_backup_origin(self) -> None:
+        for mode in (None, "fixed", "portable", True):
+            provenance, proof, bindings, admission = fixture()
+            bindings["device_instance_sha256"] = sha(b"current device")
+            bindings["physical_port_sha256"] = sha(b"current port")
+            if mode is not None:
+                admission["connection_binding"] = mode
+            with self.subTest(mode=mode), self.assertRaises(ValueError):
+                verify_existing_content(
+                    encoded(provenance),
+                    bindings["backup_receipt_sha256"],
+                    admission,
+                    bindings,
+                    encoded(proof),
+                    b"stock SB",
+                    lambda size: self.fail("rejected identity must not start raw reading"),
+                )
+
+    def test_portable_still_binds_every_retained_identity_before_stream(self) -> None:
+        for mutation in ("raw", "original", "confirmation", "proof", "profile", "zero-current"):
+            provenance, proof, bindings, admission = fixture(True)
+            admission["connection_binding"] = "current-loader-connection"
+            bindings["device_instance_sha256"] = sha(b"current device")
+            bindings["physical_port_sha256"] = sha(b"current port")
+            original = b"stock SB"
+            if mutation == "original":
+                original = b"other SB"
+            elif mutation == "zero-current":
+                bindings["physical_port_sha256"] = "0" * 64
+            else:
+                key = {
+                    "raw": "backup_raw_sha256",
+                    "confirmation": "acquisition_evidence_sha256",
+                    "proof": "stock_recovery_evidence_sha256",
+                    "profile": "physical_profile_sha256",
+                }[mutation]
+                bindings[key] = sha(b"other")
+            with (
+                self.subTest(mutation=mutation),
+                patch("tools.windows_existing_backup.profile_path", return_value=Path("profile")),
+                patch.object(Path, "read_bytes", return_value=b"profile"),
+                self.assertRaises(ValueError),
+            ):
+                verify_existing_content(
+                    encoded(provenance),
+                    bindings["backup_receipt_sha256"],
+                    admission,
+                    bindings,
+                    encoded(proof),
+                    original,
+                    lambda size: self.fail("changed evidence must reject before raw reading"),
+                )
+
+    def test_portable_restore_proof_cannot_rewrite_original_device_or_port(self) -> None:
+        for key in ("device_instance_sha256", "physical_port_sha256"):
+            provenance, proof, bindings, admission = fixture(True)
+            admission["connection_binding"] = "current-loader-connection"
+            bindings[key] = sha(b"new current identity")
+            proof[key] = bindings[key]
+            provenance["restore_proof_sha256"] = sha(encoded(proof))
+            bindings["stock_recovery_evidence_sha256"] = sha(encoded(proof))
+            bindings["backup_receipt_sha256"] = sha(encoded(provenance))
+            with (
+                self.subTest(key=key),
+                patch("tools.windows_existing_backup.profile_path", return_value=Path("profile")),
+                patch.object(Path, "read_bytes", return_value=b"profile"),
+                patch(
+                    "tools.windows_existing_backup.check",
+                    return_value={
+                        "exact_original_image": True,
+                        "sb_integrity_checks_valid": True,
+                    },
+                ),
+                self.assertRaisesRegex(ValueError, "device binding differs"),
+            ):
+                verify_existing_content(
+                    encoded(provenance),
+                    bindings["backup_receipt_sha256"],
+                    admission,
+                    bindings,
+                    encoded(proof),
+                    b"stock SB",
+                    lambda size: self.fail("historical proof mismatch must reject"),
+                )
+
+    def test_portable_pending_or_missing_normal_off_cannot_authorize_write(self) -> None:
+        for mutation in ("pending-install", "pending-restore", "normal-off-false"):
+            verified = mutation == "normal-off-false"
+            provenance, proof, bindings, admission = fixture(verified)
+            admission["connection_binding"] = "current-loader-connection"
+            admission["operation"] = (
+                "restore-stock" if mutation == "pending-restore" else "install-or-update"
+            )
+            if verified:
+                model = proof["model_restore"]
+                assert isinstance(model, dict)
+                model["normal_off_completed"] = False
+                provenance["restore_proof_sha256"] = sha(encoded(proof))
+                bindings["stock_recovery_evidence_sha256"] = sha(encoded(proof))
+                bindings["backup_receipt_sha256"] = sha(encoded(provenance))
+            with (
+                self.subTest(mutation=mutation),
+                patch("tools.windows_existing_backup.profile_path", return_value=Path("profile")),
+                patch.object(Path, "read_bytes", return_value=b"profile"),
+                patch(
+                    "tools.windows_existing_backup.check",
+                    return_value={
+                        "exact_original_image": True,
+                        "sb_integrity_checks_valid": True,
+                    },
+                ),
+                self.assertRaises(ValueError),
+            ):
+                verify_existing_content(
+                    encoded(provenance),
+                    bindings["backup_receipt_sha256"],
+                    admission,
+                    bindings,
+                    encoded(proof),
+                    b"stock SB",
+                    lambda size: self.fail("unproved restoration must reject"),
+                )
+
+    def test_portable_rechecks_complete_saved_raw_without_claiming_new_acquisition(self) -> None:
+        provenance, proof, bindings, admission = fixture()
+        admission["connection_binding"] = "current-loader-connection"
+        bindings["physical_port_sha256"] = sha(b"current port")
+        for reader in (lambda size: b"x" * size, lambda size: bytes(size - 1)):
+            with (
+                patch("tools.windows_existing_backup.profile_path", return_value=Path("profile")),
+                patch.object(Path, "read_bytes", return_value=b"profile"),
+                patch(
+                    "tools.windows_existing_backup.check",
+                    return_value={
+                        "exact_original_image": True,
+                        "sb_integrity_checks_valid": True,
+                    },
+                ),
+                self.assertRaises(ValueError),
+            ):
+                verify_existing_content(
+                    encoded(provenance),
+                    bindings["backup_receipt_sha256"],
+                    admission,
+                    bindings,
+                    encoded(proof),
+                    b"stock SB",
+                    reader,
+                )

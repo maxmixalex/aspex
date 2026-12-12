@@ -291,15 +291,17 @@ def load_selection(path: Path, expected_sha256: str) -> Selection:
     returned = document.get("return_command")
     if returned not in (None, "c031"):
         raise ValueError("Only an explicitly selected fixed C031 return is supported")
+    connection_binding, port = inspection.connection_selection(document, bindings)
     updater = inspection.Selection(
         path,
         expected,
         17818,
-        digest_string(bindings.get("physical_port_sha256")),
+        port,
         digest_string(bindings.get("backup_raw_sha256")),
         digest_string(bindings.get("original_sb_sha256")),
         digest_string(bindings.get("fixed_updater_loader_sha256")),
         "c031" if returned is not None else None,
+        connection_binding=connection_binding,
     )
     return Selection(updater, digest_string(bindings.get("v4_archive_receipt_sha256")), history_sha)
 
@@ -361,7 +363,7 @@ def run(
         selected.updater.revision,
     )
     history = select_history(selected, cleanup, history_path, expected_history_sha256)
-    loaded = inspection.validate_loader(selected.updater, loader_receipt, loader_log)
+    loaded, port = inspection.validate_connection(selected.updater, loader_receipt, loader_log)
     if loaded is None:
         raise ValueError("The separately reviewed fixed-loader result is required")
     inputs: tuple[Path, ...] = (original_backup.resolve(), archive.resolve())
@@ -415,7 +417,7 @@ def run(
             worker_type = (
                 WindowsReturnWorker if selected.updater.return_command else WindowsReadWorker
             )
-            worker = worker_type(None, trace, discover_port=selected.updater.port_sha256)
+            worker = worker_type(None, trace, discover_port=port)
             endpoints = worker.endpoints()
             if len(endpoints) != 1 or endpoints[0].port_sha256 != loaded["usb_port_sha256"]:
                 raise ValueError("Data updater differs from the fixed loader's physical USB port")
@@ -438,6 +440,7 @@ def run(
                 "schema": "aspex.manager.original-data-backup.v1",
                 "status": "complete-backup-session-closed",
                 "permit_sha256": selected.updater.digest,
+                "connection_binding": selected.updater.connection_binding,
                 "backup_raw_sha256": selected.updater.raw_sha256,
                 "original_sb_sha256": selected.updater.original_sha256,
                 "v4_archive_receipt_sha256": selected.archive_receipt_sha256,

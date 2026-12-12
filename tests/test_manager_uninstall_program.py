@@ -23,6 +23,7 @@ from tests.test_finalizer_windows_output import ENDPOINT
 from tests.test_platform_bundle import archive_at, native_members
 from tools import platform_finalizer as distribution
 from tools.model_deploy_journal import canonical, sha
+from tools.windows_deploy_admission import CONNECTION_BINDINGS
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -296,9 +297,89 @@ class PublicProgramTests(unittest.TestCase):
             self.assertNotIn("operation", result)
             self.assertNotIn("firmware_writes_permitted", result)
 
+            original_bytes = (root / "previous.json").read_bytes()
+            with self.assertRaisesRegex(ValueError, "fixed connection"):
+                uninstall_program.deployment_config(
+                    root / "previous.json",
+                    root / "base.sb",
+                    image,
+                    archive,
+                    "f" * 64,
+                    program,
+                    root / "wrong-port.json",
+                )
+            source_bindings = config["bindings"]
+            assert isinstance(source_bindings, dict)
+            for key in CONNECTION_BINDINGS:
+                source_bindings[key] = "d" * 64
+            (root / "previous.json").write_bytes(canonical(config))
+            pinned_bytes = (root / "previous.json").read_bytes()
+            current = uninstall_program.deployment_config(
+                root / "previous.json",
+                root / "base.sb",
+                image,
+                archive,
+                None,
+                program,
+                root / "current.json",
+                connection_binding="current-loader-connection",
+            )
+            self.assertEqual(current["connection_binding"], "current-loader-connection")
+            self.assertNotIn("endpoint", current)
+            current_bindings = current["bindings"]
+            assert isinstance(current_bindings, dict)
+            self.assertFalse(CONNECTION_BINDINGS & current_bindings.keys())
+            self.assertEqual(current_bindings["backup_raw_sha256"], "b" * 64)
+            self.assertEqual((root / "previous.json").read_bytes(), pinned_bytes)
+            projected = uninstall_program.deployment_config(
+                root / "current.json",
+                root / "base.sb",
+                image,
+                archive,
+                None,
+                program,
+                root / "next-current.json",
+            )
+            self.assertEqual(projected, current)
+            for key in CONNECTION_BINDINGS:
+                foreign = {**current, "bindings": {**current_bindings, key: "d" * 64}}
+                (root / "bad.json").write_bytes(canonical(foreign))
+                with self.subTest(key=key), self.assertRaisesRegex(ValueError, "old session"):
+                    uninstall_program.deployment_config(
+                        root / "bad.json",
+                        root / "base.sb",
+                        image,
+                        archive,
+                        None,
+                        program,
+                        root / "rejected.json",
+                    )
+            for field, value in (
+                ("endpoint", config["endpoint"]),
+                ("connection_binding", "unknown"),
+            ):
+                (root / "bad.json").write_bytes(canonical({**current, field: value}))
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    uninstall_program.deployment_config(
+                        root / "bad.json",
+                        root / "base.sb",
+                        image,
+                        archive,
+                        None,
+                        program,
+                        root / "rejected.json",
+                    )
+            self.assertNotEqual(pinned_bytes, original_bytes)
+
 
 class ContinuationProductTests(unittest.TestCase):
     def test_this_users_usb_proof_builds_full_image_under_archive_ownership(self) -> None:
+        self.check_continuation_connection(False)
+
+    def test_current_continuation_defers_updater_connection_to_next_loader(self) -> None:
+        self.check_continuation_connection(True)
+
+    def check_continuation_connection(self, current: bool) -> None:
         package_raw = transaction(19148, 2)
         first, terminal = parse(package_raw), parse(continued(package_raw))
         proof = terminal.control_proof
@@ -321,8 +402,9 @@ class ContinuationProductTests(unittest.TestCase):
                 image,
                 "finalizer.sb",
                 sha(b"first-stage SB"),
-                ENDPOINT,
+                None if current else ENDPOINT,
                 first,
+                connection_binding="current-loader-connection" if current else "fixed",
             )
             active: list[bool] = []
 
@@ -410,6 +492,13 @@ class ContinuationProductTests(unittest.TestCase):
                 self.assertEqual(selected_inputs["admission"], "")
                 builder.assert_called_once()
                 config.assert_called_once()
+                self.assertEqual(
+                    config.call_args.args[4], None if current else ENDPOINT.port_sha256
+                )
+                self.assertEqual(
+                    config.call_args.kwargs["connection_binding"],
+                    "current-loader-connection" if current else "fixed",
+                )
                 usb_transport.assert_not_called()
             self.assertEqual(active, [])
         with (

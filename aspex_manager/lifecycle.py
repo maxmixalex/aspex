@@ -8,7 +8,7 @@ No current model-only image is eligible for this physical adapter.
 from __future__ import annotations
 
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -25,7 +25,7 @@ from tools.model_deploy_journal import canonical, sha
 from tools.usb_journal import EventJournal
 from tools.windows_archive import ArchiveOwner
 from tools.windows_backup import digest_string
-from tools.windows_deploy_admission import source_identity
+from tools.windows_deploy_admission import CONNECTION_BINDINGS, source_identity
 from tools.windows_transaction_directory import WindowsDirectory, require_windows
 from tools.windows_updater import Endpoint
 
@@ -40,10 +40,11 @@ class ReadKit:
     image: Path
     image_name: str
     image_sha256: str
-    endpoint: Endpoint
+    endpoint: Endpoint | None
     admission: Admission
     restoration_config: Path | None = None
     predeployment_review_sha256: str | None = None
+    connection_binding: str = "fixed"
 
 
 def load_kit(path: Path, expected_sha256: str) -> ReadKit:
@@ -93,13 +94,21 @@ def load_kit(path: Path, expected_sha256: str) -> ReadKit:
         or source_identity() != digest_string(bindings.get("transport_source_sha256"))
     ):
         raise ValueError("Physical read kit revision, backup, profile or maintained host differs")
-    device = object_value(document.get("endpoint"))
-    endpoint = Endpoint(
-        str_value(device.get("path")),
-        str_value(device.get("instance_sha256")),
-        str_value(device.get("port_sha256")),
-    )
-    endpoint.validate()
+    mode = document.get("connection_binding", "fixed")
+    if mode not in ("fixed", "current-loader-connection"):
+        raise ValueError("Unknown finalizer connection binding")
+    endpoint = None
+    if mode == "current-loader-connection":
+        if "endpoint" in document or CONNECTION_BINDINGS & bindings.keys():
+            raise ValueError("Current finalizer read kit cannot preselect a connection")
+    else:
+        device = object_value(document.get("endpoint"))
+        endpoint = Endpoint(
+            str_value(device.get("path")),
+            str_value(device.get("instance_sha256")),
+            str_value(device.get("port_sha256")),
+        )
+        endpoint.validate()
     restoration_config = None
     if document.get("restoration_config") is not None:
         name = str_value(document["restoration_config"])
@@ -116,6 +125,7 @@ def load_kit(path: Path, expected_sha256: str) -> ReadKit:
         admission,
         restoration_config,
         review_hash,
+        str_value(mode),
     )
 
 
@@ -156,6 +166,7 @@ def describe(kit: ReadKit, backup: Path) -> dict[str, object]:
         else "sealed-before-control-removal",
         "physical_device_acceptance": False,
         "firmware_writes_performed": False,
+        "connection_binding": kit.connection_binding,
         "next_step": "Reviewed read kit and complete backup verified. With its separately admitted finalizer already running, collect the USB proof.",
     }
 
@@ -176,6 +187,7 @@ def collect(
             if load_kit(kit_path, kit_sha256) != kit:
                 raise ValueError("The selected read kit changed before USB open")
             transport = WindowsFeatures(kit.endpoint, trace)
+            actual_endpoint = asdict(transport.endpoint)
             try:
                 result = read_owned_output(transport, kit.admission, directory)
                 receipt_hash = sha(directory.read("receipt.json"))
@@ -196,6 +208,7 @@ def collect(
             "trace": str(trace_path.resolve()),
             "usb_proof": result,
             "usb_receipt_sha256": receipt_hash,
+            "actual_endpoint": actual_endpoint,
             "event_log": trace.seal(),
             "next_step": (
                 "Terminal USB proof and backup verified. Preserve these files. Exact factory-image restoration remains gated by its separate reviewed updater transaction."
@@ -289,9 +302,10 @@ def continue_cleanup(
             output / "base.sb",
             image,
             backup,
-            kit.endpoint.port_sha256,
+            kit.endpoint.port_sha256 if kit.endpoint is not None else None,
             program,
             config_path,
+            connection_binding=kit.connection_binding,
         )
         if load_kit(kit_path, kit_sha256) != kit:
             raise ValueError("The read kit changed during continuation preparation")

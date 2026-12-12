@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Self, cast
 from unittest.mock import Mock, patch
 
-from aspex_manager import restoration
+from aspex_manager import deployment, restoration
 from aspex_manager.lifecycle import ReadKit
 from aspex_manager.web import Desktop
 from finalizer.admission import Admission
@@ -107,7 +107,9 @@ class ManagerRestorationTests(unittest.TestCase):
             patch("aspex_manager.restoration.lifecycle.load_kit", return_value=self.kit)
         )
         self.stack.enter_context(
-            patch("aspex_manager.restoration.Admission.inspect", return_value=self.selected)
+            patch(
+                "aspex_manager.restoration.deployment.Admission.inspect", return_value=self.selected
+            )
         )
         self.stack.enter_context(
             patch.object(
@@ -212,6 +214,9 @@ class ManagerRestorationTests(unittest.TestCase):
                 user_archive=self.root / "archive",
                 usb_output=self.root / "usb",
                 job_sha256="1" * 64,
+                loader_receipt=b"actual current Loader receipt",
+                loader_log=b"actual current Loader log",
+                recover_connection=True,
             )
         self.assertEqual(run.call_args.kwargs["restore_archive_path"], self.root / "archive")
         self.assertEqual(
@@ -219,6 +224,9 @@ class ManagerRestorationTests(unittest.TestCase):
             TargetProof(self.target_receipt, b"exact terminal evidence"),
         )
         self.assertEqual(run.call_args.kwargs["job_sha256"], "1" * 64)
+        self.assertEqual(run.call_args.kwargs["loader_receipt"], b"actual current Loader receipt")
+        self.assertEqual(run.call_args.kwargs["loader_log"], b"actual current Loader log")
+        self.assertIs(run.call_args.kwargs["recover_connection"], True)
         self.assertEqual(run.call_args.kwargs["restoration_selection"], result["restoration"])
         self.assertFalse(result["physical_device_acceptance"])
 
@@ -256,6 +264,51 @@ class ManagerRestorationTests(unittest.TestCase):
             desktop.perform(request)
             self.assertEqual(run.call_args.kwargs["job_sha256"], "1" * 64)
             self.assertEqual(run.call_args.args[3].resolve(), self.original.resolve())
+
+    def test_current_restore_keeps_origin_proof_without_pinning_new_connection(self) -> None:
+        self.selected["connection_binding"] = "current-loader-connection"
+        self.document["connection_binding"] = "current-loader-connection"
+        self.document.pop("endpoint")
+        before = self.kit.endpoint
+        with patch.object(
+            deployment,
+            "reviewed_selection",
+            return_value=(self.document, None, self.bindings, Mock(), self.selected),
+        ) as reviewed:
+            proof = self.proof()
+        self.assertEqual(proof, TargetProof(self.target_receipt, b"exact terminal evidence"))
+        self.assertEqual(self.kit.endpoint, before)
+        reviewed.assert_called_once_with(self.config, self.admission_path, "f" * 64)
+        self.create.assert_called_once()
+
+    def test_fixed_restore_still_rejects_another_connection(self) -> None:
+        self.document["endpoint"] = {**asdict(ENDPOINT), "port_sha256": "1" * 64}
+        with self.assertRaisesRegex(ValueError, "physical port"):
+            self.proof()
+        self.saved.assert_not_called()
+        self.create.assert_not_called()
+
+    def test_current_restore_keeps_terminal_revision_and_history_gates(self) -> None:
+        self.selected["connection_binding"] = "current-loader-connection"
+        self.document["connection_binding"] = "current-loader-connection"
+        self.document.pop("endpoint")
+        with patch.object(
+            deployment,
+            "reviewed_selection",
+            return_value=(self.document, None, self.bindings, Mock(), self.selected),
+        ):
+            self.selected["revision"] = 19148
+            with self.assertRaises(ValueError):
+                self.proof()
+            self.selected["revision"] = 17818
+            self.document["maximum_image_bytes"] = 32768
+            with self.assertRaisesRegex(ValueError, "maximum historical span"):
+                self.proof()
+            self.document["maximum_image_bytes"] = 65536
+            self.saved.return_value = {"stage": "resources-removed"}
+            with self.assertRaisesRegex(ValueError, "stage-nine"):
+                self.proof()
+        self.create.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ from tools.json_data import decode_object, object_value, str_value
 from tools.model_deploy_journal import MAX_SPAN, TargetProof, canonical, sha, validate_target_proof
 from tools.platform_finalizer import PROGRAM, members, validate
 from tools.windows_backup import digest_string
+from tools.windows_deploy_admission import CONNECTION_BINDINGS
 from tools.windows_updater import Endpoint
 
 
@@ -119,9 +120,11 @@ def deployment_config(
     base: Path,
     image: Path,
     archive: Path,
-    expected_port: str,
+    expected_port: str | None,
     program: Program,
     output: Path,
+    *,
+    connection_binding: str | None = None,
 ) -> dict[str, object]:
     """Project actual files into the existing config; this creates no admission."""
     from finalizer.admission import MAX_PACKAGE, parse
@@ -129,22 +132,46 @@ def deployment_config(
     document = decode_object(bounded_file(source, 65536))
     if document.get("schema") != "aspex.windows.deployment-input.v1":
         raise ValueError("Select the saved updater configuration for this calculator")
-    device = object_value(document.get("endpoint"))
-    endpoint = Endpoint(
-        *(str_value(device[key]) for key in ("path", "instance_sha256", "port_sha256"))
-    )
-    endpoint.validate()
+    mode = document.get("connection_binding", "fixed")
+    if connection_binding is None:
+        connection_binding = str_value(mode)
+    if mode not in ("fixed", "current-loader-connection") or connection_binding not in (
+        "fixed",
+        "current-loader-connection",
+    ):
+        raise ValueError("Unknown uninstall connection binding")
+    endpoint = None
+    if mode == "fixed":
+        device = object_value(document.get("endpoint"))
+        endpoint = Endpoint(
+            *(str_value(device[key]) for key in ("path", "instance_sha256", "port_sha256"))
+        )
+        endpoint.validate()
+    elif "endpoint" in document:
+        raise ValueError("Current updater configuration cannot preselect an endpoint")
     bindings = {
         key: str_value(value) for key, value in object_value(document.get("bindings")).items()
     }
+    if mode == "current-loader-connection" and CONNECTION_BINDINGS & bindings.keys():
+        raise ValueError("Current updater configuration contains old session bindings")
+    if connection_binding == "fixed":
+        if (
+            endpoint is None
+            or endpoint.port_sha256 != expected_port
+            or bindings.get("physical_port_sha256") != expected_port
+        ):
+            raise ValueError("Uninstall configuration selects another fixed connection")
+    else:
+        document.pop("endpoint", None)
+        for key in CONNECTION_BINDINGS:
+            bindings.pop(key, None)
+        document["connection_binding"] = connection_binding
     admission = parse(bounded_file(image / "admission.bin", MAX_PACKAGE))
     from migration.removal_protocol import Binding
 
     archive_hash = admission.ready_record.hashes[Binding.BACKUP_RECEIPT].hex()
     if (
-        endpoint.port_sha256 != expected_port
-        or bindings.get("physical_port_sha256") != expected_port
-        or bindings.get("physical_profile_sha256") != program.facts["physical_profile_sha256"]
+        bindings.get("physical_profile_sha256") != program.facts["physical_profile_sha256"]
         or sha(bounded_file(archive / "receipt.json", 1024 * 1024)) != archive_hash
     ):
         raise ValueError("Uninstall configuration selects different device, profile or backup")

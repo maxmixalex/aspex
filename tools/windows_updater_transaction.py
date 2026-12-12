@@ -6,7 +6,7 @@ import ctypes
 import struct
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from functools import partial
 
 from aspex_manager.windows import U32
@@ -15,7 +15,7 @@ from tools.json_data import decode_object, int_value, object_value, str_value
 from tools.model_deploy_journal import Batch, BoundJob, Journal, State, canonical, sha
 from tools.usb_journal import EventJournal
 from tools.windows_backup import digest_string
-from tools.windows_deploy_admission import Admission
+from tools.windows_deploy_admission import CURRENT_CONNECTION, Admission, RecoveryConnection
 from tools.windows_updater import SPT, Endpoint, PassThrough, StorageApi, packet, read_command
 from tools.windows_updater_worker import MAX_IDENTITY, WindowsReadWorker
 
@@ -151,9 +151,20 @@ class TransactionStorageApi(StorageApi):
         write_response(buffer, request, returned.value)
 
 
-def return_record(admission: Admission, journal: Journal, endpoint: Endpoint) -> bytes:
+def return_record(
+    admission: Admission,
+    journal: Journal,
+    endpoint: Endpoint,
+    *,
+    recovery: RecoveryConnection | None = None,
+) -> bytes:
     """Reserve the one terminal attempt outside the reusable journal state chain."""
-    admission.deployment(endpoint, journal.job)
+    if recovery is None:
+        admission.deployment(endpoint, journal.job)
+    else:
+        recovery.bindings(admission, journal.job)
+        if endpoint != recovery.endpoint:
+            raise ValueError("Terminal return differs from the recovered connection")
     if (
         decode_object(admission.raw).get("return_command") != "c031"
         or not journal.state.complete
@@ -169,6 +180,7 @@ def return_record(admission: Admission, journal: Journal, endpoint: Endpoint) ->
             "generation": journal.state.generation,
             "state_sha256": journal.state.digest,
             "cdb_hex": (b"\xc0\x31" + bytes(14)).hex(),
+            **({"recovery_session_sha256": sha(recovery.raw)} if recovery is not None else {}),
         }
     )
 
@@ -235,11 +247,12 @@ class IntentGuard:
 
 def _transaction_worker(
     pipe: _Pipe,
-    endpoint: Endpoint,
+    endpoint: Endpoint | None,
     admission: Admission,
     job: BoundJob,
     state: State,
     initial_record: bytes,
+    recovery: RecoveryConnection | None = None,
 ) -> None:
     api: TransactionStorageApi | None = None
     handle: int | None = None
@@ -247,13 +260,33 @@ def _transaction_worker(
     try:
         if pipe.recv_bytes(1) != b"G":
             raise OSError("Worker not released by Job owner")
-        admission.deployment(endpoint, job)
+        if recovery is None:
+            admission.deployment(endpoint, job)
+            if decode_object(admission.raw).get("connection_binding") == CURRENT_CONNECTION and (
+                state.generation != 0 or state.cursor or state.pending or state.complete
+            ):
+                raise ValueError("A previous write attempt requires explicit connection recovery")
+            expected = str_value(
+                object_value(decode_object(job.data)["bindings"])["storage_identity_sha256"]
+            )
+        else:
+            current = recovery.check_start(admission, job, state, initial_record)
+            if endpoint != recovery.endpoint:
+                raise ValueError("Recovery child endpoint differs from its explicit request")
+            expected = current["storage_identity_sha256"]
         guard = IntentGuard(job, state, initial_record)
-        expected = str_value(
-            object_value(decode_object(job.data)["bindings"])["storage_identity_sha256"]
-        )
         api = TransactionStorageApi()
-        pipe.send_bytes(b"0")
+        if endpoint is None:
+            if decode_object(admission.raw).get("connection_binding") != CURRENT_CONNECTION:
+                raise ValueError("Discovery requires explicit current-connection permission")
+            devices = api.endpoints()
+            if len(devices) != 1:
+                raise OSError("Exactly one admitted updater is required")
+            endpoint = devices[0]
+            admission.deployment(endpoint, job)
+            pipe.send_bytes(b"0" + canonical(asdict(endpoint)))
+        else:
+            pipe.send_bytes(b"0")
         while True:
             message = pipe.recv_bytes(4097)
             if message == b"C":
@@ -323,15 +356,47 @@ def _transaction_worker(
 
 class WindowsTransactionWorker(WindowsReadWorker):
     def __init__(
-        self, endpoint: Endpoint, trace: EventJournal, admission: Admission, journal: Journal
+        self,
+        endpoint: Endpoint | None,
+        trace: EventJournal,
+        admission: Admission,
+        journal: Journal,
+        *,
+        recovery: RecoveryConnection | None = None,
     ) -> None:
-        admission.deployment(endpoint, journal.job)
+        if recovery is None:
+            admission.deployment(endpoint, journal.job)
+            if decode_object(admission.raw).get("connection_binding") == CURRENT_CONNECTION and (
+                journal.state.generation != 0
+                or journal.state.cursor
+                or journal.state.pending
+                or journal.state.complete
+            ):
+                raise ValueError(
+                    "A previous write attempt requires a separately reviewed recovery transaction"
+                )
+        else:
+            recovery.check_start(
+                admission,
+                journal.job,
+                journal.state,
+                journal.directory.read(f"state-{journal.state.generation:08d}.json"),
+            )
+            if endpoint != recovery.endpoint:
+                raise ValueError("Recovery parent endpoint differs from its explicit request")
+        self._recovery = recovery
         self._admission, self._transaction = admission, journal
         self._generation = journal.state.generation
-        super().__init__(endpoint, trace)
+        if endpoint is None:
+            if decode_object(admission.raw).get("connection_binding") != CURRENT_CONNECTION:
+                raise ValueError("Discovery requires explicit current-connection permission")
+            bindings = object_value(decode_object(journal.job.data)["bindings"])
+            super().__init__(None, trace, discover_port=str_value(bindings["physical_port_sha256"]))
+        else:
+            super().__init__(endpoint, trace)
 
     def _process_spec(self, child: _Pipe) -> tuple[Callable[..., None], tuple[object, ...]]:
-        return _transaction_worker, (
+        args: tuple[object, ...] = (
             child,
             self._endpoint,
             self._admission,
@@ -339,6 +404,9 @@ class WindowsTransactionWorker(WindowsReadWorker):
             self._transaction.state,
             self._transaction.directory.read(f"state-{self._generation:08d}.json"),
         )
+        if self._recovery is not None:
+            args += (self._recovery,)
+        return _transaction_worker, args
 
     def synchronize(self, handle: int) -> None:
         self._require(handle)
@@ -360,7 +428,9 @@ class WindowsTransactionWorker(WindowsReadWorker):
         self._require(handle)
         if self._endpoint is None or self._generation != self._transaction.state.generation:
             raise ValueError("Return requires the same synchronized deployment worker")
-        expected = return_record(self._admission, self._transaction, self._endpoint)
+        expected = return_record(
+            self._admission, self._transaction, self._endpoint, recovery=self._recovery
+        )
         if self._transaction.directory.read(RETURN_MARKER) != expected:
             raise ValueError("The durable one-attempt return marker differs")
         self._opened = False

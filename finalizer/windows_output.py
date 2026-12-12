@@ -8,6 +8,7 @@ The old NAND Reader's files, executable and 0x0200 profile are not changed.
 from __future__ import annotations
 
 import ctypes
+import json
 import multiprocessing
 import re
 import struct
@@ -32,6 +33,7 @@ from aspex_manager.windows import (
     native_loader,
 )
 from finalizer.output_host import FEATURE_BYTES, MAGIC
+from tools.json_data import decode_object, str_value
 from tools.usb_journal import EventJournal
 from tools.windows_updater import Endpoint, StorageApi, port_key, sha
 
@@ -332,7 +334,7 @@ class _Job:
                 raise OSError("Close finalizer job failed; no further native use")
 
 
-def _worker(pipe: _Pipe, endpoint: Endpoint) -> None:
+def _worker(pipe: _Pipe, endpoint: Endpoint | None) -> None:
     api: _FeatureApi | None = None
     handle: int | None = None
     pending = False
@@ -342,13 +344,18 @@ def _worker(pipe: _Pipe, endpoint: Endpoint) -> None:
         if pipe.recv_bytes(1) != b"O":
             raise OSError("Finalizer worker was not released by its owner")
         api = _FeatureApi()
-        if api.endpoints() != (endpoint,):
+        discovered = endpoint is None
+        endpoints = api.endpoints()
+        if len(endpoints) != 1 or (endpoint is not None and endpoints != (endpoint,)):
             raise OSError("Finalizer endpoint/port changed or is ambiguous")
+        endpoint = endpoints[0]
+        endpoint.validate()
         handle = api.open(endpoint)
         profile = api.profile(handle)
+        profile.require()
         if api.endpoints() != (endpoint,):
             raise OSError("Finalizer USB identity changed during open")
-        pipe.send_bytes(b"0")
+        pipe.send_bytes(b"0" + (_encode_endpoint(endpoint) if discovered else b""))
         while True:
             message = pipe.recv_bytes(FEATURE_BYTES + 1)
             if message == b"C":
@@ -382,15 +389,43 @@ def _worker(pipe: _Pipe, endpoint: Endpoint) -> None:
         pipe.close()
 
 
+def _encode_endpoint(endpoint: Endpoint) -> bytes:
+    endpoint.validate()
+    if not re.match(
+        r"\\\\\?\\hid#vid_1209&pid_0001[&#]", endpoint.path, re.IGNORECASE
+    ) or "0" * 64 in (endpoint.instance_sha256, endpoint.port_sha256):
+        raise ValueError("Exact current finalizer endpoint identity required")
+    raw = json.dumps(asdict(endpoint), sort_keys=True, separators=(",", ":")).encode("ascii")
+    if not 0 < len(raw) <= 4095:
+        raise ValueError("Bounded finalizer endpoint response required")
+    return raw
+
+
+def _decode_endpoint(raw: bytes) -> Endpoint:
+    if not 0 < len(raw) <= 4095:
+        raise ValueError("Bounded finalizer endpoint response required")
+    record = decode_object(raw)
+    if set(record) != {"path", "instance_sha256", "port_sha256"}:
+        raise ValueError("Finalizer endpoint response fields differ")
+    endpoint = Endpoint(
+        *(str_value(record[key]) for key in ("path", "instance_sha256", "port_sha256"))
+    )
+    if raw != _encode_endpoint(endpoint):
+        raise ValueError("Noncanonical finalizer endpoint response")
+    return endpoint
+
+
 class WindowsFeatures:
     """Parent-side Features interface; synchronous native buffers stay in child.
 
-    The caller supplies an existing exact endpoint/port pin and a new durable
-    journal. Neither is permission to load/run a finalizer. No operation retries.
+    The caller supplies a fixed endpoint, or None only after admitting a current
+    connection read kit. Discovery stays in the gated worker. Neither form grants
+    permission to load/run a finalizer. No operation retries.
     """
 
-    def __init__(self, endpoint: Endpoint, journal: EventJournal) -> None:
-        endpoint.validate()
+    def __init__(self, endpoint: Endpoint | None, journal: EventJournal) -> None:
+        if endpoint is not None:
+            endpoint.validate()
         self._owner = threading.get_ident()
         self._journal = journal
         self._pending: bytes | None = None
@@ -417,9 +452,20 @@ class WindowsFeatures:
             self._job.assign(process.pid)
             self._journal.append(
                 "transactions",
-                [{"kind": "finalizer-worker-assigned", "endpoint": asdict(endpoint)}],
+                [
+                    {
+                        "kind": "finalizer-worker-assigned",
+                        "endpoint": asdict(endpoint) if endpoint is not None else None,
+                    }
+                ],
             )
-            self._exchange(b"O", 0, 10000)
+            opened = self._exchange(b"O", 0 if endpoint is not None else None, 10000)
+            self.endpoint = endpoint if endpoint is not None else _decode_endpoint(opened)
+            if endpoint is None:
+                self._journal.append(
+                    "transactions",
+                    [{"kind": "finalizer-current-connection", "endpoint": asdict(self.endpoint)}],
+                )
         except BaseException as error:
             if child is not None:
                 child.close()
@@ -448,9 +494,9 @@ class WindowsFeatures:
         if self._closed or self._failed or threading.get_ident() != self._owner:
             raise OSError("Finalizer worker is closed, failed or has another owner")
 
-    def _exchange(self, message: bytes, expected: int, timeout_ms: int) -> bytes:
+    def _exchange(self, message: bytes, expected: int | None, timeout_ms: int) -> bytes:
         self._require()
-        if not 1 <= timeout_ms <= 10000:
+        if not 1 <= timeout_ms <= 10000 or (expected is None and message != b"O"):
             raise ValueError("A bounded finalizer operation deadline is required")
         assert self._pipe is not None
         try:
@@ -476,7 +522,9 @@ class WindowsFeatures:
                     else "Malformed finalizer worker response"
                 )
             data = result[1:]
-            if len(data) != expected:
+            if (expected is not None and len(data) != expected) or (
+                expected is None and not 0 < len(data) <= 4095
+            ):
                 raise OSError("Short or excess finalizer worker response")
             self._journal.append(
                 "transactions",

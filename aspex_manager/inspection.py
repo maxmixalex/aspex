@@ -30,6 +30,8 @@ ROOT = Path(__file__).resolve().parents[1]
 FULL_INSPECTION = "full-system-inspection"
 SHORT_RETURN = "short-metadata-return"
 PRE_UPDATE_HISTORY = "pre-update-history"
+FIXED_CONNECTION = "fixed"
+CURRENT_CONNECTION = "current-loader-connection"
 HISTORY_SOURCE_BINDING = "maintenance_history_source_sha256"
 PRIOR_SYSTEM_BINDINGS = (
     "prior_system_review_sha256",
@@ -81,7 +83,7 @@ class Selection:
     path: Path
     digest: str
     revision: int
-    port_sha256: str
+    port_sha256: str | None
     raw_sha256: str
     original_sha256: str
     loader_sha256: str | None = None
@@ -89,6 +91,30 @@ class Selection:
     mode: str = FULL_INSPECTION
     prior_system_readback: PriorSystemReadback | None = None
     history_source_sha256: str | None = None
+    connection_binding: str = FIXED_CONNECTION
+
+
+def connection_selection(
+    document: dict[str, object], bindings: dict[str, object]
+) -> tuple[str, str | None]:
+    """Select an explicit connection policy without inventing a device identity."""
+    mode = document.get("connection_binding", FIXED_CONNECTION)
+    if mode == FIXED_CONNECTION:
+        return FIXED_CONNECTION, digest_string(bindings.get("physical_port_sha256"))
+    if mode != CURRENT_CONNECTION:
+        raise ValueError("Unknown reviewed connection binding")
+    if {
+        "physical_port_sha256",
+        "device_instance_sha256",
+        "storage_identity_sha256",
+        "loader_receipt_sha256",
+        "loader_log_sha256",
+    }.intersection(bindings):
+        raise ValueError("Current-loader connection must not also pin a package USB port")
+    if int_value(document.get("revision")) != 17818:
+        raise ValueError("Current-loader connection requires the reviewed Rev17818 loader")
+    digest_string(bindings.get("fixed_updater_loader_sha256"))
+    return CURRENT_CONNECTION, None
 
 
 def load_selection(path: Path, expected_sha256: str) -> Selection:
@@ -157,11 +183,12 @@ def load_selection(path: Path, expected_sha256: str) -> Selection:
         )
     elif prior_names:
         raise ValueError("Prior system evidence belongs only to the explicit short return mode")
+    connection_binding, port = connection_selection(document, bindings)
     return Selection(
         path,
         expected,
         revision,
-        digest_string(bindings.get("physical_port_sha256")),
+        port,
         digest_string(bindings.get("backup_raw_sha256")),
         digest_string(bindings.get("original_sb_sha256")),
         digest_string(bindings["fixed_updater_loader_sha256"])
@@ -171,6 +198,7 @@ def load_selection(path: Path, expected_sha256: str) -> Selection:
         str(mode),
         prior,
         history_source,
+        connection_binding,
     )
 
 
@@ -178,6 +206,13 @@ def validate_loader(
     selected: Selection, receipt: bytes | None, log: bytes | None
 ) -> dict[str, object] | None:
     """Join optional execution evidence to the independent read permit, never issue one."""
+    if selected.connection_binding not in (FIXED_CONNECTION, CURRENT_CONNECTION):
+        raise ValueError("Unknown reviewed connection binding")
+    if selected.connection_binding == CURRENT_CONNECTION:
+        if selected.port_sha256 is not None or selected.loader_sha256 is None:
+            raise ValueError("Current-loader connection requires fresh validated loading results")
+    elif selected.port_sha256 is None:
+        raise ValueError("Legacy fixed connection requires its reviewed port")
     if receipt is None and log is None and selected.loader_sha256 is None:
         return None
     if selected.loader_sha256 is None or receipt is None or log is None:
@@ -185,13 +220,20 @@ def validate_loader(
     if not 0 < len(receipt) <= 65536 or not 0 < len(log) <= MAX_LOADER_LOG:
         raise ValueError("The loading result exceeds its bounded size")
     record = decode_object(receipt)
+    port = (
+        digest_string(record.get("usb_port_sha256"))
+        if selected.connection_binding == CURRENT_CONNECTION
+        else selected.port_sha256
+    )
+    if port == "0" * 64:
+        raise ValueError("A nonzero actual loading connection is required")
     expected: dict[str, object] = {
         "schema": "aspex.fixed-stock-updater-load.v1",
         "status": "rom-transfer-complete-awaiting-storage",
         "sb_sha256": FIXED_UPDATER_SHA256,
         "sb_bytes": FIXED_UPDATER_BYTES,
         "loader_sha256": selected.loader_sha256,
-        "usb_port_sha256": selected.port_sha256,
+        "usb_port_sha256": port,
         "port_scheme": PORT_SCHEME,
         "rom_status_accepted": True,
         "worker_exit_observed": True,
@@ -247,7 +289,7 @@ def validate_loader(
         or results[1].get("updater_cdbs_sent") != 0
         or any(
             event.get("path_sha256") != rom_path
-            or event.get("usb_port_sha256") != selected.port_sha256
+            or event.get("usb_port_sha256") != port
             or event.get("port_scheme") != PORT_SCHEME
             for event in results
         )
@@ -279,6 +321,19 @@ def validate_loader(
     ):
         raise ValueError("The loader log selects another fixed transfer")
     return record
+
+
+def validate_connection(
+    selected: Selection, receipt: bytes | None, log: bytes | None
+) -> tuple[dict[str, object] | None, str]:
+    """Derive this connection only after all fixed-loader and log checks pass."""
+    loaded = validate_loader(selected, receipt, log)
+    if selected.connection_binding == CURRENT_CONNECTION:
+        if loaded is None:
+            raise ValueError("This connection requires its completed fixed-loader results")
+        return loaded, digest_string(loaded["usb_port_sha256"])
+    assert selected.port_sha256 is not None
+    return loaded, selected.port_sha256
 
 
 def open_backup(path: Path, revision: int) -> BackupOwner:
@@ -375,7 +430,7 @@ def run(
     if ownership._RETAINED_DEPLOYMENTS:
         raise OSError("Wait for the retained USB worker to exit before another operation")
     selected = load_selection(path, expected_sha256)
-    loaded = validate_loader(selected, loader_receipt, loader_log)
+    loaded, port = validate_connection(selected, loader_receipt, loader_log)
     require_windows()
     with ExitStack() as owners:
         backup_owner = owners.enter_context(open_backup(backup, selected.revision))
@@ -395,7 +450,7 @@ def run(
                 raise ValueError("The reviewed inspection selection changed before USB")
             backup_owner.check()
             worker_type = WindowsReturnWorker if selected.return_command else WindowsReadWorker
-            worker = worker_type(None, trace, discover_port=selected.port_sha256)
+            worker = worker_type(None, trace, discover_port=port)
             endpoint = worker.endpoints()[0]
             if loaded is not None and endpoint.port_sha256 != loaded["usb_port_sha256"]:
                 raise ValueError("The original updater is not on the loader's physical USB port")
@@ -453,6 +508,7 @@ def run(
                 }
             result.update(
                 selection_sha256=selected.digest,
+                connection_binding=selected.connection_binding,
                 backup_raw_sha256=selected.raw_sha256,
                 original_sb_sha256=selected.original_sha256,
                 revision=selected.revision,

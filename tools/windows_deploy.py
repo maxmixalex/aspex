@@ -21,7 +21,12 @@ from tools.model_deploy_journal import (
 )
 from tools.usb_journal import EventJournal
 from tools.windows_backup import BackupOwner
-from tools.windows_deploy_admission import Admission
+from tools.windows_deploy_admission import (
+    CONNECTION_BINDINGS,
+    CURRENT_CONNECTION,
+    Admission,
+    RecoveryConnection,
+)
 from tools.windows_existing_backup import bind_restore_to_job
 from tools.windows_updater import Endpoint, ReadApi, read_command
 from tools.windows_updater_transaction import (
@@ -116,6 +121,8 @@ class Host:
         trace: EventJournal,
         journal: Journal | None = None,
         transaction: TransactionApi | None = None,
+        *,
+        opened_handle: int | None = None,
     ) -> None:
         self.api, self.endpoint, self.bindings = api, endpoint, bindings
         self.check_backup, self.trace, self.journal, self.transaction = (
@@ -127,13 +134,14 @@ class Host:
         self.last_response = b""
         self.log: dict[str, object] = {"schema": "aspex.windows.physical-deployment.v1"}
         self.compact, self.delay = True, 0.0
-        self.handle: int | None = None
+        self.handle: int | None = opened_handle
         self.failed = self.close_failed = False
         try:
             self.check_backup()
             if api.endpoints() != (endpoint,):
                 raise OSError("Exactly one admitted updater required")
-            self.handle = api.open(endpoint)
+            if self.handle is None:
+                self.handle = api.open(endpoint)
             self.check()
         except BaseException:
             self.failed = True
@@ -214,7 +222,7 @@ def _backup(
 
 
 def prepare(
-    endpoint: Endpoint,
+    endpoint: Endpoint | None,
     admission: Admission,
     bindings: dict[str, str],
     base: bytes,
@@ -229,7 +237,7 @@ def prepare(
     loader_log: bytes | None = None,
 ) -> dict[str, object]:
     selected = admission.inspect(endpoint, bindings)
-    admission.loader_evidence(endpoint, bindings, loader_receipt, loader_log)
+    loaded = admission.loader_evidence(endpoint, bindings, loader_receipt, loader_log)
     if selected["operation"] != "inspect-system-replicas" or "job_sha256" in selected:
         raise ValueError("Separate read admission required")
     if sha(base) != bindings["base_sha256"] or sha(target) != bindings["target_sha256"]:
@@ -251,26 +259,48 @@ def prepare(
     )
     if not 0 < span <= MAX_SPAN:
         raise ValueError("Unsupported system span")
-    saved = _backup(backup, selected, bindings)
-    check = restoration_guard(
-        backup,
-        restore_archive,
-        decode_object(proof.image_receipt) if restored_span is not None else None,
-        bindings,
-        finalizer=finalizer_installation(proof),
-        expected_span_bytes=(
-            int_value(saved.get("restore_span_bytes", selected.get("restore_span_bytes")))
-            if restored_span is not None
-            else None
-        ),
-    )
-    worker = WindowsReadWorker(endpoint, trace)
+    worker: WindowsReadWorker | None = None
+    host: Host | None = None
+    opened: int | None = None
     try:
-        host = Host(endpoint, worker, bindings, check, trace)
-    except BaseException:
-        worker.abort()
-        raise
-    try:
+        if selected.get("connection_binding") == CURRENT_CONNECTION:
+            if endpoint is not None or loaded is None or CONNECTION_BINDINGS.intersection(bindings):
+                raise ValueError("A new connection must be discovered from its Loader result")
+            assert loader_receipt is not None and loader_log is not None
+            worker = WindowsReadWorker(
+                None, trace, discover_port=str_value(loaded["usb_port_sha256"])
+            )
+            endpoint = worker.endpoints()[0]
+            opened = worker.open(endpoint)
+            bindings = {
+                **bindings,
+                "physical_port_sha256": endpoint.port_sha256,
+                "device_instance_sha256": endpoint.instance_sha256,
+                "storage_identity_sha256": sha(worker.identity(opened)),
+                "loader_receipt_sha256": sha(loader_receipt),
+                "loader_log_sha256": sha(loader_log),
+            }
+            selected = admission.inspect(endpoint, bindings)
+            admission.loader_evidence(endpoint, bindings, loader_receipt, loader_log)
+        assert endpoint is not None
+        saved = _backup(backup, selected, bindings)
+        check = restoration_guard(
+            backup,
+            restore_archive,
+            decode_object(proof.image_receipt) if restored_span is not None else None,
+            bindings,
+            finalizer=finalizer_installation(proof),
+            expected_span_bytes=(
+                int_value(saved.get("restore_span_bytes", selected.get("restore_span_bytes")))
+                if restored_span is not None
+                else None
+            ),
+        )
+        if worker is None:
+            worker = WindowsReadWorker(endpoint, trace)
+        # Transfer ownership once; Host closes this handle on any construction failure.
+        transferred, opened = opened, None
+        host = Host(endpoint, worker, bindings, check, trace, opened_handle=transferred)
         table, before = inventory(host, span)
         bind_restore_to_job(saved, table, span)
         journal = Journal.create(
@@ -289,7 +319,13 @@ def prepare(
         )
         host.finish()
     finally:
-        host.close()
+        if host is not None:
+            host.close()
+        elif worker is not None:
+            if opened is not None:
+                worker.close(opened)
+            else:
+                worker.abort()
     check()
     result = {
         "schema": "aspex.windows.deployment-prepared.v1",
@@ -305,7 +341,7 @@ def prepare(
 
 
 def deploy(
-    endpoint: Endpoint,
+    endpoint: Endpoint | None,
     admission: Admission,
     journal: Journal,
     backup: BackupOwner,
@@ -315,14 +351,52 @@ def deploy(
     loader_receipt: bytes | None = None,
     loader_log: bytes | None = None,
 ) -> dict[str, object]:
+    """Continue only the original explicitly bound connection."""
+    return _deploy(
+        endpoint,
+        admission,
+        journal,
+        backup,
+        trace,
+        restore_archive=restore_archive,
+        loader_receipt=loader_receipt,
+        loader_log=loader_log,
+    )
+
+
+def _deploy(
+    endpoint: Endpoint | None,
+    admission: Admission,
+    journal: Journal,
+    backup: BackupOwner,
+    trace: EventJournal,
+    *,
+    restore_archive: RestoreArchive | None = None,
+    loader_receipt: bytes | None = None,
+    loader_log: bytes | None = None,
+    recovery: RecoveryConnection | None = None,
+    recovery_directory: JournalDirectory | None = None,
+) -> dict[str, object]:
     if RETURN_MARKER in journal.directory.names():
         raise ValueError(
             "A return attempt is already reserved for this operation; do not repeat it. "
             "Keep the transaction and confirm the calculator state."
         )
-    admission.deployment(endpoint, journal.job)
     document = decode_object(journal.job.data)
-    bindings = {key: str_value(value) for key, value in object_value(document["bindings"]).items()}
+    if recovery is None:
+        admission.deployment(endpoint, journal.job)
+        bindings = {
+            key: str_value(value) for key, value in object_value(document["bindings"]).items()
+        }
+    else:
+        if endpoint != recovery.endpoint or recovery_directory is None:
+            raise ValueError("Explicit recovery requires its retained new-session output")
+        bindings = recovery.check_start(
+            admission,
+            journal.job,
+            journal.state,
+            journal.directory.read(f"state-{journal.state.generation:08d}.json"),
+        )
     selected = admission.inspect(endpoint, bindings)
     loaded = admission.loader_evidence(endpoint, bindings, loader_receipt, loader_log)
     saved = _backup(backup, selected, bindings)
@@ -343,8 +417,26 @@ def deploy(
         ),
     )
     bind_restore_to_job(saved, journal.job.table, len(journal.job.desired))
-    worker = WindowsTransactionWorker(endpoint, trace, admission, journal)
+    if recovery is not None:
+        assert recovery_directory is not None
+        if journal.directory.read("job.json") != journal.job.data:
+            raise ValueError("The retained original recovery job changed")
+        recovery.check_start(
+            admission,
+            journal.job,
+            journal.state,
+            journal.directory.read(f"state-{journal.state.generation:08d}.json"),
+        )
+        recovery_directory.publish("recovery-session.json", recovery.raw)
+        worker = WindowsTransactionWorker(endpoint, trace, admission, journal, recovery=recovery)
+    else:
+        worker = WindowsTransactionWorker(endpoint, trace, admission, journal)
     try:
+        endpoint = worker.endpoints()[0]
+        if recovery is None:
+            admission.deployment(endpoint, journal.job)
+        elif endpoint != recovery.endpoint:
+            raise ValueError("Recovered worker endpoint changed")
         host = Host(endpoint, worker, bindings, check, trace, journal, worker)
     except BaseException:
         worker.abort()
@@ -357,7 +449,7 @@ def deploy(
         if selected.get("return_command") == "c031":
             if loaded is None:
                 raise ValueError("The completed deployment lacks its actual fixed-loader result")
-            marker = return_record(admission, journal, endpoint)
+            marker = return_record(admission, journal, endpoint, recovery=recovery)
             journal.directory.publish(RETURN_MARKER, marker)
             host.check()
             request = {
@@ -403,6 +495,62 @@ def deploy(
         "original_system_restart_observed": False,
         "user_data_drive_writes": False,
         **returned,
+        **({"recovery_session_sha256": sha(recovery.raw)} if recovery is not None else {}),
     }
     trace.append("transactions", [result])
     return result
+
+
+def recover(
+    admission: Admission,
+    journal: Journal,
+    backup: BackupOwner,
+    trace: EventJournal,
+    session_directory: JournalDirectory,
+    *,
+    restore_archive: RestoreArchive | None = None,
+    loader_receipt: bytes,
+    loader_log: bytes,
+) -> dict[str, object]:
+    """Explicitly recover the same durable plan on a newly validated connection."""
+    if RETURN_MARKER in journal.directory.names():
+        raise ValueError("A return attempt is already reserved; do not reopen this operation")
+    admission.deployment(None, journal.job)
+    document = decode_object(journal.job.data)
+    bindings = {
+        key: str_value(value)
+        for key, value in object_value(document["bindings"]).items()
+        if key not in CONNECTION_BINDINGS
+    }
+    if decode_object(admission.raw).get("connection_binding") != CURRENT_CONNECTION:
+        raise ValueError("This package does not authorize current-connection recovery")
+    loaded = admission.loader_evidence(None, bindings, loader_receipt, loader_log)
+    assert loaded is not None
+    backup.check()
+    discovery = WindowsReadWorker(None, trace, discover_port=str_value(loaded["usb_port_sha256"]))
+    handle: int | None = None
+    try:
+        endpoint = discovery.endpoints()[0]
+        handle = discovery.open(endpoint)
+        identity = discovery.identity(handle)
+        connection = RecoveryConnection.create(
+            admission, journal, endpoint, identity, loader_receipt, loader_log
+        )
+    finally:
+        if handle is None:
+            discovery.abort()
+        else:
+            discovery.close(handle)
+    backup.check()
+    return _deploy(
+        endpoint,
+        admission,
+        journal,
+        backup,
+        trace,
+        restore_archive=restore_archive,
+        loader_receipt=loader_receipt,
+        loader_log=loader_log,
+        recovery=connection,
+        recovery_directory=session_directory,
+    )

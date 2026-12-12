@@ -19,8 +19,8 @@ from tools.model_deploy_journal import MAX_SPAN, Journal, TargetProof, canonical
 from tools.usb_journal import EventJournal
 from tools.windows_archive import ArchiveOwner
 from tools.windows_backup import BackupOwner
-from tools.windows_deploy import deploy, prepare
-from tools.windows_deploy_admission import Admission
+from tools.windows_deploy import deploy, prepare, recover
+from tools.windows_deploy_admission import CONNECTION_BINDINGS, CURRENT_CONNECTION, Admission
 from tools.windows_existing_backup import ExistingBackupOwner
 from tools.windows_transaction_directory import WindowsDirectory, require_windows
 from tools.windows_updater import Endpoint
@@ -33,24 +33,35 @@ class LoaderInputs(TypedDict, total=False):
     loader_log: bytes
 
 
+class RecoveryInputs(TypedDict, total=False):
+    recover_connection: bool
+
+
 def reviewed_selection(
     config: Path, admission_path: Path, admission_sha256: str
-) -> tuple[dict[str, object], Endpoint, dict[str, str], Admission, dict[str, object]]:
+) -> tuple[dict[str, object], Endpoint | None, dict[str, str], Admission, dict[str, object]]:
     """Validate the existing local inputs; no device, worker or backup is opened."""
     document = decode_object(bounded_file(config, 65536))
     if document.get("schema") != "aspex.windows.deployment-input.v1":
         raise ValueError("Reviewed Windows input required")
-    device = object_value(document.get("endpoint"))
-    endpoint = Endpoint(
-        str_value(device.get("path")),
-        str_value(device.get("instance_sha256")),
-        str_value(device.get("port_sha256")),
-    )
+    device = document.get("endpoint")
+    endpoint = None
+    if device is not None:
+        fields = object_value(device)
+        endpoint = Endpoint(
+            str_value(fields.get("path")),
+            str_value(fields.get("instance_sha256")),
+            str_value(fields.get("port_sha256")),
+        )
     bindings = {
         key: str_value(value) for key, value in object_value(document.get("bindings")).items()
     }
     admission = Admission(bounded_file(admission_path, 65536), admission_sha256)
     selected = admission.inspect(endpoint, bindings)
+    if selected.get("connection_binding") == CURRENT_CONNECTION and (
+        device is not None or CONNECTION_BINDINGS.intersection(bindings)
+    ):
+        raise ValueError("A current-connection package must not preselect a storage endpoint")
     return document, endpoint, bindings, admission, selected
 
 
@@ -68,6 +79,7 @@ def run(
     restoration_selection: dict[str, str] | None = None,
     loader_receipt: bytes | None = None,
     loader_log: bytes | None = None,
+    recover_connection: bool = False,
 ) -> dict[str, object]:
     if ownership._RETAINED_DEPLOYMENTS:
         raise OSError(
@@ -76,6 +88,10 @@ def run(
     document, endpoint, bindings, admission, selected = reviewed_selection(
         config, admission_path, admission_sha256
     )
+    if recover_connection and (
+        job_sha256 is None or selected.get("connection_binding") != CURRENT_CONNECTION
+    ):
+        raise ValueError("Explicit connection recovery requires its current-scope immutable job")
     loaded = admission.loader_evidence(endpoint, bindings, loader_receipt, loader_log)
     loading: LoaderInputs = {}
     if loaded is not None:
@@ -116,7 +132,7 @@ def run(
                         "kind": "fixed-loader-evidence",
                         "receipt_sha256": sha(loader_receipt),
                         "log_sha256": sha(loader_log),
-                        "physical_port_sha256": endpoint.port_sha256,
+                        "physical_port_sha256": loaded["usb_port_sha256"],
                         "ram_session_nonce_proven": False,
                         "uninterrupted_connection_required": True,
                     }
@@ -147,6 +163,16 @@ def run(
                     **loading,
                 )
             else:
+                if selected.get("connection_binding") == CURRENT_CONNECTION:
+                    saved_job = directory.read("job.json")
+                    if sha(saved_job) != job_sha256:
+                        raise ValueError("Saved transaction differs from its explicit identity")
+                    bindings = {
+                        key: str_value(value)
+                        for key, value in object_value(decode_object(saved_job)["bindings"]).items()
+                    }
+                    if not recover_connection:
+                        admission.loader_evidence(None, bindings, loader_receipt, loader_log)
                 journal = Journal.load(
                     directory, base, target, bindings, job_sha256, context="windows"
                 )
@@ -157,15 +183,28 @@ def run(
                     raise ValueError(
                         "Saved transaction differs from the reopened terminal restoration proof"
                     )
-                result = deploy(
-                    endpoint,
-                    admission,
-                    journal,
-                    backup,
-                    trace,
-                    restore_archive=archive,
-                    **loading,
-                )
+                if recover_connection:
+                    assert loader_receipt is not None and loader_log is not None
+                    result = recover(
+                        admission,
+                        journal,
+                        backup,
+                        trace,
+                        trace_owner,
+                        restore_archive=archive,
+                        loader_receipt=loader_receipt,
+                        loader_log=loader_log,
+                    )
+                else:
+                    result = deploy(
+                        endpoint,
+                        admission,
+                        journal,
+                        backup,
+                        trace,
+                        restore_archive=archive,
+                        **loading,
+                    )
         except UnconfirmedWorkerExitError as error:
             # The operation thread retains every owner until it can observe
             # the actual child exit; a timeout alone never releases these.
@@ -185,7 +224,7 @@ def run(
                 "log_sha256": sha(loader_log),
                 "loader_sha256": loaded["loader_sha256"],
                 "fixed_updater_sb_sha256": loaded["sb_sha256"],
-                "physical_port_sha256": endpoint.port_sha256,
+                "physical_port_sha256": loaded["usb_port_sha256"],
                 "ram_session_nonce_proven": False,
                 "uninterrupted_connection_required": True,
                 "grants_permission": False,

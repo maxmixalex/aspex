@@ -223,7 +223,7 @@ def parser() -> argparse.ArgumentParser:
         recovery_parser.add_argument("--backup", type=Path, required=True)
         if name == "finalizer-continue":
             recovery_parser.add_argument("--out", type=Path, required=True)
-    for operation in ("updater-prepare", "updater-deploy"):
+    for operation in ("updater-prepare", "updater-deploy", "updater-recover"):
         updater_parser = commands.add_parser(
             operation, help="execute an independently reviewed physical updater transaction"
         )
@@ -237,8 +237,9 @@ def parser() -> argparse.ArgumentParser:
             "--loader-results",
             type=Path,
             help="explicit completed Loader run folder from this uninterrupted USB connection",
+            required=operation == "updater-recover",
         )
-        if operation == "updater-deploy":
+        if operation != "updater-prepare":
             updater_parser.add_argument("--job-sha256", required=True)
     restore_parser = commands.add_parser(
         "restore", help="restore selected Program sources from a backup"
@@ -449,12 +450,12 @@ def main(argv: list[str] | None = None) -> int:
                 raise
             print_json(result)
             return 0
-        if args.command in ("updater-prepare", "updater-deploy"):
+        if args.command in ("updater-prepare", "updater-deploy", "updater-recover"):
             if args.model:
                 raise ValueError(
                     "The Windows updater requires the separately admitted physical device; omit --model"
                 )
-            from aspex_manager.deployment import LoaderInputs, run
+            from aspex_manager.deployment import LoaderInputs, RecoveryInputs, run
             from aspex_manager.inspection import MAX_LOADER_LOG
             from aspex_manager.recovery import bounded_file
 
@@ -471,6 +472,9 @@ def main(argv: list[str] | None = None) -> int:
             from aspex_manager.original_data_backup import wait_for_retained_exit
             from finalizer.windows_output import UnconfirmedWorkerExitError
 
+            recovery: RecoveryInputs = (
+                {"recover_connection": True} if args.command == "updater-recover" else {}
+            )
             try:
                 result = run(
                     args.config,
@@ -481,6 +485,7 @@ def main(argv: list[str] | None = None) -> int:
                     args.trace,
                     job_sha256=getattr(args, "job_sha256", None),
                     **loading,
+                    **recovery,
                 )
             except UnconfirmedWorkerExitError as error:
                 wait_for_retained_exit(error)

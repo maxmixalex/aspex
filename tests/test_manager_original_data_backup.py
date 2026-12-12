@@ -97,6 +97,7 @@ class Worker(FakeStorage):
     def __init__(self, events: list[str]) -> None:
         super().__init__()
         selected, _, _ = evidence()
+        assert selected.port_sha256 is not None
         self.devices = (replace(ENDPOINT, port_sha256=selected.port_sha256),)
         self.events = events
         self._closed = False

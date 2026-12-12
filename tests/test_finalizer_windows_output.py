@@ -13,7 +13,7 @@ import sys
 import tempfile
 import unittest
 import zlib
-from dataclasses import replace
+from dataclasses import asdict, replace
 from multiprocessing.connection import Connection
 from pathlib import Path
 from typing import cast
@@ -25,6 +25,8 @@ from finalizer.windows_output import (
     Profile,
     WindowsFeatures,
     _BasicLimits,
+    _decode_endpoint,
+    _encode_endpoint,
     _Job,
     _JobLimits,
     _worker,
@@ -118,6 +120,7 @@ class FakePipe:
         self.job, self.process = job, process
         self.sent: list[bytes] = []
         self.response = b""
+        self.open_payload = b""
         self.pending = b""
         self.timeout = b""
         self.short = False
@@ -129,7 +132,7 @@ class FakePipe:
         assert self.job.assigned, "No gate or native operation before job assignment"
         self.sent.append(data)
         if data == b"O":
-            self.response = b"0"
+            self.response = b"0" + self.open_payload
         elif data[:1] == b"S":
             self.pending = data[1:]
             self.response = b"0"
@@ -168,6 +171,7 @@ class ChildPipe:
 
 class FakeContext:
     def __init__(self) -> None:
+        self.expected_endpoint: Endpoint | None = ENDPOINT
         self.process = FakeProcess()
         self.job = FakeJob(self.process)
         self.parent = FakePipe(self.job, self.process)
@@ -182,7 +186,7 @@ class FakeContext:
     def make_process(
         self, *, target: object, args: tuple[object, ...], daemon: bool
     ) -> FakeProcess:
-        assert target == _worker and args == (self.child, ENDPOINT) and daemon
+        assert target == _worker and args == (self.child, self.expected_endpoint) and daemon
         return self.process
 
 
@@ -390,6 +394,68 @@ class SupervisorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             output.set_report(3, 1, request(1, 1))
 
+    def connect_current(self) -> WindowsFeatures:
+        self.context.expected_endpoint = None
+        self.context.parent.open_payload = _encode_endpoint(ENDPOINT)
+        output = WindowsFeatures(None, self.journal)
+        self.addCleanup(output.close)
+        return output
+
+    def test_current_connection_is_returned_by_gated_worker_and_stop_still_closes(self) -> None:
+        output = self.connect_current()
+        self.assertEqual(output.endpoint, ENDPOINT)
+        self.assertIn(
+            {"kind": "finalizer-current-connection", "endpoint": asdict(ENDPOINT)}, self.records()
+        )
+        self.assertEqual(OutputSession(output).exchange(3), b"")
+        self.assertTrue(self.context.process.closed)
+        self.assertEqual(self.records()[-1], {"kind": "finalizer-worker-closed", "exit_code": 0})
+
+    def test_current_endpoint_response_is_exact_bounded_and_canonical(self) -> None:
+        valid = _encode_endpoint(ENDPOINT)
+        self.assertEqual(_decode_endpoint(valid), ENDPOINT)
+        malformed = [
+            b"",
+            b"x" * 4096,
+            b"{}",
+            b"[]",
+            valid + b" ",
+            valid[:-1] + b',"path":"duplicate"}',
+        ]
+        for field, value in (
+            ("path", True),
+            ("path", r"\\?\disk#foreign"),
+            ("instance_sha256", "0" * 64),
+            ("port_sha256", "g" * 64),
+            ("extra", "x"),
+        ):
+            malformed.append(json.dumps({**asdict(ENDPOINT), field: value}).encode())
+        for raw in malformed:
+            with self.subTest(raw=raw[:100]), self.assertRaises((ValueError, TypeError)):
+                _decode_endpoint(raw)
+        self.context.expected_endpoint = None
+        self.context.parent.open_payload = b"{}"
+        with self.assertRaises(ValueError):
+            WindowsFeatures(None, self.journal)
+        self.assertTrue(self.context.process.closed)
+        self.assertEqual(self.context.parent.sent, [b"O"])
+
+    def test_current_unknown_exit_retains_owner_and_never_reopens(self) -> None:
+        output = self.connect_current()
+        self.context.process.stubborn = True
+        self.context.parent.timeout = b"G"
+        with self.assertRaisesRegex(OSError, "has not exited"):
+            OutputSession(output).exchange(3)
+        commands = list(self.context.parent.sent)
+        self.assertFalse(output.confirm_exit())
+        with self.assertRaises(OSError):
+            output.set_report(3, 1, request(1))
+        self.assertEqual(commands, self.context.parent.sent)
+        self.assertFalse(output._closed)
+        self.context.process.alive, self.context.process.exitcode = False, -9
+        self.assertTrue(output.confirm_exit())
+        self.assertNotIn("finalizer-worker-closed", [row["kind"] for row in self.records()])
+
 
 class WorkerPipe:
     def __init__(self, messages: list[bytes]) -> None:
@@ -475,6 +541,57 @@ class WorkerTests(unittest.TestCase):
             _worker(cast(Connection, WorkerPipe([b"O", b"G"])), ENDPOINT)
         self.assertNotIn("get", api.calls)
         self.assertEqual(api.calls[-1], "close")
+
+    def test_current_discovery_rejects_zero_or_two_before_open(self) -> None:
+        for endpoints in ((), (ENDPOINT, replace(ENDPOINT, port_sha256="c" * 64))):
+            api = WorkerApi()
+            pipe = WorkerPipe([b"O"])
+            with (
+                self.subTest(endpoints=endpoints),
+                patch("finalizer.windows_output._FeatureApi", return_value=api),
+                patch.object(api, "endpoints", return_value=endpoints),
+                self.assertRaises(SystemExit),
+            ):
+                _worker(cast(Connection, pipe), None)
+            self.assertNotIn("open", api.calls)
+            self.assertNotIn("set", api.calls)
+            self.assertTrue(pipe.responses[0].startswith(b"1"))
+
+    def test_current_discovery_opens_one_profile_and_reports_actual_endpoint(self) -> None:
+        api = WorkerApi()
+        pipe = WorkerPipe([b"O", b"S" + request(1), b"G", b"C"])
+        with patch("finalizer.windows_output._FeatureApi", return_value=api):
+            _worker(cast(Connection, pipe), None)
+        self.assertEqual(
+            pipe.responses,
+            [b"0" + _encode_endpoint(ENDPOINT), b"0", b"0" + reply(request(1)), b"0"],
+        )
+        self.assertEqual(api.calls.count("open"), 1)
+        self.assertEqual(api.calls.count("close"), 1)
+
+    def test_current_bad_profile_or_changed_endpoint_rejects_before_features(self) -> None:
+        for changed in (False, True):
+            api = WorkerApi()
+            pipe = WorkerPipe([b"O", b"S" + request(1)])
+            with (
+                self.subTest(changed=changed),
+                patch("finalizer.windows_output._FeatureApi", return_value=api),
+                patch.object(
+                    api,
+                    "endpoints",
+                    side_effect=[(ENDPOINT,), ()] if changed else None,
+                    return_value=(ENDPOINT,),
+                ),
+                patch.object(
+                    api,
+                    "profile",
+                    return_value=PROFILE if changed else replace(PROFILE, usage=(1, 2)),
+                ),
+                self.assertRaises(SystemExit),
+            ):
+                _worker(cast(Connection, pipe), None)
+            self.assertNotIn("set", api.calls)
+            self.assertEqual(api.calls.count("close"), 1)
 
 
 def _wait_for_job_owner(pipe: Connection) -> None:

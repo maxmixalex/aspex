@@ -18,6 +18,7 @@ from tools.model_deploy_journal import MAX_SPAN, TargetProof, canonical, sha, va
 from tools.platform_image import RECIPE_BOOTSTRAP, RECIPE_CANDIDATE, RECIPE_RUNTIME, RECIPE_SOURCE
 from tools.platform_image import validate as validate_recipe
 from tools.windows_backup import digest_string
+from tools.windows_deploy_admission import CURRENT_CONNECTION
 
 MAX_PLATFORM_BYTES = 64 * 1024 * 1024
 MAX_UNPACKED_BYTES = 256 * 1024 * 1024
@@ -32,7 +33,12 @@ def original_input(backup: Path, revision: int) -> bytes:
 
 
 def saved_base(
-    raw: bytes, bindings: dict[str, str], revision: int, *, expected_sha256: str | None = None
+    raw: bytes,
+    bindings: dict[str, str],
+    revision: int,
+    *,
+    expected_sha256: str | None = None,
+    connection_binding: str = "fixed",
 ) -> bytes:
     """Select retained actual bytes by the independent base binding, never replica majority."""
     if not 0 < len(raw) <= 1024 * 1024:
@@ -41,12 +47,28 @@ def saved_base(
     digest_string(expected)
     result = decode_object(raw)
     endpoint = object_value(result.get("endpoint"))
+    if connection_binding == CURRENT_CONNECTION:
+        if sha(raw) != digest_string(bindings.get("saved_inspection_sha256")):
+            raise ValueError("Saved inspection differs from its independent historical binding")
+        for value in (
+            endpoint.get("instance_sha256"),
+            endpoint.get("port_sha256"),
+            result.get("storage_identity_sha256"),
+        ):
+            if digest_string(value) == "0" * 64:
+                raise ValueError("Saved inspection has an unknown acquisition identity")
+    elif connection_binding == "fixed":
+        if (
+            endpoint.get("instance_sha256") != bindings["device_instance_sha256"]
+            or endpoint.get("port_sha256") != bindings["physical_port_sha256"]
+            or result.get("storage_identity_sha256") != bindings["storage_identity_sha256"]
+        ):
+            raise ValueError("Saved system inspection selects different device, storage or backup")
+    else:
+        raise ValueError("Unknown saved-inspection connection scope")
     if (
         result.get("schema") != "aspex.windows.original-updater-inspection.v1"
         or result.get("revision") != revision
-        or endpoint.get("instance_sha256") != bindings["device_instance_sha256"]
-        or endpoint.get("port_sha256") != bindings["physical_port_sha256"]
-        or result.get("storage_identity_sha256") != bindings["storage_identity_sha256"]
         or result.get("backup_raw_sha256") != bindings["backup_raw_sha256"]
     ):
         raise ValueError("Saved system inspection selects different device, storage or backup")
@@ -108,6 +130,7 @@ def prepare(
             bindings,
             revision,
             expected_sha256=load_profile(revision)["original_sb_sha256"],
+            connection_binding=str_value(selected.get("connection_binding", "fixed")),
         )
         if not check(original, revision=revision)["exact_original_image"]:
             raise ValueError("Saved system read is not the exact original firmware")
@@ -116,7 +139,12 @@ def prepare(
     base = original
     if sha(base) != bindings["base_sha256"]:
         if inspection_result is not None:
-            base = saved_base(inspection_result, bindings, revision)
+            base = saved_base(
+                inspection_result,
+                bindings,
+                revision,
+                connection_binding=str_value(selected.get("connection_binding", "fixed")),
+            )
         else:
             base = bounded_file(Path(str_value(document.get("base_image"))), MAX_SPAN)
             if sha(base) != bindings["base_sha256"]:

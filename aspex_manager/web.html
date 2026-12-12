@@ -442,6 +442,9 @@ footer{padding:0 18px 22px}
 <h3 data-en="Install or continue" data-zh="安装或继续" >安装或继续</h3>
 <p data-en="After preparation, open the package containing the separate review for this saved operation." data-zh="准备完成后，请使用含有本次操作独立审核文件的安装包继续。" class="muted">准备完成后，请使用含有本次操作独立审核文件的安装包继续。</p>
 <button data-en="Install, update or continue" data-zh="安装、更新或继续" type="button" onclick="updater(&#x27;updater-deploy&#x27;)" class="updater-action">安装、更新或继续</button>
+<button data-en="Recover on this connection" data-zh="在本次连接上恢复" type="button" onclick="updater(&#x27;updater-recover&#x27;)" class="updater-action">在本次连接上恢复</button>
+<p class="note" data-en="After an interruption or reconnection, keep the saved operation and select this connection's completed loading results. Recovery checks all system copies before continuing the same plan; it does not repeat a return request." data-zh="中断或重新连接后，请保留原操作记录，并选择本次连接已完成的加载结果。恢复会先完整检查系统副本，再继续原计划；不会重复返回请求。">中断或重新连接后，请保留原操作记录，并选择本次连接已完成的加载结果。恢复会先完整检查系统副本，再继续原计划；不会重复返回请求。</p>
+
 </div>
 </div>
 </div>
@@ -527,6 +530,8 @@ footer{padding:0 18px 22px}
 <div class="row" style="margin-top:14px">
 <button data-en="Prepare stock restoration" data-zh="准备原厂恢复" type="button" onclick="updater(&#x27;restoration-prepare&#x27;)" class="updater-action">准备原厂恢复</button>
 <button data-en="Start or continue factory restoration" data-zh="开始或继续恢复原厂" type="button" onclick="updater(&#x27;restoration-deploy&#x27;)" class="updater-action">开始或继续恢复原厂</button>
+<button data-en="Recover factory restoration on this connection" data-zh="在本次连接上继续原厂恢复" type="button" onclick="updater(&#x27;restoration-recover&#x27;)" class="updater-action">在本次连接上继续原厂恢复</button>
+
 </div>
 <p data-en="Restoration rechecks the original firmware, completed uninstall results and complete backups. It can proceed only with a matching independent review for this operation. Physical-device acceptance is still pending." data-zh="恢复前会重新核对原厂固件、已完成的卸载结果和完整备份。只有针对本次操作的独立审核文件匹配时才能继续；真实设备验收仍未完成。" class="notice">恢复前会重新核对原厂固件、已完成的卸载结果和完整备份。只有针对本次操作的独立审核文件匹配时才能继续；真实设备验收仍未完成。</p>
 </section>
@@ -620,9 +625,9 @@ const TASKS={
   'finalizer-verify':['Verify saved removal evidence','验证已保存的卸载证据'],'finalizer-continue':['Prepare continuation package','准备继续包'],
   'platform-prepare':['Prepare installation files locally','在电脑上准备安装文件'],
   'uninstall-program-select':['Select reviewed uninstall program','选择已审核的卸载程序'],
-  'updater-prepare':['Check and prepare installation','检查并准备安装'],'updater-deploy':['Install, update or continue','安装、更新或继续'],
+  'updater-prepare':['Check and prepare installation','检查并准备安装'],'updater-deploy':['Install, update or continue','安装、更新或继续'],'updater-recover':['Recover on this connection','在本次连接上恢复'],
   'updater-new':['Prepare a new operation','准备新操作'],'updater-select':['Open a saved operation','打开已保存的操作'],'updater-inspect':['Check the factory update program','检查原厂更新程序'],
-  'restoration-prepare':['Prepare stock restoration','准备原厂恢复'],'restoration-deploy':['Start or continue factory restoration','开始或继续恢复原厂'],
+  'restoration-prepare':['Prepare stock restoration','准备原厂恢复'],'restoration-deploy':['Start or continue factory restoration','开始或继续恢复原厂'],'restoration-recover':['Recover factory restoration on this connection','在本次连接上继续原厂恢复'],
   'manage':['Manage application or Runtime','管理应用或 Runtime'],'power-off':['Save and power off','保存并关机'],
   'restart':['Save and restart','保存并重启'],'worker-check':['Observe USB worker exit','观察 USB 进程退出']
 };
@@ -636,11 +641,11 @@ const PHASES={
   'finalizer-verify':'正在重新核对映像、备份与保存的 USB 结果记录。','finalizer-continue':'正在准备不可变继续包。',
   'platform-prepare':'正在核对公开平台包和原始系统文件，并重建已审核的安装映像；不连接设备。',
   'updater-prepare':'正在验证安装包和备份，并读取设备系统副本。',
-  'updater-deploy':'正在安装或继续上次操作，并读回检查。请保持连接。',
+  'updater-deploy':'正在安装或继续上次操作，并读回检查。请保持连接。','updater-recover':'正在核对本次加载结果、原备份与全部系统副本，再恢复原计划。请保持连接。',
   'updater-select':'正在打开已保存的操作；继续前仍会检查匹配的安装审核文件。',
   'updater-inspect':'正在核对原始备份和已选检查任务。请保持连接。',
   'restoration-prepare':'正在核对卸载结果、完整归档和精确原厂目标，并准备恢复事务。',
-  'restoration-deploy':'正在按审定的恢复操作返回原厂系统。请保持连接。',
+  'restoration-deploy':'正在按审定的恢复操作返回原厂系统。请保持连接。','restoration-recover':'正在核对新连接与全部系统副本，再继续原厂恢复。请保持连接。',
   'manage':'正在执行所选管理流程。实体模式只准备管理程序。',
   'power-off':'正在等待原厂系统保存工作区并关机。','restart':'正在保存原厂系统状态并重启。'
 };
@@ -695,7 +700,7 @@ function completedMessage(action){
   if(action==='updater-select')return choose('The saved operation is selected. A matching installation review is checked before continuing.','已打开保存的操作，继续前仍会检查匹配的安装审核文件。');
   if(action==='updater-inspect')return choose('Host reading has finished. Keep the calculator connected and preserve all files for the separately reviewed return procedure. This does not establish safe disconnection.','主机读取已结束。请保持计算器连接并保留全部文件，等待单独审定的返回流程；这不代表可以安全拔线。');
   if(action==='updater-prepare'||action==='restoration-prepare')return choose('Checks are complete and this operation is saved. Use its matching installation review to continue.','检查已结束，本次操作已保存。请使用与它匹配的安装审核文件继续。');
-  if(action==='updater-deploy'||action==='restoration-deploy')return choose('The saved operation has finished. Retain the backups and records; normal stock restart and safe disconnection require separate confirmation.','本次操作已结束。请保留备份与记录；原厂正常重启与安全断开仍须单独确认。');
+  if(['updater-deploy','updater-recover','restoration-deploy','restoration-recover'].includes(action))return choose('The saved operation has finished. Retain the backups and records; normal stock restart and safe disconnection require separate confirmation.','本次操作已结束。请保留备份与记录；原厂正常重启与安全断开仍须单独确认。');
   if(action==='lifecycle-select')return choose('The uninstall package and complete backup passed their checks. Read results only after the uninstaller is running on the calculator.','卸载包与完整备份已通过核对。请在计算器运行卸载程序后，再读取结果。');
   if(action==='lifecycle-verify')return choose('The saved uninstall results and complete backup passed their checks. Keep them for the next reviewed step.','已保存的卸载结果与完整备份已通过核对，请保留它们用于下一步操作。');
   if(action==='lifecycle-collect')return choose('Uninstall results have been saved. Check the saved results before preparing the next step. A USB reply does not establish safe disconnection.','卸载结果已保存。准备下一步前请验证已保存的结果；USB 回复本身不证明可以安全断开。');
@@ -781,7 +786,7 @@ function chooseTransaction(){
   reader.onerror=()=>setLocalMessage('The saved operation could not be read.','无法读取已保存的操作文件。');reader.readAsDataURL(file);
 }
 function newTransaction(){action('updater-new')}
-function updater(actionName){action(actionName,{...(!actionName.startsWith('restoration-')?(loaderEvidence||{}):{}),config:$('updater-config').value,admission:$('updater-admission').value,admission_sha256:$('updater-admission-hash').value,backup:$('updater-backup').value,journal:$('updater-journal').value,trace:$('updater-trace').value,job_sha256:$('updater-job-hash').value,kit:$('lifecycle-kit').value,kit_sha256:$('lifecycle-digest').value,user_archive:$('lifecycle-backup').value,usb_output:$('lifecycle-proof').value})}
+function updater(actionName){action(actionName,{...(loaderEvidence||{}),config:$('updater-config').value,admission:$('updater-admission').value,admission_sha256:$('updater-admission-hash').value,backup:$('updater-backup').value,journal:$('updater-journal').value,trace:$('updater-trace').value,job_sha256:$('updater-job-hash').value,kit:$('lifecycle-kit').value,kit_sha256:$('lifecycle-digest').value,user_archive:$('lifecycle-backup').value,usb_output:$('lifecycle-proof').value})}
 function manage(){const operation=$('operation').value;const raw=$('app-id').value;action('manage',{operation,app_id:operation.startsWith('app-')&&raw?Number(raw):null})}
 async function input(data){try{await post('/api/input',data)}catch(e){showError(e.message)}}
 function key(k){if(!busy)input({kind:'key',key:k})}function button(name){if(!busy)input({kind:'button',name})}
