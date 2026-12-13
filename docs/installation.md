@@ -11,8 +11,10 @@ Extract the matching package and double-click **Start.cmd**. Manager selects the
 current loading results; use the action shown on screen. You do not need source
 code, review hashes, JSON files or manually chosen transaction directories.
 The [short Windows guide](user/windows-readonly.md) gives the ROM-entry and
-battery-powered restart steps. After read-only preparation, **Cancel preparation
-and return** ends that prepared transaction without installing Aspex.
+battery-powered restart steps. If Manager offers **Cancel preparation and return**,
+it can end that untouched original-system installation preparation without
+installing Aspex. Other preparation and removal stages do not offer this action;
+follow the completion instructions supplied for that stage.
 
 The build commands and protocol details below are maintainer reference. They
 are not additional steps for a user running the supplied package.
@@ -60,21 +62,19 @@ poetry run make build PYTHON=python OUT=build/aspex-3.1-model \
   REVISION=19148 STOCK=inputs/firmware.sb
 poetry run python tools/model_checkpoint.py snapshot \
   --input inputs/stock-nand.bin.gz --out checkpoints/before-aspex-3.1
-poetry run python tools/model_install.py \
-  --firmware build/aspex-3.1-model/firmware/aspex-runtime-rev19148.sb \
-  --updater inputs/updater.sb \
-  --binary build/emulator/qemu-system-arm \
-  --binary-receipt build/emulator/build-receipt.json \
-  --seed checkpoints/before-aspex-3.1/nand.bin.gz --out runs/aspex-3.1-install
-poetry run python tools/audit_model_update.py runs/aspex-3.1-install \
-  --out runs/aspex-3.1-install/audit.json
+
 ```
 
-The model installer copies its stopped input and uses the original updater.
-Retain the original checkpoint and the updater readback/audit receipts. After
-ordinary original-OS OFF/save and model closure, make a new checkpoint from the
-working NAND for subsequent sessions. Reopening an older checkpoint also
-reopens older user data.
+These commands only build the image and retain a stopped checkpoint; they do not
+install it. Do not use the legacy `model_install.py` write recipe for a new
+installation: its C123 writes do not erase previously programmed NAND. A current
+model run needs the reviewed NAND-programming model and the full-capacity sequence
+for each replica: check peers, erase, read the whole blank copy, program it in
+order, then read back the target and peers before advancing. Retain the exact
+model, plan and closed-run evidence described in the [acceptance index](acceptance.md).
+A model result grants no physical write permission. After normal original-OS
+OFF/save and model closure, retain the next checkpoint; reopening an older one
+also reopens older user data.
 
 ## Enter and populate the native environment
 
@@ -98,8 +98,10 @@ the same resident Shell.
 
 ## Runtime and Bootstrap recovery
 
-An `.axrt` file is a Runtime update. Review it in the Shell and explicitly
-confirm UPDATE; validation, inactive-bank writes, readback and journal publication
+An `.axrt` file is a Runtime update. Use a package for the calculator's firmware
+revision with a Runtime version newer than the installed one. Normal UPDATE
+rejects the same version and downgrades; renaming a package does not change its
+version. Review it in the Shell and explicitly confirm UPDATE; validation, inactive-bank writes, readback and journal publication
 complete before it is selected. Leave and reopen Aspex to activate the new
 version. Bootstrap's immutable recovery Runtime is independent of public FAT
 files and mutable Runtime banks.

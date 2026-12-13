@@ -31,9 +31,12 @@ do not follow that project's separate OS-flashing or formatting instructions.
 
 ## Finish without installing
 
-After preparation succeeds, choose **Cancel preparation and return** if you do
-not want to install. This cancels that prepared transaction; it cannot later be
-used to write an update. It does not install or remove Aspex.
+If preparation succeeds and Manager offers **Cancel preparation and return**,
+choose it to cancel that untouched original-system installation transaction. It
+cannot later be used to write an update. This action does not install or remove
+Aspex and is unavailable after writing or for removal/restoration preparation.
+If no finish action is offered, retain the results and obtain the completion
+instructions for that kit; do not substitute an older kit to expose the button.
 
 When Manager confirms that the return operation and USB worker have finished:
 

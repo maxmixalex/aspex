@@ -22,6 +22,10 @@ static int display_error, surface_error, token;
 static unsigned native_fonts, native_calls, chinese_calls, text_error, native_height = 12;
 static unsigned information_shape, preference_reads;
 static unsigned page_hints, page_markers;
+static const struct cas_view* locale_unchanged;
+static const char* locale_result_label;
+static const char* locale_status_label;
+static unsigned locale_raw_checks, locale_result_calls, locale_status_calls;
 static ax_u32 preferred_language;
 static unsigned objects_enabled, original_reads, original_lazy;
 static unsigned home_enabled;
@@ -68,6 +72,12 @@ static ax_u32 wait_key(ax_u32 timeout) {
             running_view->message, key_count, key_count ? keys[key_count - 1] : AX_KEY_NONE);
   assert(timeout == 100 && key_at < key_count);
   assert(presents && presented_draws == draws);
+  if (locale_unchanged && !key_at) {
+    assert(!memcmp(running_view->answer, locale_unchanged->answer, sizeof(running_view->answer)));
+    assert(
+        !memcmp(running_view->message, locale_unchanged->message, sizeof(running_view->message)));
+    ++locale_raw_checks;
+  }
   if (variables_repaint_probe && key_at == 1) {
     for (unsigned y = 0; y < 127; ++y)
       for (unsigned x = 0; x < 256; ++x)
@@ -160,6 +170,15 @@ static ax_status native_draw(void* context, const char* value, ax_u32 bytes,
     ++page_hints;
   if (!strcmp(value, "1 / 2") || !strcmp(value, "2 / 2"))
     ++page_markers;
+  if (locale_result_label && !strcmp(value, locale_result_label)) {
+    struct ax_text_metrics metrics = {.size = sizeof(metrics)};
+    assert(rect->x == 8 && (rect->y == 37 || rect->y == 51) && rect->width == 240);
+    assert(!measure(context, value, bytes, style, rect->width, &metrics));
+    assert(metrics.advance <= rect->width); /* Complete translation, without ellipsis. */
+    ++locale_result_calls;
+  }
+  if (locale_status_label && !strcmp(value, locale_status_label))
+    ++locale_status_calls;
   ++native_calls;
   ++draws;
   return text_error ? AX_E_IO : AX_OK;
@@ -998,6 +1017,105 @@ static void aggregate_dialects(void) {
     assert(run(&value, fill, 8) == CAS_UI_EVALUATE && !strcmp(value.expression, sources[i]));
   }
 }
+static void locale_text(char* destination, size_t capacity, const char* source) {
+  size_t bytes = strlen(source) + 1u;
+  assert(bytes <= capacity);
+  /* Tail canaries check that rendering preserves the entire wire fields. */
+  for (size_t i = 0; i < capacity; ++i)
+    destination[i] = i < bytes ? source[i] : 'Z';
+}
+static void localized_engine_messages(void) {
+  static const struct {
+    const char* original;
+    const char* chinese;
+  } errors[] =
+      {
+          {"numeric resource unavailable", "数值运算资源不可用"},
+          {"integral resource unavailable", "积分运算资源不可用"},
+          {"memory exhausted", "内存不足"},
+          {"memory budget exhausted", "已达内存额度"},
+          {"allocator exhausted", "可用内存不足"},
+          {"nroots: numeric resource unavailable", "数值求根资源不可用"},
+          {"nroots: convergence error", "数值求根未收敛"},
+          {"nsolve: endpoint values must have opposite signs", "区间端点函数值须异号"},
+          {"eigen: numeric resource unavailable", "特征分解资源不可用"},
+          {"eigen: matrix is not symmetric", "需要对称矩阵"},
+          {"eigen: accuracy could not be certified", "特征分解未通过精度检查"},
+      },
+    statuses[] = {
+        {"Previous variables kept", "已保留原变量"},
+        {"Display unavailable; result kept", "暂时无法显示；已保留结果"},
+        {"Decimal unavailable; exact shown", "小数不可用；显示精确结果"},
+        {"Value preview unavailable; value kept", "暂时无法预览；保留变量值"},
+        {"Future engine status", "Future engine status"},
+    };
+  const ax_u32 save[] = {AX_KEY_F5};
+  /* Include both explicit language overrides and Chinese requested without
+   * native fonts: that last case must retain the complete English fallback. */
+  for (unsigned mode = 0; mode < 5; ++mode) {
+    native_fonts = mode == 3 ? 1 : mode == 4 ? 2 : mode;
+    information_shape = mode == 0 || mode >= 3 ? 2 : 0;
+    preferred_language = mode == 4 ? AX_UI_LANGUAGE_ENGLISH : AX_UI_LANGUAGE_CHINESE;
+    unsigned chinese = mode == 2 || mode == 3;
+    struct cas_view value = fresh();
+    value.result_text = 1;
+    value.error_active = 1;
+    for (size_t i = 0; i < sizeof(errors) / sizeof(errors[0]); ++i) {
+      locale_text(value.answer, sizeof(value.answer), errors[i].original);
+      locale_text(value.message, sizeof(value.message), "");
+      struct cas_view unchanged = value;
+      locale_unchanged = &unchanged;
+      locale_result_label = chinese ? errors[i].chinese : NULL;
+      unsigned calls = locale_result_calls, raw = locale_raw_checks, native = native_calls;
+      assert(run(&value, save, 1) == CAS_UI_SAVE);
+      assert(locale_raw_checks == raw + 1);
+      assert(!memcmp(value.answer, unchanged.answer, sizeof(value.answer)));
+      assert(locale_result_calls == calls + chinese);
+      if (!chinese)
+        exact_result_rows(errors[i].original, 0, 37, 7);
+      if (!native_fonts)
+        assert(native_calls == native);
+      locale_unchanged = NULL;
+      locale_result_label = NULL;
+    }
+    /* Unknown/suffixed errors are literal; an ordinary result that happens
+     * to contain a known error string must not be translated either. */
+    const char* literal[] = {"numeric resource unavailable (vendor detail)",
+                             "numeric resource unavailable", "1/3+sqrt(2)\n"};
+    for (unsigned i = 0; i < sizeof(literal) / sizeof(literal[0]); ++i) {
+      value.error_active = i == 0;
+      value.result_valid = i != 0;
+      locale_text(value.answer, sizeof(value.answer), literal[i]);
+      locale_text(value.message, sizeof(value.message), "");
+      struct cas_view unchanged = value;
+      locale_unchanged = &unchanged;
+      unsigned raw = locale_raw_checks, calls = locale_result_calls;
+      assert(run(&value, save, 1) == CAS_UI_SAVE);
+      assert(locale_raw_checks == raw + 1 && locale_result_calls == calls);
+      exact_result_rows(literal[i], 0, 37, 7);
+      locale_unchanged = NULL;
+    }
+    for (size_t i = 0; i < sizeof(statuses) / sizeof(statuses[0]); ++i) {
+      /* Reuse both natural and linear status locations. */
+      value.natural = (unsigned)(i & 1u);
+      locale_text(value.answer, sizeof(value.answer), "1/3");
+      locale_text(value.message, sizeof(value.message), statuses[i].original);
+      struct cas_view unchanged = value;
+      locale_unchanged = &unchanged;
+      locale_status_label = chinese ? statuses[i].chinese : statuses[i].original;
+      unsigned calls = locale_status_calls, raw = locale_raw_checks, native = native_calls;
+      assert(run(&value, save, 1) == CAS_UI_SAVE);
+      assert(locale_raw_checks == raw + 1);
+      assert(locale_status_calls == calls + (native_fonts != 0));
+      assert(!memcmp(value.answer, unchanged.answer, sizeof(value.answer)));
+      if (!native_fonts)
+        assert(native_calls == native);
+      locale_unchanged = NULL;
+      locale_status_label = NULL;
+    }
+  }
+  native_fonts = information_shape = preferred_language = 0;
+}
 int main(void) {
   int object_contract = cas_objects_test();
   /* The fixture prints only a fixed format and its bounded source line. */
@@ -1005,6 +1123,7 @@ int main(void) {
     // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     fprintf(stderr, "Original-object contract failed at line %d\n", object_contract);
   assert(!object_contract);
+  localized_engine_messages();
   natural_keyboard();
   product_keys();
   binding_keys();

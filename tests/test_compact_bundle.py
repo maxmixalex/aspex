@@ -85,6 +85,10 @@ def build_fixture(root: Path, revision: int = 19148) -> dict[str, object]:
         "nroots",
         "persistence",
         *("math-" + name for name in math_names),
+        "math-j0",
+        "math-j1",
+        "math-y0",
+        "math-y1",
     ):
         data = bytes(package(revision=revision))
         (root / "resources" / (name + ".axrt")).write_bytes(data)
@@ -100,7 +104,14 @@ def build_fixture(root: Path, revision: int = 19148) -> dict[str, object]:
         "resources": resources,
         "companion_sources": {
             "compact/" + name: sha((ROOT / "companions/eigen-cas/compact" / name).read_bytes())
-            for name in ("math_ops.h", "phase.h", "eigensym_api.h", "nroots_api.h", "persistence.h")
+            for name in (
+                "math_ops.h",
+                "phase.h",
+                "eigensym_api.h",
+                "nroots_api.h",
+                "persistence.h",
+                "bessel.h",
+            )
         },
     }
 
@@ -143,7 +154,7 @@ class CompactBundleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             receipt = build_fixture(root, 17818)
-            self.assertEqual(len(bundler.validate_binaries(root, receipt)), 30)
+            self.assertEqual(len(bundler.validate_binaries(root, receipt)), 34)
 
     def test_self_consistent_modules_cannot_change_declared_revision(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -209,7 +220,7 @@ class CompactBundleTests(unittest.TestCase):
             root = Path(temporary)
             receipt = build_fixture(root)
             payload = bundler.validate_binaries(root, receipt)
-            self.assertEqual(len(payload), 30)
+            self.assertEqual(len(payload), 34)
             self.assertIn("Apps/eigen-cas.axf", payload)
             path = root / "resources/engine.axrt"
             path.write_bytes(path.read_bytes()[:-1] + b"\xff")
@@ -225,14 +236,15 @@ class CompactBundleTests(unittest.TestCase):
                 bundler.validate_binaries(root, receipt)
 
     def test_matching_receipt_cannot_omit_a_required_numeric_leaf(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            receipt = build_fixture(root)
-            cast(dict[str, object], receipt["resources"]).pop("math-tgamma.axrt")
-            cast(dict[str, object], receipt["modules"]).pop("math-tgamma")
-            (root / "resources/math-tgamma.axrt").unlink()
-            with self.assertRaisesRegex(ValueError, "complete matched"):
-                bundler.validate_binaries(root, receipt)
+        for name in ("math-tgamma", "math-j0", "math-j1", "math-y0", "math-y1"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                receipt = build_fixture(root)
+                cast(dict[str, object], receipt["resources"]).pop(name + ".axrt")
+                cast(dict[str, object], receipt["modules"]).pop(name)
+                (root / "resources" / (name + ".axrt")).unlink()
+                with self.assertRaisesRegex(ValueError, "complete matched CAS resource set"):
+                    bundler.validate_binaries(root, receipt)
 
     def test_changed_elf_cannot_reuse_binary_receipt(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -254,12 +266,13 @@ class CompactBundleTests(unittest.TestCase):
                     bundler.validate_binaries(root, receipt)
 
     def test_missing_source_abi_identity_is_rejected(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            receipt = build_fixture(root)
-            cast(dict[str, object], receipt["companion_sources"]).pop("compact/nroots_api.h")
-            with self.assertRaisesRegex(ValueError, "ABI differs"):
-                bundler.validate_binaries(root, receipt)
+        for name in ("nroots_api.h", "bessel.h"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                receipt = build_fixture(root)
+                cast(dict[str, object], receipt["companion_sources"]).pop("compact/" + name)
+                with self.assertRaisesRegex(ValueError, "host ABI differs"):
+                    bundler.validate_binaries(root, receipt)
 
 
 if __name__ == "__main__":

@@ -12,8 +12,10 @@ application version with the data if its format may change.
    Keep any maintenance archives already on the volume. Check the copy before
    considering the backup complete; a copy remaining on the same volume is not
    an independent backup.
-3. Copy the intended `.axrt` update into `/System/Updates`. Safely eject on the
-   computer, return to Shell, select that exact package and confirm **Update**.
+3. Use an `.axrt` for this firmware revision with a newer Runtime version; normal
+   **Update** rejects the installed version and downgrades. Copy it into
+   `/System/Updates`, safely eject on the computer, return to Shell, select that
+   exact package and confirm **Update**.
 4. Wait for the result. Exit and reopen Aspex to activate the committed Runtime.
    Files and saved Settings remain in the ordinary FAT volume.
 
@@ -38,9 +40,10 @@ startup archive prompt**. Arming a helper changes its intent records. Runtime
 updates and archive export do not automatically preserve older helper history.
 
 Use a separately reviewed kit that explicitly enables **Save maintenance history
-before update** for this calculator. Run the kit's fixed original Loader and
-keep the completed loading-result folder for this connection; then open its
-history launcher and choose **Save maintenance history** once. Keep Manager
+before update** for this calculator. Open its **Start.cmd** and wait for
+**Current loading results selected**. The launcher handles the fixed Loader when
+needed; a continuation kit reuses this connection's results without loading again.
+Choose **Save maintenance history** once. Keep Manager
 running and the calculator connected until the reading session has closed and
 the saved output is complete. Follow the kit's return and power instructions in the
 [short Windows guide](windows-readonly.md). Confirm normal original-system startup
@@ -72,7 +75,9 @@ At the next startup choose **EXPORT**, retain the exact capture directory name,
 then enter its USB mode.
 
 The packaged Manager offers **Saved original files and shared-volume backup**
-with the same mount, capture and output fields. Its command-line equivalents are:
+with the same mount, capture and output fields. Use that page for the copy and
+verification; the commands below are optional maintainer equivalents, not extra
+steps or hashes that an ordinary user must enter:
 
 ```sh
 AspexManager archive-copy --mount /mounted/calculator \
@@ -180,6 +185,15 @@ history stops preparation without deleting anything. Do not edit a permit to
 force acceptance or treat a helper filename as ownership evidence.
 
 ## Verify saved removal proof and prepare the continuation
+
+Complete removal has a fixed order: retain the verified external archive and
+complete container backup; run the reviewed first removal stage and collect its
+USB proof; use the separately prepared continuation and collect the final proof;
+then use **Restore original system** with the retained complete original system
+copies. Use the supplied package for each stage. Creating a continuation file on
+the PC does not run that stage, and removing the Apps Catalog entry alone does not
+uninstall Aspex. Keep the shared-volume backup outside the calculator: removing
+the Aspex container also removes its applications and private data from the device.
 
 When a reviewed kit offers **Collect USB proof** for an already-running finalizer,
 do not run the Loader again. In current-connection mode, Manager finds exactly

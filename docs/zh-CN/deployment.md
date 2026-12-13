@@ -9,7 +9,8 @@ Rev17818、Rev19148 各有独立原生配置和模型证据。目前仍在首次
 解压本次配套包，双击 **Start.cmd**。Manager 会选定本次加载结果，按屏幕上的操作继续。
 无需源码、审查哈希、JSON 文件或手工选择事务目录。
 进入 ROM 和装电池开机的具体步骤见[简短 Windows 指南](windows-readonly.md)。
-只读准备后，点击**取消准备并返回计算器**即可结束本次准备，不安装 Aspex。
+若 Manager 提供**取消准备并返回计算器**，可用它结束尚未写入的原厂系统初装准备，
+不安装 Aspex。其他准备或卸载阶段不提供此操作，应按该阶段配套的结束说明执行。
 
 以下构建命令和协议说明供维护人员参考，不是使用配套包时还要执行的步骤。
 
@@ -51,19 +52,15 @@ poetry run make build PYTHON=python OUT=build/aspex-3.1-model \
   REVISION=19148 STOCK=inputs/firmware.sb
 poetry run python tools/model_checkpoint.py snapshot \
   --input inputs/stock-nand.bin.gz --out checkpoints/before-aspex-3.1
-poetry run python tools/model_install.py \
-  --firmware build/aspex-3.1-model/firmware/aspex-runtime-rev19148.sb \
-  --updater inputs/updater.sb \
-  --binary build/emulator/qemu-system-arm \
-  --binary-receipt build/emulator/build-receipt.json \
-  --seed checkpoints/before-aspex-3.1/nand.bin.gz --out runs/aspex-3.1-install
-poetry run python tools/audit_model_update.py runs/aspex-3.1-install \
-  --out runs/aspex-3.1-install/audit.json
+
 ```
 
-模型安装器复制已停止的输入并调用原厂 updater。保留原检查点、回读和审计记录。
-通过原厂 OFF 保存并关闭模型后，再从工作 NAND 建立下一次使用的检查点。
-恢复旧检查点也会恢复旧用户数据。
+以上命令只构建镜像并保留已停止的检查点，不执行安装。新安装不要使用旧
+`model_install.py` 写入配方：其 C123 写入不会先擦除已编程的 NAND。当前模型运行
+需要经核验的 NAND 编程模型，并对每份完整容量副本依次执行：核对其他副本、擦除、
+全量读回空白、顺序完整写入，再全量核对目标和其他副本，之后才处理下一份。
+按[验收索引](../acceptance.md)保留实际模型、计划和关闭记录；模型通过不授予实机写入权限。
+原厂 OFF 保存并关闭模型后，再保留下一次使用的检查点；恢复旧检查点也会恢复旧用户数据。
 
 ## 进入与传输
 
@@ -81,7 +78,9 @@ AXF 可从任意可访问目录直接运行，退出后返回同一个 Shell 会
 
 ## 更新与恢复
 
-在 Shell 中审阅 `.axrt` 并确认 UPDATE，验证、写非活动槽、回读与提交选择记录
+使用匹配计算器固件修订、且 Runtime 版本高于当前已安装版本的 `.axrt`。普通 UPDATE
+拒绝同版本和降级，改文件名不会改变版本。先在 Shell 中审阅，再确认 UPDATE；验证、
+写非活动槽、回读与提交选择记录
 完成后才发布新版本；退出再进入 Aspex 后激活。Bootstrap 的不可变恢复 Runtime
 独立于公共 FAT 文件和可变 Runtime 槽保留。
 

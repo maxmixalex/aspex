@@ -4,6 +4,7 @@
 #include "supervisor.h"
 #include "ax_overlay.h"
 #include "math_ops.h"
+#include "bessel.h"
 #include "eigensym_api.h"
 #include "nroots_api.h"
 #include "assets.h"
@@ -109,10 +110,61 @@ static int32_t unload_leaf(struct phase_io* io, struct ax_overlay* module, int32
   }
   return result;
 }
+static int32_t bessel_numeric(struct phase_io* io, uint32_t operation, double a, double b,
+                              double* output) {
+  struct cas_bessel_request request = {.version = CAS_BESSEL_VERSION,
+                                       .bytes = sizeof(request),
+                                       .kind =
+                                           operation == CAS_MATH_JN ? CAS_BESSEL_JN : CAS_BESSEL_YN,
+                                       .argument = a,
+                                       .order = b};
+  int entered = 0;
+  for (uint32_t count = 0; count <= CAS_BESSEL_CACHE; ++count) {
+    struct ax_overlay parent = {0};
+    int32_t status = load_leaf(io, &cas_math_assets[operation], &parent);
+    if (status != AX_OK)
+      return entered && status == CAS_LEAF_ALLOCATION_FAILED ? AX_E_RESOURCE : status;
+    entered = 1;
+    // The parent retires its live setjmp frame before this entry returns.
+    // NOLINTNEXTLINE(performance-no-int-to-ptr)
+    status = ((cas_bessel_fn)parent.entry)(&request);
+    status = unload_leaf(io, &parent, status);
+    if (io->terminal)
+      return AX_E_RESOURCE;
+    if (status == AX_OK) {
+      *output = request.result;
+      return AX_OK;
+    }
+    if (status != CAS_BESSEL_NEED_SCALAR || count == CAS_BESSEL_CACHE ||
+        request.cache_count != count || request.wanted >= CAS_BESSEL_DEPENDENCIES)
+      return AX_E_RESOURCE;
+    for (uint32_t i = 0; i < count; ++i)
+      if (request.cache[i].dependency == request.wanted &&
+          cas_bessel_same_double(request.cache[i].argument, request.wanted_argument))
+        return AX_E_ABI;
+    struct ax_overlay scalar = {0};
+    status = load_leaf(io, &cas_bessel_assets[request.wanted], &scalar);
+    if (status != AX_OK)
+      return status == CAS_LEAF_ALLOCATION_FAILED ? AX_E_RESOURCE : status;
+    double value;
+    // Only binary64 values survive; no parent or scalar pointer crosses unload.
+    // NOLINTNEXTLINE(performance-no-int-to-ptr)
+    status = ((cas_math_fn)scalar.entry)(request.wanted_argument, 0, &value);
+    status = unload_leaf(io, &scalar, status);
+    if (status != AX_OK)
+      return status == CAS_LEAF_ALLOCATION_FAILED ? AX_E_RESOURCE : status;
+    request.cache[count] =
+        (struct cas_bessel_value){request.wanted, 0, request.wanted_argument, value};
+    request.cache_count = count + 1;
+  }
+  return AX_E_RESOURCE;
+}
 static int32_t numeric(void* context, uint32_t operation, double a, double b, double* output) {
   struct phase_io* io = context;
   if (operation >= CAS_MATH_COUNT || !output)
     return AX_E_ARGUMENT;
+  if (operation == CAS_MATH_JN || operation == CAS_MATH_YN)
+    return bessel_numeric(io, operation, a, b, output);
   struct ax_overlay module = {0};
   int32_t result = load_leaf(io, &cas_math_assets[operation], &module);
   if (result != AX_OK)

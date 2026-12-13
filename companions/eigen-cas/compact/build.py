@@ -283,21 +283,61 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
     )
 bessel_objects = [p for p in newlib_objects if p.stem != "w_sqrt"]
 sqrt_objects = [p for p in newlib_objects if p.stem in ("e_sqrt", "w_sqrt", "s_fabs")]
-for name in math_names:
+# The Jn/Yn body stays pinned newlib code. Only its scalar dependencies are
+# renamed to value-cache wrappers. A parent returns before another leaf loads.
+bessel_calls = {
+    "__ieee754_j0": "j0",
+    "__ieee754_j1": "j1",
+    "__ieee754_y0": "y0",
+    "__ieee754_y1": "y1",
+    "__ieee754_log": "log",
+    "__ieee754_sqrt": "sqrt",
+    "sin": "sin",
+    "cos": "cos",
+}
+bessel_kernel = compile_source(
+    SOURCE / "newlib-math/math/e_jn.c",
+    OUT / "bessel-kernel",
+    (*newlib_options, *(f"-D{name}=cas_bessel_{target}" for name, target in bessel_calls.items())),
+)
+bessel_bases = ("j0", "j1", "y0", "y1")
+for name in (*math_names, *bessel_bases):
     directory = OUT / ("math-" + name)
-    options = (
-        ("-DCAS_MATH_FUNCTION=" + name,)
-        + (("-DCAS_MATH_BINARY",) if name in ("pow", "fmod", "atan2") else ())
-        + (("-DCAS_MATH_INTEGER_ORDER", "-D_DEFAULT_SOURCE") if name in ("jn", "yn") else ())
-        + (("-DCAS_MATH_FINITE_INPUT",) if name in ("erf", "erfc", "jn", "yn", "tgamma") else ())
-    )
-    obj = compile_source(HERE / "math_module.c", directory, options)
-    modules["math-" + name] = link_module(
-        "math-" + name,
-        [obj, *(bessel_objects if name in ("jn", "yn") else ())],
-        "#include <stdint.h>\nextern int32_t cas_math_entry(double,double,double*);",
-        "int32_t ax_runtime_dispatch(double a,double b,double* r) { return cas_math_entry(a,b,r); }",
-    )
+    if name in ("jn", "yn"):
+        obj = compile_source(
+            HERE / "bessel_module.c",
+            directory,
+            ("-D_DEFAULT_SOURCE", "-DCAS_BESSEL_IS_YN=" + str(int(name == "yn"))),
+        )
+        modules["math-" + name] = link_module(
+            "math-" + name,
+            [obj, bessel_kernel, *(p for p in bessel_objects if p.stem in ("w_jn", "s_fabs"))],
+            '#include "bessel.h"',
+            "int32_t ax_runtime_dispatch(struct cas_bessel_request* r) { return cas_bessel_entry(r); }",
+        )
+    else:
+        options = (
+            ("-DCAS_MATH_FUNCTION=" + ("__ieee754_" if name in bessel_bases else "") + name,)
+            + (("-DCAS_MATH_INTERNAL_UNARY",) if name in bessel_bases else ())
+            + (("-DCAS_MATH_BINARY",) if name in ("pow", "fmod", "atan2") else ())
+            + (
+                ("-DCAS_MATH_FINITE_INPUT",)
+                if name in ("erf", "erfc", "tgamma", *bessel_bases)
+                else ()
+            )
+        )
+        obj = compile_source(HERE / "math_module.c", directory, options)
+        modules["math-" + name] = link_module(
+            "math-" + name,
+            [obj, *(bessel_objects if name in bessel_bases else ())],
+            "#include <stdint.h>\nextern int32_t cas_math_entry(double,double,double*);",
+            "int32_t ax_runtime_dispatch(double a,double b,double* r) { return cas_math_entry(a,b,r); }",
+        )
+    if (
+        name in ("jn", "yn", *bessel_bases)
+        and modules["math-" + name]["allocation_bytes"] + 16 > 3 * 4096
+    ):
+        raise ValueError("Bessel leaf exceeds three original allocator pages: " + name)
 
 # An independent GPL numerical leaf with a complete sqrt/newlib closure.
 eigensym_object = compile_source(HERE / "eigensym.c", OUT / "eigensym")
@@ -404,6 +444,9 @@ header = [
     "static const struct cas_asset cas_persistence_asset = " + asset("persistence") + ";",
     "static const struct cas_asset cas_math_assets[] = {"
     + ",".join(asset("math-" + n) for n in math_names)
+    + "};",
+    "static const struct cas_asset cas_bessel_assets[] = {"
+    + ",".join(asset("math-" + n) for n in (*bessel_bases, "log", "sin", "cos", "sqrt"))
     + "};",
     f"#define CAS_RULE_COUNT {len(rules)}u",
     f"#define CAS_RULE_BYTES {len(rule_data)}",
@@ -538,6 +581,8 @@ if "ui" in modules:
         "standard_c": False,
     }
     application = pack_elf(elf, OUT / "eigen-cas.axf", manifest, instruction_set="arm-thumb-v5tej")
+    if int_value(application["memory_bytes"]) + 7 + 16 > 8 * 4096:
+        raise ValueError("CAS supervisor exceeds eight original allocator pages")
 else:
     application = None
 report: dict[str, object] = {

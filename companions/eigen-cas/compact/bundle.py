@@ -357,12 +357,25 @@ def validate_binaries(build: Path, receipt: dict[str, object]) -> dict[str, byte
         if operation is None:
             raise ValueError("Unsupported numeric operation ABI entry")
         leaves.append("math-" + operation[1].lower())
-    for name in ("phase.h", "eigensym_api.h", "nroots_api.h", "persistence.h"):
+    for name in ("phase.h", "eigensym_api.h", "nroots_api.h", "persistence.h", "bessel.h"):
         if digest((HERE / name).read_bytes()) != object_value(receipt["companion_sources"]).get(
             "compact/" + name
         ):
             raise ValueError("Numeric matrix host ABI differs from the built source")
-    required_modules = {"engine", "ui", "eigensym", "nroots", "persistence", *leaves}
+    # The sequential Bessel parents request these four pinned scalar bases.
+    # Keep them mandatory even if a forged receipt and directory both omit one.
+    required_modules = {
+        "engine",
+        "ui",
+        "eigensym",
+        "nroots",
+        "persistence",
+        *leaves,
+        "math-j0",
+        "math-j1",
+        "math-y0",
+        "math-y1",
+    }
     expected = {name + ".axrt" for name in required_modules} | {"integral-rules.bin"}
     if not leaves or set(resources) != expected or set(modules) != required_modules:
         raise ValueError("The complete matched CAS resource set is required")

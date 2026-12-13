@@ -916,10 +916,62 @@ static int picker(void) {
 static int result_empty(void) {
   return !view->answer[0] || !strncmp(view->answer, "Try ", 4);
 }
+/* Translate only recognized engine failures at draw time. The original bytes
+ * remain available to history, export, and callers; unknown text stays literal. */
+static const char* result_error_message(void) {
+  if (!view->error_active)
+    return NULL;
+  static const struct {
+    const char* english;
+    const char* chinese;
+  } errors[] = {
+      {"numeric resource unavailable", "数值运算资源不可用"},
+      {"integral resource unavailable", "积分运算资源不可用"},
+      {"memory exhausted", "内存不足"},
+      {"memory budget exhausted", "已达内存额度"},
+      {"allocator exhausted", "可用内存不足"},
+      {"nroots: numeric resource unavailable", "数值求根资源不可用"},
+      {"nroots: coefficients must be finite", "求根系数必须为有限值"},
+      {"nroots: convergence error", "数值求根未收敛"},
+      {"nroots: residual error", "数值根未通过残差检查"},
+      {"nroots: polynomial?", "数值求根需要多项式"},
+      {"nroots: degree?", "多项式次数超出范围"},
+      {"nroots: coefficients?", "多项式系数须为数值"},
+      {"nsolve: lower bound must be less than upper bound", "区间下界须小于上界"},
+      {"nsolve: endpoint values must have opposite signs", "区间端点函数值须异号"},
+      {"nsolve: bracket did not converge to a finite root", "区间内未收敛到有限根"},
+      {"eigen: numeric resource unavailable", "特征分解资源不可用"},
+      {"eigen: matrix is not finite", "矩阵元素必须为有限值"},
+      {"eigen: matrix is not symmetric", "需要对称矩阵"},
+      {"eigen: convergence limit reached", "特征分解未在限定步数内收敛"},
+      {"eigen: accuracy could not be certified", "特征分解未通过精度检查"},
+      {"eigen: result is outside finite precision range", "特征分解结果超出数值范围"},
+      {"eigen: expected one matrix", "特征分解需要一个矩阵"},
+      {"eigen: argument is not a square matrix", "特征分解需要方阵"},
+      {"eigen: order must be 1 through 64", "矩阵阶数须为1至64"},
+      {"eigen: invalid matrix extent", "矩阵尺寸无效"},
+      {"eigen: matrix is not real numerical", "矩阵元素须为实数"},
+      {"cancelled", "已取消"},
+      {"work limit reached", "已达运算额度"},
+      {"session export failed", "会话保存失败"},
+  };
+  for (size_t i = 0; i < sizeof(errors) / sizeof(errors[0]); ++i)
+    if (!strcmp(view->answer, errors[i].english))
+      return label(errors[i].english, errors[i].chinese);
+  return NULL;
+}
 static void draw_result(void) {
   result_pages = result_can_2d = 0;
   if (picker() || view->function_mode == 6 || result_empty())
     return;
+  const char* failure = result_error_message();
+  if (failure && strcmp(failure, view->answer)) {
+    result_pages = 1;
+    view->answer_page = 0;
+    chrome_text(8, result_top(), 240, failure, AX_LCD_BLACK);
+    return;
+  }
+  /* English and unavailable native fonts retain complete literal pagination. */
   if (!view->error_active && load_document(view->answer, &view->result_selection)) {
     uint16_t root = document.tree.root;
     /* A single wide value has no smaller field to select and pan to. Show
@@ -1142,6 +1194,14 @@ static const char* status_message(void) {
   if (!message[0] || !strcmp(message, "OK") || !strcmp(message, "Ready") ||
       !strncmp(message, "ON clears input; F4 ", 20))
     return NULL;
+  if (!strcmp(message, "Previous variables kept"))
+    return label("Previous variables kept", "已保留原变量");
+  if (!strcmp(message, "Display unavailable; result kept"))
+    return label("Display unavailable; result kept", "暂时无法显示；已保留结果");
+  if (!strcmp(message, "Decimal unavailable; exact shown"))
+    return label("Decimal unavailable; exact shown", "小数不可用；显示精确结果");
+  if (!strcmp(message, "Value preview unavailable; value kept"))
+    return label("Value preview unavailable; value kept", "暂时无法预览；保留变量值");
   if (!strcmp(message, "Session restored"))
     return label("Session restored", "已恢复会话");
   if (!strcmp(message, "Session and editor restored"))
