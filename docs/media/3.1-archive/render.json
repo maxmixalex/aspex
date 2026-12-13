@@ -1,0 +1,29 @@
+{
+  "schema": "aspex.model-gallery-render.v1",
+  "source_manifest_sha256": "cf58c82b2b0abed08a964d2a95530768593fea99bda8db8837b8b0c972a98df8",
+  "renderer_sha256": "bd4770e12d5a096a5e2244aad9f05c1a394fa178776e987c89c5101ec6f9fc61",
+  "shared_renderer_sha256": "bb852cc4d581daf783eae56d8dbf560c5450a1088d08c7845d144eb3bd1d41d5",
+  "pillow_version": "13.0.0",
+  "lcd_pixels": [
+    256,
+    127
+  ],
+  "scale": 2,
+  "sampling": "nearest-neighbor; no changes inside the LCD",
+  "timing": "selected operation states, fixed 2500 ms holds; not capture timing",
+  "gif_rgb_pixels_verified": true,
+  "physical_device": false,
+  "frames_per_group": {
+    "original-archive": 2
+  },
+  "artifacts": {
+    "original-archive.gif": {
+      "bytes": 6137,
+      "sha256": "8a34ab894b361fd7a1b8cb6e742853ba80e22b2b2c1d28031c9cb8700dda7dc9"
+    },
+    "original-archive.png": {
+      "bytes": 1877,
+      "sha256": "490cc42e3742f64b203934472d0336d657e9d456ec4dbf22cf5473844e618cd3"
+    }
+  }
+}

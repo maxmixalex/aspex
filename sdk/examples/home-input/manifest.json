@@ -1,0 +1,18 @@
+{
+  "abi": 65544,
+  "min_core": 65544,
+  "apps": [{
+    "artifact": "home-input-probe-0.1.0",
+    "sources": ["main.c", "bytes.c"],
+    "name": "HOME_INPUT_PROBE",
+    "display_name": "Send to Home",
+    "description": "Optional exit-only transfer of 1/2 into an empty original Home input. No automatic evaluation or assignment.",
+    "app_id": 1096304713,
+    "app_version": 256,
+    "capabilities": 132130,
+    "stack_bytes": 4096,
+    "heap_bytes": 0,
+    "entry_kind": "gui",
+    "sdk_libraries": ["uikit"]
+  }]
+}

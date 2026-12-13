@@ -1,0 +1,15 @@
+{
+  "schema": "aspex.hid-metadata-v2.legacy-source-pin.v1",
+  "baseline_commit": "13dcfe288335eff81df762b7e9bedab5f290de12",
+  "files": {
+    "hardware/reader/csharp/Preflight.cs": "c8d0a82d4b6e0b2f51ffdb1aeece7229b7100b99269d56b2dc3be264687f09c5",
+    "hardware/reader/csharp/Preflight.csproj": "1f85cf969c9dc00974e6b025b54272b3a9f4731ac68886f3959efd6f2d008379",
+    "hardware/reader/csharp/Contracts.cs": "ab8d00557ca2a01ff8635736415ca62c09201f7e85767c244ac0c2386d213b38",
+    "hardware/reader/csharp/Aspex.HidPreflight.exe.config": "e58adf5b311feb0f3184a616ed520f7228b65528e5eee2886c3125387c1b6890",
+    "hardware/reader/csharp/app.manifest": "5d81cc4a528c152126252f569945329f7efb86525e5986ef8bf1658d022b7fa8",
+    "hardware/reader/csharp/build.cmd": "3a8aec756c93a260c2c518037e6e97d37c27ff6130be40d03c803504b6ff077a",
+    "hardware/reader/csharp/build-ci.ps1": "648b6378f7f51fc69153a4509ddf42c7927d090728181cd58f4cef8cf154acfe",
+    "hardware/reader/csharp/run-preflight.cmd": "837517a7c1578cac3c7bf7f389a6a91b4e0a610f5bf79a7c4cbf26b557011429"
+  },
+  "note": "The separate metadata v2 tool does not replace or modify the delivered twelve-API program."
+}

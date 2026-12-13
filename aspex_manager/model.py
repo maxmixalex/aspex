@@ -9,6 +9,7 @@ import time
 from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from aspex_manager.control import prepare_control
@@ -106,7 +107,7 @@ class Model:
         )
         return self.config.sessions / name
 
-    def boot(self) -> dict[str, object]:
+    def boot(self, *, qtest_port: int = 0) -> dict[str, object]:
         if self.panel is not None:
             raise RuntimeError("The calculator environment is already running")
         args = PanelArguments(
@@ -119,6 +120,7 @@ class Model:
             boot_seconds=10.0,
             hold_ms=180,
             release_ms=200,
+            qtest_port=qtest_port,
         )
         panel = Panel(args)
         try:
@@ -196,12 +198,14 @@ class Model:
             rsp.wait_running(0.001)
             gate: dict[str, object] = {}
             sections = inspect(self.config.firmware.read_bytes(), gate)
-            panel.report["shutdown_profile"] = save_profile.verify(rsp, sections)
+            revision = save_profile.select_revision(sections)
+            selected = save_profile.binding(revision)
+            panel.report["shutdown_profile"] = save_profile.verify(rsp, sections, revision=revision)
             observer = StreamObserver(rsp, panel.out, {}, [])
             observer.begin_persistence(
-                save_profile.FUNCTIONS,
-                save_profile.CHECKPOINTS,
-                entry_guard=save_profile.live_entry_guard,
+                selected.functions,
+                selected.checkpoints,
+                entry_guard=partial(save_profile.live_entry_guard, revision=revision),
             )
             try:
                 for key in ("shift", "esc"):
@@ -240,7 +244,7 @@ class Model:
                 deadline = time.monotonic() + 180
                 while True:
                     state = observer.persistence_status()
-                    assessment = save_profile.assess(state)
+                    assessment = save_profile.assess(state, revision=revision)
                     panel.report["original_save"] = state
                     panel.report["original_save_assessment"] = assessment
                     if assessment["completed"]:
@@ -266,6 +270,8 @@ class Model:
         output: Path | None = None,
     ) -> dict[str, object]:
         package = inspect_package(data)
+        if package.kind == "AXAPP":
+            return self.send_app(data, progress, output=output)
         if package.kind == "AXRT" and data != self.config.runtime.read_bytes():
             raise ValueError(
                 "This model receipt is bound to its supplied Runtime. Select the matching AXRT or create a configuration with the new Runtime build receipt."
@@ -299,6 +305,51 @@ class Model:
             "physical_device": False,
             "receipt": str(output / "run" / "run.json"),
             "original_os_save_verified": True,
+        }
+
+    def send_app(
+        self,
+        data: bytes,
+        progress: Callable[[str], None],
+        *,
+        output: Path | None = None,
+        name: str | None = None,
+    ) -> dict[str, object]:
+        """Receive one complete new workspace through the original F7 path.
+
+        The maintained importer checks the live directory and aliases before
+        sending, and verifies all sections afterwards. This operation does not
+        replace an existing workspace and does not execute its first START.
+        """
+        package = inspect_package(data)
+        if package.kind != "AXAPP":
+            raise ValueError("send-app requires a complete executable-bearing .axapp")
+        output = output.resolve() if output is not None else self.new_directory("app-receive")
+        output.mkdir(parents=True)
+        if self.panel is not None:
+            progress("Saving the original calculator workspace")
+            self.save_and_stop()
+        source = output / "incoming.axapp"
+        source.write_bytes(data)
+        self.current_run = output / "run"
+        arguments = [*self.import_arguments(self.current_run), "--restore-app", str(source)]
+        if name is not None:
+            arguments += ["--app-name", name]
+        progress(f"Receiving the complete {name or package.name} App through original USB")
+        report = self.run_import(arguments, output, progress)
+        if not report.get("app_workspace_restored"):
+            raise RuntimeError("The original App receiver did not verify the imported workspace")
+        self.accept_checkpoint(progress)
+        return {
+            "kind": "AXAPP",
+            "workspace_name": name or package.name,
+            "app_id": package.app_id,
+            "transferred": True,
+            "executed": False,
+            "physical_device": False,
+            "original_os_save_verified": True,
+            "receipt": str(output / "run" / "run.json"),
+            "next_step": "Open Apps, select the received workspace, and press START to install and run its independent AXF.",
         }
 
     def check_newer_version(self, app_id: int, version: int) -> None:

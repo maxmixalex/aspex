@@ -1,0 +1,44 @@
+name: Windows CSharp HID metadata v2
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'hardware/reader/csharp-metadata-v2/**'
+      - '.github/workflows/hid-metadata-csharp-v2.yml'
+      - 'LICENSE'
+  pull_request:
+    paths:
+      - 'hardware/reader/csharp-metadata-v2/**'
+      - '.github/workflows/hid-metadata-csharp-v2.yml'
+      - 'LICENSE'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Build runnable EXE and validate x86/x64 ABI
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Compile with in-box Framework and run bounded metadata contracts
+        shell: pwsh
+        run: ./hardware/reader/csharp-metadata-v2/build-ci.ps1
+      - name: Retain runnable inspection kit and independent ABI receipts
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: aspex-windows-hid-metadata-csharp-v2
+          path: |
+            dist/windows-hid-metadata-csharp-v2/aspex-windows-hid-metadata-csharp-v2.zip
+            dist/windows-hid-metadata-csharp-v2/aspex-windows-hid-metadata-csharp-v2.zip.sha256
+            dist/windows-hid-metadata-csharp-v2/build-receipt.json
+            dist/windows-hid-metadata-csharp-v2/validation/*.json
+            dist/windows-hid-metadata-csharp-v2/validation/abi-probe.c
+          if-no-files-found: error
+          retention-days: 7

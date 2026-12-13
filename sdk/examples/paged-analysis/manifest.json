@@ -1,0 +1,19 @@
+{
+  "abi": 65544,
+  "min_core": 65544,
+  "apps": [{
+    "artifact": "paged-analysis-0.1.0",
+    "sources": ["main.c", "pipeline.c"],
+    "name": "PAGED_ANALYSIS",
+    "display_name": "Paged CSV analysis",
+    "description": "Import CSV to a bounded page cache, retire import code and analyze the records in a second phase.",
+    "app_id": 1096306759,
+    "app_version": 256,
+    "capabilities": 182050,
+    "stack_bytes": 8192,
+    "heap_bytes": 0,
+    "entry_kind": "gui",
+    "standard_c": true,
+    "sdk_libraries": ["overlay", "paged", "uikit"]
+  }]
+}

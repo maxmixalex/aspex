@@ -1,0 +1,62 @@
+{
+  "schema": "aspex.published-applications.v1",
+  "source_release": "https://github.com/maxmixalex/aspex/releases/tag/v2.1.1",
+  "source_commit": "b32049274f487ead1cb87fde76d0e728bd2ca893",
+  "source_archive_sha256": "40b02a097ade3f4e4b2d4b7759b9fb352dbd17fbaa54798b5c2715c54599a8cc",
+  "applications": [
+    {
+      "app_id": 4,
+      "app_version": 65536,
+      "file": "aspexclean-1.0.0.axf",
+      "sha256": "86c1e9e3e32d2ea3465dd13a2b6b738544f3dc4e2948da3365d3863584b62ac8"
+    },
+    {
+      "app_id": 2,
+      "app_version": 65536,
+      "file": "aspexgfx-1.0.0.axf",
+      "sha256": "12a9eb060fb968a84b4f7b6a6b59541b9bb9c0f9eeb85eb69cce177e600553cf"
+    },
+    {
+      "app_id": 1,
+      "app_version": 65536,
+      "file": "aspexnum-1.0.0.axf",
+      "sha256": "e85e980901ae4738ca829a71b2bfcd15acf9dea6aac4122bacddc94c8889e8b5"
+    },
+    {
+      "app_id": 1,
+      "app_version": 65792,
+      "file": "aspexnum-1.1.0.axf",
+      "sha256": "0db0452dd1ed519c4955a36824b02b9418fd6a264038fbb6161e35fab28c2cc5"
+    },
+    {
+      "app_id": 3,
+      "app_version": 65536,
+      "file": "aspexstore-1.0.0.axf",
+      "sha256": "9bfe219bc8bef566b3d95a6d216f8c7c8015ac0f86affdaae3997571121b69a6"
+    },
+    {
+      "app_id": 5,
+      "app_version": 65536,
+      "file": "graphpad-1.0.0.axf",
+      "sha256": "de77fcbbd44ba8357f75e6a64066ce3bc253b11322ea840ca48598c7134fb929"
+    },
+    {
+      "app_id": 7,
+      "app_version": 65536,
+      "file": "hello-world-1.0.0.axf",
+      "sha256": "d6551233bcc2df5682bd0c3512454cdab7921df26c1f3bbe08435029f58b5387"
+    },
+    {
+      "app_id": 6,
+      "app_version": 65536,
+      "file": "standard-c-1.0.0.axf",
+      "sha256": "32ba09b8a141b8708b1086f34c2754fdfffb0b91fb148eae56b5d24834f2d563"
+    },
+    {
+      "app_id": 8,
+      "app_version": 65537,
+      "file": "tally-1.0.1.axf",
+      "sha256": "fa26898c25bb54ba601eaa7f78b02b6f9f03114e1d32ed32bcbdbee1c84083ea"
+    }
+  ]
+}

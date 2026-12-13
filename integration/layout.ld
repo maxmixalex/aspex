@@ -1,6 +1,7 @@
 ENTRY(aspex_identifier_entry)
 SECTIONS {
- . = 0x006B85B0;
+ PROVIDE(ASPEX_ADDON_ADDRESS = 0x006B85B0);
+ . = ASPEX_ADDON_ADDRESS;
  .text : { *(.text.aspex_entries) *(.text*) }
  .rodata ALIGN(4) : { *(.rodata*) }
  .data ALIGN(4) : { *(.data*) }

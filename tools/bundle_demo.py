@@ -397,14 +397,12 @@ def readme(version: str, companion: dict[str, object], *, chinese: bool = False)
 2. 在 `Aspex-Demo` 目录运行 `sh Start-Aspex.sh`。无需安装 Python 或 ARM 编译器。
 3. 浏览器打开 Aspex Manager。若未自动打开，复制终端显示的 `http://127.0.0.1:...` 地址。
 4. 点击 Start emulator，然后使用计算器面板的 Apps 打开原厂应用目录。
-5. 先体验已经安装的应用。如需安装其他应用，在 Manager 选择 AXF，再点击安装；完成后从 Apps 启动。
+5. 先体验已经安装的应用。打开 Aspex Files 浏览交换卷、查看 Inbox 中的包并确认安装；普通应用仍从 Apps 启动。
 
 GraphPad 用于绘图与保存，Hello World 是最小图形示例，Tally 演示共享数据与工作区数据。
-本轮准备的 2.1.0 演示种子已安装 GraphPad 1.0.1、Hello World 1.0.0 和 Tally 1.0.1。
-GraphPad 保留已保存的房屋画布；Tally 和 TALLYCOPY 分别保留共享/工作区计数 3/3 与 3/2。
-`apps/graphpad-1.0.0.axf` 是平台基准示例，不要用它降级种子中已安装的 1.0.1。
-独立的 1.0.1 更新示例与此演示包分别交付；其来源是仓库中的 `apps/graphpad-update.json`。
-若使用其他自备种子，已安装应用和数据以该种子为准。
+实际预装版本、工作区和保存的数据以此包的独立冷启动验收记录为准。
+`apps/` 同时提供独立 AXF 和包含初始工作区的完整 `.axapp`；不要用较旧的包降级已安装应用。
+Standard C example 使用 `examples/sdk.txt`，把它通过 USB 复制到交换卷的 `Inbox/sdk.txt` 后运行。
 先在应用内保存，再通过 Manager 的 Power off 或 Close Manager 让原厂系统保存。
 关闭后可以搬移整个 `Aspex-Demo` 目录；配置与后续会话路径保持相对关系。
 不要只搬移 `demo/session.json`，也不要删除希望保留的 `demo/sessions/` 数据。
@@ -412,6 +410,14 @@ GraphPad 保留已保存的房屋画布；Tally 和 TALLYCOPY 分别保留共享
 模拟器需要 glibc 2.38 及以上、GLib/GModule、pixman、zlib、libatomic 与 PCRE2 的系统运行库。
 Ubuntu 24.04 缺少库时可安装 `libglib2.0-0t64 libpixman-1-0 zlib1g libatomic1 libpcre2-8-0`。
 这是 Linux 模拟器；它不会刷写实体计算器，也不证明 Rev 17818 的安装兼容性。
+
+## USB 文件交换
+
+打开计算器面板本身不会在电脑上挂载磁盘。模拟器的标准 USB 磁盘测试还需要
+USB/IP 中继和真实 Linux USB 主机，按交付的 USB 主机环境说明连接后再从 Files 进入 USB 模式。
+正常文件复制、弹出和计算器端确认安装均在该连接上完成。不要用直接修改 NAND 或 FAT 映像替代传输。
+Windows、macOS 与实体计算器的实际验收范围见项目的[兼容性表](https://github.com/maxmixalex/aspex/blob/main/docs/zh-CN/compatibility.md)。
+Manager 的包安装、备份和诊断是可选功能；缺少 Runtime 或 Files 时才使用保留的兼容安装流程。
 
 ## 数据与源码
 
@@ -435,17 +441,15 @@ Ubuntu 24.04 缺少库时可安装 `libglib2.0-0t64 libpixman-1-0 zlib1g libatom
 2. From `Aspex-Demo`, run `sh Start-Aspex.sh`. Python and an ARM compiler are not required.
 3. Aspex Manager opens in your browser. If it does not, open the `http://127.0.0.1:...` address printed in the terminal.
 4. Select Start emulator, then press Apps on the calculator panel to open the original Apps Catalog.
-5. Try the installed applications first. To install another application, select its AXF in Manager and install it; launch it from Apps afterward.
+5. Try the installed applications first. Open Aspex Files to browse the exchange volume, inspect Inbox packages and confirm installation. Ordinary applications still launch from Apps.
 
 GraphPad provides drawing and saving, Hello World is a minimal graphical example,
-and Tally demonstrates shared and workspace storage. The prepared 2.1.0 demo seed
-contains GraphPad 1.0.1, Hello World 1.0.0 and Tally 1.0.1. GraphPad retains its
-saved house drawing. Tally and TALLYCOPY retain shared/workspace counts of 3/3
-and 3/2 respectively. `apps/graphpad-1.0.0.axf` is the platform baseline example;
-do not use it to downgrade the installed 1.0.1. The independent 1.0.1 update
-example is delivered beside this demo and comes from the maintained
-`apps/graphpad-update.json` manifest. Other owner-supplied seeds may contain
-different installed applications and data.
+and Tally demonstrates shared and workspace storage. The separate extracted-demo
+cold-boot receipt identifies the actual installed versions, workspaces and saved
+data. `apps/` supplies independent AXF files and complete `.axapp` containers with
+initial workspace data. Do not downgrade an installed application with an older
+package. The Standard C example reads `examples/sdk.txt`; copy that file through
+USB to `Inbox/sdk.txt` on the exchange volume before running it.
 
 Save in the application first, then use Power off or Close Manager so the original
 OS saves its state.
@@ -462,6 +466,18 @@ sudo apt install libglib2.0-0t64 libpixman-1-0 zlib1g libatomic1 libpcre2-8-0
 
 The UI is browser-based; GTK is not needed by this EmuGII build. This Linux demo
 does not flash a calculator or establish hardware compatibility with Rev 17818.
+
+## USB file exchange
+
+Opening the calculator panel alone does not mount a disk on the computer. The
+model's standard USB disk needs the USB/IP relay and a real Linux USB host.
+Follow the accompanying USB host environment instructions, then enter USB mode
+from Files. Copying, safe eject and calculator-side installation use that
+connection. Direct edits to NAND or a FAT image do not test USB transport.
+Consult the project's [compatibility table](https://github.com/maxmixalex/aspex/blob/main/docs/user/compatibility.md)
+for the separate Windows, macOS and physical-calculator results. Manager package
+installation, backup and diagnostics are optional; the retained compatibility
+installation flow is available when Runtime or Files is missing.
 
 ## Data and source
 
@@ -571,7 +587,9 @@ def build(
         root.mkdir()
         manager_record = copy_manager(manager, root, version)
         for name, content in native.items():
-            if name.startswith(("bootstrap/", "runtime/", "apps/", "licenses/")) or name in {
+            if name.startswith(
+                ("bootstrap/", "runtime/", "apps/", "examples/", "licenses/")
+            ) or name in {
                 "LICENSE",
                 "THIRD-PARTY.md",
             }:

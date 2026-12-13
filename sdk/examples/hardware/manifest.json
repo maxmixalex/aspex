@@ -1,0 +1,17 @@
+{
+  "abi": 65544,
+  "min_core": 65544,
+  "apps": [{
+    "artifact": "hardware-probe-0.1.0",
+    "source": "main.c",
+    "name": "HARDWARE_PROBE",
+    "display_name": "Hardware observation",
+    "description": "Read-only hardware snapshots and bounded microsecond timing; writes one private evidence record.",
+    "app_id": 1096304727,
+    "app_version": 256,
+    "capabilities": 133633,
+    "stack_bytes": 4096,
+    "heap_bytes": 0,
+    "entry_kind": "gui"
+  }]
+}

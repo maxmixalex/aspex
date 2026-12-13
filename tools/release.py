@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate a release tag and assemble the three final, firmware-free packages."""
+"""Validate a release tag and assemble the final, firmware-free packages."""
 
 from __future__ import annotations
 
@@ -17,8 +17,13 @@ from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from tools.bundle_platform import verify_archive as verify_platform_archive
+from tools.bundle_platform import verify_sdk_archive
 from tools.json_data import decode_object, object_value, str_value
 from tools.native_licenses import verify_archive_licenses
+from tools.platform_finalizer import FIXED_MEMBERS as FINALIZER_MEMBERS
+from tools.release_companion import inspect_companion
+from tools.release_reader import inspect_reader
 from tools.versions import module_version, project_versions
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,15 +87,48 @@ def check_tag(tag: str, root: Path = ROOT, *, allow_new_tag: bool = False) -> Re
     return Release(tag, version, head, notes.as_posix(), exists, versions.runtime)
 
 
+def release_revisions(version: str) -> tuple[int, ...]:
+    major, minor, _ = (int(part) for part in version.split("."))
+    return (17818, 19148) if (major, minor) >= (3, 1) else ()
+
+
 def expected_packages(version: str) -> dict[str, str]:
-    return {
+    result = {
         f"aspex-manager-{version}-linux-x86_64.zip": "linux",
         f"aspex-manager-{version}-windows-x86_64.zip": "windows",
-        f"aspex-platform-{version}.zip": "platform",
+        f"aspex-sdk-{version}.zip": "sdk",
     }
+    revisions = release_revisions(version)
+    if not revisions:
+        result[f"aspex-platform-{version}.zip"] = "platform"
+    if revisions:
+        result[f"aspex-reader-{version}-windows.zip"] = "reader-windows"
+        result[f"aspex-reader-{version}-source.zip"] = "reader-source"
+    for revision in revisions:
+        result[f"aspex-platform-{version}-rev{revision}.zip"] = f"platform-{revision}"
+        result[f"aspex-cas-{version}-rev{revision}.zip"] = f"cas-{revision}"
+        result[f"aspex-cas-{version}-rev{revision}-source.tar.gz"] = f"cas-source-{revision}"
+    return result
 
 
 def inspect_bundle(path: Path, kind: str, release: Release, lock_digest: str) -> None:
+    revision = int(kind.removeprefix("platform-")) if kind.startswith("platform-") else None
+    if revision is not None:
+        kind = "platform"
+    if kind == "sdk":
+        verify_sdk_archive(path)
+        prefix = f"AspexSDK-{release.version}/"
+        with zipfile.ZipFile(path) as archive:
+            record = decode_object(archive.read(prefix + "sdk-source.json"), "SDK source receipt")
+            source = object_value(record["source"], "SDK source identity")
+            if (
+                record.get("version") != release.version
+                or source.get("revision") != release.commit
+                or source.get("worktree_clean") is not True
+                or hashlib.sha256(archive.read(prefix + "poetry.lock")).hexdigest() != lock_digest
+            ):
+                raise ValueError("The SDK differs from the clean release source or dependency lock")
+        return
     prefix = f"Aspex-{release.version}" if kind == "platform" else "AspexManager"
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
@@ -111,7 +149,13 @@ def inspect_bundle(path: Path, kind: str, release: Release, lock_digest: str) ->
                 or stat.S_ISLNK(item.external_attr >> 16)
                 or {".git", "__pycache__", "sysroot"}.intersection(relative.parts)
                 or name.lower().endswith((".sb", ".bin.gz", ".nand", ".deb", ".o", ".a", ".log"))
-                or (name.lower().endswith(".bin") and name != prefix + "/bootstrap/addon.bin")
+                or (
+                    name.lower().endswith(".bin")
+                    and name != prefix + "/bootstrap/addon.bin"
+                    and not (
+                        kind == "platform" and name == prefix + "/finalizer/template/addon.bin"
+                    )
+                )
             ):
                 raise ValueError(f"Unexpected or private release member: {name}")
         record = decode_object(archive.read(prefix + "/build.json"), "release package receipt")
@@ -146,9 +190,29 @@ def inspect_bundle(path: Path, kind: str, release: Release, lock_digest: str) ->
                 or int.from_bytes(raw[16:20], "little") != expected_module
                 or runtime.get("module_version") != expected_module
                 or runtime.get("sha256") != hashlib.sha256(raw).hexdigest()
+                or (revision is not None and int.from_bytes(raw[12:16], "little") != revision)
             ):
                 raise ValueError("Native Runtime version, binary and receipt do not agree")
-            required = ("LICENSE", "licenses/newlib.txt", "licenses/gcc-runtime-exception.txt")
+            if tuple(int(part) for part in release.version.split(".")) >= (3, 1, 0):
+                if any(
+                    prefix + "/" + member not in names or not archive.read(prefix + "/" + member)
+                    for member in FINALIZER_MEMBERS
+                ):
+                    raise ValueError(
+                        "A 3.1 release platform requires its complete reviewed finalizer"
+                    )
+                program = decode_object(archive.read(prefix + "/" + FINALIZER_MEMBERS[0]))
+                if object_value(program.get("facts")).get("revision") != int.from_bytes(
+                    raw[12:16], "little"
+                ):
+                    raise ValueError("The release finalizer must match the platform revision")
+            verify_platform_archive(path)
+            required = (
+                "LICENSE",
+                "licenses/newlib.txt",
+                "licenses/gcc-runtime-exception.txt",
+                "licenses/LICENSE.FatFs",
+            )
         else:
             if record.get("platform") != kind or record.get("poetry_lock_sha256") != lock_digest:
                 raise ValueError("The desktop package used a different platform or dependency lock")
@@ -179,17 +243,41 @@ def assemble(
         or {path.name for path in files} != set(expected)
         or any(path.is_symlink() for path in files)
     ):
-        raise ValueError("Release input must contain exactly the three final ZIP packages")
+        raise ValueError("Release input must contain exactly the final packages for this version")
     lock_digest = digest(root / "poetry.lock")
     packages: list[dict[str, object]] = []
     for path in sorted(files):
-        inspect_bundle(path, expected[path.name], release, lock_digest)
+        if not expected[path.name].startswith(("cas-", "reader-")):
+            inspect_bundle(path, expected[path.name], release, lock_digest)
         packages.append({"name": path.name, "bytes": path.stat().st_size, "sha256": digest(path)})
+    by_name = {path.name: path for path in files}
+    companions = [
+        inspect_companion(
+            by_name[f"aspex-cas-{release.version}-rev{revision}.zip"],
+            by_name[f"aspex-cas-{release.version}-rev{revision}-source.tar.gz"],
+            revision,
+            root,
+        )
+        for revision in release_revisions(release.version)
+    ]
+    reader = (
+        inspect_reader(
+            by_name[f"aspex-reader-{release.version}-windows.zip"],
+            by_name[f"aspex-reader-{release.version}-source.zip"],
+            release.version,
+            release.commit,
+            root,
+        )
+        if release_revisions(release.version)
+        else None
+    )
     manifest = {
         "schema": "aspex.release.v1",
         **asdict(release),
         "poetry_lock_sha256": lock_digest,
         "packages": packages,
+        "companions": companions,
+        "windows_reader": reader,
         "includes_firmware": False,
         "includes_nand": False,
         "packaging_establishes_hardware_support": False,
@@ -203,6 +291,41 @@ def assemble(
         encoding="ascii",
     )
     return manifest
+
+
+def verify_download(downloaded: Path, expected: Path) -> dict[str, object]:
+    """Bind freshly downloaded assets to the same job's assembled release."""
+    if downloaded.resolve() == expected.resolve():
+        raise ValueError("Download verification requires a separate directory of received assets")
+    manifest = decode_object((expected / "release.json").read_bytes(), "assembled release")
+    if manifest.get("schema") != "aspex.release.v1":
+        raise ValueError("The download comparison requires an assembled release manifest")
+    version = str_value(manifest["version"], "release version")
+    names = {*expected_packages(version), "release.json", "SHA256SUMS"}
+    for directory in (expected, downloaded):
+        members = list(directory.iterdir())
+        if {path.name for path in members} != names or any(
+            path.is_symlink() or not path.is_file() for path in members
+        ):
+            count = "six" if len(names) == 6 else str(len(names))
+            raise ValueError(
+                f"Release verification requires exactly the {count} final regular files"
+            )
+    assets: list[dict[str, object]] = []
+    for name in sorted(names):
+        original, received = expected / name, downloaded / name
+        checksum = digest(received)
+        if checksum != digest(original):
+            raise ValueError(f"Downloaded release asset differs from the assembled bytes: {name}")
+        assets.append({"name": name, "bytes": received.stat().st_size, "sha256": checksum})
+    return {
+        "schema": "aspex.release-download-verification.v1",
+        "tag": manifest["tag"],
+        "version": version,
+        "commit": manifest["commit"],
+        "assets": assets,
+        "matches_assembled_release": True,
+    }
 
 
 def main() -> None:
@@ -219,7 +342,15 @@ def main() -> None:
     collect.add_argument("--incoming", type=Path, required=True)
     collect.add_argument("--out", type=Path, required=True)
     collect.add_argument("--allow-new-tag", action="store_true")
+    download = commands.add_parser(
+        "verify-download", help="compare fresh downloads with the assembled release assets"
+    )
+    download.add_argument("--downloaded", type=Path, required=True)
+    download.add_argument("--expected", type=Path, required=True)
     args = parser.parse_args()
+    if args.command == "verify-download":
+        print(json.dumps(verify_download(args.downloaded, args.expected), indent=2))
+        return
     release = check_tag(args.tag, allow_new_tag=args.allow_new_tag)
     if args.command == "check":
         result: object = asdict(release)

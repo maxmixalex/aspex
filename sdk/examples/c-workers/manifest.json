@@ -1,0 +1,24 @@
+{
+  "abi": 65544,
+  "min_core": 65544,
+  "apps": [{
+    "artifact": "c-workers-0.1.0",
+    "source": "main.c",
+    "name": "C_WORKERS",
+    "display_name": "C numeric workers",
+    "description": "Explicit C task arenas, numeric formatting, isolated conversion OOM and retirement.",
+    "app_id": 1096307799,
+    "app_version": 256,
+    "capabilities": 137984,
+    "stack_bytes": 16384,
+    "heap_bytes": 0,
+    "entry_kind": "gui",
+    "standard_c": true,
+    "newlib_profile": "worker-memory-v1",
+    "c_worker_memory": {
+      "foreground_bytes": 8192,
+      "worker_bytes": 4096,
+      "workers": 2
+    }
+  }]
+}

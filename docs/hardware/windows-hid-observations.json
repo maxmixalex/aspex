@@ -1,0 +1,69 @@
+{
+  "schema": "aspex.physical.windows-hid-observations.v1",
+  "date": "2026-12-08",
+  "provenance": "Owner-provided C# reports and explicit return observation; raw reports remain private.",
+  "owner_reported_firmware_revision": 17818,
+  "firmware_identity_from_this_probe": false,
+  "host": {
+    "os_release": "10.0.19045.0",
+    "pointer_bits": 64,
+    "implementation": "csharp-netframework",
+    "clr": "4.0.30319.42000",
+    "native_windows_execution": true
+  },
+  "delivered_executable_sha256": "3259f2dd54dac55e7e5609fbf7a1214cdb2170befc8ca5f987b40d2d93ddeae7",
+  "executed_executable_hash_independently_attested": false,
+  "observations": [
+    {
+      "mode": "original-hp",
+      "utc": "2026-12-08T14:37:07.2239655Z",
+      "vid": "03f0",
+      "pid": "d507",
+      "usb_release": "0001",
+      "usage_page": 65280,
+      "usage": 1,
+      "input_bytes": 64,
+      "output_bytes": 64,
+      "feature_bytes": 0,
+      "input_values": 1,
+      "output_values": 1,
+      "interfaces_examined": 11,
+      "status": "complete"
+    },
+    {
+      "mode": "rom",
+      "utc": "2026-12-08T14:44:47.7410146Z",
+      "vid": "066f",
+      "pid": "3770",
+      "usb_release": "0001",
+      "usage_page": 65280,
+      "usage": 1,
+      "input_bytes": 65,
+      "output_bytes": 49,
+      "feature_bytes": 0,
+      "input_values": 4,
+      "output_values": 4,
+      "interfaces_examined": 11,
+      "status": "complete"
+    }
+  ],
+  "operations_each_run": {
+    "handle_desired_access": 0,
+    "input_reports": 0,
+    "output_reports": 0,
+    "feature_reports": 0,
+    "rom_commands": 0,
+    "code_downloads": 0
+  },
+  "return": {
+    "owner_confirmed_original_home_and_existing_data": true,
+    "utc": "2026-12-08T14:49:45.229Z",
+    "independent_full_data_hash_verification": false
+  },
+  "limits": [
+    "Collection maxima do not establish every report ID's wire length.",
+    "No ROM transport, SRAM payload, NAND acquisition or restoration was exercised.",
+    "No physical Aspex installation or execution acceptance is implied.",
+    "USB release 0001 does not identify firmware Rev 17818."
+  ]
+}

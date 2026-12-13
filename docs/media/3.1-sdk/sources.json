@@ -1,0 +1,379 @@
+{
+  "schema": "aspex.selected-model-gallery.v1",
+  "physical_device": false,
+  "crop_xyxy": [
+    32,
+    156,
+    544,
+    410
+  ],
+  "scope": "Exact optional MIT SDK layout/editing, Unicode and batch graphics example in the Rev19148 original OS model. No CAS engine. Selected operation states, fixed holds, not real-time capture.",
+  "runs": {
+    "sdk-math-stock-run": {
+      "status": "PASS",
+      "physical_device": false,
+      "independent_audit_sha256": "d0004c97db52c4551b8e9bed542d8f65ce6fc7197f06ae9458d917831a41d82e",
+      "auditor_sha256": "8749141147c09fbc2e224ee9d23ca1a9a13e294e8f6394d0f5a0505cb12ba841",
+      "pixel_auditor_sha256": "3bdec7d2e44c7a5c7c9caa5660a19a446a2074f3a7fa6995fcf5e1cc855a8882",
+      "normal_off_checkpoint_created_utc": "2026-12-07T17:33:46.799425+00:00",
+      "normal_off_checkpoint_created_utc8": "2026-12-08T01:33:46.799425+08:00",
+      "commands": 67,
+      "calls": 715,
+      "application_display_requests": 13,
+      "runtime_source_commit": "c8fc6141b958df9b23665cf1dea8e90ad0059f83",
+      "inputs": {
+        "firmware": {
+          "file": "aspex-runtime-rev19148.sb",
+          "sha256": "e5861be16c69043bd1606926d4c331bb2c083221f77bf8bae96b83a4a9891f15"
+        },
+        "runtime": {
+          "file": "aspex-runtime.axrt",
+          "sha256": "bb489afd6ba58772efb465d22ecf0c20de5016b39cc33cf8310df8e62a8b92fd"
+        },
+        "binary": {
+          "file": "qemu-system-arm",
+          "sha256": "e5f85c1528b1110a0fbb04e19ac80c650c72a0edb58a4a132e05eef4bf27085d"
+        },
+        "binary_receipt": {
+          "file": "build-receipt.json",
+          "sha256": "219a78416440f93a663ab085fbc1caad5d6774873652af351634377b4b37e929"
+        }
+      },
+      "application": {
+        "file": "optional-sdk-0.2.0.axf",
+        "sha256": "2d5e89cfb9491f392afa798bc60eb4b3c5cdd19b6d6abc4aaf307ab0f8ba16d0",
+        "app_id": 1096305730,
+        "allocation_bytes": 46999,
+        "relocated_bytes_verified": 30440,
+        "bss_zero_bytes": 8336,
+        "stack_bytes": 8192,
+        "application_working_heap_bytes": 0,
+        "allocation_pages": 12,
+        "source_commit": "acb7294314455ff4b451450857af12d36c35ed71",
+        "source_archive_sha256": "b42b1e68c3c4e67109c0655f8cf0070720765957f83f8d71dca20f65d41e17c1",
+        "build_report_sha256": "ea46def4c9f9d07751cd4443e79edaf8ba0446098b347e1aeb06d4b81d2bd75c",
+        "input_closure_sha256": "75575bee00165354ce7d18a0fb528268618945ac06749fef3b9785fca1f4e70d",
+        "elf_sha256": "e2d61704c858d784f59647bf056786bf186a703b0a726727611cfe8c48a764ef"
+      },
+      "contains_cas_engine": false,
+      "source_bindings": {
+        "sdk/examples/optional-libraries/main.c": "a48cfe828b69f882822c6423bab7db4c3e93446b6b161029592e11eb78e4cac7",
+        "sdk/examples/optional-libraries/manifest.json": "bae08207195ee5ebc48691805d5c1db68ad725601ff2068dc9d9cfb304b4ae66",
+        "sdk/src/ax_font.c": "4441d224f86b9d10c235dec44f1cabbc901ed538176460fe089b57656d40807e",
+        "sdk/src/ax_softgfx.c": "cbd5e852baacbea11e589c6af67c92068c75cd6a8dc47af90eaba9e03520443e",
+        "sdk/src/ax_mathui.c": "5461251c907feea3a89ab4a5227a5638b436932ef886125dbdb653c4f621d3a3",
+        "sdk/src/ax_mathdoc.c": "9e91b3c7da856b3329bd482eb1e5d54fe8e15ae216b074cd10ca2a0a38e20298",
+        "sdk/include/aspex_display.h": "5d0e8061314a5109759eea8f1665c0e56c78bcadc7f1252af0359603a09f3d30"
+      },
+      "original_save_successful": true,
+      "cold_persistence_verified": false,
+      "post_observation_guest_writes": 0,
+      "scope_cleanup_verified": true,
+      "load_relocations_and_zero_bss_verified": true,
+      "normal_f6_return": true,
+      "successful_usb_sessions": 2,
+      "usb_file_hashes_verified": true,
+      "retained_archive_unchanged": true,
+      "original_hid_restored": true,
+      "no_application_file_operations": true,
+      "presentation_is_hardware_fence": false,
+      "font": {
+        "text": "Unicode: A中π",
+        "source": "original Rev19148 small font",
+        "missing_glyphs": 0,
+        "verified_region_pixels_per_frame": 4096,
+        "glyph_data_distributed": false
+      },
+      "decoder": {
+        "source_pins": {
+          "EmuGII": "c1d2400d5bf5b6b5868792f61bdf2fe25be5dc99",
+          "QEMU": "29e39cbdfe8432ac9d2b3bfb944a32c76afe33b8"
+        },
+        "model_revision": "external-physical-inputs-usb-setup-v3",
+        "packed_byte_combinations_verified": 256,
+        "palette_inputs_verified": 256,
+        "logical_storage_bits": [
+          3,
+          3,
+          2
+        ],
+        "model_gray_values": [
+          0,
+          85,
+          170,
+          255
+        ],
+        "reserved_3bit_codes_use_white": [
+          1,
+          3,
+          5,
+          6
+        ],
+        "physical_gray_levels_verified": false
+      },
+      "document_selection_underlines": [
+        {
+          "left": 106,
+          "right": 149,
+          "y": 86,
+          "pixels": 44
+        },
+        {
+          "left": 110,
+          "right": 145,
+          "y": 72,
+          "pixels": 36
+        },
+        {
+          "left": 113,
+          "right": 123,
+          "y": 72,
+          "pixels": 11
+        }
+      ],
+      "memory": {
+        "pool0_unlocked_before": 23,
+        "pool0_unlocked_active": 11,
+        "pool0_unlocked_after": 23,
+        "scope": "Application allocation recovered its twelve pages; Runtime and original OS are additional."
+      },
+      "open_gates": [
+        "physical-device SDK example execution",
+        "ON alternate exit in original OS",
+        "large CAS execution",
+        "cold-start persistence",
+        "physical LCD gray-level precision",
+        "global original-data retention and uninstall"
+      ]
+    }
+  },
+  "groups": [
+    {
+      "name": "sdk-math",
+      "run": "sdk-math-stock-run",
+      "frames": [
+        {
+          "file": "017-fraction-lcd.png",
+          "sha256": "6033b045d862e31ef0452a9d408abb591016560427987e9c80b60f34a08c8069",
+          "label": "fraction",
+          "displayed_source": "((1)/(x+1))",
+          "lcd_check": {
+            "command": 17,
+            "request_id": 445,
+            "frame_sha256": "6033b045d862e31ef0452a9d408abb591016560427987e9c80b60f34a08c8069",
+            "packed_sha256": "115962ef723b8173fe71b79d5dd845147021ecba62fa29d307ed3d2bf85feb87",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0
+          },
+          "original_font_pixels_verified": 4096,
+          "gradient_pixels_verified": 512
+        },
+        {
+          "file": "021-power-lcd.png",
+          "sha256": "591e62a4445d455b1f032b7f957517875b30390eec7350c9cbff16739e96c054",
+          "label": "power",
+          "displayed_source": "((x)^(2))",
+          "lcd_check": {
+            "command": 21,
+            "request_id": 447,
+            "frame_sha256": "591e62a4445d455b1f032b7f957517875b30390eec7350c9cbff16739e96c054",
+            "packed_sha256": "6d79e18dc2d28569cdf5ea2cb03e64f195d7c322bdfa5b263ff775a111c79310",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0
+          },
+          "original_font_pixels_verified": 4096,
+          "gradient_pixels_verified": 512
+        },
+        {
+          "file": "024-root-lcd.png",
+          "sha256": "4d4b1b4a0438ef88761074694bfe69fe24462cc30f8d6b1827078da910e55819",
+          "label": "root",
+          "displayed_source": "sqrt(x+1)",
+          "lcd_check": {
+            "command": 24,
+            "request_id": 451,
+            "frame_sha256": "4d4b1b4a0438ef88761074694bfe69fe24462cc30f8d6b1827078da910e55819",
+            "packed_sha256": "7b0b10e735c10b02a572376424bc490c7b05b62a4c9cf980e41f39301b6ae634",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0
+          },
+          "original_font_pixels_verified": 4096,
+          "gradient_pixels_verified": 512
+        },
+        {
+          "file": "027-matrix-lcd.png",
+          "sha256": "d2995805c4ed28d9d280f58a8cd0ca64ba39d8664471cbaf56d7fa58d76eb908",
+          "label": "matrix",
+          "displayed_source": "((1,2),(3,4))",
+          "lcd_check": {
+            "command": 27,
+            "request_id": 454,
+            "frame_sha256": "d2995805c4ed28d9d280f58a8cd0ca64ba39d8664471cbaf56d7fa58d76eb908",
+            "packed_sha256": "e6340947648bfacec4f468d95d27f621bcf207666d484b10f15705f696dd51dc",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0
+          },
+          "original_font_pixels_verified": 4096,
+          "gradient_pixels_verified": 512
+        },
+        {
+          "file": "030-matrix-first-11-lcd.png",
+          "sha256": "a2b1661b617498b3d1cb8f694a3dd0d250ca20ed27eaec104ce9092286d2dabf",
+          "label": "matrix-first-11",
+          "displayed_source": "((11,2),(3,4))",
+          "lcd_check": {
+            "command": 30,
+            "request_id": 457,
+            "frame_sha256": "a2b1661b617498b3d1cb8f694a3dd0d250ca20ed27eaec104ce9092286d2dabf",
+            "packed_sha256": "b6f46d7bd4a368b825bcb305c2d6673007abb0fe1fdf4c158b1e1ea446e3fe72",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0
+          },
+          "original_font_pixels_verified": 4096,
+          "gradient_pixels_verified": 512
+        },
+        {
+          "file": "033-matrix-lower-selection-lcd.png",
+          "sha256": "5526e50095a85f193f934f0b776708ee416c21f4267767dff35acb8b9b8a3272",
+          "label": "matrix-lower-selection",
+          "displayed_source": "((11,2),(3,4))",
+          "lcd_check": {
+            "command": 33,
+            "request_id": 460,
+            "frame_sha256": "5526e50095a85f193f934f0b776708ee416c21f4267767dff35acb8b9b8a3272",
+            "packed_sha256": "bed6f27db391a1514c5fabfaf972edba55dc5d5609938467cd18721f425efd4e",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0
+          },
+          "original_font_pixels_verified": 4096,
+          "gradient_pixels_verified": 512
+        },
+        {
+          "file": "036-matrix-lower-edit-lcd.png",
+          "sha256": "52c3520d45f0036434f3f39ac89ad0f1a20ed02305679e497e7d6cee34302c52",
+          "label": "matrix-lower-edit",
+          "displayed_source": "((11,2),(31,4))",
+          "lcd_check": {
+            "command": 36,
+            "request_id": 463,
+            "frame_sha256": "52c3520d45f0036434f3f39ac89ad0f1a20ed02305679e497e7d6cee34302c52",
+            "packed_sha256": "f4eb2a7cf3e22b3660769de950d10601d1ac9722a4e440e675569741085e3067",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0
+          },
+          "original_font_pixels_verified": 4096,
+          "gradient_pixels_verified": 512
+        },
+        {
+          "file": "039-matrix-document-lcd.png",
+          "sha256": "626f5e485798f447640b2e2ad0723c8b13a010d670a27101664aad049e3bfc95",
+          "label": "matrix-document",
+          "displayed_source": "((1/2,x^2),(sqrt(3),4))",
+          "lcd_check": {
+            "command": 39,
+            "request_id": 466,
+            "frame_sha256": "626f5e485798f447640b2e2ad0723c8b13a010d670a27101664aad049e3bfc95",
+            "packed_sha256": "61dc7410d8b9b72558a40ac4d7155d174fe5a42ef0529a764efa3689ff157950",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0
+          },
+          "original_font_pixels_verified": 4096,
+          "gradient_pixels_verified": 512
+        },
+        {
+          "file": "042-document-row-lcd.png",
+          "sha256": "0e964532aa93a3ed2155cbd44a0cb8c3707bd3b50572fd37c4bd1783e8d3e59f",
+          "label": "document-row",
+          "displayed_source": "(1/2,x^2)",
+          "lcd_check": {
+            "command": 42,
+            "request_id": 469,
+            "frame_sha256": "0e964532aa93a3ed2155cbd44a0cb8c3707bd3b50572fd37c4bd1783e8d3e59f",
+            "packed_sha256": "e53c3d05d5d4eb39732ffb4057b72596a814b0f992401ed2479c4813edd01c8a",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0
+          },
+          "original_font_pixels_verified": 4096,
+          "gradient_pixels_verified": 512
+        },
+        {
+          "file": "045-document-fraction-lcd.png",
+          "sha256": "3bfd119deb00b9617dd1bc09d952f3c9df9d5042fd06280842a1a82ac380645b",
+          "label": "document-fraction",
+          "displayed_source": "1/2",
+          "lcd_check": {
+            "command": 45,
+            "request_id": 473,
+            "frame_sha256": "3bfd119deb00b9617dd1bc09d952f3c9df9d5042fd06280842a1a82ac380645b",
+            "packed_sha256": "8a737aa9ce36531e2ee72d4cc68f4e44f43e3d9197de6e836c8cd814c98b8607",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0
+          },
+          "original_font_pixels_verified": 4096,
+          "gradient_pixels_verified": 512
+        },
+        {
+          "file": "048-reuse-one-half-lcd.png",
+          "sha256": "549e8d838c51590c74bf2f74fbb357f31dc8320c9b8c3b291a72aeab32706a90",
+          "label": "reuse-one-half",
+          "displayed_source": "1/2",
+          "lcd_check": {
+            "command": 48,
+            "request_id": 476,
+            "frame_sha256": "549e8d838c51590c74bf2f74fbb357f31dc8320c9b8c3b291a72aeab32706a90",
+            "packed_sha256": "e51912296711014f8c56d2239ab4f49db7628c764c506cdbb4750337ca4a3d20",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0
+          },
+          "original_font_pixels_verified": 4096,
+          "gradient_pixels_verified": 512
+        },
+        {
+          "file": "051-reuse-one-over-21-lcd.png",
+          "sha256": "633d51f5bf4c3190832bf06a2ed08ee69a3acfe68033ae82cb106170bacefa1b",
+          "label": "reuse-one-over-21",
+          "displayed_source": "1/21",
+          "lcd_check": {
+            "command": 51,
+            "request_id": 480,
+            "frame_sha256": "633d51f5bf4c3190832bf06a2ed08ee69a3acfe68033ae82cb106170bacefa1b",
+            "packed_sha256": "6542b69c064bb06b775eab89f2d0da3af877afa172dfb070f71fa6c2c3cd69ad",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0
+          },
+          "original_font_pixels_verified": 4096,
+          "gradient_pixels_verified": 512
+        },
+        {
+          "file": "054-reuse-one-half-restored-lcd.png",
+          "sha256": "549e8d838c51590c74bf2f74fbb357f31dc8320c9b8c3b291a72aeab32706a90",
+          "label": "reuse-one-half-restored",
+          "displayed_source": "1/2",
+          "lcd_check": {
+            "command": 54,
+            "request_id": 484,
+            "frame_sha256": "549e8d838c51590c74bf2f74fbb357f31dc8320c9b8c3b291a72aeab32706a90",
+            "packed_sha256": "e51912296711014f8c56d2239ab4f49db7628c764c506cdbb4750337ca4a3d20",
+            "verified_pixels": 32512,
+            "verified_scaled_screenshot_pixels": 130048,
+            "mismatches": 0
+          },
+          "original_font_pixels_verified": 4096,
+          "gradient_pixels_verified": 512
+        }
+      ]
+    }
+  ]
+}

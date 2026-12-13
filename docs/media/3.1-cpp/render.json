@@ -1,0 +1,39 @@
+{
+  "schema": "aspex.cpp-model-media-render.v1",
+  "source_manifest_sha256": "576c9bb6c3fe8e2d7e41d29958b7a318b65ae4c844ca00b510c7506f19f805eb",
+  "renderer_sha256": "33cffc851ab398da580e2f37e11f65f9f6a966903d4097a2e2fb94a5f94b1ffb",
+  "shared_renderer_sha256": "bb852cc4d581daf783eae56d8dbf560c5450a1088d08c7845d144eb3bd1d41d5",
+  "pillow_version": "13.0.0",
+  "lcd_pixels": [
+    256,
+    127
+  ],
+  "scale": 2,
+  "sampling": "nearest-neighbor; captions outside LCD; original LCD pixels unchanged",
+  "timing": "three selected observations held 2500ms each; not elapsed execution or frame rate",
+  "identical_launch_pixels_are_separate_observations": true,
+  "gif_rgb_pixels_verified": true,
+  "physical_device": false,
+  "artifacts": {
+    "01-lcd.png": {
+      "bytes": 1982,
+      "sha256": "a79a6016cdb48377d099dd440d6373b90d20aae84911f11b5ee53f8b6ff6f8f9"
+    },
+    "02-lcd.png": {
+      "bytes": 1780,
+      "sha256": "71982591f88998b77864acd52d514bdade0dcf6545530da9069a7fe967dec9c8"
+    },
+    "03-lcd.png": {
+      "bytes": 1780,
+      "sha256": "71982591f88998b77864acd52d514bdade0dcf6545530da9069a7fe967dec9c8"
+    },
+    "cpp-sequence.gif": {
+      "bytes": 10416,
+      "sha256": "0450660c09fa296d9b2ff5a1b0f8096cecaf8c9d8c3782220c5a04fe762e6107"
+    },
+    "overview.png": {
+      "bytes": 7227,
+      "sha256": "0887e7c62dafb20a28aeed1ec7e1123e36e629333cc877f1f633fb16d1a10d3a"
+    }
+  }
+}

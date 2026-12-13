@@ -1,0 +1,116 @@
+{
+  "schema": 1,
+  "status": "PASS",
+  "scope": "Host sanitizers and exact production ARM with synthetic providers; not original OS or physical-device acceptance",
+  "restored_operations": [
+    "hermite",
+    "laguerre",
+    "legendre"
+  ],
+  "implementation": "Unchanged pinned upstream exact recurrences and symbolic Hermite derivative",
+  "engine": {
+    "format": 1,
+    "firmware_revision": 19148,
+    "module_version": 196865,
+    "image_bytes": 91344,
+    "bss_bytes": 11432,
+    "entry_offset": 0,
+    "reloc_count": 1434,
+    "file_bytes": 97144,
+    "crc32": 1794869242,
+    "sha256": "e7dab26dc58a0bbb151762522a3933ac29444c8d789681e560469a845bb2143f",
+    "allocation_bytes": 102783,
+    "elf_sha256": "92b5ffaf495c2bfe0cabfb30227ff4c0ae8fa707bef37617b4ec96e79ce28cc5"
+  },
+  "resident_request_delta_from_adaptive_matrix_only_bytes": 1656,
+  "requested_4k_pages": 26,
+  "host_polynomial_case_count": 112,
+  "host_polynomial_oracle": "Python Fraction finite coefficient sums, independent of engine recurrences",
+  "host_engine_contract": {
+    "checks": 3133,
+    "allocation_failure_positions": 355,
+    "status": "passed"
+  },
+  "arm_capacity_case_count": 19,
+  "arm_polynomial_cases": [
+    {
+      "expression": "hermite(x,4)-(16*x^4-48*x^2+12)",
+      "heap_budget": 32768,
+      "status": 0,
+      "answer": "0\n",
+      "engine_peak": 7132,
+      "api_peak": 111984,
+      "polls": 1421,
+      "allocations": 5,
+      "live_bytes": 0,
+      "live_files": 0
+    },
+    {
+      "expression": "laguerre(x,3,2)-(-x^3/6+5*x^2/2-10*x+10)",
+      "heap_budget": 32768,
+      "status": 0,
+      "answer": "0\n",
+      "engine_peak": 7456,
+      "api_peak": 111984,
+      "polls": 2259,
+      "allocations": 5,
+      "live_bytes": 0,
+      "live_files": 0
+    },
+    {
+      "expression": "legendre(x,3,2)-15*x*(1-x^2)",
+      "heap_budget": 32768,
+      "status": 0,
+      "answer": "0\n",
+      "engine_peak": 7131,
+      "api_peak": 111984,
+      "polls": 1480,
+      "allocations": 5,
+      "live_bytes": 0,
+      "live_files": 0
+    },
+    {
+      "expression": "hermite(x,4)-(16*x^4-48*x^2+12)",
+      "heap_budget": 49152,
+      "status": 0,
+      "answer": "0\n",
+      "engine_peak": 7132,
+      "api_peak": 111984,
+      "polls": 1421,
+      "allocations": 5,
+      "live_bytes": 0,
+      "live_files": 0
+    },
+    {
+      "expression": "laguerre(x,3,2)-(-x^3/6+5*x^2/2-10*x+10)",
+      "heap_budget": 49152,
+      "status": 0,
+      "answer": "0\n",
+      "engine_peak": 7456,
+      "api_peak": 111984,
+      "polls": 2259,
+      "allocations": 5,
+      "live_bytes": 0,
+      "live_files": 0
+    },
+    {
+      "expression": "legendre(x,3,2)-15*x*(1-x^2)",
+      "heap_budget": 49152,
+      "status": 0,
+      "answer": "0\n",
+      "engine_peak": 7131,
+      "api_peak": 111984,
+      "polls": 1480,
+      "allocations": 5,
+      "live_bytes": 0,
+      "live_files": 0
+    }
+  ],
+  "hashes": {
+    "build_receipt": "e63c24a37f75ebb97bdff2481e13eb1d204e4019fe2339396d78915f8482caf8",
+    "polynomial_host_report": "a9f562eb3e3c0dacd1f33c12144bc5966a2a78e20e39fee7cf8a635549efcc2e",
+    "polynomial_runner": "eb035fa486d20568a9f6e982151385839da50d1cd904ee922227515b41b41e8d",
+    "capacity_arm_report": "7cef6c747412288a3cf5bf60215d7562fe31aaa64beb22fae0f3c46188a1ac03",
+    "host_engine_report": "70f065e49681a18431ffc6fc69ac7b5c5d71048284636949c2e60241c30cef8e"
+  }
+}

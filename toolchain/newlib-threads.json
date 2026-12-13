@@ -1,0 +1,10 @@
+{
+  "schema": "aspex.newlib-thread-source.v1",
+  "version": "4.5.0.20241231",
+  "url": "https://sourceware.org/pub/newlib/newlib-4.5.0.20241231.tar.gz",
+  "bytes": 9081514,
+  "sha256": "33f12605e0054965996c25c1382b3e463b0af91799001f5bb8c0630f2ec8c852",
+  "checksum_source": "https://deb.debian.org/debian/pool/main/n/newlib/newlib_4.5.0.20241231-1.dsc",
+  "compiler_version": "14.2.1",
+  "removed_fallback_objects": ["libc_a-getreent.o", "libc_a-lock.o"]
+}

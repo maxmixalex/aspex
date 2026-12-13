@@ -86,8 +86,34 @@ jobs:
         run: poetry run python toolchain/install.py --download
       - name: Build independently and run Clang, Catalog and Bootstrap gates
         run: poetry run python tools/project.py cpp-check --out build/release
-      - name: Package the verified platform and standalone SDK
-        run: poetry run python tools/bundle_platform.py --build-dir build/release --out dist/platform
+      - name: Build the matching Rev 17818 platform
+        run: |
+          runtime_version="$(poetry run python -c 'from pathlib import Path; from tools.versions import project_versions; print(hex(project_versions(Path(".")).runtime_module))')"
+          poetry run python reproduce.py --revision 17818 --profile native-qualification \
+            --runtime-version "$runtime_version" --out build/release-17818
+      - name: Verify and extract the reviewed firmware-free finalizers
+        run: |
+          (cd release/reviewed-finalizers && sha256sum --check SHA256SUMS)
+          for revision in 17818 19148; do
+            python -m zipfile -e "release/reviewed-finalizers/rev$revision.zip" "build/reviewed-finalizers/rev$revision"
+          done
+      - name: Package both verified platforms and the standalone SDK
+        env:
+          RELEASE_VERSION: ${{ needs.identity.outputs.version }}
+        run: |
+          poetry run python tools/bundle_platform.py --build-dir build/release --out dist/platform-19148 \
+            --finalizer-component build/reviewed-finalizers/rev19148/finalizer/component \
+            --finalizer-template build/reviewed-finalizers/rev19148/finalizer/template \
+            --finalizer-program build/reviewed-finalizers/rev19148/finalizer/program-qualification.json
+          poetry run python tools/bundle_platform.py --build-dir build/release-17818 --out dist/platform-17818 \
+            --finalizer-component build/reviewed-finalizers/rev17818/finalizer/component \
+            --finalizer-template build/reviewed-finalizers/rev17818/finalizer/template \
+            --finalizer-program build/reviewed-finalizers/rev17818/finalizer/program-qualification.json
+          poetry run python tools/bundle_platform.py --sdk-only --out dist/sdk
+          mkdir -p dist/platform
+          mv "dist/platform-19148/aspex-platform-$RELEASE_VERSION.zip" "dist/platform/aspex-platform-$RELEASE_VERSION-rev19148.zip"
+          mv "dist/platform-17818/aspex-platform-$RELEASE_VERSION.zip" "dist/platform/aspex-platform-$RELEASE_VERSION-rev17818.zip"
+          mv "dist/sdk/aspex-sdk-$RELEASE_VERSION.zip" dist/platform/
       - name: Build and test the distributed Linux Manager
         run: poetry run python tools/bundle_manager.py --out dist/linux-manager
       - name: Transfer only final Linux and platform ZIPs
@@ -96,6 +122,7 @@ jobs:
           name: release-linux
           path: |
             dist/platform/aspex-platform-*.zip
+            dist/platform/aspex-sdk-*.zip
             dist/linux-manager/aspex-manager-*-linux-x86_64.zip
           if-no-files-found: error
           compression-level: 0
@@ -128,6 +155,9 @@ jobs:
     needs: identity
     runs-on: windows-2022
     timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -145,9 +175,10 @@ jobs:
           poetry sync --with bundle
       - name: Check portable Manager and Windows HID ownership
         run: |
-          poetry run mypy --platform win32 aspex_manager tools/bundle_manager.py
+          poetry run mypy --platform win32 aspex_manager tools/bundle_manager.py tools/windows_transaction_directory.py tools/windows_deploy.py tools/windows_deploy_admission.py tools/windows_updater_transaction.py tools/windows_backup.py tools/windows_existing_backup.py tools/windows_updater_inspection.py tools/windows_archive.py tools/stock_restore.py
           poetry run python -m unittest discover -s tests -p test_manager.py -v
           poetry run python -m unittest discover -s tests -p test_windows_hid.py -v
+          poetry run python -m unittest tests.test_windows_updater tests.test_windows_updater_worker tests.test_windows_transaction_directory tests.test_finalizer_windows_output tests.test_windows_existing_backup tests.test_windows_physical_transaction tests.test_manager_deployment_ownership tests.test_manager_deployment_entry tests.test_manager_lifecycle tests.test_windows_archive tests.test_manager_original_data_backup tests.test_manager_data_backup_entry tests.test_manager_restoration tests.test_updater_inspection -v
           poetry run python -m unittest discover -s tests -p test_native_licenses.py -v
       - name: Build and test the distributed Windows executable
         run: poetry run python tools/bundle_manager.py --out dist/windows-manager
@@ -160,9 +191,108 @@ jobs:
           compression-level: 0
           retention-days: 1
 
+  cas:
+    name: Compact CAS and corresponding source Rev ${{ matrix.revision }}
+    needs: identity
+    strategy:
+      fail-fast: false
+      matrix:
+        revision: [17818, 19148]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.identity.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Install host prerequisites and locked tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential dpkg libisl23 libmpc3 libmpfr6 libgmp10 zlib1g libzstd1
+          python -m pip install poetry==2.5.2
+          poetry env use python
+          poetry check --lock
+          poetry sync
+      - name: Install verified compiler and pinned GPL source
+        run: |
+          poetry run python toolchain/install.py --download
+          poetry run python companions/eigen-cas/prepare_upstream.py --download
+      - name: Build matched AXF and phase resources
+        run: poetry run python companions/eigen-cas/compact/build.py --output build/ci-cas --jobs 4 --revision ${{ matrix.revision }}
+      - name: Check binary64, persistence and unloadable UI contracts
+        run: |
+          poetry run python companions/eigen-cas/compact/check_format.py
+          poetry run python companions/eigen-cas/compact/check_runtime.py
+          poetry run python companions/eigen-cas/compact/check_session.py
+          poetry run python companions/eigen-cas/compact/check_notebook.py
+          poetry run python companions/eigen-cas/compact/check_notebook_arm.py --out build/ci-cas-notebook
+          poetry run python companions/eigen-cas/compact/check_ui.py
+          poetry run python companions/eigen-cas/compact/check_objects.py --out build/ci-cas-objects
+          poetry run python companions/eigen-cas/compact/check_engine.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_product_phase.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_display.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_display.py build/ci-cas --bindings
+          poetry run python companions/eigen-cas/compact/check_values.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_decimal.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_eigensym.py --output build/ci-cas-eigensym
+          poetry run python companions/eigen-cas/compact/check_eigensym_engine.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_inverse.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_ode.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_limits.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_special.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_paged_math.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_bigint.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_rule_io.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_supervisor.py build/ci-cas
+      - name: Execute ARM926 phase contracts at distinct allocation bases
+        run: |
+          poetry run clang-format --dry-run --Werror companions/eigen-cas/compact/phase_sampler.c
+          poetry run clang-tidy companions/eigen-cas/compact/phase_sampler.c -- -std=c11 "-I$(poetry run python -c 'from pathlib import Path; import unicorn; print(Path(unicorn.__file__).parent / "include")')"
+          poetry run python companions/eigen-cas/compact/check_phase.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_phase.py build/ci-cas --offset 4096
+          poetry run python companions/eigen-cas/compact/check_eigensym_phase.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_binding_phase.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_inverse_phase.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_ode_phase.py build/ci-cas
+          poetry run python companions/eigen-cas/compact/check_capacity.py build/ci-cas --out build/ci-cas/capacity-contract
+          poetry run python companions/eigen-cas/compact/check_capacity.py build/ci-cas --limits --out build/ci-cas/limit-contract
+          poetry run python companions/eigen-cas/compact/check_capacity.py build/ci-cas --special --out build/ci-cas/special-contract
+          poetry run python companions/eigen-cas/compact/check_paged_arm.py build/ci-cas --out build/ci-cas/paged-arm-contract
+      - name: Verify isolated corresponding-source rebuild and package the matched companion
+        run: poetry run python companions/eigen-cas/compact/bundle.py --build build/ci-cas --out dist/ci-cas
+      - name: Name the matched companion assets for this release
+        env:
+          RELEASE_VERSION: ${{ needs.identity.outputs.version }}
+          FIRMWARE_REVISION: ${{ matrix.revision }}
+        run: |
+          mv dist/ci-cas/eigen-cas-compact-*.zip "dist/ci-cas/aspex-cas-$RELEASE_VERSION-rev$FIRMWARE_REVISION.zip"
+          mv dist/ci-cas/eigen-cas-compact-*-source.tar.gz "dist/ci-cas/aspex-cas-$RELEASE_VERSION-rev$FIRMWARE_REVISION-source.tar.gz"
+      - name: Transfer the complete GPL binary and corresponding source pair
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-cas-rev${{ matrix.revision }}
+          path: |
+            dist/ci-cas/aspex-cas-*.zip
+            dist/ci-cas/aspex-cas-*-source.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  reader:
+    name: Windows Reader and corresponding source
+    needs: identity
+    uses: ./.github/workflows/reader-v2-contracts.yml
+    with:
+      release_version: ${{ needs.identity.outputs.version }}
+      source_commit: ${{ needs.identity.outputs.commit }}
+
   publish:
     name: Publish the verified release assets
-    needs: [identity, linux, python-314, windows]
+    needs: [identity, linux, python-314, windows, cas, reader]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -210,8 +340,17 @@ jobs:
           if [ "$PRERELEASE" = 'true' ]; then
             args+=(--prerelease)
           fi
-          gh release create "$RELEASE_TAG" \
-            "dist/release/aspex-platform-$RELEASE_VERSION.zip" \
-            "dist/release/aspex-manager-$RELEASE_VERSION-linux-x86_64.zip" \
-            "dist/release/aspex-manager-$RELEASE_VERSION-windows-x86_64.zip" \
-            dist/release/SHA256SUMS dist/release/release.json "${args[@]}"
+          assets=(dist/release/*)
+          gh release create "$RELEASE_TAG" "${assets[@]}" "${args[@]}"
+      - name: Verify fresh downloads against the assembled release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.identity.outputs.tag }}
+          RELEASE_COMMIT: ${{ needs.identity.outputs.commit }}
+        run: |
+          published_commit="$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)"
+          test "$published_commit" = "$RELEASE_COMMIT"
+          gh release download "$RELEASE_TAG" --dir dist/downloaded
+          python tools/release.py verify-download \
+            --expected dist/release --downloaded dist/downloaded

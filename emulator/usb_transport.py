@@ -102,7 +102,8 @@ class HidHost(Host):
 
         ENDPTPRIME is shared by all endpoints. A write watchpoint can stop
         before or after an unrelated prime, so one stop is not evidence
-        that EP0 OUT is ready. Only the original ENDPTSTAT bit decides.
+        that EP0 OUT is ready. The original ENDPTSTAT bit and active dQH
+        overlay must agree before the host transfers any data.
         The watchpoint schedules ordinary host DATA delivery; each step
         executes the next real guest instruction, with no CPU patching.
         """
@@ -122,7 +123,7 @@ class HidHost(Host):
                 }
                 observations.append(observation)
                 event["out_prime_observation"] = observation
-                if self.word(0x800801B8) & 1:
+                if self.endpoint_ready(0, False):
                     return
                 if stop.get("timeout"):
                     raise RuntimeError("original driver did not prime control OUT before deadline")
@@ -137,7 +138,7 @@ class HidHost(Host):
                 installed = False
                 observation["step"] = self.rsp.command("s")
                 observation["endptstat_after_step"] = hex(self.word(0x800801B8))
-                if self.word(0x800801B8) & 1:
+                if self.endpoint_ready(0, False):
                     return
                 # An IN/other-endpoint/zero PRIME store is legal. Re-arm
                 # and let the original driver reach the EP0 OUT store.

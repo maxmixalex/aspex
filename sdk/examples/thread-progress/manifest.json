@@ -1,0 +1,19 @@
+{
+  "abi": 65544,
+  "min_core": 65544,
+  "apps": [{
+    "artifact": "thread-progress-3.1.0",
+    "source": "main.c",
+    "name": "THREAD_PROGRESS",
+    "display_name": "Background calculation",
+    "description": "Two original scheduler workers, responsive foreground progress and cooperative cancellation.",
+    "app_id": 1096307792,
+    "app_version": 196864,
+    "capabilities": 147746,
+    "stack_bytes": 16384,
+    "heap_bytes": 0,
+    "entry_kind": "gui",
+    "standard_c": true,
+    "sdk_libraries": ["uikit"]
+  }]
+}

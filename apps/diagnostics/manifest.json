@@ -1,0 +1,46 @@
+{
+  "abi": 65543,
+  "min_core": 65543,
+  "apps": [
+    {
+      "artifact": "system-information-0.1.0",
+      "sources": [
+        "system_info.c",
+        "common.c"
+      ],
+      "name": "SYSTEM_INFORMATION",
+      "display_name": "System Information",
+      "description": "Firmware, capacity, configured CPU/bus clocks and raw timer/RTC observations. Unverified battery and wall clock remain unavailable.",
+      "app_id": 1096305731,
+      "app_version": 256,
+      "capabilities": 7970,
+      "stack_bytes": 8192,
+      "heap_bytes": 0,
+      "entry_kind": "gui",
+      "standard_c": true,
+      "sdk_libraries": [
+        "uikit"
+      ]
+    },
+    {
+      "artifact": "bounded-benchmark-0.1.0",
+      "sources": [
+        "benchmark.c",
+        "common.c"
+      ],
+      "name": "BOUNDED_BENCHMARK",
+      "display_name": "Benchmark",
+      "description": "Bounded arithmetic, copy, allocation and drawing with cancellation. Hardware microseconds when available; explicit raw-tick fallback.",
+      "app_id": 1096305732,
+      "app_version": 256,
+      "capabilities": 7970,
+      "stack_bytes": 8192,
+      "heap_bytes": 0,
+      "entry_kind": "gui",
+      "standard_c": true,
+      "sdk_libraries": [
+        "uikit"
+      ]
+    }
+  ]
+}

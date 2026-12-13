@@ -1,0 +1,122 @@
+--- a/hw/misc/stmp3770_digctl.c
++++ b/hw/misc/stmp3770_digctl.c
+@@ -31,6 +31,7 @@
+ 
+ #include "qemu/osdep.h"
+ #include "hw/sysbus.h"
++#include "hw/qdev-properties.h"
+ #include "hw/irq.h"
+ #include "migration/vmstate.h"
+ #include "qemu/log.h"
+@@ -163,6 +164,9 @@
+     MemoryRegion iomem;
+     qemu_irq irq_trap;
+ 
++    /* Read-only hardware identity, configured before realization. */
++    uint32_t chip_id;
++
+     /* Control / status */
+     uint32_t ctrl;
+     uint32_t status;
+@@ -461,7 +465,7 @@
+         break;
+ 
+     case REG_CHIPID:
+-        value = (CHIPID_PRODUCT_CODE << 16) | CHIPID_REVISION;
++        value = s->chip_id;
+         break;
+ 
+     case REG_AHB_STATS_SELECT:
+@@ -831,12 +835,18 @@
+     }
+ };
+ 
++static const Property digctl_properties[] = {
++    DEFINE_PROP_UINT32("chip-id", STMP3770DIGCTLState, chip_id,
++                       (CHIPID_PRODUCT_CODE << 16) | CHIPID_REVISION),
++};
++
+ static void stmp3770_digctl_class_init(ObjectClass *klass, const void *data)
+ {
+     DeviceClass *dc = DEVICE_CLASS(klass);
+ 
+     device_class_set_legacy_reset(dc, stmp3770_digctl_reset);
+     dc->vmsd = &vmstate_stmp3770_digctl;
++    device_class_set_props(dc, digctl_properties);
+ }
+ 
+ static const TypeInfo stmp3770_digctl_info = {
+--- a/hw/block/stmp3770_gpmi.c
++++ b/hw/block/stmp3770_gpmi.c
+@@ -40,7 +40,11 @@
+ 
+ /* Explicit offline device profile. Legacy behavior remains the default.
+  * Samsung K9F1G08U0D Rev1.1: one 128MiB die, 2KiB+64B pages,
+- * 64 pages/block, 1024 blocks, ID EC F1 00 95 40. CS1..3 are absent.
++ * 64 pages/block, 1024 blocks, ID EC F1 00 95 40.
++ * Hynix H27U1G8F2B Rev1.2 has the same geometry and address cycles;
++ * its observed eight-byte READ ID is AD F1 00 1D AD F1 00 1D.
++ * Both profiles expose only CS0. The backing image remains decoded data/OOB;
++ * neither profile reinterprets physical ECC8 serial page bytes.
+  */
+ static bool gpmi_nand_selected_present(STMP3770GPMIState *s)
+ {
+@@ -952,11 +956,11 @@
+     }
+     if (s->single_chip_profile && s->nand_cmd == NAND_CMD_ERASE_1ST &&
+         s->nand_addr_cycles >= 2) {
+-        /* U0D section 5.4: two erase row cycles; extra cycles ignored. */
++        /* Both explicit 1Gbit SLC profiles use two erase row cycles. */
+         return;
+     }
+     if (s->single_chip_profile && s->nand_addr_cycles >= 4) {
+-        /* U0D uses four address cycles; additional cycles are ignored. */
++        /* Both explicit SLC profiles use four total address cycles. */
+         return;
+     }
+     if (s->nand_addr_cycles < 4) {
+@@ -1024,7 +1028,14 @@
+             /* Fake ID: Manufacturer=0xEC (Samsung), Device=0xDC, etc. */
+             static const uint8_t nand_id[5] = { 0xEC, 0xDC, 0x10, 0x95, 0x54 };
+             static const uint8_t u0d_id[5] = { 0xEC, 0xF1, 0x00, 0x95, 0x40 };
+-            if (s->data_ptr < sizeof(nand_id)) {
++            static const uint8_t hynix_id[8] = {
++                0xAD, 0xF1, 0x00, 0x1D, 0xAD, 0xF1, 0x00, 0x1D
++            };
++            if (s->hynix_profile) {
++                if (s->data_ptr < sizeof(hynix_id)) {
++                    val = hynix_id[s->data_ptr];
++                }
++            } else if (s->data_ptr < sizeof(nand_id)) {
+                 val = s->single_chip_profile ? u0d_id[s->data_ptr] : nand_id[s->data_ptr];
+             }
+             s->data_ptr++;
+@@ -1569,12 +1580,15 @@
+     STMP3770GPMIState *s = STMP3770_GPMI(dev);
+ 
+     if (s->nand_profile && strcmp(s->nand_profile, "legacy") &&
+-        strcmp(s->nand_profile, "k9f1g08u0d-cs0")) {
++        strcmp(s->nand_profile, "k9f1g08u0d-cs0") &&
++        strcmp(s->nand_profile, "h27u1g8f2b-cs0")) {
+         error_setg(errp, "unknown NAND profile: %s", s->nand_profile);
+         return;
+     }
+-    s->single_chip_profile = s->nand_profile &&
+-        !strcmp(s->nand_profile, "k9f1g08u0d-cs0");
++    s->hynix_profile = s->nand_profile &&
++        !strcmp(s->nand_profile, "h27u1g8f2b-cs0");
++    s->single_chip_profile = s->hynix_profile || (s->nand_profile &&
++        !strcmp(s->nand_profile, "k9f1g08u0d-cs0"));
+ 
+     s->page_size = DEFAULT_PAGE_SIZE;
+     s->pages_per_block = DEFAULT_PAGES_PER_BLOCK;
+--- a/include/hw/block/stmp3770_gpmi.h
++++ b/include/hw/block/stmp3770_gpmi.h
+@@ -226,6 +226,7 @@
+     /* Configuration */
+     char *nand_profile;
+     bool single_chip_profile;
++    bool hynix_profile;
+     uint32_t page_size;
+     uint32_t pages_per_block;
+     uint32_t num_blocks;

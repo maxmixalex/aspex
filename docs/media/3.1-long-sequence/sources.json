@@ -1,0 +1,336 @@
+{
+  "schema": "aspex.selected-model-gallery.v1",
+  "physical_device": false,
+  "crop_xyxy": [
+    32,
+    156,
+    544,
+    410
+  ],
+  "scope": "Seven selected actual original-OS model AXF frames from 104 ordinary launches; one separately identified Shell context screenshot. Fixed holds, not real-time capture. Runtime bb489 / 0x30103 only.",
+  "runs": {
+    "long-sequence-run3": {
+      "status": "PASS",
+      "physical_device": false,
+      "independent_audit_sha256": "dc6c45cde0ac377adad7dc4b2f21e16760adc4cbab2188fb73ec6477e519dacf",
+      "auditor_sha256": "8854b705c7b4897edace9b3987be6f9276a9c4db3a7e3cda76256abdfb810b41",
+      "supplemental_audit_sha256": "7cc5f8cd164f0ab9f5eabe896bb06d9661396500f9aa36f8dc972fc23f53e44b",
+      "supplemental_auditor_sha256": "87381d44bc3f7d3bc9c684cf74dcd1510e2557d6a6a529fac033a4a740698e2f",
+      "supplemental_input_closure_sha256": "107303c897f236a4eefd9bccb551b257247f446607567e76ad079a33f6a9c1c1",
+      "supplemental_negative_tests_sha256": "f77fa5d31998970eb5b864cc4843d7425442575a942e4aa2564aff6dc2ae5058",
+      "plan_sha256": "9300b09d701ba71c7ff310fede4ea41d89f506c995ab6a86aee52ec3e70c12fa",
+      "commands_sha256": "f2708b49a3e474595a15ac04c597d0be82d4cb14ff2a51098815db7b11583b5c",
+      "observer_sha256": "61d9487299e5bdb1381e75359b3e2859b7626c0ee8c0d5fe8ab17a7e75087874",
+      "observer_base_sha256": "648c6a1b527f42435b54f0a7bdbaf5b377e7b02587a6cc4c9d8e698cd0f03f19",
+      "source_commit": "c8fc6141b958df9b23665cf1dea8e90ad0059f83",
+      "commands": 1196,
+      "calls": 37152,
+      "application_launches": 104,
+      "rounds": 26,
+      "standard_c_workloads": 52,
+      "counter_start": 12,
+      "counter_last": 64,
+      "lcd_frames": 182,
+      "display_requests_including_shell": 1239,
+      "heap_snapshots": 106,
+      "pool0_unlocked_after_returns": 24,
+      "original_allocation_count_initial": 170,
+      "original_allocation_count_final": 183,
+      "runtime_version": "0x00030103",
+      "inputs": {
+        "firmware": {
+          "file": "aspex-runtime-rev19148.sb",
+          "sha256": "e5861be16c69043bd1606926d4c331bb2c083221f77bf8bae96b83a4a9891f15"
+        },
+        "seed": {
+          "file": "nand.bin.gz",
+          "sha256": "1076256708e997668ddc3c6f73f30ff3e2ce223b42f4ffdad1aea9316a0314f3"
+        },
+        "runtime": {
+          "file": "aspex-runtime.axrt",
+          "sha256": "bb489afd6ba58772efb465d22ecf0c20de5016b39cc33cf8310df8e62a8b92fd"
+        },
+        "binary": {
+          "file": "qemu-system-arm",
+          "sha256": "e5f85c1528b1110a0fbb04e19ac80c650c72a0edb58a4a132e05eef4bf27085d"
+        },
+        "binary_receipt": {
+          "file": "build-receipt.json",
+          "sha256": "219a78416440f93a663ab085fbc1caad5d6774873652af351634377b4b37e929"
+        }
+      },
+      "applications": [
+        {
+          "file": "hello-world-3.0.0.axf",
+          "sha256": "cad86058ddf77ec02af84c6d074040e7b71f58e64425d388936d076cf49b7158",
+          "app_id": 7,
+          "allocation_bytes": 24247,
+          "relocated_bytes_verified": 6920,
+          "bss_zero_bytes": 912
+        },
+        {
+          "file": "graphpad-3.0.0.axf",
+          "sha256": "6a7174760dbe0803a35e91afaf1cf2439ba6010708c9f529ab99a383c1601d6a",
+          "app_id": 5,
+          "allocation_bytes": 11639,
+          "relocated_bytes_verified": 3416,
+          "bss_zero_bytes": 0
+        },
+        {
+          "file": "tally-3.0.0.axf",
+          "sha256": "f77185b33ada8a4b4e49149922f3f2cb4f74339de32e77893c61ddcf053d329b",
+          "app_id": 8,
+          "allocation_bytes": 25575,
+          "relocated_bytes_verified": 8248,
+          "bss_zero_bytes": 912
+        },
+        {
+          "file": "standard-c-3.0.0.axf",
+          "sha256": "ab5f64a174036dd7dd2978209cdffa5ea6d9021119f7d84a3d528cda4d94ee17",
+          "app_id": 6,
+          "allocation_bytes": 42943,
+          "relocated_bytes_verified": 25616,
+          "bss_zero_bytes": 912
+        }
+      ],
+      "usb_batches": [
+        {
+          "command": 461,
+          "after_returns": 40,
+          "counter": 32,
+          "archive_sha256": "a585b7e2709cb6191cc0f7aae0647a896a3f3891f045cfca67316e9184da9266",
+          "retained_fat_members": 23,
+          "completed_scsi_commands": 186,
+          "all_completed_read_write_commands_successful": true
+        },
+        {
+          "command": 914,
+          "after_returns": 80,
+          "counter": 52,
+          "archive_sha256": "5aee4364e87be23e42bc45a46656bfd2f1e8a991730a18cbc402726209573bb9",
+          "retained_fat_members": 23,
+          "completed_scsi_commands": 186,
+          "all_completed_read_write_commands_successful": true
+        },
+        {
+          "command": 1188,
+          "after_returns": 104,
+          "counter": 64,
+          "archive_sha256": "474698a379d9298786e55d6c8dd368b95cb4fcb5ce7a6db4fd9483b43807aba7",
+          "retained_fat_members": 23,
+          "completed_scsi_commands": 186,
+          "all_completed_read_write_commands_successful": true
+        }
+      ],
+      "usb_stop_statuses": [
+        [
+          -11,
+          0
+        ],
+        [
+          -11,
+          0
+        ],
+        [
+          -11,
+          0
+        ]
+      ],
+      "all_tracked_raw_allocations_released": true,
+      "all_tracked_scoped_allocations_released": true,
+      "raw_successful_pairs": 12988,
+      "scoped_successful_pairs": 2378,
+      "original_save_successful": true,
+      "cold_persistence_verified": false,
+      "post_observation_guest_writes": 0,
+      "presentation_is_hardware_fence": false,
+      "original_hid_restored": true,
+      "normal_off_checkpoint_created_utc": "2026-12-07T17:54:53.386103+00:00",
+      "normal_off_checkpoint_created_utc8": "2026-12-08T01:54:53.386103+08:00",
+      "checkpoint_raw_sha256": "4307f59560093244951f705ae6594e3e4fc579b53c82f2342591f7e12af47793",
+      "checkpoint_compressed_sha256": "9959f61c99f49608b9be5c02ee3b58120e874d38efc6596ea84da9dfacb72ec1",
+      "seed_raw_sha256": "0db062877d549e7b9cd0f1ebc6730be279b5214ddf5d3923b0de8fef8b3a265d",
+      "model_source_pins": {
+        "EmuGII": "c1d2400d5bf5b6b5868792f61bdf2fe25be5dc99",
+        "QEMU": "29e39cbdfe8432ac9d2b3bfb944a32c76afe33b8"
+      },
+      "open_gates": [
+        "The newer 0x30104 Runtime needs its own applicable acceptance",
+        "typed original-user-data retention",
+        "full uninstall",
+        "large CAS execution",
+        "physical Rev17818",
+        "cold persistence from the final long-sequence checkpoint",
+        "active-session physical memory peak",
+        "whole-original-OS allocation/leak accounting"
+      ],
+      "prior_runs": [
+        {
+          "run": "long-sequence-run",
+          "status": "FAIL",
+          "reason": "Host storage exhausted (ENOSPC).",
+          "rewritten": false
+        },
+        {
+          "run": "long-sequence-run2",
+          "status": "FAIL",
+          "reason": "GraphPad ready assertion used key_wait argument 100; the existing app uses 30000. The v3 plan corrected the expected argument; the old failure and time bound were retained.",
+          "rewritten": false
+        }
+      ]
+    }
+  },
+  "groups": [
+    {
+      "name": "sequence",
+      "run": "long-sequence-run3",
+      "frames": [
+        {
+          "file": "014-r01-hello-return001-entry-ready-lcd.png",
+          "sha256": "057605008d079402ea59d952350954ff1ff6fea134a3a16e9f931962d33d0e1e",
+          "label": "Hello",
+          "command": 14,
+          "application": "hello-world-3.0.0.axf",
+          "application_ordinal": 1,
+          "lcd_check": {
+            "frame_sha256": "057605008d079402ea59d952350954ff1ff6fea134a3a16e9f931962d33d0e1e",
+            "packed_sha256": "7dfc54e2f8d489f969e77075549feb51360f095f665c821e3f5c71e9578f96c4",
+            "verified_pixels": 32512,
+            "verified_scaled_pixels": 130048,
+            "mismatches": 0,
+            "request_id": 289,
+            "key_wait_id": 290,
+            "first_read_wire": 62784,
+            "last_read_wire": 62815
+          }
+        },
+        {
+          "file": "026-r01-graphpad-return002-save-ready-lcd.png",
+          "sha256": "ccb9c5812962aefcdf19303cba234691a83510ed692463f9dfb77ac3a1c5d4bd",
+          "label": "GraphPad saved edit",
+          "command": 26,
+          "application": "graphpad-3.0.0.axf",
+          "application_ordinal": 2,
+          "lcd_check": {
+            "frame_sha256": "ccb9c5812962aefcdf19303cba234691a83510ed692463f9dfb77ac3a1c5d4bd",
+            "packed_sha256": "b9ce08615f43ac911b448b6c6212f7b5f9ab37abcefc6408c6b83ae312c9b13b",
+            "verified_pixels": 32512,
+            "verified_scaled_pixels": 130048,
+            "mismatches": 0,
+            "request_id": 441,
+            "key_wait_id": 442,
+            "first_read_wire": 95208,
+            "last_read_wire": 95239
+          }
+        },
+        {
+          "file": "038-r01-tally-return003-save-ready-lcd.png",
+          "sha256": "e5faedd3b46eeb2e4213ee95e6dbf7b168c7b95a53facea2780ef93ba7071e3d",
+          "label": "Tally saved count",
+          "command": 38,
+          "application": "tally-3.0.0.axf",
+          "application_ordinal": 3,
+          "lcd_check": {
+            "frame_sha256": "e5faedd3b46eeb2e4213ee95e6dbf7b168c7b95a53facea2780ef93ba7071e3d",
+            "packed_sha256": "0f2e30f07b9bd4db576832d6552b6f4d0b4705ec3e825eac137d5966f0520beb",
+            "verified_pixels": 32512,
+            "verified_scaled_pixels": 130048,
+            "mismatches": 0,
+            "request_id": 855,
+            "key_wait_id": 856,
+            "first_read_wire": 180132,
+            "last_read_wire": 180163
+          }
+        },
+        {
+          "file": "047-r01-stdc-return004-entry-ready-lcd.png",
+          "sha256": "2676ff5c6a98a8ccd1cb4cabdac3a7a751e3ab9fc399468f81b5bd7c32c2341e",
+          "label": "Standard C counter 13",
+          "command": 47,
+          "application": "standard-c-3.0.0.axf",
+          "application_ordinal": 4,
+          "lcd_check": {
+            "frame_sha256": "2676ff5c6a98a8ccd1cb4cabdac3a7a751e3ab9fc399468f81b5bd7c32c2341e",
+            "packed_sha256": "0e92426f1741d8ff4a6cfa7ff206866900e51e93b9c69b212282715012b4a6c2",
+            "verified_pixels": 32512,
+            "verified_scaled_pixels": 130048,
+            "mismatches": 0,
+            "request_id": 1255,
+            "key_wait_id": 1256,
+            "first_read_wire": 263264,
+            "last_read_wire": 263295
+          }
+        },
+        {
+          "file": "455-r10-stdc-return040-repeat-ready-lcd.png",
+          "sha256": "18939d527bb9eb28d8665b09fd12b4d47f1ded4f79e8edb1dd63f656ecf77ef5",
+          "label": "Standard C counter 32",
+          "command": 455,
+          "application": "standard-c-3.0.0.axf",
+          "application_ordinal": 40,
+          "lcd_check": {
+            "frame_sha256": "18939d527bb9eb28d8665b09fd12b4d47f1ded4f79e8edb1dd63f656ecf77ef5",
+            "packed_sha256": "3e701e0bf609330e17d22b9197a3d40b6d44312d3a0bcbde92003dd4d02db4f0",
+            "verified_pixels": 32512,
+            "verified_scaled_pixels": 130048,
+            "mismatches": 0,
+            "request_id": 14168,
+            "key_wait_id": 14169,
+            "first_read_wire": 2921126,
+            "last_read_wire": 2921157
+          }
+        },
+        {
+          "file": "908-r20-stdc-return080-repeat-ready-lcd.png",
+          "sha256": "980ea063906b71f9c33a212b95f66d9937d78e8e8784e1b9cc373d3d692221e9",
+          "label": "Standard C counter 52",
+          "command": 908,
+          "application": "standard-c-3.0.0.axf",
+          "application_ordinal": 80,
+          "lcd_check": {
+            "frame_sha256": "980ea063906b71f9c33a212b95f66d9937d78e8e8784e1b9cc373d3d692221e9",
+            "packed_sha256": "ad2dd1d0109bf220516b0e7296919eb4ed8ded72dfc184bfcc6f957a8ae20000",
+            "verified_pixels": 32512,
+            "verified_scaled_pixels": 130048,
+            "mismatches": 0,
+            "request_id": 28357,
+            "key_wait_id": 28358,
+            "first_read_wire": 6134834,
+            "last_read_wire": 6134865
+          }
+        },
+        {
+          "file": "1181-r26-stdc-return104-repeat-ready-lcd.png",
+          "sha256": "38b0baca2ba6c8cf460ea41853e292bd3c1d4c491e9e3a37697744a9f184737d",
+          "label": "Standard C counter 64",
+          "command": 1181,
+          "application": "standard-c-3.0.0.axf",
+          "application_ordinal": 104,
+          "lcd_check": {
+            "frame_sha256": "38b0baca2ba6c8cf460ea41853e292bd3c1d4c491e9e3a37697744a9f184737d",
+            "packed_sha256": "55d390eef2476c2983ae5648bc67733a8f63dfa845ea1c0e948b40b6dec620fa",
+            "verified_pixels": 32512,
+            "verified_scaled_pixels": 130048,
+            "mismatches": 0,
+            "request_id": 36926,
+            "key_wait_id": 36927,
+            "first_read_wire": 8146734,
+            "last_read_wire": 8146765
+          }
+        }
+      ]
+    }
+  ],
+  "context_frames": [
+    {
+      "file": "1189-final-readback-selection-restored.png",
+      "sha256": "0e6cdb50030da407050a826b5f1d4a34464e4b91bd7d41856faabbb3ef22dc8f",
+      "label": "Shell after the final ordinary USB readback",
+      "command": 1189,
+      "shell_path": "/Inbox",
+      "selected_file": "standard-c-3.0.0.axf",
+      "g0_comparison_performed": false,
+      "evidence": "Unchanged command screenshot with journal-verified identity and observed Shell selection; not part of the 182 G0/LCD comparisons."
+    }
+  ]
+}

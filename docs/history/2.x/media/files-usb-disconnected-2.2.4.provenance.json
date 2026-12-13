@@ -1,0 +1,27 @@
+{
+  "schema": "aspex.curated-actual-still.v1",
+  "description": "Automatic disconnect warning before any stop-confirmation key",
+  "environment": "original Rev19148 ARM OS under maintained EmuGII",
+  "physical_device": false,
+  "runtime_version": "2.2.4",
+  "source_recording": "files224-callback-unplug-recording",
+  "source_recording_sha256": "f3e1ac67e571ec314e4ae411266e6d3f4213a5da5c2ae3951954ae0a5bdf26e0",
+  "source_file": "frame-000224.png",
+  "source_sha256": "def0ca383369598de1a00105ee11893d560e3ff25c66d42f6ca3533d6b2f2bd4",
+  "source_received_seconds": 59.62637718699989,
+  "lcd_crop_xywh": [
+    32,
+    156,
+    512,
+    256
+  ],
+  "output_pixels": [
+    1024,
+    512
+  ],
+  "scale": "nearest-neighbour",
+  "interface_changed": false,
+  "file": "files-usb-disconnected-2.2.4.png",
+  "sha256": "83b4c395f1919812e592fa647332fab6ddef3c250b40ebbbc68266c1124756fc",
+  "bytes": 4166
+}

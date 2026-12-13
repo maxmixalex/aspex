@@ -1,0 +1,223 @@
+{
+  "status": "PASS",
+  "original_os_execution": false,
+  "physical_hardware_execution": false,
+  "mmu_or_exception_modification": false,
+  "isolated_instruction_leaf_only": true,
+  "original_sb_sha256": "1eed3bed373d8721d7ba79aa9d217a18fe40e475dff5395ccf532e0d15b26cc5",
+  "kernel_sha256": "ab82f41ddb963389621fbd77154101fbaf9fb93707fbaf6b37fe4f6b7c6b688b",
+  "hvmi_sha256": "7ffc5ddfa8990b8e282c660f5dd42f14eb00a956493e29a99a7d8493e0d0d602",
+  "function_fingerprints": [
+    {
+      "role": "translation_table_lookup",
+      "begin": "0x2a014",
+      "end_exclusive": "0x2a06e",
+      "sha256": "42e7cd53e322f9bbc9dda199dc8ce9049de7cdd5a9573bea37db5ce45531f7bc"
+    },
+    {
+      "role": "two_fixed_region_lookup",
+      "begin": "0x2a15c",
+      "end_exclusive": "0x2a1e2",
+      "sha256": "684b6f43f68e94088501299cc72aad43af041fc3f1178a2d44b589b47028b89a"
+    },
+    {
+      "role": "cache_entry_discard",
+      "begin": "0x2a212",
+      "end_exclusive": "0x2a24c",
+      "sha256": "dfe2c3c112fe536a87915a8bbf28b3142861ef366de7c295dfaf4c99b3e5ab83"
+    },
+    {
+      "role": "startup_resident_release",
+      "begin": "0x2a388",
+      "end_exclusive": "0x2a418",
+      "sha256": "587c83873c6405ced9cb63609b0b6a4c4933a5e35c216dd8b1de17f19e2f0248"
+    },
+    {
+      "role": "relative_sector",
+      "begin": "0x2a418",
+      "end_exclusive": "0x2a472",
+      "sha256": "2e8e4c7c4ff9960d658ffe44748f4b4abd3d4521b34131b67bf682dd9e23fbe4"
+    },
+    {
+      "role": "request_address_recorder",
+      "begin": "0x2ad52",
+      "end_exclusive": "0x2ad9a",
+      "sha256": "c2578a14226382cbcbd4eacfa88b28f42753350c5f1ba761de70f32998e39965"
+    },
+    {
+      "role": "record_buffer_registration",
+      "begin": "0xee832",
+      "end_exclusive": "0xee83e",
+      "sha256": "77bbfea39569bff3b3cab6056358eaef9c02da83b218ada3a876ce7c3f104019"
+    },
+    {
+      "role": "global_backing_bind",
+      "begin": "0xee83e",
+      "end_exclusive": "0xee864",
+      "sha256": "edcc13979e8771e30b15548a33b8e3eafd0c327ae47c9580a5914ae5b3fbbd25"
+    },
+    {
+      "role": "backing_section_lookup",
+      "begin": "0xee864",
+      "end_exclusive": "0xee8e0",
+      "sha256": "bdc827bbb145a112c6e11ce022c89b90dc77bce2bd78ce860017418285ded514"
+    },
+    {
+      "role": "fixed_startup_page_bounds",
+      "begin": "0xee918",
+      "end_exclusive": "0xee962",
+      "sha256": "af41bcf2f8ef45c5287851cba3b1ef25797e69be5622ee60f204460e1b079f95"
+    },
+    {
+      "role": "startup_bind_caller",
+      "begin": "0xf4aae",
+      "end_exclusive": "0xf4ad2",
+      "sha256": "9f91d36f3e0b77940350907075264866bea213b6c67da5ccd99b350c4c5530b6"
+    }
+  ],
+  "arithmetic_cases": [
+    {
+      "address": "0xe8000",
+      "sector_bytes": 512,
+      "relative_sector": 0
+    },
+    {
+      "address": "0xe8001",
+      "sector_bytes": 512,
+      "relative_sector": 0
+    },
+    {
+      "address": "0xe8fff",
+      "sector_bytes": 512,
+      "relative_sector": 0
+    },
+    {
+      "address": "0xe9000",
+      "sector_bytes": 512,
+      "relative_sector": 8
+    },
+    {
+      "address": "0xf4000",
+      "sector_bytes": 512,
+      "relative_sector": 96
+    },
+    {
+      "address": "0x11007f",
+      "sector_bytes": 512,
+      "relative_sector": 320
+    },
+    {
+      "address": "0x6b8fff",
+      "sector_bytes": 512,
+      "relative_sector": 11904
+    },
+    {
+      "address": "0xe8000",
+      "sector_bytes": 1024,
+      "relative_sector": 0
+    },
+    {
+      "address": "0xe8001",
+      "sector_bytes": 1024,
+      "relative_sector": 0
+    },
+    {
+      "address": "0xe8fff",
+      "sector_bytes": 1024,
+      "relative_sector": 0
+    },
+    {
+      "address": "0xe9000",
+      "sector_bytes": 1024,
+      "relative_sector": 4
+    },
+    {
+      "address": "0xf4000",
+      "sector_bytes": 1024,
+      "relative_sector": 48
+    },
+    {
+      "address": "0x11007f",
+      "sector_bytes": 1024,
+      "relative_sector": 160
+    },
+    {
+      "address": "0x6b8fff",
+      "sector_bytes": 1024,
+      "relative_sector": 5952
+    },
+    {
+      "address": "0xe8000",
+      "sector_bytes": 2048,
+      "relative_sector": 0
+    },
+    {
+      "address": "0xe8001",
+      "sector_bytes": 2048,
+      "relative_sector": 0
+    },
+    {
+      "address": "0xe8fff",
+      "sector_bytes": 2048,
+      "relative_sector": 0
+    },
+    {
+      "address": "0xe9000",
+      "sector_bytes": 2048,
+      "relative_sector": 2
+    },
+    {
+      "address": "0xf4000",
+      "sector_bytes": 2048,
+      "relative_sector": 24
+    },
+    {
+      "address": "0x11007f",
+      "sector_bytes": 2048,
+      "relative_sector": 80
+    },
+    {
+      "address": "0x6b8fff",
+      "sector_bytes": 2048,
+      "relative_sector": 2976
+    },
+    {
+      "address": "0xe8000",
+      "sector_bytes": 4096,
+      "relative_sector": 0
+    },
+    {
+      "address": "0xe8001",
+      "sector_bytes": 4096,
+      "relative_sector": 0
+    },
+    {
+      "address": "0xe8fff",
+      "sector_bytes": 4096,
+      "relative_sector": 0
+    },
+    {
+      "address": "0xe9000",
+      "sector_bytes": 4096,
+      "relative_sector": 1
+    },
+    {
+      "address": "0xf4000",
+      "sector_bytes": 4096,
+      "relative_sector": 12
+    },
+    {
+      "address": "0x11007f",
+      "sector_bytes": 4096,
+      "relative_sector": 40
+    },
+    {
+      "address": "0x6b8fff",
+      "sector_bytes": 4096,
+      "relative_sector": 1488
+    }
+  ],
+  "case_count": 28,
+  "scope": "Fixed firmware-base relative-sector calculation; no per-file mapping, backing ownership, teardown, dirty eviction, or original-OS timing is established.",
+  "checker_sha256": "31eef799cc02b1a1eac5792288b805794725a155832a8f00318c02e563fc5eb0"
+}

@@ -462,6 +462,62 @@ int32_t axl_put(const struct axl_io* io, uint32_t offset, uint32_t value) {
   b[1] = (uint8_t)(value >> 8);
   return axl_put_bytes(io, offset, b, 2);
 }
+int32_t axl_stage_source(const struct axl_io* io, axl_source_read read_source, void* context,
+                         uint32_t bytes) {
+  if (!axl_io_valid(io) || !read_source || !bytes || bytes > 0x7FFFFFFFu)
+    return AXL_E_ARGUMENT;
+  struct index_record old = {0}, next;
+  int32_t status = stage_record(io, &old);
+  if (status && status != AXL_E_NOFILE)
+    return status;
+  next = old;
+  next.value = 1u - old.value;
+  next.extra = bytes;
+  int32_t fd = io->open(io->user, stage_file(next.value), 1);
+  if (fd < 0)
+    return AXL_E_IO;
+  uint8_t buffer[512];
+  uint32_t checksum = ~0u;
+  status = AXL_OK;
+  for (uint32_t offset = 0; offset < bytes && !status;) {
+    uint32_t count = bytes - offset;
+    if (count > sizeof(buffer))
+      count = sizeof(buffer);
+    if (read_source(context, offset, buffer, count) != (int32_t)count)
+      status = AXL_E_IO;
+    else {
+      checksum = axl_crc(checksum, buffer, count);
+      status = write_all(io, fd, buffer, count);
+    }
+    offset += count;
+  }
+  if (io->close(io->user, fd) && !status)
+    status = AXL_E_IO;
+  if (status)
+    return status;
+  fd = io->open(io->user, stage_file(next.value), 0);
+  if (fd < 0)
+    return AXL_E_IO;
+  uint32_t checked = ~0u, total = 0;
+  for (;;) {
+    int32_t count = io->read(io->user, fd, buffer, sizeof(buffer));
+    if (count < 0 || (uint32_t)count > sizeof(buffer) || (uint32_t)count > bytes - total) {
+      status = AXL_E_IO;
+      break;
+    }
+    if (!count)
+      break;
+    total += (uint32_t)count;
+    checked = axl_crc(checked, buffer, (uint32_t)count);
+  }
+  if (io->close(io->user, fd) && !status)
+    status = AXL_E_IO;
+  if (!status && (total != bytes || checked != checksum))
+    status = AXL_E_IO;
+  if (!status && io->sync && io->sync(io->user))
+    status = AXL_E_IO;
+  return status ? status : commit_index(io, AXL_STAGE_JOURNAL0, STAGE_MAGIC, &old, &next);
+}
 static int32_t seal(const struct axl_io* io, const struct ax_api* api, struct catalog* c,
                     struct axl_receipt* reply) {
   struct axl_image im = {0}, verified = {0};

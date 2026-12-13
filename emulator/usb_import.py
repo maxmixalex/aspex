@@ -26,6 +26,7 @@ import time
 import traceback
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import TypedDict
 
@@ -376,12 +377,16 @@ def main(argv: list[str] | None = None, *, progress: Callable[[str], None] | Non
             bootstrap = installation_bootstrap(args.build_dir)
             receipt = load_object(args.build_dir / "build.json")
             abi = object_value(receipt["abi"], "Bootstrap ABI")
+            distribution = restored_workspace.embedded_axf is not None
+            minimum_minor = 2 if distribution else 1
+            minimum_runtime = 0x20200 if distribution else 0x20100
             if (
                 int_value(abi["major"]) != 1
-                or int_value(abi["minor"]) < 1
-                or int_value(receipt["minimum_runtime"]) < 0x20100
+                or int_value(abi["minor"]) < minimum_minor
+                or int_value(receipt["minimum_runtime"]) < minimum_runtime
             ):
-                raise ValueError("workspace restore requires Bootstrap ABI 1.1 and Runtime 2.1")
+                requirement = "1.2 and Runtime 2.2" if distribution else "1.1 and Runtime 2.1"
+                raise ValueError("App restore requires Bootstrap ABI " + requirement)
             firmware_compatibility = installation_profile(args.firmware)
         except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
             ap.error(str(error))
@@ -498,6 +503,7 @@ def main(argv: list[str] | None = None, *, progress: Callable[[str], None] | Non
             ROOT / "tools/usb_updater.py",
             ROOT / "firmware/sb_gate.py",
             ROOT / "firmware/compatibility.py",
+            ROOT / "firmware/host_load.py",
             ROOT / "firmware/profiles/rev19148.json",
             ROOT / "tools/model_identity.py",
             ROOT / "emulator/sources.lock.json",
@@ -708,7 +714,8 @@ def main(argv: list[str] | None = None, *, progress: Callable[[str], None] | Non
             host.observe_dispatch = args.observe_dispatch
             host.compact = True
             if imports or args.restore_app:
-                report["save_profile"] = save_profile.verify(rsp, sections)
+                save_revision = save_profile.select_revision(sections)
+                report["save_profile"] = save_profile.verify(rsp, sections, revision=save_revision)
                 observer = StreamObserver(
                     rsp,
                     out,
@@ -1297,10 +1304,11 @@ def main(argv: list[str] | None = None, *, progress: Callable[[str], None] | Non
                 assert observer is not None
                 publish_progress("Saving the original calculator workspace")
                 report["after_unplug_wait"] = wait_virtual(2000000)
+                save_binding = save_profile.binding(save_revision)
                 observer.begin_persistence(
-                    save_profile.FUNCTIONS,
-                    save_profile.CHECKPOINTS,
-                    entry_guard=save_profile.live_entry_guard,
+                    save_binding.functions,
+                    save_binding.checkpoints,
+                    entry_guard=partial(save_profile.live_entry_guard, revision=save_revision),
                 )
                 observing = True
                 # Use the original Home view so a lingering Catalog/view
@@ -1316,7 +1324,7 @@ def main(argv: list[str] | None = None, *, progress: Callable[[str], None] | Non
                 deadline = time.monotonic() + args.save_timeout
                 while True:
                     original_save = observer.persistence_status()
-                    save_assessment = save_profile.assess(original_save)
+                    save_assessment = save_profile.assess(original_save, revision=save_revision)
                     report["original_save"] = original_save
                     report["original_save_assessment"] = save_assessment
                     if save_assessment["completed"]:

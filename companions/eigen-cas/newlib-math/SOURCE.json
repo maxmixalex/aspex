@@ -1,0 +1,85 @@
+{
+  "schema": "aspex.cas.newlib-math-source.v1",
+  "version": "4.5.0.20241231",
+  "url": "https://sourceware.org/pub/newlib/newlib-4.5.0.20241231.tar.gz",
+  "archive_bytes": 9081514,
+  "archive_sha256": "33f12605e0054965996c25c1382b3e463b0af91799001f5bb8c0630f2ec8c852",
+  "files": {
+    "LICENSE": {
+      "archive_path": "COPYING.NEWLIB",
+      "sha256": "fcfb5ec69b6ab52676dcc4dab7cf4338c8000ef97812dadd35b8592a640a8419"
+    },
+    "common/fdlibm.h": {
+      "archive_path": "newlib/libm/common/fdlibm.h",
+      "sha256": "2cb223dd7b48f19cce1348fdc40fe91f9d3009e800d174744221fdf5aecbcfa8"
+    },
+    "common/math_config.h": {
+      "archive_path": "newlib/libm/common/math_config.h",
+      "sha256": "e34414b03657344538643bcafa3999ef2b8bbbce431e17490ac0c4d2a7f9dc7c"
+    },
+    "math/e_j0.c": {
+      "archive_path": "newlib/libm/math/e_j0.c",
+      "sha256": "b7a6aa441bb05c6d74a2d367fd85acd29f87343172f12f02787cf5fb6e98121c"
+    },
+    "math/e_j1.c": {
+      "archive_path": "newlib/libm/math/e_j1.c",
+      "sha256": "80ef8de4bdc6e82d93efa736e53b65792d00c4bb93c24f2ac633fd2f58566df4"
+    },
+    "math/e_jn.c": {
+      "archive_path": "newlib/libm/math/e_jn.c",
+      "sha256": "407dcb06b8df12b60c73b81e5232f9ae61f86eb8b497c9c685411a3cb9ebd679"
+    },
+    "math/e_log.c": {
+      "archive_path": "newlib/libm/math/e_log.c",
+      "sha256": "5dbc063986673fce37bb08fe6a7f3004b3a455f5ae1957ed31cf6afc012a41d2"
+    },
+    "math/e_rem_pio2.c": {
+      "archive_path": "newlib/libm/math/e_rem_pio2.c",
+      "sha256": "5e80de2aa15d9e85dfc2e5a92271f14ed39213bf9c3954494994f2e0f9c40858"
+    },
+    "math/e_sqrt.c": {
+      "archive_path": "newlib/libm/math/e_sqrt.c",
+      "sha256": "b7a9184564d1cee0c00545928f07f14623a7895864d535a293142b475767005a"
+    },
+    "math/k_cos.c": {
+      "archive_path": "newlib/libm/math/k_cos.c",
+      "sha256": "f0e70a8ac9e9fffc0783cba05104fa90ab676450da737cf0c0e2fdcaa4484bfd"
+    },
+    "math/k_rem_pio2.c": {
+      "archive_path": "newlib/libm/math/k_rem_pio2.c",
+      "sha256": "c8a677dd0fb76d5f8dffab4af98c782e61285620f4363d55af6c11d5ace1e3b1"
+    },
+    "math/k_sin.c": {
+      "archive_path": "newlib/libm/math/k_sin.c",
+      "sha256": "fb43493e9b0b882fb9dd9715d44e0e00c25c1724a18f40a9c9fc114a63e32130"
+    },
+    "math/s_cos.c": {
+      "archive_path": "newlib/libm/math/s_cos.c",
+      "sha256": "af89424f187be4d0991474f6331ae1fd23281a7bc7be5895f3fbaf54a4d07d20"
+    },
+    "math/s_fabs.c": {
+      "archive_path": "newlib/libm/math/s_fabs.c",
+      "sha256": "5d376026e1d8cad816c5317b1cecc47e5694b407df32d2b2c3e1e351b12bc344"
+    },
+    "math/s_floor.c": {
+      "archive_path": "newlib/libm/math/s_floor.c",
+      "sha256": "2450ae8e29b68609859ae7a7940f102f2a4fadd8de4ccc074797da7659714342"
+    },
+    "math/s_scalbn.c": {
+      "archive_path": "newlib/libm/common/s_scalbn.c",
+      "sha256": "f913415e02a13d7e521592d5ea39b729d610344c2481840a640d00171cad91cd"
+    },
+    "math/s_sin.c": {
+      "archive_path": "newlib/libm/math/s_sin.c",
+      "sha256": "239ccd68ac5d533c91f875cf493caf40ed18bd10720c624f06819e02f268ab1e"
+    },
+    "math/w_jn.c": {
+      "archive_path": "newlib/libm/math/w_jn.c",
+      "sha256": "4ce2dcc74785e9fa9e8dd8fc30a2328c9144f9797cd4fff0e3b640d8153ddea7"
+    },
+    "math/w_sqrt.c": {
+      "archive_path": "newlib/libm/math/w_sqrt.c",
+      "sha256": "529a66d1341328991556047c52f7dad403dd1c52cc86b25779df6255e092aa5c"
+    }
+  }
+}

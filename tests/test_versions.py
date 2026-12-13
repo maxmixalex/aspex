@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,8 +15,16 @@ class VersionIdentity(unittest.TestCase):
     def test_manager_matches_project_and_native_version_is_explicit(self) -> None:
         versions = project_versions(Path(__file__).resolve().parents[1])
         self.assertEqual(VERSION, versions.distribution)
-        self.assertEqual(versions.runtime, "2.1.0")
-        self.assertEqual(versions.runtime_module, 0x20100)
+        self.assertEqual(versions.distribution, "3.1.0")
+        self.assertEqual(versions.runtime, "3.1.58")
+        self.assertEqual(versions.runtime_module, 0x3013A)
+        header = (
+            Path(__file__).resolve().parents[1] / "bootstrap/include/aspex_boot.h"
+        ).read_text()
+        display = re.search(r"#define AX_PLATFORM_DISPLAY_VERSION (0x[0-9A-Fa-f]+)u", header)
+        self.assertIsNotNone(display)
+        assert display is not None
+        self.assertEqual(int(display[1], 16), module_version(versions.distribution))
 
     def test_native_version_fields_never_truncate(self) -> None:
         self.assertEqual(module_version("65535.255.255"), 0xFFFFFFFF)

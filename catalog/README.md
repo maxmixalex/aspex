@@ -65,8 +65,12 @@ significant bit at the left. The row displays up to 16 pixels, with power-of-two
 downsampling for larger icons. Missing icons use a small generic mark.
 The row shows the current package version, `OFF` for a disabled app, or `NO RT`
 when the bootstrap cannot validate an active Runtime. Stock rows retain their
-original drawing callback unchanged. Availability checks validate the Runtime
-journal and container, so repainting native rows performs original file I/O.
+original drawing callback unchanged. The first availability check in each Apps
+widget validates the Runtime journal and container. The widget owns a small
+integer-state cache, so additional rows and redraws reuse that result. Runtime
+management, Runtime publication and Catalog mutations invalidate the active
+view; opening a new Apps widget starts with an empty cache. START still performs
+full validation and the cache retains no Runtime pointer or callback.
 
 The original Shift+Apps Info view belongs to the **current App**, rather than
 the highlighted catalog row. Starting the app establishes that ownership.

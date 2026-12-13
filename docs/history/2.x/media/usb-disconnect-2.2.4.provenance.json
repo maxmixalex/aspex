@@ -1,0 +1,36 @@
+{
+  "schema": "aspex.curated-actual-capture.v1",
+  "description": "Actual Files automatic cable-disconnect prompt during original file-write activity, followed by one F6 stop confirmation",
+  "environment": "original Rev19148 ARM OS under maintained EmuGII",
+  "physical_device": false,
+  "runtime_version": "2.2.4",
+  "source_recording": "files224-callback-unplug-recording",
+  "source_session": "files224-callback-unplug-recording",
+  "largest_selected_frame_gap_seconds": 0.314549488000921,
+  "source_recording_sha256": "f3e1ac67e571ec314e4ae411266e6d3f4213a5da5c2ae3951954ae0a5bdf26e0",
+  "original_recording_seconds": 65.97304636400077,
+  "selected_received_seconds": [
+    56.0,
+    63.0
+  ],
+  "source_frames_used": 36,
+  "first_frame_sha256": "c1cd9d5ae92ddf85a15530f4c84719ac4c1c3d7e838a6b480209f072de4f4a4c",
+  "last_frame_sha256": "b0f0097a2a67b3c85ec223462c7087ed26188304f48ee3a2360223ec9d459736",
+  "lcd_crop_xywh": [
+    32,
+    156,
+    512,
+    256
+  ],
+  "output_pixels": [
+    1024,
+    512
+  ],
+  "scale": "nearest-neighbour",
+  "speed": 1.0,
+  "cuts_within_segment": false,
+  "synthesized_interface_or_results": false,
+  "file": "usb-disconnect-2.2.4.mp4",
+  "bytes": 25130,
+  "sha256": "9de59cbf8593fe1cfe772e4b5582e66bab0ea214698b8c3db6c445242cad2e4f"
+}

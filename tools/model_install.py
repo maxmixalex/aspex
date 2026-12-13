@@ -30,6 +30,7 @@ from tools.json_data import list_value, object_value, str_value
 from tools.model_checkpoint import NAND_BYTES, digest, source_stream, stream_copy
 from tools.model_identity import check_model
 from tools.model_protocol import QMP, RSP, port
+from tools.run_resources import admit_run, atomic_json, check_reserve
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -37,7 +38,7 @@ UPDATER_SHA256 = "471915a767d1cbe4f9c1f0f919fef84984862eeb3568094c3173d09280c062
 
 
 def save(path: Path, value: object) -> None:
-    path.write_text(json.dumps(value, indent=2) + "\n")
+    atomic_json(path, value)
 
 
 def qemu_host_command(
@@ -46,21 +47,26 @@ def qemu_host_command(
     """Use the supplied Linux loader with its libc when a bundle provides it."""
     if library_path:
         library_path = library_path.resolve(strict=True)
-        loader = library_path / "ld-linux-x86-64.so.2"
-        if loader.is_file():
-            report["host_loader"] = {"path": str(loader), "sha256": digest(loader)}
-            return [str(loader), "--library-path", str(library_path), str(binary)]
+        for name in ("ld-linux-x86-64.so.2", "ld-musl-x86_64.so.1"):
+            loader = library_path / name
+            if loader.is_file():
+                report["host_loader"] = {"path": str(loader), "sha256": digest(loader)}
+                return [str(loader), "--library-path", str(library_path), str(binary)]
     return [str(binary)]
 
 
 @contextmanager
 def wire_log(out: Path) -> Iterator[TextIO]:
-    with gzip.open(out / "rsp-wire.jsonl.gz", "wt") as stream:
+    # Complete packet traces are on the transfer's critical path. Preserve
+    # every record while keeping compression work bounded and inexpensive.
+    with gzip.open(out / "rsp-wire.jsonl.gz", "wt", compresslevel=1) as stream:
         yield stream
 
 
 class LoggedRSP(RSP):
     def __init__(self, tcp_port: int, out: Path) -> None:
+        self.output_directory = out
+        check_reserve(out)
         self._resources = ExitStack()
         self.log = self._resources.enter_context(wire_log(out))
         self.seq = 0
@@ -74,6 +80,8 @@ class LoggedRSP(RSP):
         self._resources.close()
 
     def record(self, direction: str, body: str) -> None:
+        if self.seq % 4096 == 0:
+            check_reserve(self.output_directory)
         self.seq += 1
         self.log.write(json.dumps({"seq": self.seq, "direction": direction, "body": body}) + "\n")
 
@@ -159,6 +167,16 @@ def main(
     parser.add_argument(
         "--library-path", type=Path, help="Optional directory containing EmuGII shared libraries"
     )
+    parser.add_argument(
+        "--nand-profile",
+        choices=("k9f1g08u0d-cs0", "h27u1g8f2b-cs0"),
+        default="k9f1g08u0d-cs0",
+    )
+    parser.add_argument(
+        "--chip-id",
+        type=lambda value: int(value, 0),
+        choices=(0x37B00000, 0x37B00001, 0x37B00002),
+    )
     parser.add_argument("--verify-only", action="store_true")
     args = parser.parse_args(argv)
     args.firmware = args.firmware.resolve(strict=True)
@@ -179,6 +197,7 @@ def main(
     inspect(args.firmware.read_bytes(), firmware_gate)
     source_sha = digest(args.seed)
     out.mkdir(parents=True, exist_ok=False)
+    host_budget = admit_run(out)
     nand = out / "nand-working.bin"
     with source_stream(args.seed) as source, nand.open("xb") as target:
         size, initial_sha = stream_copy(source, target)
@@ -198,7 +217,9 @@ def main(
         "qemu_sha256": qemu_sha256,
         "qemu_model": identity["model_name"],
         "qemu_identity": identity,
+        "model_hardware": {"nand_profile": args.nand_profile, "chip_id": args.chip_id},
         "seed_sha256": source_sha,
+        "host_budget": host_budget,
         "nand": nand_record,
         "gate": gate,
         "candidate_gate": firmware_gate,
@@ -211,6 +232,7 @@ def main(
                 Path(__file__),
                 ROOT / "tools/model_protocol.py",
                 ROOT / "tools/usb_updater.py",
+                ROOT / "tools/usb_journal.py",
                 ROOT / "firmware/sb_gate.py",
                 ROOT / "firmware/updater_metadata.json",
                 ROOT / "tools/model_identity.py",
@@ -239,7 +261,7 @@ def main(
         "-gdb",
         f"tcp:127.0.0.1:{gdb_port}",
         "-global",
-        "stmp3770-gpmi.nand-profile=k9f1g08u0d-cs0",
+        f"stmp3770-gpmi.nand-profile={args.nand_profile}",
         "-global",
         "stmp3770-lradc.battery-adc-code=2100",
         "-global",
@@ -249,6 +271,8 @@ def main(
         "-drive",
         f"file={nand},if=none,format=raw",
     ]
+    if args.chip_id is not None:
+        command.extend(["-global", f"stmp3770-digctl.chip-id={args.chip_id:#x}"])
     report["qemu_command"] = command
     save(out / "run.json", report)
     environment = os.environ.copy()
@@ -282,6 +306,8 @@ def main(
                 raise RuntimeError("Three system-drive replicas were not verified")
             report["status"] = "verified" if args.verify_only else "installed-and-readback-verified"
             qmp.command("quit")
+            if qmp.shutdown_fragment is not None:
+                report["qmp_shutdown_fragment_hex"] = qmp.shutdown_fragment.hex()
             process.wait(timeout=10)
     except (
         OSError,
@@ -309,7 +335,10 @@ def main(
         if raw_log.exists():
             compressed = out / "usb-session.json.gz"
             raw_digest = digest(raw_log)
-            with raw_log.open("rb") as source, gzip.open(compressed, "wb") as target:
+            with (
+                raw_log.open("rb") as source,
+                gzip.open(compressed, "wb", compresslevel=1) as target,
+            ):
                 shutil.copyfileobj(source, target)
             with gzip.open(compressed, "rb") as source:
                 if hashlib.file_digest(source, "sha256").hexdigest() != raw_digest:

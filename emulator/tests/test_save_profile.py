@@ -277,6 +277,71 @@ class SaveProfileTests(unittest.TestCase):
         unresolved["entry_verification"]["deferrals"][0]["wire_seq"] = 105
         self.assertFalse(profile.assess(unresolved)["successful"])
 
+    def test_revision_selection_never_defaults_on_unknown_or_ambiguous_words(self) -> None:
+        first = self.sections(0x3E433C, struct.pack("<I", 19148))
+        second = self.sections(0x3E42F4, struct.pack("<I", 17818))
+        self.assertEqual(profile.select_revision(first), 19148)
+        self.assertEqual(profile.select_revision(second), 17818)
+        both = {"hvmi": b"", "host": first["host"][:-16] + second["host"]}
+        for sections in (both, self.sections(0x3E42F4, struct.pack("<I", 17819))):
+            with self.assertRaises(ValueError):
+                profile.select_revision(sections)
+        with self.assertRaises(ValueError):
+            profile.binding(17819)
+
+    def test_rev17818_requires_its_own_entries_returns_and_complete_live_guards(self) -> None:
+        # Independently specified nonuniform address changes. The common OFF
+        # caller/full-save/cache wrapper retain their existing exact addresses.
+        relocated = {
+            0x3B45C2: 0x3B4592,
+            0x2ED7C: 0x2ED78,
+            0x3B1328: 0x3B12F8,
+            0x13B098: 0x13B060,
+            0x13B0AE: 0x13B076,
+            0x13B0AA: 0x13B072,
+            0x3B134C: 0x3B131C,
+            0x3B461C: 0x3B45EC,
+            0x3B4676: 0x3B4646,
+        }
+        status = complete_observation()
+
+        def move(value: object) -> None:
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    if key in ("address", "return_address", "r14", "r15") and type(item) is int:
+                        value[key] = relocated.get(item & ~1, item & ~1) | (item & 1)
+                    else:
+                        move(item)
+            elif isinstance(value, list):
+                for item in value:
+                    move(item)
+
+        move(status)
+        selected = profile.binding(17818)
+        spans = {a: (size, sha, name) for a, size, sha, name in selected.spans}
+        for guard in status["entry_verification"]["results"]:
+            size, sha, name = spans[guard["address"]]
+            guard["result"].update(
+                {"profile": selected.profile, "bytes": size, "sha256": sha, "name": name}
+            )
+        self.assertTrue(profile.assess(status, revision=17818)["successful"])
+        self.assertFalse(profile.assess(status)["successful"])
+        wrong_return = copy.deepcopy(status)
+        wrong_return["functions"]["global_cache_flush"]["completed"][1]["return_address"] = 0x3B134C
+        self.assertFalse(profile.assess(wrong_return, revision=17818)["successful"])
+        failed_drive = copy.deepcopy(status)
+        failed_drive["functions"]["drive_flush"]["completed"][0]["return_u32"] = 1
+        self.assertFalse(profile.assess(failed_drive, revision=17818)["successful"])
+
+    def test_wrong_revision_live_entry_is_rejected_before_read(self) -> None:
+        class NeverRead:
+            def read(self, address: int, size: int) -> bytes:
+                raise AssertionError("the other revision's entry must never be read")
+
+        for revision, address in ((17818, 0x13B0AE), (19148, 0x13B076)):
+            with self.subTest(revision=revision), self.assertRaises(ValueError):
+                profile.live_entry_guard(NeverRead(), address, revision=revision)
+
 
 if __name__ == "__main__":
     unittest.main()

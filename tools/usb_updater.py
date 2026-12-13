@@ -19,6 +19,8 @@ from typing import NotRequired, TypedDict
 from firmware.sb_gate import inspect
 from tools.json_data import list_value, load_object, object_value, str_value
 from tools.model_protocol import RSPProtocol, RunStop
+from tools.run_resources import atomic_json
+from tools.usb_journal import EventJournal
 
 
 class CswStatus(TypedDict):
@@ -70,7 +72,7 @@ EndpointStall = EndpointStallError
 
 
 class Host:
-    def __init__(self, rsp: RSPProtocol, out: Path) -> None:
+    def __init__(self, rsp: RSPProtocol, out: Path, *, incremental: bool = False) -> None:
         self.rsp = rsp
         self.out = out
         self.transactions: list[Mapping[str, object]] = []
@@ -89,11 +91,47 @@ class Host:
         self.compact = False
         self.delay = 0.03
         self.last_response = b""
+        self.journal = EventJournal(out) if incremental else None
+        self._checkpoints = 0
 
     def save(self, force: bool = False) -> None:
+        if self.journal is not None:
+            self._save_events(force=force)
+            return
         if self.compact and not force:
             return
         (self.out / "usb-session.json").write_text(json.dumps(self.log, indent=2) + "\n")
+
+    def _save_events(self, *, force: bool = False, final: bool = False) -> None:
+        assert self.journal is not None
+        # A STALL control request can complete inside an unfinished SCSI event.
+        # Retain that small pending prefix until its final CSW/after state exists.
+        completed = 0
+        for event in self.transactions:
+            if not final and "after" not in event:
+                break
+            completed += 1
+        self.journal.append("transactions", self.transactions[:completed])
+        del self.transactions[:completed]
+        self.journal.append("staging", list(self.staging))
+        self.staging.clear()
+        self.journal.append("mmio_writes", list(self.mmio_writes))
+        self.mmio_writes.clear()
+        self._checkpoints += 1
+        if force or self._checkpoints % 128 == 0:
+            self.log["event_log"] = self.journal.receipt()
+            atomic_json(self.out / "usb-session.json", self.log)
+
+    def finish_log(self) -> None:
+        """Seal all evidence, including an incomplete failing transaction."""
+        if self.journal is None:
+            self.save(force=True)
+            return
+        self._save_events(force=True, final=True)
+        self.log["event_log"] = self.journal.seal()
+        atomic_json(self.out / "usb-session.json", self.log)
+        # Publication/readback precede deletion. Interrupted runs retain raw JSONL.
+        self.journal.path.unlink()
 
     def read(self, a: int, n: int) -> bytes:
         if n > 1024:
@@ -178,13 +216,39 @@ class Host:
             result = self.rsp.run(self.delay if seconds is None else seconds)
         return result
 
-    def wait_ready(self, ep: int, tx: bool, seconds: float = 2) -> None:
+    def endpoint_ready(self, ep: int, tx: bool) -> bool:
+        """Require the primed dQH overlay to own an active transfer.
+
+        The stock driver can reinitialize its queue heads while ENDPTSTAT
+        still contains the previous control-IN bit. That bit alone must
+        not authorize DMA from the now inactive overlay.
+        """
         bit = 1 << (ep + (16 if tx else 0))
+        if not self.word(BASE + 0x1B8) & bit:
+            return False
+        base = self.word(BASE + 0x158)
+        if not base:
+            return False
+        token = self.word(base + 64 * (2 * ep + int(tx)) + 12)
+        if not token & 0x80:
+            samples = list_value(self.log.setdefault("inactive_endpoint_observations", []))
+            if len(samples) < 16:
+                samples.append(
+                    {
+                        "endpoint": ep,
+                        "direction": "IN" if tx else "OUT",
+                        "qh_base": base,
+                        "token": token,
+                    }
+                )
+        return bool(token & 0x80)
+
+    def wait_ready(self, ep: int, tx: bool, seconds: float = 2) -> None:
         deadline = time.monotonic() + seconds
         while True:
             if self.word(BASE + 0x1C0 + 4 * ep) & (1 << (16 if tx else 0)):
                 raise EndpointStallError(f"endpoint {ep} {'IN' if tx else 'OUT'} halted by guest")
-            if self.word(BASE + 0x1B8) & bit:
+            if self.endpoint_ready(ep, tx):
                 return
             if time.monotonic() >= deadline:
                 raise RuntimeError(
@@ -205,10 +269,12 @@ class Host:
     def staged(self, ep: int, tx: bool, data: bytes | None = None) -> bytes:
         qhbase = self.word(BASE + 0x158)
         ranges = [(qhbase, qhbase + 640, "QH array"), (0x2D280, 0x2D3C0, "stock TD array")]
+        # The CPU is stopped and no virtual-host DMA has begun. Read all ten
+        # queue heads in one bounded RAM snapshot; retain every exclusion below.
+        queue_heads = self.read(qhbase, 640)
         for k in range(10):
-            qh = qhbase + 64 * k
-            raw = struct.unpack("<8I", self.read(qh + 8, 32))
-            curr = self.word(qh + 4)
+            raw = struct.unpack_from("<8I", queue_heads, 64 * k + 8)
+            curr = struct.unpack_from("<I", queue_heads, 64 * k + 4)[0]
             if curr:
                 ranges.append((curr & ~31, (curr & ~31) + 32, "original TD"))
             for ptr in raw[2:7]:
@@ -223,18 +289,46 @@ class Host:
         actual = n if tx else len(payload)
         if actual > n:
             raise RuntimeError(f"host OUT {actual} exceeds queued {n}")
-        addr = 0x78000 if tx else 0x7C000
+        preferred = 0x78000 if tx else 0x7C000
         extent = (actual + 4095) // 4096 * 4096
-        if addr + extent > 0x80000:
+        if extent > 0x8000:
             raise RuntimeError("host staging exceeds SRAM")
         excluded = [(hex(a), hex(b), label) for a, b, label in ranges]
-        if any(addr < b and addr + extent > a for a, b, _ in ranges) and extent:
-            raise RuntimeError("host staging overlaps live DMA metadata/buffer")
+        # An unrelated primed endpoint can legitimately reference either old
+        # staging page. Keep the entire live exclusion set and choose another
+        # page inside the same physical host window while the CPU is stopped.
+        candidates = (preferred, *range(0x78000, 0x80000 - extent + 1, 4096))
+        addr = (
+            next(
+                (
+                    address
+                    for address in candidates
+                    if address + extent <= 0x80000
+                    and not any(address < b and address + extent > a for a, b, _ in ranges)
+                ),
+                None,
+            )
+            if extent
+            else preferred
+        )
+        if addr is None:
+            rejected = list_value(self.log.setdefault("staging_rejections", []))
+            if len(rejected) < 16:
+                rejected.append(
+                    {
+                        "endpoint": ep,
+                        "direction": "IN" if tx else "OUT",
+                        "saved_extent": extent,
+                        "excluded_ranges": excluded,
+                    }
+                )
+            raise RuntimeError("no host staging span avoids live DMA metadata/buffer")
         old = self.read(addr, extent) if extent else b""
         evidence: dict[str, object] = {
             "endpoint": ep,
             "direction": "IN" if tx else "OUT",
             "address": hex(addr),
+            "preferred_address": hex(preferred),
             "length": actual,
             "saved_extent": extent,
             "excluded_ranges": excluded,
@@ -287,6 +381,9 @@ class Host:
         self.write(0x804, int.from_bytes(setup[:4], "little"))
         self.write(0x808, int.from_bytes(setup[4:], "little"))
         self.write(0x800, 0x80000000)
+        # A new bus request must reach the original device ISR before a
+        # descriptor left primed by the preceding control transfer is used.
+        self.run()
         self.wait_ready(0, True)
         response = self.staged(0, True)
         event["response_hex"] = response.hex()
@@ -573,7 +670,7 @@ def session(rsp: RSPProtocol, out: Path, operation: str, firmware_path: Path) ->
     """Update/verify system drives only. No erase, format or media allocation."""
     if operation not in ("write-firmware", "verify-firmware"):
         raise ValueError("Unsupported updater operation")
-    h = Host(rsp, out)
+    h = Host(rsp, out, incremental=True)
     try:
         h.log["gdb_physical_memory_mode"] = rsp.command("Qqemu.PhyMemMode:1")
         if h.log["gdb_physical_memory_mode"] != "OK":
@@ -597,5 +694,5 @@ def session(rsp: RSPProtocol, out: Path, operation: str, firmware_path: Path) ->
             h.log["gdb_physical_memory_mode_restore_error"] = repr(restore_error)
             if h.log.get("first_failure") is None:
                 h.log["first_failure"] = repr(restore_error)
-        h.save(force=True)
+        h.finish_log()
     return h.log

@@ -1,0 +1,25 @@
+{
+  "abi": 65544,
+  "min_core": 65544,
+  "apps": [
+    {
+      "artifact": "cpp-sync-3.1.0",
+      "source": "main.cpp",
+      "name": "CPP_SYNC",
+      "display_name": "C++ background tasks",
+      "description": "C++17 typed synchronization views, two original computation workers and an explicitly owned event notifier.",
+      "app_id": 1129535822,
+      "app_version": 196864,
+      "capabilities": 147746,
+      "stack_bytes": 16384,
+      "heap_bytes": 0,
+      "entry_kind": "gui",
+      "standard_c": true,
+      "sdk_libraries": [
+        "uikit",
+        "sync"
+      ],
+      "cxx_profile": "cpp17-sync-v1"
+    }
+  ]
+}

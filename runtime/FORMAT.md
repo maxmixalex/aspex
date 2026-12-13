@@ -22,7 +22,7 @@ All integers are little-endian. The base header is exactly 128 bytes.
 | 12 | u32 | ARM926EJ-S architecture tag `0x00050926` |
 | 16 | u32 | Required public ABI, major in high 16 bits |
 | 20 | u32 | Platform profile `AXC6`, `0x36435841` |
-| 24 | u32 | Minimum Runtime version; v2 requires at least `0x00010004` |
+| 24 | u32 | Minimum Core service version (distinct from the AXRT module release); v2 requires at least `0x00010004` |
 | 28 | u32 | Stable application ID, 1 through `0x7fffffff` |
 | 32 | u32 | Monotonically increasing application version, same numeric range |
 | 36 | u32 | Required API capabilities |

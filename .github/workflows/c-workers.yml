@@ -1,0 +1,89 @@
+name: Optional C numeric worker profile
+
+on:
+  push:
+    paths:
+      - '.github/workflows/c-workers.yml'
+      - 'apps/**'
+      - 'sdk/**'
+      - 'services/**'
+      - 'toolchain/**'
+      - 'tools/**'
+      - 'tests/test_newlib_workers_profile.py'
+      - 'tests/test_platform_bundle.py'
+      - 'pyproject.toml'
+      - 'poetry.lock'
+  pull_request:
+    paths:
+      - '.github/workflows/c-workers.yml'
+      - 'apps/**'
+      - 'sdk/**'
+      - 'services/**'
+      - 'toolchain/**'
+      - 'tools/**'
+      - 'tests/test_newlib_workers_profile.py'
+      - 'tests/test_platform_bundle.py'
+      - 'pyproject.toml'
+      - 'poetry.lock'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  POETRY_NO_INTERACTION: '1'
+  POETRY_VIRTUALENVS_IN_PROJECT: 'true'
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+
+jobs:
+  c-workers:
+    name: Dynamic newlib, original-task ARM contracts and extracted SDK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Install locked host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential dpkg libisl23 libmpc3 libmpfr6 libgmp10 zlib1g libzstd1
+          python -m pip install poetry==2.5.2
+          poetry env use python
+          poetry check --lock
+          poetry sync
+      - name: Rebuild the pinned dynamic-context library
+        run: |
+          poetry run python toolchain/install.py --download
+          export PATH="$PWD/toolchain/sysroot/usr/bin:$PATH"
+          poetry run python toolchain/build_newlib_threads.py --download \
+            --out build/newlib-worker-sdk --jobs 2
+      - name: Check job isolation, retirement and standalone build
+        run: |
+          export PATH="$PWD/toolchain/sysroot/usr/bin:$PATH"
+          poetry run python -m pytest tests/test_newlib_workers_profile.py tests/test_platform_bundle.py
+          poetry run python sdk/check_workers.py --newlib-threads-dir build/newlib-worker-sdk \
+            --out build/c-workers-contract
+          poetry run python tools/check_c_workers_sdk.py --newlib-threads-dir build/newlib-worker-sdk \
+            --out build/c-workers-sdk
+          poetry run python tools/project.py worker-tidy --checks build/c-workers-contract \
+            --example build/c-workers-sdk/repository --out build/c-workers-analysis
+      - name: Retain compact build and contract evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: aspex-c-workers-contracts
+          path: |
+            build/newlib-worker-sdk/receipt.json
+            build/c-workers-contract/report.json
+            build/c-workers-contract/target-check.json
+            build/c-workers-sdk/check.json
+            build/c-workers-sdk/command-*.log
+            build/c-workers-analysis/analysis.json
+            build/c-workers-analysis/source-identity.json
+          if-no-files-found: warn
+          retention-days: 1

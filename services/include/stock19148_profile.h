@@ -5,7 +5,21 @@
  * addresses and are not a Rev17818 profile. The firmware builder must verify
  * complete stock-image identity before enabling this adapter. Thumb function
  * pointers include bit 0; fingerprint/data addresses never include that bit. */
-#define AX19148_ALLOCATE 0x000EF40Fu
+/* The C++-style wrapper at 0xEF40F invokes the original UI error unwinder on
+ * failure. Native callers must use the status-returning service underneath it.
+ * The final two arguments are the same 1, 2 used by that original wrapper. */
+#define AX19148_ALLOCATE_STATUS 0x000EF4C1u
+#define AX19148_ALLOCATION_GUARD 0x000EF3D1u
+#define AX19148_RELEASE_RAW 0x000EF50Fu
+#define AX19148_ALLOCATION_COUNT 0x0001939Cu
+/* Resident read-only kernel query: u32(u32 pool_class), returning descriptor
+ * +20 (not-locked pages), or zero for an absent pool. No heap/pager mutation. */
+#define AX19148_UNLOCKED_PAGE_COUNT 0x0002BA6Fu
+#define AX19148_OCRAM_PHYSICAL_PAGES 75u
+#define AX19148_ORIGINAL_HEAP_RESERVE_PAGES 5u
+/* Allocation descriptors contain a u16 count of 4096-byte pages. This is a
+ * representation bound; available RAM and fragmentation are decided by OS. */
+#define AX19148_ALLOCATION_MAX_BYTES 0x0FFFF000u
 #define AX19148_RELEASE 0x000EF3FBu
 #define AX19148_DCACHE_CLEAN_DRAIN 0x000243ECu
 #define AX19148_ICACHE_INVALIDATE 0x00024328u
@@ -23,6 +37,11 @@
 #define AX19148_FILE_READ 0x00029001u
 #define AX19148_FILE_WRITE 0x00028F77u
 #define AX19148_FILE_CLOSE 0x00028F59u
+#define AX19148_FILE_SEEK 0x00028FA5u
+#define AX19148_FILE_SIZE 0x001089D5u
+#define AX19148_FILE_FIND_FIRST 0x003B0D59u
+#define AX19148_FILE_FIND_NEXT 0x003B0BA9u
+#define AX19148_FILE_LONG_NAME 0x003B0729u
 /* DriveFlush's NAND data handler only checks initialization. The media helper
  * below actually flushes NSSMs and the mapper without shutting down drives. */
 #define AX19148_STORAGE_CACHE_FLUSH 0x00108409u
@@ -32,9 +51,162 @@
 #define AX19148_G0_WIDTH 256u
 #define AX19148_G0_HEIGHT 127u
 #define AX19148_G0_STRIDE 86u
+/* Ordinary G0 constructor (144-byte original object) uses this fixed LCD
+ * backing. Generic resized/heap surfaces are not a supported batch target. */
+#define AX19148_G0_PIXELS 0x0001168Cu
+#define AX19148_MANAGER_POINTER 0x000091A4u
+#define AX19148_LANGUAGE_OFFSET 0x1D0u
 #define AX19148_PIXEL 0x001A3B27u
 #define AX19148_PIXEL_ANCHOR 0x001A3B26u
 #define AX19148_PIXEL_HALFWORD 0xB510u
 #define AX19148_LINE 0x001A3A49u
 #define AX19148_REDRAW 0x001A7163u
+/* Separate original display request. The refresh callback transfers the fixed
+ * packed G0 buffer; REDRAW above reconstructs the original UI instead. */
+#define AX19148_DISPLAY_REQUEST 0x0013A4B1u
+#define AX19148_DISPLAY_PERIOD 0x0000A360u
+#define AX19148_DISPLAY_PIXELS 0x0000A364u
+/* Original service callsites shared by the permanent adapters. */
+#define AX19148_TASK_ABORT_UNSTARTED 0x0002782Du
+#define AX19148_TASK_CURRENT 0x00027885u
+#define AX19148_SLEEP_TICKS 0x00027891u
+#define AX19148_TASK_RESUME 0x00027A45u
+#define AX19148_TASK_SUSPEND 0x00027A91u
+#define AX19148_CRITICAL_ENTER 0x00027DB0u
+#define AX19148_CRITICAL_LEAVE 0x00027DC0u
+#define AX19148_MUTEX_UNLOCK 0x000282B9u
+#define AX19148_MUTEX_LOCK 0x00028409u
+#define AX19148_FS_TAKE 0x00029039u
+#define AX19148_FS_GIVE 0x00029079u
+/* Original resident FS ownership and handle pool. These are data addresses;
+ * each native operation still validates initialized magic, owner and count. */
+#define AX19148_CURRENT_THREAD_POINTER 0x0001BB90u
+#define AX19148_MAIN_THREAD 0x0000A3C4u
+#define AX19148_FS_MUTEX 0x0001F84Cu
+#define AX19148_FS_MUTEX_POINTER 0x0001F878u
+#define AX19148_NAND_MUTEX 0x00022050u
+#define AX19148_FILE_TABLE_POINTER 0x0001F87Cu
+#define AX19148_FILE_HANDLE_COUNT_POINTER 0x00024068u
+#define AX19148_IRQ_ENABLE 0x0002E8F5u
+#define AX19148_MUTEX_CREATE 0x000E82D1u
+#define AX19148_MUTEX_DESTROY 0x000E8321u
+#define AX19148_TASK_CREATE 0x000E861Du
+#define AX19148_TASK_DESTROY 0x000E8719u
+#define AX19148_FAT_NEXT_CLUSTER 0x00108721u
+#define AX19148_RAW_DIRECTORY_SLOT 0x00108D35u
+#define AX19148_UI_PREPROCESS 0x00109CD7u
+#define AX19148_UI_EVENT 0x00109F19u
+#define AX19148_APP_RELOAD 0x0010A3DFu
+#define AX19148_APP_RETURN_HOME 0x0010B5AFu
+#define AX19148_APP_FIND 0x0010B64Fu
+#define AX19148_APP_REMOVE 0x0010B6ADu
+#define AX19148_APP_SELECT 0x0010B75Bu
+#define AX19148_APP_LOAD_BODY 0x0010C49Du
+#define AX19148_APP_SAVE 0x0010C6D9u
+#define AX19148_MESSAGE_WIDGET 0x0010D6F1u
+#define AX19148_PROGRAM_SOURCE 0x0010E607u
+#define AX19148_PROGRAM_REPLACE 0x0010E767u
+#define AX19148_OBJECT_DISPOSE 0x00135DA5u
+#define AX19148_UI_MESSAGE 0x0013B6A7u
+#define AX19148_UI_CURRENT_CHOOSE 0x0013CEEDu
+#define AX19148_CATALOG_DRAW_ROW 0x00141225u
+#define AX19148_CATALOG_VIEW_FACTORY 0x0014145Du
+#define AX19148_CATALOG_SORT 0x001409F5u
+#define AX19148_CATALOG_ROWS_REFRESH 0x0019E367u
+#define AX19148_TYPED_FILE_OPEN 0x00165711u
+#define AX19148_TYPED_FILE_REMOVE 0x0016576Bu
+#define AX19148_UTF16_LENGTH 0x0019D44Bu
+#define AX19148_FILL_RECTANGLE 0x001A42D7u
+#define AX19148_DRAW_TEXT 0x001A5C4Bu
+#define AX19148_HOME_INSERT 0x001A6FBDu
+#define AX19148_UI_DISPATCH 0x001A79AFu
+#define AX19148_UI_DRAIN 0x001A85ADu
+#define AX19148_UI_WAIT 0x001A8607u
+#define AX19148_FILE_UNLINK 0x003B0829u
+#define AX19148_FILE_CWD 0x003B0E89u
+/* Exact original data references and Home copy-path fingerprints. */
+#define AX19148_MANAGER_VTABLE 0x00454010u
+#define AX19148_HOME_VTABLE 0x0055010Cu
+#define AX19148_HOME_EVENT7_SLOT 0x00550170u
+#define AX19148_HOME_EVENT7 0x001A7EB9u
+#define AX19148_CATALOG_VIEW_DESCRIPTOR 0x00425728u
+#define AX19148_MESSAGE_FONT 0x003DC618u
+#define AX19148_TASK_EXECUTE_POINTER 0x0001BB8Cu
+#define AX19148_OBJECT_ERROR 0x003E0134
+#define AX19148_CATALOG_TEMPLATE_00 0x00457E1Cu
+#define AX19148_CATALOG_TEMPLATE_01 0x0045803Cu
+#define AX19148_CATALOG_TEMPLATE_02 0x004587A4u
+#define AX19148_CATALOG_TEMPLATE_03 0x00458110u
+#define AX19148_CATALOG_TEMPLATE_04 0x004579CCu
+#define AX19148_CATALOG_TEMPLATE_05 0x00457E64u
+#define AX19148_CATALOG_TEMPLATE_06 0x00457E40u
+#define AX19148_CATALOG_TEMPLATE_07 0x00457E88u
+#define AX19148_CATALOG_TEMPLATE_08 0x00457930u
+#define AX19148_CATALOG_TEMPLATE_09 0x00457C04u
+#define AX19148_CATALOG_TEMPLATE_10 0x00457D60u
+#define AX19148_CATALOG_TEMPLATE_11 0x00457CA0u
+#define AX19148_CATALOG_TEMPLATE_12 0x00457D3Cu
+#define AX19148_CATALOG_TEMPLATE_13 0x00457884u
+#define AX19148_CATALOG_TEMPLATE_14 0x00459128u
+#define AX19148_HOME_INPUT_FINGERPRINTS                                                            \
+  {0x001A6FBCu, 22, 0x5D59CA10u}, {0x001A7EB8u, 26, 0x03D51EEAu}, {0x0019D6F8u, 124, 0xA4A2BCFCu}, \
+      {0x001A7DBAu, 224, 0xA2BF73B9u}, {0x0019D44Au, 26, 0x3601DA92u}
+
+/* Pinned original image, font references, OTG callback and Function defaults. */
+#define AX19148_HVMI_BASE 0x000E8000u
+#define AX19148_HVMI_BYTES 6096304u
+#define AX19148_FONT_SMALL 0x00593BA4u
+#define AX19148_FONT_LARGE 0x00604C08u
+#define AX19148_OTG_TIMER_CALLBACK 0x0013AD49u
+#define AX19148_FUNCTION_DEFAULTS 0x0045A348u
+
+/* Original early-Main task, deferred producer and power-event identities.
+ * Exact live shapes remain mandatory in the native guards. Rev17818 values
+ * have static bindings and an experimental-model early-Main capture; they do
+ * not establish physical identity or waive the pending native admission. */
+#define AX19148_TIMER_THREAD_ENTRY 0x0002EA73u
+#define AX19148_PMI_THREAD_ENTRY 0x003AFEC1u
+#define AX19148_MAIN_THREAD_ENTRY 0x0013B10Fu
+#define AX19148_SDK_THREAD_ENTRY 0x000F4847u
+#define AX19148_SDK_THREAD_INPUT 0x000F7F88u
+#define AX19148_DEFAULT_IRQ_HANDLER 0x0002EA91u
+#define AX19148_DELAYED_FREE_CALLBACK 0x000EF339u
+#define AX19148_PERIODIC_TIMER_CALLBACK 0x003AB47Du
+#define AX19148_TICK_IRQ_HANDLER 0x0002E6C1u
+#define AX19148_UNDEFINED_VECTOR 0x0002E6DCu
+#define AX19148_SUPERVISOR_VECTOR 0x0002E714u
+#define AX19148_IRQ_VECTOR 0x0002EAA0u
+#define AX19148_FIQ_VECTOR 0x0002EC7Cu
+#define AX19148_POWER_SUBSCRIBER_416 0x003AB27Bu
+#define AX19148_POWER_SUBSCRIBER_417 0x003AB28Fu
+#define AX19148_POWER_SUBSCRIBER_419 0x003AB2BFu
+#define AX19148_POWER_EVENT_MUTEX_NAME 0x000ECEB8u
+#define AX19148_POWER_PENDING_MUTEX_NAME 0x000ECECCu
+
+/* Original MSC entry/return-bounded callbacks and exact initialized SCSI
+ * dispatch words. The native adapter still checks all live controller, task,
+ * endpoint, DMA and timer owners before publishing callbacks. */
+#define AX19148_DCACHE_CLEAN_INVALIDATE 0x00024348u
+#define AX19148_VIRTUAL_TO_PHYSICAL 0x00029F9Bu
+#define AX19148_TIMER_DEACTIVATE 0x000276E9u
+#define AX19148_TIMER_ACTIVATE 0x0002776Du
+#define AX19148_DPC_POST 0x00026EEFu
+#define AX19148_TASK_RELINQUISH 0x00028975u
+/* Original OTG_DET timer setup at 0x13b238: callback literal 0x13b3dc,
+ * timer 0x1150c, initial 13 ticks, period 100, timer-create 0x27789. */
+#define AX19148_USB_MONITOR_CALLBACK 0x0013AD49u
+#define AX19148_USB_SEND_ASYNC 0x0002C6A9u
+#define AX19148_USB_RECEIVE_ASYNC 0x0002C6B1u
+#define AX19148_USB_LUN_ACCOUNT 0x0002E0FDu
+#define AX19148_USB_SHUTDOWN 0x00100387u
+#define AX19148_USB_MSC_COMPLETE_IN 0x003B375Du
+#define AX19148_USB_MSC_COMPLETE_OUT 0x003B3729u
+#define AX19148_USB_MSC_CANCEL 0x003B6A01u
+#define AX19148_USB_INITIALIZE 0x003AB8DDu
+#define AX19148_USB_SCSI_BINDINGS                                                                  \
+  {0x2a, 0x105571, 0x28, 0x3b6883, 0x12, 0x3b722d, 0x25,       0x3b6f35, 0x23, 0x3b6e61,           \
+   0xa8, 0x3b688d, 0x88, 0x3b6897, 0x0a, 0x105567, 0xaa,       0x10557b, 0x8a, 0x105585,           \
+   0x03, 0x3b6db1, 0x00, 0x3b6cb1, 0x1a, 0x3b7061, 0x5a,       0x3b7133, 0x1b, 0x3b6d39,           \
+   0x1e, 0x3b703d, 0x00, 0x3b6cb1, 0x2f, 0x3b6c8d, 0x00ffffff, 0}
+
 #endif

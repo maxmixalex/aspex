@@ -25,3 +25,11 @@ Primary references:
 - [GCC COPYING.RUNTIME](https://gcc.gnu.org/git/?p=gcc.git;a=blob_plain;f=COPYING.RUNTIME;hb=releases/gcc-14.2.0)
 - [GCC runtime exception text](https://gcc.gnu.org/onlinedocs/libstdc++/manual/license.html)
 - [Pinned package manifest](https://github.com/maxmixalex/aspex/blob/main/toolchain/packages.json)
+
+The optional C++ profile additionally selects pinned `libstdc++_nano.a` and
+`libsupc++_nano.a`. Their GNU runtime terms use the included GPLv3 and GCC Runtime
+Library Exception texts. The selected upstream headers retain their individual
+notices in the separately installed dependency tree.
+`libstdcxx-debian-packaging.txt` covers only that Debian package integration;
+it does not replace the library or header licenses. Exact package versions and
+archive hashes are in `toolchain/cpp-packages.json`.

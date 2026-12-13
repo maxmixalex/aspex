@@ -14,10 +14,11 @@ import json
 import sys
 from collections.abc import Iterable
 from pathlib import Path
-from typing import TypedDict
+from typing import TYPE_CHECKING, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from firmware.compatibility import FirmwareIdentity, check
+if TYPE_CHECKING:
+    from firmware.compatibility import FirmwareIdentity
 
 SECTOR_BYTES = 2048
 
@@ -69,6 +70,8 @@ def ranges(indices: Iterable[int], maximum: int | None = None) -> list[SectorRan
 
 
 def plan(base: bytes, target: bytes) -> DeltaPlan:
+    from firmware.compatibility import check
+
     base_identity, target_identity = check(base), check(target)
     if base_identity["profile"] != target_identity["profile"]:
         raise ValueError("Different firmware profiles")

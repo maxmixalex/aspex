@@ -141,3 +141,25 @@ executable-memory and forced-resume writes.
 source maintenance path is the pinned upstream reconstruction and focused
 patch series in [the emulator directory](../README.md); no historical binary,
 complete vendor archive or run log is required inside this repository.
+
+## Control endpoint stalls
+
+Patch 18 implements the controller's control-endpoint SETUP rule: a newly
+received SETUP clears RX/TX stalls, and pending `ENDPTSETUPSTAT` prevents them
+from being reasserted until software acknowledges the request. Each direction
+is checked independently; bulk and interrupt stalls retain their normal
+software-controlled behavior. The model does not represent the optional
+propagation delay of up to 50 controller clocks after acknowledgement.
+
+The primary reference is NXP/Freescale's
+[i.MX23 Applications Processor Reference Manual, Rev. 1](https://www.nxp.com/docs/en/reference-manual/IMX23RM.pdf),
+Table 8-80 (printed pages 8-61/62) and Table 8-82. The checked PDF's SHA-256 is
+`dfd152c58f2753bf539454a00ee027244b9d728f33cae9a0ad11348a95c4a7f8`.
+`test_setup_stall.py` exercises the register behavior without executing ARM
+firmware; it is separate from standard Linux USB-storage/FAT acceptance.
+
+`emulator/usbip.py` forwards a real host kernel's USB/IP URBs to the existing
+controller's USB transactions. It does not implement SCSI or FAT. Its packet
+trace retains small raw USB payloads and hashes of larger transfers so actual
+CBW, data and CSW exchanges can be audited. The host schedules the original
+device ISR after SETUP before inspecting the next primed transfer descriptor.

@@ -1,5 +1,10 @@
 # Bootstrap deployment and Runtime lifecycle
 
+For the Aspex 3.0 resident Shell and ordinary FAT applications, start with the
+[current architecture](../docs/architecture.md). The Program-carrier workflows
+below also preserve historical 2.x deployment and migration reproduction; they
+are not a requirement for copying and running ordinary 3.0 AXF files.
+
 Aspex has three separately built layers:
 
 | Layer | Artifact | Deployment |
@@ -40,6 +45,17 @@ The historical output filename `aspex-runtime-rev19148.sb` now contains the perm
 The linked addition starts at `0x006B85B0`. The original image has `0xA40` usable padding bytes before the next section's 16-byte tag. `--layout auto` uses that space only if the complete bootstrap fits; larger bootstraps extend the paged image while keeping the existing six coarse page tables. The current bootstrap exceeds the small gap. The builder checks the upper limit, both original pager-bound copies, host LOAD integrity, resource identity and the full original descriptor table. It rejects writable static sections and unresolved ELF relocations.
 
 The image also contains one exact two-byte repair to the original empty zone-map constructor. It starts the scan from the mapper's already computed data/hidden-region reserve, rather than unused space in the first system region. All original scan bounds, metadata handling and erase/write/error paths remain. The profile verifies the original selector and surrounding instructions before the builder substitutes it. This repair changes neither partitions nor data-volume formatting. The current streamed installer requires the repaired image; an AXRT update alone cannot install it. See [storage compatibility](../docs/compatibility.md#storage-layout-and-rtc-state).
+
+The 3.0 builder additionally keeps one NAND metadata byte store in resident code.
+It replaces the exact `0x26824` helper call with the equivalent ARMv5 Thumb store
+and NOP, removing an observed NAND-lock-held instruction-page dependency. The
+profile fingerprints the caller and helper, resolves its unique host LOAD, and
+the builder recomputes that LOAD's CRC and command checksum. The first controlled
+original-OS model run completed four Standard C workloads and normal OFF. A
+subsequent original-updater deployment verified all three complete replicas;
+an independent restart retained the files and completed eight more workloads,
+four application entries and normal OFF. Physical acceptance remains separate.
+See the [bilingual contract and evidence](../docs/development/nand-resident-call.md).
 
 ## Initial model installation
 
@@ -91,7 +107,7 @@ python tools/model_checkpoint.py snapshot \
 
 Before any write, the deployment tool reads all three complete base replicas and requires an exact match to `--base`. It recomputes changed sectors from the actual media, including its observed tail. It then writes only differing 2,048-byte sectors through the original `C123` handler, in tag order `0x70`, `0x60`, `0x50`. Each replica receives a complete target readback before the next is updated. The independent auditor checks read-response hashes and every transfer range, and currently requires the supported erased-padding profile.
 
-An earlier measured bootstrap candidate changed 148 of 3,118 sectors per replica: 303,104 bytes instead of a complete 6,384,672-byte SB transfer. Actual full-write and delta runs produced the same complete 138,412,032-byte NAND SHA-256. The 6,172-byte bootstrap used with Runtime 2.0.2 was subsequently deployed from a newer, normally stopped state containing installed Runtime, GraphPad and user data: the actual update from candidate `e9aa2d1d…` to `a5fe5054…` changed ten sectors per replica, with complete base preflight and target readback. No user-data-drive write, media erase or format command was sent. Subsequent original-OS execution verifies application and user-data retention; the transfer audit alone does not replace it. These counts belong to those candidate pairs, and each later build must compute its own plan. See [acceptance boundaries](../docs/acceptance.md#original-updater-and-storage-integration); physical flash endurance and power-loss tolerance remain separate.
+An earlier measured bootstrap candidate changed 148 of 3,118 sectors per replica: 303,104 bytes instead of a complete 6,384,672-byte SB transfer. Actual full-write and delta runs produced the same complete 138,412,032-byte NAND SHA-256. The 6,172-byte bootstrap used with Runtime 2.0.2 was subsequently deployed from a newer, normally stopped state containing installed Runtime, GraphPad and user data: the actual update from candidate `e9aa2d1d…` to `a5fe5054…` changed ten sectors per replica, with complete base preflight and target readback. No user-data-drive write, media erase or format command was sent. Subsequent original-OS execution verifies application and user-data retention; the transfer audit alone does not replace it. These counts belong to those candidate pairs, and each later build must compute its own plan. See [acceptance boundaries](../docs/history/2.x/acceptance/2.0.3.md#original-updater-and-storage-integration); physical flash endurance and power-loss tolerance remain separate.
 
 For a later bootstrap update, use the previous complete candidate SB as `--base` and the most recent stopped NAND as `--seed`. Do not use an old NAND checkpoint when the goal is to preserve newly created user data. The delta tool rejects automatic replacement of an installed compatibility shim by a pure stock SB.
 
@@ -121,7 +137,7 @@ With `--execute-stream`, the runner uploads one source through the original F7 r
 
 Default USB import only transfers source; it does not execute an installer. A stream manifest therefore requires explicit `--execute-stream`, and importing all same-name parts without running them in sequence is insufficient. The stream path relies on the original F7 parser and actual Program Catalog RUN execution. Opening EDIT/CHECK is an optional way to diagnose a source-parser error, not a required step for each carrier. Large helper-call entry Programs and their conditional syntax are not prerequisites for this path.
 
-The combined final-bootstrap stream completed 39 carriers for Runtime 2.0.1 and five AXF packages, checked all 301 actual native returns and 78 original RUN/evaluation returns, and stopped through normal OFF. A subsequent new-process cold boot launched the Standard C AXF through the original Apps Catalog, executed its real newlib entry and returned normally. GraphPad separately reopened its previously saved file before any new write. These are version-bound original-OS results, recorded in [Acceptance](../docs/acceptance.md). A successful F8 readback alone proves only current-session source bytes; it does not replace actual SEAL, normal OFF or cold execution evidence.
+The combined final-bootstrap stream completed 39 carriers for Runtime 2.0.1 and five AXF packages, checked all 301 actual native returns and 78 original RUN/evaluation returns, and stopped through normal OFF. A subsequent new-process cold boot launched the Standard C AXF through the original Apps Catalog, executed its real newlib entry and returned normally. GraphPad separately reopened its previously saved file before any new write. These are version-bound original-OS results, recorded in [Acceptance](../docs/history/2.x/acceptance/2.0.3.md). A successful F8 readback alone proves only current-session source bytes; it does not replace actual SEAL, normal OFF or cold execution evidence.
 
 Applications use the same `--stream` generator with an independent `.axf` input. An AXF stream additionally requires `--runtime` and `--runtime-build` pointing to the installed module and its exact build receipt, so observations can verify the independently loaded Runtime. Application installation then updates the original Apps catalog through Runtime services. See the installation guide for the complete application workflow.
 

@@ -1,0 +1,127 @@
+{
+  "schema": "aspex.selected-model-media.v1",
+  "capture_set": "display-run2",
+  "capture_date_utc": "2026-12-07",
+  "capture_kind": "operation-selected original Rev19148 OS model screenshots",
+  "physical_device": false,
+  "capture_timing_reproduced": false,
+  "crop_xyxy": [
+    32,
+    156,
+    544,
+    410
+  ],
+  "logical_lcd": [
+    256,
+    127
+  ],
+  "source_panel_pixels": [
+    576,
+    1152
+  ],
+  "audit": {
+    "status": "PASS",
+    "sha256": "8660dc70e270bd2bf7a416f08c2a5e0a5d5d79768d64f4a6288567cd945ac10f",
+    "auditor_sha256": "a7c2959371bde1c918df77616d455de8780fcb4acf2fed88503d4cb4dc0dde38",
+    "lcd_pixel_checks": [
+      {
+        "command": 32,
+        "request_id": 518,
+        "frame_sha256": "057605008d079402ea59d952350954ff1ff6fea134a3a16e9f931962d33d0e1e",
+        "packed_sha256": "7dfc54e2f8d489f969e77075549feb51360f095f665c821e3f5c71e9578f96c4",
+        "verified_pixels": 32512,
+        "mismatches": 0
+      },
+      {
+        "command": 39,
+        "request_id": 621,
+        "frame_sha256": "89a82d64b6619abcf89bf91bac7d02689c0137af8dc4259aeb49c237cee05248",
+        "packed_sha256": "a47ddcad0891ead2c09691d7f627db0e69cd462e5a2fd407992945ff02c0a37d",
+        "verified_pixels": 32512,
+        "mismatches": 0
+      },
+      {
+        "command": 46,
+        "request_id": 799,
+        "frame_sha256": "caac872bd782e65f6a3ad2717ae88c29ed3ccee0242e72dcd82968973c1b7240",
+        "packed_sha256": "4bca85a07c82bb01f176304ea90ca2ceccb2669d2037e962cdebc9ffb8fb7da4",
+        "verified_pixels": 32512,
+        "mismatches": 0
+      }
+    ],
+    "normal_off_save_successful": true,
+    "cold_persistence_verified": false,
+    "post_observation_guest_writes": 0
+  },
+  "builds": {
+    "firmware_sha256": "e5861be16c69043bd1606926d4c331bb2c083221f77bf8bae96b83a4a9891f15",
+    "model_sha256": "e5f85c1528b1110a0fbb04e19ac80c650c72a0edb58a4a132e05eef4bf27085d",
+    "runtime_after_update_sha256": "ce73c3371358272c91b8edb3cb7c8f2687e92bd7c7569763e90df64c3d2363f5",
+    "applications": [
+      {
+        "file": "hello-world-3.0.0.axf",
+        "sha256": "cad86058ddf77ec02af84c6d074040e7b71f58e64425d388936d076cf49b7158"
+      },
+      {
+        "file": "graphpad-3.0.0.axf",
+        "sha256": "6a7174760dbe0803a35e91afaf1cf2439ba6010708c9f529ab99a383c1601d6a"
+      },
+      {
+        "file": "tally-3.0.0.axf",
+        "sha256": "f77185b33ada8a4b4e49149922f3f2cb4f74339de32e77893c61ddcf053d329b"
+      }
+    ]
+  },
+  "frames": [
+    {
+      "file": "028-open-inbox.png",
+      "label": "Shell: browse files",
+      "sha256": "9dfb6f8ae6c11632aeb75b3c97487cd225f896353d01231ca1e3f5f432aeb1b4"
+    },
+    {
+      "file": "032-hello-world-lcd-g0.png",
+      "label": "Hello World: native C",
+      "sha256": "057605008d079402ea59d952350954ff1ff6fea134a3a16e9f931962d33d0e1e"
+    },
+    {
+      "file": "034-hello-world-selection-restored.png",
+      "label": "Return to the selected AXF",
+      "sha256": "b3fa9987c741f2c6c4425a6f1cafcc45bcc90fab71f12dad7fb3a4a09f0f554f"
+    },
+    {
+      "file": "039-graphpad-lcd-g0.png",
+      "label": "GraphPad: pixel sketch",
+      "sha256": "89a82d64b6619abcf89bf91bac7d02689c0137af8dc4259aeb49c237cee05248"
+    },
+    {
+      "file": "041-graphpad-selection-restored.png",
+      "label": "Return to the same directory",
+      "sha256": "64fdd572de8ea5eb22f652f441661db6650f098ba8b4a01c572597a0e3baa9ab"
+    },
+    {
+      "file": "046-tally-lcd-g0.png",
+      "label": "Tally: private and shared files",
+      "sha256": "caac872bd782e65f6a3ad2717ae88c29ed3ccee0242e72dcd82968973c1b7240"
+    },
+    {
+      "file": "048-tally-selection-restored.png",
+      "label": "Return to Shell",
+      "sha256": "8cdec2d5d379817915d4557d54548552bbba55a74cb92cb1282c4baf001fea94"
+    },
+    {
+      "file": "053-stock-home.png",
+      "label": "Return to original Home",
+      "sha256": "00d0a51afd2979c6beea974c5a117024ed9da7c4d93043a3420d8cddf356c9c9"
+    }
+  ],
+  "not_shown_or_established": [
+    "physical-device deployment",
+    "real-time frame rate",
+    "cold-start data persistence",
+    "Standard C execution",
+    "CAS execution",
+    "optional Unicode/text/batch services",
+    "diagnostic AXF execution",
+    "complete uninstall"
+  ]
+}

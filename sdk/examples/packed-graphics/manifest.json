@@ -1,0 +1,19 @@
+{
+  "abi": 65543,
+  "min_core": 65543,
+  "apps": [{
+    "artifact": "packed-graphics-0.1.0",
+    "source": "main.c",
+    "name": "PACKED_GRAPHICS",
+    "display_name": "Packed Graphics",
+    "description": "Caller-owned Gray2/Gray4 images, clipped masks and software alpha; unchanged original LCD mode.",
+    "app_id": 1096306768,
+    "app_version": 256,
+    "capabilities": 7970,
+    "stack_bytes": 8192,
+    "heap_bytes": 0,
+    "entry_kind": "gui",
+    "standard_c": true,
+    "sdk_libraries": ["softgfx", "uikit"]
+  }]
+}

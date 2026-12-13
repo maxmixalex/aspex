@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import gzip
 import hashlib
 import json
 import struct
@@ -14,25 +13,19 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.json_data import (
     bool_value,
-    decode_object,
     list_value,
     load_object,
     object_value,
     str_value,
 )
+from tools.model_checkpoint import digest
+from tools.usb_journal import events, load_session
 
 
 def audit(directory: Path) -> dict[str, object]:
     report = load_object(directory / "run.json")
     log = object_value(report["usb_log"], "USB log")
-    log_path = directory / str_value(log["path"], "USB log path")
-    compressed = log_path.read_bytes()
-    if hashlib.sha256(compressed).hexdigest() != log["gzip_sha256"]:
-        raise ValueError("USB log compressed hash mismatch")
-    raw = gzip.decompress(compressed)
-    if hashlib.sha256(raw).hexdigest() != log["raw_sha256"]:
-        raise ValueError("USB log raw hash mismatch")
-    usb = decode_object(raw, "USB session")
+    usb = load_session(directory, log)
     table = bytes.fromhex(str_value(usb["logical_table_hex"], "logical_table_hex"))
     count = int.from_bytes(table[:2], "big")
     if len(table) != 2 + 11 * count:
@@ -45,8 +38,7 @@ def audit(directory: Path) -> dict[str, object]:
     operations: dict[str, int] = {}
     write_counts: dict[str, int] = {}
     metadata_counts: dict[str, int] = {}
-    for value in list_value(usb["transactions"], "USB transactions"):
-        event = object_value(value, "USB transaction")
+    for event in events(directory, usb, "transactions"):
         if event["kind"] != "BOT/SCSI":
             continue
         cdb = bytes.fromhex(str_value(event["cdb_hex"], "cdb_hex"))
@@ -77,7 +69,7 @@ def audit(directory: Path) -> dict[str, object]:
             object_value(value, "DMA staging")["restored_before_cpu_resume"],
             "restored_before_cpu_resume",
         )
-        for value in list_value(usb["staging"], "staging")
+        for value in events(directory, usb, "staging")
     ):
         raise ValueError("Temporary host DMA staging was not restored")
     if report.get("error") or usb["first_failure"] or not report["seed_unchanged"]:
@@ -91,9 +83,8 @@ def audit(directory: Path) -> dict[str, object]:
         "seed_sha256": report["seed_sha256"],
         "usb_log_raw_sha256": log["raw_sha256"],
         "usb_log_gzip_sha256": log["gzip_sha256"],
-        "rsp_log_gzip_sha256": hashlib.sha256(
-            (directory / "rsp-wire.jsonl.gz").read_bytes()
-        ).hexdigest(),
+        "rsp_log_gzip_sha256": digest(directory / "rsp-wire.jsonl.gz"),
+        "usb_event_log": usb.get("event_log"),
         "candidate_sha256": report["candidate_sha256"],
         "system_drive_ids": sorted(system),
         "data_drive_ids": sorted(data),

@@ -1,0 +1,17 @@
+{
+  "abi": 65540,
+  "min_core": 65540,
+  "apps": [{
+    "artifact": "cpp-contract",
+    "source": "cpp_contract.cpp",
+    "name": "CPP_CONTRACT",
+    "app_id": 1096305732,
+    "app_version": 256,
+    "capabilities": 7970,
+    "stack_bytes": 16384,
+    "heap_bytes": 0,
+    "entry_kind": "gui",
+    "standard_c": true,
+    "cxx_profile": "cpp17-sync-v1"
+  }]
+}

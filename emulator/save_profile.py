@@ -1,4 +1,4 @@
-"""Read-only Rev19148 original-OS save observation and assessment.
+"""Read-only revision-bound original-OS save observation and assessment.
 
 The hashes identify unchanged original instructions in the supported research
 image. No proprietary instruction bytes are distributed here. Reaching the
@@ -8,6 +8,7 @@ pre-power-reset point proves a control-flow boundary, not cold persistence.
 import hashlib
 import struct
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 from emulator.contracts import (
     Call,
@@ -94,12 +95,120 @@ SPANS = (
 )
 
 
-def _fingerprint(data: bytes, span: tuple[int, int, str, str], origin: str) -> Fingerprint:
+# Independently mapped from the validated original Rev17818 SB. The original
+# OFF caller and full-save entry are unchanged; the shutdown tail, resident
+# drive-flush entry and paged close/cache functions have different relocations.
+# These are exact instruction windows, never a uniform revision offset.
+REV17818_SPANS = (
+    (
+        0x3E42F4,
+        4,
+        "83200e76d35748eaec015b449f8e297ac4b4b9b791cfb36c91b7df209870d536",
+        "firmware_revision",
+    ),
+    (
+        0x109F06,
+        12,
+        "8c07b53b85198cb2db8a2e8a1fb14460c326d8717ef7f3bd8d2f7082466a1d76",
+        "normalized_off_key",
+    ),
+    (
+        0x10B3EA,
+        12,
+        "75d001dc9f0ef3e9d08847625aba4f94a20849fa029d667d81a645aaefd07a51",
+        "full_state_save",
+    ),
+    (
+        0x108408,
+        28,
+        "db11b8b707cc61ac1b1704f96a071301ac155ee8e9a80a688c090f4132fe948c",
+        "global_cache_flush",
+    ),
+    (
+        0x3B4592,
+        204,
+        "b96c5f422aae7245576356962ee2d4d41fe650eb2fc7beaf3ae7bf62d0818d9e",
+        "cache_flush_request",
+    ),
+    (
+        0x2ED78,
+        118,
+        "e211ead94e52cf429cb26059608616a6d00b823f34b2308961d16acdb29d8bca",
+        "drive_flush",
+    ),
+    (
+        0x13B060,
+        36,
+        "2a59f93360da0237b131ddc24d2cff6c2d5d6467cb3e9fac2cbec9059629bed2",
+        "shutdown_tail",
+    ),
+    (
+        0x3B12F8,
+        68,
+        "eb9b21fc0ca9533a40c4b7213e9ee8edbecdcf66bc7b4f36a54acb31d174a131",
+        "close_and_flush_all",
+    ),
+    (
+        0x13B076,
+        12,
+        "63e604a2bf2ebb463132c8668de9294307e36fe3c3c6fff87b2ddad403428a3c",
+        "pre_power_reset_save_completion",
+    ),
+)
+
+
+@dataclass(frozen=True)
+class Binding:
+    revision: int
+    profile: str
+    source_sb_sha256: str
+    source_hvmi_sha256: str
+    functions: Mapping[int, str]
+    checkpoints: Mapping[int, str]
+    spans: tuple[tuple[int, int, str, str], ...]
+    direct_global_return: int
+    nested_global_return: int
+    drive_returns: tuple[int, int]
+
+
+def binding(revision: int = 19148) -> Binding:
+    if revision == 19148:
+        return Binding(
+            revision,
+            PROFILE,
+            SOURCE_STOCK_SB_SHA256,
+            SOURCE_HVMI_SHA256,
+            FUNCTIONS,
+            CHECKPOINTS,
+            SPANS,
+            0x13B0AA,
+            0x3B134C,
+            (0x3B461C, 0x3B4676),
+        )
+    if revision == 17818:
+        return Binding(
+            revision,
+            "hp39gii-rev17818-original-save-v1",
+            "a4173914004ca01b8104bda81a83042d4a3e4f8b036bc9384e23e040763bd934",
+            "7df6c6b1950b023650303477d18c926087a09a7545a404587ad96056970c7390",
+            {a: name for a, _, _, name in REV17818_SPANS if name in FUNCTIONS.values()},
+            {a: name for a, _, _, name in REV17818_SPANS if name in CHECKPOINTS.values()},
+            REV17818_SPANS,
+            0x13B072,
+            0x3B131C,
+            (0x3B45EC, 0x3B4646),
+        )
+    raise ValueError(f"Unsupported original save revision: {revision}")
+
+
+def _fingerprint(
+    data: bytes, span: tuple[int, int, str, str], origin: str, profile: str = PROFILE
+) -> Fingerprint:
     address, size, expected, name = span
     actual = hashlib.sha256(data).hexdigest()
     if len(data) != size or actual != expected:
         raise RuntimeError(
-            f"{PROFILE}: {origin} {name} fingerprint mismatch at {address:#x} "
+            f"{profile}: {origin} {name} fingerprint mismatch at {address:#x} "
             f"({len(data)}/{size} bytes, SHA256 {actual})"
         )
     return {"address": address, "bytes": size, "sha256": actual, "name": name}
@@ -162,7 +271,27 @@ def _mapped_span(sections: Mapping[str, bytes], address: int, size: int) -> byte
     return bytes(result)
 
 
-def verify(rsp: MemoryReader, sections: Mapping[str, bytes]) -> SaveProfile:
+def select_revision(sections: Mapping[str, bytes]) -> int:
+    """Select one exact original revision word, then require all code in verify."""
+    matches = []
+    for revision in (19148, 17818):
+        selected = binding(revision)
+        span = next(item for item in selected.spans if item[3] == "firmware_revision")
+        address, size, expected, _ = span
+        try:
+            data = _mapped_span(sections, address, size)
+        except ValueError:
+            continue
+        if data == struct.pack("<I", revision) and hashlib.sha256(data).hexdigest() == expected:
+            matches.append(revision)
+    if len(matches) != 1:
+        raise ValueError("The original save profile does not match one supported revision")
+    return matches[0]
+
+
+def verify(
+    rsp: MemoryReader, sections: Mapping[str, bytes], *, revision: int = 19148
+) -> SaveProfile:
     """Verify candidate bytes before USB transfer, then preflight mapped pages.
 
     Original demand-paged code can return E14 to a debugger read. Record that
@@ -171,14 +300,15 @@ def verify(rsp: MemoryReader, sections: Mapping[str, bytes]) -> SaveProfile:
     Static provenance hashes below describe the original reference, while
     candidate section hashes bind the actual supplied image.
     """
+    selected = binding(revision)
     static = [
-        _fingerprint(_mapped_span(sections, a, n), span, "candidate")
-        for span in SPANS
+        _fingerprint(_mapped_span(sections, a, n), span, "candidate", selected.profile)
+        for span in selected.spans
         for a, n in [span[:2]]
     ]
     spans: list[Fingerprint] = []
     deferred: list[Fingerprint] = []
-    for span in SPANS:
+    for span in selected.spans:
         address, size, _, _ = span
         try:
             data = rsp.read(address, size)
@@ -187,13 +317,13 @@ def verify(rsp: MemoryReader, sections: Mapping[str, bytes]) -> SaveProfile:
                 raise
             deferred.append({**static[len(spans) + len(deferred)], "read_error": "E14"})
             continue
-        spans.append(_fingerprint(data, span, "live preflight"))
+        spans.append(_fingerprint(data, span, "live preflight", selected.profile))
     return {
         "schema": "aspex.stock-save-profile.v2",
-        "profile": PROFILE,
-        "firmware_revision": 19148,
-        "source_stock_sb_sha256": SOURCE_STOCK_SB_SHA256,
-        "source_hvmi_sha256": SOURCE_HVMI_SHA256,
+        "profile": selected.profile,
+        "firmware_revision": selected.revision,
+        "source_stock_sb_sha256": selected.source_sb_sha256,
+        "source_hvmi_sha256": selected.source_hvmi_sha256,
         "candidate_section_sha256": {
             name: hashlib.sha256(sections[name]).hexdigest() for name in ("hvmi", "host")
         },
@@ -205,23 +335,24 @@ def verify(rsp: MemoryReader, sections: Mapping[str, bytes]) -> SaveProfile:
     }
 
 
-def live_entry_guard(rsp: MemoryReader, address: int) -> Fingerprint:
+def live_entry_guard(rsp: MemoryReader, address: int, *, revision: int = 19148) -> Fingerprint:
     """Verify code at a natural stop, or explicitly defer a prefetch-unmapped page.
 
     A deferred result is not a verified entry. The observer may let the CPU
     take its own prefetch abort, then must verify the re-entered address before
     recording a call/checkpoint or stepping the original instruction.
     """
-    if address not in FUNCTIONS and address not in CHECKPOINTS:
+    selected = binding(revision)
+    if address not in selected.functions and address not in selected.checkpoints:
         raise ValueError("address is not a watched save-code entry")
-    span = next(span for span in SPANS if span[0] == address)
+    span = next(span for span in selected.spans if span[0] == address)
     try:
         data = rsp.read(address, span[1])
     except RuntimeError as error:
         if error.args != (("memory read", hex(address), span[1], "E14"),):
             raise
         return {
-            "profile": PROFILE,
+            "profile": selected.profile,
             "address": address,
             "bytes": span[1],
             "expected_sha256": span[2],
@@ -230,22 +361,30 @@ def live_entry_guard(rsp: MemoryReader, address: int) -> Fingerprint:
             "reason": "unmapped_instruction",
             "read_error": "E14",
         }
-    return {"profile": PROFILE, **_fingerprint(data, span, "natural entry")}
+    return {
+        "profile": selected.profile,
+        **_fingerprint(data, span, "natural entry", selected.profile),
+    }
 
 
-def assess(status: PersistenceStatus) -> SaveAssessment:
+def assess(status: PersistenceStatus, *, revision: int = 19148) -> SaveAssessment:
     """Assess recorded save control flow; never assert cold-data durability.
 
     The cache layer ignores individual drive errors, so retain and reject observed
     nonzero drive returns rather than treating a zero outer return as sufficient.
     No unsupported-drive exception has been established for this profile.
     """
+    selected = binding(revision)
+    expected_functions, expected_checkpoints = selected.functions, selected.checkpoints
+    completion_address = next(
+        a for a, name in expected_checkpoints.items() if name == "pre_power_reset_save_completion"
+    )
     checks: dict[str, bool] = {}
     issues: list[str] = []
     drive_results: list[dict[str, int]] = []
     result: SaveAssessment = {
         "schema": "aspex.stock-save-assessment.v1",
-        "profile": PROFILE,
+        "profile": selected.profile,
         "completed": False,
         "successful": False,
         "cold_persistence_verified": False,
@@ -265,15 +404,16 @@ def assess(status: PersistenceStatus) -> SaveAssessment:
         functions, checkpoints = status["functions"], status["checkpoints"]
         check(
             "profile_addresses",
-            all(functions[n]["address"] == a for a, n in FUNCTIONS.items())
-            and all(checkpoints[n]["address"] == a for a, n in CHECKPOINTS.items()),
+            all(functions[n]["address"] == a for a, n in expected_functions.items())
+            and all(checkpoints[n]["address"] == a for a, n in expected_checkpoints.items()),
         )
         points = checkpoints["pre_power_reset_save_completion"]["observations"]
         complete = next(
             (
                 p
                 for p in reversed(points)
-                if p["address"] == 0x13B0AE and p["registers"]["r15"] == 0x13B0AE
+                if p["address"] == completion_address
+                and p["registers"]["r15"] == completion_address
             ),
             None,
         )
@@ -309,9 +449,15 @@ def assess(status: PersistenceStatus) -> SaveAssessment:
         check("live_entry_guard_enabled", verification["enabled"] is True)
         check("no_live_entry_guard_failures", not verification["failures"])
         expected: dict[int, Fingerprint] = {
-            a: {"profile": PROFILE, "address": a, "bytes": n, "sha256": digest, "name": name}
-            for a, n, digest, name in SPANS
-            if a in FUNCTIONS or a in CHECKPOINTS
+            a: {
+                "profile": selected.profile,
+                "address": a,
+                "bytes": n,
+                "sha256": digest,
+                "name": name,
+            }
+            for a, n, digest, name in selected.spans
+            if a in expected_functions or a in expected_checkpoints
         }
         guards = verification["results"]
         check(
@@ -327,11 +473,13 @@ def assess(status: PersistenceStatus) -> SaveAssessment:
         )
         entries = [
             (a, c["entry"])
-            for a, name in FUNCTIONS.items()
+            for a, name in expected_functions.items()
             for c in functions[name]["completed"] + functions[name]["pending"]
         ]
         entries.extend(
-            (a, p) for a, name in CHECKPOINTS.items() for p in checkpoints[name]["observations"]
+            (a, p)
+            for a, name in expected_checkpoints.items()
+            for p in checkpoints[name]["observations"]
         )
         previous, guarded = -1, True
         for address, entry in sorted(entries, key=lambda item: item[1]["wire_seq"]):
@@ -394,7 +542,9 @@ def assess(status: PersistenceStatus) -> SaveAssessment:
                 and c["entry"]["thread"] == thread
             ]
 
-        closes = [c for c in records("close_and_flush_all") if c["return_address"] == 0x13B0AE]
+        closes = [
+            c for c in records("close_and_flush_all") if c["return_address"] == completion_address
+        ]
         check("close_and_flush_return", len(closes) == 1)
         if len(closes) != 1:
             return result
@@ -405,7 +555,7 @@ def assess(status: PersistenceStatus) -> SaveAssessment:
         stop_end = max(end, close["return"]["wire_seq"])
         check(
             "completion_return_matches",
-            close["return"]["registers"]["r15"] == 0x13B0AE
+            close["return"]["registers"]["r15"] == completion_address
             and close["return"]["thread"] == thread
             and close["return_u32"] == complete["registers"]["r0"],
         )
@@ -413,13 +563,13 @@ def assess(status: PersistenceStatus) -> SaveAssessment:
         direct = [
             c
             for c in globals_
-            if c["return_address"] == 0x13B0AA
+            if c["return_address"] == selected.direct_global_return
             and c["return"]["wire_seq"] < close["entry"]["wire_seq"]
         ]
         nested = [
             c
             for c in globals_
-            if c["return_address"] == 0x3B134C
+            if c["return_address"] == selected.nested_global_return
             and close["entry"]["wire_seq"] < c["entry"]["wire_seq"]
             and c["return"]["wire_seq"] < close["return"]["wire_seq"]
         ]
@@ -439,7 +589,7 @@ def assess(status: PersistenceStatus) -> SaveAssessment:
         # flush error during object serialization in this same full-save call.
         observed = [
             c
-            for name in FUNCTIONS.values()
+            for name in expected_functions.values()
             for c in functions[name]["completed"]
             if full["wire_seq"] < c["entry"]["wire_seq"] < end and c["entry"]["thread"] == thread
         ]
@@ -472,9 +622,9 @@ def assess(status: PersistenceStatus) -> SaveAssessment:
             )
             # Other original routines legitimately invoke drive_flush directly.
             # Only the known tail-cache call sites imply this nested contract.
-            if c["entry"]["wire_seq"] > tail["wire_seq"] and c["return_address"] in (
-                0x3B461C,
-                0x3B4676,
+            if (
+                c["entry"]["wire_seq"] > tail["wire_seq"]
+                and c["return_address"] in selected.drive_returns
             ):
                 check(
                     f"drive_{c['id']}_nested_in_cache",

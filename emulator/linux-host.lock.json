@@ -1,0 +1,630 @@
+{
+  "schema": "aspex.linux-usb-host-inputs.v1",
+  "architecture": "amd64",
+  "kernel": "6.12.117+deb13-amd64",
+  "origin": "https://deb.debian.org/debian/",
+  "package_index_sha256": "be3d7d96a040eda0505c1808cccc67f183bbc05dff0842c50f88e6c396557412",
+  "packages": {
+    "busybox-static": {
+      "Package": "busybox-static",
+      "Version": "1:1.37.0-6+b9",
+      "Source": "busybox (1:1.37.0-6)",
+      "Built-Using": "glibc (= 2.41-12+deb13u4)",
+      "Filename": "pool/main/b/busybox/busybox-static_1.37.0-6+b9_amd64.deb",
+      "Size": "955316",
+      "SHA256": "598a3fd92bdafc34cd81196b2952ad36e910e47a4ecf162f8ce5e8e262598e53",
+      "Homepage": "http://www.busybox.net",
+      "Architecture": "amd64"
+    },
+    "dosfstools": {
+      "Package": "dosfstools",
+      "Version": "4.2-1.2",
+      "Filename": "pool/main/d/dosfstools/dosfstools_4.2-1.2_amd64.deb",
+      "Size": "133092",
+      "SHA256": "628551496a02e80eee83054b9c696b06ba8177159bf0afe9a5b4ab2fb94b1b41",
+      "Homepage": "https://github.com/dosfstools/dosfstools",
+      "Architecture": "amd64"
+    },
+    "eject": {
+      "Package": "eject",
+      "Version": "2.41.5-0+deb13u1",
+      "Source": "util-linux",
+      "Filename": "pool/main/u/util-linux/eject_2.41.5-0+deb13u1_amd64.deb",
+      "Size": "61104",
+      "SHA256": "23c6090b3b65de7c25c26ec425868dc86c3b2f1bd8f4205a6059a6a43f5944c2",
+      "Homepage": "https://github.com/util-linux/util-linux",
+      "Architecture": "amd64"
+    },
+    "ipxe-qemu": {
+      "Package": "ipxe-qemu",
+      "Version": "1.21.1+git20250501.dad20602+dfsg-1",
+      "Source": "ipxe",
+      "Filename": "pool/main/i/ipxe/ipxe-qemu_1.21.1+git20250501.dad20602+dfsg-1_all.deb",
+      "Size": "1225404",
+      "SHA256": "b3b799d90b87ef2d6defa925cd48cf1691a19806f08041733a4f884d4a218b17",
+      "Homepage": "https://ipxe.org/",
+      "Architecture": "all"
+    },
+    "libaio1t64": {
+      "Package": "libaio1t64",
+      "Version": "0.3.113-8+b1",
+      "Source": "libaio (0.3.113-8)",
+      "Filename": "pool/main/liba/libaio/libaio1t64_0.3.113-8+b1_amd64.deb",
+      "Size": "14888",
+      "SHA256": "490c8a2d116001a5f3b0a6d7a7aabf6a7b629366590dc5c3f75b078e931dd129",
+      "Homepage": "https://pagure.io/libaio",
+      "Architecture": "amd64"
+    },
+    "libatomic1": {
+      "Package": "libatomic1",
+      "Version": "14.2.0-19",
+      "Source": "gcc-14",
+      "Filename": "pool/main/g/gcc-14/libatomic1_14.2.0-19_amd64.deb",
+      "Size": "9308",
+      "SHA256": "212b399aae2f7299203d261a57e49372e09565a9a5ea971905f94a3960366c05",
+      "Homepage": "http://gcc.gnu.org/",
+      "Architecture": "amd64"
+    },
+    "libblkid1": {
+      "Package": "libblkid1",
+      "Version": "2.41.5-0+deb13u1",
+      "Source": "util-linux",
+      "Filename": "pool/main/u/util-linux/libblkid1_2.41.5-0+deb13u1_amd64.deb",
+      "Size": "171612",
+      "SHA256": "81535f3c2c0efc732965907c8749103a0a26377c761622c9ce39b4c92dcde52f",
+      "Homepage": "https://github.com/util-linux/util-linux",
+      "Architecture": "amd64"
+    },
+    "libbpf1": {
+      "Package": "libbpf1",
+      "Version": "1:1.5.0-3",
+      "Source": "libbpf (1.5.0-3)",
+      "Filename": "pool/main/libb/libbpf/libbpf1_1.5.0-3_amd64.deb",
+      "Size": "168832",
+      "SHA256": "04c96ead3024888d80d08c8d08cc8cf4589f4614627acc69519f87ffb5adc1c2",
+      "Architecture": "amd64"
+    },
+    "libbrlapi0.8": {
+      "Package": "libbrlapi0.8",
+      "Version": "6.7-3.1+deb13u5",
+      "Source": "brltty",
+      "Filename": "pool/main/b/brltty/libbrlapi0.8_6.7-3.1+deb13u5_amd64.deb",
+      "Size": "93184",
+      "SHA256": "5eaf998063001c599a4a8619332b9014528f317d43b169ef3b5033c1879c92c5",
+      "Homepage": "https://brltty.com",
+      "Architecture": "amd64"
+    },
+    "libc6": {
+      "Package": "libc6",
+      "Version": "2.41-12+deb13u5",
+      "Source": "glibc",
+      "Filename": "pool/main/g/glibc/libc6_2.41-12+deb13u5_amd64.deb",
+      "Size": "2850108",
+      "SHA256": "b59b0625cd1a791375d40dab23a4d5d3d0641e3d0a773501becdc3725b7f99cf",
+      "Homepage": "https://www.gnu.org/software/libc/libc.html",
+      "Architecture": "amd64"
+    },
+    "libcacard0": {
+      "Package": "libcacard0",
+      "Version": "1:2.8.0-3+b2",
+      "Source": "libcacard (1:2.8.0-3)",
+      "Filename": "pool/main/libc/libcacard/libcacard0_2.8.0-3+b2_amd64.deb",
+      "Size": "90904",
+      "SHA256": "1d6a8d17b893e54dfea8fe78df16c9a8ab4a6e626f9312881784592d480d9317",
+      "Homepage": "https://cgit.freedesktop.org/spice/libcacard/",
+      "Architecture": "amd64"
+    },
+    "libcap2": {
+      "Package": "libcap2",
+      "Version": "1:2.75-10+deb13u1+b3",
+      "Source": "libcap2 (1:2.75-10+deb13u1)",
+      "Filename": "pool/main/libc/libcap2/libcap2_2.75-10+deb13u1+b3_amd64.deb",
+      "Size": "28988",
+      "SHA256": "89fc4d34fc7a28ad6f0fcd0c561ab253b9dedf6f77f5a000b47c276c8295bf67",
+      "Homepage": "https://sites.google.com/site/fullycapable/",
+      "Architecture": "amd64"
+    },
+    "libcapstone5": {
+      "Package": "libcapstone5",
+      "Version": "5.0.7-1~deb13u1",
+      "Source": "capstone",
+      "Filename": "pool/main/c/capstone/libcapstone5_5.0.7-1~deb13u1_amd64.deb",
+      "Size": "778216",
+      "SHA256": "775187a7be26bb0b076d1979a02163b943dbc13eb4adb0efc503223a03c75422",
+      "Homepage": "https://www.capstone-engine.org/",
+      "Architecture": "amd64"
+    },
+    "libdaxctl1": {
+      "Package": "libdaxctl1",
+      "Version": "81-1",
+      "Source": "ndctl",
+      "Filename": "pool/main/n/ndctl/libdaxctl1_81-1_amd64.deb",
+      "Size": "22188",
+      "SHA256": "6296eb5c976743ba0defb7a061ef081238ca072cf569c6bb96fd3f9095c58a30",
+      "Homepage": "https://github.com/pmem/ndctl",
+      "Architecture": "amd64"
+    },
+    "libelf1t64": {
+      "Package": "libelf1t64",
+      "Version": "0.192-4",
+      "Source": "elfutils",
+      "Filename": "pool/main/e/elfutils/libelf1t64_0.192-4_amd64.deb",
+      "Size": "189408",
+      "SHA256": "94497b7e17b6f574a0605b380d454e20d3f01a9c63b70c2a2263f679d30053e1",
+      "Homepage": "https://sourceware.org/elfutils/",
+      "Architecture": "amd64"
+    },
+    "libfdt1": {
+      "Package": "libfdt1",
+      "Version": "1.7.2-2+b1",
+      "Source": "device-tree-compiler (1.7.2-2)",
+      "Filename": "pool/main/d/device-tree-compiler/libfdt1_1.7.2-2+b1_amd64.deb",
+      "Size": "19996",
+      "SHA256": "8e37034d7864807ae2063efcc82fc79aad59069546212e6e0908ed67f9f7e107",
+      "Homepage": "https://git.kernel.org/cgit/utils/dtc/dtc.git",
+      "Architecture": "amd64"
+    },
+    "libffi8": {
+      "Package": "libffi8",
+      "Version": "3.4.8-2",
+      "Source": "libffi",
+      "Filename": "pool/main/libf/libffi/libffi8_3.4.8-2_amd64.deb",
+      "Size": "24144",
+      "SHA256": "0ebdc340de33333639c3c63874cd4b15ac2e83dfa1ef3053b7eefaf4919f4f68",
+      "Homepage": "https://sourceware.org/libffi/",
+      "Architecture": "amd64"
+    },
+    "libfuse3-4": {
+      "Package": "libfuse3-4",
+      "Version": "3.17.2-3",
+      "Source": "fuse3",
+      "Filename": "pool/main/f/fuse3/libfuse3-4_3.17.2-3_amd64.deb",
+      "Size": "98748",
+      "SHA256": "92e2d521ff872755a13aa69dba7b24025a7dc0f0f5aa708c9a86cd3565f570da",
+      "Homepage": "https://github.com/libfuse/libfuse/wiki",
+      "Architecture": "amd64"
+    },
+    "libgcc-s1": {
+      "Package": "libgcc-s1",
+      "Version": "14.2.0-19",
+      "Source": "gcc-14",
+      "Filename": "pool/main/g/gcc-14/libgcc-s1_14.2.0-19_amd64.deb",
+      "Size": "72772",
+      "SHA256": "3c71917b490d1a17aed43196a2787a256ecf060526cdb20216a74bedc061b150",
+      "Homepage": "http://gcc.gnu.org/",
+      "Architecture": "amd64"
+    },
+    "libglib2.0-0t64": {
+      "Package": "libglib2.0-0t64",
+      "Version": "2.84.4-3~deb13u5",
+      "Source": "glib2.0",
+      "Filename": "pool/main/g/glib2.0/libglib2.0-0t64_2.84.4-3~deb13u5_amd64.deb",
+      "Size": "1521120",
+      "SHA256": "e2baf92c57d1db1753e5781a61450d9a01e7833c7bd2dfe87776a6811c11ecc2",
+      "Homepage": "https://gitlab.gnome.org/GNOME/glib",
+      "Architecture": "amd64"
+    },
+    "libgmp10": {
+      "Package": "libgmp10",
+      "Version": "2:6.3.0+dfsg-3",
+      "Source": "gmp",
+      "Filename": "pool/main/g/gmp/libgmp10_6.3.0+dfsg-3_amd64.deb",
+      "Size": "560220",
+      "SHA256": "d0d0265eb01770f17afd0f7c8c0622f80479dcfbbe13653a0debeec61464e622",
+      "Homepage": "https://gmplib.org/",
+      "Architecture": "amd64"
+    },
+    "libgnutls30t64": {
+      "Package": "libgnutls30t64",
+      "Version": "3.8.9-3+deb13u4",
+      "Source": "gnutls28",
+      "Filename": "pool/main/g/gnutls28/libgnutls30t64_3.8.9-3+deb13u4_amd64.deb",
+      "Size": "1469024",
+      "SHA256": "18a8bdfd91c7e3bcb01719d55a2b56849c7160b34f1f52b1c4fdfdd41bf1352b",
+      "Homepage": "https://www.gnutls.org/",
+      "Architecture": "amd64"
+    },
+    "libhogweed6t64": {
+      "Package": "libhogweed6t64",
+      "Version": "3.10.1-1",
+      "Source": "nettle",
+      "Filename": "pool/main/n/nettle/libhogweed6t64_3.10.1-1_amd64.deb",
+      "Size": "335240",
+      "SHA256": "b059ed155115ac09da295322de48ee1ed58ef5fa45edcc9e12ff0e94636ef25f",
+      "Homepage": "https://www.lysator.liu.se/~nisse/nettle/",
+      "Architecture": "amd64"
+    },
+    "libibverbs1": {
+      "Package": "libibverbs1",
+      "Version": "56.1-1",
+      "Source": "rdma-core",
+      "Filename": "pool/main/r/rdma-core/libibverbs1_56.1-1_amd64.deb",
+      "Size": "62428",
+      "SHA256": "4c3b889607586e6328964a5f98e01ef01daa415be24334d743d6654aab4c47a4",
+      "Homepage": "https://github.com/linux-rdma/rdma-core",
+      "Architecture": "amd64"
+    },
+    "libidn2-0": {
+      "Package": "libidn2-0",
+      "Version": "2.3.8-2",
+      "Source": "libidn2",
+      "Filename": "pool/main/libi/libidn2/libidn2-0_2.3.8-2_amd64.deb",
+      "Size": "109096",
+      "SHA256": "90b039bcdc4578f8e1c4935adf8dbb525e36a164deefdbbb8c45bac347d48278",
+      "Homepage": "https://www.gnu.org/software/libidn/#libidn2",
+      "Architecture": "amd64"
+    },
+    "libjpeg62-turbo": {
+      "Package": "libjpeg62-turbo",
+      "Version": "1:2.1.5-4",
+      "Source": "libjpeg-turbo",
+      "Filename": "pool/main/libj/libjpeg-turbo/libjpeg62-turbo_2.1.5-4_amd64.deb",
+      "Size": "168152",
+      "SHA256": "5504299ad0e3c0a9ca9f962a68a650a040db52f9f416a109e74df48d55601d3f",
+      "Homepage": "https://www.libjpeg-turbo.org/",
+      "Architecture": "amd64"
+    },
+    "libkmod2": {
+      "Package": "libkmod2",
+      "Version": "34.2-2",
+      "Source": "kmod",
+      "Filename": "pool/main/k/kmod/libkmod2_34.2-2_amd64.deb",
+      "Size": "63196",
+      "SHA256": "ee6c50ebac79aa9795e8bf9aa01d94c99984d09d22598c66be0f8ba917b62179",
+      "Architecture": "amd64"
+    },
+    "libmount1": {
+      "Package": "libmount1",
+      "Version": "2.41.5-0+deb13u1",
+      "Source": "util-linux",
+      "Filename": "pool/main/u/util-linux/libmount1_2.41.5-0+deb13u1_amd64.deb",
+      "Size": "210408",
+      "SHA256": "6d00f45f2e80e078e906e3eedecd3ba6913e39fef49bff361ee583f17f00ec05",
+      "Homepage": "https://github.com/util-linux/util-linux",
+      "Architecture": "amd64"
+    },
+    "libndctl6": {
+      "Package": "libndctl6",
+      "Version": "81-1",
+      "Source": "ndctl",
+      "Filename": "pool/main/n/ndctl/libndctl6_81-1_amd64.deb",
+      "Size": "62312",
+      "SHA256": "fe60a05d42e61cb9f49a90b872aa5ca569363b13459ee0d405243c37a7de7c93",
+      "Homepage": "https://github.com/pmem/ndctl",
+      "Architecture": "amd64"
+    },
+    "libnettle8t64": {
+      "Package": "libnettle8t64",
+      "Version": "3.10.1-1",
+      "Source": "nettle",
+      "Filename": "pool/main/n/nettle/libnettle8t64_3.10.1-1_amd64.deb",
+      "Size": "305436",
+      "SHA256": "1b03d4a9cd9c8143ba50fe6396f36937e901a317d492d179f4596862c1731cfe",
+      "Homepage": "https://www.lysator.liu.se/~nisse/nettle/",
+      "Architecture": "amd64"
+    },
+    "libnl-3-200": {
+      "Package": "libnl-3-200",
+      "Version": "3.7.0-2",
+      "Source": "libnl3",
+      "Filename": "pool/main/libn/libnl3/libnl-3-200_3.7.0-2_amd64.deb",
+      "Size": "59432",
+      "SHA256": "ce5c153953016be42def7b105f37d55eae07a9608d1dfe6bcb03cc017fc384cb",
+      "Homepage": "https://github.com/thom311/libnl",
+      "Architecture": "amd64"
+    },
+    "libnl-route-3-200": {
+      "Package": "libnl-route-3-200",
+      "Version": "3.7.0-2",
+      "Source": "libnl3",
+      "Filename": "pool/main/libn/libnl3/libnl-route-3-200_3.7.0-2_amd64.deb",
+      "Size": "181704",
+      "SHA256": "1c8c95542688996cff8e954583642b10a3bd78b69954f565fda62144c2bc3897",
+      "Homepage": "https://github.com/thom311/libnl",
+      "Architecture": "amd64"
+    },
+    "libnuma1": {
+      "Package": "libnuma1",
+      "Version": "2.0.19-1",
+      "Source": "numactl",
+      "Filename": "pool/main/n/numactl/libnuma1_2.0.19-1_amd64.deb",
+      "Size": "22212",
+      "SHA256": "e578583f73f8208564e5035b18aa729c441fc7ecb389c666923552e123f4d655",
+      "Homepage": "https://github.com/numactl/numactl",
+      "Architecture": "amd64"
+    },
+    "libp11-kit0": {
+      "Package": "libp11-kit0",
+      "Version": "0.25.5-3",
+      "Source": "p11-kit",
+      "Filename": "pool/main/p/p11-kit/libp11-kit0_0.25.5-3_amd64.deb",
+      "Size": "425240",
+      "SHA256": "784bf2063e166c8bc851a32623b74ebd85c499043a9d57c5bbd64fa63447f45a",
+      "Homepage": "https://p11-glue.github.io/p11-glue/p11-kit.html",
+      "Architecture": "amd64"
+    },
+    "libpcre2-8-0": {
+      "Package": "libpcre2-8-0",
+      "Version": "10.46-1~deb13u3",
+      "Source": "pcre2",
+      "Filename": "pool/main/p/pcre2/libpcre2-8-0_10.46-1~deb13u3_amd64.deb",
+      "Size": "299148",
+      "SHA256": "e226f661d918f04daf38cdbc4806b7ed7d6ef95c7eb0ade692fc350e31970040",
+      "Homepage": "https://github.com/PCRE2Project/pcre2",
+      "Architecture": "amd64"
+    },
+    "libpixman-1-0": {
+      "Package": "libpixman-1-0",
+      "Version": "0.44.0-3",
+      "Source": "pixman",
+      "Filename": "pool/main/p/pixman/libpixman-1-0_0.44.0-3_amd64.deb",
+      "Size": "247888",
+      "SHA256": "3862c87596f6b4b60fc916395fd69aa10af28a875a8e5c081a8cf30ddd120bd6",
+      "Homepage": "http://pixman.org/",
+      "Architecture": "amd64"
+    },
+    "libpmem1": {
+      "Package": "libpmem1",
+      "Version": "1.13.1-1.1+b1",
+      "Source": "pmdk (1.13.1-1.1)",
+      "Filename": "pool/main/p/pmdk/libpmem1_1.13.1-1.1+b1_amd64.deb",
+      "Size": "91708",
+      "SHA256": "7d972d6958e915ce602e4b90debc6b4b91a01dfea1fe003d0b013756e7d9d863",
+      "Homepage": "https://pmem.io/pmdk/",
+      "Architecture": "amd64"
+    },
+    "libpng16-16t64": {
+      "Package": "libpng16-16t64",
+      "Version": "1.6.48-1+deb13u6",
+      "Source": "libpng1.6",
+      "Filename": "pool/main/libp/libpng1.6/libpng16-16t64_1.6.48-1+deb13u6_amd64.deb",
+      "Size": "283368",
+      "SHA256": "0f8034d1c2547760430c81e8d87e5d6acd533a3493c80cf76dbecd0343b6773c",
+      "Homepage": "http://libpng.org/pub/png/libpng.html",
+      "Architecture": "amd64"
+    },
+    "librdmacm1t64": {
+      "Package": "librdmacm1t64",
+      "Version": "56.1-1",
+      "Source": "rdma-core",
+      "Filename": "pool/main/r/rdma-core/librdmacm1t64_56.1-1_amd64.deb",
+      "Size": "70396",
+      "SHA256": "5b56911725905b8e2a8389c99416ca078395c4ca8ce0d516bc758d5be0134687",
+      "Homepage": "https://github.com/linux-rdma/rdma-core",
+      "Architecture": "amd64"
+    },
+    "libsasl2-2": {
+      "Package": "libsasl2-2",
+      "Version": "2.1.28+dfsg1-9",
+      "Source": "cyrus-sasl2",
+      "Filename": "pool/main/c/cyrus-sasl2/libsasl2-2_2.1.28+dfsg1-9_amd64.deb",
+      "Size": "57512",
+      "SHA256": "66e49d7ae026811b49a0050f18b0325960a2625ffd1ff60d91b7844a815fa9d2",
+      "Homepage": "https://www.cyrusimap.org/sasl/",
+      "Architecture": "amd64"
+    },
+    "libseccomp2": {
+      "Package": "libseccomp2",
+      "Version": "2.6.0-2",
+      "Source": "libseccomp",
+      "Filename": "pool/main/libs/libseccomp/libseccomp2_2.6.0-2_amd64.deb",
+      "Size": "51712",
+      "SHA256": "89d5138e05fb6a86b9afd8b54dc0fb4b14f4c27c05e6c5f767c2132bdf808531",
+      "Homepage": "https://github.com/seccomp/libseccomp",
+      "Architecture": "amd64"
+    },
+    "libselinux1": {
+      "Package": "libselinux1",
+      "Version": "3.8.1-1",
+      "Source": "libselinux",
+      "Filename": "pool/main/libs/libselinux/libselinux1_3.8.1-1_amd64.deb",
+      "Size": "84680",
+      "SHA256": "68bb8d32bd8d6d7d2f5952a169db03d1484b46ae1e52abccdec42a19dccea5d5",
+      "Homepage": "https://github.com/SELinuxProject",
+      "Architecture": "amd64"
+    },
+    "libslirp0": {
+      "Package": "libslirp0",
+      "Version": "4.8.0-1+deb13u1",
+      "Source": "libslirp",
+      "Filename": "pool/main/libs/libslirp/libslirp0_4.8.0-1+deb13u1_amd64.deb",
+      "Size": "66544",
+      "SHA256": "6125698173f8be0d0de01ff897a0df3c5e50fb09f70238b26dd6574aaa0934e1",
+      "Homepage": "https://gitlab.freedesktop.org/slirp/libslirp",
+      "Architecture": "amd64"
+    },
+    "libssl3t64": {
+      "Package": "libssl3t64",
+      "Version": "3.5.9-1~deb13u1",
+      "Source": "openssl",
+      "Filename": "pool/main/o/openssl/libssl3t64_3.5.9-1~deb13u1_amd64.deb",
+      "Size": "2464736",
+      "SHA256": "ffefb9af363e0e4592251b2533eb06453c8e470f7772e40263c4b2129251a6d5",
+      "Homepage": "https://openssl-library.org",
+      "Architecture": "amd64"
+    },
+    "libstdc++6": {
+      "Package": "libstdc++6",
+      "Version": "14.2.0-19",
+      "Source": "gcc-14",
+      "Filename": "pool/main/g/gcc-14/libstdc++6_14.2.0-19_amd64.deb",
+      "Size": "713628",
+      "SHA256": "ab1fa05837aa7a92aae748fd07a18a35f7d18bb4a71c4724fe2bbf0e32089de0",
+      "Homepage": "http://gcc.gnu.org/",
+      "Architecture": "amd64"
+    },
+    "libtasn1-6": {
+      "Package": "libtasn1-6",
+      "Version": "4.20.0-2+deb13u1",
+      "Filename": "pool/main/libt/libtasn1-6/libtasn1-6_4.20.0-2+deb13u1_amd64.deb",
+      "Size": "50112",
+      "SHA256": "23fec6e06583ce2bad9b2c04c9b485e90440e259b1abf8677cd80d3ce60831ad",
+      "Homepage": "https://www.gnu.org/software/libtasn1/",
+      "Architecture": "amd64"
+    },
+    "libudev1": {
+      "Package": "libudev1",
+      "Version": "257.13-1~deb13u1",
+      "Source": "systemd",
+      "Filename": "pool/main/s/systemd/libudev1_257.13-1~deb13u1_amd64.deb",
+      "Size": "152300",
+      "SHA256": "5d41c284f5a93b05bc7d648b61a02dd2bb9ff05b2261ad1a8b7d96044a0cfa88",
+      "Homepage": "https://systemd.io",
+      "Architecture": "amd64"
+    },
+    "libunistring5": {
+      "Package": "libunistring5",
+      "Version": "1.3-2",
+      "Source": "libunistring",
+      "Filename": "pool/main/libu/libunistring/libunistring5_1.3-2_amd64.deb",
+      "Size": "476768",
+      "SHA256": "6dd3490bef06ea1096f32d10766b7e016cf579bfae8451d1b7df15ce05b8aa46",
+      "Homepage": "https://www.gnu.org/software/libunistring/",
+      "Architecture": "amd64"
+    },
+    "liburing2": {
+      "Package": "liburing2",
+      "Version": "2.9-1",
+      "Source": "liburing",
+      "Filename": "pool/main/libu/liburing/liburing2_2.9-1_amd64.deb",
+      "Size": "26448",
+      "SHA256": "4b589c00c7a51172aace2cb2fb3d3ff32daf86c644023126dcfcaa840cc941ea",
+      "Homepage": "https://github.com/axboe/liburing",
+      "Architecture": "amd64"
+    },
+    "libusbredirparser1t64": {
+      "Package": "libusbredirparser1t64",
+      "Version": "0.15.0-1",
+      "Source": "usbredir",
+      "Filename": "pool/main/u/usbredir/libusbredirparser1t64_0.15.0-1_amd64.deb",
+      "Size": "19560",
+      "SHA256": "4b039802dac140bae5a6f3fb6341eeeb9ea8c3e4d7b95ad36a07a8c28572f177",
+      "Homepage": "https://www.spice-space.org/",
+      "Architecture": "amd64"
+    },
+    "libuuid1": {
+      "Package": "libuuid1",
+      "Version": "2.41.5-0+deb13u1",
+      "Source": "util-linux",
+      "Filename": "pool/main/u/util-linux/libuuid1_2.41.5-0+deb13u1_amd64.deb",
+      "Size": "37848",
+      "SHA256": "c1bf4c4c3ff48c57fabf93307dfb56996b60cfa33927afc4158b5db36fb2721e",
+      "Homepage": "https://github.com/util-linux/util-linux",
+      "Architecture": "amd64"
+    },
+    "libvdeplug2t64": {
+      "Package": "libvdeplug2t64",
+      "Version": "4.0.1-5.1+b1",
+      "Source": "vdeplug4 (4.0.1-5.1)",
+      "Filename": "pool/main/v/vdeplug4/libvdeplug2t64_4.0.1-5.1+b1_amd64.deb",
+      "Size": "28456",
+      "SHA256": "01291e2c8e28e91eac6b59c983a3a44e29ad0ddb8622699fbb84cbd5f26334a4",
+      "Homepage": "http://wiki.virtualsquare.org/",
+      "Architecture": "amd64"
+    },
+    "libwrap0": {
+      "Package": "libwrap0",
+      "Version": "7.6.q-36",
+      "Source": "tcp-wrappers",
+      "Filename": "pool/main/t/tcp-wrappers/libwrap0_7.6.q-36_amd64.deb",
+      "Size": "55256",
+      "SHA256": "cde12afa15d6b1556c5e0564d22edf3b99e6b8fa94c59ccd8b8eebbb62dc19ec",
+      "Architecture": "amd64"
+    },
+    "libzstd1": {
+      "Package": "libzstd1",
+      "Version": "1.5.7+dfsg-1",
+      "Source": "libzstd",
+      "Filename": "pool/main/libz/libzstd/libzstd1_1.5.7+dfsg-1_amd64.deb",
+      "Size": "303836",
+      "SHA256": "2f6a2aeacfc925eba8b00ac9139bc4bfccf8cacb09eb93de067074b26948eef9",
+      "Homepage": "https://github.com/facebook/zstd",
+      "Architecture": "amd64"
+    },
+    "linux-image-6.12.117+deb13-amd64": {
+      "Package": "linux-image-6.12.117+deb13-amd64",
+      "Version": "6.12.117-1",
+      "Source": "linux-signed-amd64 (6.12.117+1)",
+      "Built-Using": "linux (= 6.12.117-1)",
+      "Filename": "pool/main/l/linux-signed-amd64/linux-image-6.12.117+deb13-amd64_6.12.117-1_amd64.deb",
+      "Size": "108488460",
+      "SHA256": "ca712d36790184f6ac125ce2b20ea4e2202ae6bb7817b7de268f1f0115ccda73",
+      "Homepage": "https://www.kernel.org/",
+      "Architecture": "amd64"
+    },
+    "qemu-system-common": {
+      "Package": "qemu-system-common",
+      "Version": "1:10.0.13+ds-0+deb13u1",
+      "Source": "qemu",
+      "Filename": "pool/main/q/qemu/qemu-system-common_10.0.13+ds-0+deb13u1_amd64.deb",
+      "Size": "1000628",
+      "SHA256": "3a99dc23c42c66bb7e96dc1f2ba12b1797d154a472fbdb1cfcd822d9fb69e85b",
+      "Homepage": "http://www.qemu.org/",
+      "Architecture": "amd64"
+    },
+    "qemu-system-data": {
+      "Package": "qemu-system-data",
+      "Version": "1:10.0.13+ds-0+deb13u1",
+      "Source": "qemu",
+      "Filename": "pool/main/q/qemu/qemu-system-data_10.0.13+ds-0+deb13u1_all.deb",
+      "Size": "2144176",
+      "SHA256": "a0e03c526cc09d4c2ab20aa19a8c12e916cdc49a170acb16a6563c28f70eafd3",
+      "Homepage": "http://www.qemu.org/",
+      "Architecture": "all"
+    },
+    "qemu-system-x86": {
+      "Package": "qemu-system-x86",
+      "Version": "1:10.0.13+ds-0+deb13u1",
+      "Source": "qemu",
+      "Filename": "pool/main/q/qemu/qemu-system-x86_10.0.13+ds-0+deb13u1_amd64.deb",
+      "Size": "10278596",
+      "SHA256": "5e841d0723a657fd8bc2e9e1a085d24f47fcb3e4a0f94762e6c38b429f22fbb1",
+      "Homepage": "http://www.qemu.org/",
+      "Architecture": "amd64"
+    },
+    "seabios": {
+      "Package": "seabios",
+      "Version": "1.16.3-2",
+      "Filename": "pool/main/s/seabios/seabios_1.16.3-2_all.deb",
+      "Size": "163272",
+      "SHA256": "2b590534250b940f43222eeab9a8f57f337a9d9a73fc412a43ab8cd07a7e56f6",
+      "Homepage": "https://www.seabios.org",
+      "Architecture": "all"
+    },
+    "usbip": {
+      "Package": "usbip",
+      "Version": "2.0+6.12.117-1",
+      "Source": "linux (6.12.117-1)",
+      "Filename": "pool/main/l/linux/usbip_2.0+6.12.117-1_amd64.deb",
+      "Size": "1571896",
+      "SHA256": "68f6ebbdf1e9ac72d11bedb62754453a8585fe11df8ce8e43c44c8e2061c02a6",
+      "Homepage": "https://www.kernel.org/",
+      "Architecture": "amd64"
+    },
+    "zlib1g": {
+      "Package": "zlib1g",
+      "Version": "1:1.3.dfsg+really1.3.1-1+deb13u1",
+      "Source": "zlib",
+      "Filename": "pool/main/z/zlib/zlib1g_1.3.dfsg+really1.3.1-1+deb13u1_amd64.deb",
+      "Size": "88720",
+      "SHA256": "8c27c342230503b73dfde629642c3b352e87b554e06d60cf58772f236a305ceb",
+      "Homepage": "http://zlib.net/",
+      "Architecture": "amd64"
+    }
+  },
+  "modules": [
+    "e1000",
+    "vhci_hcd",
+    "usb_storage",
+    "sd_mod",
+    "vfat",
+    "nls_cp437",
+    "nls_ascii",
+    "nls_utf8"
+  ],
+  "notes": [
+    "External Debian binary dependencies; their original copyright files are retained when extracted.",
+    "Corresponding source packages are recorded by Source and Version; this is a separately licensed test host, not calculator firmware.",
+    "Never copy unresolved host libraries into this image. All guest and QEMU libraries must come from these verified packages."
+  ]
+}

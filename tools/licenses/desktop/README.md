@@ -16,7 +16,13 @@ then verifies the complete native inventory and its packaged notices.
   and extensions match the official Python embeddable distribution. Microsoft
   redistributables have separate version, checksum, and source requirements.
 - Linux system libraries are identified from the build host's exact package
-  ownership and accompanied by their original package copyright documents.
+  ownership and accompanied by their original package copyright documents and
+  every complete license text those documents reference. The UUID wrapper links
+  to `libuuid.so.1`, owned by `libuuid1` from util-linux; its original BSD terms,
+  author attribution and complete package notices are retained. On Windows the
+  CPython `_uuid.pyd` wrapper calls the operating system's `rpcrt4.dll`, which is
+  not redistributed. Both `_uuid` inputs are matched to the exact official
+  interpreter distributions, alongside their complete CPython notices.
 
 The wheel profiles cover Pillow's retained core extension and linked libraries,
 cryptography's Rust extension, and CFFI's extension. Each native member was

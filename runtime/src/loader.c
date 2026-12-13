@@ -51,9 +51,11 @@ static int32_t header(const uint8_t* b, const struct ax_api* api, struct axl_hea
     return AXL_E_FORMAT;
   if (!api || api->magic != AX_API_MAGIC || api->major != AX_ABI_MAJOR ||
       api->minor < (h->abi & 65535u) || api->size < AX_API_V1_4_BYTES ||
-      ((h->abi & 65535u) >= 5u && api->size < sizeof(struct ax_api)))
+      ((h->abi & 65535u) >= 5u && api->size < AX_API_V1_5_BYTES) ||
+      ((h->abi & 65535u) >= 6u && api->size < AX_API_V1_6_BYTES) ||
+      ((h->abi & 65535u) >= 8u && api->size < AX_API_V1_8_BYTES))
     return AXL_E_ABI;
-  if (api->firmware_revision != AX_REV19148)
+  if (api->firmware_revision != AX_TARGET_REVISION)
     return AXL_E_PLATFORM;
   if (h->caps & ~api->capabilities)
     return AXL_E_CAP;
@@ -130,7 +132,7 @@ static int32_t metadata_fields(struct axl_metadata* m) {
     if (m->encoded_bytes - at < 8)
       return AXL_E_FORMAT;
     type = axl_u16(b + at);
-    if (type == AXL_METADATA_CATALOG_PRIVATE)
+    if (type == AXL_METADATA_CATALOG_PRIVATE || type == AXL_METADATA_CATALOG_PACKAGE)
       return AXL_E_FORMAT;
     flags = axl_u16(b + at + 2);
     bytes = axl_u32(b + at + 4);
@@ -178,6 +180,7 @@ static int32_t metadata_prefix(const struct axl_io* io, int32_t fd, const uint8_
                                const struct axl_header* h, struct axl_metadata* m, uint32_t* crc) {
   int32_t status;
   m->h = *h;
+  m->minimum_core = axl_u32(b + 24);
   axl_copy(m->internal_name, b + 88, 32);
   m->encoded_bytes = h->metadata_bytes;
   if (h->metadata_bytes) {
@@ -198,6 +201,48 @@ void axl_metadata_free(const struct axl_io* io, struct axl_metadata* m) {
   if (m->allocation && io && io->release)
     io->release(io->user, m->allocation);
   axl_zero(m, sizeof(*m));
+}
+int32_t axl_preview_source(const struct axl_io* io, const struct ax_api* api, axl_source_read read,
+                           void* source, uint32_t source_bytes, struct axl_metadata* m) {
+  if (!m)
+    return AXL_E_ARGUMENT;
+  axl_zero(m, sizeof(*m));
+  if (!io || !io->allocate || !io->release || !read)
+    return AXL_E_ARGUMENT;
+  if (source_bytes < AXL_HEADER_BYTES)
+    return AXL_E_FORMAT;
+  uint8_t b[AXL_HEADER_BYTES];
+  int32_t status = AXL_E_IO;
+  if (read(source, 0, b, sizeof(b)) != sizeof(b))
+    goto done;
+  status = header(b, api, &m->h);
+  if (status)
+    goto done;
+  if (m->h.file_bytes != source_bytes || m->h.metadata_bytes > AXL_PREVIEW_METADATA_MAX) {
+    status = AXL_E_FORMAT;
+    goto done;
+  }
+  m->minimum_core = axl_u32(b + 24);
+  axl_copy(m->internal_name, b + 88, sizeof(m->internal_name));
+  m->encoded_bytes = m->h.metadata_bytes;
+  if (m->encoded_bytes) {
+    m->allocation = io->allocate(io->user, m->encoded_bytes);
+    if (!m->allocation) {
+      status = AXL_E_RESOURCE;
+      goto done;
+    }
+    m->encoded = m->allocation;
+    if (read(source, AXL_HEADER_BYTES, m->allocation, m->encoded_bytes) !=
+        (int32_t)m->encoded_bytes) {
+      status = AXL_E_IO;
+      goto done;
+    }
+  }
+  status = metadata_fields(m);
+done:
+  if (status)
+    axl_metadata_free(io, m);
+  return status;
 }
 int32_t axl_metadata_file(const struct axl_io* io, uint32_t file, const struct ax_api* api,
                           struct axl_metadata* m) {
@@ -264,6 +309,66 @@ int32_t axl_metadata_read(const struct axl_io* io, const struct ax_api* api, uin
   }
   return AXL_OK;
 }
+static int relocation_offset(const struct axl_header* h, uint32_t index, uint32_t previous,
+                             uint32_t offset) {
+  return !(offset & 3u) && h->image >= 4 && offset <= h->image - 4 && (!index || offset > previous);
+}
+static int relocation_target(const struct axl_header* h, uint32_t target) {
+  /* header() already checked this sum without overflow. BSS targets are valid. */
+  return target < h->image + h->bss;
+}
+int32_t axl_validate_source(const struct axl_io* io, uint32_t file, const struct ax_api* api,
+                            axl_source_read read, void* source, struct axl_metadata* metadata) {
+  if (!metadata)
+    return AXL_E_ARGUMENT;
+  axl_zero(metadata, sizeof(*metadata));
+  if (!read) {
+    return AXL_E_ARGUMENT;
+  }
+  int32_t status = axl_metadata_file(io, file, api, metadata);
+  if (status)
+    return status;
+  const struct axl_header* h = &metadata->h;
+  uint32_t image = AXL_HEADER_BYTES + h->metadata_bytes, previous = 0;
+  /* Offsets are sorted. Read a small table batch, then visit its targets in
+   * order instead of seeking from every image word back to the file tail.
+   * FAT otherwise repeatedly walks the same cluster chain. The full CRC and
+   * every offset/target check remain mandatory; no execution image is needed. */
+  uint8_t offsets[128];
+  for (uint32_t index = 0; index < h->reloc_count;) {
+    uint32_t count = h->reloc_count - index;
+    if (count > sizeof(offsets) / 4u)
+      count = sizeof(offsets) / 4u;
+    uint32_t bytes = count * 4u;
+    if (read(source, image + h->image + index * 4u, offsets, bytes) != (int32_t)bytes) {
+      status = AXL_E_IO;
+      break;
+    }
+    for (uint32_t slot = 0; slot < count; ++slot) {
+      uint8_t word[4];
+      uint32_t offset = axl_u32(offsets + slot * 4u);
+      if (!relocation_offset(h, index + slot, previous, offset)) {
+        status = AXL_E_RELOC;
+        break;
+      }
+      if (read(source, image + offset, word, sizeof(word)) != sizeof(word)) {
+        status = AXL_E_IO;
+        break;
+      }
+      if (!relocation_target(h, axl_u32(word))) {
+        status = AXL_E_RELOC;
+        break;
+      }
+      previous = offset;
+    }
+    if (status)
+      break;
+    index += count;
+  }
+  if (status)
+    axl_metadata_free(io, metadata);
+  return status;
+}
 static int guards(const struct axl_image* im) {
   return axl_u32(im->stack_bottom - 8) == GUARD_A && axl_u32(im->stack_bottom - 4) == GUARD_B &&
          axl_u32(im->stack_top + 8) == GUARD_A && axl_u32(im->stack_top + 12) == GUARD_B;
@@ -328,12 +433,12 @@ int32_t axl_load(const struct axl_io* io, uint32_t file, const struct ax_api* ap
       goto done;
     c = axl_crc(c, word, 4);
     off = axl_u32(word);
-    if ((off & 3u) || im->h.image < 4 || off > im->h.image - 4 || (i && off <= prev)) {
+    if (!relocation_offset(&im->h, i, prev, off)) {
       status = AXL_E_RELOC;
       goto done;
     }
     target = axl_u32(im->base + off);
-    if (target >= end) {
+    if (!relocation_target(&im->h, target)) {
       status = AXL_E_RELOC;
       goto done;
     }
@@ -381,8 +486,12 @@ int32_t axl_invoke(struct axl_image* im, const struct ax_api* api, const struct 
     return AXL_E_ARGUMENT;
   if (!guards(im))
     return AXL_E_RETURN;
+  /* The API supplied at invocation must belong to this compiled Core even
+   * when an image was previously loaded with a different API object. */
+  if (api->firmware_revision != AX_TARGET_REVISION)
+    return AXL_E_PLATFORM;
   if (!api->negotiate ||
-      api->negotiate(im->h.abi >> 16, im->h.abi & 65535u, AX_REV19148, im->h.caps) != AX_OK)
+      api->negotiate(im->h.abi >> 16, im->h.abi & 65535u, AX_TARGET_REVISION, im->h.caps) != AX_OK)
     return AXL_E_ABI;
   axl_zero(trace, sizeof(*trace));
   axl_zero(out, sizeof(*out));
@@ -399,7 +508,11 @@ int32_t axl_invoke(struct axl_image* im, const struct ax_api* api, const struct 
       return AXL_E_RETURN;
   if (s != AX_OK)
     return AXL_E_APP;
-  if (out->kind != AX_RESULT_U32 && out->kind != AX_RESULT_OBJECT)
+  if (out->kind != AX_RESULT_U32 && out->kind != AX_RESULT_OBJECT
+#if defined(ASPEX_EXPERIMENTAL_HOME_INPUT)
+      && !(out->kind == AX_RESULT_HOME_INPUT && (api->capabilities & AX_CAP_HOME_INPUT))
+#endif
+  )
     return AXL_E_RETURN;
   return AXL_OK;
 }

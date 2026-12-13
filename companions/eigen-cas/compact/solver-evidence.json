@@ -1,0 +1,183 @@
+{
+  "status": "PASS",
+  "engine": {
+    "format": 1,
+    "firmware_revision": 19148,
+    "module_version": 196865,
+    "image_bytes": 95568,
+    "bss_bytes": 11432,
+    "entry_offset": 0,
+    "reloc_count": 1507,
+    "file_bytes": 101660,
+    "crc32": 1258543573,
+    "sha256": "a951eaf2b849fadad545d4664dae78696d7566fb436ddcbeb700e6e463a86e19",
+    "allocation_bytes": 107007,
+    "elf_sha256": "60cac56ff2da0d93c3dc8936d4a26a0da5dac9d1e2368ce9c8efc9b5bb2e2401"
+  },
+  "host_solver_cases": 71,
+  "host_sanitizers": [
+    "address",
+    "undefined"
+  ],
+  "full_engine_checks": 3133,
+  "allocation_failure_positions": 355,
+  "arm_capacity_cases": 31,
+  "arm_stack_written_high_water_bytes": 1988,
+  "arm_solver_cases": [
+    {
+      "expression": "solve(x^2=1,x)",
+      "heap_budget": 32768,
+      "status": 0,
+      "answer": "(-1,1)\n",
+      "engine_peak": 8103,
+      "api_peak": 118192,
+      "polls": 1936,
+      "allocations": 6,
+      "live_bytes": 0,
+      "live_files": 0
+    },
+    {
+      "expression": "solve((2*x+y+z-2,x-2*y+z-15/2,3*x+y-z+7/2),(x,y,z))",
+      "heap_budget": 32768,
+      "status": 0,
+      "answer": "(1/2,-2,3)\n",
+      "engine_peak": 9211,
+      "api_peak": 118192,
+      "polls": 2220,
+      "allocations": 7,
+      "live_bytes": 0,
+      "live_files": 0
+    },
+    {
+      "expression": "nsolve(cos(x)-x,x,0,1)",
+      "heap_budget": 32768,
+      "status": 0,
+      "answer": "0.7390851332\n",
+      "engine_peak": 6347,
+      "api_peak": 122240,
+      "polls": 1420,
+      "allocations": 267,
+      "live_bytes": 0,
+      "live_files": 0
+    },
+    {
+      "expression": "solve((x+y-3,2*x+2*y-6),(x,y))",
+      "heap_budget": 32768,
+      "status": 1,
+      "answer": "solve: underdetermined system",
+      "engine_peak": 6931,
+      "api_peak": 116208,
+      "polls": 734,
+      "allocations": 5,
+      "live_bytes": 0,
+      "live_files": 0
+    },
+    {
+      "expression": "solve((x*y-1,x+y-2),(x,y))",
+      "heap_budget": 32768,
+      "status": 1,
+      "answer": "solve: nonlinear system is not supported",
+      "engine_peak": 5887,
+      "api_peak": 114224,
+      "polls": 387,
+      "allocations": 4,
+      "live_bytes": 0,
+      "live_files": 0
+    },
+    {
+      "expression": "x=7\nsolve((x+y-3,2*x-y),(x,y))\nx",
+      "heap_budget": 32768,
+      "status": 0,
+      "answer": "(1,2)\n7\n",
+      "engine_peak": 8283,
+      "api_peak": 118192,
+      "polls": 841,
+      "allocations": 6,
+      "live_bytes": 0,
+      "live_files": 0
+    },
+    {
+      "expression": "solve(x^2=1,x)",
+      "heap_budget": 49152,
+      "status": 0,
+      "answer": "(-1,1)\n",
+      "engine_peak": 7887,
+      "api_peak": 120176,
+      "polls": 1957,
+      "allocations": 7,
+      "live_bytes": 0,
+      "live_files": 0
+    },
+    {
+      "expression": "solve((2*x+y+z-2,x-2*y+z-15/2,3*x+y-z+7/2),(x,y,z))",
+      "heap_budget": 49152,
+      "status": 0,
+      "answer": "(1/2,-2,3)\n",
+      "engine_peak": 9491,
+      "api_peak": 120176,
+      "polls": 2241,
+      "allocations": 7,
+      "live_bytes": 0,
+      "live_files": 0
+    },
+    {
+      "expression": "nsolve(cos(x)-x,x,0,1)",
+      "heap_budget": 49152,
+      "status": 0,
+      "answer": "0.7390851332\n",
+      "engine_peak": 6347,
+      "api_peak": 122240,
+      "polls": 1441,
+      "allocations": 267,
+      "live_bytes": 0,
+      "live_files": 0
+    },
+    {
+      "expression": "solve((x+y-3,2*x+2*y-6),(x,y))",
+      "heap_budget": 49152,
+      "status": 1,
+      "answer": "solve: underdetermined system",
+      "engine_peak": 7147,
+      "api_peak": 116208,
+      "polls": 751,
+      "allocations": 5,
+      "live_bytes": 0,
+      "live_files": 0
+    },
+    {
+      "expression": "solve((x*y-1,x+y-2),(x,y))",
+      "heap_budget": 49152,
+      "status": 1,
+      "answer": "solve: nonlinear system is not supported",
+      "engine_peak": 5887,
+      "api_peak": 114224,
+      "polls": 404,
+      "allocations": 4,
+      "live_bytes": 0,
+      "live_files": 0
+    },
+    {
+      "expression": "x=7\nsolve((x+y-3,2*x-y),(x,y))\nx",
+      "heap_budget": 49152,
+      "status": 0,
+      "answer": "(1,2)\n7\n",
+      "engine_peak": 8427,
+      "api_peak": 118192,
+      "polls": 858,
+      "allocations": 6,
+      "live_bytes": 0,
+      "live_files": 0
+    }
+  ],
+  "build_receipt_sha256": "41b70baedea960ba58f60805f6d62339806c5ab74b84ddcdbb4d09f232b6543e",
+  "arm_contract_sha256": "72267aa171f8b60413a62ccfb6d42aa9c49a00b5ac1b75c79d34528f14b523a3",
+  "host_contract_sha256": "5af3f958ca983525657708c3b862114ceb007d935ada8f613b254d8b26749a0e",
+  "original_os_execution": false,
+  "physical_hardware_execution": false,
+  "core_changes": false,
+  "limitations": [
+    "Exact scalar solve requires factorization into linear/quadratic factors; fails rather than dropping unresolved higher factors.",
+    "Systems require a unique solution and finite real constant coefficients; nonlinear and parametric systems explicitly fail.",
+    "nsolve requires an explicit continuous real function and ordered finite sign-changing bracket; returns one root only."
+  ]
+}

@@ -1,111 +1,109 @@
 # Aspex
 
-**在 HP 39gII 原厂操作系统中运行独立的 ARM 原生应用。**
+**在 HP 39gII 原厂操作系统内运行的常驻 ARM 应用环境。**
 
-[![CI](https://github.com/maxmixalex/aspex/actions/workflows/ci.yml/badge.svg)](https://github.com/maxmixalex/aspex/actions/workflows/ci.yml)
-[![许可证：MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![预览版 2.1.1](https://img.shields.io/badge/preview-2.1.1-blue.svg)](https://github.com/maxmixalex/aspex/releases)
+[English](README.md) · [快速开始](docs/zh-CN/quickstart.md) ·
+[Shell 手册](docs/zh-CN/manual.md) · [设置与语言](docs/zh-CN/settings.md) ·
+[文件与容量](docs/zh-CN/files.md)
 
-[English](README.md) · [快速入门](docs/zh-CN/quickstart.md) ·
-[用户手册](docs/zh-CN/manual.md) · [Windows](docs/zh-CN/windows.md) ·
-[SDK 教程](docs/zh-CN/hello-world.md) · [兼容性](docs/zh-CN/compatibility.md)
+![原厂系统模型中的 Aspex Shell 与三个独立应用](docs/media/3.1/overview.png)
 
-Aspex 应用会出现在原厂 **Apps Catalog** 中，与 HP 内置应用并列。安装独立的
-AXF 后，从 Apps 选择并启动，退出后返回计算器。GraphPad 提供原生绘图、擦除、
-撤销和页面保存；SDK 还支持标准 C `main`、内存分配及原厂系统文件服务。
+以上是实际 Rev19148 **原厂系统模型**的 LCD 状态，不是实体机照片。
+[源画面与验证范围](docs/media/3.1/README.md)。
 
-**当前状态：** 原生平台已在维护后的 **EmuGII + Rev 19148 ARM 固件**中运行。
-实体机 Bootstrap 安装、恢复及存储持久性仍在验证。已用持有者既有的 Python
-探测/备份后端，在 Rev 17818 实体机上读取身份、列出目录并备份原厂对象。
-新打包的 Windows Manager 尚未经实机 USB 验收，Rev 17818 原生适配也尚未完成。操作实体计算器前
-请先查看[支持范围](docs/zh-CN/compatibility.md)。
+从原厂 Apps 打开 **Aspex**，或按 **ALPHA + APPS**，进入内置文件 Shell。
+选中普通 `.axf` 文件即可运行应用；应用结束后返回同一个目录和选中项。
+Runtime 在整个会话期间保持常驻，在 Shell 主界面按 ON/C 返回原厂界面。
 
-**2.1.1 分发版**更新电脑端打包，保留已验收的 **Runtime 2.1.0**、Bootstrap 和应用。
-详见[维护版说明](docs/releases/2.1.1.md)。
+应用、资源和文档通过 USB 大容量存储复制。Shell 支持文件图标、多选、复制、
+移动、重命名、删除、新建目录、排序、详情和文本预览。应用私有数据按稳定 ID
+保存，移动或重命名 AXF 不改变其数据目录。
 
-## 实际运行
+**Aspex 3.1 正在完成最终验收。** 普通构建现已采用完整的分离 Core/Shell 配置，
+包括原厂字体、批量图形、计算任务、同步、原厂对象访问和只读硬件服务。
+设置中可选择简体中文或英语。[兼容性说明](docs/zh-CN/compatibility.md)列出
+仍需完成的实体机项目；原厂系统模型通过不等于实体安装和恢复已经通过。
 
-| 原厂 Apps Catalog | GraphPad 保存后的画布 |
-| --- | --- |
-| ![EmuGII 原厂目录中与 Function 等系统应用并列的 GraphPad 和 Hello World](docs/media/apps-catalog.png) | ![EmuGII 中 GraphPad 已保存的房屋草图和绘图界面](docs/media/graphpad.png) |
+## 3.1 的主要功能
 
-画面来自运行原厂 Rev 19148 操作系统的 EmuGII。录像完整展示从 Apps 打开
-GraphPad、画出房屋、保存并返回 Home。
+| 类别 | 功能 |
+|---|---|
+| 应用 | 独立 ARM 应用、文件 Shell、返回时恢复目录和选中项、应用私有数据 |
+| 数学 | 独立 Eigen CAS 应用，支持自然输入、结构化光标、精确与近似结果、矩阵、列表、变量、历史和会话保存 |
+| 高级数学 | 特征值与特征向量、复数多项式求根、已支持的特殊函数及一阶线性微分方程；各函数保留其文档说明的定义域和资源限制 |
+| 开发 | 独立 C/C++ SDK，提供图形、Unicode、自然数学编辑、原厂对象、计算线程与同步能力 |
+| 大型工作负载 | 显式分页数据和按需装卸的代码模块；小型数值工作集可直接留在 RAM 中，无需创建分页文件 |
+| 维护 | Windows Manager 提供安装更新、备份、继续已保存操作、完整卸载及原厂系统恢复入口 |
 
-![EmuGII 实际录屏：打开 GraphPad、绘图、保存及退出](docs/media/quick-tour.webp)
-
-[快速体验录像](docs/media/quick-tour.mp4) ·
-[安装应用](docs/media/installation.mp4) ·
-[保存与重启](docs/media/persistence.mp4) ·
-[2.1.0 验收结果](docs/acceptance/2.1.0.md)
+[CAS 界面指南](companions/eigen-cas/compact/PRODUCT-UI.md)说明当前分阶段加载的应用。
+CAS 引擎及完整对应源码按 GPL 单独发行。[分页指南](sdk/paged-memory.md#中文用法与边界)
+说明数据视图及其有效期；它不会把任意 C/C++ 指针自动变成透明虚拟内存。
 
 ## 开始使用
 
-- **体验原厂系统中的应用：** 阅读[模拟器指南](docs/zh-CN/emulator.md)和
-  [GraphPad 操作说明](docs/graphpad.md)。
-- **使用 Windows PC Manager：** 从[发布页面](https://github.com/maxmixalex/aspex/releases)
-  下载 Windows 产物，按 [Windows 指南](docs/zh-CN/windows.md)操作。包内包含 Python，
-  不需要 ARM 编译器。包检查、USB 对象备份及安装准备，与实体原生部署验收有明确区别。
-- **开发一个应用：** [Hello World 教程](docs/zh-CN/hello-world.md)完整介绍独立 C
-  源码、AXF 构建、安装及原厂 Apps 启动流程。
+在已安装匹配 Bootstrap 的环境中：
 
-公开下载包含 Aspex 自有组件及允许分发的依赖。HP 固件、集成固件和 NAND 状态需
-另行取得，不在源码仓库和公开发布包内。
+1. 打开 **Aspex**。真正首次缺盘时选择容量并确认创建；默认 **32 MiB**，
+   也可选择 16 MiB、64 MiB 或自定义整数 MiB。
+2. 按两次 **更多（More）**，进入 **磁盘 → USB 传输**。把 AXF 放到 `/Apps`，
+   公共资源放到 `/Resources`，文档放到 `/Documents`，随后在电脑安全弹出。
+3. 选中 AXF，按 **运行（Run）** 或 ENTER。应用退出后返回 Shell。
+4. 按 **更多 → 更多 → 设置**，或进入 **菜单 → 设置**，调整语言、容量显示及
+   默认排序。**保存**提交修改，**返回**放弃预览。
 
-## 项目提供什么
+状态栏可显示剩余容量、剩余百分比、可用／总量、两个独立容量条，或隐藏。
+磁盘信息分别显示 Aspex 卷和原系统存储的总量、已用、可用量；Aspex 容器已计入
+原系统占用，两组总量不能相加。[容量说明](docs/zh-CN/files.md)区分当前容器、
+历史容器、迁移备份与保留空间。
 
-| 组件 | 用途 |
-| --- | --- |
-| Bootstrap | 稳定的原厂入口、原生 App 对象和 Runtime 恢复 |
-| 独立 AXRT Runtime | 包验证、加载、生命周期、系统服务和 Catalog 管理 |
-| 独立 AXF 应用 | GUI 元数据、ARM 代码、能力声明及应用资源 |
-| C SDK | 图形、键盘、计时、内存、文件及基于 newlib 的标准 C 入口 |
-| PC Manager | 包检查、安装准备及原厂 USB 对象操作 |
-| EmuGII 维护补丁 | 可重建模型源码和原厂系统验收工具 |
+更新 Runtime 时选中 `.axrt` 并确认 **更新**，退出再进入 Aspex 后生效。
+普通文件卷和已保存设置独立于 Runtime 双槽。首次安装 Bootstrap 属于系统部署，
+支持版本和检查步骤见[部署指南](docs/zh-CN/deployment.md)。
 
-应用可以独立更新，不必为每个应用重新构建固件。禁用或移除 Runtime 时，保留
-应用、个人文件及 Bootstrap。彻底恢复纯原厂系统还需要迁移持久化原生对象，
-目前不属于自动、保留数据的卸载操作。
+## 按操作采集的画面
 
-2.1 预览版要求 Bootstrap ABI 1.1 与 Runtime 2.1。原有 2.0.3 环境还需更新
-对应 Bootstrap；已有 ABI 1.0–1.4 AXF 应用仍然兼容。
+![Shell、三个应用及返回原厂 Home 的实际模型画面](docs/media/3.1/shell-tour.gif)
 
-原厂 Apps 的 **SAVE** 创建具名工作区；**DELETE** 与包管理共同维护目录状态。
-应用级共享文件和工作区文件分别管理，Tally 演示两种范围。`ASPEX(id,a,b)` 继续供 HP PPL 调用。
-[用户手册](docs/zh-CN/manual.md)说明这些操作，以及对象备份和 SEND 的范围。
+按操作顺序选取真实模型截图，每幅固定停留 2.5 秒；不是实时录像或测得的帧率。
+[MP4 观看副本](docs/media/3.1/shell-tour.mp4) · [来源与重建方法](docs/media/3.1/README.md)。
 
-## 开发
+另见[诊断、显式分页与 Standard C 的实际画面](docs/media/3.1-diagnostics/README.md#中文)，
+分别来自独立验收的运行，保留各自的构建身份和适用范围。
+新增[中英文设置、Unicode 与容量画面](docs/media/3.1-settings/README.md)、
+[SDK 数学编辑与图形](docs/media/3.1-sdk/README.md)和
+[原厂数据归档复制](docs/media/3.1-archive/README.md)。
+[104 次启动／52 次工作负载](docs/acceptance/long-sequence-3.1.md)另有绑定实际时段的
+LCD 与分配审计；后续 Runtime 候选需单独验收。
+[Runtime 0x30106 上的 C++17 示例](docs/acceptance/cpp-30106.md#中文说明)也已在冷启动新进程中
+连续运行两次，并保留[真实 LCD 画面](docs/media/3.1-cpp/README.md)。这些历史画面保留
+原有构建身份。当前独立 SDK 重建与大型工作负载结果见
+[SDK 验证](docs/development/aspex-3.1-ci-sdk-qualification.md)和
+[原厂模型工作负载记录](docs/development/sdk-original-model-3.1.md)。
 
-当前构建环境使用受支持的 Linux 主机、Python 3.12 或更新版本、Poetry 2.x，以及
-固定版本的 ARM GCC/newlib。默认构建不需要 HP 固件。
+## 按任务查找文档
 
-```sh
-git clone https://github.com/maxmixalex/aspex.git
-cd aspex
-poetry sync
-poetry run python toolchain/install.py --download
-poetry run poe check
-```
+| 任务 | 文档 |
+|---|---|
+| 日常使用 | [快速开始](docs/zh-CN/quickstart.md)、[手册](docs/zh-CN/manual.md)、[设置](docs/zh-CN/settings.md) |
+| 管理文件与空间 | [文件与容量](docs/zh-CN/files.md)、[备份与恢复](docs/zh-CN/backup-recovery.md) |
+| 查看环境信息 | [系统信息与有界测试](docs/zh-CN/diagnostics.md) |
+| 使用 CAS 与自然数学 | [CAS 界面](companions/eigen-cas/compact/PRODUCT-UI.md)、[支持的运算及限制](companions/eigen-cas/compact/README.md) |
+| 在 Windows 读取和备份原厂计算器 | [只读 USB 流程](docs/zh-CN/windows-readonly.md)，包含 Rev 17818 的实际边界 |
+| 编写应用 | [C/C++ SDK 中文入口](sdk/README.zh-CN.md)、[可选服务](sdk/native-services.md)、[显式分页](sdk/paged-memory.md) |
+| 构建与维护 | [维护流程](docs/maintenance/README.zh-CN.md)、[架构](docs/zh-CN/architecture.md)、[技术参考](docs/development/README.md) |
+| 查看验证边界 | [验收记录](docs/acceptance.md)、[兼容性](docs/zh-CN/compatibility.md) |
 
-[全新检出构建指南](docs/building.md)列出系统依赖。统一检查入口运行 Ruff、格式
-检查、严格 mypy、unittest、Clang 分析、独立 ARM 构建、主机资源/事务检查及
-Catalog 回归。底层构建继续使用 Makefile。
+普通应用是独立 ARM 文件，正常分发采用一个 Aspex 入口及内置 Shell。
+SDK、ABI 与维护工具的详细约定集中在开发文档。
 
-维护源码位于 `bootstrap/`、`integration/`、`catalog/`、`runtime/`、`services/`、
-`sdk/`、`apps/` 和 `aspex_manager/`；`firmware/`、`emulator/`、`tools/` 保存已验证
-配置、依赖获取方式和可复现工具。[贡献指南](CONTRIBUTING.md)与
-[开发文档](docs/development/README.md)介绍工程契约；
-[2.1.0 验收记录](docs/acceptance/2.1.0.md)说明当前结果，
-[此前验收](docs/acceptance.md)保留已经建立的运行基础。
+## 历史版本与许可
 
-## 许可证与致谢
+[2.x 记录](docs/history/2.x/README.md)、[旧画面](docs/history/2.x/media/README.md)、
+[Windows 工具](docs/history/2.x/zh-CN/windows.md)和[旧模拟器包](docs/history/2.x/zh-CN/emulator.md)保留
+对应版本的工作流。其中的 Catalog、Files、完整 App 结构和媒体不作为当前 Shell
+的展示或新候选的验收证据。
 
-Aspex 自有源码保留原有 [MIT 许可证](LICENSE)。EmuGII/QEMU 修改保留上游 GPL
-条款；newlib、libgcc 和 InstallShield 解包辅助代码各有许可说明，见
-[THIRD-PARTY.md](THIRD-PARTY.md)。
-
-项目参考 [Ndless](https://github.com/ndless-nspire/Ndless)、
-[arTIfiCE](https://github.com/YvanTT/arTIfiCE) 和
-[HP-GCC / ARM Toolbox](https://sourceforge.net/projects/hpgcc/) 的架构与开发体验，
-基于 [EmuGII](https://github.com/ExistOS-Team/EmuGII) 和 [QEMU](https://www.qemu.org/)
-进行模拟。Aspex 是独立项目，与 HP 无隶属关系。
+Aspex 自有代码采用 [MIT 许可](LICENSE)。EmuGII/QEMU 修改继续遵守上游 GPL；
+newlib、libgcc 等依赖的声明见 [THIRD-PARTY.md](THIRD-PARTY.md)。公开包不包含
+HP 固件。Eigen CAS 二进制随附完整匹配的 GPL 源码及依赖声明。
+Aspex 是独立项目，与 HP 无隶属关系。

@@ -1,0 +1,36 @@
+{
+  "schema": "aspex.curated-actual-capture.v1",
+  "description": "Actual Files LCD during the complete Linux USB storage acceptance: file copies, volume-full test, remount checks, safe eject and original-system return",
+  "environment": "original Rev19148 ARM OS under maintained EmuGII",
+  "physical_device": false,
+  "runtime_version": "2.2.4",
+  "source_recording": "files224-acceptance-02-recording",
+  "source_session": "files224-acceptance-02-recording",
+  "largest_selected_frame_gap_seconds": 7.804502551000041,
+  "source_recording_sha256": "fc17a94b7884aaf6e7d7eba4834a7d9a5cf42a201482e2bc26b4b4dd6a301faf",
+  "original_recording_seconds": 203.05171529899962,
+  "selected_received_seconds": [
+    43.0,
+    199.0
+  ],
+  "source_frames_used": 741,
+  "first_frame_sha256": "3be3dde14396c7409f31e226025f5923b1fd354c40fa0cbe9bec3244f2b1ae6e",
+  "last_frame_sha256": "6bb7be2a22bb176b6efc45b0854edeff6725468f1e5018d3eabce058832e02a5",
+  "lcd_crop_xywh": [
+    32,
+    156,
+    512,
+    256
+  ],
+  "output_pixels": [
+    1024,
+    512
+  ],
+  "scale": "nearest-neighbour",
+  "speed": 1.0,
+  "cuts_within_segment": false,
+  "synthesized_interface_or_results": false,
+  "file": "usb-transfer-2.2.4.mp4",
+  "bytes": 130230,
+  "sha256": "09c86cdde2e3230cbba1fe2062469976846a6825eaefc625b5acacb2a7225a42"
+}

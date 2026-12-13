@@ -104,7 +104,7 @@ static void* dispatch(uint32_t operation, uint32_t argument) {
   state.operation = operation;
   state.argument = argument;
   void* arguments[] = {&operation, &argument};
-  return aspex_dispatch(2, arguments, 2);
+  return aspex_dispatch(2, arguments, 2, 0);
 }
 int main(void) {
   const uint32_t operations[] = {AXL_SEAL, AXL_REMOVE, AXL_DISABLE, AXL_ENABLE};

@@ -1,0 +1,148 @@
+{
+  "schema": "aspex.cas.rule-file-policy-evidence.v1",
+  "date": "2026-12-09",
+  "evidence": "original OS Rev19148 on pinned ARM926 model",
+  "physical_device": false,
+  "runtime_version": "0x30125",
+  "runtime_sha256": "4d6dd8a42b8e09466cfadc9dcafea75b39234b8e2025312703f380e324433e39",
+  "same_initial_seed": true,
+  "expression": "integral(sin(x),x)",
+  "answer": "-cos(x)",
+  "stack_bytes": 16384,
+  "evaluator_quota_bytes": 32768,
+  "same_engine_sha256": "b3c9eac5172a8c3a1bc607faf5dea82326cf468706001a2e4be993b8090520f3",
+  "same_ui_sha256": "711b54e46aadf5fe2b16857dbc5676db4ea3d34d040c7f532200e2f7dbc23353",
+  "identical_resource_count": 21,
+  "rule_reads": 96,
+  "rule_bytes": 6721,
+  "same_rule_resource_sha256": "92c8a70eb5fd68248467ec029956cf81138ffe85e73a7bf7facc99b817b12a4d",
+  "sole_guest_source_change": "compact/supervisor.c rule callback policy",
+  "reference_source_archive_sha256": "6c2ece4014744806e3c3349177add9e5b89e1087e2252631d78bac865c61dd8b",
+  "production_source_archive_sha256": "0574c1255c547b5161414f3b220d6a9b6031ac2ce494642f38e8cccf773a9428",
+  "clock": "QEMU virtual-clock DIGCTL microseconds; no icount",
+  "host_scheduling_controlled": false,
+  "paired_guest_microseconds": [
+    {
+      "iteration": 1,
+      "reference": 7609699,
+      "production": 3265351
+    },
+    {
+      "iteration": 2,
+      "reference": 7277109,
+      "production": 3194782
+    },
+    {
+      "iteration": 3,
+      "reference": 7022293,
+      "production": 3520999
+    }
+  ],
+  "variants": {
+    "reference": {
+      "application_sha256": "a2cb17c0f7ab52d41e185357daba53811fd72fef330f6c4d28b4db0ad8a5cd42",
+      "supervisor_allocation_bytes": 40535,
+      "supervisor_request_ceiling_pages": 10,
+      "engine_allocation_bytes": 100431,
+      "completed_commands": 53,
+      "iterations": 3,
+      "normal_off": true,
+      "original_hid": true,
+      "file_api_calls_per_iteration": {
+        "open": 96,
+        "size": 96,
+        "seek": 96,
+        "read": 96,
+        "close": 96
+      },
+      "rule_callback_records_per_iteration": 97,
+      "evaluator_reported_peak_bytes": 10753,
+      "evaluator_live_bytes_at_return": 0,
+      "engine_scope_bytes_at_return": 100431,
+      "engine_files_at_return": 0,
+      "interval_ledgers_each_iteration": {
+        "api_payloads": {
+          "initial_observed_live_requested_bytes": 100431,
+          "peak_observed_live_requested_bytes": 112877,
+          "final_observed_live_requested_bytes": 100431,
+          "successful_allocations": 5,
+          "matched_releases": 5,
+          "failed_requests": 0
+        },
+        "stock_requests": {
+          "initial_observed_live_requested_bytes": 202233,
+          "peak_observed_live_requested_bytes": 215375,
+          "final_observed_live_requested_bytes": 202233,
+          "successful_allocations": 293,
+          "matched_releases": 293,
+          "failed_requests": 0
+        }
+      },
+      "raw_record_count": 2382858,
+      "independent_audit_sha256": "eb5288e1ca564e979b6163a623bc8664cf409fdf5dcab93520ab8718c4a32280",
+      "independent_memory_audit_sha256": "b6af31e147be21b32200bfdab06ffb019172703c7f87a152794d6ef26d34ffb2"
+    },
+    "production": {
+      "application_sha256": "0ccc290de768a19c5053d1b549568e408ac57b849d8f605bcf63a70243b68de8",
+      "supervisor_allocation_bytes": 40559,
+      "supervisor_request_ceiling_pages": 10,
+      "engine_allocation_bytes": 100431,
+      "completed_commands": 53,
+      "iterations": 3,
+      "normal_off": true,
+      "original_hid": true,
+      "file_api_calls_per_iteration": {
+        "open": 1,
+        "size": 1,
+        "seek": 0,
+        "read": 96,
+        "close": 1
+      },
+      "rule_callback_records_per_iteration": 97,
+      "evaluator_reported_peak_bytes": 10753,
+      "evaluator_live_bytes_at_return": 0,
+      "engine_scope_bytes_at_return": 100431,
+      "engine_files_at_return": 0,
+      "interval_ledgers_each_iteration": {
+        "api_payloads": {
+          "initial_observed_live_requested_bytes": 100431,
+          "peak_observed_live_requested_bytes": 112877,
+          "final_observed_live_requested_bytes": 100431,
+          "successful_allocations": 5,
+          "matched_releases": 5,
+          "failed_requests": 0
+        },
+        "stock_requests": {
+          "initial_observed_live_requested_bytes": 202257,
+          "peak_observed_live_requested_bytes": 214887,
+          "final_observed_live_requested_bytes": 202257,
+          "successful_allocations": 8,
+          "matched_releases": 8,
+          "failed_requests": 0
+        }
+      },
+      "raw_record_count": 1586212,
+      "independent_audit_sha256": "e5bbd418333b9e4b7fc83cebc3d78c64edd682013e803ec6f22b958cf1062506",
+      "independent_memory_audit_sha256": "044a533f94b53f8484ea660bd784984e346503bade9d9351866266557c7e285c"
+    }
+  },
+  "observer_revision": {
+    "earlier_production_attempt_failed_in_host": true,
+    "failed_trial_excluded": true,
+    "failure": "Repeated overlay-unload entry attempted a second watch retirement before the base repeat check.",
+    "new_guard_positive_checks": 2,
+    "new_guard_negative_checks": 37,
+    "rule_io_negative_or_exclusion_checks": 46,
+    "guard_observed_in_completed_production_trial": false,
+    "timing_helpers_unchanged": true,
+    "old_failed_second_full_registers_available": false
+  },
+  "paired_private_audit_sha256": "73e3fb89761d958a1ca726a75fb58dcf672b9cd73df0ccf14553757438aef1d0",
+  "limits": [
+    "Three serial within-session observations per variant; no distribution or significance claim.",
+    "Virtual elapsed time can vary with host scheduling; no physical-device or deterministic-instruction timing claim.",
+    "Engine physical-pool sampling disabled during measured intervals; requested-byte ledgers are not physical RAM peaks.",
+    "API payload and stock request ledgers overlap and must not be added.",
+    "Historical Core23 measurements and later Core/UI builds are outside this comparison."
+  ]
+}

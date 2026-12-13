@@ -31,3 +31,15 @@ The retained physical-input reference ELF SHA-256 is
 `0a375a1bae7f00d076c39489b2dd314e18f38ec7e6922c54d15be0c24201a7f6`.
 Its build and execution evidence are preserved outside the source repository.
 No binary or complete third-party source archive is distributed in this tree.
+
+## NAND page programming
+
+The current `nand-program-bits-v5` model applies NAND bitwise programming to
+both data and spare bytes: a page program cannot restore zero bits to one.
+An explicit block erase is required before rewriting a system replica. This
+corrects the earlier model's ordinary-memory overwrite behavior. Retained
+older ELF execution does not validate this constraint.
+
+The model still stores decoded data/OOB and does not simulate physical ECC8
+parity or partial-program limits. A passing model write is not physical NAND
+acceptance; real-device erase, program and independent readback are required.

@@ -15,16 +15,17 @@ from pathlib import Path
 from typing import TypedDict, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from runtime.tools.icons import Icon, icon_source, resolve_icon
 from tools.arm_image import read_arm_image
-from tools.json_data import int_value, load_object, object_value, str_value
+from tools.json_data import int_value, load_object, str_value
 
 MAGIC = b"AXF5APP\0"
 FORMAT = 2
 HEADER_BYTES = 128
 ARCH = 0x00050926
-ABI = CORE = 0x00010005
+ABI = CORE = 0x00010008
 PLATFORM = 0x36435841
-CAPS = 16383
+CAPS = 262143
 # This is the signed byte-count representation exposed by the stock OS and
 # command transport, not a RAM/storage quota. The OS allocator decides fit.
 MAX_FILE = 0x7FFFFFFF
@@ -54,14 +55,8 @@ WORD = struct.Struct("<I")
 TLV = struct.Struct("<HHI")
 # Runtime-owned Catalog workspace state must never arrive in an AXF package.
 WORKSPACE_TAG = 0xA501
+PACKAGE_TAG = 0xA502
 assert HEADER.size == HEADER_BYTES
-
-
-class Icon(TypedDict):
-    width: int
-    height: int
-    format: int
-    data_hex: str
 
 
 class HeaderFields(TypedDict):
@@ -128,7 +123,9 @@ def decode_metadata(raw: bytes) -> dict[int, str | Icon]:
         value = raw[offset:end]
         require(not any(raw[end:padded]), "metadata padding")
         require(flags == 0, "unsupported mandatory metadata flags")
-        require(kind != WORKSPACE_TAG, "workspace metadata is reserved for the Catalog")
+        require(
+            kind not in (WORKSPACE_TAG, PACKAGE_TAG), "private metadata is reserved for the Catalog"
+        )
         if kind in (1, 2, 3):
             require(kind not in result, "duplicate metadata field")
             if kind in (1, 2):
@@ -147,7 +144,7 @@ def decode_metadata(raw: bytes) -> dict[int, str | Icon]:
     return result
 
 
-def encode_metadata(manifest: Mapping[str, object]) -> bytes:
+def encode_metadata(manifest: Mapping[str, object], *, base_dir: Path | None = None) -> bytes:
     chunks: list[bytes] = []
 
     def put(kind: int, value: bytes) -> None:
@@ -159,7 +156,7 @@ def encode_metadata(manifest: Mapping[str, object]) -> bytes:
     if "description" in manifest:
         put(2, str_value(manifest["description"], "description").encode("utf-8"))
     if "icon" in manifest:
-        icon = object_value(manifest["icon"], "icon")
+        icon = resolve_icon(manifest["icon"], base_dir)
         put(
             3,
             struct.pack(
@@ -281,13 +278,22 @@ def parse(
     )
 
 
-def pack_elf(source: Path, destination: Path, manifest: Mapping[str, object]) -> dict[str, object]:
-    image = read_arm_image(source)
+def pack_elf(
+    source: Path,
+    destination: Path,
+    manifest: Mapping[str, object],
+    *,
+    base_dir: Path | None = None,
+    instruction_set: str = "arm",
+) -> dict[str, object]:
+    # Experimental profiles require a caller's explicit opt-in. The ordinary
+    # CLI and all existing builders retain the ARM-only default.
+    image = read_arm_image(source, instruction_set=instruction_set)
     payload, entry, relocs = image["payload"], image["entry"], image["relocations"]
     name = str_value(manifest["name"], "name").encode("ascii")
     require(1 <= len(name) <= 31 and all(32 <= c <= 126 for c in name), "manifest name")
     version = int_value(manifest.get("format_version", FORMAT), "format_version")
-    metadata = encode_metadata(manifest) if version == 2 else b""
+    metadata = encode_metadata(manifest, base_dir=base_dir) if version == 2 else b""
     kind = manifest.get("entry_kind", 0)
     if isinstance(kind, str):
         kind = {"legacy": 0, "gui": 1}[kind]
@@ -334,12 +340,19 @@ def pack_elf(source: Path, destination: Path, manifest: Mapping[str, object]) ->
     WORD.pack_into(blob, 84, checksum(blob))
     app = parse(blob)
     destination.write_bytes(blob)
-    return {
+    record: dict[str, object] = {
         **app.inspect(),
         "elf_bytes": image["elf_bytes"],
         "elf_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
         "elf_relocations_by_type": image["relocation_kinds"],
     }
+    if instruction_set != "arm":
+        record["instruction_set"] = image["instruction_set"]
+        record["veneer_literal_relocations"] = image["veneer_relocations"]
+    icon_path = icon_source(manifest["icon"], base_dir) if "icon" in manifest else None
+    if icon_path is not None:
+        record["icon_source_sha256"] = hashlib.sha256(icon_path.read_bytes()).hexdigest()
+    return record
 
 
 def main() -> None:
@@ -356,7 +369,12 @@ def main() -> None:
         result = (
             parse(args.file.read_bytes()).inspect()
             if args.command == "verify"
-            else pack_elf(args.elf, args.destination, load_object(args.manifest))
+            else pack_elf(
+                args.elf,
+                args.destination,
+                load_object(args.manifest),
+                base_dir=args.manifest.resolve().parent,
+            )
         )
     except (ValueError, TypeError, KeyError, UnicodeError, struct.error) as error:
         parser.exit(2, f"AXF reject: {error}\n")

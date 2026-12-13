@@ -1,0 +1,532 @@
+{
+  "phase_version": "0x10006",
+  "original_os_execution": false,
+  "physical_hardware_execution": false,
+  "provenance": "Keys executed by the production UI through check_ui.py synthetic public API. Answers are mathematical expectations for the independent real-engine/model acceptance; no LCD is manufactured.",
+  "initial_state": {
+    "function_mode": 0,
+    "natural": 1,
+    "input_flags": 0,
+    "variables": "unbound x"
+  },
+  "key_codes": {
+    "F1": 0,
+    "F2": 1,
+    "F3": 2,
+    "F4": 3,
+    "F5": 4,
+    "F6": 5,
+    "Up": 9,
+    "Right": 10,
+    "Left": 14,
+    "Down": 15,
+    "Vars": 16,
+    "Math": 17,
+    "Alpha": 36,
+    "Shift": 41,
+    "On/C": 46,
+    "Enter": 50
+  },
+  "cases": [
+    {
+      "name": "fraction",
+      "keys": [
+        46,
+        42,
+        30,
+        44,
+        10,
+        45,
+        42,
+        30,
+        39,
+        0
+      ],
+      "cas_source": "((1)/(3))+((1)/(6))",
+      "expected_answer": "1/2",
+      "cursor_field": "6",
+      "cursor_offset": 1,
+      "outside_structure": false,
+      "input_natural_after": true
+    },
+    {
+      "name": "fraction-exponent",
+      "keys": [
+        46,
+        43,
+        27,
+        42,
+        30,
+        43,
+        0
+      ],
+      "cas_source": "((2)^(((1)/(2))))",
+      "expected_answer": "2^(1/2)",
+      "cursor_field": "2",
+      "cursor_offset": 1,
+      "outside_structure": false,
+      "input_natural_after": true
+    },
+    {
+      "name": "cube-root",
+      "keys": [
+        46,
+        33,
+        41,
+        27,
+        44,
+        0
+      ],
+      "cas_source": "((8)^(1/(3)))",
+      "expected_answer": "2",
+      "cursor_field": "3",
+      "cursor_offset": 1,
+      "outside_structure": false,
+      "input_natural_after": true
+    },
+    {
+      "name": "bounded-integral",
+      "keys": [
+        46,
+        36,
+        42,
+        1,
+        15,
+        15,
+        15,
+        15,
+        0,
+        47,
+        10,
+        42,
+        10,
+        36,
+        42,
+        0
+      ],
+      "cas_source": "defint(x,x,0,1)",
+      "expected_answer": "1/2",
+      "cursor_field": "x",
+      "cursor_offset": 1,
+      "outside_structure": false,
+      "input_natural_after": true
+    },
+    {
+      "name": "composite-second-derivative",
+      "keys": [
+        46,
+        36,
+        42,
+        26,
+        21,
+        41,
+        9,
+        41,
+        9,
+        41,
+        9,
+        41,
+        9,
+        1,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        0,
+        36,
+        42,
+        10,
+        10,
+        2,
+        43,
+        0
+      ],
+      "cas_source": "d(sin(((x)^(2))),x,2)",
+      "expected_answer": "2 cos(x^2) - 4 x^2 sin(x^2)",
+      "cursor_field": "2",
+      "cursor_offset": 1,
+      "outside_structure": false,
+      "input_natural_after": true
+    },
+    {
+      "name": "rational-limit",
+      "keys": [
+        46,
+        36,
+        42,
+        26,
+        40,
+        42,
+        41,
+        9,
+        41,
+        9,
+        41,
+        9,
+        30,
+        36,
+        42,
+        40,
+        42,
+        10,
+        1,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        0,
+        36,
+        42,
+        10,
+        42,
+        0
+      ],
+      "cas_source": "limit(((((x)^(2))-1)/(x-1)),x,1,0)",
+      "expected_answer": "2",
+      "cursor_field": "1",
+      "cursor_offset": 1,
+      "outside_structure": false,
+      "input_natural_after": true
+    },
+    {
+      "name": "factorial-200",
+      "keys": [
+        46,
+        3,
+        9,
+        0,
+        46,
+        43,
+        47,
+        47,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        1,
+        0
+      ],
+      "cas_source": "200!",
+      "expected_answer": "788657867364790503552363213932185062295135977687173263294742533244359449963403342920304284011984623904177212138919638830257642790242637105061926624952829931113462857270763317237396988943922445621451664240254033291864131227428294853277524242407573903240321257405579568660226031904170324062351700858796178922222789623703897374720000000000000000000000000000000000000000000000000",
+      "cursor_field": "!",
+      "cursor_offset": 1,
+      "outside_structure": false,
+      "input_natural_after": false,
+      "cursor_source_offset": 4
+    },
+    {
+      "name": "sum",
+      "keys": [
+        46,
+        36,
+        42,
+        1,
+        15,
+        15,
+        15,
+        15,
+        15,
+        0,
+        42,
+        10,
+        44,
+        10,
+        36,
+        42,
+        0
+      ],
+      "cas_source": "sum(x,1,3,x)",
+      "expected_answer": "6",
+      "cursor_field": "x",
+      "cursor_offset": 1,
+      "outside_structure": false,
+      "input_natural_after": true
+    },
+    {
+      "name": "product",
+      "keys": [
+        46,
+        36,
+        42,
+        1,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        0,
+        42,
+        10,
+        37,
+        10,
+        36,
+        42,
+        0
+      ],
+      "cas_source": "product(x,1,4,x)",
+      "expected_answer": "24",
+      "cursor_field": "x",
+      "cursor_offset": 1,
+      "outside_structure": false,
+      "input_natural_after": true
+    },
+    {
+      "name": "matrix-cell-edit",
+      "keys": [
+        46,
+        42,
+        1,
+        15,
+        15,
+        15,
+        0,
+        43,
+        10,
+        44,
+        10,
+        37,
+        9,
+        2,
+        34,
+        0
+      ],
+      "cas_source": "((1,9),(3,4))",
+      "expected_answer": "((1,9),(3,4))",
+      "cursor_field": "9",
+      "cursor_offset": 1,
+      "outside_structure": false,
+      "input_natural_after": true
+    },
+    {
+      "name": "solve-equation",
+      "keys": [
+        46,
+        36,
+        42,
+        26,
+        40,
+        42,
+        41,
+        9,
+        41,
+        9,
+        41,
+        9,
+        1,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        15,
+        0,
+        47,
+        10,
+        17,
+        15,
+        15,
+        15,
+        0,
+        36,
+        42,
+        0
+      ],
+      "cas_source": "solve(((((x)^(2))-1)-(0)),x)",
+      "expected_answer": "(-1,1)",
+      "cursor_field": "x",
+      "cursor_offset": 1,
+      "outside_structure": false,
+      "input_natural_after": true
+    }
+  ],
+  "flows": [
+    {
+      "name": "exact-decimal-toggle",
+      "after": "fraction",
+      "steps": [
+        {
+          "keys": [
+            41,
+            15,
+            0
+          ],
+          "answer": "0.5",
+          "evaluation_mode": 3,
+          "answer_approximate": 1,
+          "session_last": "last=quote(1/2)\n"
+        },
+        {
+          "keys": [
+            0
+          ],
+          "answer": "1/2",
+          "evaluation_mode": 2,
+          "answer_approximate": 0
+        }
+      ],
+      "preserves": [
+        "expression",
+        "complete exact Ans",
+        "history count"
+      ]
+    },
+    {
+      "name": "shift-enter-approximate",
+      "after": "fraction",
+      "steps": [
+        {
+          "keys": [
+            41,
+            50
+          ],
+          "answer": "0.5",
+          "evaluation_mode": 1,
+          "session_last": "last=quote(1/2)\n"
+        }
+      ]
+    },
+    {
+      "name": "complete-factorial-reuse",
+      "after": "factorial-200",
+      "steps": [
+        {
+          "keys": [
+            41,
+            15,
+            15
+          ],
+          "answer_page": 1
+        },
+        {
+          "keys": [
+            1
+          ],
+          "expression": "788657867364790503552363213932185062295135977687173263294742533244359449963403342920304284011984623904177212138919638830257642790242637105061926624952829931113462857270763317237396988943922445621451664240254033291864131227428294853277524242407573903240321257405579568660226031904170324062351700858796178922222789623703897374720000000000000000000000000000000000000000000000000",
+          "cursor": 375,
+          "function_mode": 0
+        }
+      ],
+      "note": "The full 375-digit source is reused irrespective of the visible page."
+    },
+    {
+      "name": "history",
+      "after": "successful calculations, Calculate mode",
+      "steps": [
+        {
+          "keys": [
+            3,
+            15,
+            15,
+            15,
+            15,
+            0
+          ],
+          "function_mode": 4,
+          "preview": "complete saved input and answer rendered in 2D"
+        },
+        {
+          "keys": [
+            9,
+            1
+          ],
+          "effect": "Recall preceding complete calculation; current variables unchanged"
+        }
+      ],
+      "restore_variables_instead": [
+        9,
+        2
+      ]
+    },
+    {
+      "name": "new-use-delete-variable",
+      "initial": "no user variables; existing protected Ans is optional",
+      "steps": [
+        {
+          "keys": [
+            16,
+            3,
+            39,
+            50
+          ],
+          "expression": "a=6",
+          "answer": "",
+          "session_contains": "a=quote(6)\n"
+        },
+        {
+          "keys": [
+            46,
+            16,
+            0,
+            50
+          ],
+          "expression": "a",
+          "answer": "6"
+        },
+        {
+          "keys": [
+            16,
+            2,
+            0,
+            5
+          ],
+          "effect": "Only a definition removed; last=quote(6) preserved"
+        }
+      ]
+    }
+  ]
+}
