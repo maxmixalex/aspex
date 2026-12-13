@@ -2,10 +2,18 @@
 #ifndef EIGEN_COMPACT_BESSEL_H
 #define EIGEN_COMPACT_BESSEL_H
 #include <stdint.h>
-#define CAS_BESSEL_VERSION 0x00010000u
+#define CAS_BESSEL_VERSION 0x00010002u
 #define CAS_BESSEL_CACHE 8u
 #define CAS_BESSEL_NEED_SCALAR 1
-enum cas_bessel_kind { CAS_BESSEL_JN, CAS_BESSEL_YN };
+enum cas_bessel_kind {
+  CAS_BESSEL_JN,
+  CAS_BESSEL_YN,
+  CAS_BESSEL_BASE_J0,
+  CAS_BESSEL_BASE_J1,
+  CAS_BESSEL_BASE_Y0,
+  CAS_BESSEL_BASE_Y1,
+  CAS_BESSEL_TGAMMA
+};
 enum cas_bessel_dependency {
   CAS_BESSEL_J0,
   CAS_BESSEL_J1,
@@ -15,6 +23,7 @@ enum cas_bessel_dependency {
   CAS_BESSEL_SIN,
   CAS_BESSEL_COS,
   CAS_BESSEL_SQRT,
+  CAS_BESSEL_EXP,
   CAS_BESSEL_DEPENDENCIES
 };
 struct cas_bessel_value {

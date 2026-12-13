@@ -26,6 +26,7 @@ static const struct cas_view* locale_unchanged;
 static const char* locale_result_label;
 static const char* locale_status_label;
 static unsigned locale_raw_checks, locale_result_calls, locale_status_calls;
+static unsigned locale_result_top;
 static ax_u32 preferred_language;
 static unsigned objects_enabled, original_reads, original_lazy;
 static unsigned home_enabled;
@@ -77,6 +78,13 @@ static ax_u32 wait_key(ax_u32 timeout) {
     assert(
         !memcmp(running_view->message, locale_unchanged->message, sizeof(running_view->message)));
     ++locale_raw_checks;
+  }
+  if (locale_result_label) {
+    /* A native-font test marker must survive the mono flush and present. */
+    assert(raster[locale_result_top][8] == 85);
+    assert(!memcmp(running_view->answer, locale_unchanged->answer, sizeof(running_view->answer)));
+    assert(
+        !memcmp(running_view->message, locale_unchanged->message, sizeof(running_view->message)));
   }
   if (variables_repaint_probe && key_at == 1) {
     for (unsigned y = 0; y < 127; ++y)
@@ -175,6 +183,11 @@ static ax_status native_draw(void* context, const char* value, ax_u32 bytes,
     assert(rect->x == 8 && (rect->y == 37 || rect->y == 51) && rect->width == 240);
     assert(!measure(context, value, bytes, style, rect->width, &metrics));
     assert(metrics.advance <= rect->width); /* Complete translation, without ellipsis. */
+    /* This is an ordering marker, not a fabricated native glyph. The next
+     * mono frame must erase it before the native overlay is drawn again. */
+    locale_result_top = (unsigned)rect->y;
+    assert(raster[locale_result_top][8] == 255);
+    raster[locale_result_top][8] = 85;
     ++locale_result_calls;
   }
   if (locale_status_label && !strcmp(value, locale_status_label))
@@ -1113,6 +1126,30 @@ static void localized_engine_messages(void) {
       locale_unchanged = NULL;
       locale_status_label = NULL;
     }
+  }
+  /* A second frame in the same overlay must clear native pixels absent from
+   * the mono diff. Exercise both result bands without modifying wire data. */
+  native_fonts = 2;
+  information_shape = 0;
+  for (unsigned natural = 0; natural < 2; ++natural) {
+    struct cas_view value = fresh();
+    value.natural = natural;
+    value.result_text = value.error_active = 1;
+    locale_text(value.answer, sizeof(value.answer), "numeric resource unavailable");
+    /* Right clears the status by contract. Start it empty so all raw bytes,
+     * including the canary tail, must remain unchanged across that key. */
+    locale_text(value.message, sizeof(value.message), "");
+    struct cas_view unchanged = value;
+    locale_unchanged = &unchanged;
+    locale_result_label = "数值运算资源不可用";
+    const ax_u32 repaint[] = {AX_KEY_RIGHT, AX_KEY_F5};
+    unsigned calls = locale_result_calls;
+    assert(run(&value, repaint, 2) == CAS_UI_SAVE);
+    assert(locale_result_calls == calls + 2);
+    assert(!memcmp(value.answer, unchanged.answer, sizeof(value.answer)));
+    assert(!memcmp(value.message, unchanged.message, sizeof(value.message)));
+    locale_unchanged = NULL;
+    locale_result_label = NULL;
   }
   native_fonts = information_shape = preferred_language = 0;
 }

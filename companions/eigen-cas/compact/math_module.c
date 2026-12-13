@@ -3,9 +3,6 @@
  * returns the binary64 value before its code or constants are unloaded. */
 #include <math.h>
 #include <stdint.h>
-#ifdef CAS_MATH_INTERNAL_UNARY
-extern double CAS_MATH_FUNCTION(double);
-#endif
 static int error_number;
 int* __errno(void) {
   return &error_number;

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * Preserve the pinned newlib Jn/Yn arithmetic. Missing scalar dependencies
+ * Preserve the pinned newlib Jn/Yn and Gamma arithmetic. Missing scalar dependencies
  * return to the current entry's live jump frame; no frame escapes the leaf. */
 #include "bessel.h"
 #include <math.h>
@@ -16,6 +16,9 @@ _Unwind_Reason_Code __aeabi_unwind_cpp_pr0(_Unwind_State state, _Unwind_Control_
   (void)context;
   return _URC_FAILURE;
 }
+#endif
+#ifdef CAS_BESSEL_BASE_FUNCTION
+extern double CAS_BESSEL_BASE_FUNCTION(double);
 #endif
 static struct cas_bessel_request* active;
 static jmp_buf* escape;
@@ -47,20 +50,27 @@ SCALAR(log, CAS_BESSEL_LOG)
 SCALAR(sin, CAS_BESSEL_SIN)
 SCALAR(cos, CAS_BESSEL_COS)
 SCALAR(sqrt, CAS_BESSEL_SQRT)
+SCALAR(exp, CAS_BESSEL_EXP)
 
 int32_t cas_bessel_entry(struct cas_bessel_request* request) {
-#if CAS_BESSEL_IS_YN
-  const uint32_t kind = CAS_BESSEL_YN;
-#else
-  const uint32_t kind = CAS_BESSEL_JN;
-#endif
+  const uint32_t kind = CAS_BESSEL_KIND;
   if (active || escape || !request || request->version != CAS_BESSEL_VERSION ||
       request->bytes != sizeof(*request) || request->kind != kind || request->reserved ||
-      request->cache_count > CAS_BESSEL_CACHE || !isfinite(request->argument) ||
-      !(request->order >= -4096 && request->order <= 4096) || request->order != (int)request->order)
+      request->cache_count > CAS_BESSEL_CACHE || !isfinite(request->argument))
     return -1;
+#ifdef CAS_BESSEL_BASE_FUNCTION
+  if (request->order != 0)
+    return -1;
+#else
+  if (!(request->order >= -4096 && request->order <= 4096) || request->order != (int)request->order)
+    return -1;
+#endif
   for (uint32_t i = 0; i < request->cache_count; ++i) {
-    if (request->cache[i].dependency >= CAS_BESSEL_DEPENDENCIES || request->cache[i].reserved)
+    if (request->cache[i].dependency >= CAS_BESSEL_DEPENDENCIES || request->cache[i].reserved ||
+        (kind >= CAS_BESSEL_BASE_J0 && request->cache[i].dependency < CAS_BESSEL_LOG) ||
+        (kind == CAS_BESSEL_TGAMMA && request->cache[i].dependency != CAS_BESSEL_LOG &&
+         request->cache[i].dependency != CAS_BESSEL_EXP) ||
+        (kind != CAS_BESSEL_TGAMMA && request->cache[i].dependency == CAS_BESSEL_EXP))
       return -1;
     for (uint32_t j = 0; j < i; ++j)
       if (request->cache[i].dependency == request->cache[j].dependency &&
@@ -74,7 +84,9 @@ int32_t cas_bessel_entry(struct cas_bessel_request* request) {
   escape = &frame;
   int needed = 0;
   if (setjmp(frame) == 0) {
-#if CAS_BESSEL_IS_YN
+#ifdef CAS_BESSEL_BASE_FUNCTION
+    request->result = CAS_BESSEL_BASE_FUNCTION(request->argument);
+#elif CAS_BESSEL_IS_YN
     request->result = yn((int)request->order, request->argument);
 #else
     request->result = jn((int)request->order, request->argument);

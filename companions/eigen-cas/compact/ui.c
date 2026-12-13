@@ -960,15 +960,14 @@ static const char* result_error_message(void) {
       return label(errors[i].english, errors[i].chinese);
   return NULL;
 }
-static void draw_result(void) {
+static void draw_result(const char* failure) {
   result_pages = result_can_2d = 0;
   if (picker() || view->function_mode == 6 || result_empty())
     return;
-  const char* failure = result_error_message();
-  if (failure && strcmp(failure, view->answer)) {
+  if (failure) {
     result_pages = 1;
     view->answer_page = 0;
-    chrome_text(8, result_top(), 240, failure, AX_LCD_BLACK);
+    /* Native text belongs to the chrome pass, after the mono canvas flush. */
     return;
   }
   /* English and unavailable native fonts retain complete literal pagination. */
@@ -1270,7 +1269,7 @@ static void draw_status(void) {
     chrome_text(4, 102, 248, hint, AX_LCD_DARK);
   }
 }
-static void draw_chrome(void) {
+static void draw_chrome(const char* failure) {
   axui_header(&chrome, "Eigen CAS");
   chrome_text(168, 0, 84,
               home_open        ? label("Send to Home", "发送到主页")
@@ -1409,7 +1408,8 @@ static void draw_chrome(void) {
     chrome_text(8, result_top() + (result_height() - 12) / 2, 240,
                 label("Enter: exact   Shift Enter: decimal", "确认：精确值；Shift确认：小数"),
                 AX_LCD_DARK);
-  }
+  } else if (failure)
+    chrome_text(8, result_top(), 240, failure, AX_LCD_BLACK);
   draw_status();
   const char* keys[6] = {
       view->function_mode == 2
@@ -1436,6 +1436,9 @@ static void draw_chrome(void) {
   axui_softkeys(&chrome, keys);
 }
 static void draw(void) {
+  const char* failure = result_error_message();
+  if (failure && !strcmp(failure, view->answer))
+    failure = NULL; /* English and missing native fonts use the mono result. */
   int height = input_height();
   /* Chrome is painted after the mono canvas. Moving the Result band must
    * erase its old gray/text pixels, including unchanged canvas whitespace. */
@@ -1454,17 +1457,17 @@ static void draw(void) {
     else if (!picker()) {
       draw_input();
       axg_fill(&canvas, (struct axg_rect){8, result_top() - 1, 240, 1}, 255);
-      draw_result();
+      draw_result(failure);
     }
   }
   flush_canvas();
   if (display_failed)
     return;
-  draw_chrome();
-  /* Native-font lists and placeholders overlap the mono canvas. Repaint the
-   * next frame completely so leaving them cannot retain gray or text pixels. */
+  draw_chrome(failure);
+  /* Native-font results, lists and placeholders overlap the mono canvas.
+   * Repaint the next frame so leaving them cannot retain gray or text pixels. */
   if (tools_open || objects_open || variables_open || workspace_open || home_open || picker() ||
-      view->function_mode == 6 || result_empty())
+      view->function_mode == 6 || result_empty() || failure)
     previous_valid = 0;
   if (chrome.status) {
     display_failed = 1;

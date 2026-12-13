@@ -168,7 +168,18 @@ def inspect_companion(
             if operation is None:
                 raise ValueError("Invalid CAS operation ABI")
             leaves.append("math-" + operation[1].lower())
-        required_modules = {"engine", "ui", "eigensym", "nroots", "persistence", *leaves}
+        required_modules = {
+            "engine",
+            "ui",
+            "eigensym",
+            "nroots",
+            "persistence",
+            "math-j0",
+            "math-j1",
+            "math-y0",
+            "math-y1",
+            *leaves,
+        }
         if not leaves or items[-1] != "CAS_MATH_COUNT" or set(modules) != required_modules:
             raise ValueError("The complete CAS module set is required")
         if set(resources) != {name + ".axrt" for name in modules} | {"integral-rules.bin"}:

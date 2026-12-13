@@ -55,6 +55,8 @@ class CompanionRelease(unittest.TestCase):
         private_source: bool = False,
         private_payload: bool = False,
         module_revision: int = 19148,
+        omit_module: str | None = None,
+        extra_module: str | None = None,
     ) -> None:
         blob = bytearray(executable(0x30101))
         header = list(HEADER.unpack_from(blob))
@@ -69,7 +71,23 @@ class CompanionRelease(unittest.TestCase):
         }
         payload = {"Apps/eigen-cas.axf": bytes(blob)}
         modules = {}
-        for name in ("engine", "ui", "eigensym", "nroots", "persistence", "math-log"):
+        names: tuple[str, ...] = (
+            "engine",
+            "ui",
+            "eigensym",
+            "nroots",
+            "persistence",
+            "math-log",
+            "math-j0",
+            "math-j1",
+            "math-y0",
+            "math-y1",
+        )
+        if extra_module is not None:
+            names += (extra_module,)
+        for name in names:
+            if name == omit_module:
+                continue
             data = bytes(package(revision=module_revision))
             payload[f"Resources/CAS/{name}.axrt"] = data
             modules[name] = dict(parse_module(data))
@@ -162,6 +180,18 @@ class CompanionRelease(unittest.TestCase):
             inspect_companion(self.binary, self.source, 17818, self.root)
         (self.root / "companions/eigen-cas/compact/build.py").write_text("changed source")
         with self.assertRaisesRegex(ValueError, "release checkout"):
+            inspect_companion(self.binary, self.source, 19148, self.root)
+
+    def test_each_numeric_base_is_required_with_matching_manifests(self) -> None:
+        for name in ("math-j0", "math-j1", "math-y0", "math-y1"):
+            with self.subTest(module=name):
+                self.write_pair(omit_module=name)
+                with self.assertRaisesRegex(ValueError, "complete CAS module set"):
+                    inspect_companion(self.binary, self.source, 19148, self.root)
+
+    def test_unknown_module_is_rejected_with_matching_manifests(self) -> None:
+        self.write_pair(extra_module="math-unlisted")
+        with self.assertRaisesRegex(ValueError, "complete CAS module set"):
             inspect_companion(self.binary, self.source, 19148, self.root)
 
     def test_binary_and_source_must_be_the_same_pair(self) -> None:
